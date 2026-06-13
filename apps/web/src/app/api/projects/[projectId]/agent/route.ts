@@ -1,0 +1,36 @@
+import { getAgentSession, saveAgentSession } from "@/lib/server/agent";
+import { requireProject } from "@/lib/server/guard";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+const Body = z.object({ message: z.string().min(1) });
+
+export async function GET(_req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const { session } = getAgentSession(projectId);
+  return NextResponse.json({ messages: session.visibleHistory() });
+}
+
+export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const parsed = Body.safeParse(await req.json());
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+
+  try {
+    const { session, idle } = getAgentSession(projectId);
+    const reply = await session.send(parsed.data.message);
+    saveAgentSession(projectId);
+    idle.touch(); // reset idle clock → compression/pre-warm happens during quiet time
+    return NextResponse.json({ reply });
+  } catch (err) {
+    console.error("agent turn failed:", err);
+    const message = err instanceof Error ? err.message : "agent_error";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import {
+  extractTaggedBlocks,
+  parseEpisodeNumber,
+  parseScriptItems,
+  parseTaggedOutputs,
+} from "../tagged.js";
+
+describe("extractTaggedBlocks", () => {
+  it("extracts content and attributes", () => {
+    const text = `before <scriptItem name="作品 EP01：开局">\n# 作品 EP01：开局\n正文\n</scriptItem> after`;
+    const blocks = extractTaggedBlocks(text, "scriptItem");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]?.attrs.name).toBe("作品 EP01：开局");
+    expect(blocks[0]?.content).toContain("正文");
+  });
+
+  it("extracts multiple blocks in order", () => {
+    const text = `<scriptItem name="A">one</scriptItem>\n<scriptItem name="B">two</scriptItem>`;
+    const blocks = extractTaggedBlocks(text, "scriptItem");
+    expect(blocks.map((b) => b.attrs.name)).toEqual(["A", "B"]);
+  });
+
+  it("returns nothing for unterminated tags", () => {
+    expect(extractTaggedBlocks("<storySkeleton>partial...", "storySkeleton")).toHaveLength(0);
+  });
+});
+
+describe("parseEpisodeNumber", () => {
+  it("parses EP-style numbers", () => {
+    expect(parseEpisodeNumber("作品 EP07：标题")).toBe(7);
+    expect(parseEpisodeNumber("Show ep12: title")).toBe(12);
+  });
+  it("parses Chinese episode markers", () => {
+    expect(parseEpisodeNumber("第3集 反转")).toBe(3);
+  });
+  it("returns null when absent", () => {
+    expect(parseEpisodeNumber("no number here")).toBeNull();
+  });
+});
+
+describe("parseScriptItems", () => {
+  it("falls back to the first heading when name is missing", () => {
+    const items = parseScriptItems("<scriptItem>\n# 作品 EP02：标题\n正文\n</scriptItem>");
+    expect(items[0]?.name).toBe("作品 EP02：标题");
+    expect(items[0]?.episode).toBe(2);
+  });
+});
+
+describe("parseTaggedOutputs", () => {
+  it("captures every known tag from one message", () => {
+    const text = [
+      "思路说明……",
+      "<storySkeleton>骨架内容</storySkeleton>",
+      "<adaptationStrategy>策略内容</adaptationStrategy>",
+      '<scriptItem name="X EP01：A">EP1 正文</scriptItem>',
+      '<scriptItem name="X EP02：B">EP2 正文</scriptItem>',
+      '<scriptPlan episode="2">拍摄计划</scriptPlan>',
+      "<storyboardTable>| 分镜 |</storyboardTable>",
+    ].join("\n");
+    const parsed = parseTaggedOutputs(text);
+    expect(parsed.storySkeleton).toBe("骨架内容");
+    expect(parsed.adaptationStrategy).toBe("策略内容");
+    expect(parsed.scriptItems).toHaveLength(2);
+    expect(parsed.scriptItems[1]?.episode).toBe(2);
+    expect(parsed.scriptPlan?.attrs.episode).toBe("2");
+    expect(parsed.storyboardTable?.content).toBe("| 分镜 |");
+  });
+
+  it("is empty for plain text", () => {
+    const parsed = parseTaggedOutputs("just a normal chat reply");
+    expect(parsed.storySkeleton).toBeNull();
+    expect(parsed.scriptItems).toHaveLength(0);
+  });
+});

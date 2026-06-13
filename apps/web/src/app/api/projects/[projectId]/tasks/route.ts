@@ -1,0 +1,15 @@
+import { serverContext } from "@/lib/server/context";
+import { requireProject } from "@/lib/server/guard";
+import { NextResponse } from "next/server";
+
+export async function GET(_req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  const { taskCenter } = serverContext();
+  const rows = taskCenter
+    .list(projectId)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 200);
+  return NextResponse.json({ tasks: rows });
+}

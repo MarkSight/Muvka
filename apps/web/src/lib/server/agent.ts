@@ -1,0 +1,1111 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  AgentSession,
+  DEFAULT_BASE_PROMPT,
+  DEFAULT_ROLE_PROMPT,
+  FrozenPrompt,
+  IdleManager,
+  type ProjectStateAccess,
+  ToolRegistry,
+  buildCoreTools,
+} from "@markartland/agent";
+import {
+  agentSessions,
+  assets,
+  chapterEvents,
+  chapters,
+  characterBios,
+  creativeMemory,
+  defaultDataDir,
+  derivedAssets,
+  directorStyles,
+  episodeOutlines,
+  episodeProductionWorkspaces,
+  genreStrategies,
+  projects,
+  scriptEpisodeAssets,
+  scriptEpisodes,
+  scriptWorkspaces,
+  storyboardAssets,
+  storyboards,
+  videoTrackReferences,
+  videoTrackStoryboards,
+  videoTracks,
+  worldbuilding,
+} from "@markartland/db";
+import {
+  ProductionWorkspaceKind,
+  ScriptWorkspaceKind,
+  type TaskType,
+  newId,
+  now,
+  parseEpisodeNumber,
+  parseTaggedOutputs,
+} from "@markartland/shared";
+import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
+import { readAgentSettings } from "./agentSettings";
+import { serverContext } from "./context";
+import { buildRecordingLlmClient } from "./llm";
+import { skillSource } from "./skills";
+
+/** One live session per project, kept for the whole process lifetime. */
+const sessions = new Map<string, { session: AgentSession; idle: IdleManager }>();
+
+type Db = ReturnType<typeof serverContext>["db"];
+type ScriptEpisodeRow = typeof scriptEpisodes.$inferSelect;
+
+/** Resolve a script episode from { scriptEpisodeId | id | episode | name }. */
+function resolveEpisode(
+  db: Db,
+  projectId: string,
+  ref: Record<string, unknown> | undefined,
+): ScriptEpisodeRow | undefined {
+  const id = ref?.scriptEpisodeId ?? ref?.id;
+  if (typeof id === "string" && id) {
+    return db
+      .select()
+      .from(scriptEpisodes)
+      .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, id)))
+      .get();
+  }
+  if (ref?.episode !== undefined) {
+    return db
+      .select()
+      .from(scriptEpisodes)
+      .where(
+        and(
+          eq(scriptEpisodes.projectId, projectId),
+          eq(scriptEpisodes.episode, Number(ref.episode)),
+        ),
+      )
+      .get();
+  }
+  if (typeof ref?.name === "string" && ref.name) {
+    return db
+      .select()
+      .from(scriptEpisodes)
+      .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.name, ref.name)))
+      .get();
+  }
+  return undefined;
+}
+
+/** Upsert one script episode, keyed by id, then episode number, then name. */
+function upsertScriptEpisode(
+  db: Db,
+  projectId: string,
+  data: Record<string, unknown>,
+): ScriptEpisodeRow {
+  const timestamp = now();
+  const existing = resolveEpisode(db, projectId, data);
+  let id: string;
+  if (existing) {
+    id = existing.id;
+    db.update(scriptEpisodes)
+      .set({
+        ...(data.name !== undefined ? { name: String(data.name) } : {}),
+        ...(data.content !== undefined ? { content: String(data.content) } : {}),
+        ...(data.episode !== undefined ? { episode: Number(data.episode) } : {}),
+        ...(data.structured && typeof data.structured === "object"
+          ? { structured: data.structured as Record<string, unknown> }
+          : {}),
+        version: existing.version + 1,
+        updatedAt: timestamp,
+      })
+      .where(eq(scriptEpisodes.id, id))
+      .run();
+  } else {
+    id = newId("sep");
+    const siblings = db
+      .select({ episode: scriptEpisodes.episode })
+      .from(scriptEpisodes)
+      .where(eq(scriptEpisodes.projectId, projectId))
+      .all();
+    const nextEpisode = siblings.reduce((max, row) => Math.max(max, row.episode), 0) + 1;
+    const name = String(data.name ?? "");
+    db.insert(scriptEpisodes)
+      .values({
+        id,
+        projectId,
+        episode: Number(data.episode ?? parseEpisodeNumber(name) ?? nextEpisode),
+        name,
+        content: String(data.content ?? ""),
+        structured: (data.structured as Record<string, unknown>) ?? {},
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+  }
+  const row = db.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, id)).get();
+  if (!row) throw new Error("Failed to upsert script episode");
+  return row;
+}
+
+/** Upsert a project-level planning workspace (skeleton | strategy). */
+function upsertScriptWorkspace(db: Db, projectId: string, kind: string, content: string) {
+  const timestamp = now();
+  const current = db
+    .select()
+    .from(scriptWorkspaces)
+    .where(and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, kind)))
+    .get();
+  if (current) {
+    db.update(scriptWorkspaces)
+      .set({ content, version: current.version + 1, updatedAt: timestamp })
+      .where(eq(scriptWorkspaces.id, current.id))
+      .run();
+    return { ok: true, kind, version: current.version + 1 };
+  }
+  db.insert(scriptWorkspaces)
+    .values({ id: newId("sws"), projectId, kind, content, updatedAt: timestamp })
+    .run();
+  return { ok: true, kind, version: 0 };
+}
+
+/** Upsert one episode-scoped production workspace. */
+function upsertEpisodeWorkspace(
+  db: Db,
+  projectId: string,
+  scriptEpisodeId: string,
+  kind: string,
+  content: string,
+  structured?: Record<string, unknown>,
+) {
+  const timestamp = now();
+  const current = db
+    .select()
+    .from(episodeProductionWorkspaces)
+    .where(
+      and(
+        eq(episodeProductionWorkspaces.projectId, projectId),
+        eq(episodeProductionWorkspaces.scriptEpisodeId, scriptEpisodeId),
+        eq(episodeProductionWorkspaces.kind, kind),
+      ),
+    )
+    .get();
+  if (current) {
+    db.update(episodeProductionWorkspaces)
+      .set({
+        content,
+        ...(structured ? { structured } : {}),
+        version: current.version + 1,
+        updatedAt: timestamp,
+      })
+      .where(eq(episodeProductionWorkspaces.id, current.id))
+      .run();
+    return { ok: true, kind, scriptEpisodeId, version: current.version + 1 };
+  }
+  db.insert(episodeProductionWorkspaces)
+    .values({
+      id: newId("epw"),
+      projectId,
+      scriptEpisodeId,
+      kind,
+      content,
+      structured: structured ?? {},
+      updatedAt: timestamp,
+    })
+    .run();
+  return { ok: true, kind, scriptEpisodeId, version: 0 };
+}
+
+interface AssetRef {
+  assetId: string;
+  assetKind: "asset" | "derived_asset";
+}
+
+function toAssetRefs(value: unknown, defaultKind = "asset"): AssetRef[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry): AssetRef | null => {
+      if (typeof entry === "string") {
+        return { assetId: entry, assetKind: defaultKind as AssetRef["assetKind"] };
+      }
+      if (entry && typeof entry === "object" && typeof (entry as AssetRef).assetId === "string") {
+        const kind = (entry as { assetKind?: string }).assetKind === "derived_asset";
+        return {
+          assetId: (entry as AssetRef).assetId,
+          assetKind: kind ? "derived_asset" : "asset",
+        };
+      }
+      return null;
+    })
+    .filter((ref): ref is AssetRef => ref !== null);
+}
+
+/** Replace a storyboard row's ordered asset references. */
+function replaceStoryboardAssets(
+  db: Db,
+  projectId: string,
+  storyboardId: string,
+  refs: AssetRef[],
+): void {
+  db.delete(storyboardAssets).where(eq(storyboardAssets.storyboardId, storyboardId)).run();
+  for (const [order, ref] of refs.entries()) {
+    db.insert(storyboardAssets)
+      .values({
+        id: newId("sba"),
+        projectId,
+        storyboardId,
+        assetId: ref.assetId,
+        assetKind: ref.assetKind,
+        order,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
+}
+
+/** Replace a video track's ordered storyboard membership. */
+function replaceTrackStoryboards(
+  db: Db,
+  projectId: string,
+  videoTrackId: string,
+  storyboardIds: string[],
+): void {
+  db.delete(videoTrackStoryboards)
+    .where(eq(videoTrackStoryboards.videoTrackId, videoTrackId))
+    .run();
+  for (const [order, storyboardId] of storyboardIds.entries()) {
+    db.insert(videoTrackStoryboards)
+      .values({ id: newId("vts"), projectId, videoTrackId, storyboardId, order })
+      .onConflictDoNothing()
+      .run();
+  }
+}
+
+/** Replace a video track's ordered media references. */
+function replaceTrackReferences(
+  db: Db,
+  projectId: string,
+  videoTrackId: string,
+  refs: { sourceKind: string; sourceId: string; role?: string }[],
+): void {
+  db.delete(videoTrackReferences).where(eq(videoTrackReferences.videoTrackId, videoTrackId)).run();
+  for (const [order, ref] of refs.entries()) {
+    db.insert(videoTrackReferences)
+      .values({
+        id: newId("vtr"),
+        projectId,
+        videoTrackId,
+        sourceKind: ref.sourceKind,
+        sourceId: ref.sourceId,
+        role: ref.role ?? "reference_image",
+        order,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
+}
+
+/** Db-backed project state access — the agent's window onto structured state. */
+function stateAccess(projectId: string): ProjectStateAccess {
+  const { db, taskCenter } = serverContext();
+  return {
+    async read(kind, query) {
+      switch (kind) {
+        case "script_workspace": {
+          const k = String(query?.kind ?? "skeleton");
+          if (!ScriptWorkspaceKind.safeParse(k).success) {
+            return {
+              error:
+                "script_workspace kind must be skeleton|strategy. Episode scripts are read via kind=script_episodes / script_episode.",
+            };
+          }
+          return db
+            .select()
+            .from(scriptWorkspaces)
+            .where(and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, k)))
+            .get();
+        }
+        case "script_episodes": {
+          const ids = Array.isArray(query?.ids) ? (query?.ids as string[]) : null;
+          if (ids && ids.length > 0) {
+            return db
+              .select()
+              .from(scriptEpisodes)
+              .where(and(eq(scriptEpisodes.projectId, projectId), inArray(scriptEpisodes.id, ids)))
+              .orderBy(asc(scriptEpisodes.episode))
+              .all();
+          }
+          // Summary list — content is fetched per-episode to keep context light.
+          return db
+            .select({
+              id: scriptEpisodes.id,
+              episode: scriptEpisodes.episode,
+              name: scriptEpisodes.name,
+              extractState: scriptEpisodes.extractState,
+              version: scriptEpisodes.version,
+              updatedAt: scriptEpisodes.updatedAt,
+            })
+            .from(scriptEpisodes)
+            .where(eq(scriptEpisodes.projectId, projectId))
+            .orderBy(asc(scriptEpisodes.episode))
+            .all();
+        }
+        case "script_episode": {
+          const row = resolveEpisode(db, projectId, query);
+          return (
+            row ?? { error: "Script episode not found — pass { scriptEpisodeId | episode | name }" }
+          );
+        }
+        case "production_workspace":
+        case "episode_production_workspace": {
+          const episode = resolveEpisode(db, projectId, query);
+          if (!episode) {
+            return {
+              error:
+                "Production workspaces are scoped to a script episode — pass { scriptEpisodeId } (or { episode }) in query.",
+            };
+          }
+          const k = String(query?.kind ?? "shooting_plan");
+          return db
+            .select()
+            .from(episodeProductionWorkspaces)
+            .where(
+              and(
+                eq(episodeProductionWorkspaces.projectId, projectId),
+                eq(episodeProductionWorkspaces.scriptEpisodeId, episode.id),
+                eq(episodeProductionWorkspaces.kind, k),
+              ),
+            )
+            .get();
+        }
+        case "script_episode_assets": {
+          const episode = resolveEpisode(db, projectId, query);
+          if (!episode) return { error: "Pass { scriptEpisodeId } to read episode assets" };
+          return db
+            .select()
+            .from(scriptEpisodeAssets)
+            .where(eq(scriptEpisodeAssets.scriptEpisodeId, episode.id))
+            .all();
+        }
+        case "storyboard_assets": {
+          const storyboardId = String(query?.storyboardId ?? "");
+          if (!storyboardId) return { error: "Pass { storyboardId } to read storyboard assets" };
+          return db
+            .select()
+            .from(storyboardAssets)
+            .where(eq(storyboardAssets.storyboardId, storyboardId))
+            .orderBy(asc(storyboardAssets.order))
+            .all();
+        }
+        case "video_track_storyboards": {
+          const videoTrackId = String(query?.videoTrackId ?? "");
+          if (!videoTrackId) return { error: "Pass { videoTrackId } to read track storyboards" };
+          return db
+            .select()
+            .from(videoTrackStoryboards)
+            .where(eq(videoTrackStoryboards.videoTrackId, videoTrackId))
+            .orderBy(asc(videoTrackStoryboards.order))
+            .all();
+        }
+        case "video_track_references": {
+          const videoTrackId = String(query?.videoTrackId ?? "");
+          if (!videoTrackId) return { error: "Pass { videoTrackId } to read track references" };
+          return db
+            .select()
+            .from(videoTrackReferences)
+            .where(eq(videoTrackReferences.videoTrackId, videoTrackId))
+            .orderBy(asc(videoTrackReferences.order))
+            .all();
+        }
+        case "chapters":
+          return db
+            .select({ id: chapters.id, index: chapters.index, title: chapters.title })
+            .from(chapters)
+            .where(eq(chapters.projectId, projectId))
+            .all();
+        case "chapter_events":
+          return db
+            .select()
+            .from(chapterEvents)
+            .where(eq(chapterEvents.projectId, projectId))
+            .all();
+        case "character_bios":
+          return db
+            .select()
+            .from(characterBios)
+            .where(eq(characterBios.projectId, projectId))
+            .all();
+        case "worldbuilding":
+          return db
+            .select()
+            .from(worldbuilding)
+            .where(eq(worldbuilding.projectId, projectId))
+            .all();
+        case "episode_outlines":
+          return db
+            .select()
+            .from(episodeOutlines)
+            .where(eq(episodeOutlines.projectId, projectId))
+            .all();
+        case "assets":
+          return db.select().from(assets).where(eq(assets.projectId, projectId)).all();
+        case "derived_assets":
+          return db
+            .select()
+            .from(derivedAssets)
+            .where(eq(derivedAssets.projectId, projectId))
+            .all();
+        case "storyboards": {
+          const episode = resolveEpisode(db, projectId, query);
+          return db
+            .select()
+            .from(storyboards)
+            .where(
+              episode
+                ? and(
+                    eq(storyboards.projectId, projectId),
+                    eq(storyboards.scriptEpisodeId, episode.id),
+                  )
+                : eq(storyboards.projectId, projectId),
+            )
+            .orderBy(asc(storyboards.order))
+            .all();
+        }
+        case "video_tracks": {
+          const episode = resolveEpisode(db, projectId, query);
+          return db
+            .select()
+            .from(videoTracks)
+            .where(
+              episode
+                ? and(
+                    eq(videoTracks.projectId, projectId),
+                    eq(videoTracks.scriptEpisodeId, episode.id),
+                  )
+                : eq(videoTracks.projectId, projectId),
+            )
+            .orderBy(asc(videoTracks.order))
+            .all();
+        }
+        case "director_style":
+          return db.select().from(directorStyles).all();
+        case "genre_strategy":
+          return db.select().from(genreStrategies).all();
+        case "creative_memory":
+          return db
+            .select()
+            .from(creativeMemory)
+            .where(eq(creativeMemory.projectId, projectId))
+            .all();
+        case "tasks":
+          return taskCenter.list(projectId);
+        default:
+          return { error: `Unknown state kind: ${kind}` };
+      }
+    },
+
+    async write(kind, data) {
+      const timestamp = now();
+      switch (kind) {
+        case "script_workspace": {
+          const k = String(data.kind ?? "");
+          if (!ScriptWorkspaceKind.safeParse(k).success) {
+            return {
+              error:
+                "script_workspace kind must be skeleton|strategy. Write episode scripts via kind=script_episode.",
+            };
+          }
+          return upsertScriptWorkspace(db, projectId, k, String(data.content ?? ""));
+        }
+        case "production_workspace":
+        case "episode_production_workspace": {
+          const k = String(data.kind ?? "");
+          if (!ProductionWorkspaceKind.safeParse(k).success) {
+            return { error: `Unknown production workspace kind: ${k}` };
+          }
+          const episode = resolveEpisode(db, projectId, data);
+          if (!episode) {
+            return {
+              error:
+                "Production workspaces are scoped to a script episode — include scriptEpisodeId (or episode number) in the data.",
+            };
+          }
+          return upsertEpisodeWorkspace(
+            db,
+            projectId,
+            episode.id,
+            k,
+            String(data.content ?? ""),
+            data.structured && typeof data.structured === "object"
+              ? (data.structured as Record<string, unknown>)
+              : undefined,
+          );
+        }
+        case "script_episode": {
+          const row = upsertScriptEpisode(db, projectId, data);
+          return { ok: true, scriptEpisodeId: row.id, episode: row.episode, name: row.name };
+        }
+        case "script_episodes": {
+          const episodes = Array.isArray(data.episodes) ? data.episodes : [data];
+          const saved = (episodes as Record<string, unknown>[]).map((ep) =>
+            upsertScriptEpisode(db, projectId, ep),
+          );
+          return {
+            ok: true,
+            episodes: saved.map((row) => ({
+              scriptEpisodeId: row.id,
+              episode: row.episode,
+              name: row.name,
+            })),
+          };
+        }
+        case "script_episode_assets": {
+          const episode = resolveEpisode(db, projectId, data);
+          if (!episode) return { error: "Pass scriptEpisodeId to link assets to an episode" };
+          const refs = toAssetRefs(data.assetIds ?? data.assets, String(data.assetKind ?? "asset"));
+          if (data.replace === true) {
+            db.delete(scriptEpisodeAssets)
+              .where(eq(scriptEpisodeAssets.scriptEpisodeId, episode.id))
+              .run();
+          }
+          for (const ref of refs) {
+            db.insert(scriptEpisodeAssets)
+              .values({
+                id: newId("sea"),
+                projectId,
+                scriptEpisodeId: episode.id,
+                assetId: ref.assetId,
+                assetKind: ref.assetKind,
+                createdAt: timestamp,
+              })
+              .onConflictDoNothing()
+              .run();
+          }
+          return { ok: true, scriptEpisodeId: episode.id, count: refs.length };
+        }
+        case "storyboards": {
+          const episode = resolveEpisode(db, projectId, data);
+          if (!episode) {
+            return {
+              error:
+                "Storyboard rows belong to a script episode — include scriptEpisodeId (or episode number) in the data.",
+            };
+          }
+          const rows = Array.isArray(data.rows) ? (data.rows as Record<string, unknown>[]) : [];
+          if (rows.length === 0) return { error: "Provide rows: [...] to write storyboards" };
+          const ids: string[] = [];
+          for (const [i, row] of rows.entries()) {
+            const refs = toAssetRefs(row.relatedAssetIds ?? row.assetIds);
+            const existing =
+              typeof row.id === "string"
+                ? db.select().from(storyboards).where(eq(storyboards.id, row.id)).get()
+                : undefined;
+            const id = existing?.id ?? newId("sb");
+            if (existing) {
+              db.update(storyboards)
+                .set({
+                  scriptEpisodeId: episode.id,
+                  episode: episode.episode,
+                  ...(row.sceneNo !== undefined ? { sceneNo: Number(row.sceneNo) } : {}),
+                  ...(row.order !== undefined ? { order: Number(row.order) } : {}),
+                  ...(row.durationSec !== undefined
+                    ? { durationSec: Number(row.durationSec) }
+                    : {}),
+                  ...(row.trackId !== undefined ? { trackId: String(row.trackId) } : {}),
+                  ...(row.visualPrompt !== undefined
+                    ? { visualPrompt: String(row.visualPrompt) }
+                    : {}),
+                  ...(row.videoDesc && typeof row.videoDesc === "object"
+                    ? { videoDesc: row.videoDesc as Record<string, unknown> }
+                    : {}),
+                  ...(row.subtitle !== undefined ? { subtitle: String(row.subtitle) } : {}),
+                  ...(refs.length > 0 ? { relatedAssetIds: refs.map((r) => r.assetId) } : {}),
+                  updatedAt: timestamp,
+                })
+                .where(eq(storyboards.id, id))
+                .run();
+            } else {
+              db.insert(storyboards)
+                .values({
+                  id,
+                  projectId,
+                  scriptEpisodeId: episode.id,
+                  episode: episode.episode,
+                  sceneNo: Number(row.sceneNo ?? 0),
+                  order: Number(row.order ?? i),
+                  durationSec: Number(row.durationSec ?? 3),
+                  trackId: row.trackId !== undefined ? String(row.trackId) : null,
+                  visualPrompt: String(row.visualPrompt ?? ""),
+                  videoDesc: (row.videoDesc as Record<string, unknown>) ?? {},
+                  relatedAssetIds: refs.map((r) => r.assetId),
+                  subtitle: String(row.subtitle ?? ""),
+                  createdAt: timestamp,
+                  updatedAt: timestamp,
+                })
+                .run();
+            }
+            if (refs.length > 0) replaceStoryboardAssets(db, projectId, id, refs);
+            ids.push(id);
+          }
+          return { ok: true, scriptEpisodeId: episode.id, storyboardIds: ids };
+        }
+        case "storyboard_assets": {
+          const storyboardId = String(data.storyboardId ?? "");
+          const row = storyboardId
+            ? db.select().from(storyboards).where(eq(storyboards.id, storyboardId)).get()
+            : undefined;
+          if (!row) return { error: `Storyboard not found: ${storyboardId}` };
+          const refs = toAssetRefs(data.assetIds ?? data.assets);
+          replaceStoryboardAssets(db, projectId, storyboardId, refs);
+          db.update(storyboards)
+            .set({ relatedAssetIds: refs.map((r) => r.assetId), updatedAt: timestamp })
+            .where(eq(storyboards.id, storyboardId))
+            .run();
+          return { ok: true, storyboardId, count: refs.length };
+        }
+        case "video_tracks": {
+          const episode = resolveEpisode(db, projectId, data);
+          if (!episode) {
+            return {
+              error:
+                "Video tracks belong to a script episode — include scriptEpisodeId (or episode number) in the data.",
+            };
+          }
+          const tracks = Array.isArray(data.tracks)
+            ? (data.tracks as Record<string, unknown>[])
+            : [];
+          if (tracks.length === 0) return { error: "Provide tracks: [...] to write video tracks" };
+          const ids: string[] = [];
+          for (const [i, track] of tracks.entries()) {
+            const existing =
+              typeof track.id === "string"
+                ? db.select().from(videoTracks).where(eq(videoTracks.id, track.id)).get()
+                : undefined;
+            const id = existing?.id ?? newId("trk");
+            const storyboardIds = Array.isArray(track.storyboardIds)
+              ? (track.storyboardIds as string[])
+              : typeof track.storyboardId === "string"
+                ? [track.storyboardId]
+                : [];
+            if (existing) {
+              db.update(videoTracks)
+                .set({
+                  scriptEpisodeId: episode.id,
+                  ...(track.order !== undefined ? { order: Number(track.order) } : {}),
+                  ...(track.prompt !== undefined ? { prompt: String(track.prompt) } : {}),
+                  ...(track.durationSec !== undefined
+                    ? { durationSec: Number(track.durationSec) }
+                    : {}),
+                  ...(storyboardIds[0] ? { storyboardId: storyboardIds[0] } : {}),
+                  updatedAt: timestamp,
+                })
+                .where(eq(videoTracks.id, id))
+                .run();
+            } else {
+              db.insert(videoTracks)
+                .values({
+                  id,
+                  projectId,
+                  scriptEpisodeId: episode.id,
+                  order: Number(track.order ?? i),
+                  storyboardId: storyboardIds[0] ?? null,
+                  prompt: String(track.prompt ?? ""),
+                  durationSec: Number(track.durationSec ?? 5),
+                  createdAt: timestamp,
+                  updatedAt: timestamp,
+                })
+                .run();
+            }
+            if (storyboardIds.length > 0) {
+              replaceTrackStoryboards(db, projectId, id, storyboardIds);
+            }
+            ids.push(id);
+          }
+          return { ok: true, scriptEpisodeId: episode.id, trackIds: ids };
+        }
+        case "video_track_storyboards": {
+          const videoTrackId = String(data.videoTrackId ?? "");
+          const track = videoTrackId
+            ? db.select().from(videoTracks).where(eq(videoTracks.id, videoTrackId)).get()
+            : undefined;
+          if (!track) return { error: `Video track not found: ${videoTrackId}` };
+          const storyboardIds = Array.isArray(data.storyboardIds)
+            ? (data.storyboardIds as string[])
+            : [];
+          replaceTrackStoryboards(db, projectId, videoTrackId, storyboardIds);
+          db.update(videoTracks)
+            .set({ storyboardId: storyboardIds[0] ?? null, updatedAt: timestamp })
+            .where(eq(videoTracks.id, videoTrackId))
+            .run();
+          return { ok: true, videoTrackId, count: storyboardIds.length };
+        }
+        case "video_track_references": {
+          const videoTrackId = String(data.videoTrackId ?? "");
+          const track = videoTrackId
+            ? db.select().from(videoTracks).where(eq(videoTracks.id, videoTrackId)).get()
+            : undefined;
+          if (!track) return { error: `Video track not found: ${videoTrackId}` };
+          const refs = Array.isArray(data.references)
+            ? (data.references as Record<string, unknown>[])
+                .filter((r) => typeof r.sourceKind === "string" && typeof r.sourceId === "string")
+                .map((r) => ({
+                  sourceKind: String(r.sourceKind),
+                  sourceId: String(r.sourceId),
+                  role: r.role !== undefined ? String(r.role) : undefined,
+                }))
+            : [];
+          replaceTrackReferences(db, projectId, videoTrackId, refs);
+          return { ok: true, videoTrackId, count: refs.length };
+        }
+        case "assets": {
+          const rows = Array.isArray(data.assets)
+            ? (data.assets as Record<string, unknown>[])
+            : [data];
+          const episode = resolveEpisode(db, projectId, data);
+          const ids: string[] = [];
+          for (const row of rows) {
+            const name = String(row.name ?? "").trim();
+            if (!name) continue;
+            const existing = db
+              .select()
+              .from(assets)
+              .where(and(eq(assets.projectId, projectId), eq(assets.name, name)))
+              .get();
+            const id = existing?.id ?? newId("ast");
+            if (existing) {
+              db.update(assets)
+                .set({
+                  ...(row.type !== undefined ? { type: String(row.type) } : {}),
+                  ...(row.description !== undefined
+                    ? { description: String(row.description) }
+                    : {}),
+                  ...(row.prompt !== undefined ? { prompt: String(row.prompt) } : {}),
+                  updatedAt: timestamp,
+                })
+                .where(eq(assets.id, id))
+                .run();
+            } else {
+              db.insert(assets)
+                .values({
+                  id,
+                  projectId,
+                  type: String(row.type ?? "character"),
+                  name,
+                  description: String(row.description ?? ""),
+                  prompt: String(row.prompt ?? ""),
+                  createdAt: timestamp,
+                  updatedAt: timestamp,
+                })
+                .run();
+            }
+            if (episode) {
+              db.insert(scriptEpisodeAssets)
+                .values({
+                  id: newId("sea"),
+                  projectId,
+                  scriptEpisodeId: episode.id,
+                  assetId: id,
+                  createdAt: timestamp,
+                })
+                .onConflictDoNothing()
+                .run();
+            }
+            ids.push(id);
+          }
+          return { ok: true, assetIds: ids, ...(episode ? { scriptEpisodeId: episode.id } : {}) };
+        }
+        case "derived_assets": {
+          const rows = Array.isArray(data.derivedAssets)
+            ? (data.derivedAssets as Record<string, unknown>[])
+            : [data];
+          const episode = resolveEpisode(db, projectId, data);
+          const ids: string[] = [];
+          for (const row of rows) {
+            const name = String(row.name ?? "").trim();
+            let baseAssetId = typeof row.baseAssetId === "string" ? row.baseAssetId : "";
+            if (!baseAssetId && typeof row.baseAssetName === "string") {
+              baseAssetId =
+                db
+                  .select({ id: assets.id })
+                  .from(assets)
+                  .where(and(eq(assets.projectId, projectId), eq(assets.name, row.baseAssetName)))
+                  .get()?.id ?? "";
+            }
+            if (!name || !baseAssetId) continue;
+            const existing = db
+              .select()
+              .from(derivedAssets)
+              .where(and(eq(derivedAssets.baseAssetId, baseAssetId), eq(derivedAssets.name, name)))
+              .get();
+            const id = existing?.id ?? newId("dst");
+            if (existing) {
+              db.update(derivedAssets)
+                .set({
+                  ...(row.kind !== undefined ? { kind: String(row.kind) } : {}),
+                  ...(row.prompt !== undefined ? { prompt: String(row.prompt) } : {}),
+                  ...(row.usageScenario !== undefined
+                    ? { usageScenario: String(row.usageScenario) }
+                    : {}),
+                })
+                .where(eq(derivedAssets.id, id))
+                .run();
+            } else {
+              db.insert(derivedAssets)
+                .values({
+                  id,
+                  projectId,
+                  baseAssetId,
+                  kind: String(row.kind ?? "other"),
+                  name,
+                  prompt: String(row.prompt ?? ""),
+                  usageScenario: String(row.usageScenario ?? ""),
+                  createdAt: timestamp,
+                })
+                .run();
+            }
+            if (episode) {
+              db.insert(scriptEpisodeAssets)
+                .values({
+                  id: newId("sea"),
+                  projectId,
+                  scriptEpisodeId: episode.id,
+                  assetId: id,
+                  assetKind: "derived_asset",
+                  createdAt: timestamp,
+                })
+                .onConflictDoNothing()
+                .run();
+            }
+            ids.push(id);
+          }
+          return {
+            ok: true,
+            derivedAssetIds: ids,
+            ...(episode ? { scriptEpisodeId: episode.id } : {}),
+          };
+        }
+        case "chapter_events": {
+          const events = Array.isArray(data.events) ? data.events : [data];
+          for (const [i, ev] of (events as Record<string, unknown>[]).entries()) {
+            db.insert(chapterEvents)
+              .values({
+                id: newId("evt"),
+                projectId,
+                chapterId: String(ev.chapterId ?? ""),
+                order: Number(ev.order ?? i),
+                chapterTitle: String(ev.chapterTitle ?? ""),
+                characters: (ev.characters as string[]) ?? [],
+                coreEvent: String(ev.coreEvent ?? ""),
+                mainPlotRelevance: Number(ev.mainPlotRelevance ?? 0),
+                informationDensity: Number(ev.informationDensity ?? 0),
+                estimatedDurationSec: Number(ev.estimatedDurationSec ?? 0),
+                emotionalIntensity: Number(ev.emotionalIntensity ?? 0),
+                adaptationValue: Number(ev.adaptationValue ?? 0),
+                notes: String(ev.notes ?? ""),
+              })
+              .run();
+          }
+          return { ok: true, count: events.length };
+        }
+        case "creative_memory": {
+          db.insert(creativeMemory)
+            .values({
+              id: newId("mem"),
+              projectId,
+              kind: String(data.kind ?? "project_setting"),
+              title: String(data.title ?? "untitled"),
+              content: JSON.stringify(data),
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            })
+            .run();
+          return { ok: true };
+        }
+        default:
+          return { error: `Write not supported for kind: ${kind}` };
+      }
+    },
+
+    async searchMemory(query) {
+      return db
+        .select()
+        .from(creativeMemory)
+        .where(
+          and(eq(creativeMemory.projectId, projectId), like(creativeMemory.content, `%${query}%`)),
+        )
+        .limit(20)
+        .all();
+    },
+
+    async createTask(input) {
+      const task = taskCenter.create({
+        projectId,
+        type: input.type as TaskType,
+        relatedObject: (input.relatedObject as { kind: string; id: string } | null) ?? null,
+        model: (input.model as string | null) ?? null,
+        description: String(input.description ?? ""),
+        payload: (input.payload as Record<string, unknown>) ?? {},
+      });
+      return { taskId: task.id, state: task.state };
+    },
+
+    /**
+     * Auto-capture of XML-tagged skill outputs from chat text. Skills wrap
+     * durable documents in tags (<storySkeleton>, <adaptationStrategy>,
+     * <scriptItem name="…">, <scriptPlan>, <storyboardTable>); the session
+     * funnels every assistant message through here so those documents are
+     * persisted even when the model never calls write_project_state.
+     */
+    async captureStructured(text) {
+      const parsed = parseTaggedOutputs(text);
+      const captured: Record<string, unknown> = {};
+
+      if (parsed.storySkeleton) {
+        upsertScriptWorkspace(db, projectId, "skeleton", parsed.storySkeleton);
+        captured.storySkeleton = true;
+      }
+      if (parsed.adaptationStrategy) {
+        upsertScriptWorkspace(db, projectId, "strategy", parsed.adaptationStrategy);
+        captured.adaptationStrategy = true;
+      }
+      if (parsed.scriptItems.length > 0) {
+        captured.scriptEpisodes = parsed.scriptItems.map((item) => {
+          const row = upsertScriptEpisode(db, projectId, {
+            name: item.name,
+            content: item.content,
+            ...(item.episode !== null ? { episode: item.episode } : {}),
+          });
+          return { scriptEpisodeId: row.id, episode: row.episode, name: row.name };
+        });
+      }
+
+      // Episode-scoped documents: the target EP comes from tag attributes
+      // when present, else the only episode, else the most recently updated.
+      const episodeScoped: {
+        kind: string;
+        block: { attrs: Record<string, string>; content: string };
+      }[] = [];
+      if (parsed.scriptPlan)
+        episodeScoped.push({ kind: "shooting_plan", block: parsed.scriptPlan });
+      if (parsed.storyboardTable) {
+        episodeScoped.push({ kind: "storyboard_table", block: parsed.storyboardTable });
+      }
+      for (const { kind, block } of episodeScoped) {
+        const target =
+          resolveEpisode(db, projectId, {
+            scriptEpisodeId: block.attrs.scriptEpisodeId,
+            episode: block.attrs.episode ?? parseEpisodeNumber(block.attrs.name ?? "") ?? undefined,
+          }) ??
+          db
+            .select()
+            .from(scriptEpisodes)
+            .where(eq(scriptEpisodes.projectId, projectId))
+            .orderBy(desc(scriptEpisodes.updatedAt))
+            .get();
+        if (target) {
+          upsertEpisodeWorkspace(db, projectId, target.id, kind, block.content);
+          captured[kind] = { scriptEpisodeId: target.id };
+        }
+      }
+      return captured;
+    },
+  };
+}
+
+export function getAgentSession(projectId: string): { session: AgentSession; idle: IdleManager } {
+  const existing = sessions.get(projectId);
+  if (existing) return existing;
+
+  const skills = skillSource();
+  const tools = new ToolRegistry();
+  for (const tool of buildCoreTools()) tools.register(tool);
+
+  // Global orchestration settings + per-project model override. Both are read
+  // at session start — the prompt itself stays free of them (cache stability).
+  const agentSettings = readAgentSettings();
+  const { db } = serverContext();
+  const projectRow = db
+    .select({ defaultTextModel: projects.defaultTextModel })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get();
+  const model = projectRow?.defaultTextModel ?? agentSettings.defaultTextModel ?? undefined;
+
+  // The prompt is frozen here — project titles, styles, and model choices are
+  // deliberately NOT part of it (cache stability).
+  const prompt = new FrozenPrompt({
+    rolePrompt: DEFAULT_ROLE_PROMPT,
+    basePrompt: DEFAULT_BASE_PROMPT,
+    skillsIndex: skills.index(),
+  });
+  const persisted = db
+    .select()
+    .from(agentSessions)
+    .where(eq(agentSessions.projectId, projectId))
+    .orderBy(desc(agentSessions.updatedAt))
+    .get();
+
+  const chunkDir = join(defaultDataDir(), "projects", projectId, "chunks");
+  const session = new AgentSession({
+    sessionId: persisted?.systemPrompt === prompt.text ? persisted.id : newId("ses"),
+    projectId,
+    prompt,
+    llm: buildRecordingLlmClient(db, projectId, "agent_chat"),
+    tools,
+    skills,
+    state: stateAccess(projectId),
+    model,
+    compressionThreshold: agentSettings.compressionThreshold,
+    keepRecent: agentSettings.keepRecent,
+    maxToolRounds: agentSettings.maxToolRounds,
+    archiveChunk: async (markdown) => {
+      mkdirSync(chunkDir, { recursive: true });
+      const path = join(chunkDir, `chunk-${Date.now()}.md`);
+      writeFileSync(path, markdown, "utf8");
+      return path;
+    },
+  });
+  if (persisted?.systemPrompt === prompt.text) {
+    session.restore(persisted.messages as Parameters<typeof session.restore>[0], persisted.chunks);
+  }
+
+  const idle = new IdleManager(session, agentSettings.idleAfterMs);
+  const entry = { session, idle };
+  sessions.set(projectId, entry);
+  return entry;
+}
+
+export function saveAgentSession(projectId: string): void {
+  const entry = sessions.get(projectId);
+  if (!entry) return;
+  const { session } = entry;
+  const serialized = session.serialize();
+  const timestamp = now();
+  const existing = serverContext()
+    .db.select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, session.sessionId))
+    .get();
+
+  if (existing) {
+    serverContext()
+      .db.update(agentSessions)
+      .set({
+        systemPrompt: serialized.systemPrompt,
+        messages: serialized.messages,
+        chunks: serialized.chunks,
+        updatedAt: timestamp,
+      })
+      .where(eq(agentSessions.id, session.sessionId))
+      .run();
+    return;
+  }
+
+  serverContext()
+    .db.insert(agentSessions)
+    .values({
+      id: session.sessionId,
+      projectId,
+      systemPrompt: serialized.systemPrompt,
+      messages: serialized.messages,
+      chunks: serialized.chunks,
+      model: "",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    })
+    .run();
+}

@@ -1,0 +1,149 @@
+"use client";
+
+import { MarkdownEditor } from "@/components/MarkdownEditor";
+import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+
+export interface EpisodeSummary {
+  id: string;
+  episode: number;
+  name: string;
+  extractState: string;
+  errorReason: string | null;
+  version: number;
+  updatedAt: number;
+}
+
+interface EpisodeFull extends EpisodeSummary {
+  content: string;
+}
+
+/**
+ * The durable multi-episode script layer (Project 1:N ScriptEpisode): a
+ * list of every generated EP script plus a view-first markdown editor for
+ * the selected one. Episodes usually arrive from the agent's <scriptItem>
+ * output; manual creation/editing is for fixes and imports.
+ */
+export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const episodes = useQuery({
+    queryKey: ["episodes", projectId],
+    queryFn: () => api<{ episodes: EpisodeSummary[] }>(`/api/projects/${projectId}/episodes`),
+    refetchInterval: 5000,
+  });
+
+  const selected = useQuery({
+    queryKey: ["episode", projectId, selectedId],
+    queryFn: () =>
+      api<{ episode: EpisodeFull }>(`/api/projects/${projectId}/episodes/${selectedId}`),
+    enabled: !!selectedId,
+    refetchInterval: 5000,
+  });
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ["episodes", projectId] });
+    queryClient.invalidateQueries({ queryKey: ["episode", projectId, selectedId] });
+  };
+
+  const create = useMutation({
+    mutationFn: () =>
+      api<{ episode: EpisodeFull }>(`/api/projects/${projectId}/episodes`, {
+        method: "POST",
+        json: {},
+      }),
+    onSuccess: (data) => {
+      setSelectedId(data.episode.id);
+      invalidate();
+    },
+  });
+
+  const save = useMutation({
+    mutationFn: (next: { name: string; content: string }) =>
+      api(`/api/projects/${projectId}/episodes/${selectedId}`, {
+        method: "PUT",
+        json: next,
+      }),
+    onSuccess: invalidate,
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) =>
+      api(`/api/projects/${projectId}/episodes/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      setSelectedId(null);
+      invalidate();
+    },
+  });
+
+  const rows = episodes.data?.episodes ?? [];
+  const episode = selected.data?.episode;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-medium text-white">{t.episodeScripts}</h2>
+        <button
+          type="button"
+          className="btn"
+          disabled={create.isPending}
+          onClick={() => create.mutate()}
+        >
+          {t.newEpisode}
+        </button>
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="text-sm text-zinc-500">{t.noEpisodes}</p>
+      ) : (
+        <div className="panel divide-y divide-edge">
+          {rows.map((ep) => (
+            <button
+              type="button"
+              key={ep.id}
+              className={`flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-zinc-800/50 ${
+                selectedId === ep.id ? "bg-zinc-800/70" : ""
+              }`}
+              onClick={() => setSelectedId(selectedId === ep.id ? null : ep.id)}
+            >
+              <span className="chip bg-zinc-800 text-zinc-400">EP{ep.episode}</span>
+              <span className="flex-1 truncate text-zinc-200">{ep.name || t.empty}</span>
+              <span className="text-xs text-zinc-500">v{ep.version}</span>
+              <span className="text-xs text-zinc-500">
+                {new Date(ep.updatedAt).toLocaleString()}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {selectedId && episode && (
+        <MarkdownEditor
+          key={selectedId}
+          content={episode.content}
+          title={episode.name}
+          titlePlaceholder={t.episodeTitle}
+          saving={save.isPending}
+          onSave={({ content, title }) =>
+            save.mutateAsync({ name: title ?? episode.name, content })
+          }
+          heightClass="min-h-[50vh]"
+          toolbar={
+            <button
+              type="button"
+              className="btn-ghost text-red-400"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate(selectedId)}
+            >
+              {t.delete}
+            </button>
+          }
+        />
+      )}
+    </div>
+  );
+}

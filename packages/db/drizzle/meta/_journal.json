@@ -1,0 +1,34 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1781197393192,
+      "tag": "0000_new_nighthawk",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1781222455262,
+      "tag": "0001_remarkable_junta",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1781237299829,
+      "tag": "0002_right_sabra",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1781269691297,
+      "tag": "0003_fast_the_fallen",
+      "breakpoints": true
+    }
+  ]
+}

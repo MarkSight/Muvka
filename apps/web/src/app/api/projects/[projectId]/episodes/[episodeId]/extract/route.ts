@@ -1,0 +1,39 @@
+import { serverContext } from "@/lib/server/context";
+import { requireProject } from "@/lib/server/guard";
+import { scriptEpisodes } from "@markartland/db";
+import { and, eq } from "drizzle-orm";
+import { NextResponse } from "next/server";
+
+type Params = { params: Promise<{ projectId: string; episodeId: string }> };
+
+/** Queue asset extraction for one script episode. */
+export async function POST(_req: Request, ctx: Params) {
+  const { projectId, episodeId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const { db, taskCenter } = serverContext();
+  const episode = db
+    .select()
+    .from(scriptEpisodes)
+    .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, episodeId)))
+    .get();
+  if (!episode) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (!episode.content.trim()) {
+    return NextResponse.json({ error: "episode_has_no_content" }, { status: 400 });
+  }
+
+  db.update(scriptEpisodes)
+    .set({ extractState: "queued", errorReason: null })
+    .where(eq(scriptEpisodes.id, episodeId))
+    .run();
+  const task = taskCenter.create({
+    projectId,
+    type: "asset_extraction",
+    relatedObject: { kind: "script_episode", id: episodeId },
+    model: null,
+    description: `Extract assets from ${episode.name || `EP${episode.episode}`}`,
+    payload: { scriptEpisodeIds: [episodeId] },
+  });
+  return NextResponse.json({ taskId: task.id });
+}

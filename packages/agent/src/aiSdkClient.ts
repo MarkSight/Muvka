@@ -1,0 +1,232 @@
+import {
+  type CoreMessage,
+  type LanguageModel,
+  generateText,
+  jsonSchema,
+  streamText,
+  tool,
+} from "ai";
+import type {
+  AgentMessage,
+  LlmCallInput,
+  LlmClient,
+  LlmResponse,
+  LlmStreamHandlers,
+  ToolCall,
+} from "./types.js";
+
+/**
+ * LlmClient implementation on the Vercel AI SDK. Works with any provider the
+ * SDK supports (OpenAI-compatible, Anthropic, DeepSeek, Kimi/Moonshot,
+ * OpenRouter…). Cache markers map to Anthropic cacheControl provider options;
+ * OpenAI-compatible providers cache automatically on stable prefixes, so the
+ * markers are simply ignored there.
+ */
+export class AiSdkClient implements LlmClient {
+  constructor(private readonly resolveModel: (model?: string) => LanguageModel) {}
+
+  private buildTools(input: LlmCallInput): Record<string, ReturnType<typeof tool>> {
+    const tools: Record<string, ReturnType<typeof tool>> = {};
+    for (const t of input.tools) {
+      tools[t.name] = tool({
+        description: t.description,
+        parameters: jsonSchema(t.parameters as any),
+      });
+    }
+    return tools;
+  }
+
+  async call(input: LlmCallInput): Promise<LlmResponse> {
+    const tools = this.buildTools(input);
+    const result = await generateText({
+      model: this.resolveModel(input.model),
+      system: input.system,
+      messages: toCoreMessages(input.messages),
+      ...(input.tools.length > 0 ? { tools } : {}),
+      maxSteps: 1,
+      abortSignal: input.abortSignal,
+    });
+
+    const toolCalls: ToolCall[] = result.toolCalls.map((c) => ({
+      id: c.toolCallId,
+      name: c.toolName,
+      arguments: (c.args ?? {}) as Record<string, unknown>,
+    }));
+
+    const cache = extractCacheUsageFromMetadata(result.providerMetadata);
+    return {
+      text: result.text,
+      toolCalls,
+      usage: {
+        promptTokens: result.usage.promptTokens,
+        completionTokens: result.usage.completionTokens,
+        cacheReadTokens: cache.cacheReadTokens,
+        cacheWriteTokens: cache.cacheWriteTokens,
+      },
+    };
+  }
+
+  /**
+   * Streaming variant of `call`: same request/response contract, but text and
+   * reasoning (e.g. deepseek-reasoner thinking) are surfaced incrementally
+   * through the handlers while the full response is still returned at the end.
+   */
+  async stream(input: LlmCallInput, handlers: LlmStreamHandlers): Promise<LlmResponse> {
+    const tools = this.buildTools(input);
+    const result = streamText({
+      model: this.resolveModel(input.model),
+      system: input.system,
+      messages: toCoreMessages(input.messages),
+      ...(input.tools.length > 0 ? { tools } : {}),
+      maxSteps: 1,
+      abortSignal: input.abortSignal,
+    });
+
+    let text = "";
+    const toolCalls: ToolCall[] = [];
+    for await (const part of result.fullStream) {
+      if (part.type === "text-delta") {
+        text += part.textDelta;
+        handlers.onTextDelta?.(part.textDelta);
+      } else if (part.type === "reasoning") {
+        handlers.onReasoningDelta?.(part.textDelta);
+      } else if (part.type === "tool-call") {
+        toolCalls.push({
+          id: part.toolCallId,
+          name: part.toolName,
+          arguments: (part.args ?? {}) as Record<string, unknown>,
+        });
+      } else if (part.type === "error") {
+        throw part.error instanceof Error ? part.error : new Error(String(part.error));
+      }
+    }
+
+    const usage = await result.usage;
+    const providerMetadata = await result.providerMetadata;
+    const cache = extractCacheUsageFromMetadata(providerMetadata);
+    return {
+      text,
+      toolCalls,
+      usage: {
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
+        cacheReadTokens: cache.cacheReadTokens,
+        cacheWriteTokens: cache.cacheWriteTokens,
+      },
+    };
+  }
+}
+
+function numberOrUndefined(v: unknown): number | undefined {
+  return typeof v === "number" ? v : undefined;
+}
+
+export function extractCacheUsageFromMetadata(metadata: unknown): {
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+} {
+  const objects = flattenMetadataObjects(metadata);
+  return {
+    cacheReadTokens: firstNumber(objects, [
+      "cacheReadInputTokens",
+      "cache_read_input_tokens",
+      "cacheReadTokens",
+      "cache_read_tokens",
+      "cachedPromptTokens",
+      "cachedInputTokens",
+      "cached_input_tokens",
+      "promptCacheHitTokens",
+      "prompt_cache_hit_tokens",
+    ]),
+    cacheWriteTokens: firstNumber(objects, [
+      "cacheCreationInputTokens",
+      "cache_creation_input_tokens",
+      "cacheWriteTokens",
+      "cache_write_tokens",
+    ]),
+  };
+}
+
+function flattenMetadataObjects(value: unknown): Record<string, unknown>[] {
+  if (!value || typeof value !== "object") return [];
+  const root = value as Record<string, unknown>;
+  return [
+    root,
+    ...Object.values(root).filter(
+      (item): item is Record<string, unknown> => !!item && typeof item === "object",
+    ),
+  ];
+}
+
+function firstNumber(objects: Record<string, unknown>[], keys: string[]): number | undefined {
+  for (const object of objects) {
+    for (const key of keys) {
+      const value = numberOrUndefined(object[key]);
+      if (value !== undefined) return value;
+    }
+  }
+  return undefined;
+}
+
+const CACHE_OPTIONS = {
+  anthropic: { cacheControl: { type: "ephemeral" as const } },
+};
+
+/** Map internal messages to AI SDK CoreMessages, stripping internal flags. */
+export function toCoreMessages(messages: AgentMessage[]): CoreMessage[] {
+  const out: CoreMessage[] = [];
+  for (const m of messages) {
+    if (m.role === "system") continue; // system is passed separately
+    const providerOptions = m.cacheMarker ? CACHE_OPTIONS : undefined;
+
+    if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+      out.push({
+        role: "assistant",
+        content: [
+          ...(m.content ? [{ type: "text" as const, text: m.content }] : []),
+          ...m.toolCalls.map((c) => ({
+            type: "tool-call" as const,
+            toolCallId: c.id,
+            toolName: c.name,
+            args: c.arguments,
+          })),
+        ],
+        ...(providerOptions ? { providerOptions } : {}),
+      });
+    } else if (m.role === "tool") {
+      out.push({
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: m.toolCallId ?? "",
+            toolName: m.toolName ?? "",
+            result: safeParse(m.content),
+          },
+        ],
+        ...(providerOptions ? { providerOptions } : {}),
+      });
+    } else if (m.role === "user") {
+      out.push({
+        role: "user",
+        content: m.content,
+        ...(providerOptions ? { providerOptions } : {}),
+      });
+    } else {
+      out.push({
+        role: "assistant",
+        content: m.content,
+        ...(providerOptions ? { providerOptions } : {}),
+      });
+    }
+  }
+  return out;
+}
+
+function safeParse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}

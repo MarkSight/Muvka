@@ -1,0 +1,950 @@
+import {
+  type MarkArtLandDb,
+  assets,
+  audioBindings,
+  chapterEvents,
+  chapters,
+  characterBios,
+  derivedAssets,
+  imageFlows,
+  modelBindings,
+  providerConfigs,
+  scriptEpisodeAssets,
+  scriptEpisodes,
+  storyboardAssets,
+  storyboards,
+  videoCandidates,
+  videoTrackReferences,
+  videoTrackStoryboards,
+  videoTracks,
+} from "@markartland/db";
+import {
+  BUILTIN_PROVIDERS,
+  buildVideoPrompt,
+  createAsyncJobTransport,
+  matchVoice,
+} from "@markartland/providers";
+import { VideoDescSchema, type VideoPromptFormat, newId, now } from "@markartland/shared";
+import type { TaskCenter, TaskRow } from "@markartland/tasks";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
+import { recordUnitUsage } from "./usage";
+
+/**
+ * Task-center workers. This is the missing half of the execution chain:
+ * routes only enqueue task rows — the workers registered here actually run
+ * them, drive the related object's state machine (queued → generating →
+ * succeeded/failed), and persist results. Every TaskType has a worker so no
+ * task can ever sit in the queue forever; capabilities that genuinely aren't
+ * available fail fast with an actionable reason instead.
+ */
+export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void {
+  taskCenter.registerWorker("chapter_event_extraction", (task) =>
+    runChapterEventExtraction(db, task),
+  );
+  taskCenter.registerWorker("asset_extraction", (task) => runAssetExtraction(db, task));
+  taskCenter.registerWorker("asset_image_generation", (task) =>
+    runImageGeneration(db, task, "asset"),
+  );
+  taskCenter.registerWorker("derived_asset_generation", (task) =>
+    runImageGeneration(db, task, "derived_asset"),
+  );
+  taskCenter.registerWorker("storyboard_image_generation", (task) =>
+    runImageGeneration(db, task, "storyboard"),
+  );
+  taskCenter.registerWorker("image_flow_generation", (task) =>
+    runImageGeneration(db, task, "image_flow"),
+  );
+  taskCenter.registerWorker("video_generation", (task) => runVideoGeneration(db, task));
+  taskCenter.registerWorker("video_prompt_generation", (task) =>
+    runVideoPromptGeneration(db, task),
+  );
+  taskCenter.registerWorker("voice_binding", (task) => runVoiceBinding(db, task));
+  taskCenter.registerWorker("export", async () => {
+    throw new Error(
+      "Export is not available in this build yet — select clips in the video tracks workspace and export manually.",
+    );
+  });
+}
+
+/* ── chapter event extraction (text LLM) ──────────────────────────────── */
+
+const EXTRACTION_SYSTEM = `You are a story analyst for comic-drama adaptation. You extract structured, adaptation-ready events from novel chapters.
+
+Rules:
+- Split the chapter into 3-12 narrative events, in story order.
+- Base everything strictly on the chapter text. Never invent characters, plot, or dialogue.
+- Score honestly on 0-10 scales; estimatedDurationSec is the screen time a faithful adaptation of the event would need (typically 10-120 seconds).
+- Respond with ONLY a JSON array, no prose, no markdown fences. Each element:
+{
+  "characters": string[],          // characters appearing in the event
+  "coreEvent": string,             // one-sentence core event description
+  "mainPlotRelevance": number,     // 0-10, tie-in to the main plot line
+  "informationDensity": number,    // 0-10, plot/character/suspense info density
+  "estimatedDurationSec": number,  // integer seconds of screen time
+  "emotionalIntensity": number,    // 0-10
+  "adaptationValue": number,       // 0-10, keep/merge/drop signal
+  "notes": string                  // adaptation hints, may be empty
+}`;
+
+async function runChapterEventExtraction(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+  const chapterId = task.relatedObject?.id;
+  if (!chapterId) throw new Error("Task has no related chapter");
+  const chapter = db.select().from(chapters).where(eq(chapters.id, chapterId)).get();
+  if (!chapter) throw new Error(`Chapter not found: ${chapterId}`);
+
+  db.update(chapters)
+    .set({ eventState: "generating", eventError: null })
+    .where(eq(chapters.id, chapterId))
+    .run();
+
+  try {
+    const model = task.model ?? defaultTextModelName(db, task.projectId);
+    const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
+    const response = await llm.call({
+      system: EXTRACTION_SYSTEM,
+      messages: [
+        {
+          role: "user",
+          content: `Chapter ${chapter.index + 1}: ${chapter.title}\n\n${chapter.content}`,
+        },
+      ],
+      tools: [],
+      model: model ?? undefined,
+    });
+
+    const events = parseJsonArray(response.text);
+    if (events.length === 0) throw new Error("Model returned no extractable events");
+
+    // Replace, don't append — retries and re-runs must not duplicate events.
+    db.delete(chapterEvents).where(eq(chapterEvents.chapterId, chapterId)).run();
+    for (const [i, event] of events.entries()) {
+      db.insert(chapterEvents)
+        .values({
+          id: newId("evt"),
+          projectId: task.projectId,
+          chapterId,
+          order: i,
+          chapterTitle: chapter.title,
+          characters: toStringArray(event.characters),
+          coreEvent: String(event.coreEvent ?? ""),
+          mainPlotRelevance: clampScore(event.mainPlotRelevance),
+          informationDensity: clampScore(event.informationDensity),
+          estimatedDurationSec: Math.max(0, Math.round(Number(event.estimatedDurationSec) || 0)),
+          emotionalIntensity: clampScore(event.emotionalIntensity),
+          adaptationValue: clampScore(event.adaptationValue),
+          notes: String(event.notes ?? ""),
+        })
+        .run();
+    }
+
+    db.update(chapters)
+      .set({ eventState: "succeeded", eventError: null })
+      .where(eq(chapters.id, chapterId))
+      .run();
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    db.update(chapters)
+      .set({ eventState: "failed", eventError: reason })
+      .where(eq(chapters.id, chapterId))
+      .run();
+    throw err; // task center owns retry/failed bookkeeping
+  }
+}
+
+/* ── asset extraction (text LLM) ──────────────────────────────────────── */
+
+const ASSET_EXTRACTION_SYSTEM = `You extract a production asset list (characters, scenes, props) from episode scripts of a comic-drama adaptation.
+
+Rules:
+- Base everything strictly on the provided material. Never invent.
+- Sources are labeled "[EP <number>]". For each asset list every episode number it appears in.
+- Respond with ONLY a JSON array. Each element:
+{
+  "type": "character" | "scene" | "prop",
+  "name": string,
+  "description": string,   // appearance / look notes for image generation
+  "prompt": string,         // a concise image-generation prompt
+  "episodes": number[]      // episode numbers where this asset appears
+}`;
+
+const EXTRACTION_SOURCE_LIMIT = 12_000;
+
+/**
+ * Extract base assets from one or more script episodes. Assets stay
+ * project-scoped and deduplicated by name; per-episode usage is recorded in
+ * the script_episode_assets join. Without any episode scripts the worker
+ * falls back to the chapter-event digest (pre-script projects).
+ */
+async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+  const requestedIds = Array.isArray(task.payload.scriptEpisodeIds)
+    ? (task.payload.scriptEpisodeIds as string[])
+    : task.relatedObject?.kind === "script_episode"
+      ? [task.relatedObject.id]
+      : [];
+  const episodes = (
+    requestedIds.length > 0
+      ? db
+          .select()
+          .from(scriptEpisodes)
+          .where(
+            and(
+              eq(scriptEpisodes.projectId, task.projectId),
+              inArray(scriptEpisodes.id, requestedIds),
+            ),
+          )
+          .orderBy(asc(scriptEpisodes.episode))
+          .all()
+      : db
+          .select()
+          .from(scriptEpisodes)
+          .where(eq(scriptEpisodes.projectId, task.projectId))
+          .orderBy(asc(scriptEpisodes.episode))
+          .all()
+  ).filter((ep) => ep.content.trim().length > 0);
+
+  let digest: string;
+  if (episodes.length > 0) {
+    digest = episodes
+      .map(
+        (ep) => `[EP ${ep.episode}] ${ep.name}\n${truncate(ep.content, EXTRACTION_SOURCE_LIMIT)}`,
+      )
+      .join("\n\n---\n\n");
+  } else {
+    const events = db
+      .select()
+      .from(chapterEvents)
+      .where(eq(chapterEvents.projectId, task.projectId))
+      .all();
+    if (events.length === 0) {
+      throw new Error(
+        "Nothing to extract assets from — write episode scripts or run event extraction first",
+      );
+    }
+    digest = events
+      .map((e) => `- [${e.chapterTitle}] ${e.coreEvent} (characters: ${e.characters.join(", ")})`)
+      .join("\n");
+  }
+
+  const episodeByNumber = new Map(episodes.map((ep) => [ep.episode, ep]));
+  const markExtract = (state: string, error: string | null) => {
+    for (const ep of episodes) {
+      db.update(scriptEpisodes)
+        .set({ extractState: state, errorReason: error })
+        .where(eq(scriptEpisodes.id, ep.id))
+        .run();
+    }
+  };
+  markExtract("generating", null);
+
+  try {
+    const model = task.model ?? defaultTextModelName(db, task.projectId);
+    const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
+    const response = await llm.call({
+      system: ASSET_EXTRACTION_SYSTEM,
+      messages: [{ role: "user", content: digest }],
+      tools: [],
+      model: model ?? undefined,
+    });
+
+    const rows = parseJsonArray(response.text);
+    if (rows.length === 0) throw new Error("Model returned no extractable assets");
+
+    const existing = new Map(
+      db
+        .select({ id: assets.id, name: assets.name })
+        .from(assets)
+        .where(eq(assets.projectId, task.projectId))
+        .all()
+        .map((a) => [a.name, a.id]),
+    );
+    const timestamp = now();
+    for (const row of rows) {
+      const name = String(row.name ?? "").trim();
+      const type = String(row.type ?? "");
+      if (!name || !["character", "scene", "prop"].includes(type)) continue;
+
+      let assetId = existing.get(name);
+      if (!assetId) {
+        assetId = newId("ast");
+        db.insert(assets)
+          .values({
+            id: assetId,
+            projectId: task.projectId,
+            type,
+            name,
+            description: String(row.description ?? ""),
+            prompt: String(row.prompt ?? ""),
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+        existing.set(name, assetId);
+      }
+
+      // Episode usage joins — also for assets that already existed.
+      const episodeNumbers = Array.isArray(row.episodes)
+        ? row.episodes.map((n) => Number(n)).filter((n) => Number.isFinite(n))
+        : [];
+      const linkedEpisodes =
+        episodeNumbers.length > 0
+          ? episodeNumbers
+              .map((n) => episodeByNumber.get(n))
+              .filter((ep): ep is NonNullable<typeof ep> => !!ep)
+          : episodes; // unlabeled asset: assume it appears in all processed EPs
+      for (const ep of linkedEpisodes) {
+        db.insert(scriptEpisodeAssets)
+          .values({
+            id: newId("sea"),
+            projectId: task.projectId,
+            scriptEpisodeId: ep.id,
+            assetId,
+            createdAt: timestamp,
+          })
+          .onConflictDoNothing()
+          .run();
+      }
+    }
+    markExtract("succeeded", null);
+  } catch (err) {
+    markExtract("failed", err instanceof Error ? err.message : String(err));
+    throw err;
+  }
+}
+
+/* ── image generation (async-job providers) ───────────────────────────── */
+
+interface ResolvedJobProvider {
+  def: (typeof BUILTIN_PROVIDERS)[number];
+  config: typeof providerConfigs.$inferSelect;
+  modelName: string;
+}
+
+/** Resolve an enabled provider serving `kind`: explicit model → global default binding → first enabled. */
+function resolveJobProvider(
+  db: MarkArtLandDb,
+  kind: "image" | "video" | "tts",
+  modelName?: string | null,
+): ResolvedJobProvider {
+  const configs = db.select().from(providerConfigs).where(eq(providerConfigs.enabled, true)).all();
+  const enabled = new Map(configs.map((c) => [c.providerId, c]));
+
+  const candidates: ResolvedJobProvider[] = [];
+  for (const def of BUILTIN_PROVIDERS) {
+    const config = enabled.get(def.id);
+    if (!config) continue;
+    for (const m of def.models) {
+      if (m.kind === kind) candidates.push({ def, config, modelName: m.modelName });
+    }
+  }
+  if (candidates.length === 0) {
+    throw new Error(
+      `No enabled ${kind} provider. Open Settings → Model Connections and enable one first.`,
+    );
+  }
+
+  if (modelName) {
+    const match = candidates.find((c) => c.modelName === modelName);
+    if (match) return match;
+  }
+  const binding = db
+    .select()
+    .from(modelBindings)
+    .where(
+      and(
+        eq(modelBindings.kind, kind),
+        eq(modelBindings.slot, "default"),
+        isNull(modelBindings.projectId),
+      ),
+    )
+    .get();
+  if (binding) {
+    const match = candidates.find(
+      (c) => c.def.id === binding.providerId && c.modelName === binding.modelName,
+    );
+    if (match) return match;
+  }
+  const first = candidates[0];
+  if (!first) throw new Error(`No ${kind} model available`);
+  return first;
+}
+
+const POLL_INTERVAL_MS = 2000;
+const POLL_TIMEOUT_MS = 5 * 60_000;
+
+async function submitAndPoll(
+  resolved: ResolvedJobProvider,
+  payload: Record<string, unknown>,
+): Promise<string> {
+  if (resolved.def.transport === "comfyui") {
+    throw new Error(
+      "ComfyUI workflow execution is not wired into the task worker yet — use a Generic Image/Video API provider, or generate via the image-flow editor.",
+    );
+  }
+  if (resolved.def.transport !== "generic_async_job") {
+    throw new Error(`Provider ${resolved.def.id} cannot run generation jobs`);
+  }
+  const transport = createAsyncJobTransport(resolved.def, {
+    ...resolved.config,
+    lastTestAt: null,
+    lastTestOk: null,
+  });
+  const { jobId } = await transport.submit(payload);
+  const deadline = Date.now() + POLL_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await sleep(POLL_INTERVAL_MS);
+    const result = await transport.poll(jobId);
+    if (result.state === "succeeded") {
+      if (!result.resultUrl) throw new Error("Provider reported success without a result URL");
+      return result.resultUrl;
+    }
+    if (result.state === "failed") throw new Error(result.error ?? "generation failed");
+  }
+  throw new Error("Generation timed out after 5 minutes");
+}
+
+type ImageTargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow";
+
+/** One worker drives all four image targets — same job, different state rows. */
+async function runImageGeneration(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  targetKind: ImageTargetKind,
+): Promise<void> {
+  const id = task.relatedObject?.id;
+  if (!id) throw new Error("Task has no related object");
+
+  const target = imageTarget(db, targetKind, id);
+  const prompt = target.prompt();
+  if (!prompt.trim()) throw new Error("Target has no image prompt yet");
+  const referenceImages = target.referenceImages?.() ?? [];
+
+  target.setState("generating", null);
+  try {
+    const resolved = resolveJobProvider(db, "image", task.model);
+    const resultUrl = await submitAndPoll(resolved, {
+      model: resolved.modelName,
+      prompt,
+      ...(referenceImages.length > 0 ? { images: referenceImages } : {}),
+    });
+    target.finish(resultUrl);
+    recordUnitUsage(db, {
+      projectId: task.projectId,
+      source: `task:${task.type}`,
+      serviceKind: "image",
+      providerId: resolved.def.id,
+      model: resolved.modelName,
+      units: 1,
+    });
+  } catch (err) {
+    target.setState("failed", err instanceof Error ? err.message : String(err));
+    throw err;
+  }
+}
+
+/**
+ * Resolve a storyboard row's ordered reference images: the images of the
+ * assets/derived assets linked through the storyboard_assets join, in join
+ * order (the order is meaningful for identity-preserving generation).
+ */
+function storyboardReferenceImages(db: MarkArtLandDb, storyboardId: string): string[] {
+  const links = db
+    .select()
+    .from(storyboardAssets)
+    .where(eq(storyboardAssets.storyboardId, storyboardId))
+    .orderBy(asc(storyboardAssets.order))
+    .all();
+  const images: string[] = [];
+  for (const link of links) {
+    if (link.assetKind === "derived_asset") {
+      const row = db
+        .select({
+          generated: derivedAssets.generatedImagePath,
+          reference: derivedAssets.referenceImagePath,
+        })
+        .from(derivedAssets)
+        .where(eq(derivedAssets.id, link.assetId))
+        .get();
+      const path = row?.generated ?? row?.reference;
+      if (path) images.push(path);
+    } else {
+      const row = db
+        .select({ generated: assets.generatedImagePath, reference: assets.referenceImagePath })
+        .from(assets)
+        .where(eq(assets.id, link.assetId))
+        .get();
+      const path = row?.generated ?? row?.reference;
+      if (path) images.push(path);
+    }
+  }
+  return images;
+}
+
+interface ImageTargetHandle {
+  prompt: () => string;
+  /** ordered identity reference images fed to the image model */
+  referenceImages?: () => string[];
+  setState: (state: string, error: string | null) => unknown;
+  finish: (url: string) => unknown;
+}
+
+/** Uniform access to the four image-bearing tables' prompt/state/result columns. */
+function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): ImageTargetHandle {
+  switch (kind) {
+    case "asset": {
+      const row = db.select().from(assets).where(eq(assets.id, id)).get();
+      if (!row) throw new Error(`Asset not found: ${id}`);
+      return {
+        prompt: () => row.prompt || row.description,
+        setState: (state: string, error: string | null) =>
+          db
+            .update(assets)
+            .set({ generationState: state, errorReason: error, updatedAt: now() })
+            .where(eq(assets.id, id))
+            .run(),
+        finish: (url: string) =>
+          db
+            .update(assets)
+            .set({
+              generationState: "succeeded",
+              errorReason: null,
+              generatedImagePath: url,
+              updatedAt: now(),
+            })
+            .where(eq(assets.id, id))
+            .run(),
+      };
+    }
+    case "derived_asset": {
+      const row = db.select().from(derivedAssets).where(eq(derivedAssets.id, id)).get();
+      if (!row) throw new Error(`Derived asset not found: ${id}`);
+      return {
+        prompt: () => row.prompt,
+        setState: (state: string, error: string | null) =>
+          db
+            .update(derivedAssets)
+            .set({ generationState: state, errorReason: error })
+            .where(eq(derivedAssets.id, id))
+            .run(),
+        finish: (url: string) =>
+          db
+            .update(derivedAssets)
+            .set({ generationState: "succeeded", errorReason: null, generatedImagePath: url })
+            .where(eq(derivedAssets.id, id))
+            .run(),
+      };
+    }
+    case "storyboard": {
+      const row = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
+      if (!row) throw new Error(`Storyboard not found: ${id}`);
+      return {
+        prompt: () => row.visualPrompt,
+        referenceImages: () => storyboardReferenceImages(db, id),
+        setState: (state: string, error: string | null) =>
+          db
+            .update(storyboards)
+            .set({ generationState: state, failureReason: error, updatedAt: now() })
+            .where(eq(storyboards.id, id))
+            .run(),
+        finish: (url: string) =>
+          db
+            .update(storyboards)
+            .set({
+              generationState: "succeeded",
+              failureReason: null,
+              imagePath: url,
+              needsImageGeneration: false,
+              updatedAt: now(),
+            })
+            .where(eq(storyboards.id, id))
+            .run(),
+      };
+    }
+    case "image_flow": {
+      const row = db.select().from(imageFlows).where(eq(imageFlows.id, id)).get();
+      if (!row) throw new Error(`Image flow not found: ${id}`);
+      return {
+        prompt: () => row.prompt,
+        setState: (state: string, error: string | null) =>
+          db
+            .update(imageFlows)
+            .set({ state, errorReason: error })
+            .where(eq(imageFlows.id, id))
+            .run(),
+        finish: (url: string) =>
+          db
+            .update(imageFlows)
+            .set({ state: "succeeded", errorReason: null, resultImagePath: url })
+            .where(eq(imageFlows.id, id))
+            .run(),
+      };
+    }
+  }
+}
+
+/* ── video generation ─────────────────────────────────────────────────── */
+
+async function runVideoGeneration(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+  const trackId = task.relatedObject?.id;
+  if (!trackId) throw new Error("Task has no related video track");
+  const track = db.select().from(videoTracks).where(eq(videoTracks.id, trackId)).get();
+  if (!track) throw new Error(`Video track not found: ${trackId}`);
+  if (!track.prompt.trim())
+    throw new Error("Track has no video prompt — generate the prompt first");
+
+  db.update(videoTracks)
+    .set({ state: "generating", failureReason: null, updatedAt: now() })
+    .where(eq(videoTracks.id, trackId))
+    .run();
+
+  const candidateId = newId("cnd");
+  db.insert(videoCandidates)
+    .values({
+      id: candidateId,
+      trackId,
+      projectId: task.projectId,
+      state: "generating",
+      durationSec: track.durationSec,
+      createdAt: now(),
+    })
+    .run();
+
+  try {
+    const resolved = resolveJobProvider(db, "video", task.model ?? track.model);
+    // Normalized track references first (ordered, deduplicated); legacy
+    // direct keyframe fields only when no references exist yet.
+    let images = resolveTrackReferenceImages(db, trackId);
+    if (images.length === 0) {
+      images = [track.storyboardImagePath, track.lastFrameImagePath].filter(
+        (p): p is string => !!p,
+      );
+    }
+    const resultUrl = await submitAndPoll(resolved, {
+      model: resolved.modelName,
+      prompt: track.prompt,
+      duration: track.durationSec,
+      ...(images.length > 0 ? { images } : {}),
+    });
+
+    db.update(videoCandidates)
+      .set({ state: "succeeded", filePath: resultUrl })
+      .where(eq(videoCandidates.id, candidateId))
+      .run();
+    db.update(videoTracks)
+      .set({
+        state: "succeeded",
+        failureReason: null,
+        selectedCandidateId: track.selectedCandidateId ?? candidateId,
+        updatedAt: now(),
+      })
+      .where(eq(videoTracks.id, trackId))
+      .run();
+    recordUnitUsage(db, {
+      projectId: task.projectId,
+      source: `task:${task.type}`,
+      serviceKind: "video",
+      providerId: resolved.def.id,
+      model: resolved.modelName,
+      units: track.durationSec,
+    });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    db.update(videoCandidates)
+      .set({ state: "failed", errorReason: reason })
+      .where(eq(videoCandidates.id, candidateId))
+      .run();
+    db.update(videoTracks)
+      .set({ state: "failed", failureReason: reason, updatedAt: now() })
+      .where(eq(videoTracks.id, trackId))
+      .run();
+    throw err;
+  }
+}
+
+/**
+ * Resolve a track's normalized media references to image file paths, in
+ * reference order: storyboard images via the storyboard row, asset and
+ * derived-asset references via their generated (or uploaded) image. Audio
+ * references carry no image and are skipped here.
+ */
+function resolveTrackReferenceImages(db: MarkArtLandDb, trackId: string): string[] {
+  const refs = db
+    .select()
+    .from(videoTrackReferences)
+    .where(eq(videoTrackReferences.videoTrackId, trackId))
+    .orderBy(asc(videoTrackReferences.order))
+    .all();
+  const images: string[] = [];
+  for (const ref of refs) {
+    let path: string | null | undefined;
+    switch (ref.sourceKind) {
+      case "storyboard_image":
+        path = db
+          .select({ imagePath: storyboards.imagePath })
+          .from(storyboards)
+          .where(eq(storyboards.id, ref.sourceId))
+          .get()?.imagePath;
+        break;
+      case "asset": {
+        const row = db
+          .select({ generated: assets.generatedImagePath, reference: assets.referenceImagePath })
+          .from(assets)
+          .where(eq(assets.id, ref.sourceId))
+          .get();
+        path = row?.generated ?? row?.reference;
+        break;
+      }
+      case "derived_asset": {
+        const row = db
+          .select({
+            generated: derivedAssets.generatedImagePath,
+            reference: derivedAssets.referenceImagePath,
+          })
+          .from(derivedAssets)
+          .where(eq(derivedAssets.id, ref.sourceId))
+          .get();
+        path = row?.generated ?? row?.reference;
+        break;
+      }
+      default:
+        break;
+    }
+    if (path && !images.includes(path)) images.push(path);
+  }
+  return images;
+}
+
+/* ── video prompt generation (pure reformat, no LLM) ──────────────────── */
+
+async function runVideoPromptGeneration(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+  const trackId = task.relatedObject?.id;
+  if (!trackId) throw new Error("Task has no related video track");
+  const track = db.select().from(videoTracks).where(eq(videoTracks.id, trackId)).get();
+  if (!track) throw new Error(`Video track not found: ${trackId}`);
+
+  // A track aggregates the ordered storyboard rows of its group; tracks
+  // created before the join table existed fall back to the legacy 1:1 link.
+  const memberIds = db
+    .select({ storyboardId: videoTrackStoryboards.storyboardId })
+    .from(videoTrackStoryboards)
+    .where(eq(videoTrackStoryboards.videoTrackId, trackId))
+    .orderBy(asc(videoTrackStoryboards.order))
+    .all()
+    .map((m) => m.storyboardId);
+  if (memberIds.length === 0 && track.storyboardId) memberIds.push(track.storyboardId);
+  if (memberIds.length === 0) throw new Error("Track is not linked to any storyboard");
+
+  const rows = memberIds.map((id) => {
+    const row = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
+    if (!row) throw new Error(`Storyboard not found: ${id}`);
+    return row;
+  });
+
+  const resolved = resolveJobProvider(db, "video", task.model ?? track.model);
+  const videoModel = resolved.def.models.find(
+    (m) => m.kind === "video" && m.modelName === resolved.modelName,
+  );
+  const format = (
+    videoModel && "promptFormat" in videoModel ? videoModel.promptFormat : "first_frame"
+  ) as VideoPromptFormat;
+
+  const totalDuration = rows.reduce((sum, row) => sum + (row.durationSec || 0), 0);
+  const durationSec = totalDuration > 0 ? totalDuration : track.durationSec;
+  const firstRow = rows[0];
+  const lastRow = rows[rows.length - 1];
+  const firstFramePath = firstRow?.imagePath ?? track.storyboardImagePath;
+  const lastFramePath = (rows.length > 1 ? lastRow?.imagePath : null) ?? track.lastFrameImagePath;
+
+  // One prompt segment per storyboard row, in track order; identity
+  // references come from each row's ordered storyboard_assets join.
+  const segments: string[] = [];
+  const referenceImagePaths: string[] = [];
+  const referencedAssetIds: string[] = [];
+  for (const row of rows) {
+    const desc = VideoDescSchema.parse(row.videoDesc);
+    const linkedAssetIds =
+      db
+        .select({ assetId: storyboardAssets.assetId })
+        .from(storyboardAssets)
+        .where(eq(storyboardAssets.storyboardId, row.id))
+        .orderBy(asc(storyboardAssets.order))
+        .all()
+        .map((l) => l.assetId) ?? [];
+    const assetIds = linkedAssetIds.length > 0 ? linkedAssetIds : desc.assetIds;
+    const assetNames = assetIds.map(
+      (id) =>
+        db.select({ name: assets.name }).from(assets).where(eq(assets.id, id)).get()?.name ?? id,
+    );
+    for (const id of assetIds) {
+      if (!referencedAssetIds.includes(id)) referencedAssetIds.push(id);
+    }
+    for (const path of storyboardReferenceImages(db, row.id)) {
+      if (!referenceImagePaths.includes(path)) referenceImagePaths.push(path);
+    }
+    const built = buildVideoPrompt(format, {
+      desc,
+      assetNames,
+      durationSec: row.durationSec || durationSec,
+      firstFramePath,
+      lastFramePath,
+      referenceImagePaths,
+    });
+    segments.push(
+      rows.length > 1
+        ? `[Shot ${segments.length + 1}, ${row.durationSec}s] ${built.prompt}`
+        : built.prompt,
+    );
+  }
+  const prompt = segments.join("\n");
+
+  db.update(videoTracks)
+    .set({
+      prompt,
+      model: resolved.modelName,
+      durationSec,
+      storyboardImagePath: firstFramePath ?? track.storyboardImagePath,
+      lastFrameImagePath: lastFramePath ?? track.lastFrameImagePath,
+      referenceAssetIds: referencedAssetIds,
+      updatedAt: now(),
+    })
+    .where(eq(videoTracks.id, trackId))
+    .run();
+
+  // Persist the gathered inputs as normalized track references (audio
+  // bindings are preserved — only visual references are rebuilt here).
+  db.delete(videoTrackReferences)
+    .where(
+      and(
+        eq(videoTrackReferences.videoTrackId, trackId),
+        inArray(videoTrackReferences.sourceKind, ["asset", "derived_asset", "storyboard_image"]),
+      ),
+    )
+    .run();
+  let order = 0;
+  for (const [i, row] of rows.entries()) {
+    if (!row.imagePath) continue;
+    const role = i === 0 ? "first_frame" : i === rows.length - 1 ? "last_frame" : "reference_image";
+    db.insert(videoTrackReferences)
+      .values({
+        id: newId("vtr"),
+        projectId: task.projectId,
+        videoTrackId: trackId,
+        sourceKind: "storyboard_image",
+        sourceId: row.id,
+        role,
+        order: order++,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
+  for (const assetId of referencedAssetIds) {
+    db.insert(videoTrackReferences)
+      .values({
+        id: newId("vtr"),
+        projectId: task.projectId,
+        videoTrackId: trackId,
+        sourceKind: "asset",
+        sourceId: assetId,
+        role: "reference_image",
+        order: order++,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
+}
+
+/* ── voice binding (deterministic matching, no LLM) ───────────────────── */
+
+async function runVoiceBinding(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+  const assetId = task.relatedObject?.id;
+  if (!assetId) throw new Error("Task has no related character asset");
+  const asset = db.select().from(assets).where(eq(assets.id, assetId)).get();
+  if (!asset) throw new Error(`Asset not found: ${assetId}`);
+
+  db.update(assets).set({ voiceBindState: "generating" }).where(eq(assets.id, assetId)).run();
+  try {
+    const resolved = resolveJobProvider(db, "tts", task.model);
+    const ttsModel = resolved.def.models.find(
+      (m) => m.kind === "tts" && m.modelName === resolved.modelName,
+    );
+    const voices = ttsModel && "voices" in ttsModel ? ttsModel.voices : [];
+
+    const bio = db
+      .select()
+      .from(characterBios)
+      .where(and(eq(characterBios.projectId, task.projectId), eq(characterBios.name, asset.name)))
+      .get();
+    const voice = matchVoice(
+      {
+        name: asset.name,
+        gender: bio?.gender ?? "",
+        age: bio?.age ?? "",
+        personality: bio?.personality ?? "",
+        identity: bio?.identity ?? "",
+        description: asset.description,
+      },
+      voices,
+    );
+    if (!voice) throw new Error("No suitable voice found in the enabled TTS provider");
+
+    db.update(assets)
+      .set({ voiceId: voice.voiceId, voiceBindState: "succeeded", updatedAt: now() })
+      .where(eq(assets.id, assetId))
+      .run();
+    db.insert(audioBindings)
+      .values({
+        id: newId("abd"),
+        projectId: task.projectId,
+        characterAssetId: assetId,
+        ttsModel: resolved.modelName,
+        voiceId: voice.voiceId,
+        matchedOn: { gender: bio?.gender ?? "", age: bio?.age ?? "" },
+        state: "succeeded",
+        createdAt: now(),
+      })
+      .run();
+  } catch (err) {
+    db.update(assets).set({ voiceBindState: "failed" }).where(eq(assets.id, assetId)).run();
+    throw err;
+  }
+}
+
+/* ── shared parsing helpers ───────────────────────────────────────────── */
+
+/** Parse a JSON array out of model text, tolerating fences and surrounding prose. */
+function parseJsonArray(text: string): Record<string, unknown>[] {
+  const cleaned = text.replace(/```(?:json)?/g, "").trim();
+  const start = cleaned.indexOf("[");
+  const end = cleaned.lastIndexOf("]");
+  if (start === -1 || end <= start) {
+    throw new Error(`Model response contained no JSON array: ${truncate(cleaned, 200)}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned.slice(start, end + 1));
+  } catch (err) {
+    throw new Error(`Failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!Array.isArray(parsed)) throw new Error("Result is not a JSON array");
+  return parsed.filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null);
+}
+
+function toStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((v) => String(v)).filter(Boolean);
+  if (typeof value === "string" && value.trim()) return value.split(/[,、，]/).map((s) => s.trim());
+  return [];
+}
+
+function clampScore(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(10, Math.max(0, n));
+}
+
+function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

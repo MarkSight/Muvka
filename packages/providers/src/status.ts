@@ -1,0 +1,66 @@
+import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+
+export type ConnectionState = "connected" | "disconnected" | "unknown";
+
+export interface ConnectionStatus {
+  providerId: string;
+  providerName: string;
+  state: ConnectionState;
+  detail: string;
+}
+
+/**
+ * Cheap reachability probe per transport. Local servers (LM Studio, ComfyUI)
+ * get a real HTTP ping; remote API providers report "unknown" rather than
+ * burning quota — a configured key is treated as good enough for the
+ * indicator until a real call proves otherwise.
+ */
+export async function checkConnection(
+  def: ProviderDef,
+  config: ProviderConfig,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 2000,
+): Promise<ConnectionStatus> {
+  const base = { providerId: def.id, providerName: def.name };
+  const baseUrl = (config.inputValues.baseUrl || def.endpoints.baseUrl).replace(/\/$/, "");
+
+  async function ping(url: string, headers?: Record<string, string>): Promise<ConnectionStatus> {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const res = await fetchImpl(url, { headers, signal: controller.signal });
+      clearTimeout(timer);
+      return res.ok
+        ? { ...base, state: "connected", detail: `${res.status}` }
+        : { ...base, state: "disconnected", detail: `HTTP ${res.status}` };
+    } catch (err) {
+      return {
+        ...base,
+        state: "disconnected",
+        detail: err instanceof Error ? err.message : "unreachable",
+      };
+    }
+  }
+
+  switch (def.transport) {
+    case "openai_compatible": {
+      if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
+      const headers = config.inputValues.apiKey
+        ? { Authorization: `Bearer ${config.inputValues.apiKey}` }
+        : undefined;
+      return ping(`${baseUrl}/models`, headers);
+    }
+    case "comfyui": {
+      if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
+      return ping(`${baseUrl}/system_stats`);
+    }
+    case "anthropic":
+      return config.inputValues.apiKey
+        ? { ...base, state: "unknown", detail: "key configured" }
+        : { ...base, state: "disconnected", detail: "no API key" };
+    default:
+      return config.inputValues.apiKey || baseUrl
+        ? { ...base, state: "unknown", detail: "configured" }
+        : { ...base, state: "disconnected", detail: "not configured" };
+  }
+}

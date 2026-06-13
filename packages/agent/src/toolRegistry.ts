@@ -1,0 +1,161 @@
+import { z } from "zod";
+import { zodToJsonSchema } from "zod-to-json-schema";
+import type { SerializedTool, ToolContext, ToolDef } from "./types.js";
+
+/**
+ * Minimal core toolset. Tool count is deliberately small: comic-drama
+ * capabilities live in skills behind the invoke_skill meta-tool, so the
+ * serialized tool schemas — part of the cached prefix — stay tiny and stable.
+ */
+export class ToolRegistry {
+  private tools = new Map<string, ToolDef<any>>();
+
+  register(tool: ToolDef<any>): void {
+    if (this.tools.has(tool.name)) throw new Error(`Duplicate tool: ${tool.name}`);
+    this.tools.set(tool.name, tool);
+  }
+
+  get(name: string): ToolDef<any> | undefined {
+    return this.tools.get(name);
+  }
+
+  list(): ToolDef<any>[] {
+    return [...this.tools.values()];
+  }
+
+  /** Stable serialization — same input always yields the same JSON (cache!). */
+  serialize(): SerializedTool[] {
+    return this.list().map((t) => ({
+      name: t.name,
+      description: t.description,
+      parameters: zodToJsonSchema(t.parameters, { $refStrategy: "none" }) as Record<
+        string,
+        unknown
+      >,
+    }));
+  }
+
+  async execute(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
+    const tool = this.tools.get(name);
+    if (!tool) return { error: `Unknown tool: ${name}` };
+    const parsed = tool.parameters.safeParse(args);
+    if (!parsed.success) return { error: `Invalid arguments for ${name}: ${parsed.error.message}` };
+    try {
+      return await tool.execute(parsed.data, ctx);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+}
+
+/** The state kinds readable/writable through project-state tools. */
+const StateKind = z.enum([
+  "script_workspace",
+  "script_episode",
+  "script_episodes",
+  // alias of episode_production_workspace — kept for older skill text;
+  // both require a scriptEpisodeId
+  "production_workspace",
+  "episode_production_workspace",
+  "script_episode_assets",
+  "chapter_events",
+  "chapters",
+  "character_bios",
+  "worldbuilding",
+  "episode_outlines",
+  "assets",
+  "derived_assets",
+  "storyboards",
+  "storyboard_assets",
+  "video_tracks",
+  "video_track_storyboards",
+  "video_track_references",
+  "director_style",
+  "genre_strategy",
+  "creative_memory",
+  "tasks",
+]);
+
+export function buildCoreTools(): ToolDef<any>[] {
+  return [
+    {
+      name: "read_project_state",
+      description:
+        "Read structured project state (script episodes, planning workspaces, events, assets, storyboards, tracks, memory…). Production state (episode_production_workspace, storyboards, video_tracks) is scoped to one script episode — pass { scriptEpisodeId } in query. Use this instead of asking the user to paste content.",
+      parameters: z.object({
+        kind: StateKind,
+        query: z
+          .record(z.unknown())
+          .optional()
+          .describe("Filter, e.g. { ids: [...], episode: 3, scriptEpisodeId: 'sep_…' }"),
+      }),
+      execute: (args, ctx) => ctx.state.read(args.kind, args.query),
+    },
+    {
+      name: "write_project_state",
+      description:
+        "Create or update structured project state. Writes are versioned; previous versions remain available for rollback. Supports upserting script episodes (kind=script_episode, by episode/name), episode production workspaces (kind=episode_production_workspace, requires scriptEpisodeId + kind), storyboard rows, asset/storyboard/track join relations, and video tracks.",
+      parameters: z.object({
+        kind: StateKind,
+        data: z.record(z.unknown()),
+      }),
+      execute: (args, ctx) => ctx.state.write(args.kind, args.data),
+    },
+    {
+      name: "search_creative_memory",
+      description:
+        "Search project-level creative memory: user preferences, character consistency rules, style locks, model habits, revision feedback.",
+      parameters: z.object({ query: z.string() }),
+      execute: (args, ctx) => ctx.state.searchMemory(args.query),
+    },
+    {
+      name: "create_generation_task",
+      description:
+        "Enqueue an asynchronous generation task (asset image, derived asset, storyboard image, image flow, video prompt, video, voice binding, export). Returns the task id; poll via read_project_state kind=tasks.",
+      parameters: z.object({
+        type: z.string(),
+        relatedObject: z.object({ kind: z.string(), id: z.string() }).nullable().default(null),
+        model: z.string().nullable().default(null),
+        description: z.string().default(""),
+        payload: z.record(z.unknown()).default({}),
+      }),
+      execute: (args, ctx) => ctx.state.createTask(args),
+    },
+    {
+      name: "manage_todos",
+      description: "Maintain the working todo list for the current creative goal.",
+      parameters: z.object({
+        action: z.enum(["set", "check", "clear", "list"]),
+        items: z.array(z.string()).default([]),
+      }),
+      execute: async (args, ctx) =>
+        ctx.state.write("creative_memory", {
+          kind: "todo",
+          action: args.action,
+          items: args.items,
+        }),
+    },
+    {
+      name: "request_user_feedback",
+      description:
+        "Ask the user a clarifying question when a creative decision is genuinely theirs. Provide short choices so the UI can render clickable options.",
+      parameters: z.object({
+        question: z.string(),
+        choices: z
+          .array(
+            z.object({
+              label: z.string(),
+              value: z.string(),
+            }),
+          )
+          .default([]),
+      }),
+      execute: async (args) => ({
+        pendingUserQuestion: {
+          question: args.question,
+          choices: args.choices,
+        },
+      }),
+    },
+  ];
+}

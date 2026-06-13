@@ -1,0 +1,156 @@
+import { z } from "zod";
+import { ModelKind, VideoPromptFormat } from "./enums.js";
+
+/**
+ * Provider configs are fully declarative and validated against this closed
+ * schema. There is no vendor-supplied executable code: the `transport` field
+ * selects one of the built-in transport strategies implemented inside
+ * @markartland/providers, which keeps third-party provider definitions from
+ * ever executing arbitrary code.
+ */
+
+export const TextModelDefSchema = z.object({
+  kind: z.literal("text"),
+  name: z.string(),
+  modelName: z.string(),
+  supportsThinking: z.boolean().default(false),
+  contextWindow: z.number().int().positive().default(128_000),
+  maxOutputTokens: z.number().int().positive().default(8192),
+  supportsPromptCache: z.boolean().default(false),
+});
+
+export const ImageModelDefSchema = z.object({
+  kind: z.literal("image"),
+  name: z.string(),
+  modelName: z.string(),
+  modes: z.array(z.enum(["text", "single_image", "multi_reference"])).default(["text"]),
+  aspectRatios: z.array(z.string()).default(["1:1", "9:16", "16:9"]),
+});
+
+export const VideoModelDefSchema = z.object({
+  kind: z.literal("video"),
+  name: z.string(),
+  modelName: z.string(),
+  promptFormat: VideoPromptFormat,
+  maxReferenceImages: z.number().int().nonnegative().default(0),
+  supportsAudio: z.boolean().default(false),
+  durations: z.array(z.number()).default([5]),
+  resolutions: z.array(z.string()).default(["720p"]),
+});
+
+export const TtsModelDefSchema = z.object({
+  kind: z.literal("tts"),
+  name: z.string(),
+  modelName: z.string(),
+  voices: z
+    .array(
+      z.object({
+        title: z.string(),
+        voiceId: z.string(),
+        gender: z.string().default(""),
+        ageHint: z.string().default(""),
+        styleHint: z.string().default(""),
+      }),
+    )
+    .default([]),
+});
+
+export const ModelDefSchema = z.discriminatedUnion("kind", [
+  TextModelDefSchema,
+  ImageModelDefSchema,
+  VideoModelDefSchema,
+  TtsModelDefSchema,
+]);
+export type ModelDef = z.infer<typeof ModelDefSchema>;
+
+/** Closed set of transport strategies — the sandbox boundary. */
+export const TransportKind = z.enum([
+  "openai_compatible",
+  "anthropic",
+  "openai_image",
+  "generic_async_job",
+  "generic_tts",
+  "comfyui",
+]);
+export type TransportKind = z.infer<typeof TransportKind>;
+
+export const ProviderDefSchema = z.object({
+  id: z.string(),
+  version: z.string().default("1.0"),
+  name: z.string(),
+  description: z.string().default(""),
+  transport: TransportKind,
+  /** user-supplied connection inputs */
+  inputs: z
+    .array(
+      z.object({
+        key: z.string(),
+        label: z.string(),
+        type: z.enum(["text", "password", "url"]),
+        required: z.boolean().default(true),
+        placeholder: z.string().default(""),
+      }),
+    )
+    .default([]),
+  /** declarative request mapping for generic_async_job / generic_tts transports */
+  endpoints: z
+    .object({
+      baseUrl: z.string().default(""),
+      submitPath: z.string().default(""),
+      pollPath: z.string().default(""),
+      authHeader: z.string().default("Authorization"),
+      authPrefix: z.string().default("Bearer "),
+    })
+    .default({}),
+  models: z.array(ModelDefSchema).default([]),
+});
+export type ProviderDef = z.infer<typeof ProviderDefSchema>;
+
+/** Per-user stored configuration of a provider (key values, enablement). */
+export const ProviderConfigSchema = z.object({
+  id: z.string(),
+  providerId: z.string(),
+  enabled: z.boolean().default(false),
+  inputValues: z.record(z.string()).default({}),
+  /** which models the user enabled, keyed by modelName */
+  enabledModels: z.array(z.string()).default([]),
+  lastTestAt: z.number().nullable().default(null),
+  lastTestOk: z.boolean().nullable().default(null),
+});
+export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
+
+/** Binding of a capability slot to a concrete provider/model. */
+export const ModelBindingSchema = z.object({
+  id: z.string(),
+  /** null = global default, otherwise project-scoped override */
+  projectId: z.string().nullable().default(null),
+  kind: ModelKind,
+  /** capability slot, e.g. "script_writing", "storyboard_image", "main_agent" */
+  slot: z.string(),
+  providerId: z.string(),
+  modelName: z.string(),
+});
+export type ModelBinding = z.infer<typeof ModelBindingSchema>;
+
+/** A registered ComfyUI workflow API file (multiple files supported). */
+export const ComfyApiFileSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1),
+  /** which model kind this workflow serves */
+  kind: z.enum(["image", "video"]),
+  /** raw API-format workflow JSON as exported from the workflow editor */
+  json: z.string(),
+  createdAt: z.number(),
+});
+export type ComfyApiFile = z.infer<typeof ComfyApiFileSchema>;
+
+/** Global agent orchestration settings (stored in the settings table). */
+export const AgentSettingsSchema = z.object({
+  defaultTextModel: z.string().nullable().default(null),
+  subagentModel: z.string().nullable().default(null),
+  compressionThreshold: z.number().int().positive().default(80_000),
+  keepRecent: z.number().int().positive().default(8),
+  idleAfterMs: z.number().int().positive().default(90_000),
+  maxToolRounds: z.number().int().positive().default(24),
+});
+export type AgentSettings = z.infer<typeof AgentSettingsSchema>;

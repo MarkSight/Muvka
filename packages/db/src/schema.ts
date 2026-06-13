@@ -1,0 +1,709 @@
+import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+// JSON columns are stored as text with drizzle's json mode; all
+// project-scoped tables carry projectId for project isolation.
+
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  locale: text("locale").notNull().default("en"),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const projects = sqliteTable(
+  "projects",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    name: text("name").notNull(),
+    intro: text("intro").notNull().default(""),
+    projectType: text("project_type").notNull().default("comic_drama"),
+    artStyle: text("art_style").notNull().default(""),
+    directorStyleId: text("director_style_id"),
+    genre: text("genre").notNull().default(""),
+    episodeCount: integer("episode_count").notNull().default(60),
+    episodeDurationSec: integer("episode_duration_sec").notNull().default(90),
+    videoRatio: text("video_ratio").notNull().default("9:16"),
+    imageQuality: text("image_quality").notNull().default("standard"),
+    defaultTextModel: text("default_text_model"),
+    defaultImageModel: text("default_image_model"),
+    defaultVideoModel: text("default_video_model"),
+    defaultTtsModel: text("default_tts_model"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("projects_user_idx").on(t.userId)],
+);
+
+export const settings = sqliteTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+});
+
+export const novels = sqliteTable(
+  "novels",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id),
+    title: text("title").notNull(),
+    author: text("author").notNull().default(""),
+    sourcePath: text("source_path"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("novels_project_idx").on(t.projectId)],
+);
+
+export const chapters = sqliteTable(
+  "chapters",
+  {
+    id: text("id").primaryKey(),
+    novelId: text("novel_id")
+      .notNull()
+      .references(() => novels.id),
+    projectId: text("project_id").notNull(),
+    index: integer("idx").notNull(),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    wordCount: integer("word_count").notNull().default(0),
+    eventState: text("event_state").notNull().default("idle"),
+    eventError: text("event_error"),
+  },
+  (t) => [index("chapters_novel_idx").on(t.novelId), index("chapters_project_idx").on(t.projectId)],
+);
+
+export const chapterEvents = sqliteTable(
+  "chapter_events",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    chapterId: text("chapter_id")
+      .notNull()
+      .references(() => chapters.id),
+    order: integer("ord").notNull(),
+    chapterTitle: text("chapter_title").notNull(),
+    characters: text("characters", { mode: "json" }).notNull().$type<string[]>().default([]),
+    coreEvent: text("core_event").notNull(),
+    mainPlotRelevance: real("main_plot_relevance").notNull().default(0),
+    informationDensity: real("information_density").notNull().default(0),
+    estimatedDurationSec: integer("estimated_duration_sec").notNull().default(0),
+    emotionalIntensity: real("emotional_intensity").notNull().default(0),
+    adaptationValue: real("adaptation_value").notNull().default(0),
+    notes: text("notes").notNull().default(""),
+  },
+  (t) => [index("events_project_idx").on(t.projectId), index("events_chapter_idx").on(t.chapterId)],
+);
+
+export const scriptWorkspaces = sqliteTable(
+  "script_workspaces",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    // skeleton | strategy — project-level planning documents only.
+    // ("script" rows are legacy; converted into script_episodes at startup.)
+    kind: text("kind").notNull(),
+    content: text("content").notNull().default(""),
+    structured: text("structured", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    version: integer("version").notNull().default(0),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("script_ws_unique").on(t.projectId, t.kind)],
+);
+
+/**
+ * One generated episode script (Project 1:N ScriptEpisode). Every
+ * <scriptItem name="…"> the script-content skill emits becomes one row.
+ * All episode-scoped production state hangs off this table's id.
+ */
+export const scriptEpisodes = sqliteTable(
+  "script_episodes",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    /** display/order number; relations key on id */
+    episode: integer("episode").notNull().default(1),
+    name: text("name").notNull().default(""),
+    content: text("content").notNull().default(""),
+    structured: text("structured", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    /** asset extraction lifecycle for this episode */
+    extractState: text("extract_state").notNull().default("idle"),
+    errorReason: text("error_reason"),
+    version: integer("version").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    index("script_episodes_project_idx").on(t.projectId),
+    index("script_episodes_ep_idx").on(t.projectId, t.episode),
+  ],
+);
+
+/** Episode-scoped production workspaces (ScriptEpisode 1:N workspace kinds). */
+export const episodeProductionWorkspaces = sqliteTable(
+  "episode_production_workspaces",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    scriptEpisodeId: text("script_episode_id")
+      .notNull()
+      .references(() => scriptEpisodes.id),
+    // shooting_plan | asset_list | storyboard_table | storyboard_panel | video_tracks
+    kind: text("kind").notNull(),
+    content: text("content").notNull().default(""),
+    structured: text("structured", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    version: integer("version").notNull().default(0),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("ep_prod_ws_unique").on(t.projectId, t.scriptEpisodeId, t.kind),
+    index("ep_prod_ws_project_idx").on(t.projectId),
+  ],
+);
+
+export const characterBios = sqliteTable(
+  "character_bios",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    name: text("name").notNull(),
+    gender: text("gender").notNull().default(""),
+    age: text("age").notNull().default(""),
+    identity: text("identity").notNull().default(""),
+    personality: text("personality").notNull().default(""),
+    appearance: text("appearance").notNull().default(""),
+    arc: text("arc").notNull().default(""),
+    speechStyle: text("speech_style").notNull().default(""),
+    bio: text("bio").notNull().default(""),
+  },
+  (t) => [index("bios_project_idx").on(t.projectId)],
+);
+
+export const worldbuilding = sqliteTable(
+  "worldbuilding",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    title: text("title").notNull(),
+    category: text("category").notNull().default("general"),
+    content: text("content").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("world_project_idx").on(t.projectId)],
+);
+
+export const episodeOutlines = sqliteTable(
+  "episode_outlines",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    episode: integer("episode").notNull(),
+    title: text("title").notNull().default(""),
+    summary: text("summary").notNull().default(""),
+    hook: text("hook").notNull().default(""),
+    paywallPoint: integer("paywall_point", { mode: "boolean" }).notNull().default(false),
+    coveredEventIds: text("covered_event_ids", { mode: "json" })
+      .notNull()
+      .$type<string[]>()
+      .default([]),
+    durationSec: integer("duration_sec").notNull().default(0),
+  },
+  (t) => [index("outlines_project_idx").on(t.projectId)],
+);
+
+export const productionWorkspaces = sqliteTable(
+  "production_workspaces",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    // shooting_plan | asset_list | storyboard_table | storyboard_panel | video_tracks
+    kind: text("kind").notNull(),
+    content: text("content").notNull().default(""),
+    structured: text("structured", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    version: integer("version").notNull().default(0),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("prod_ws_unique").on(t.projectId, t.kind)],
+);
+
+export const assets = sqliteTable(
+  "assets",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    type: text("type").notNull(), // character | scene | prop | clip | audio
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    prompt: text("prompt").notNull().default(""),
+    referenceImagePath: text("reference_image_path"),
+    generatedImagePath: text("generated_image_path"),
+    generationState: text("generation_state").notNull().default("idle"),
+    errorReason: text("error_reason"),
+    relatedScriptIds: text("related_script_ids", { mode: "json" })
+      .notNull()
+      .$type<string[]>()
+      .default([]),
+    relatedStoryboardIds: text("related_storyboard_ids", { mode: "json" })
+      .notNull()
+      .$type<string[]>()
+      .default([]),
+    voiceId: text("voice_id"),
+    voiceBindState: text("voice_bind_state").notNull().default("idle"),
+    filePath: text("file_path"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("assets_project_idx").on(t.projectId), index("assets_type_idx").on(t.type)],
+);
+
+export const derivedAssets = sqliteTable(
+  "derived_assets",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    baseAssetId: text("base_asset_id")
+      .notNull()
+      .references(() => assets.id),
+    kind: text("kind").notNull(),
+    name: text("name").notNull(),
+    prompt: text("prompt").notNull().default(""),
+    referenceImagePath: text("reference_image_path"),
+    generatedImagePath: text("generated_image_path"),
+    generationState: text("generation_state").notNull().default("idle"),
+    errorReason: text("error_reason"),
+    usageScenario: text("usage_scenario").notNull().default(""),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    index("derived_project_idx").on(t.projectId),
+    index("derived_base_idx").on(t.baseAssetId),
+  ],
+);
+
+/**
+ * ScriptEpisode N:N Asset usage join (replaces assets.relatedScriptIds JSON).
+ * assetId points at assets.id or derived_assets.id depending on assetKind,
+ * so it carries no single foreign key.
+ */
+export const scriptEpisodeAssets = sqliteTable(
+  "script_episode_assets",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    scriptEpisodeId: text("script_episode_id")
+      .notNull()
+      .references(() => scriptEpisodes.id),
+    assetId: text("asset_id").notNull(),
+    assetKind: text("asset_kind").notNull().default("asset"), // asset | derived_asset
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("sea_unique").on(t.scriptEpisodeId, t.assetId, t.assetKind),
+    index("sea_project_idx").on(t.projectId),
+    index("sea_asset_idx").on(t.assetId),
+  ],
+);
+
+export const imageFlows = sqliteTable(
+  "image_flows",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    name: text("name").notNull().default(""),
+    referenceImagePaths: text("reference_image_paths", { mode: "json" })
+      .notNull()
+      .$type<string[]>()
+      .default([]),
+    prompt: text("prompt").notNull(),
+    model: text("model").notNull(),
+    aspectRatio: text("aspect_ratio").notNull().default("9:16"),
+    quality: text("quality").notNull().default("standard"),
+    styleNote: text("style_note").notNull().default(""),
+    resultImagePath: text("result_image_path"),
+    state: text("state").notNull().default("idle"),
+    errorReason: text("error_reason"),
+    targetKind: text("target_kind"),
+    targetId: text("target_id"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("flows_project_idx").on(t.projectId)],
+);
+
+export const audioBindings = sqliteTable(
+  "audio_bindings",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    characterAssetId: text("character_asset_id").notNull(),
+    audioAssetId: text("audio_asset_id"),
+    ttsModel: text("tts_model"),
+    voiceId: text("voice_id"),
+    matchedOn: text("matched_on", { mode: "json" })
+      .notNull()
+      .$type<Record<string, string>>()
+      .default({}),
+    state: text("state").notNull().default("idle"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("audio_bind_project_idx").on(t.projectId)],
+);
+
+export const storyboards = sqliteTable(
+  "storyboards",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    /** durable owner: the script episode this row was generated from */
+    scriptEpisodeId: text("script_episode_id"),
+    /** display/order only — the relational key is scriptEpisodeId */
+    episode: integer("episode").notNull().default(1),
+    sceneNo: integer("scene_no").notNull().default(0),
+    order: integer("ord").notNull(),
+    durationSec: real("duration_sec").notNull().default(3),
+    trackId: text("track_id"),
+    visualPrompt: text("visual_prompt").notNull().default(""),
+    videoDesc: text("video_desc", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    relatedAssetIds: text("related_asset_ids", { mode: "json" })
+      .notNull()
+      .$type<string[]>()
+      .default([]),
+    imagePath: text("image_path"),
+    needsImageGeneration: integer("needs_image_generation", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    generationState: text("generation_state").notNull().default("idle"),
+    failureReason: text("failure_reason"),
+    retries: text("retries", { mode: "json" })
+      .notNull()
+      .$type<{ at: number; reason: string }[]>()
+      .default([]),
+    subtitle: text("subtitle").notNull().default(""),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    index("storyboards_project_idx").on(t.projectId),
+    index("storyboards_episode_idx").on(t.projectId, t.episode),
+    index("storyboards_script_ep_idx").on(t.scriptEpisodeId),
+  ],
+);
+
+/**
+ * Ordered StoryboardRow N:N Asset join (replaces relatedAssetIds JSON).
+ * Storyboard image generation feeds linked asset images as reference images
+ * in `order`. assetId points at assets.id or derived_assets.id by assetKind.
+ */
+export const storyboardAssets = sqliteTable(
+  "storyboard_assets",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    storyboardId: text("storyboard_id")
+      .notNull()
+      .references(() => storyboards.id),
+    assetId: text("asset_id").notNull(),
+    assetKind: text("asset_kind").notNull().default("asset"), // asset | derived_asset
+    order: integer("ord").notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex("sba_unique").on(t.storyboardId, t.assetId, t.assetKind),
+    index("sba_project_idx").on(t.projectId),
+  ],
+);
+
+export const videoTracks = sqliteTable(
+  "video_tracks",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    /** durable owner: the script episode this track belongs to */
+    scriptEpisodeId: text("script_episode_id"),
+    order: integer("ord").notNull(),
+    /** legacy single-storyboard link; new code uses video_track_storyboards */
+    storyboardId: text("storyboard_id"),
+    prompt: text("prompt").notNull().default(""),
+    referenceAssetIds: text("reference_asset_ids", { mode: "json" })
+      .notNull()
+      .$type<string[]>()
+      .default([]),
+    storyboardImagePath: text("storyboard_image_path"),
+    lastFrameImagePath: text("last_frame_image_path"),
+    durationSec: real("duration_sec").notNull().default(5),
+    model: text("model"),
+    selectedCandidateId: text("selected_candidate_id"),
+    state: text("state").notNull().default("idle"),
+    failureReason: text("failure_reason"),
+    audioAssetIds: text("audio_asset_ids", { mode: "json" })
+      .notNull()
+      .$type<string[]>()
+      .default([]),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    index("tracks_project_idx").on(t.projectId),
+    index("tracks_script_ep_idx").on(t.scriptEpisodeId),
+  ],
+);
+
+/**
+ * Ordered VideoTrack 1:N StoryboardRow membership — one video generation unit
+ * may aggregate several storyboard rows that share a track group.
+ */
+export const videoTrackStoryboards = sqliteTable(
+  "video_track_storyboards",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    videoTrackId: text("video_track_id")
+      .notNull()
+      .references(() => videoTracks.id),
+    storyboardId: text("storyboard_id")
+      .notNull()
+      .references(() => storyboards.id),
+    order: integer("ord").notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex("vts_unique").on(t.videoTrackId, t.storyboardId),
+    index("vts_project_idx").on(t.projectId),
+    index("vts_storyboard_idx").on(t.storyboardId),
+  ],
+);
+
+/**
+ * Ordered VideoTrack N:N media references (replaces referenceAssetIds /
+ * audioAssetIds JSON). sourceKind: asset | derived_asset | storyboard_image |
+ * audio; role: first_frame | last_frame | reference_image | voice | bgm | …
+ */
+export const videoTrackReferences = sqliteTable(
+  "video_track_references",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    videoTrackId: text("video_track_id")
+      .notNull()
+      .references(() => videoTracks.id),
+    sourceKind: text("source_kind").notNull(),
+    sourceId: text("source_id").notNull(),
+    role: text("role").notNull().default("reference_image"),
+    order: integer("ord").notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex("vtr_unique").on(t.videoTrackId, t.sourceKind, t.sourceId, t.role),
+    index("vtr_project_idx").on(t.projectId),
+  ],
+);
+
+export const videoCandidates = sqliteTable(
+  "video_candidates",
+  {
+    id: text("id").primaryKey(),
+    trackId: text("track_id")
+      .notNull()
+      .references(() => videoTracks.id),
+    projectId: text("project_id").notNull(),
+    filePath: text("file_path"),
+    remoteJobId: text("remote_job_id"),
+    state: text("state").notNull().default("idle"),
+    errorReason: text("error_reason"),
+    durationSec: real("duration_sec").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("candidates_track_idx").on(t.trackId)],
+);
+
+export const tasks = sqliteTable(
+  "tasks",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    type: text("type").notNull(),
+    relatedObject: text("related_object", { mode: "json" }).$type<{
+      kind: string;
+      id: string;
+    } | null>(),
+    model: text("model"),
+    description: text("description").notNull().default(""),
+    state: text("state").notNull().default("pending"),
+    startTime: integer("start_time"),
+    endTime: integer("end_time"),
+    failureReason: text("failure_reason"),
+    retryCount: integer("retry_count").notNull().default(0),
+    maxRetries: integer("max_retries").notNull().default(2),
+    payload: text("payload", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("tasks_project_idx").on(t.projectId), index("tasks_state_idx").on(t.state)],
+);
+
+export const providerConfigs = sqliteTable("provider_configs", {
+  id: text("id").primaryKey(),
+  providerId: text("provider_id").notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+  inputValues: text("input_values", { mode: "json" })
+    .notNull()
+    .$type<Record<string, string>>()
+    .default({}),
+  enabledModels: text("enabled_models", { mode: "json" }).notNull().$type<string[]>().default([]),
+  lastTestAt: integer("last_test_at"),
+  lastTestOk: integer("last_test_ok", { mode: "boolean" }),
+});
+
+export const modelBindings = sqliteTable(
+  "model_bindings",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id"),
+    kind: text("kind").notNull(), // text | image | video | tts
+    slot: text("slot").notNull(),
+    providerId: text("provider_id").notNull(),
+    modelName: text("model_name").notNull(),
+  },
+  (t) => [uniqueIndex("bindings_unique").on(t.projectId, t.kind, t.slot)],
+);
+
+export const directorStyles = sqliteTable("director_styles", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  projectId: text("project_id"),
+  artStyle: text("art_style").notNull().default(""),
+  cameraLanguage: text("camera_language").notNull().default(""),
+  colorRules: text("color_rules").notNull().default(""),
+  lineArt: text("line_art").notNull().default(""),
+  storyboardDensity: text("storyboard_density").notNull().default(""),
+  lighting: text("lighting").notNull().default(""),
+  pacing: text("pacing").notNull().default(""),
+  performanceRules: text("performance_rules").notNull().default(""),
+  promptFragment: text("prompt_fragment").notNull().default(""),
+});
+
+export const genreStrategies = sqliteTable("genre_strategies", {
+  id: text("id").primaryKey(),
+  genre: text("genre").notNull().unique(),
+  displayName: text("display_name").notNull(),
+  adaptationStrategy: text("adaptation_strategy").notNull().default(""),
+  narrativePacing: text("narrative_pacing").notNull().default(""),
+  hookPatterns: text("hook_patterns").notNull().default(""),
+  audienceNotes: text("audience_notes").notNull().default(""),
+});
+
+export const creativeMemory = sqliteTable(
+  "creative_memory",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("memory_project_idx").on(t.projectId)],
+);
+
+export const versionSnapshots = sqliteTable(
+  "version_snapshots",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    objectKind: text("object_kind").notNull(),
+    objectId: text("object_id").notNull(),
+    version: integer("version").notNull(),
+    snapshot: text("snapshot").notNull(),
+    note: text("note").notNull().default(""),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("versions_object_idx").on(t.projectId, t.objectKind, t.objectId)],
+);
+
+export const agentSessions = sqliteTable(
+  "agent_sessions",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    /** the frozen system prompt for this session — never mutated after creation */
+    systemPrompt: text("system_prompt").notNull(),
+    messages: text("messages", { mode: "json" }).notNull().$type<unknown[]>().default([]),
+    /** archived compression chunks: { path, topics, createdAt }[] */
+    chunks: text("chunks", { mode: "json" })
+      .notNull()
+      .$type<{ path: string; topics: string; createdAt: number }[]>()
+      .default([]),
+    model: text("model").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("sessions_project_idx").on(t.projectId)],
+);
+
+export const skillRegistry = sqliteTable("skill_registry", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  description: text("description").notNull().default(""),
+  path: text("path").notNull(),
+  md5: text("md5").notNull().default(""),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  version: integer("version").notNull().default(1),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const usageRecords = sqliteTable(
+  "usage_records",
+  {
+    id: text("id").primaryKey(),
+    /** null for calls not bound to a project (global/system scope) */
+    projectId: text("project_id"),
+    /** what triggered the call: agent_chat | task:<type> | provider_test | … */
+    source: text("source").notNull().default(""),
+    /** text | image | video | tts | other */
+    serviceKind: text("service_kind").notNull().default("text"),
+    providerId: text("provider_id").notNull().default(""),
+    model: text("model").notNull().default(""),
+    promptTokens: integer("prompt_tokens").notNull().default(0),
+    completionTokens: integer("completion_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+    /** 1 when the provider reported cache-read tokens for this request */
+    cacheHit: integer("cache_hit", { mode: "boolean" }).notNull().default(false),
+    /** non-token units (images, video seconds, tts characters) */
+    units: real("units").notNull().default(0),
+    costUsd: real("cost_usd").notNull().default(0),
+    /** price | unknown — whether costUsd came from a known pricing table */
+    costSource: text("cost_source").notNull().default("unknown"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    index("usage_project_idx").on(t.projectId),
+    index("usage_created_idx").on(t.createdAt),
+    index("usage_kind_idx").on(t.serviceKind),
+  ],
+);
+
+export const comfyApiFiles = sqliteTable("comfy_api_files", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  kind: text("kind").notNull(), // image | video
+  json: text("json").notNull(),
+  createdAt: integer("created_at").notNull(),
+});

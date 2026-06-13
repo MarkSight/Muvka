@@ -1,0 +1,32 @@
+{
+  "name": "@markartland/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "generate": "drizzle-kit generate",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@markartland/shared": "workspace:*",
+    "better-sqlite3": "^11.9.1",
+    "drizzle-orm": "^0.41.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "drizzle-kit": "^0.30.6",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  }
+}

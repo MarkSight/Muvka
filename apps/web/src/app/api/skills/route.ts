@@ -1,0 +1,29 @@
+import { currentUserId } from "@/lib/server/auth";
+import { listSkills, writeSkill } from "@/lib/server/skills";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+export async function GET() {
+  const userId = await currentUserId();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const skills = listSkills().map(({ instructions: _, ...meta }) => meta);
+  return NextResponse.json({ skills });
+}
+
+const CreateBody = z.object({
+  name: z.string().regex(/^[a-z0-9-]+$/),
+  description: z.string().min(1),
+  execution: z.enum(["inject", "subagent"]).default("inject"),
+  instructions: z.string().min(1),
+});
+
+export async function POST(req: Request) {
+  const userId = await currentUserId();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const parsed = CreateBody.safeParse(await req.json());
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  const { name, description, execution, instructions } = parsed.data;
+  const raw = `---\nname: ${name}\ndescription: ${description}\nexecution: ${execution}\n---\n\n${instructions}\n`;
+  writeSkill(name, raw);
+  return NextResponse.json({ ok: true, name });
+}

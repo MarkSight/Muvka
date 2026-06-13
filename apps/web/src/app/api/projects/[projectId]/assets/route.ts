@@ -1,0 +1,84 @@
+import { serverContext } from "@/lib/server/context";
+import { requireProject } from "@/lib/server/guard";
+import { assets, derivedAssets, scriptEpisodeAssets } from "@markartland/db";
+import { newId, now } from "@markartland/shared";
+import { and, eq, inArray } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+/**
+ * Project asset library. With ?scriptEpisodeId=… the result is narrowed to
+ * the assets used by that script episode (via the script_episode_assets
+ * join); derived assets of those base assets ride along.
+ */
+export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  const scriptEpisodeId = new URL(req.url).searchParams.get("scriptEpisodeId");
+
+  const { db } = serverContext();
+  if (!scriptEpisodeId) {
+    const baseAssets = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
+    const derived = db
+      .select()
+      .from(derivedAssets)
+      .where(eq(derivedAssets.projectId, projectId))
+      .all();
+    return NextResponse.json({ assets: baseAssets, derivedAssets: derived, links: [] });
+  }
+
+  const links = db
+    .select()
+    .from(scriptEpisodeAssets)
+    .where(eq(scriptEpisodeAssets.scriptEpisodeId, scriptEpisodeId))
+    .all();
+  const baseIds = links.filter((l) => l.assetKind === "asset").map((l) => l.assetId);
+  const derivedIds = links.filter((l) => l.assetKind === "derived_asset").map((l) => l.assetId);
+
+  const baseAssets =
+    baseIds.length > 0
+      ? db
+          .select()
+          .from(assets)
+          .where(and(eq(assets.projectId, projectId), inArray(assets.id, baseIds)))
+          .all()
+      : [];
+  // Episode-linked derived assets plus derivations of the episode's base assets.
+  const derived = db
+    .select()
+    .from(derivedAssets)
+    .where(eq(derivedAssets.projectId, projectId))
+    .all()
+    .filter((d) => derivedIds.includes(d.id) || baseIds.includes(d.baseAssetId));
+
+  return NextResponse.json({ assets: baseAssets, derivedAssets: derived, links });
+}
+
+const CreateBody = z.object({
+  type: z.enum(["character", "scene", "prop", "clip", "audio"]),
+  name: z.string().min(1),
+  description: z.string().default(""),
+  prompt: z.string().default(""),
+});
+
+export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const parsed = CreateBody.safeParse(await req.json());
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+
+  const { db } = serverContext();
+  const timestamp = now();
+  const asset = {
+    id: newId("ast"),
+    projectId,
+    ...parsed.data,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  db.insert(assets).values(asset).run();
+  return NextResponse.json({ asset });
+}

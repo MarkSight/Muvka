@@ -1,0 +1,76 @@
+"use client";
+
+import { MarkdownEditor } from "@/components/MarkdownEditor";
+import { api } from "@/lib/api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+
+interface Workspace {
+  id: string;
+  kind: string;
+  content: string;
+  version: number;
+  updatedAt: number;
+}
+
+/**
+ * Fixed-tab markdown workspaces (project-level planning documents). Content
+ * renders as formatted markdown; clicking switches to the editor, and every
+ * save snapshots the previous version for rollback.
+ */
+export function WorkspaceTabs({
+  projectId,
+  tabs,
+}: {
+  projectId: string;
+  tabs: { kind: string; label: string }[];
+}) {
+  const queryClient = useQueryClient();
+  const first = tabs[0]?.kind ?? "";
+  const [active, setActive] = useState(first);
+
+  const workspace = useQuery({
+    queryKey: ["workspace", projectId, active],
+    queryFn: () =>
+      api<{ workspace: Workspace | null }>(`/api/projects/${projectId}/workspaces/${active}`),
+    refetchInterval: 5000,
+  });
+
+  const save = useMutation({
+    mutationFn: (content: string) =>
+      api(`/api/projects/${projectId}/workspaces/${active}`, {
+        method: "PUT",
+        json: { content },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["workspace", projectId, active] });
+    },
+  });
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-1 border-b border-edge">
+        {tabs.map((tab) => (
+          <button
+            type="button"
+            key={tab.kind}
+            className={`tab ${active === tab.kind ? "tab-active" : ""}`}
+            onClick={() => setActive(tab.kind)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      <MarkdownEditor
+        key={`${projectId}-${active}`}
+        content={workspace.data?.workspace?.content ?? ""}
+        saving={save.isPending}
+        onSave={({ content }) => save.mutateAsync(content)}
+        heightClass="min-h-[60vh]"
+        toolbar={
+          <span className="text-xs text-zinc-500">v{workspace.data?.workspace?.version ?? 0}</span>
+        }
+      />
+    </div>
+  );
+}

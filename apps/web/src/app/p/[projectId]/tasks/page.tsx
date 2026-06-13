@@ -1,0 +1,110 @@
+"use client";
+
+import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useParams } from "next/navigation";
+
+interface TaskRow {
+  id: string;
+  type: string;
+  description: string;
+  model: string | null;
+  state: string;
+  startTime: number | null;
+  failureReason: string | null;
+  retryCount: number;
+  createdAt: number;
+}
+
+export default function TasksPage() {
+  const { t } = useI18n();
+  const { projectId } = useParams<{ projectId: string }>();
+  const queryClient = useQueryClient();
+
+  const tasks = useQuery({
+    queryKey: ["tasks", projectId],
+    queryFn: () => api<{ tasks: TaskRow[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: 2500,
+  });
+
+  const retry = useMutation({
+    mutationFn: (taskId: string) =>
+      api(`/api/projects/${projectId}/tasks/${taskId}/retry`, { method: "POST" }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks", projectId] }),
+  });
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-lg font-semibold text-white">{t.tasks}</h1>
+      <div className="panel overflow-x-auto">
+        <table className="w-full text-left text-xs">
+          <thead className="text-zinc-500">
+            <tr>
+              <th className="px-3 py-2 font-medium">{t.taskType}</th>
+              <th className="px-3 py-2 font-medium">Description</th>
+              <th className="px-3 py-2 font-medium">Model</th>
+              <th className="px-3 py-2 font-medium">{t.taskState}</th>
+              <th className="px-3 py-2 font-medium">Start</th>
+              <th className="px-3 py-2 font-medium" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-edge">
+            {tasks.data?.tasks.map((task) => (
+              <tr key={task.id}>
+                <td className="px-3 py-2 font-mono text-zinc-400">{task.type}</td>
+                <td className="px-3 py-2 text-zinc-200">
+                  {task.description}
+                  {task.failureReason && (
+                    <span className="block text-red-400">{task.failureReason}</span>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-zinc-400">{task.model ?? "—"}</td>
+                <td className="px-3 py-2">
+                  <StateChip state={task.state} />
+                  {task.retryCount > 0 && (
+                    <span className="ml-1 text-zinc-500">×{task.retryCount + 1}</span>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-zinc-500">
+                  {task.startTime ? new Date(task.startTime).toLocaleTimeString() : "—"}
+                </td>
+                <td className="px-3 py-2">
+                  {task.state === "failed" && (
+                    <button
+                      type="button"
+                      className="btn-ghost px-2 py-0.5 text-xs"
+                      onClick={() => retry.mutate(task.id)}
+                    >
+                      {t.retry}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {tasks.data?.tasks.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-3 py-6 text-center text-zinc-500">
+                  {t.empty}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function StateChip({ state }: { state: string }) {
+  const { t } = useI18n();
+  const colors: Record<string, string> = {
+    pending: "bg-zinc-700 text-zinc-300",
+    running: "bg-blue-900 text-blue-300",
+    succeeded: "bg-emerald-900 text-emerald-300",
+    failed: "bg-red-900 text-red-300",
+    cancelled: "bg-zinc-800 text-zinc-500",
+  };
+  const label = (t as Record<string, string>)[`state_${state}`] ?? state;
+  return <span className={`chip ${colors[state] ?? colors.pending}`}>{label}</span>;
+}

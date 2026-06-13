@@ -1,0 +1,135 @@
+import type { z } from "zod";
+
+/**
+ * Canonical internal message format. Internal flags (systemInjected,
+ * compressedSummary, cacheMarker …) are stripped before any API payload is
+ * built, so providers only ever see plain role/content/tool messages.
+ */
+export interface AgentMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  /** tool call request emitted by the assistant */
+  toolCalls?: ToolCall[];
+  /** id of the tool call this tool-result message answers */
+  toolCallId?: string;
+  toolName?: string;
+  /** injected by the runtime, hidden from the chat UI */
+  systemInjected?: boolean;
+  /** this message is a compressed-history summary */
+  compressedSummary?: boolean;
+  /** archive file of the compressed chunk this summary replaces */
+  chunkPath?: string;
+  topics?: string;
+  /** cache breakpoint marker — applied at payload-build time */
+  cacheMarker?: boolean;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface UserQuestionChoice {
+  label: string;
+  value: string;
+}
+
+export interface UserQuestion {
+  id: string;
+  question: string;
+  choices: UserQuestionChoice[];
+}
+
+/** Fields stripped from messages before building the API payload. */
+export const INTERNAL_FIELDS = [
+  "systemInjected",
+  "compressedSummary",
+  "chunkPath",
+  "topics",
+  "cacheMarker",
+] as const;
+
+export interface ToolDef<P extends z.ZodTypeAny = z.ZodTypeAny> {
+  name: string;
+  description: string;
+  parameters: P;
+  execute: (args: z.infer<P>, ctx: ToolContext) => Promise<unknown>;
+}
+
+/** Execution context injected into every tool call. */
+export interface ToolContext {
+  projectId: string;
+  sessionId: string;
+  /** structured project state access — implemented by the host app */
+  state: ProjectStateAccess;
+  /** enqueue a deferred skill injection (flushed after the tool result) */
+  enqueueInjection: (instructions: string, task: string) => void;
+  /** run a task in an isolated subagent and return its final text */
+  runSubagent: (systemPrompt: string, task: string) => Promise<string>;
+}
+
+/**
+ * The agent reads/writes large creative content through this interface
+ * instead of carrying it in the conversation — the heart of the
+ * "state out of conversation" cache strategy.
+ */
+export interface ProjectStateAccess {
+  read(kind: string, query?: Record<string, unknown>): Promise<unknown>;
+  write(kind: string, data: Record<string, unknown>): Promise<unknown>;
+  searchMemory(query: string): Promise<unknown>;
+  createTask(input: Record<string, unknown>): Promise<unknown>;
+  /**
+   * Optional: parse XML-tagged workspace outputs (<storySkeleton>,
+   * <adaptationStrategy>, <scriptItem name="…">, …) out of assistant text
+   * and persist them as durable structured state. The session calls this for
+   * every assistant message, so saving never depends on the model
+   * remembering to call write_project_state.
+   */
+  captureStructured?(text: string): Promise<unknown>;
+}
+
+export interface LlmUsage {
+  promptTokens: number;
+  completionTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+}
+
+export interface LlmResponse {
+  text: string;
+  toolCalls: ToolCall[];
+  usage: LlmUsage;
+}
+
+/** Incremental delta callbacks for streaming-capable clients. */
+export interface LlmStreamHandlers {
+  onTextDelta?: (delta: string) => void;
+  onReasoningDelta?: (delta: string) => void;
+}
+
+export interface LlmCallInput {
+  system: string;
+  messages: AgentMessage[];
+  tools: SerializedTool[];
+  model?: string;
+  /** cancels the underlying provider request when aborted */
+  abortSignal?: AbortSignal;
+}
+
+/**
+ * Minimal LLM client interface. The production implementation bridges to the
+ * Vercel AI SDK; tests use a scripted fake. `stream` is optional — sessions
+ * fall back to `call` when the client (or the caller) doesn't stream.
+ */
+export interface LlmClient {
+  call(input: LlmCallInput): Promise<LlmResponse>;
+  stream?(input: LlmCallInput, handlers: LlmStreamHandlers): Promise<LlmResponse>;
+}
+
+export interface SerializedTool {
+  name: string;
+  description: string;
+  /** JSON schema generated from the zod parameters */
+  parameters: Record<string, unknown>;
+}

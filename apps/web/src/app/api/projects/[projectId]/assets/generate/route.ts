@@ -1,0 +1,75 @@
+import { serverContext } from "@/lib/server/context";
+import { requireProject } from "@/lib/server/guard";
+import { assets, derivedAssets } from "@markartland/db";
+import { and, eq, inArray } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+const Body = z.object({
+  assetIds: z.array(z.string()).default([]),
+  derivedAssetIds: z.array(z.string()).default([]),
+  model: z.string().nullable().default(null),
+});
+
+/** Batch-queue image generation for assets and/or derived assets. */
+export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const parsed = Body.safeParse(await req.json());
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+
+  const { db, taskCenter } = serverContext();
+  const taskIds: string[] = [];
+
+  if (parsed.data.assetIds.length > 0) {
+    const rows = db
+      .select({ id: assets.id, name: assets.name })
+      .from(assets)
+      .where(and(eq(assets.projectId, projectId), inArray(assets.id, parsed.data.assetIds)))
+      .all();
+    for (const row of rows) {
+      db.update(assets).set({ generationState: "queued" }).where(eq(assets.id, row.id)).run();
+      taskIds.push(
+        taskCenter.create({
+          projectId,
+          type: "asset_image_generation",
+          relatedObject: { kind: "asset", id: row.id },
+          model: parsed.data.model,
+          description: `Generate image: ${row.name}`,
+        }).id,
+      );
+    }
+  }
+
+  if (parsed.data.derivedAssetIds.length > 0) {
+    const rows = db
+      .select({ id: derivedAssets.id, name: derivedAssets.name })
+      .from(derivedAssets)
+      .where(
+        and(
+          eq(derivedAssets.projectId, projectId),
+          inArray(derivedAssets.id, parsed.data.derivedAssetIds),
+        ),
+      )
+      .all();
+    for (const row of rows) {
+      db.update(derivedAssets)
+        .set({ generationState: "queued" })
+        .where(eq(derivedAssets.id, row.id))
+        .run();
+      taskIds.push(
+        taskCenter.create({
+          projectId,
+          type: "derived_asset_generation",
+          relatedObject: { kind: "derived_asset", id: row.id },
+          model: parsed.data.model,
+          description: `Generate derived image: ${row.name}`,
+        }).id,
+      );
+    }
+  }
+
+  return NextResponse.json({ taskIds });
+}

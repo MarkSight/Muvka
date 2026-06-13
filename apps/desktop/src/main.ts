@@ -1,0 +1,87 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { join } from "node:path";
+import { BrowserWindow, app, shell } from "electron";
+
+/**
+ * Electron shell: hosts the Next.js app (the workspace UI + API + agent
+ * runtime all live in the Next server). In development it attaches to the
+ * already-running dev server; packaged builds spawn `next start`.
+ */
+
+const PORT = Number(process.env.MARKARTLAND_PORT ?? 4520);
+const DEV = !app.isPackaged;
+
+let server: ChildProcess | null = null;
+
+function startServer(): void {
+  if (DEV) return; // `pnpm dev` runs the Next dev server separately
+  const webDir = join(process.resourcesPath, "web");
+  server = spawn(
+    process.execPath,
+    [join(webDir, "node_modules/next/dist/bin/next"), "start", "-p", String(PORT)],
+    {
+      cwd: webDir,
+      env: {
+        ...process.env,
+        // All local data (db, images, videos, chunks, skills) under userData.
+        MARKARTLAND_DATA_DIR: join(app.getPath("userData"), "data"),
+        ELECTRON_RUN_AS_NODE: "1",
+      },
+      stdio: "inherit",
+    },
+  );
+}
+
+async function waitForServer(timeoutMs = 30_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${PORT}/api/auth/me`);
+      if (res.ok) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  throw new Error("UI server did not start in time");
+}
+
+async function createWindow(): Promise<void> {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1100,
+    minHeight: 700,
+    backgroundColor: "#101014",
+    title: "MarkArtLand",
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  // External links open in the system browser, never inside the app shell.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url);
+    return { action: "deny" };
+  });
+
+  await waitForServer();
+  await win.loadURL(`http://127.0.0.1:${PORT}`);
+}
+
+app.whenReady().then(async () => {
+  startServer();
+  await createWindow();
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+app.on("quit", () => {
+  server?.kill();
+});

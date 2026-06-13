@@ -1,0 +1,23 @@
+# Reference repositories — not part of the product
+docs/*.md
+
+node_modules/
+dist/
+.next/
+.turbo/
+out/
+coverage/
+*.tsbuildinfo
+.DS_Store
+*.log
+
+# Local assistant/tooling config
+.claude/
+.codex/
+
+# Local data
+.markartland/
+*.sqlite
+*.sqlite-journal
+.env*
+!.env.example

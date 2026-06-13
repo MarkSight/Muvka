@@ -1,0 +1,45 @@
+import { readFileSync } from "node:fs";
+import { currentUserId } from "@/lib/server/auth";
+import { listSkills, setSkillEnabled, writeSkill } from "@/lib/server/skills";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+type Params = { params: Promise<{ name: string }> };
+
+export async function GET(_req: Request, ctx: Params) {
+  const userId = await currentUserId();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const { name } = await ctx.params;
+  const skill = listSkills().find((s) => s.name === name);
+  if (!skill) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  const raw = readFileSync(skill.path, "utf8");
+  return NextResponse.json({ skill: { ...skill, instructions: undefined }, raw });
+}
+
+const PutBody = z.object({ raw: z.string().min(1) });
+
+/** Save full SKILL.md content. Builtin skills are shadowed in the user dir. */
+export async function PUT(req: Request, ctx: Params) {
+  const userId = await currentUserId();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const { name } = await ctx.params;
+  const parsed = PutBody.safeParse(await req.json());
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!/^---\n[\s\S]*?\n---/.test(parsed.data.raw)) {
+    return NextResponse.json({ error: "missing_frontmatter" }, { status: 400 });
+  }
+  writeSkill(name, parsed.data.raw);
+  return NextResponse.json({ ok: true });
+}
+
+const PatchBody = z.object({ enabled: z.boolean() });
+
+export async function PATCH(req: Request, ctx: Params) {
+  const userId = await currentUserId();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const { name } = await ctx.params;
+  const parsed = PatchBody.safeParse(await req.json());
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  setSkillEnabled(name, parsed.data.enabled);
+  return NextResponse.json({ ok: true });
+}

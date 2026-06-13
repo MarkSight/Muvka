@@ -1,0 +1,460 @@
+import { describe, expect, it } from "vitest";
+import { applyCacheMarkers } from "../cacheMarkers.js";
+import {
+  estimateTokens,
+  parseSummary,
+  parseTopics,
+  rebuildWithCompression,
+} from "../compressor.js";
+import { AgentSession } from "../session.js";
+import type { Skill, SkillSource } from "../skills.js";
+import { FrozenPrompt } from "../systemPrompt.js";
+import { ToolRegistry, buildCoreTools } from "../toolRegistry.js";
+import type { AgentMessage, LlmClient, LlmResponse, ProjectStateAccess } from "../types.js";
+
+function makePrompt() {
+  return new FrozenPrompt({
+    rolePrompt: "You are the main creative agent.",
+    basePrompt: "Follow the rules.",
+    skillsIndex: [{ name: "story-skeleton", description: "Build story skeleton" }],
+  });
+}
+
+class FakeLlm implements LlmClient {
+  calls: { system: string; messages: AgentMessage[] }[] = [];
+  private script: LlmResponse[];
+  constructor(script: LlmResponse[]) {
+    this.script = [...script];
+  }
+  async call(input: { system: string; messages: AgentMessage[] }): Promise<LlmResponse> {
+    this.calls.push({ system: input.system, messages: input.messages });
+    const next = this.script.shift();
+    if (!next) throw new Error("FakeLlm script exhausted");
+    return next;
+  }
+}
+
+const noUsage = { promptTokens: 0, completionTokens: 0 };
+
+function fakeState(): ProjectStateAccess {
+  return {
+    read: async () => ({ ok: true }),
+    write: async () => ({ ok: true }),
+    searchMemory: async () => [],
+    createTask: async () => ({ taskId: "tsk_1" }),
+  };
+}
+
+function fakeSkills(skills: Skill[]): SkillSource {
+  return {
+    find: (name) => skills.find((s) => s.name === name),
+    index: () =>
+      skills.filter((s) => s.enabled).map((s) => ({ name: s.name, description: s.description })),
+  };
+}
+
+function makeRegistry() {
+  const registry = new ToolRegistry();
+  for (const t of buildCoreTools()) registry.register(t);
+  return registry;
+}
+
+describe("FrozenPrompt", () => {
+  it("is immutable and stable", () => {
+    const p = makePrompt();
+    expect(p.text).toContain("AVAILABLE SKILLS");
+    expect(Object.isFrozen(p)).toBe(true);
+    expect(makePrompt().text).toBe(p.text); // deterministic build
+  });
+});
+
+describe("applyCacheMarkers", () => {
+  it("marks the second-to-last message and clears stale markers", () => {
+    const messages: AgentMessage[] = [
+      { role: "user", content: "a", cacheMarker: true },
+      { role: "assistant", content: "b" },
+      { role: "user", content: "c" },
+    ];
+    const marked = applyCacheMarkers(messages);
+    expect(marked[0]?.cacheMarker).toBeUndefined();
+    expect(marked[1]?.cacheMarker).toBe(true);
+    expect(marked[2]?.cacheMarker).toBeUndefined();
+  });
+});
+
+describe("compressor", () => {
+  it("parses topics and summary", () => {
+    const text = "<topics>script, assets</topics>\n<summary>Did stuff.</summary>";
+    expect(parseTopics(text)).toBe("script, assets");
+    expect(parseSummary(text)).toBe("Did stuff.");
+  });
+
+  it("rebuilds history as system + summary + recent", () => {
+    const original: AgentMessage[] = [
+      { role: "system", content: "SYS" },
+      { role: "user", content: "old 1" },
+      { role: "assistant", content: "old 2" },
+      { role: "user", content: "recent" },
+    ];
+    const rebuilt = rebuildWithCompression({
+      original,
+      summaryText: "Summary here",
+      recent: [{ role: "user", content: "recent" }],
+      chunkPath: "/chunks/0001.md",
+      topics: "stuff",
+      previousChunks: [{ path: "/chunks/0000.md", topics: "earlier", createdAt: 1 }],
+    });
+    expect(rebuilt[0]).toEqual({ role: "system", content: "SYS" });
+    expect(rebuilt[1]?.compressedSummary).toBe(true);
+    expect(rebuilt[1]?.role).toBe("user");
+    expect(rebuilt[1]?.content).toContain("Summary here");
+    expect(rebuilt[1]?.content).toContain("/chunks/0000.md");
+    expect(rebuilt[1]?.content).toContain("/chunks/0001.md");
+    expect(rebuilt[2]?.content).toBe("recent");
+  });
+});
+
+describe("AgentSession", () => {
+  it("runs a plain text turn", async () => {
+    const llm = new FakeLlm([{ text: "hello!", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+    const reply = await session.send("hi");
+    expect(reply).toBe("hello!");
+    // system prompt passed separately, identical on every call
+    expect(llm.calls[0]?.system).toBe(makePrompt().text);
+  });
+
+  it("executes tool calls and feeds results back", async () => {
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [{ id: "c1", name: "read_project_state", arguments: { kind: "assets" } }],
+        usage: noUsage,
+      },
+      { text: "done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+    const reply = await session.send("list assets");
+    expect(reply).toBe("done");
+    const secondCall = llm.calls[1]?.messages ?? [];
+    const toolMsg = secondCall.find((m) => m.role === "tool");
+    expect(toolMsg?.toolCallId).toBe("c1");
+    expect(toolMsg?.content).toContain("ok");
+  });
+
+  it("funnels every assistant message through captureStructured", async () => {
+    const captured: string[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      captureStructured: async (text) => {
+        captured.push(text);
+        return {};
+      },
+    };
+    const llm = new FakeLlm([
+      {
+        text: "<adaptationStrategy>策略</adaptationStrategy>",
+        toolCalls: [{ id: "c1", name: "read_project_state", arguments: { kind: "assets" } }],
+        usage: noUsage,
+      },
+      { text: '<scriptItem name="X EP01：A">正文</scriptItem>', toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state,
+    });
+    await session.send("write");
+    // both the intermediate (tool-calling) and the final assistant text
+    expect(captured).toHaveLength(2);
+    expect(captured[0]).toContain("adaptationStrategy");
+    expect(captured[1]).toContain("scriptItem");
+  });
+
+  it("a throwing captureStructured never breaks the turn", async () => {
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      captureStructured: async () => {
+        throw new Error("db down");
+      },
+    };
+    const llm = new FakeLlm([{ text: "fine", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state,
+    });
+    await expect(session.send("hi")).resolves.toBe("fine");
+  });
+
+  it("invoke_skill (inject) flushes instructions AFTER the tool result", async () => {
+    const skill: Skill = {
+      name: "story-skeleton",
+      description: "Build story skeleton",
+      execution: "inject",
+      instructions: "SKELETON INSTRUCTIONS",
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "story-skeleton", task: "build it" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "skeleton built", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+    await session.send("make a skeleton");
+
+    const history = session.history;
+    const toolIdx = history.findIndex((m) => m.role === "tool");
+    const injIdx = history.findIndex((m) => m.content.includes("SKELETON INSTRUCTIONS"));
+    expect(toolIdx).toBeGreaterThan(-1);
+    expect(injIdx).toBeGreaterThan(toolIdx); // ordering preserved for strict providers
+    expect(history[injIdx]?.systemInjected).toBe(true);
+  });
+
+  it("invoke_skill (subagent) isolates skill messages from the main history", async () => {
+    const skill: Skill = {
+      name: "story-skeleton",
+      description: "Build story skeleton",
+      execution: "subagent",
+      instructions: "SUBAGENT PROMPT",
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "story-skeleton", task: "go" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "subagent result text", toolCalls: [], usage: noUsage }, // subagent call
+      { text: "all done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+    const reply = await session.send("run the skill");
+    expect(reply).toBe("all done");
+    // subagent's own prompt never enters main history
+    expect(session.history.some((m) => m.content.includes("SUBAGENT PROMPT"))).toBe(false);
+    // but its result came back through the tool message
+    expect(
+      session.history.some((m) => m.role === "tool" && m.content.includes("subagent result text")),
+    ).toBe(true);
+  });
+
+  it("compress() inserts instruction into live conversation then rebuilds", async () => {
+    const llm = new FakeLlm([
+      { text: "first reply", toolCalls: [], usage: noUsage },
+      {
+        text: "<topics>setup</topics>\n<summary>User said hi; agent replied.</summary>",
+        toolCalls: [],
+        usage: noUsage,
+      },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      keepRecent: 1,
+      archiveChunk: async () => "/chunks/0001.md",
+    });
+    await session.send("hi");
+    await session.compress();
+
+    // The compression call saw the original history PLUS the inserted instruction.
+    const compressionCall = llm.calls[1]?.messages ?? [];
+    expect(compressionCall.at(-1)?.content).toContain("MEMORY COMPRESSION MODE");
+
+    // History rebuilt: system + summary + recent tail.
+    const history = session.history;
+    expect(history[0]?.role).toBe("system");
+    expect(history[1]?.compressedSummary).toBe(true);
+    expect(history[1]?.content).toContain("User said hi");
+    expect(session.archivedChunks).toHaveLength(1);
+  });
+
+  it("estimateTokens grows with content", () => {
+    const small = estimateTokens([{ role: "user", content: "hi" }]);
+    const big = estimateTokens([{ role: "user", content: "x".repeat(4000) }]);
+    expect(big).toBeGreaterThan(small);
+  });
+
+  it("rolls history back when a turn fails mid-tool-round", async () => {
+    // Round 1 issues a tool call, round 2 explodes (script exhausted) —
+    // without rollback the history would end on tool results with no
+    // assistant reply, an ordering providers reject on every later call.
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [{ id: "c1", name: "read_project_state", arguments: { kind: "assets" } }],
+        usage: noUsage,
+      },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+    await expect(session.send("list assets")).rejects.toThrow("FakeLlm script exhausted");
+    // Turn fully rolled back: just the frozen system prompt remains.
+    expect(session.history).toHaveLength(1);
+    expect(session.history[0]?.role).toBe("system");
+
+    // The session is still usable for the next turn.
+    (session as unknown as { llm: LlmClient }).llm = new FakeLlm([
+      { text: "recovered", toolCalls: [], usage: noUsage },
+    ]);
+    await expect(session.send("try again")).resolves.toBe("recovered");
+    expect(session.history.at(-1)?.content).toBe("recovered");
+  });
+
+  it("aborts a turn via signal and rolls back without calling the provider", async () => {
+    const llm = new FakeLlm([{ text: "never used", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(session.send("hello", { signal: controller.signal })).rejects.toThrow(/abort/i);
+    expect(session.history).toHaveLength(1); // rolled back, system prompt only
+    expect(llm.calls).toHaveLength(0); // aborted before the provider call
+  });
+
+  it("emits a structured user question and pauses the turn", async () => {
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "q1",
+            name: "request_user_feedback",
+            arguments: {
+              question: "Which script workspace should I build first?",
+              choices: [
+                { label: "Story skeleton", value: "story-skeleton" },
+                { label: "Adaptation strategy", value: "adaptation-strategy" },
+              ],
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "should not be called until the user answers", toolCalls: [], usage: noUsage },
+    ]);
+    const questions: unknown[] = [];
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      onEvent: (event) => {
+        if (event.type === "user_question") questions.push(event.question);
+      },
+    });
+
+    const reply = await session.send("make a script");
+
+    expect(reply).toBe("");
+    expect(llm.calls).toHaveLength(1);
+    expect(questions).toEqual([
+      {
+        id: "q1",
+        question: "Which script workspace should I build first?",
+        choices: [
+          { label: "Story skeleton", value: "story-skeleton" },
+          { label: "Adaptation strategy", value: "adaptation-strategy" },
+        ],
+      },
+    ]);
+  });
+
+  it("exports user-visible chat history without system messages", async () => {
+    const llm = new FakeLlm([{ text: "hello!", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+    await session.send("hi");
+
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "hi" },
+      { id: "history-2", role: "assistant", content: "hello!" },
+    ]);
+  });
+});
