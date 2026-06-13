@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 4520",
+    "dev": "next dev -H 127.0.0.1 -p 4520",
     "build": "rm -rf .next && next build",
-    "start": "next start -p 4520",
+    "start": "next start -H 127.0.0.1 -p 4520",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

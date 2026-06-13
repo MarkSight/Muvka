@@ -39,6 +39,8 @@ import {
   ScriptWorkspaceKind,
   type TaskType,
   newId,
+  nextAvailableEpisode,
+  normalizeScriptEpisodeInput,
   now,
   parseEpisodeNumber,
   parseTaggedOutputs,
@@ -69,15 +71,20 @@ function resolveEpisode(
       .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, id)))
       .get();
   }
-  if (ref?.episode !== undefined) {
+  const inferredEpisode =
+    ref?.episode !== undefined
+      ? Number(ref.episode)
+      : typeof ref?.name === "string"
+        ? parseEpisodeNumber(ref.name)
+        : typeof ref?.content === "string"
+          ? parseEpisodeNumber(ref.content)
+          : null;
+  if (inferredEpisode !== null && Number.isFinite(inferredEpisode)) {
     return db
       .select()
       .from(scriptEpisodes)
       .where(
-        and(
-          eq(scriptEpisodes.projectId, projectId),
-          eq(scriptEpisodes.episode, Number(ref.episode)),
-        ),
+        and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.episode, inferredEpisode)),
       )
       .get();
   }
@@ -98,18 +105,17 @@ function upsertScriptEpisode(
   data: Record<string, unknown>,
 ): ScriptEpisodeRow {
   const timestamp = now();
-  const existing = resolveEpisode(db, projectId, data);
+  const normalized = normalizeScriptEpisodeInput(data);
+  const existing = resolveEpisode(db, projectId, { ...data, ...normalized });
   let id: string;
   if (existing) {
     id = existing.id;
     db.update(scriptEpisodes)
       .set({
-        ...(data.name !== undefined ? { name: String(data.name) } : {}),
-        ...(data.content !== undefined ? { content: String(data.content) } : {}),
-        ...(data.episode !== undefined ? { episode: Number(data.episode) } : {}),
-        ...(data.structured && typeof data.structured === "object"
-          ? { structured: data.structured as Record<string, unknown> }
-          : {}),
+        ...(normalized.name ? { name: normalized.name } : {}),
+        ...(data.content !== undefined ? { content: normalized.content } : {}),
+        ...(normalized.episode !== undefined ? { episode: normalized.episode } : {}),
+        ...(normalized.structured ? { structured: normalized.structured } : {}),
         version: existing.version + 1,
         updatedAt: timestamp,
       })
@@ -122,16 +128,15 @@ function upsertScriptEpisode(
       .from(scriptEpisodes)
       .where(eq(scriptEpisodes.projectId, projectId))
       .all();
-    const nextEpisode = siblings.reduce((max, row) => Math.max(max, row.episode), 0) + 1;
-    const name = String(data.name ?? "");
+    const nextEpisode = nextAvailableEpisode(siblings.map((row) => row.episode));
     db.insert(scriptEpisodes)
       .values({
         id,
         projectId,
-        episode: Number(data.episode ?? parseEpisodeNumber(name) ?? nextEpisode),
-        name,
-        content: String(data.content ?? ""),
-        structured: (data.structured as Record<string, unknown>) ?? {},
+        episode: normalized.episode ?? nextEpisode,
+        name: normalized.name,
+        content: normalized.content,
+        structured: normalized.structured ?? {},
         createdAt: timestamp,
         updatedAt: timestamp,
       })
@@ -509,7 +514,29 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 "script_workspace kind must be skeleton|strategy. Write episode scripts via kind=script_episode.",
             };
           }
-          return upsertScriptWorkspace(db, projectId, k, String(data.content ?? ""));
+          const content = String(data.content ?? "");
+          const parsed = parseTaggedOutputs(content);
+          const captured: Record<string, unknown> = {};
+          if (parsed.storySkeleton) {
+            captured.skeleton = upsertScriptWorkspace(
+              db,
+              projectId,
+              "skeleton",
+              parsed.storySkeleton,
+            );
+          }
+          if (parsed.adaptationStrategy) {
+            captured.strategy = upsertScriptWorkspace(
+              db,
+              projectId,
+              "strategy",
+              parsed.adaptationStrategy,
+            );
+          }
+          if (Object.keys(captured).length > 0) {
+            return { ok: true, routed: captured };
+          }
+          return upsertScriptWorkspace(db, projectId, k, content);
         }
         case "production_workspace":
         case "episode_production_workspace": {

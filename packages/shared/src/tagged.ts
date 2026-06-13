@@ -89,9 +89,23 @@ export interface TaggedOutputs {
 
 /** One-pass extraction of every captured tag from one assistant message. */
 export function parseTaggedOutputs(text: string): TaggedOutputs {
-  // Cheap pre-check: most messages carry no tags at all.
-  const hasAny = CAPTURED_TAGS.some((tag) => text.includes(`<${tag}`));
-  if (!hasAny) {
+  const tagged = {
+    storySkeleton: lastContent(extractTaggedBlocks(text, "storySkeleton")),
+    adaptationStrategy: lastContent(extractTaggedBlocks(text, "adaptationStrategy")),
+    scriptItems: parseScriptItems(text),
+    scriptPlan: extractTaggedBlocks(text, "scriptPlan").at(-1) ?? null,
+    storyboardTable: extractTaggedBlocks(text, "storyboardTable").at(-1) ?? null,
+  };
+  const markdown = parseMarkdownPlanningDocuments(text);
+  if (
+    !tagged.storySkeleton &&
+    !tagged.adaptationStrategy &&
+    tagged.scriptItems.length === 0 &&
+    !tagged.scriptPlan &&
+    !tagged.storyboardTable &&
+    !markdown.storySkeleton &&
+    !markdown.adaptationStrategy
+  ) {
     return {
       storySkeleton: null,
       adaptationStrategy: null,
@@ -101,14 +115,70 @@ export function parseTaggedOutputs(text: string): TaggedOutputs {
     };
   }
   return {
-    storySkeleton: lastContent(extractTaggedBlocks(text, "storySkeleton")),
-    adaptationStrategy: lastContent(extractTaggedBlocks(text, "adaptationStrategy")),
-    scriptItems: parseScriptItems(text),
-    scriptPlan: extractTaggedBlocks(text, "scriptPlan").at(-1) ?? null,
-    storyboardTable: extractTaggedBlocks(text, "storyboardTable").at(-1) ?? null,
+    storySkeleton: tagged.storySkeleton ?? markdown.storySkeleton,
+    adaptationStrategy: tagged.adaptationStrategy ?? markdown.adaptationStrategy,
+    scriptItems: tagged.scriptItems,
+    scriptPlan: tagged.scriptPlan,
+    storyboardTable: tagged.storyboardTable,
   };
 }
 
 function lastContent(blocks: TaggedBlock[]): string | null {
   return blocks.at(-1)?.content ?? null;
+}
+
+function parseMarkdownPlanningDocuments(text: string): {
+  storySkeleton: string | null;
+  adaptationStrategy: string | null;
+} {
+  const markers = findPlanningHeadings(text);
+  if (markers.length === 0) return { storySkeleton: null, adaptationStrategy: null };
+
+  const docs: { storySkeleton: string | null; adaptationStrategy: string | null } = {
+    storySkeleton: null,
+    adaptationStrategy: null,
+  };
+  for (const [index, marker] of markers.entries()) {
+    const next = markers[index + 1]?.offset ?? text.length;
+    const content = text.slice(marker.offset, next).trim();
+    if (!content) continue;
+    if (marker.kind === "storySkeleton") docs.storySkeleton = content;
+    if (marker.kind === "adaptationStrategy") docs.adaptationStrategy = content;
+  }
+  return docs;
+}
+
+function findPlanningHeadings(
+  text: string,
+): { kind: "storySkeleton" | "adaptationStrategy"; offset: number }[] {
+  const markers: { kind: "storySkeleton" | "adaptationStrategy"; offset: number }[] = [];
+  const linePattern = /^#{1,3}\s+(.+)$/gm;
+  for (const match of text.matchAll(linePattern)) {
+    const heading = match[1]?.trim() ?? "";
+    const offset = match.index ?? 0;
+    if (isAdaptationStrategyHeading(heading)) {
+      markers.push({ kind: "adaptationStrategy", offset });
+    } else if (isStorySkeletonHeading(heading)) {
+      markers.push({ kind: "storySkeleton", offset });
+    }
+  }
+  return markers;
+}
+
+function isStorySkeletonHeading(heading: string): boolean {
+  const lower = heading.toLowerCase();
+  return (
+    heading.includes("故事骨架") ||
+    lower.includes("story skeleton") ||
+    heading.includes("ストーリー骨格")
+  );
+}
+
+function isAdaptationStrategyHeading(heading: string): boolean {
+  const lower = heading.toLowerCase();
+  return (
+    heading.includes("改编策略") ||
+    lower.includes("adaptation strategy") ||
+    heading.includes("脚色戦略")
+  );
 }

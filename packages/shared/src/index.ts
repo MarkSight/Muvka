@@ -10,3 +10,5 @@ export * from "./provider.js";
 export * from "./library.js";
 export * from "./id.js";
 export * from "./tagged.js";
+export * from "./episode.js";
+export * from "./scriptEpisodeInput.js";

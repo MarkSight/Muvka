@@ -46,8 +46,8 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   ];
 
   return (
-    <div className="flex min-h-screen">
-      <aside className="flex w-52 flex-col border-r border-edge bg-panel p-3">
+    <div className="flex h-screen overflow-hidden">
+      <aside className="flex h-screen w-52 shrink-0 flex-col overflow-y-auto border-r border-edge bg-panel p-3">
         <Link href="/" className="mb-4 flex items-center gap-2 px-2 text-white">
           <Home size={16} />
           <span className="font-semibold">{t.appName}</span>
@@ -92,7 +92,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
 
         <ConnectionDots />
       </aside>
-      <main className="flex-1 overflow-auto p-6">{children}</main>
+      <main className="min-w-0 flex-1 overflow-y-auto p-6">{children}</main>
       {["novel", "script", "production"].some((s) => pathname.startsWith(`${base}/${s}`)) && (
         <AgentChatPanel projectId={params.projectId} />
       )}

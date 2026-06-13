@@ -1,7 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { scriptEpisodes } from "@markartland/db";
-import { newId, now, parseEpisodeNumber } from "@markartland/shared";
+import { newId, nextAvailableEpisode, now, parseEpisodeNumber } from "@markartland/shared";
 import { asc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -50,7 +50,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     .from(scriptEpisodes)
     .where(eq(scriptEpisodes.projectId, projectId))
     .all();
-  const nextEpisode = siblings.reduce((max, row) => Math.max(max, row.episode), 0) + 1;
+  const nextEpisode = nextAvailableEpisode(siblings.map((row) => row.episode));
   const timestamp = now();
   const episode = {
     id: newId("sep"),

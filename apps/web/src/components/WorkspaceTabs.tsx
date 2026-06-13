@@ -3,7 +3,7 @@
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { api } from "@/lib/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 interface Workspace {
   id: string;
@@ -13,26 +13,35 @@ interface Workspace {
   updatedAt: number;
 }
 
+type WorkspaceTab = {
+  kind: string;
+  label: string;
+  children?: ReactNode;
+};
+
 /**
  * Fixed-tab markdown workspaces (project-level planning documents). Content
- * renders as formatted markdown; clicking switches to the editor, and every
- * save snapshots the previous version for rollback.
+ * renders as formatted markdown, while custom tabs can mount adjacent project
+ * tools in the same tab bar.
  */
 export function WorkspaceTabs({
   projectId,
   tabs,
 }: {
   projectId: string;
-  tabs: { kind: string; label: string }[];
+  tabs: WorkspaceTab[];
 }) {
   const queryClient = useQueryClient();
   const first = tabs[0]?.kind ?? "";
   const [active, setActive] = useState(first);
+  const activeTab = tabs.find((tab) => tab.kind === active) ?? tabs[0];
+  const isWorkspaceTab = !activeTab?.children;
 
   const workspace = useQuery({
     queryKey: ["workspace", projectId, active],
     queryFn: () =>
       api<{ workspace: Workspace | null }>(`/api/projects/${projectId}/workspaces/${active}`),
+    enabled: isWorkspaceTab,
     refetchInterval: 5000,
   });
 
@@ -61,16 +70,20 @@ export function WorkspaceTabs({
           </button>
         ))}
       </div>
-      <MarkdownEditor
-        key={`${projectId}-${active}`}
-        content={workspace.data?.workspace?.content ?? ""}
-        saving={save.isPending}
-        onSave={({ content }) => save.mutateAsync(content)}
-        heightClass="min-h-[60vh]"
-        toolbar={
-          <span className="text-xs text-zinc-500">v{workspace.data?.workspace?.version ?? 0}</span>
-        }
-      />
+      {activeTab?.children ?? (
+        <MarkdownEditor
+          key={`${projectId}-${active}`}
+          content={workspace.data?.workspace?.content ?? ""}
+          saving={save.isPending}
+          onSave={({ content }) => save.mutateAsync(content)}
+          heightClass="min-h-[60vh]"
+          toolbar={
+            <span className="text-xs text-zinc-500">
+              v{workspace.data?.workspace?.version ?? 0}
+            </span>
+          }
+        />
+      )}
     </div>
   );
 }

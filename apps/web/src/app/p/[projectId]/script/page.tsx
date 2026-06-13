@@ -6,8 +6,8 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useParams } from "next/navigation";
 
 /**
- * The script area: the two project-level planning workspaces (story
- * skeleton, adaptation strategy) plus the durable multi-episode script list.
+ * The script area: project-level planning workspaces and durable multi-episode
+ * scripts share one peer tab set.
  */
 export default function ScriptPage() {
   const { t } = useI18n();
@@ -20,9 +20,13 @@ export default function ScriptPage() {
         tabs={[
           { kind: "skeleton", label: t.skeleton },
           { kind: "strategy", label: t.strategy },
+          {
+            kind: "episode-scripts",
+            label: t.episodeScripts,
+            children: <EpisodeScriptsPanel projectId={projectId} />,
+          },
         ]}
       />
-      <EpisodeScriptsPanel projectId={projectId} />
     </div>
   );
 }

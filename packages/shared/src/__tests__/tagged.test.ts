@@ -45,6 +45,23 @@ describe("parseScriptItems", () => {
     expect(items[0]?.name).toBe("作品 EP02：标题");
     expect(items[0]?.episode).toBe(2);
   });
+
+  it("unwraps tagged episode payloads so tool writes can recover title and body", () => {
+    const items = parseScriptItems(
+      [
+        '<scriptItem name="烤鸭穿越2050 EP3：第一只烤鸭">',
+        "# 烤鸭穿越2050 EP3：第一只烤鸭",
+        "正文第一行",
+        "</scriptItem>",
+      ].join("\n"),
+    );
+
+    expect(items[0]).toEqual({
+      name: "烤鸭穿越2050 EP3：第一只烤鸭",
+      episode: 3,
+      content: "# 烤鸭穿越2050 EP3：第一只烤鸭\n正文第一行",
+    });
+  });
 });
 
 describe("parseTaggedOutputs", () => {
@@ -71,5 +88,22 @@ describe("parseTaggedOutputs", () => {
     const parsed = parseTaggedOutputs("just a normal chat reply");
     expect(parsed.storySkeleton).toBeNull();
     expect(parsed.scriptItems).toHaveLength(0);
+  });
+
+  it("splits untagged markdown planning documents by heading", () => {
+    const parsed = parseTaggedOutputs(
+      [
+        "# 烤鸭穿越2050 - 故事骨架",
+        "",
+        "骨架正文",
+        "",
+        "# 烤鸭穿越2050 - 改编策略",
+        "",
+        "策略正文",
+      ].join("\n"),
+    );
+
+    expect(parsed.storySkeleton).toBe("# 烤鸭穿越2050 - 故事骨架\n\n骨架正文");
+    expect(parsed.adaptationStrategy).toBe("# 烤鸭穿越2050 - 改编策略\n\n策略正文");
   });
 });
