@@ -5,6 +5,7 @@ import {
   chapterEvents,
   chapters,
   characterBios,
+  comfyApiFiles,
   derivedAssets,
   imageFlows,
   modelBindings,
@@ -27,16 +28,17 @@ import {
   project,
 } from "@markartland/providers";
 import {
-  GenerationIntentSchema,
-  VideoDescSchema,
   type GenerationIntent,
+  GenerationIntentSchema,
   type ModelDef,
+  VideoDescSchema,
   type VideoPromptFormat,
   newId,
   now,
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { runComfyJob } from "./comfyClient";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { recordUnitUsage } from "./usage";
 
@@ -429,7 +431,8 @@ function buildJobPayload(
     (m): m is Extract<ModelDef, { kind: typeof kind }> =>
       m.kind === kind && m.modelName === resolved.modelName,
   );
-  if (!model) throw new Error(`Model ${resolved.modelName} not found on provider ${resolved.def.id}`);
+  if (!model)
+    throw new Error(`Model ${resolved.modelName} not found on provider ${resolved.def.id}`);
 
   const projection = project(intent, inputContractFromModel(model));
   if (!projection.feasible) {
@@ -438,6 +441,41 @@ function buildJobPayload(
     );
   }
   return { model: resolved.modelName, ...projection.payload };
+}
+
+/** Most recently registered ComfyUI workflow serving `kind` (image | video). */
+function resolveComfyWorkflow(db: MarkArtLandDb, kind: "image" | "video"): { json: string } {
+  const file = db
+    .select({ json: comfyApiFiles.json })
+    .from(comfyApiFiles)
+    .where(eq(comfyApiFiles.kind, kind))
+    .orderBy(desc(comfyApiFiles.createdAt))
+    .get();
+  if (!file) {
+    throw new Error(
+      `No ComfyUI ${kind} workflow registered. Add an API-format workflow in Settings → ComfyUI first.`,
+    );
+  }
+  return file;
+}
+
+/**
+ * Run one generation against whichever transport the resolved provider uses:
+ * a local ComfyUI workflow, or a generic async-job HTTP API. Both go through
+ * the adaptation engine; only the execution differs.
+ */
+async function dispatchJob(
+  db: MarkArtLandDb,
+  resolved: ResolvedJobProvider,
+  kind: "image" | "video",
+  intent: GenerationIntent,
+): Promise<string> {
+  if (resolved.def.transport === "comfyui") {
+    const baseUrl = resolved.config.inputValues.baseUrl || resolved.def.endpoints.baseUrl;
+    const file = resolveComfyWorkflow(db, kind);
+    return runComfyJob(baseUrl, file.json, intent);
+  }
+  return submitAndPoll(resolved, buildJobPayload(resolved, kind, intent));
 }
 
 type ImageTargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow";
@@ -464,7 +502,7 @@ async function runImageGeneration(
       content: { text: prompt },
       material: referenceImages.map((value) => ({ role: "identity_ref", value })),
     });
-    const resultUrl = await submitAndPoll(resolved, buildJobPayload(resolved, "image", intent));
+    const resultUrl = await dispatchJob(db, resolved, "image", intent);
     target.finish(resultUrl);
     recordUnitUsage(db, {
       projectId: task.projectId,
@@ -663,7 +701,7 @@ async function runVideoGeneration(db: MarkArtLandDb, task: TaskRow): Promise<voi
       material: images.map((value) => ({ role: "identity_ref", value })),
       durationSec: track.durationSec > 0 ? track.durationSec : null,
     });
-    const resultUrl = await submitAndPoll(resolved, buildJobPayload(resolved, "video", intent));
+    const resultUrl = await dispatchJob(db, resolved, "video", intent);
 
     db.update(videoCandidates)
       .set({ state: "succeeded", filePath: resultUrl })

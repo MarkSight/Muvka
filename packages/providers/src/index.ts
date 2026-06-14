@@ -6,6 +6,7 @@ export * from "./asyncJob.js";
 export * from "./project.js";
 export * from "./fit.js";
 export * from "./contractFromModel.js";
+export * from "./comfy.js";
 export * from "./voiceMatch.js";
 export * from "./status.js";
 export * from "./pricing.js";
