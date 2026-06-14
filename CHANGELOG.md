@@ -8,3 +8,8 @@
 - Improved structured agent output parsing so story skeleton, adaptation strategy, and episode scripts are routed into the correct durable state.
 - Fixed episode creation to fill missing episode numbers first, allowing EP1 to be recreated when only later episodes exist.
 - Normalized agent-written episode script payloads so `<scriptItem>` wrappers are unwrapped into correct title, episode number, and clean content before saving.
+- Added complete project creation settings for intro, genre, art style, target episode count, episode duration, video ratio, image quality, and project default model fields.
+- Added shared project creation validation so the web API and client use the same project package defaults.
+- Injected dynamic project context into each agent turn without storing that context in user-visible chat history.
+- Improved project and episode production UI behavior around script workspaces, production panels, skills, markdown editing, storyboard routing, and localized labels.
+- Added parsing and test coverage for storyboard input and tagged structured output edge cases.

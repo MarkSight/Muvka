@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { applyCacheMarkers } from "../cacheMarkers.js";
 import {
   estimateTokens,
@@ -132,6 +133,34 @@ describe("AgentSession", () => {
     expect(llm.calls[0]?.system).toBe(makePrompt().text);
   });
 
+  it("adds per-turn context to provider calls without storing it in visible history", async () => {
+    const llm = new FakeLlm([{ text: "ready", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    await session.send("write episode one", { context: "[Project context]\nRatio: 9:16" });
+
+    expect(llm.calls[0]?.messages[0]).toMatchObject({
+      role: "user",
+      content: "[Project context]\nRatio: 9:16",
+      systemInjected: true,
+    });
+    expect(session.history.some((message) => message.content.includes("Project context"))).toBe(
+      false,
+    );
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "write episode one" },
+      { id: "history-2", role: "assistant", content: "ready" },
+    ]);
+  });
+
   it("executes tool calls and feeds results back", async () => {
     const llm = new FakeLlm([
       {
@@ -156,6 +185,44 @@ describe("AgentSession", () => {
     const toolMsg = secondCall.find((m) => m.role === "tool");
     expect(toolMsg?.toolCallId).toBe("c1");
     expect(toolMsg?.content).toContain("ok");
+  });
+
+  it("normalizes undefined tool results before emitting and storing them", async () => {
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "returns_undefined",
+      description: "Return undefined",
+      parameters: z.object({}),
+      execute: async () => undefined,
+    });
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [{ id: "c1", name: "returns_undefined", arguments: {} }],
+        usage: noUsage,
+      },
+      { text: "done", toolCalls: [], usage: noUsage },
+    ]);
+    const events: unknown[] = [];
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: registry,
+      skills: fakeSkills([]),
+      state: fakeState(),
+      onEvent: (event) => events.push(event),
+    });
+
+    await session.send("run undefined tool");
+
+    const toolEvent = events.find(
+      (event): event is { type: "tool_result"; callId: string; result: unknown } =>
+        typeof event === "object" && event !== null && (event as any).type === "tool_result",
+    );
+    expect(toolEvent?.result).toBeNull();
+    expect(session.history.find((message) => message.role === "tool")?.content).toBe("null");
   });
 
   it("funnels every assistant message through captureStructured", async () => {

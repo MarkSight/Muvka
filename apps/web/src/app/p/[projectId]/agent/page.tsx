@@ -1,85 +1,131 @@
 "use client";
 
+import { AgentConversation, type AgentConversationApi } from "@/components/agent/AgentConversation";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
-import { useMutation } from "@tanstack/react-query";
+import { type OverviewCountKey, getScenario } from "@/lib/scenarios/registry";
+import { stageIcon } from "@/lib/scenarios/icons";
+import { useQuery } from "@tanstack/react-query";
+import { Sparkles } from "lucide-react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
-interface ChatMessage {
-  role: "user" | "assistant" | "error";
-  text: string;
+interface ProjectInfo {
+  id: string;
+  name: string;
+  projectType: string;
 }
 
+type OverviewCounts = Record<OverviewCountKey, number>;
+
+/**
+ * Full-page agent console — the scenario-level command center (not docked to a
+ * single stage like the side panel). It hosts the shared streaming
+ * conversation, plus a rail with the scenario's pipeline roadmap and
+ * cross-stage orchestration quick-actions.
+ */
 export default function AgentPage() {
-  const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState("");
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  const send = useMutation({
-    mutationFn: (message: string) =>
-      api<{ reply: string }>(`/api/projects/${projectId}/agent`, {
-        method: "POST",
-        json: { message },
-      }),
-    onSuccess: (data) => {
-      setMessages((prev) => [...prev, { role: "assistant", text: data.reply }]);
-      scrollDown();
-    },
-    onError: (err) => {
-      setMessages((prev) => [...prev, { role: "error", text: err.message }]);
-      scrollDown();
-    },
-  });
-
-  function scrollDown() {
-    setTimeout(() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight }), 50);
-  }
-
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const message = input.trim();
-    if (!message || send.isPending) return;
-    setMessages((prev) => [...prev, { role: "user", text: message }]);
-    setInput("");
-    send.mutate(message);
-    scrollDown();
-  }
+  const [chat, setChat] = useState<AgentConversationApi | null>(null);
 
   return (
-    <div className="flex h-[calc(100vh-3rem)] flex-col space-y-3">
-      <h1 className="text-lg font-semibold text-white">{t.agent}</h1>
-      <div ref={scrollRef} className="panel flex-1 space-y-3 overflow-y-auto p-4">
-        {messages.map((message, i) => (
-          <div
-            key={`${i}-${message.role}`}
-            className={`max-w-[80%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm ${
-              message.role === "user"
-                ? "ml-auto bg-accent/30 text-white"
-                : message.role === "error"
-                  ? "bg-red-950 text-red-300"
-                  : "bg-zinc-800 text-zinc-200"
-            }`}
-          >
-            {message.text}
-          </div>
-        ))}
-        {send.isPending && <p className="text-xs text-zinc-500">{t.generating}</p>}
-        {messages.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
-      </div>
-      <form onSubmit={submit} className="flex gap-2">
-        <input
-          className="input flex-1"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="…"
-        />
-        <button type="submit" className="btn" disabled={send.isPending}>
-          {t.send}
-        </button>
-      </form>
+    <div className="flex h-[calc(100vh-3rem)] gap-4">
+      <section className="panel flex min-w-0 flex-1 flex-col overflow-hidden">
+        <AgentConversation projectId={projectId} onReady={setChat} />
+      </section>
+      <ConsoleRail projectId={projectId} chat={chat} />
     </div>
+  );
+}
+
+function ConsoleRail({
+  projectId,
+  chat,
+}: {
+  projectId: string;
+  chat: AgentConversationApi | null;
+}) {
+  const { t } = useI18n();
+  const project = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () => api<{ project: ProjectInfo }>(`/api/projects/${projectId}`),
+  });
+  const overview = useQuery({
+    queryKey: ["overview", projectId],
+    queryFn: () => api<{ counts: OverviewCounts }>(`/api/projects/${projectId}/overview`),
+  });
+
+  const scenario = getScenario(project.data?.project.projectType);
+  const counts = overview.data?.counts;
+  const base = `/p/${projectId}`;
+
+  const quickActions: { label: string; prompt: string }[] = [
+    { label: t.qaNext, prompt: t.qaNextPrompt },
+    { label: t.qaPlan, prompt: t.qaPlanPrompt },
+    { label: t.qaReview, prompt: t.qaReviewPrompt },
+  ];
+
+  return (
+    <aside className="w-72 shrink-0 space-y-4 overflow-y-auto">
+      <div className="panel space-y-1 p-3">
+        <span className="text-[10px] uppercase tracking-wide text-zinc-500">{t.scenarioLabel}</span>
+        <p className="text-sm font-semibold text-white">{t[scenario.nameKey as keyof typeof t]}</p>
+        <p className="text-xs text-zinc-400">{t[scenario.descriptionKey as keyof typeof t]}</p>
+      </div>
+
+      <div className="panel space-y-2 p-3">
+        <p className="text-[10px] uppercase tracking-wide text-zinc-500">{t.roadmap}</p>
+        <div className="space-y-0.5">
+          {scenario.stages
+            .filter((stage) => stage.id !== "agent")
+            .map((stage) => {
+              const Icon = stageIcon(stage.icon);
+              const started =
+                stage.countKey && counts ? counts[stage.countKey] > 0 : null;
+              return (
+                <Link
+                  key={stage.id}
+                  href={`${base}/${stage.id}`}
+                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:bg-surface/60 hover:text-zinc-200"
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      started === null
+                        ? "bg-zinc-700"
+                        : started
+                          ? "bg-emerald-500"
+                          : "bg-zinc-600"
+                    }`}
+                  />
+                  <Icon size={14} />
+                  <span className="flex-1 truncate">{t[stage.labelKey as keyof typeof t]}</span>
+                  {stage.countKey && counts ? (
+                    <span className="text-[10px] text-zinc-500">{counts[stage.countKey]}</span>
+                  ) : null}
+                </Link>
+              );
+            })}
+        </div>
+      </div>
+
+      <div className="panel space-y-2 p-3">
+        <p className="text-[10px] uppercase tracking-wide text-zinc-500">{t.quickActions}</p>
+        <div className="space-y-1.5">
+          {quickActions.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              disabled={!chat}
+              className="btn-ghost w-full justify-start text-left text-xs disabled:opacity-50"
+              onClick={() => chat?.ask(action.prompt)}
+            >
+              <Sparkles size={13} />
+              {action.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </aside>
   );
 }

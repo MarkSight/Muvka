@@ -1,10 +1,9 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { projects, scriptWorkspaces } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { ProjectCreateSchema, newId, now } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { z } from "zod";
 
 export async function GET() {
   const userId = await currentUserId();
@@ -14,14 +13,6 @@ export async function GET() {
   return NextResponse.json({ projects: rows });
 }
 
-const CreateBody = z.object({
-  name: z.string().min(1),
-  intro: z.string().default(""),
-  genre: z.string().default(""),
-  episodeCount: z.number().int().positive().default(60),
-  episodeDurationSec: z.number().int().positive().default(90),
-});
-
 // Project-level planning workspaces. Episode scripts and production
 // workspaces are created per script episode, not at project creation.
 const SCRIPT_KINDS = ["skeleton", "strategy"] as const;
@@ -29,7 +20,7 @@ const SCRIPT_KINDS = ["skeleton", "strategy"] as const;
 export async function POST(req: Request) {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const parsed = CreateBody.safeParse(await req.json());
+  const parsed = ProjectCreateSchema.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
@@ -39,9 +30,18 @@ export async function POST(req: Request) {
     userId,
     name: parsed.data.name,
     intro: parsed.data.intro,
+    projectType: parsed.data.projectType,
+    artStyle: parsed.data.artStyle,
+    directorStyleId: parsed.data.directorStyleId,
     genre: parsed.data.genre,
     episodeCount: parsed.data.episodeCount,
     episodeDurationSec: parsed.data.episodeDurationSec,
+    videoRatio: parsed.data.videoRatio,
+    imageQuality: parsed.data.imageQuality,
+    defaultTextModel: parsed.data.defaultTextModel,
+    defaultImageModel: parsed.data.defaultImageModel,
+    defaultVideoModel: parsed.data.defaultVideoModel,
+    defaultTtsModel: parsed.data.defaultTtsModel,
     createdAt: timestamp,
     updatedAt: timestamp,
   };

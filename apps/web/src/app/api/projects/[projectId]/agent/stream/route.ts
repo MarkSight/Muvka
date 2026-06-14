@@ -4,6 +4,7 @@ import { getAgentSession, saveAgentSession } from "@/lib/server/agent";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { defaultTextModelName } from "@/lib/server/llm";
+import { buildProjectTurnContext } from "@/lib/server/projectContext";
 import {
   assets,
   chapters,
@@ -71,6 +72,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db } = serverContext();
   const text = buildAgentMessage(db, projectId, last.content, last.experimental_attachments ?? []);
+  const projectContext = buildProjectTurnContext(db, projectId);
 
   const { session, idle } = getAgentSession(projectId);
   const totals = { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
@@ -162,7 +164,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       session.onEvent = handler;
 
       try {
-        await session.send(text, { signal: turn.signal });
+        await session.send(text, { signal: turn.signal, context: projectContext });
         saveAgentSession(projectId);
         const model = defaultTextModelName(db, projectId) ?? "";
         const { costUsd } = estimateTextCost(model, totals);

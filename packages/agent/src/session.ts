@@ -85,6 +85,7 @@ export class AgentSession {
   private messages: AgentMessage[] = [];
   private chunks: ChunkRef[] = [];
   private pendingInjections: PendingInjection[] = [];
+  private turnContext: AgentMessage | null = null;
 
   constructor(opts: SessionOptions) {
     this.sessionId = opts.sessionId;
@@ -154,9 +155,12 @@ export class AgentSession {
    * tool round would leave assistant(toolCalls) with no tool results — an
    * ordering providers reject on every subsequent call, bricking the session.
    */
-  async send(userText: string, opts: { signal?: AbortSignal } = {}): Promise<string> {
+  async send(userText: string, opts: { signal?: AbortSignal; context?: string } = {}): Promise<string> {
     await this.maybeCompress();
     const snapshot = this.messages.slice();
+    this.turnContext = opts.context?.trim()
+      ? { role: "user", content: opts.context.trim(), systemInjected: true }
+      : null;
     this.messages.push({ role: "user", content: userText });
 
     try {
@@ -182,7 +186,9 @@ export class AgentSession {
 
         for (const call of response.toolCalls) {
           this.onEvent?.({ type: "tool_call", call });
-          const result = await this.tools.execute(call.name, call.arguments, this.toolContext());
+          const result = normalizeToolResult(
+            await this.tools.execute(call.name, call.arguments, this.toolContext()),
+          );
           this.onEvent?.({ type: "tool_result", callId: call.id, result });
           this.messages.push({
             role: "tool",
@@ -207,6 +213,8 @@ export class AgentSession {
       this.messages = snapshot;
       this.pendingInjections = [];
       throw err;
+    } finally {
+      this.turnContext = null;
     }
   }
 
@@ -304,9 +312,11 @@ export class AgentSession {
    * turns; compression and pre-warm calls stay silent).
    */
   private async callLlm(emitDeltas = false, signal?: AbortSignal) {
+    const nonSystem = this.messages.filter((m) => m.role !== "system");
+    const messages = this.turnContext ? [this.turnContext, ...nonSystem] : nonSystem;
     const input = {
       system: this.prompt.text,
-      messages: applyCacheMarkers(this.messages.filter((m) => m.role !== "system")),
+      messages: applyCacheMarkers(messages),
       tools: this.tools.serialize(),
       model: this.model,
       abortSignal: signal,
@@ -357,6 +367,10 @@ export class AgentSession {
       },
     };
   }
+}
+
+function normalizeToolResult(result: unknown): unknown {
+  return result === undefined ? null : result;
 }
 
 function pendingQuestionFromResult(result: unknown, callId: string): UserQuestion | null {

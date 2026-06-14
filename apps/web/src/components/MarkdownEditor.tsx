@@ -7,9 +7,9 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 /**
  * View-first markdown editor. The saved document renders as formatted
- * markdown; clicking it switches to a plain textarea, and Save (or Cancel /
- * Escape) returns to the rendered view. The draft is seeded only on entering
- * edit mode, so background refetches never clobber in-progress edits.
+ * markdown; the Edit button switches to a plain textarea, and Save (or
+ * Cancel / Escape) returns to the rendered view. The draft is seeded only on
+ * entering edit mode, so background refetches never clobber in-progress edits.
  */
 export function MarkdownEditor({
   content,
@@ -60,15 +60,11 @@ export function MarkdownEditor({
     return (
       <div className="space-y-2">
         <div className="flex items-center justify-end gap-2">{toolbar}</div>
-        {/* biome-ignore lint/a11y/useKeyWithClickEvents: the edit button below is the keyboard path */}
-        <div className={`panel group relative cursor-text p-4 ${heightClass}`} onClick={enterEdit}>
+        <div className={`panel group relative p-4 ${heightClass}`}>
           <button
             type="button"
             className="btn-ghost absolute right-2 top-2 flex items-center gap-1 px-2 py-1 text-xs text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"
-            onClick={(e) => {
-              e.stopPropagation();
-              enterEdit();
-            }}
+            onClick={enterEdit}
           >
             <Pencil size={12} />
             {t.edit}

@@ -2,6 +2,7 @@
 
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
+import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -42,11 +43,13 @@ export default function ProductionPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <h1 className="text-lg font-semibold text-white">{t.production}</h1>
+      <div className="flex items-center gap-3 overflow-x-auto">
+        <h1 className="shrink-0 whitespace-nowrap text-lg font-semibold text-white">
+          {t.production}
+        </h1>
         {rows.length > 0 && (
           <select
-            className="input w-auto"
+            className="input min-w-0 max-w-44 shrink"
             value={episodeId ?? ""}
             onChange={(e) => setEpisodeId(e.target.value)}
           >
@@ -80,8 +83,11 @@ export default function ProductionPage() {
             ))}
           </div>
 
-          {(active === "shooting_plan" || active === "storyboard_table") && (
+          {active === "shooting_plan" && (
             <EpisodeWorkspaceEditor projectId={projectId} episodeId={episodeId} kind={active} />
+          )}
+          {active === "storyboard_table" && (
+            <EpisodeStoryboardTable projectId={projectId} episodeId={episodeId} />
           )}
           {active === "asset_list" && (
             <EpisodeAssetsPanel projectId={projectId} episodeId={episodeId} />
@@ -107,6 +113,8 @@ interface Asset {
   description: string;
   generationState: string;
   generatedImagePath: string | null;
+  referenceImagePath: string | null;
+  filePath: string | null;
 }
 
 interface DerivedAsset {
@@ -115,11 +123,20 @@ interface DerivedAsset {
   kind: string;
   name: string;
   generationState: string;
+  generatedImagePath: string | null;
+}
+
+/** Which media field/kind an asset type previews with. */
+function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
+  if (asset.type === "clip") return { kind: "video", src: asset.filePath };
+  if (asset.type === "audio") return { kind: "audio", src: asset.filePath };
+  return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
 }
 
 /** Assets (and their derived versions) used by the selected episode. */
 function EpisodeAssetsPanel({ projectId, episodeId }: { projectId: string; episodeId: string }) {
   const { t } = useI18n();
+  const ratio = useProjectRatio(projectId);
   const data = useQuery({
     queryKey: ["episode-assets", projectId, episodeId],
     queryFn: () =>
@@ -139,28 +156,64 @@ function EpisodeAssetsPanel({ projectId, episodeId }: { projectId: string; episo
   return (
     <div className="grid grid-cols-2 gap-3">
       {assets.map((asset) => (
-        <div key={asset.id} className="panel space-y-2 p-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-medium text-white">{asset.name}</h3>
-            <div className="flex items-center gap-2">
-              <span className="chip bg-zinc-800 text-zinc-400">{asset.type}</span>
-              <StateChip state={asset.generationState} />
+        <div key={asset.id} className="panel flex gap-3 p-3">
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="truncate font-medium text-white">{asset.name}</h3>
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="chip bg-zinc-800 text-zinc-400">{asset.type}</span>
+                <StateChip state={asset.generationState} />
+              </div>
             </div>
+            {asset.description && <p className="text-xs text-zinc-400">{asset.description}</p>}
+            {assetMedia(asset).kind === "audio" && (
+              <MediaPreview
+                projectId={projectId}
+                src={asset.filePath}
+                kind="audio"
+                ratio={ratio}
+                state={asset.generationState}
+              />
+            )}
+            {(derivedByBase.get(asset.id) ?? []).length > 0 && (
+              <div className="border-t border-edge pt-2">
+                <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
+                  {t.derived}
+                </p>
+                {(derivedByBase.get(asset.id) ?? []).map((derived) => (
+                  <div
+                    key={derived.id}
+                    className="flex items-center gap-2 py-1 text-xs text-zinc-300"
+                  >
+                    <MediaPreview
+                      projectId={projectId}
+                      src={derived.generatedImagePath}
+                      kind="image"
+                      ratio={ratio}
+                      state={derived.generationState}
+                      alt={derived.name}
+                      className="w-10 shrink-0"
+                    />
+                    <span className="chip bg-zinc-800 text-zinc-400">{derived.kind}</span>
+                    <span className="truncate">{derived.name}</span>
+                    <span className="ml-auto">
+                      <StateChip state={derived.generationState} />
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-          {asset.description && <p className="text-xs text-zinc-400">{asset.description}</p>}
-          {(derivedByBase.get(asset.id) ?? []).length > 0 && (
-            <div className="border-t border-edge pt-2">
-              <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">{t.derived}</p>
-              {(derivedByBase.get(asset.id) ?? []).map((derived) => (
-                <div key={derived.id} className="flex items-center gap-2 text-xs text-zinc-300">
-                  <span className="chip bg-zinc-800 text-zinc-400">{derived.kind}</span>
-                  <span>{derived.name}</span>
-                  <span className="ml-auto">
-                    <StateChip state={derived.generationState} />
-                  </span>
-                </div>
-              ))}
-            </div>
+          {assetMedia(asset).kind !== "audio" && (
+            <MediaPreview
+              projectId={projectId}
+              src={assetMedia(asset).src}
+              kind={assetMedia(asset).kind}
+              ratio={ratio}
+              state={asset.generationState}
+              alt={asset.name}
+              className="w-20 shrink-0"
+            />
           )}
         </div>
       ))}
@@ -177,6 +230,12 @@ interface StoryboardRow {
   durationSec: number;
   trackId: string | null;
   visualPrompt: string;
+  videoDesc: {
+    shotSize?: string;
+    cameraMovement?: string;
+    characterAction?: string;
+    scene?: string;
+  };
   imagePath: string | null;
   generationState: string;
   subtitle: string;
@@ -188,6 +247,92 @@ interface StoryboardAssetLink {
   order: number;
 }
 
+/** Structured storyboard rows rendered as the actual shot table. */
+function EpisodeStoryboardTable({
+  projectId,
+  episodeId,
+}: {
+  projectId: string;
+  episodeId: string;
+}) {
+  const { t } = useI18n();
+  const ratio = useProjectRatio(projectId);
+  const data = useQuery({
+    queryKey: ["episode-storyboard-table", projectId, episodeId],
+    queryFn: () =>
+      api<{ storyboards: StoryboardRow[]; storyboardAssets: StoryboardAssetLink[] }>(
+        `/api/projects/${projectId}/storyboards?scriptEpisodeId=${episodeId}`,
+      ),
+    refetchInterval: 5000,
+  });
+
+  const rows = data.data?.storyboards ?? [];
+  const linkCount = new Map<string, number>();
+  for (const link of data.data?.storyboardAssets ?? []) {
+    linkCount.set(link.storyboardId, (linkCount.get(link.storyboardId) ?? 0) + 1);
+  }
+
+  if (rows.length === 0) return <p className="text-sm text-zinc-500">{t.empty}</p>;
+
+  return (
+    <div className="overflow-hidden border border-edge bg-panel">
+      <div className="max-h-[calc(100vh-220px)] overflow-auto">
+        <table className="w-full min-w-[1120px] border-collapse text-left text-xs">
+          <thead className="sticky top-0 z-10 bg-zinc-950 text-zinc-400">
+            <tr className="border-b border-edge">
+              <th className="w-20 px-3 py-2 font-medium">{t.storyboardPanel}</th>
+              <th className="w-20 px-3 py-2 font-medium">场次</th>
+              <th className="w-16 px-3 py-2 font-medium">{t.duration}</th>
+              <th className="w-24 px-3 py-2 font-medium">景别</th>
+              <th className="w-24 px-3 py-2 font-medium">运镜</th>
+              <th className="px-3 py-2 font-medium">{t.visualPrompt}</th>
+              <th className="w-64 px-3 py-2 font-medium">台词</th>
+              <th className="w-20 px-3 py-2 font-medium">{t.assets}</th>
+              <th className="w-24 px-3 py-2 font-medium">状态</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-edge">
+            {rows.map((row) => (
+              <tr key={row.id} className="align-top text-zinc-300">
+                <td className="px-3 py-2">
+                  <MediaPreview
+                    projectId={projectId}
+                    src={row.imagePath}
+                    kind="image"
+                    ratio={ratio}
+                    state={row.generationState}
+                    className="w-16"
+                  />
+                </td>
+                <td className="px-3 py-2">
+                  <span className="chip bg-zinc-800 text-zinc-300">
+                    {row.sceneNo}-{row.order + 1}
+                  </span>
+                </td>
+                <td className="px-3 py-2 text-zinc-400">{row.durationSec}s</td>
+                <td className="px-3 py-2 text-zinc-400">
+                  {shotSizeLabel(row.videoDesc?.shotSize)}
+                </td>
+                <td className="px-3 py-2 text-zinc-400">
+                  {cameraMovementLabel(row.videoDesc?.cameraMovement)}
+                </td>
+                <td className="px-3 py-2 leading-5">
+                  {row.visualPrompt || row.videoDesc?.characterAction || t.empty}
+                </td>
+                <td className="px-3 py-2 leading-5 text-zinc-400">{row.subtitle || t.empty}</td>
+                <td className="px-3 py-2 text-zinc-400">{linkCount.get(row.id) ?? 0}</td>
+                <td className="px-3 py-2">
+                  <StateChip state={row.generationState} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 /** The selected episode's storyboard rows with their ordered asset links. */
 function EpisodeStoryboardsPanel({
   projectId,
@@ -197,6 +342,7 @@ function EpisodeStoryboardsPanel({
   episodeId: string;
 }) {
   const { t } = useI18n();
+  const ratio = useProjectRatio(projectId);
   const data = useQuery({
     queryKey: ["episode-storyboards", projectId, episodeId],
     queryFn: () =>
@@ -217,6 +363,14 @@ function EpisodeStoryboardsPanel({
     <div className="panel divide-y divide-edge">
       {rows.map((row) => (
         <div key={row.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+          <MediaPreview
+            projectId={projectId}
+            src={row.imagePath}
+            kind="image"
+            ratio={ratio}
+            state={row.generationState}
+            className="w-14 shrink-0"
+          />
           <span className="chip bg-zinc-800 text-zinc-400">
             {row.sceneNo}-{row.order + 1}
           </span>
@@ -229,7 +383,6 @@ function EpisodeStoryboardsPanel({
           <span className="text-xs text-zinc-500">
             {t.duration}: {row.durationSec}s
           </span>
-          {row.imagePath && <span className="text-xs text-emerald-400">🖼</span>}
           <StateChip state={row.generationState} />
         </div>
       ))}
@@ -247,6 +400,7 @@ interface Track {
   state: string;
   selectedCandidateId: string | null;
   failureReason: string | null;
+  storyboardImagePath: string | null;
 }
 
 interface Candidate {
@@ -265,6 +419,7 @@ interface TrackStoryboardLink {
 /** The selected episode's video tracks, candidates, and selections. */
 function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episodeId: string }) {
   const { t } = useI18n();
+  const ratio = useProjectRatio(projectId);
   const queryClient = useQueryClient();
   const data = useQuery({
     queryKey: ["episode-tracks", projectId, episodeId],
@@ -310,61 +465,82 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   return (
     <div className="space-y-3">
       {tracks.map((track) => (
-        <div key={track.id} className="panel space-y-2 p-3">
-          <div className="flex items-center gap-3">
-            <span className="chip bg-zinc-800 text-zinc-400">#{track.order + 1}</span>
-            <span className="text-xs text-zinc-500">
-              {t.storyboardPanel}: {memberCount.get(track.id) ?? 0}
-            </span>
-            <span className="text-xs text-zinc-500">
-              {t.duration}: {track.durationSec}s
-            </span>
-            <span className="ml-auto">
-              <StateChip state={track.state} />
-            </span>
-            <button
-              type="button"
-              className="btn"
-              disabled={generate.isPending || !track.prompt}
-              onClick={() => generate.mutate(track.id)}
-            >
-              {t.generateVideo}
-            </button>
-          </div>
-          {track.prompt && (
-            <p className="line-clamp-2 font-mono text-[11px] text-zinc-500" title={track.prompt}>
-              {track.prompt}
-            </p>
-          )}
-          {track.failureReason && <p className="text-xs text-red-400">{track.failureReason}</p>}
-          {(candidatesByTrack.get(track.id) ?? []).length > 0 && (
-            <div className="border-t border-edge pt-2">
-              <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
-                {t.candidates}
-              </p>
-              {(candidatesByTrack.get(track.id) ?? []).map((candidate) => (
-                <div key={candidate.id} className="flex items-center gap-2 text-xs text-zinc-300">
-                  <StateChip state={candidate.state} />
-                  <span className="flex-1 truncate text-zinc-500">{candidate.filePath ?? ""}</span>
-                  {track.selectedCandidateId === candidate.id ? (
-                    <span className="chip bg-emerald-900 text-emerald-300">{t.selected}</span>
-                  ) : (
-                    candidate.state === "succeeded" && (
-                      <button
-                        type="button"
-                        className="btn-ghost px-2 py-1 text-xs"
-                        onClick={() =>
-                          select.mutate({ trackId: track.id, candidateId: candidate.id })
-                        }
-                      >
-                        {t.selected}
-                      </button>
-                    )
-                  )}
-                </div>
-              ))}
+        <div key={track.id} className="panel flex gap-3 p-3">
+          <MediaPreview
+            projectId={projectId}
+            src={track.storyboardImagePath}
+            kind="image"
+            ratio={ratio}
+            state={track.state}
+            className="w-20 shrink-0"
+          />
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex items-center gap-3">
+              <span className="chip bg-zinc-800 text-zinc-400">#{track.order + 1}</span>
+              <span className="text-xs text-zinc-500">
+                {t.storyboardPanel}: {memberCount.get(track.id) ?? 0}
+              </span>
+              <span className="text-xs text-zinc-500">
+                {t.duration}: {track.durationSec}s
+              </span>
+              <span className="ml-auto">
+                <StateChip state={track.state} />
+              </span>
+              <button
+                type="button"
+                className="btn"
+                disabled={generate.isPending || !track.prompt}
+                onClick={() => generate.mutate(track.id)}
+              >
+                {t.generateVideo}
+              </button>
             </div>
-          )}
+            {track.prompt && (
+              <p className="line-clamp-2 font-mono text-[11px] text-zinc-500" title={track.prompt}>
+                {track.prompt}
+              </p>
+            )}
+            {track.failureReason && <p className="text-xs text-red-400">{track.failureReason}</p>}
+            {(candidatesByTrack.get(track.id) ?? []).length > 0 && (
+              <div className="border-t border-edge pt-2">
+                <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
+                  {t.candidates}
+                </p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {(candidatesByTrack.get(track.id) ?? []).map((candidate) => (
+                    <div key={candidate.id} className="space-y-1">
+                      <MediaPreview
+                        projectId={projectId}
+                        src={candidate.filePath}
+                        kind="video"
+                        ratio={ratio}
+                        state={candidate.state}
+                        className="w-full"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <StateChip state={candidate.state} />
+                        {track.selectedCandidateId === candidate.id ? (
+                          <span className="chip bg-emerald-900 text-emerald-300">{t.selected}</span>
+                        ) : (
+                          candidate.state === "succeeded" && (
+                            <button
+                              type="button"
+                              className="btn-ghost px-2 py-0.5 text-xs"
+                              onClick={() =>
+                                select.mutate({ trackId: track.id, candidateId: candidate.id })
+                              }
+                            >
+                              {t.selected}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       ))}
     </div>
@@ -395,7 +571,7 @@ function ExtractAssetsButton({
   return (
     <button
       type="button"
-      className="btn"
+      className="btn shrink-0 whitespace-nowrap"
       disabled={extract.isPending || busy}
       onClick={() => extract.mutate()}
     >
@@ -417,4 +593,36 @@ function StateChip({ state }: { state: string }) {
   };
   const label = (t as Record<string, string>)[`state_${state}`] ?? state;
   return <span className={`chip ${colors[state] ?? colors.idle}`}>{label}</span>;
+}
+
+function shotSizeLabel(value?: string) {
+  const labels: Record<string, string> = {
+    extreme_wide: "远景",
+    wide: "全景",
+    full: "全身",
+    medium: "中景",
+    medium_close: "中近景",
+    close_up: "特写",
+    extreme_close_up: "大特写",
+  };
+  return value ? (labels[value] ?? value) : "";
+}
+
+function cameraMovementLabel(value?: string) {
+  const labels: Record<string, string> = {
+    static: "固定",
+    pan_left: "左摇",
+    pan_right: "右摇",
+    tilt_up: "上摇",
+    tilt_down: "下摇",
+    push_in: "缓推",
+    pull_out: "拉远",
+    tracking: "跟拍",
+    handheld: "手持",
+    crane: "升降",
+    orbit: "环绕",
+    zoom_in: "变焦推近",
+    zoom_out: "变焦拉远",
+  };
+  return value ? (labels[value] ?? value) : "";
 }

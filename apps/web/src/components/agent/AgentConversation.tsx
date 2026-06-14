@@ -1,0 +1,704 @@
+"use client";
+
+import { MarkdownView } from "@/components/MarkdownView";
+import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
+import { useChat } from "@ai-sdk/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AtSign,
+  ChevronDown,
+  ChevronRight,
+  Loader2,
+  Paperclip,
+  Square,
+  Wrench,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+/**
+ * The shared agent conversation: history load → streaming session turn in the
+ * AI SDK data-stream protocol (reasoning deltas fold into an auto-collapsing
+ * block, tool rounds fold into a steps block, `sync` data items trigger live
+ * refreshes of the page content the agent changed).
+ *
+ * It is layout-agnostic — it fills its flex parent. Both the docked
+ * AgentChatPanel and the full-page agent console render it.
+ */
+
+/** Imperative handle exposed to a host (e.g. the console's quick actions). */
+export interface AgentConversationApi {
+  /** Send a message as if the user typed and submitted it. */
+  ask: (text: string) => void;
+}
+
+interface UsageAnnotation {
+  type: "usage";
+  promptTokens: number;
+  completionTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  cacheHit: boolean;
+  costUsd: number | null;
+}
+
+interface HistoryMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+}
+
+interface UserQuestionData {
+  type: "user_question";
+  question: {
+    id: string;
+    question: string;
+    choices: { label: string; value: string }[];
+  };
+}
+
+export function AgentConversation({
+  projectId,
+  onReady,
+}: {
+  projectId: string;
+  onReady?: (api: AgentConversationApi) => void;
+}) {
+  const history = useQuery({
+    queryKey: ["agent-history", projectId],
+    queryFn: () => api<{ messages: HistoryMessage[] }>(`/api/projects/${projectId}/agent`),
+  });
+
+  if (history.isLoading) {
+    return (
+      <div className="flex flex-1 items-center justify-center text-xs text-zinc-500">
+        <Loader2 size={14} className="mr-2 animate-spin text-accent" />
+        Loading conversation…
+      </div>
+    );
+  }
+
+  return (
+    <ChatSession
+      projectId={projectId}
+      initialMessages={history.data?.messages ?? []}
+      onReady={onReady}
+    />
+  );
+}
+
+function ChatSession({
+  projectId,
+  initialMessages,
+  onReady,
+}: {
+  projectId: string;
+  initialMessages: HistoryMessage[];
+  onReady?: (api: AgentConversationApi) => void;
+}) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [files, setFiles] = useState<FileList | undefined>(undefined);
+  const [pendingQuestion, setPendingQuestion] = useState<UserQuestionData["question"] | null>(null);
+
+  const invalidatePageData = useCallback(() => {
+    for (const key of ["chapters", "events", "workspace", "assets", "tasks"]) {
+      queryClient.invalidateQueries({ queryKey: [key, projectId] });
+    }
+    queryClient.invalidateQueries({ queryKey: ["usage"] });
+    queryClient.invalidateQueries({ queryKey: ["overview", projectId] });
+  }, [queryClient, projectId]);
+
+  const { messages, input, setInput, handleSubmit, append, status, stop, error, data, setData } =
+    useChat({
+      api: `/api/projects/${projectId}/agent/stream`,
+      initialMessages,
+      onFinish: invalidatePageData,
+    });
+
+  // Expose an imperative `ask` to hosts (the console's quick actions / roadmap).
+  // `append` isn't guaranteed stable, so read it through a ref and keep `ask`
+  // itself stable — otherwise onReady would re-fire on every render.
+  const appendRef = useRef(append);
+  appendRef.current = append;
+  const ask = useCallback((text: string) => {
+    appendRef.current({ role: "user", content: text });
+  }, []);
+  useEffect(() => {
+    onReady?.({ ask });
+  }, [onReady, ask]);
+
+  // Structured outputs land via `sync` data items — refresh the page live,
+  // mid-stream, not only when the turn completes.
+  useEffect(() => {
+    if (!data?.length) return;
+    const hasSync = data.some(
+      (d) => typeof d === "object" && d !== null && (d as { type?: string }).type === "sync",
+    );
+    const question = data.map(asUserQuestionData).find((d): d is UserQuestionData => !!d)?.question;
+    if (question) setPendingQuestion(question);
+    if (hasSync) {
+      invalidatePageData();
+    }
+    if (hasSync || question) setData(undefined);
+  }, [data, invalidatePageData, setData]);
+
+  const streaming = status === "submitted" || status === "streaming";
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll whenever the transcript grows
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
+  }, [messages]);
+
+  function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (streaming || (!input.trim() && !files?.length)) return;
+    handleSubmit(e, { experimental_attachments: files });
+    setFiles(undefined);
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
+  return (
+    <>
+      <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto p-3">
+        {messages.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
+        {messages.map((message, i) => (
+          <MessageView
+            key={message.id}
+            message={message}
+            isLast={i === messages.length - 1}
+            streaming={streaming}
+          />
+        ))}
+        {status === "submitted" && (
+          <div className="flex items-center gap-2 text-xs text-zinc-500">
+            <Loader2 size={14} className="animate-spin text-accent" />
+            {t.thinking}
+          </div>
+        )}
+        {error && (
+          <div className="rounded-md bg-red-950 px-3 py-2 text-xs text-red-300">
+            {error.message}
+          </div>
+        )}
+        {pendingQuestion && (
+          <UserQuestionCard
+            question={pendingQuestion}
+            onAnswer={(answer) => {
+              setInput(answer);
+              setPendingQuestion(null);
+              window.setTimeout(() => {
+                const form = document.querySelector<HTMLFormElement>("[data-agent-chat-form]");
+                form?.requestSubmit();
+              }, 0);
+            }}
+          />
+        )}
+      </div>
+
+      <UsageStrip projectId={projectId} messages={messages} />
+
+      <ChatInput
+        projectId={projectId}
+        input={input}
+        setInput={setInput}
+        onSubmit={submit}
+        streaming={streaming}
+        stop={stop}
+        files={files}
+        setFiles={setFiles}
+        fileRef={fileRef}
+      />
+    </>
+  );
+}
+
+function asUserQuestionData(value: unknown): UserQuestionData | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as { type?: unknown; question?: unknown };
+  if (item.type !== "user_question" || !item.question || typeof item.question !== "object") {
+    return null;
+  }
+  const question = item.question as {
+    id?: unknown;
+    question?: unknown;
+    choices?: unknown;
+  };
+  if (typeof question.id !== "string" || typeof question.question !== "string") return null;
+  const choices = Array.isArray(question.choices)
+    ? question.choices
+        .filter(
+          (choice): choice is { label: string; value: string } =>
+            !!choice &&
+            typeof choice === "object" &&
+            typeof (choice as { label?: unknown }).label === "string" &&
+            typeof (choice as { value?: unknown }).value === "string",
+        )
+        .map((choice) => ({ label: choice.label, value: choice.value }))
+    : [];
+  return {
+    type: "user_question",
+    question: { id: question.id, question: question.question, choices },
+  };
+}
+
+/* ── messages ──────────────────────────────────────────────────────────── */
+
+type UIMessage = ReturnType<typeof useChat>["messages"][number];
+type UIPart = NonNullable<UIMessage["parts"]>[number];
+
+function MessageView({
+  message,
+  isLast,
+  streaming,
+}: {
+  message: UIMessage;
+  isLast: boolean;
+  streaming: boolean;
+}) {
+  if (message.role === "user") {
+    return (
+      <div className="ml-auto max-w-[85%] space-y-1">
+        <div className="whitespace-pre-wrap rounded-lg bg-accent/30 px-3 py-2 text-sm text-white">
+          {message.content}
+        </div>
+        {message.experimental_attachments?.map((att) => (
+          <div key={att.url.slice(0, 64)} className="truncate text-right text-[11px] text-zinc-500">
+            📎 {att.name ?? att.contentType}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  // Fold consecutive tool invocations into one steps block; keep reasoning and
+  // text blocks in stream order.
+  const groups: ({ kind: "steps"; parts: UIPart[] } | { kind: "part"; part: UIPart })[] = [];
+  for (const part of message.parts ?? []) {
+    if (part.type === "tool-invocation") {
+      const tail = groups[groups.length - 1];
+      if (tail?.kind === "steps") tail.parts.push(part);
+      else groups.push({ kind: "steps", parts: [part] });
+    } else if (part.type === "reasoning" || part.type === "text") {
+      groups.push({ kind: "part", part });
+    }
+  }
+
+  const live = isLast && streaming;
+  return (
+    <div className="max-w-[95%] space-y-1.5">
+      {groups.map((group, i) => {
+        const lastGroup = i === groups.length - 1;
+        if (group.kind === "steps") {
+          return (
+            <StepsBlock
+              key={`steps-${message.id}-${i}`}
+              parts={group.parts}
+              live={live && lastGroup}
+            />
+          );
+        }
+        if (group.part.type === "reasoning") {
+          return (
+            <ReasoningBlock
+              key={`reasoning-${message.id}-${i}`}
+              text={group.part.reasoning}
+              live={live && lastGroup}
+            />
+          );
+        }
+        return (
+          <div
+            key={`text-${message.id}-${i}`}
+            className="rounded-lg bg-zinc-800 px-3 py-2 text-sm text-zinc-200"
+          >
+            {group.part.type === "text" ? <MarkdownView content={group.part.text} /> : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Expandable reasoning. Open while the model is still thinking (live), then
+ * auto-collapses into a one-line summary once the section completes.
+ */
+function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
+  const { t } = useI18n();
+  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const open = userOpen ?? live;
+  return (
+    <div className="rounded-md border border-edge bg-surface/40">
+      <button
+        type="button"
+        className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs text-zinc-400 hover:text-zinc-200"
+        onClick={() => setUserOpen(!open)}
+      >
+        {live ? (
+          <Loader2 size={12} className="animate-spin text-accent" />
+        ) : open ? (
+          <ChevronDown size={12} />
+        ) : (
+          <ChevronRight size={12} />
+        )}
+        {t.reasoning}
+      </button>
+      {open && (
+        <div className="max-h-48 overflow-y-auto whitespace-pre-wrap border-t border-edge px-2 py-1.5 text-xs italic text-zinc-500">
+          {text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Folded intermediate execution steps (tool rounds). */
+function StepsBlock({ parts, live }: { parts: UIPart[]; live: boolean }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const invocations = parts.filter((p) => p.type === "tool-invocation");
+  const running = invocations.some(
+    (p) => p.type === "tool-invocation" && p.toolInvocation.state !== "result",
+  );
+  return (
+    <div className="rounded-md border border-edge bg-surface/40">
+      <button
+        type="button"
+        className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs text-zinc-400 hover:text-zinc-200"
+        onClick={() => setOpen(!open)}
+      >
+        {running && live ? (
+          <Loader2 size={12} className="animate-spin text-accent" />
+        ) : open ? (
+          <ChevronDown size={12} />
+        ) : (
+          <ChevronRight size={12} />
+        )}
+        <Wrench size={11} />
+        {t.steps} ({invocations.length})
+      </button>
+      {open && (
+        <div className="space-y-1 border-t border-edge px-2 py-1.5">
+          {invocations.map((part) => {
+            if (part.type !== "tool-invocation") return null;
+            const inv = part.toolInvocation;
+            return (
+              <div key={inv.toolCallId} className="text-xs">
+                <div className="flex items-center gap-1.5 text-zinc-300">
+                  {inv.state !== "result" && (
+                    <Loader2 size={10} className="animate-spin text-accent" />
+                  )}
+                  <span className="font-mono">{inv.toolName}</span>
+                </div>
+                <div className="truncate font-mono text-[10px] text-zinc-600">
+                  {JSON.stringify(inv.args)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function UserQuestionCard({
+  question,
+  onAnswer,
+}: {
+  question: UserQuestionData["question"];
+  onAnswer: (answer: string) => void;
+}) {
+  return (
+    <div className="rounded-md border border-accent/40 bg-accent/10 px-3 py-2">
+      <p className="mb-2 text-sm text-zinc-100">{question.question}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {question.choices.length > 0 ? (
+          question.choices.map((choice) => (
+            <button
+              key={`${question.id}:${choice.value}`}
+              type="button"
+              className="rounded-md border border-accent/40 bg-accent/20 px-2 py-1 text-xs text-white hover:bg-accent/30"
+              onClick={() => onAnswer(choice.value)}
+            >
+              {choice.label}
+            </button>
+          ))
+        ) : (
+          <button
+            type="button"
+            className="rounded-md border border-accent/40 bg-accent/20 px-2 py-1 text-xs text-white hover:bg-accent/30"
+            onClick={() => onAnswer(question.question)}
+          >
+            Answer in chat
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ── usage strip ───────────────────────────────────────────────────────── */
+
+function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMessage[] }) {
+  const { t } = useI18n();
+  const summary = useQuery({
+    queryKey: ["usage", projectId],
+    queryFn: () =>
+      api<{ summary: { totals: { cacheHits: number; totalTokens: number; costUsd: number } } }>(
+        `/api/usage?projectId=${projectId}`,
+      ),
+    refetchInterval: 30000,
+  });
+
+  // Per-session totals from message annotations, layered over project totals.
+  const session = useMemo(() => {
+    let tokens = 0;
+    let cost = 0;
+    let hits = 0;
+    for (const message of messages) {
+      for (const ann of message.annotations ?? []) {
+        const u = ann as Partial<UsageAnnotation>;
+        if (u?.type !== "usage") continue;
+        tokens += u.totalTokens ?? 0;
+        cost += u.costUsd ?? 0;
+        hits += u.cacheHit ? 1 : 0;
+      }
+    }
+    return { tokens, cost, hits };
+  }, [messages]);
+
+  const totals = summary.data?.summary.totals;
+  return (
+    <div className="flex items-center gap-3 border-t border-edge px-3 py-1.5 text-[11px] text-zinc-500">
+      <span title={t.cacheHits}>
+        ⚡ {t.cacheHits}: {totals?.cacheHits ?? session.hits}
+      </span>
+      <span title={t.tokens}>
+        ◌ {t.tokens}: {formatTokens(totals?.totalTokens ?? session.tokens)}
+      </span>
+      <span title={t.estCost}>
+        $ {t.estCost}: {formatCost(totals?.costUsd ?? session.cost)}
+      </span>
+    </div>
+  );
+}
+
+export function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+export function formatCost(usd: number): string {
+  return usd >= 1 ? `$${usd.toFixed(2)}` : `$${usd.toFixed(4)}`;
+}
+
+/* ── input: attachments + @-mentions ───────────────────────────────────── */
+
+interface MentionItem {
+  kind: "chapter" | "workspace" | "asset";
+  name: string;
+}
+
+function ChatInput({
+  projectId,
+  input,
+  setInput,
+  onSubmit,
+  streaming,
+  stop,
+  files,
+  setFiles,
+  fileRef,
+}: {
+  projectId: string;
+  input: string;
+  setInput: (v: string) => void;
+  onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
+  streaming: boolean;
+  stop: () => void;
+  files: FileList | undefined;
+  setFiles: (f: FileList | undefined) => void;
+  fileRef: React.RefObject<HTMLInputElement | null>;
+}) {
+  const { t } = useI18n();
+  const formRef = useRef<HTMLFormElement>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+
+  const chapters = useQuery({
+    queryKey: ["chapters", projectId],
+    queryFn: () => api<{ chapters: { title: string }[] }>(`/api/projects/${projectId}/chapters`),
+  });
+  const assets = useQuery({
+    queryKey: ["assets", projectId],
+    queryFn: () => api<{ assets: { name: string }[] }>(`/api/projects/${projectId}/assets`),
+  });
+
+  const candidates: MentionItem[] = useMemo(
+    () => [
+      ...[
+        "skeleton",
+        "strategy",
+        "script",
+        "shooting_plan",
+        "asset_list",
+        "storyboard_table",
+        "storyboard_panel",
+        "video_tracks",
+      ].map((name) => ({ kind: "workspace" as const, name })),
+      ...(chapters.data?.chapters ?? []).map((c) => ({ kind: "chapter" as const, name: c.title })),
+      ...(assets.data?.assets ?? []).map((a) => ({ kind: "asset" as const, name: a.name })),
+    ],
+    [chapters.data, assets.data],
+  );
+
+  const matches = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return candidates.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 8);
+  }, [mentionQuery, candidates]);
+
+  function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
+    const value = e.target.value;
+    setInput(value);
+    const caret = e.target.selectionStart ?? value.length;
+    const before = value.slice(0, caret);
+    const at = before.lastIndexOf("@");
+    // An active mention: "@partial" right before the caret, not inside a token.
+    if (
+      at >= 0 &&
+      (at === 0 || /\s/.test(before[at - 1] ?? "")) &&
+      !before.slice(at).includes("]")
+    ) {
+      setMentionQuery(before.slice(at + 1));
+    } else {
+      setMentionQuery(null);
+    }
+  }
+
+  function insertMention(item: MentionItem) {
+    const el = textRef.current;
+    const caret = el?.selectionStart ?? input.length;
+    const before = input.slice(0, caret);
+    const at = before.lastIndexOf("@");
+    if (at < 0) return;
+    const token = `@[${item.kind}:${item.name}] `;
+    setInput(before.slice(0, at) + token + input.slice(caret));
+    setMentionQuery(null);
+    el?.focus();
+  }
+
+  return (
+    <form
+      data-agent-chat-form
+      ref={formRef}
+      onSubmit={onSubmit}
+      className="relative space-y-1.5 border-t border-edge p-2"
+    >
+      {matches.length > 0 && (
+        <div className="absolute bottom-full left-2 right-2 z-10 mb-1 overflow-hidden rounded-md border border-edge bg-panel shadow-lg">
+          <p className="px-2 pt-1 text-[10px] uppercase tracking-wide text-zinc-600">
+            {t.mentionHint}
+          </p>
+          {matches.map((item) => (
+            <button
+              key={`${item.kind}:${item.name}`}
+              type="button"
+              className="flex w-full items-center gap-2 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-accent/20"
+              onClick={() => insertMention(item)}
+            >
+              <span className="chip bg-zinc-800 text-zinc-500">{item.kind}</span>
+              <span className="truncate">{item.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {files && files.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {Array.from(files).map((file) => (
+            <span
+              key={file.name}
+              className="chip inline-flex items-center gap-1 bg-zinc-800 text-zinc-400"
+            >
+              📎 {file.name}
+              <button
+                type="button"
+                aria-label={t.delete}
+                onClick={() => {
+                  setFiles(undefined);
+                  if (fileRef.current) fileRef.current.value = "";
+                }}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <textarea
+        ref={textRef}
+        className="input h-16 w-full resize-none text-sm"
+        placeholder={t.askAgent}
+        value={input}
+        onChange={handleChange}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && mentionQuery === null) {
+            e.preventDefault();
+            formRef.current?.requestSubmit();
+          }
+        }}
+      />
+      <div className="flex items-center gap-2">
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          accept="image/*,video/*,audio/*,.txt,.md,.pdf,.json"
+          className="hidden"
+          onChange={(e) => setFiles(e.target.files ?? undefined)}
+        />
+        <button
+          type="button"
+          title={t.attach}
+          aria-label={t.attach}
+          className="btn-ghost p-1.5"
+          onClick={() => fileRef.current?.click()}
+        >
+          <Paperclip size={14} />
+        </button>
+        <button
+          type="button"
+          title={t.mentionHint}
+          aria-label={t.mentionHint}
+          className="btn-ghost p-1.5"
+          onClick={() => {
+            setInput(`${input}@`);
+            setMentionQuery("");
+            textRef.current?.focus();
+          }}
+        >
+          <AtSign size={14} />
+        </button>
+        <div className="flex-1" />
+        {streaming ? (
+          <button type="button" className="btn inline-flex items-center gap-1.5" onClick={stop}>
+            <Square size={12} /> {t.stop}
+          </button>
+        ) : (
+          <button type="submit" className="btn" disabled={!input.trim() && !files?.length}>
+            {t.send}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}

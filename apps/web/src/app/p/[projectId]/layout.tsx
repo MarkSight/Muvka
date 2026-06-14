@@ -5,18 +5,11 @@ import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
 import { LOCALES } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
+import { stageIcon } from "@/lib/scenarios/icons";
+import { getScenario } from "@/lib/scenarios/registry";
+import { useTheme } from "@/lib/theme/provider";
 import { useQuery } from "@tanstack/react-query";
-import {
-  BookOpen,
-  Bot,
-  Boxes,
-  Clapperboard,
-  Home,
-  ListChecks,
-  ScrollText,
-  Settings,
-  Sparkles,
-} from "lucide-react";
+import { Home, Moon, Settings, Sun } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState } from "react";
@@ -28,22 +21,25 @@ interface ConnectionStatus {
 
 export default function ProjectLayout({ children }: { children: React.ReactNode }) {
   const { t, locale, setLocale } = useI18n();
+  const { theme, toggleTheme } = useTheme();
   const params = useParams<{ projectId: string }>();
   const pathname = usePathname();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const base = `/p/${params.projectId}`;
 
-  // Workflow sections are project-bound; Agent / Skills / Assets are global,
-  // independent sections.
-  const nav = [
-    { href: `${base}/novel`, label: t.novel, icon: BookOpen },
-    { href: `${base}/script`, label: t.script, icon: ScrollText },
-    { href: `${base}/production`, label: t.production, icon: Clapperboard },
-    { href: `${base}/tasks`, label: t.tasks, icon: ListChecks },
-    { href: `${base}/agent`, label: t.agent, icon: Bot },
-    { href: `${base}/skills`, label: t.skills, icon: Sparkles },
-    { href: `${base}/assets`, label: t.assets, icon: Boxes },
-  ];
+  // The project's scenario (projects.projectType) drives the workflow stages.
+  // Defaults to comic_drama, which reproduces the original fixed nav.
+  const project = useQuery({
+    queryKey: ["project", params.projectId],
+    queryFn: () => api<{ project: { projectType: string } }>(`/api/projects/${params.projectId}`),
+  });
+  const scenario = getScenario(project.data?.project.projectType);
+
+  const nav = scenario.stages.map((stage) => ({
+    href: `${base}/${stage.id}`,
+    label: t[stage.labelKey as keyof typeof t],
+    icon: stageIcon(stage.icon),
+  }));
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -64,7 +60,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
               }`}
             >
               <Icon size={15} />
-              {label}
+              <span className="whitespace-nowrap">{label}</span>
             </Link>
           ))}
         </nav>
@@ -76,6 +72,22 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
         >
           <Settings size={15} />
           {t.settings}
+        </button>
+
+        <button
+          type="button"
+          className="mt-1 flex items-center justify-between rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
+          onClick={toggleTheme}
+          aria-label={t.theme}
+          title={t.theme}
+        >
+          <span className="flex items-center gap-2">
+            {theme === "dark" ? <Moon size={15} /> : <Sun size={15} />}
+            {t.theme}
+          </span>
+          <span className="text-xs text-zinc-500">
+            {theme === "dark" ? t.themeDark : t.themeLight}
+          </span>
         </button>
 
         <select
@@ -93,7 +105,9 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
         <ConnectionDots />
       </aside>
       <main className="min-w-0 flex-1 overflow-y-auto p-6">{children}</main>
-      {["novel", "script", "production"].some((s) => pathname.startsWith(`${base}/${s}`)) && (
+      {scenario.stages
+        .filter((stage) => stage.panel)
+        .some((stage) => pathname.startsWith(`${base}/${stage.id}`)) && (
         <AgentChatPanel projectId={params.projectId} />
       )}
       <SettingsModal
