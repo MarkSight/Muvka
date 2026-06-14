@@ -15,6 +15,7 @@ import type { ToolRegistry } from "./toolRegistry.js";
 import type {
   AgentMessage,
   LlmClient,
+  LlmResponse,
   LlmUsage,
   ProjectStateAccess,
   ToolCall,
@@ -31,6 +32,7 @@ export interface SessionOptions {
   skills: SkillSource;
   state: ProjectStateAccess;
   model?: string;
+  subagentModel?: string;
   /** estimated-token threshold that triggers compression */
   compressionThreshold?: number;
   /** number of recent messages kept verbatim through compression */
@@ -38,6 +40,8 @@ export interface SessionOptions {
   /** archive a compressed chunk; returns its path */
   archiveChunk?: (markdown: string) => Promise<string>;
   maxToolRounds?: number;
+  /** Upper bound for one provider request so a hung local model cannot hold the session forever. */
+  llmTimeoutMs?: number;
   onEvent?: (event: SessionEvent) => void;
 }
 
@@ -72,10 +76,12 @@ export class AgentSession {
   private readonly skills: SkillSource;
   private readonly state: ProjectStateAccess;
   private readonly model?: string;
+  private readonly subagentModel?: string;
   private readonly compressionThreshold: number;
   private readonly keepRecent: number;
   private readonly archiveChunk?: (markdown: string) => Promise<string>;
   private readonly maxToolRounds: number;
+  private readonly llmTimeoutMs: number;
   /**
    * Event sink. Mutable on purpose: the host attaches a per-request handler
    * to stream one turn (deltas, tool steps, usage) and detaches afterwards.
@@ -86,6 +92,10 @@ export class AgentSession {
   private chunks: ChunkRef[] = [];
   private pendingInjections: PendingInjection[] = [];
   private turnContext: AgentMessage | null = null;
+  private turnSignal?: AbortSignal;
+  private maintenance:
+    | { controller: AbortController; settled: Promise<void> }
+    | null = null;
 
   constructor(opts: SessionOptions) {
     this.sessionId = opts.sessionId;
@@ -96,10 +106,12 @@ export class AgentSession {
     this.skills = opts.skills;
     this.state = opts.state;
     this.model = opts.model;
+    this.subagentModel = opts.subagentModel;
     this.compressionThreshold = opts.compressionThreshold ?? 80_000;
     this.keepRecent = opts.keepRecent ?? 8;
     this.archiveChunk = opts.archiveChunk;
     this.maxToolRounds = opts.maxToolRounds ?? 24;
+    this.llmTimeoutMs = opts.llmTimeoutMs ?? 180_000;
     this.onEvent = opts.onEvent;
 
     this.tools.register(buildInvokeSkillTool(this.skills));
@@ -156,11 +168,13 @@ export class AgentSession {
    * ordering providers reject on every subsequent call, bricking the session.
    */
   async send(userText: string, opts: { signal?: AbortSignal; context?: string } = {}): Promise<string> {
-    await this.maybeCompress();
+    await this.stopMaintenance();
+    await this.maybeCompress(opts.signal);
     const snapshot = this.messages.slice();
     this.turnContext = opts.context?.trim()
       ? { role: "user", content: opts.context.trim(), systemInjected: true }
       : null;
+    this.turnSignal = opts.signal;
     this.messages.push({ role: "user", content: userText });
 
     try {
@@ -215,6 +229,7 @@ export class AgentSession {
       throw err;
     } finally {
       this.turnContext = null;
+      this.turnSignal = undefined;
     }
   }
 
@@ -223,6 +238,10 @@ export class AgentSession {
    * threshold, and explicitly by the idle manager.
    */
   async compress(): Promise<void> {
+    return this.compressWithSignal();
+  }
+
+  private async compressWithSignal(signal?: AbortSignal): Promise<void> {
     const nonSystem = this.messages.filter((m) => m.role !== "system");
     const recent = recentTail(this.messages, this.keepRecent);
     if (nonSystem.length <= recent.length) return;
@@ -230,8 +249,12 @@ export class AgentSession {
     // Insert the compression instruction into the LIVE conversation so this
     // call rides the existing prefix cache.
     this.messages.push(buildCompressionMessage());
-    const response = await this.callLlm();
-    this.messages.pop();
+    let response: LlmResponse;
+    try {
+      response = await this.callLlm(false, signal);
+    } finally {
+      this.messages.pop();
+    }
 
     const summary = parseSummary(response.text);
     if (!summary) throw new Error("Compression failed: model returned no usable summary");
@@ -261,20 +284,30 @@ export class AgentSession {
    * then starts from a warm cache.
    */
   async idleMaintain(): Promise<void> {
-    if (estimateTokens(this.messages) > this.compressionThreshold / 2) {
-      await this.compress();
-    }
-    await this.prewarm();
+    if (this.maintenance) return this.maintenance.settled;
+    const controller = new AbortController();
+    const settled = this.runMaintenance(controller.signal).finally(() => {
+      if (this.maintenance?.controller === controller) this.maintenance = null;
+    });
+    this.maintenance = { controller, settled };
+    return settled;
   }
 
-  async prewarm(): Promise<void> {
+  private async runMaintenance(signal: AbortSignal): Promise<void> {
+    if (estimateTokens(this.messages) > this.compressionThreshold / 2) {
+      await this.compressWithSignal(signal);
+    }
+    await this.prewarm(signal);
+  }
+
+  async prewarm(signal?: AbortSignal): Promise<void> {
     this.messages.push({
       role: "user",
       content: "[SYSTEM] Cache pre-warm ping. Reply with the single word: ok",
       systemInjected: true,
     });
     try {
-      const response = await this.callLlm();
+      const response = await this.callLlm(false, signal);
       this.messages.push({
         role: "assistant",
         content: response.text || "ok",
@@ -300,10 +333,17 @@ export class AgentSession {
     }
   }
 
-  private async maybeCompress(): Promise<void> {
+  private async maybeCompress(signal?: AbortSignal): Promise<void> {
     if (estimateTokens(this.messages) > this.compressionThreshold) {
-      await this.compress();
+      await this.compressWithSignal(signal);
     }
+  }
+
+  private async stopMaintenance(): Promise<void> {
+    const maintenance = this.maintenance;
+    if (!maintenance) return;
+    maintenance.controller.abort();
+    await maintenance.settled.catch(() => {});
   }
 
   /**
@@ -314,22 +354,34 @@ export class AgentSession {
   private async callLlm(emitDeltas = false, signal?: AbortSignal) {
     const nonSystem = this.messages.filter((m) => m.role !== "system");
     const messages = this.turnContext ? [this.turnContext, ...nonSystem] : nonSystem;
+    const timeout = createTurnTimeout(this.llmTimeoutMs, signal);
     const input = {
       system: this.prompt.text,
       messages: applyCacheMarkers(messages),
       tools: this.tools.serialize(),
       model: this.model,
-      abortSignal: signal,
+      abortSignal: timeout.signal,
     };
-    const response =
-      emitDeltas && this.llm.stream
-        ? await this.llm.stream(input, {
-            onTextDelta: (text) => this.onEvent?.({ type: "assistant_delta", text }),
-            onReasoningDelta: (text) => this.onEvent?.({ type: "reasoning_delta", text }),
-          })
-        : await this.llm.call(input);
-    this.onEvent?.({ type: "usage", usage: response.usage });
-    return response;
+    let active = true;
+    try {
+      const providerCall =
+        emitDeltas && this.llm.stream
+          ? this.llm.stream(input, {
+              onTextDelta: (text) => {
+                if (active) this.onEvent?.({ type: "assistant_delta", text });
+              },
+              onReasoningDelta: (text) => {
+                if (active) this.onEvent?.({ type: "reasoning_delta", text });
+              },
+            })
+          : this.llm.call(input);
+      const response = await Promise.race([providerCall, timeout.promise]);
+      this.onEvent?.({ type: "usage", usage: response.usage });
+      return response;
+    } finally {
+      active = false;
+      timeout.dispose();
+    }
   }
 
   private flushPendingInjections(): void {
@@ -354,12 +406,22 @@ export class AgentSession {
       runSubagent: async (systemPrompt, task) => {
         // Isolated sub-session: fresh history, no core tools beyond state
         // reads, nothing leaks back into the main conversation.
-        const response = await this.llm.call({
-          system: systemPrompt,
-          messages: [{ role: "user", content: task }],
-          tools: [],
-          model: this.model,
-        });
+        const timeout = createTurnTimeout(this.llmTimeoutMs, this.turnSignal);
+        let response: LlmResponse;
+        try {
+          response = await Promise.race([
+            this.llm.call({
+              system: systemPrompt,
+              messages: [{ role: "user", content: task }],
+              tools: [],
+              model: this.subagentModel ?? this.model,
+              abortSignal: timeout.signal,
+            }),
+            timeout.promise,
+          ]);
+        } finally {
+          timeout.dispose();
+        }
         // Subagent output returns as a tool result, never as assistant text,
         // so tagged workspace outputs are captured here.
         await this.captureAssistantText(response.text);
@@ -407,4 +469,43 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new DOMException("The agent turn was aborted", "AbortError");
   }
+}
+
+function createTurnTimeout(ms: number, upstream?: AbortSignal) {
+  const controller = new AbortController();
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let onAbort: (() => void) | null = null;
+  const promise = new Promise<never>((_, reject) => {
+    const abort = (reason?: unknown) => {
+      controller.abort(reason);
+      reject(
+        reason instanceof Error
+          ? reason
+          : new DOMException("The agent turn was aborted", "AbortError"),
+      );
+    };
+
+    if (upstream?.aborted) {
+      abort(upstream.reason);
+      return;
+    }
+
+    onAbort = () => abort(upstream?.reason);
+    upstream?.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(() => {
+      const error = new Error(`LLM request timed out after ${ms}ms`);
+      controller.abort(error);
+      reject(error);
+    }, ms);
+  });
+
+  return {
+    signal: controller.signal,
+    promise,
+    dispose() {
+      if (timer) clearTimeout(timer);
+      if (onAbort) upstream?.removeEventListener("abort", onAbort);
+    },
+  };
 }

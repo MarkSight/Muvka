@@ -43,9 +43,15 @@ export class ToolRegistry {
     try {
       return await tool.execute(parsed.data, ctx);
     } catch (err) {
+      if (isRuntimeAbort(err)) throw err;
       return { error: err instanceof Error ? err.message : String(err) };
     }
   }
+}
+
+function isRuntimeAbort(err: unknown): boolean {
+  if (err instanceof DOMException && err.name === "AbortError") return true;
+  return err instanceof Error && /abort|timed out/i.test(`${err.name} ${err.message}`);
 }
 
 /** The state kinds readable/writable through project-state tools. */
