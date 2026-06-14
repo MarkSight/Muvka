@@ -14,7 +14,7 @@ interface Workspace {
 
 /**
  * One episode-scoped production workspace (projectId + scriptEpisodeId +
- * kind). Renders as formatted markdown; click to edit, save snapshots the
+ * kind). Renders as formatted markdown; explicit editing snapshots the
  * previous version.
  */
 export function EpisodeWorkspaceEditor({

@@ -2,8 +2,54 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
+/*
+ * Theme tokens. The whole palette is driven by CSS variables so light/dark
+ * can be swapped by toggling a class on <html> with zero per-component edits.
+ * Values are stored as "R G B" channel triplets so Tailwind opacity modifiers
+ * (e.g. bg-accent/20) keep working via the rgb(var(--x) / <alpha-value>) form.
+ *
+ * The zinc scale is split by how the app actually uses it: shades 100–600 are
+ * only ever foreground text, 700–950 are only ever backgrounds. So the text
+ * shades invert between themes (bright→dark) while the background shades flip
+ * (dark→light), and each utility keeps looking right for its real usage.
+ */
+:root,
+.dark {
   color-scheme: dark;
+  --color-surface: 16 16 20;
+  --color-panel: 24 24 31;
+  --color-edge: 42 42 53;
+  --color-accent: 124 108 240;
+  --color-white: 255 255 255;
+  --color-zinc-100: 244 244 245;
+  --color-zinc-200: 228 228 231;
+  --color-zinc-300: 212 212 216;
+  --color-zinc-400: 161 161 170;
+  --color-zinc-500: 113 113 122;
+  --color-zinc-600: 82 82 91;
+  --color-zinc-700: 63 63 70;
+  --color-zinc-800: 39 39 42;
+  --color-zinc-900: 24 24 27;
+  --color-zinc-950: 9 9 11;
+}
+
+.light {
+  color-scheme: light;
+  --color-surface: 246 246 248;
+  --color-panel: 255 255 255;
+  --color-edge: 216 216 224;
+  --color-accent: 109 92 224;
+  --color-white: 24 24 27;
+  --color-zinc-100: 39 39 42;
+  --color-zinc-200: 63 63 70;
+  --color-zinc-300: 82 82 91;
+  --color-zinc-400: 107 107 118;
+  --color-zinc-500: 138 138 148;
+  --color-zinc-600: 184 184 192;
+  --color-zinc-700: 228 228 231;
+  --color-zinc-800: 236 236 239;
+  --color-zinc-900: 244 244 245;
+  --color-zinc-950: 250 250 250;
 }
 
 body {

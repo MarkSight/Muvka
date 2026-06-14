@@ -1,5 +1,6 @@
 "use client";
 
+import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,6 +15,9 @@ interface Asset {
   prompt: string;
   generationState: string;
   errorReason: string | null;
+  generatedImagePath: string | null;
+  referenceImagePath: string | null;
+  filePath: string | null;
 }
 
 interface DerivedAsset {
@@ -23,6 +27,14 @@ interface DerivedAsset {
   name: string;
   usageScenario: string;
   generationState: string;
+  generatedImagePath: string | null;
+}
+
+/** Which media field/kind an asset type previews with. */
+function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
+  if (asset.type === "clip") return { kind: "video", src: asset.filePath };
+  if (asset.type === "audio") return { kind: "audio", src: asset.filePath };
+  return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
 }
 
 const TYPES = ["character", "scene", "prop", "clip", "audio"] as const;
@@ -31,6 +43,7 @@ export default function AssetsPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
+  const ratio = useProjectRatio(projectId);
   const [typeFilter, setTypeFilter] = useState<string>("character");
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -117,40 +130,74 @@ export default function AssetsPage() {
 
       <div className="grid grid-cols-2 gap-3">
         {filtered.map((asset) => (
-          <div key={asset.id} className="panel space-y-2 p-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-medium text-white">{asset.name}</h3>
-              <div className="flex items-center gap-2">
-                <StateChip state={asset.generationState} />
-                <button
-                  type="button"
-                  className="btn-ghost px-2 py-1 text-xs"
-                  onClick={() => generate.mutate([asset.id])}
-                >
-                  ▶
-                </button>
+          <div key={asset.id} className="panel flex gap-3 p-3">
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="truncate font-medium text-white">{asset.name}</h3>
+                <div className="flex shrink-0 items-center gap-2">
+                  <StateChip state={asset.generationState} />
+                  <button
+                    type="button"
+                    className="btn-ghost px-2 py-1 text-xs"
+                    onClick={() => generate.mutate([asset.id])}
+                  >
+                    ▶
+                  </button>
+                </div>
               </div>
+              {asset.description && <p className="text-xs text-zinc-400">{asset.description}</p>}
+              {asset.prompt && (
+                <p className="line-clamp-2 font-mono text-[11px] text-zinc-500">{asset.prompt}</p>
+              )}
+              {asset.errorReason && <p className="text-xs text-red-400">{asset.errorReason}</p>}
+              {assetMedia(asset).kind === "audio" && (
+                <MediaPreview
+                  projectId={projectId}
+                  src={asset.filePath}
+                  kind="audio"
+                  ratio={ratio}
+                  state={asset.generationState}
+                />
+              )}
+              {(derivedByBase.get(asset.id) ?? []).length > 0 && (
+                <div className="border-t border-edge pt-2">
+                  <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
+                    {t.derived}
+                  </p>
+                  {(derivedByBase.get(asset.id) ?? []).map((derived) => (
+                    <div
+                      key={derived.id}
+                      className="flex items-center gap-2 py-1 text-xs text-zinc-300"
+                    >
+                      <MediaPreview
+                        projectId={projectId}
+                        src={derived.generatedImagePath}
+                        kind="image"
+                        ratio={ratio}
+                        state={derived.generationState}
+                        alt={derived.name}
+                        className="w-10 shrink-0"
+                      />
+                      <span className="chip bg-zinc-800 text-zinc-400">{derived.kind}</span>
+                      <span className="truncate">{derived.name}</span>
+                      <span className="ml-auto">
+                        <StateChip state={derived.generationState} />
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-            {asset.description && <p className="text-xs text-zinc-400">{asset.description}</p>}
-            {asset.prompt && (
-              <p className="line-clamp-2 font-mono text-[11px] text-zinc-500">{asset.prompt}</p>
-            )}
-            {asset.errorReason && <p className="text-xs text-red-400">{asset.errorReason}</p>}
-            {(derivedByBase.get(asset.id) ?? []).length > 0 && (
-              <div className="border-t border-edge pt-2">
-                <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
-                  {t.derived}
-                </p>
-                {(derivedByBase.get(asset.id) ?? []).map((derived) => (
-                  <div key={derived.id} className="flex items-center gap-2 text-xs text-zinc-300">
-                    <span className="chip bg-zinc-800 text-zinc-400">{derived.kind}</span>
-                    <span>{derived.name}</span>
-                    <span className="ml-auto">
-                      <StateChip state={derived.generationState} />
-                    </span>
-                  </div>
-                ))}
-              </div>
+            {assetMedia(asset).kind !== "audio" && (
+              <MediaPreview
+                projectId={projectId}
+                src={assetMedia(asset).src}
+                kind={assetMedia(asset).kind}
+                ratio={ratio}
+                state={asset.generationState}
+                alt={asset.name}
+                className="w-20 shrink-0"
+              />
             )}
           </div>
         ))}

@@ -6,7 +6,10 @@ import { z } from "zod";
 export async function GET() {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const skills = listSkills().map(({ instructions: _, ...meta }) => meta);
+  const skills = listSkills().map(({ instructions, ...meta }) => ({
+    ...meta,
+    searchText: [meta.name, meta.description, meta.execution, instructions].join("\n"),
+  }));
   return NextResponse.json({ skills });
 }
 

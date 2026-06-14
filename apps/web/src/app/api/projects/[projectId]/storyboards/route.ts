@@ -26,7 +26,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
           )
         : eq(storyboards.projectId, projectId),
     )
-    .orderBy(asc(storyboards.episode), asc(storyboards.order))
+    .orderBy(asc(storyboards.episode), asc(storyboards.sceneNo), asc(storyboards.order))
     .all();
 
   const assetLinks =

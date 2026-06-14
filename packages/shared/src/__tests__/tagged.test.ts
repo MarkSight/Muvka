@@ -84,6 +84,34 @@ describe("parseTaggedOutputs", () => {
     expect(parsed.storyboardTable?.content).toBe("| 分镜 |");
   });
 
+  it("unwraps fenced XML output before capturing production documents", () => {
+    const parsed = parseTaggedOutputs(
+      [
+        "```xml",
+        '<scriptPlan episode="2">',
+        "拍摄计划正文",
+        "</scriptPlan>",
+        "```",
+      ].join("\n"),
+    );
+
+    expect(parsed.scriptPlan?.content).toBe("拍摄计划正文");
+  });
+
+  it("strips duplicated captured tags from production document content", () => {
+    const parsed = parseTaggedOutputs(
+      [
+        '<scriptPlan episode="2">',
+        "<scriptPlan>",
+        "拍摄计划正文",
+        "</scriptPlan>",
+        "</scriptPlan>",
+      ].join("\n"),
+    );
+
+    expect(parsed.scriptPlan?.content).toBe("拍摄计划正文");
+  });
+
   it("is empty for plain text", () => {
     const parsed = parseTaggedOutputs("just a normal chat reply");
     expect(parsed.storySkeleton).toBeNull();

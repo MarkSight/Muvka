@@ -41,11 +41,13 @@ import {
   newId,
   nextAvailableEpisode,
   normalizeScriptEpisodeInput,
+  normalizeStoryboardInput,
   now,
   parseEpisodeNumber,
   parseTaggedOutputs,
 } from "@markartland/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
+import { getScenario } from "@/lib/scenarios/registry";
 import { readAgentSettings } from "./agentSettings";
 import { serverContext } from "./context";
 import { buildRecordingLlmClient } from "./llm";
@@ -616,6 +618,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
           if (rows.length === 0) return { error: "Provide rows: [...] to write storyboards" };
           const ids: string[] = [];
           for (const [i, row] of rows.entries()) {
+            const normalized = normalizeStoryboardInput(row, i);
             const refs = toAssetRefs(row.relatedAssetIds ?? row.assetIds);
             const existing =
               typeof row.id === "string"
@@ -627,19 +630,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 .set({
                   scriptEpisodeId: episode.id,
                   episode: episode.episode,
-                  ...(row.sceneNo !== undefined ? { sceneNo: Number(row.sceneNo) } : {}),
-                  ...(row.order !== undefined ? { order: Number(row.order) } : {}),
-                  ...(row.durationSec !== undefined
-                    ? { durationSec: Number(row.durationSec) }
-                    : {}),
-                  ...(row.trackId !== undefined ? { trackId: String(row.trackId) } : {}),
-                  ...(row.visualPrompt !== undefined
-                    ? { visualPrompt: String(row.visualPrompt) }
-                    : {}),
-                  ...(row.videoDesc && typeof row.videoDesc === "object"
-                    ? { videoDesc: row.videoDesc as Record<string, unknown> }
-                    : {}),
-                  ...(row.subtitle !== undefined ? { subtitle: String(row.subtitle) } : {}),
+                  sceneNo: normalized.sceneNo,
+                  order: normalized.order,
+                  durationSec: normalized.durationSec,
+                  trackId: normalized.trackId,
+                  visualPrompt: normalized.visualPrompt,
+                  videoDesc: normalized.videoDesc,
+                  subtitle: normalized.subtitle,
                   ...(refs.length > 0 ? { relatedAssetIds: refs.map((r) => r.assetId) } : {}),
                   updatedAt: timestamp,
                 })
@@ -652,14 +649,14 @@ function stateAccess(projectId: string): ProjectStateAccess {
                   projectId,
                   scriptEpisodeId: episode.id,
                   episode: episode.episode,
-                  sceneNo: Number(row.sceneNo ?? 0),
-                  order: Number(row.order ?? i),
-                  durationSec: Number(row.durationSec ?? 3),
-                  trackId: row.trackId !== undefined ? String(row.trackId) : null,
-                  visualPrompt: String(row.visualPrompt ?? ""),
-                  videoDesc: (row.videoDesc as Record<string, unknown>) ?? {},
+                  sceneNo: normalized.sceneNo,
+                  order: normalized.order,
+                  durationSec: normalized.durationSec,
+                  trackId: normalized.trackId,
+                  visualPrompt: normalized.visualPrompt,
+                  videoDesc: normalized.videoDesc,
                   relatedAssetIds: refs.map((r) => r.assetId),
-                  subtitle: String(row.subtitle ?? ""),
+                  subtitle: normalized.subtitle,
                   createdAt: timestamp,
                   updatedAt: timestamp,
                 })
@@ -1046,16 +1043,21 @@ export function getAgentSession(projectId: string): { session: AgentSession; idl
   const agentSettings = readAgentSettings();
   const { db } = serverContext();
   const projectRow = db
-    .select({ defaultTextModel: projects.defaultTextModel })
+    .select({ defaultTextModel: projects.defaultTextModel, projectType: projects.projectType })
     .from(projects)
     .where(eq(projects.id, projectId))
     .get();
   const model = projectRow?.defaultTextModel ?? agentSettings.defaultTextModel ?? undefined;
 
+  // The scenario (projects.projectType) selects the agent's role prompt. The
+  // default comic_drama scenario leaves rolePrompt undefined → DEFAULT_ROLE_PROMPT,
+  // keeping the frozen prompt (and prefix cache) byte-for-byte unchanged.
+  const scenario = getScenario(projectRow?.projectType);
+
   // The prompt is frozen here — project titles, styles, and model choices are
   // deliberately NOT part of it (cache stability).
   const prompt = new FrozenPrompt({
-    rolePrompt: DEFAULT_ROLE_PROMPT,
+    rolePrompt: scenario.rolePrompt ?? DEFAULT_ROLE_PROMPT,
     basePrompt: DEFAULT_BASE_PROMPT,
     skillsIndex: skills.index(),
   });

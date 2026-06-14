@@ -1,6 +1,6 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { assets, derivedAssets, scriptEpisodeAssets } from "@markartland/db";
+import { assets, derivedAssets, scriptEpisodeAssets, scriptEpisodes } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -60,6 +60,8 @@ const CreateBody = z.object({
   name: z.string().min(1),
   description: z.string().default(""),
   prompt: z.string().default(""),
+  /** Optional: link the new asset to this script episode (used by the canvas). */
+  scriptEpisodeId: z.string().optional(),
 });
 
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
@@ -72,13 +74,35 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db } = serverContext();
   const timestamp = now();
+  const { scriptEpisodeId, ...fields } = parsed.data;
   const asset = {
     id: newId("ast"),
     projectId,
-    ...parsed.data,
+    ...fields,
     createdAt: timestamp,
     updatedAt: timestamp,
   };
   db.insert(assets).values(asset).run();
+
+  if (scriptEpisodeId) {
+    const episode = db
+      .select({ id: scriptEpisodes.id })
+      .from(scriptEpisodes)
+      .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, scriptEpisodeId)))
+      .get();
+    if (episode) {
+      db.insert(scriptEpisodeAssets)
+        .values({
+          id: newId("sea"),
+          projectId,
+          scriptEpisodeId,
+          assetId: asset.id,
+          assetKind: "asset",
+          createdAt: timestamp,
+        })
+        .onConflictDoNothing()
+        .run();
+    }
+  }
   return NextResponse.json({ asset });
 }

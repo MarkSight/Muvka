@@ -30,10 +30,23 @@ export function extractTaggedBlocks(text: string, tag: string): TaggedBlock[] {
     blocks.push({
       tag,
       attrs: parseAttrs(match[1] ?? ""),
-      content: (match[2] ?? "").trim(),
+      content: cleanCapturedContent(match[2] ?? "", tag),
     });
   }
   return blocks;
+}
+
+function cleanCapturedContent(content: string, tag: string): string {
+  let cleaned = content.trim();
+  const opening = new RegExp(`^<${tag}(\\s[^>]*)?>\\s*`);
+  const closing = new RegExp(`\\s*</${tag}>$`);
+  while (opening.test(cleaned)) {
+    cleaned = cleaned.replace(opening, "").trim();
+  }
+  while (closing.test(cleaned)) {
+    cleaned = cleaned.replace(closing, "").trim();
+  }
+  return cleaned;
 }
 
 function parseAttrs(raw: string): Record<string, string> {
