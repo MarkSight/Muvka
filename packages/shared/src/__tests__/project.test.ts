@@ -9,13 +9,13 @@ describe("ProjectCreateSchema", () => {
       name: "Mirror City",
       intro: "",
       projectType: "comic_drama",
-      genre: "",
-      artStyle: "",
+      genre: "comedy_humor",
+      artStyle: "2d_90s_japanese_anime",
       directorStyleId: null,
       episodeCount: 60,
       episodeDurationSec: 90,
       videoRatio: "9:16",
-      imageQuality: "standard",
+      imageQuality: "720p",
       defaultTextModel: null,
       defaultImageModel: null,
       defaultVideoModel: null,
@@ -27,26 +27,26 @@ describe("ProjectCreateSchema", () => {
     const parsed = ProjectCreateSchema.parse({
       name: "Mirror City",
       intro: "A revenge comic drama.",
-      genre: "mystery",
-      artStyle: "photoreal urban noir",
+      genre: "mystery_thriller",
+      artStyle: "realpeople_urban_modern",
       directorStyleId: "dst_real",
       episodeCount: 24,
       episodeDurationSec: 75,
       videoRatio: "16:9",
-      imageQuality: "high",
+      imageQuality: "1080p",
       defaultTextModel: "deepseek-chat",
       defaultImageModel: "seedream",
       defaultVideoModel: "seedance",
       defaultTtsModel: "voice-pro",
     });
 
-    expect(parsed.genre).toBe("mystery");
-    expect(parsed.artStyle).toBe("photoreal urban noir");
+    expect(parsed.genre).toBe("mystery_thriller");
+    expect(parsed.artStyle).toBe("realpeople_urban_modern");
     expect(parsed.directorStyleId).toBe("dst_real");
     expect(parsed.episodeCount).toBe(24);
     expect(parsed.episodeDurationSec).toBe(75);
     expect(parsed.videoRatio).toBe("16:9");
-    expect(parsed.imageQuality).toBe("high");
+    expect(parsed.imageQuality).toBe("1080p");
     expect(parsed.defaultTextModel).toBe("deepseek-chat");
     expect(parsed.defaultImageModel).toBe("seedream");
     expect(parsed.defaultVideoModel).toBe("seedance");

@@ -3,12 +3,11 @@
 import { api } from "@/lib/api";
 import { LOCALES } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { completeLoginNavigation } from "./navigation";
 
 export default function LoginPage() {
   const { t, locale, setLocale } = useI18n();
-  const router = useRouter();
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -20,7 +19,7 @@ export default function LoginPage() {
     setError(null);
     try {
       await api("/api/auth/login", { method: "POST", json: { name, password } });
-      router.push("/");
+      completeLoginNavigation(window.location);
     } catch (err) {
       setError(err instanceof Error ? err.message : "error");
     } finally {

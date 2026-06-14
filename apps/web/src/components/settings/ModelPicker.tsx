@@ -2,6 +2,9 @@
 
 import { api } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { buildModelOptions, resolveSelectedProviderId } from "./modelPickerState";
 
 interface ProviderDef {
   id: string;
@@ -11,6 +14,12 @@ interface ProviderDef {
 interface ProviderConfig {
   providerId: string;
   enabled: boolean;
+}
+interface ProviderModel {
+  kind: string;
+  name: string;
+  modelName: string;
+  source?: "remote" | "static";
 }
 interface ComfyFile {
   id: string;
@@ -33,6 +42,7 @@ export function ModelPicker({
   value: { providerId: string; modelName: string } | null;
   onChange: (next: { providerId: string; modelName: string }) => void;
 }) {
+  const [draftProviderId, setDraftProviderId] = useState<string | null>(null);
   const providers = useQuery({
     queryKey: ["providers"],
     queryFn: () => api<{ providers: ProviderDef[]; configs: ProviderConfig[] }>("/api/providers"),
@@ -50,38 +60,55 @@ export function ModelPicker({
     (p) => enabledIds.has(p.id) && p.models.some((m) => m.kind === kind),
   );
 
-  const selectedProvider = level1.find((p) => p.id === value?.providerId) ?? level1[0] ?? null;
+  useEffect(() => {
+    setDraftProviderId(null);
+  }, [kind, value?.providerId, value?.modelName]);
 
-  const level2: { label: string; value: string }[] =
-    selectedProvider?.id === "comfyui"
-      ? (comfy.data?.files ?? [])
-          .filter((f) => f.kind === kind)
-          .map((f) => ({ label: f.name, value: `comfyui-${kind}:${f.id}` }))
-      : (selectedProvider?.models ?? [])
-          .filter((m) => m.kind === kind)
-          .map((m) => ({ label: m.name, value: m.modelName }));
+  const selectedProviderId = resolveSelectedProviderId({
+    providers: level1,
+    kind,
+    value,
+    draftProviderId,
+  });
+  const selectedProvider = level1.find((p) => p.id === selectedProviderId) ?? null;
+
+  const remoteModels = useQuery({
+    queryKey: ["provider-models", selectedProviderId, kind],
+    queryFn: () =>
+      api<{ models: ProviderModel[] }>(`/api/providers/${selectedProviderId}/models?kind=${kind}`),
+    enabled: !!selectedProviderId && selectedProviderId !== "comfyui",
+  });
+
+  const level2: { label: string; value: string }[] = useMemo(() => {
+    return buildModelOptions({
+      kind,
+      selectedProvider,
+      remoteModels: remoteModels.data?.models,
+      comfyFiles: comfy.data?.files ?? [],
+      value,
+    });
+  }, [
+    comfy.data?.files,
+    kind,
+    remoteModels.data?.models,
+    selectedProvider,
+    value?.modelName,
+    value?.providerId,
+  ]);
+  const selectedModelValue =
+    value?.providerId === selectedProviderId &&
+    value?.modelName &&
+    level2.some((m) => m.value === value.modelName)
+      ? value.modelName
+      : (level2[0]?.value ?? "");
 
   return (
-    <div className="flex gap-2">
+    <div className="flex w-full gap-2">
       <select
-        className="input w-40"
-        value={selectedProvider?.id ?? ""}
+        className="input !w-36 shrink-0"
+        value={selectedProviderId}
         onChange={(e) => {
-          const provider = level1.find((p) => p.id === e.target.value);
-          if (!provider) return;
-          const firstModel =
-            provider.id === "comfyui"
-              ? (comfy.data?.files ?? []).filter((f) => f.kind === kind)[0]
-              : provider.models.filter((m) => m.kind === kind)[0];
-          onChange({
-            providerId: provider.id,
-            modelName:
-              provider.id === "comfyui"
-                ? firstModel
-                  ? `comfyui-${kind}:${(firstModel as ComfyFile).id}`
-                  : ""
-                : ((firstModel as { modelName?: string })?.modelName ?? ""),
-          });
+          setDraftProviderId(e.target.value);
         }}
       >
         {level1.length === 0 && <option value="">—</option>}
@@ -92,8 +119,8 @@ export function ModelPicker({
         ))}
       </select>
       <select
-        className="input flex-1"
-        value={value?.modelName ?? ""}
+        className="input min-w-0 flex-1"
+        value={selectedModelValue}
         onChange={(e) =>
           selectedProvider &&
           onChange({ providerId: selectedProvider.id, modelName: e.target.value })
@@ -106,6 +133,17 @@ export function ModelPicker({
           </option>
         ))}
       </select>
+      {selectedProvider?.id !== "comfyui" && (
+        <button
+          type="button"
+          className="btn-ghost h-10 w-10 justify-center px-0"
+          title="Refresh models"
+          disabled={!selectedProvider || remoteModels.isFetching}
+          onClick={() => void remoteModels.refetch()}
+        >
+          <RefreshCw size={16} className={remoteModels.isFetching ? "animate-spin" : ""} />
+        </button>
+      )}
     </div>
   );
 }

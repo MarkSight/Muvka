@@ -2,6 +2,14 @@
 
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
+import {
+  PROJECT_ART_STYLE_OPTIONS,
+  PROJECT_GENRE_OPTIONS,
+  RESOLUTION_OPTIONS,
+  VIDEO_RATIO_OPTIONS,
+  calculateVideoDimensions,
+  normalizeResolution,
+} from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, Bot, FolderCog, Plug, Server, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -120,7 +128,18 @@ function ProjectSection({ projectId }: { projectId: string }) {
   }, [project.data]);
 
   const save = useMutation({
-    mutationFn: () => api(`/api/projects/${projectId}`, { method: "PATCH", json: form }),
+    mutationFn: () =>
+      api(`/api/projects/${projectId}`, {
+        method: "PATCH",
+        json: {
+          name: form.name,
+          intro: form.intro,
+          defaultTextModel: form.defaultTextModel,
+          defaultImageModel: form.defaultImageModel,
+          defaultVideoModel: form.defaultVideoModel,
+          defaultTtsModel: form.defaultTtsModel,
+        },
+      }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["project", projectId] }),
   });
 
@@ -146,62 +165,95 @@ function ProjectSection({ projectId }: { projectId: string }) {
             onChange={(e) => set("name", e.target.value)}
           />
         </Field>
+        <Field label={t.projectIntro}>
+          <textarea
+            className="input min-h-24 resize-y"
+            value={form.intro ?? ""}
+            onChange={(e) => set("intro", e.target.value)}
+          />
+        </Field>
         <Field label={t.genre}>
-          <input
-            className="input"
+          <select
+            className="input disabled:opacity-60"
+            disabled
             value={form.genre ?? ""}
-            onChange={(e) => set("genre", e.target.value)}
-          />
+          >
+            {PROJECT_GENRE_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {t[`genre_${option}` as keyof typeof t]}
+              </option>
+            ))}
+          </select>
         </Field>
-        <Field label="Art style">
-          <input
-            className="input"
+        <Field label={t.artStyle}>
+          <select
+            className="input disabled:opacity-60"
+            disabled
             value={form.artStyle ?? ""}
-            onChange={(e) => set("artStyle", e.target.value)}
-          />
+          >
+            {PROJECT_ART_STYLE_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {t[`artStyle_${option}` as keyof typeof t]}
+              </option>
+            ))}
+          </select>
         </Field>
-        <Field label={t.episodes}>
+        <Field label={t.episodeCount}>
           <div className="flex gap-2">
             <input
-              className="input"
+              className="input disabled:opacity-60"
               type="number"
               min={1}
+              disabled
               value={form.episodeCount ?? 60}
-              onChange={(e) => set("episodeCount", Number(e.target.value))}
-            />
-            <input
-              className="input"
-              type="number"
-              min={15}
-              title="sec/episode"
-              value={form.episodeDurationSec ?? 90}
-              onChange={(e) => set("episodeDurationSec", Number(e.target.value))}
             />
           </div>
         </Field>
-        <Field label="Video ratio / quality">
+        <Field label={t.episodeDurationSec}>
+          <div className="flex gap-2">
+            <input
+              className="input disabled:opacity-60"
+              type="number"
+              min={15}
+              disabled
+              value={form.episodeDurationSec ?? 90}
+            />
+          </div>
+        </Field>
+        <Field label={t.videoRatio}>
           <div className="flex gap-2">
             <select
-              className="input"
+              className="input disabled:opacity-60"
+              disabled
               value={form.videoRatio ?? "9:16"}
-              onChange={(e) => set("videoRatio", e.target.value)}
             >
-              {["9:16", "16:9", "1:1", "4:3", "3:4"].map((r) => (
-                <option key={r}>{r}</option>
+              {VIDEO_RATIO_OPTIONS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
               ))}
             </select>
+          </div>
+        </Field>
+        <Field label={t.resolution}>
+          <div className="flex gap-2">
             <select
-              className="input"
-              value={form.imageQuality ?? "standard"}
-              onChange={(e) => set("imageQuality", e.target.value)}
+              className="input disabled:opacity-60"
+              disabled
+              value={normalizeResolution(form.imageQuality)}
             >
-              {["standard", "high"].map((q) => (
-                <option key={q}>{q}</option>
+              {RESOLUTION_OPTIONS.map((q) => (
+                <option key={q} value={q}>
+                  {q}
+                </option>
               ))}
             </select>
           </div>
         </Field>
       </div>
+      <p className="text-xs text-zinc-500">
+        {t.lockedAfterCreate} {t.outputSize}: {formatDimensions(form.videoRatio, form.imageQuality)}
+      </p>
 
       <h3 className="pt-2 text-sm font-medium text-zinc-300">{t.modelServices}</h3>
       <div className="space-y-2">
@@ -612,4 +664,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       {children}
     </div>
   );
+}
+
+function formatDimensions(ratio: string | undefined, resolution: string | undefined): string {
+  const dimensions = calculateVideoDimensions(ratio, resolution);
+  return `${dimensions.width} x ${dimensions.height}`;
 }

@@ -182,7 +182,9 @@ describe("ProviderRegistry", () => {
       lastTestOk: null,
     });
     expect(registry.validateConfig("deepseek").ok).toBe(true);
-    expect(registry.enabledModels("text").map((m) => m.model.modelName)).toContain("deepseek-chat");
+    expect(registry.enabledModels("text").map((m) => m.model.modelName)).toEqual(
+      expect.arrayContaining(["deepseek-v4-flash", "deepseek-v4-pro"]),
+    );
   });
 
   it("rejects defs that fail the closed schema", () => {

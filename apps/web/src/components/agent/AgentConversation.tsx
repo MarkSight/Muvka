@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { coerceChatError } from "./error";
 
 /**
  * The shared agent conversation: history load → streaming session turn in the
@@ -104,6 +105,7 @@ function ChatSession({
   const fileRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<FileList | undefined>(undefined);
   const [pendingQuestion, setPendingQuestion] = useState<UserQuestionData["question"] | null>(null);
+  const [submissionError, setSubmissionError] = useState<Error | null>(null);
 
   const invalidatePageData = useCallback(() => {
     for (const key of ["chapters", "events", "workspace", "assets", "tasks"]) {
@@ -117,7 +119,11 @@ function ChatSession({
     useChat({
       api: `/api/projects/${projectId}/agent/stream`,
       initialMessages,
-      onFinish: invalidatePageData,
+      onFinish: () => {
+        setSubmissionError(null);
+        invalidatePageData();
+      },
+      onError: (err) => setSubmissionError(coerceChatError(err)),
     });
 
   // Expose an imperative `ask` to hosts (the console's quick actions / roadmap).
@@ -126,7 +132,10 @@ function ChatSession({
   const appendRef = useRef(append);
   appendRef.current = append;
   const ask = useCallback((text: string) => {
-    appendRef.current({ role: "user", content: text });
+    setSubmissionError(null);
+    appendRef.current({ role: "user", content: text }).catch((err: unknown) => {
+      setSubmissionError(coerceChatError(err));
+    });
   }, []);
   useEffect(() => {
     onReady?.({ ask });
@@ -154,13 +163,20 @@ function ChatSession({
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
   }, [messages]);
 
-  function submit(e: React.FormEvent<HTMLFormElement>) {
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (streaming || (!input.trim() && !files?.length)) return;
-    handleSubmit(e, { experimental_attachments: files });
-    setFiles(undefined);
-    if (fileRef.current) fileRef.current.value = "";
+    setSubmissionError(null);
+    try {
+      await handleSubmit(e, { experimental_attachments: files });
+      setFiles(undefined);
+      if (fileRef.current) fileRef.current.value = "";
+    } catch (err) {
+      setSubmissionError(coerceChatError(err));
+    }
   }
+
+  const visibleError = error ? coerceChatError(error) : submissionError;
 
   return (
     <>
@@ -180,9 +196,9 @@ function ChatSession({
             {t.thinking}
           </div>
         )}
-        {error && (
+        {visibleError && (
           <div className="rounded-md bg-red-950 px-3 py-2 text-xs text-red-300">
-            {error.message}
+            {visibleError.message}
           </div>
         )}
         {pendingQuestion && (

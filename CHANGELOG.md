@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-06-14
+
+- Changed new-project genre and art-style fields to curated dropdowns, added labeled field descriptions above inputs, and limited resolution choices to 1080p, 720p, and 480p with aspect-ratio-derived output dimensions.
+- Locked created project production settings after creation, leaving only project name, project intro, and model defaults editable in project settings.
+- Added multilingual labels for project options and settings across English, Chinese, and Japanese.
+- Added dynamic model discovery for OpenAI-compatible providers via `/models`, including DeepSeek V4 fallback models and LM Studio local model listing.
+- Fixed model service selection so provider and model choices do not cross-load between DeepSeek and LM Studio, and resized the provider selector to keep the model dropdown usable.
+- Fixed client hydration/runtime issues in the app shell and agent error handling.
+- Added Windows-friendly install/start scripts and cross-platform helper scripts for build-time cleanup/copy operations.
+
 ## 2026-06-13
 
 - Added root `install.sh` and `run.sh` entry points for one-step dependency setup and local web app startup.

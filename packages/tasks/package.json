@@ -18,8 +18,7 @@
   },
   "dependencies": {
     "@markartland/db": "workspace:*",
-    "@markartland/shared": "workspace:*",
-    "drizzle-orm": "^0.41.0"
+    "@markartland/shared": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.8.3",

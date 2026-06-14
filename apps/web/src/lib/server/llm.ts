@@ -1,15 +1,115 @@
 import { AiSdkClient, type LlmClient } from "@markartland/agent";
-import { type MarkArtLandDb, projects, providerConfigs, settings } from "@markartland/db";
+import {
+  type MarkArtLandDb,
+  modelBindings,
+  projects,
+  providerConfigs,
+  settings,
+} from "@markartland/db";
 import { BUILTIN_PROVIDERS, resolveTextModel } from "@markartland/providers";
-import { AgentSettingsSchema } from "@markartland/shared";
+import { AgentSettingsSchema, type ProviderConfig, type ProviderDef } from "@markartland/shared";
 import type { LanguageModel } from "ai";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { recordTextUsage } from "./usage";
 
 export interface ResolvedText {
   model: LanguageModel;
   providerId: string;
   modelName: string;
+}
+
+const MODEL_REF_SEPARATOR = "::";
+
+interface TextModelCandidate {
+  def: ProviderDef;
+  config: ProviderConfig;
+  modelName: string;
+  providerId: string;
+}
+
+export function encodeModelRef(providerId: string, modelName: string): string {
+  return `${providerId}${MODEL_REF_SEPARATOR}${modelName}`;
+}
+
+function parseModelRef(modelRef?: string | null): { providerId: string | null; modelName: string | null } {
+  if (!modelRef) return { providerId: null, modelName: null };
+  const index = modelRef.indexOf(MODEL_REF_SEPARATOR);
+  if (index === -1) return { providerId: null, modelName: modelRef };
+  return {
+    providerId: modelRef.slice(0, index) || null,
+    modelName: modelRef.slice(index + MODEL_REF_SEPARATOR.length) || null,
+  };
+}
+
+export function resolveTextModelCandidate(
+  configs: ProviderConfig[],
+  defs: ProviderDef[],
+  modelRef?: string | null,
+): TextModelCandidate | null {
+  const requested = parseModelRef(modelRef);
+  const enabled = configs
+    .map((config) => {
+      const def = defs.find((p) => p.id === config.providerId);
+      if (!def || def.models.every((m) => m.kind !== "text")) return null;
+      return { def, config };
+    })
+    .filter((entry): entry is { def: ProviderDef; config: ProviderConfig } => !!entry);
+
+  if (requested.providerId) {
+    const entry = enabled.find((candidate) => candidate.def.id === requested.providerId);
+    if (!entry || !requested.modelName) return null;
+    return {
+      def: entry.def,
+      config: entry.config,
+      providerId: entry.def.id,
+      modelName: requested.modelName,
+    };
+  }
+
+  if (requested.modelName) {
+    for (const entry of enabled) {
+      const match = entry.def.models.find(
+        (m) => m.kind === "text" && m.modelName === requested.modelName,
+      );
+      if (match) {
+        return {
+          def: entry.def,
+          config: entry.config,
+          providerId: entry.def.id,
+          modelName: match.modelName,
+        };
+      }
+      if (entry.config.enabledModels.includes(requested.modelName)) {
+        return {
+          def: entry.def,
+          config: entry.config,
+          providerId: entry.def.id,
+          modelName: requested.modelName,
+        };
+      }
+    }
+
+    if (enabled.length === 1) {
+      const entry = enabled[0]!;
+      return {
+        def: entry.def,
+        config: entry.config,
+        providerId: entry.def.id,
+        modelName: requested.modelName,
+      };
+    }
+    return null;
+  }
+
+  const first = enabled[0];
+  const firstTextModel = first?.def.models.find((m) => m.kind === "text");
+  if (!first || !firstTextModel) return null;
+  return {
+    def: first.def,
+    config: first.config,
+    providerId: first.def.id,
+    modelName: firstTextModel.modelName,
+  };
 }
 
 /**
@@ -19,22 +119,17 @@ export interface ResolvedText {
  */
 export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): ResolvedText {
   const configs = db.select().from(providerConfigs).where(eq(providerConfigs.enabled, true)).all();
-  for (const config of configs) {
-    const def = BUILTIN_PROVIDERS.find((p) => p.id === config.providerId);
-    if (!def) continue;
-    const textModels = def.models.filter((m) => m.kind === "text");
-    const match = modelName ? textModels.find((m) => m.modelName === modelName) : textModels[0];
-    if (match) {
-      return {
-        model: resolveTextModel(
-          def,
-          { ...config, lastTestAt: null, lastTestOk: null },
-          match.modelName,
-        ),
-        providerId: def.id,
-        modelName: match.modelName,
-      };
-    }
+  const match = resolveTextModelCandidate(
+    configs.map((config) => ({ ...config, lastTestAt: null, lastTestOk: null })),
+    BUILTIN_PROVIDERS,
+    modelName,
+  );
+  if (match) {
+    return {
+      model: resolveTextModel(match.def, match.config, match.modelName),
+      providerId: match.providerId,
+      modelName: match.modelName,
+    };
   }
   throw new Error(
     "No enabled text model. Open Settings → Model Connections, enable a text provider (e.g. DeepSeek) and add your API key.",
@@ -51,7 +146,19 @@ export function defaultTextModelName(db: MarkArtLandDb, projectId: string): stri
   if (project?.defaultTextModel) return project.defaultTextModel;
   const row = db.select().from(settings).where(eq(settings.key, "agent_settings")).get();
   const parsed = AgentSettingsSchema.safeParse(row ? JSON.parse(row.value) : {});
-  return parsed.success ? (parsed.data.defaultTextModel ?? undefined) : undefined;
+  if (parsed.success && parsed.data.defaultTextModel) return parsed.data.defaultTextModel;
+  const binding = db
+    .select()
+    .from(modelBindings)
+    .where(
+      and(
+        eq(modelBindings.kind, "text"),
+        eq(modelBindings.slot, "default"),
+        isNull(modelBindings.projectId),
+      ),
+    )
+    .get();
+  return binding ? encodeModelRef(binding.providerId, binding.modelName) : undefined;
 }
 
 /**

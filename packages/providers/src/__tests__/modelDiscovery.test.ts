@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import { discoverProviderModels } from "../modelDiscovery.js";
+
+const openaiCompatibleDef: ProviderDef = {
+  id: "deepseek",
+  version: "1.0",
+  name: "DeepSeek",
+  description: "",
+  transport: "openai_compatible",
+  inputs: [],
+  endpoints: {
+    baseUrl: "https://api.deepseek.com/v1",
+    submitPath: "",
+    pollPath: "",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+  },
+  models: [
+    {
+      kind: "text",
+      name: "DeepSeek V4 Flash",
+      modelName: "deepseek-v4-flash",
+      supportsThinking: false,
+      contextWindow: 128000,
+      maxOutputTokens: 8192,
+      supportsPromptCache: true,
+    },
+  ],
+};
+
+const config: ProviderConfig = {
+  id: "cfg_1",
+  providerId: "deepseek",
+  enabled: true,
+  inputValues: { apiKey: "secret" },
+  enabledModels: [],
+  lastTestAt: null,
+  lastTestOk: null,
+};
+
+describe("discoverProviderModels", () => {
+  it("lists OpenAI-compatible model ids from /models", async () => {
+    const calls: { url: string; headers: unknown }[] = [];
+    const fetchFn: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), headers: init?.headers });
+      return new Response(
+        JSON.stringify({
+          data: [{ id: "deepseek-v4-pro" }, { id: "deepseek-v4-flash" }],
+        }),
+        { status: 200 },
+      );
+    };
+
+    const models = await discoverProviderModels(openaiCompatibleDef, config, "text", fetchFn);
+
+    expect(calls[0]?.url).toBe("https://api.deepseek.com/v1/models");
+    expect(calls[0]?.headers).toMatchObject({ Authorization: "Bearer secret" });
+    expect(models.map((model) => model.modelName)).toEqual([
+      "deepseek-v4-pro",
+      "deepseek-v4-flash",
+    ]);
+    expect(models[0]).toMatchObject({
+      kind: "text",
+      name: "deepseek-v4-pro",
+      modelName: "deepseek-v4-pro",
+      source: "remote",
+    });
+  });
+
+  it("uses a configured baseUrl and falls back to static models when discovery fails", async () => {
+    const fetchFn: typeof fetch = async () => new Response("nope", { status: 500 });
+
+    const models = await discoverProviderModels(
+      openaiCompatibleDef,
+      {
+        ...config,
+        inputValues: { baseUrl: "http://127.0.0.1:1234/v1" },
+      },
+      "text",
+      fetchFn,
+    );
+
+    expect(models).toEqual([
+      {
+        kind: "text",
+        name: "DeepSeek V4 Flash",
+        modelName: "deepseek-v4-flash",
+        source: "static",
+      },
+    ]);
+  });
+});

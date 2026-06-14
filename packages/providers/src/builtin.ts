@@ -96,8 +96,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
     models: [
       {
         kind: "text",
-        name: "DeepSeek Chat",
-        modelName: "deepseek-chat",
+        name: "DeepSeek V4 Flash",
+        modelName: "deepseek-v4-flash",
         supportsThinking: false,
         contextWindow: 128000,
         maxOutputTokens: 8192,
@@ -105,8 +105,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
       },
       {
         kind: "text",
-        name: "DeepSeek Reasoner",
-        modelName: "deepseek-reasoner",
+        name: "DeepSeek V4 Pro",
+        modelName: "deepseek-v4-pro",
         supportsThinking: true,
         contextWindow: 128000,
         maxOutputTokens: 8192,

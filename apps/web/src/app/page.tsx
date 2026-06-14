@@ -3,6 +3,14 @@
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { DEFAULT_SCENARIO_ID, listScenarios } from "@/lib/scenarios/registry";
+import {
+  PROJECT_ART_STYLE_OPTIONS,
+  PROJECT_GENRE_OPTIONS,
+  RESOLUTION_OPTIONS,
+  VIDEO_RATIO_OPTIONS,
+  calculateVideoDimensions,
+  normalizeResolution,
+} from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -28,12 +36,14 @@ export default function ProjectsPage() {
   const [projectType, setProjectType] = useState(DEFAULT_SCENARIO_ID);
   const [name, setName] = useState("");
   const [intro, setIntro] = useState("");
-  const [genre, setGenre] = useState("");
-  const [artStyle, setArtStyle] = useState("");
+  const [genre, setGenre] =
+    useState<(typeof PROJECT_GENRE_OPTIONS)[number]>(PROJECT_GENRE_OPTIONS[0]);
+  const [artStyle, setArtStyle] =
+    useState<(typeof PROJECT_ART_STYLE_OPTIONS)[number]>(PROJECT_ART_STYLE_OPTIONS[0]);
   const [episodeCount, setEpisodeCount] = useState(60);
   const [episodeDurationSec, setEpisodeDurationSec] = useState(90);
   const [videoRatio, setVideoRatio] = useState("9:16");
-  const [imageQuality, setImageQuality] = useState("standard");
+  const [imageQuality, setImageQuality] = useState("720p");
 
   const me = useQuery({
     queryKey: ["me"],
@@ -72,12 +82,12 @@ export default function ProjectsPage() {
       setProjectType(DEFAULT_SCENARIO_ID);
       setName("");
       setIntro("");
-      setGenre("");
-      setArtStyle("");
+      setGenre(PROJECT_GENRE_OPTIONS[0]);
+      setArtStyle(PROJECT_ART_STYLE_OPTIONS[0]);
       setEpisodeCount(60);
       setEpisodeDurationSec(90);
       setVideoRatio("9:16");
-      setImageQuality("standard");
+      setImageQuality("720p");
       router.push(`/p/${data.project.id}/novel`);
     },
   });
@@ -131,68 +141,93 @@ export default function ProjectsPage() {
               })}
             </div>
           </div>
-          <input
-            className="input"
-            placeholder={t.projectName}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <textarea
-            className="input min-h-24 resize-y"
-            placeholder="Project intro"
-            value={intro}
-            onChange={(e) => setIntro(e.target.value)}
-          />
+          <Field label={t.projectName}>
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label={t.projectIntro}>
+            <textarea
+              className="input min-h-24 resize-y"
+              value={intro}
+              onChange={(e) => setIntro(e.target.value)}
+            />
+          </Field>
           <div className="flex gap-3">
-            <input
-              className="input"
-              placeholder={t.genre}
-              value={genre}
-              onChange={(e) => setGenre(e.target.value)}
-            />
-            <input
-              className="input"
-              placeholder="Art style"
-              value={artStyle}
-              onChange={(e) => setArtStyle(e.target.value)}
-            />
+            <Field label={t.genre}>
+              <select
+                className="input"
+                value={genre}
+                onChange={(e) => setGenre(e.target.value as typeof genre)}
+              >
+                {PROJECT_GENRE_OPTIONS.map((option) => (
+                  <option key={option} value={option}>
+                    {t[`genre_${option}` as keyof typeof t]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={t.artStyle}>
+              <select
+                className="input"
+                value={artStyle}
+                onChange={(e) => setArtStyle(e.target.value as typeof artStyle)}
+              >
+                {PROJECT_ART_STYLE_OPTIONS.map((option) => (
+                  <option key={option} value={option}>
+                    {t[`artStyle_${option}` as keyof typeof t]}
+                  </option>
+                ))}
+              </select>
+            </Field>
           </div>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <input
-              className="input"
-              type="number"
-              min={1}
-              placeholder={t.episodes}
-              value={episodeCount}
-              onChange={(e) => setEpisodeCount(Number(e.target.value))}
-            />
-            <input
-              className="input"
-              type="number"
-              min={1}
-              placeholder="Sec / episode"
-              value={episodeDurationSec}
-              onChange={(e) => setEpisodeDurationSec(Number(e.target.value))}
-            />
-            <select
-              className="input"
-              value={videoRatio}
-              onChange={(e) => setVideoRatio(e.target.value)}
-            >
-              <option value="9:16">9:16</option>
-              <option value="16:9">16:9</option>
-              <option value="1:1">1:1</option>
-              <option value="4:3">4:3</option>
-            </select>
-            <select
-              className="input"
-              value={imageQuality}
-              onChange={(e) => setImageQuality(e.target.value)}
-            >
-              <option value="standard">Standard</option>
-              <option value="high">High</option>
-            </select>
+            <Field label={t.episodeCount}>
+              <input
+                className="input"
+                type="number"
+                min={1}
+                value={episodeCount}
+                onChange={(e) => setEpisodeCount(Number(e.target.value))}
+              />
+            </Field>
+            <Field label={t.episodeDurationSec}>
+              <input
+                className="input"
+                type="number"
+                min={1}
+                value={episodeDurationSec}
+                onChange={(e) => setEpisodeDurationSec(Number(e.target.value))}
+              />
+            </Field>
+            <Field label={t.videoRatio}>
+              <select
+                className="input"
+                value={videoRatio}
+                onChange={(e) => setVideoRatio(e.target.value)}
+              >
+                {VIDEO_RATIO_OPTIONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={t.resolution}>
+              <select
+                className="input"
+                value={normalizeResolution(imageQuality)}
+                onChange={(e) => setImageQuality(e.target.value)}
+              >
+                {RESOLUTION_OPTIONS.map((q) => (
+                  <option key={q} value={q}>
+                    {q}
+                  </option>
+                ))}
+              </select>
+            </Field>
           </div>
+          <p className="text-xs text-zinc-500">
+            {t.outputSize}: {formatDimensions(videoRatio, imageQuality)}
+          </p>
           <div className="flex gap-2">
             <button
               type="button"
@@ -230,4 +265,18 @@ export default function ProjectsPage() {
       </div>
     </main>
   );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block flex-1 space-y-1">
+      <span className="text-xs text-zinc-400">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function formatDimensions(ratio: string, resolution: string): string {
+  const dimensions = calculateVideoDimensions(ratio, resolution);
+  return `${dimensions.width} x ${dimensions.height}`;
 }

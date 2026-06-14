@@ -63,6 +63,14 @@ The same entry points are available for terminal use:
 ./scripts/start-desktop.sh
 ```
 
+Windows setup:
+
+```powershell
+.\install.cmd
+.\start-web.cmd      # Web app on http://localhost:4520
+.\start-desktop.cmd  # Web dev server + Electron shell
+```
+
 Manual setup:
 
 ```bash

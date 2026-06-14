@@ -6,3 +6,4 @@ export * from "./asyncJob.js";
 export * from "./voiceMatch.js";
 export * from "./status.js";
 export * from "./pricing.js";
+export * from "./modelDiscovery.js";

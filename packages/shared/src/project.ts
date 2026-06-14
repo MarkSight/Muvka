@@ -1,5 +1,11 @@
 import { z } from "zod";
 import { Locale } from "./enums.js";
+import {
+  PROJECT_ART_STYLE_OPTIONS,
+  PROJECT_GENRE_OPTIONS,
+  RESOLUTION_OPTIONS,
+  VIDEO_RATIO_OPTIONS,
+} from "./projectOptions.js";
 
 export const UserSchema = z.object({
   id: z.string(),
@@ -24,7 +30,7 @@ export const ProjectSchema = z.object({
   episodeCount: z.number().int().positive().default(60),
   episodeDurationSec: z.number().int().positive().default(90),
   videoRatio: z.string().default("9:16"),
-  imageQuality: z.string().default("standard"),
+  imageQuality: z.string().default("720p"),
   defaultTextModel: z.string().nullable().default(null),
   defaultImageModel: z.string().nullable().default(null),
   defaultVideoModel: z.string().nullable().default(null),
@@ -38,13 +44,13 @@ export const ProjectCreateSchema = z.object({
   name: z.string().min(1),
   intro: z.string().default(""),
   projectType: z.string().default("comic_drama"),
-  artStyle: z.string().default(""),
+  artStyle: z.enum(PROJECT_ART_STYLE_OPTIONS).default(PROJECT_ART_STYLE_OPTIONS[0]),
   directorStyleId: z.string().nullable().default(null),
-  genre: z.string().default(""),
+  genre: z.enum(PROJECT_GENRE_OPTIONS).default(PROJECT_GENRE_OPTIONS[0]),
   episodeCount: z.number().int().positive().default(60),
   episodeDurationSec: z.number().int().positive().default(90),
-  videoRatio: z.string().default("9:16"),
-  imageQuality: z.string().default("standard"),
+  videoRatio: z.enum(VIDEO_RATIO_OPTIONS).default("9:16"),
+  imageQuality: z.enum(RESOLUTION_OPTIONS).default("720p"),
   defaultTextModel: z.string().nullable().default(null),
   defaultImageModel: z.string().nullable().default(null),
   defaultVideoModel: z.string().nullable().default(null),

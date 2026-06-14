@@ -1,0 +1,87 @@
+export const PROJECT_GENRE_OPTIONS = [
+  "comedy_humor",
+  "coming_of_age",
+  "family_warmth",
+  "historical_epic",
+  "horror_supernatural",
+  "hot_blooded_action",
+  "mystery_thriller",
+  "psychological_drama",
+  "scifi_post_apocalypse",
+  "sweet_romance_novel",
+  "urban_workplace_drama",
+  "xianxia_fantasy",
+] as const;
+
+export const PROJECT_ART_STYLE_OPTIONS = [
+  "2d_90s_japanese_anime",
+  "2d_chinese_guofeng",
+  "2d_flat_design",
+  "2d_mature_urban_romance",
+  "3d_anime_render",
+  "3d_chinese_traditional",
+  "3d_clay_stopmotion",
+  "3d_guofeng_cyber",
+  "realpeople_ancient_chinese",
+  "realpeople_modern_city",
+  "realpeople_urban_modern",
+] as const;
+
+export const VIDEO_RATIO_OPTIONS = ["9:16", "16:9", "1:1", "4:3", "3:4"] as const;
+export const RESOLUTION_OPTIONS = ["1080p", "720p", "480p"] as const;
+
+export type ProjectGenre = (typeof PROJECT_GENRE_OPTIONS)[number];
+export type ProjectArtStyle = (typeof PROJECT_ART_STYLE_OPTIONS)[number];
+export type VideoRatio = (typeof VIDEO_RATIO_OPTIONS)[number];
+export type ResolutionTier = (typeof RESOLUTION_OPTIONS)[number];
+
+export function normalizeResolution(value: string | null | undefined): ResolutionTier {
+  if (value === "1080p" || value === "720p" || value === "480p") return value;
+  if (value === "high") return "1080p";
+  return "720p";
+}
+
+export function calculateVideoDimensions(
+  ratio: string | null | undefined,
+  resolution: string | null | undefined,
+): { width: number; height: number } {
+  const parts = (ratio ?? "9:16").split(":").map(Number);
+  const rawWidth = parts[0] ?? 9;
+  const rawHeight = parts[1] ?? 16;
+  const ratioWidth = rawWidth > 0 ? rawWidth : 9;
+  const ratioHeight = rawHeight > 0 ? rawHeight : 16;
+  const base = Number.parseInt(normalizeResolution(resolution), 10);
+
+  if (ratioWidth >= ratioHeight) {
+    return { width: Math.round((base * ratioWidth) / ratioHeight), height: base };
+  }
+  return { width: base, height: Math.round((base * ratioHeight) / ratioWidth) };
+}
+
+export type EditableProjectPatch = {
+  name?: string;
+  intro?: string;
+  defaultTextModel?: string | null;
+  defaultImageModel?: string | null;
+  defaultVideoModel?: string | null;
+  defaultTtsModel?: string | null;
+};
+
+export function pickEditableProjectPatch(input: Record<string, unknown>): EditableProjectPatch {
+  const patch: EditableProjectPatch = {};
+  if (typeof input.name === "string") patch.name = input.name;
+  if (typeof input.intro === "string") patch.intro = input.intro;
+  if (typeof input.defaultTextModel === "string" || input.defaultTextModel === null) {
+    patch.defaultTextModel = input.defaultTextModel;
+  }
+  if (typeof input.defaultImageModel === "string" || input.defaultImageModel === null) {
+    patch.defaultImageModel = input.defaultImageModel;
+  }
+  if (typeof input.defaultVideoModel === "string" || input.defaultVideoModel === null) {
+    patch.defaultVideoModel = input.defaultVideoModel;
+  }
+  if (typeof input.defaultTtsModel === "string" || input.defaultTtsModel === null) {
+    patch.defaultTtsModel = input.defaultTtsModel;
+  }
+  return patch;
+}

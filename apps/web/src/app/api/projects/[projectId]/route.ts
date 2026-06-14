@@ -1,7 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { projects } from "@markartland/db";
-import { now } from "@markartland/shared";
+import { now, pickEditableProjectPatch } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -41,7 +41,7 @@ export async function PATCH(req: Request, ctx: Params) {
 
   const { db } = serverContext();
   db.update(projects)
-    .set({ ...parsed.data, updatedAt: now() })
+    .set({ ...pickEditableProjectPatch(parsed.data), updatedAt: now() })
     .where(eq(projects.id, projectId))
     .run();
   const updated = db.select().from(projects).where(eq(projects.id, projectId)).get();

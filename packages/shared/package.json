@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./projectOptions": {
+      "types": "./dist/projectOptions.d.ts",
+      "default": "./dist/projectOptions.js"
     }
   },
   "scripts": {
