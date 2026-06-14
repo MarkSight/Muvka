@@ -16,6 +16,11 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ModelPicker } from "../settings/ModelPicker";
+import {
+  pickerValueToStoredTextModel,
+  storedTextModelToPickerValue,
+} from "../settings/modelPickerState";
 import { coerceChatError } from "./error";
 
 /**
@@ -107,6 +112,25 @@ function ChatSession({
   const [pendingQuestion, setPendingQuestion] = useState<UserQuestionData["question"] | null>(null);
   const [submissionError, setSubmissionError] = useState<Error | null>(null);
 
+  // Per-chat text-model override, persisted per project. Empty = the project's
+  // default text model (resolved server-side). Changing it mid-chat applies to
+  // every subsequent turn.
+  const modelStorageKey = `agentModel:${projectId}`;
+  const [model, setModel] = useState("");
+  useEffect(() => {
+    setModel(localStorage.getItem(modelStorageKey) ?? "");
+  }, [modelStorageKey]);
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  const changeModel = useCallback(
+    (next: string) => {
+      setModel(next);
+      if (next) localStorage.setItem(modelStorageKey, next);
+      else localStorage.removeItem(modelStorageKey);
+    },
+    [modelStorageKey],
+  );
+
   const invalidatePageData = useCallback(() => {
     for (const key of ["chapters", "events", "workspace", "assets", "tasks"]) {
       queryClient.invalidateQueries({ queryKey: [key, projectId] });
@@ -133,9 +157,11 @@ function ChatSession({
   appendRef.current = append;
   const ask = useCallback((text: string) => {
     setSubmissionError(null);
-    appendRef.current({ role: "user", content: text }).catch((err: unknown) => {
-      setSubmissionError(coerceChatError(err));
-    });
+    appendRef
+      .current({ role: "user", content: text }, { body: { model: modelRef.current || undefined } })
+      .catch((err: unknown) => {
+        setSubmissionError(coerceChatError(err));
+      });
   }, []);
   useEffect(() => {
     onReady?.({ ask });
@@ -168,7 +194,10 @@ function ChatSession({
     if (streaming || (!input.trim() && !files?.length)) return;
     setSubmissionError(null);
     try {
-      await handleSubmit(e, { experimental_attachments: files });
+      await handleSubmit(e, {
+        experimental_attachments: files,
+        body: { model: model || undefined },
+      });
       setFiles(undefined);
       if (fileRef.current) fileRef.current.value = "";
     } catch (err) {
@@ -217,6 +246,19 @@ function ChatSession({
       </div>
 
       <UsageStrip projectId={projectId} messages={messages} />
+
+      <div className="flex items-center gap-2 border-t border-edge px-3 py-1.5">
+        <span className="shrink-0 text-[11px] uppercase tracking-wide text-zinc-500">
+          {t.slot_text}
+        </span>
+        <div className="min-w-0 flex-1">
+          <ModelPicker
+            kind="text"
+            value={storedTextModelToPickerValue(model)}
+            onChange={(next) => changeModel(pickerValueToStoredTextModel(next) ?? "")}
+          />
+        </div>
+      </div>
 
       <ChatInput
         projectId={projectId}

@@ -25,6 +25,7 @@ interface ComfyFile {
   id: string;
   name: string;
   kind: string;
+  status?: string;
 }
 
 /**
@@ -122,7 +123,8 @@ export function ModelPicker({
       kind,
       selectedProvider,
       remoteModels: remoteModels.data?.models,
-      comfyFiles: comfy.data?.files ?? [],
+      // Only workflows that finished adapting are usable as a selection.
+      comfyFiles: (comfy.data?.files ?? []).filter((f) => !f.status || f.status === "ready"),
       value,
     });
   }, [comfy.data?.files, kind, remoteModels.data?.models, selectedProvider, value]);

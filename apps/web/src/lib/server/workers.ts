@@ -330,13 +330,43 @@ interface ResolvedJobProvider {
   def: (typeof BUILTIN_PROVIDERS)[number];
   config: typeof providerConfigs.$inferSelect;
   modelName: string;
+  /** for the comfyui provider: the specific workflow file the user selected */
+  workflowFileId?: string;
+}
+
+/**
+ * Parse a stored model reference into its parts. Handles the three forms the
+ * UI can produce:
+ *   "seedance-2-0"                  → a plain model name
+ *   "comfyui::comfyui-image:cwf_1"  → a provider-prefixed ref (project default)
+ *   "comfyui-image:cwf_1"           → a ComfyUI workflow ref (binding row)
+ * For ComfyUI it pulls out the workflow file id and the canonical model name.
+ */
+function parseModelSelection(raw?: string | null): {
+  providerId?: string;
+  modelName?: string;
+  workflowFileId?: string;
+} {
+  if (!raw) return {};
+  let providerId: string | undefined;
+  let rest = raw;
+  const sep = raw.indexOf("::");
+  if (sep !== -1) {
+    providerId = raw.slice(0, sep) || undefined;
+    rest = raw.slice(sep + 2);
+  }
+  const comfy = rest.match(/^comfyui-(image|video):(.+)$/);
+  if (comfy) {
+    return { providerId: "comfyui", modelName: `comfyui-${comfy[1]}`, workflowFileId: comfy[2] };
+  }
+  return { providerId, modelName: rest };
 }
 
 /** Resolve an enabled provider serving `kind`: explicit model → global default binding → first enabled. */
 function resolveJobProvider(
   db: MarkArtLandDb,
   kind: "image" | "video" | "tts",
-  modelName?: string | null,
+  modelRef?: string | null,
 ): ResolvedJobProvider {
   const configs = db.select().from(providerConfigs).where(eq(providerConfigs.enabled, true)).all();
   const enabled = new Map(configs.map((c) => [c.providerId, c]));
@@ -355,9 +385,12 @@ function resolveJobProvider(
     );
   }
 
-  if (modelName) {
-    const match = candidates.find((c) => c.modelName === modelName);
-    if (match) return match;
+  const sel = parseModelSelection(modelRef);
+  if (sel.modelName) {
+    const match = candidates.find(
+      (c) => c.modelName === sel.modelName && (!sel.providerId || c.def.id === sel.providerId),
+    );
+    if (match) return { ...match, workflowFileId: sel.workflowFileId };
   }
   const binding = db
     .select()
@@ -371,10 +404,11 @@ function resolveJobProvider(
     )
     .get();
   if (binding) {
+    const bsel = parseModelSelection(binding.modelName);
     const match = candidates.find(
-      (c) => c.def.id === binding.providerId && c.modelName === binding.modelName,
+      (c) => c.def.id === binding.providerId && c.modelName === bsel.modelName,
     );
-    if (match) return match;
+    if (match) return { ...match, workflowFileId: bsel.workflowFileId };
   }
   const first = candidates[0];
   if (!first) throw new Error(`No ${kind} model available`);
@@ -443,8 +477,23 @@ function buildJobPayload(
   return { model: resolved.modelName, ...projection.payload };
 }
 
-/** Most recently registered ComfyUI workflow serving `kind` (image | video). */
-function resolveComfyWorkflow(db: MarkArtLandDb, kind: "image" | "video"): { json: string } {
+/**
+ * Resolve the ComfyUI workflow to run: the one the user selected (`fileId`) if
+ * given and present, otherwise the most recently registered workflow of `kind`.
+ */
+function resolveComfyWorkflow(
+  db: MarkArtLandDb,
+  kind: "image" | "video",
+  fileId?: string,
+): { json: string } {
+  if (fileId) {
+    const selected = db
+      .select({ json: comfyApiFiles.json })
+      .from(comfyApiFiles)
+      .where(eq(comfyApiFiles.id, fileId))
+      .get();
+    if (selected) return selected;
+  }
   const file = db
     .select({ json: comfyApiFiles.json })
     .from(comfyApiFiles)
@@ -472,7 +521,7 @@ async function dispatchJob(
 ): Promise<string> {
   if (resolved.def.transport === "comfyui") {
     const baseUrl = resolved.config.inputValues.baseUrl || resolved.def.endpoints.baseUrl;
-    const file = resolveComfyWorkflow(db, kind);
+    const file = resolveComfyWorkflow(db, kind, resolved.workflowFileId);
     return runComfyJob(baseUrl, file.json, intent);
   }
   return submitAndPoll(resolved, buildJobPayload(resolved, kind, intent));

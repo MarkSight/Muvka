@@ -75,7 +75,7 @@ export class AgentSession {
   private readonly tools: ToolRegistry;
   private readonly skills: SkillSource;
   private readonly state: ProjectStateAccess;
-  private readonly model?: string;
+  private model?: string;
   private readonly subagentModel?: string;
   private readonly compressionThreshold: number;
   private readonly keepRecent: number;
@@ -93,9 +93,7 @@ export class AgentSession {
   private pendingInjections: PendingInjection[] = [];
   private turnContext: AgentMessage | null = null;
   private turnSignal?: AbortSignal;
-  private maintenance:
-    | { controller: AbortController; settled: Promise<void> }
-    | null = null;
+  private maintenance: { controller: AbortController; settled: Promise<void> } | null = null;
 
   constructor(opts: SessionOptions) {
     this.sessionId = opts.sessionId;
@@ -167,8 +165,12 @@ export class AgentSession {
    * tool round would leave assistant(toolCalls) with no tool results — an
    * ordering providers reject on every subsequent call, bricking the session.
    */
-  async send(userText: string, opts: { signal?: AbortSignal; context?: string } = {}): Promise<string> {
+  async send(
+    userText: string,
+    opts: { signal?: AbortSignal; context?: string; model?: string } = {},
+  ): Promise<string> {
     await this.stopMaintenance();
+    if (opts.model) this.model = opts.model;
     await this.maybeCompress(opts.signal);
     const snapshot = this.messages.slice();
     this.turnContext = opts.context?.trim()

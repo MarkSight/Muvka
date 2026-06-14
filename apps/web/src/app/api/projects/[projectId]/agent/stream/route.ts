@@ -38,6 +38,8 @@ const Body = z.object({
       }),
     )
     .min(1),
+  /** per-chat text-model override (encoded "provider::model"); falls back to the project default */
+  model: z.string().nullable().optional(),
 });
 
 /** Tools whose results change structured page state → the panel re-syncs. */
@@ -164,9 +166,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       session.onEvent = handler;
 
       try {
-        await session.send(text, { signal: turn.signal, context: projectContext });
+        await session.send(text, {
+          signal: turn.signal,
+          context: projectContext,
+          model: parsed.data.model ?? undefined,
+        });
         saveAgentSession(projectId);
-        const model = defaultTextModelName(db, projectId) ?? "";
+        const model = parsed.data.model || defaultTextModelName(db, projectId) || "";
         const { costUsd } = estimateTextCost(model, totals);
         safeWrite(() =>
           writer.writeMessageAnnotation({
