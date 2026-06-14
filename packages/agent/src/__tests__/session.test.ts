@@ -11,7 +11,13 @@ import { AgentSession } from "../session.js";
 import type { Skill, SkillSource } from "../skills.js";
 import { FrozenPrompt } from "../systemPrompt.js";
 import { ToolRegistry, buildCoreTools } from "../toolRegistry.js";
-import type { AgentMessage, LlmClient, LlmResponse, ProjectStateAccess } from "../types.js";
+import type {
+  AgentMessage,
+  LlmCallInput,
+  LlmClient,
+  LlmResponse,
+  ProjectStateAccess,
+} from "../types.js";
 
 function makePrompt() {
   return new FrozenPrompt({
@@ -22,13 +28,13 @@ function makePrompt() {
 }
 
 class FakeLlm implements LlmClient {
-  calls: { system: string; messages: AgentMessage[] }[] = [];
+  calls: { system: string; messages: AgentMessage[]; model?: string }[] = [];
   private script: LlmResponse[];
   constructor(script: LlmResponse[]) {
     this.script = [...script];
   }
-  async call(input: { system: string; messages: AgentMessage[] }): Promise<LlmResponse> {
-    this.calls.push({ system: input.system, messages: input.messages });
+  async call(input: LlmCallInput): Promise<LlmResponse> {
+    this.calls.push({ system: input.system, messages: input.messages, model: input.model });
     const next = this.script.shift();
     if (!next) throw new Error("FakeLlm script exhausted");
     return next;
@@ -352,15 +358,81 @@ describe("AgentSession", () => {
       tools: makeRegistry(),
       skills: fakeSkills([skill]),
       state: fakeState(),
+      model: "main-model",
+      subagentModel: "subagent-model",
     });
     const reply = await session.send("run the skill");
     expect(reply).toBe("all done");
+    expect(llm.calls[0]?.model).toBe("main-model");
+    expect(llm.calls[1]?.model).toBe("subagent-model");
+    expect(llm.calls[2]?.model).toBe("main-model");
     // subagent's own prompt never enters main history
     expect(session.history.some((m) => m.content.includes("SUBAGENT PROMPT"))).toBe(false);
     // but its result came back through the tool message
     expect(
       session.history.some((m) => m.role === "tool" && m.content.includes("subagent result text")),
     ).toBe(true);
+  });
+
+  it("keeps subagent prompts isolated across consecutive main-agent turns", async () => {
+    const skill: Skill = {
+      name: "story-skeleton",
+      description: "Build story skeleton",
+      execution: "subagent",
+      instructions: "SUBAGENT PROMPT",
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "story-skeleton", task: "go" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "subagent private result", toolCalls: [], usage: noUsage },
+      { text: "first done", toolCalls: [], usage: noUsage },
+      { text: "second done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+      model: "main-model",
+      subagentModel: "subagent-model",
+    });
+
+    await expect(session.send("run the skill")).resolves.toBe("first done");
+    await expect(session.send("continue")).resolves.toBe("second done");
+
+    const secondMainCall = llm.calls[3]?.messages ?? [];
+    expect(llm.calls.map((call) => call.model)).toEqual([
+      "main-model",
+      "subagent-model",
+      "main-model",
+      "main-model",
+    ]);
+    expect(secondMainCall.some((message) => message.content.includes("SUBAGENT PROMPT"))).toBe(
+      false,
+    );
+    expect(secondMainCall.some((message) => message.content.includes("subagent private result"))).toBe(
+      true,
+    );
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "run the skill" },
+      { id: "history-2", role: "assistant", content: "first done" },
+      { id: "history-3", role: "user", content: "continue" },
+      { id: "history-4", role: "assistant", content: "second done" },
+    ]);
   });
 
   it("compress() inserts instruction into live conversation then rebuilds", async () => {
@@ -396,6 +468,37 @@ describe("AgentSession", () => {
     expect(history[1]?.compressedSummary).toBe(true);
     expect(history[1]?.content).toContain("User said hi");
     expect(session.archivedChunks).toHaveLength(1);
+  });
+
+  it("removes the temporary compression instruction if compression fails", async () => {
+    const llm = new FakeLlm([{ text: "first reply", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      keepRecent: 1,
+    });
+    await session.send("hi");
+
+    (session as unknown as { llm: LlmClient }).llm = {
+      call: async () => {
+        throw new Error("compression failed");
+      },
+    };
+
+    await expect(session.compress()).rejects.toThrow("compression failed");
+
+    expect(session.history.some((message) => message.content.includes("MEMORY COMPRESSION MODE"))).toBe(
+      false,
+    );
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "hi" },
+      { id: "history-2", role: "assistant", content: "first reply" },
+    ]);
   });
 
   it("estimateTokens grows with content", () => {
@@ -453,6 +556,162 @@ describe("AgentSession", () => {
     await expect(session.send("hello", { signal: controller.signal })).rejects.toThrow(/abort/i);
     expect(session.history).toHaveLength(1); // rolled back, system prompt only
     expect(llm.calls).toHaveLength(0); // aborted before the provider call
+  });
+
+  it("times out a hung provider call and rolls back the turn", async () => {
+    class HangingLlm implements LlmClient {
+      calls = 0;
+      async call(): Promise<LlmResponse> {
+        this.calls++;
+        return new Promise(() => {
+          // Simulates a local provider that never resolves and ignores abort.
+        });
+      }
+    }
+    const llm = new HangingLlm();
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      llmTimeoutMs: 5,
+    });
+
+    await expect(session.send("hello")).rejects.toThrow(/timed out/i);
+
+    expect(llm.calls).toBe(1);
+    expect(session.history).toHaveLength(1);
+    expect(session.history[0]?.role).toBe("system");
+  });
+
+  it("times out a hung subagent provider call and rolls back the turn", async () => {
+    const skill: Skill = {
+      name: "story-skeleton",
+      description: "Build story skeleton",
+      execution: "subagent",
+      instructions: "SUBAGENT PROMPT",
+      enabled: true,
+      version: 1,
+    };
+    class HangingSubagentLlm implements LlmClient {
+      calls = 0;
+      async call(): Promise<LlmResponse> {
+        this.calls++;
+        if (this.calls === 1) {
+          return {
+            text: "",
+            toolCalls: [
+              {
+                id: "c1",
+                name: "invoke_skill",
+                arguments: { skill_name: "story-skeleton", task: "go" },
+              },
+            ],
+            usage: noUsage,
+          };
+        }
+        return new Promise(() => {
+          // Simulates a subagent provider request that never resolves.
+        });
+      }
+    }
+    const llm = new HangingSubagentLlm();
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+      llmTimeoutMs: 5,
+    });
+
+    await expect(session.send("run the skill")).rejects.toThrow(/timed out/i);
+
+    expect(llm.calls).toBe(2);
+    expect(session.history).toHaveLength(1);
+    expect(session.history[0]?.role).toBe("system");
+  });
+
+  it("releases a hung provider call immediately when the turn is aborted", async () => {
+    class HangingLlm implements LlmClient {
+      calls = 0;
+      async call(): Promise<LlmResponse> {
+        this.calls++;
+        return new Promise(() => {
+          // Simulates a local provider that ignores abort.
+        });
+      }
+    }
+    const llm = new HangingLlm();
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      llmTimeoutMs: 60_000,
+    });
+    const controller = new AbortController();
+    const turn = session.send("hello", { signal: controller.signal });
+
+    setTimeout(() => controller.abort(), 5);
+
+    await expect(turn).rejects.toThrow(/abort/i);
+    expect(llm.calls).toBe(1);
+    expect(session.history).toHaveLength(1);
+    expect(session.history[0]?.role).toBe("system");
+  });
+
+  it("aborts idle prewarm before starting a user turn", async () => {
+    let calls = 0;
+    let firstCallStarted!: () => void;
+    const firstCall = new Promise<void>((resolve) => {
+      firstCallStarted = resolve;
+    });
+    const llm: LlmClient = {
+      call: async (input) => {
+        calls++;
+        if (calls === 1) {
+          firstCallStarted();
+          return new Promise(() => {
+            // Simulates a hung idle prewarm request.
+          });
+        }
+        expect(input.messages.some((message) => message.content.includes("pre-warm ping"))).toBe(
+          false,
+        );
+        return { text: "ready", toolCalls: [], usage: noUsage };
+      },
+    };
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      llmTimeoutMs: 60_000,
+    });
+
+    const idle = session.idleMaintain();
+    await firstCall;
+
+    await expect(session.send("hi")).resolves.toBe("ready");
+    await idle;
+
+    expect(calls).toBe(2);
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "hi" },
+      { id: "history-2", role: "assistant", content: "ready" },
+    ]);
   });
 
   it("emits a structured user question and pauses the turn", async () => {

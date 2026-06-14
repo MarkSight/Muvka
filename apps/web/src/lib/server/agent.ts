@@ -1078,6 +1078,7 @@ export function getAgentSession(projectId: string): { session: AgentSession; idl
     skills,
     state: stateAccess(projectId),
     model,
+    subagentModel: agentSettings.subagentModel ?? undefined,
     compressionThreshold: agentSettings.compressionThreshold,
     keepRecent: agentSettings.keepRecent,
     maxToolRounds: agentSettings.maxToolRounds,
