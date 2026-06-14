@@ -2,6 +2,7 @@
 
 ## 2026-06-13
 
+- Added root `install.sh` and `run.sh` entry points for one-step dependency setup and local web app startup.
 - Fixed local web dev startup by binding the Next.js app to `127.0.0.1:4520` and allowing that dev origin.
 - Moved episode scripts into the script workspace as a peer tab beside story skeleton and adaptation strategy.
 - Updated the project workspace shell so the left navigation and center work area scroll independently while preserving the right panel behavior.
