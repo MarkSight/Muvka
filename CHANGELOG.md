@@ -2,6 +2,8 @@
 
 ## 2026-06-14
 
+- Fixed Agent/Subagent turn handling so local OpenAI-compatible models such as LM Studio cannot freeze the workspace: LLM calls now time out, abort immediately on stop/new turns, roll back failed turns, and keep background idle prewarm/compression from interleaving with user messages.
+- Hardened consecutive Agent/Subagent conversations by keeping subagent prompts isolated from main-agent history, routing subagents through the configured subagent model, preserving subagent results as tool context, and cleaning temporary compression instructions after failures.
 - Added a trunk-based cross-machine workflow: `sync.sh`/`sync.cmd` (start of work — fast-forward main, conditional dependency reinstall, fresh `work/<host>-<timestamp>` branch) and `ship.sh`/`ship.cmd` (end of work — commit, local validation gate, push, open PR).
 - Added `.github/workflows/ci.yml`: validates every PR on Ubuntu + Windows and squash-merges `work/**` PRs into `main` on green, deleting the branch so no long-lived branches accumulate. macOS coverage is provided by the local `ship` validation gate.
 - Changed new-project genre and art-style fields to curated dropdowns, added labeled field descriptions above inputs, and limited resolution choices to 1080p, 720p, and 480p with aspect-ratio-derived output dimensions.
