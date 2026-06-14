@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildModelOptions, resolveSelectedProviderId } from "./modelPickerState";
+import {
+  buildModelOptions,
+  pickerValueToStoredTextModel,
+  resolveSelectedProviderId,
+  storedTextModelToPickerValue,
+} from "./modelPickerState";
 
 const providers = [
   {
@@ -30,9 +35,12 @@ describe("ModelPicker state helpers", () => {
   });
 
   it("uses only the selected provider's model list", () => {
+    const selectedProvider = providers.find((provider) => provider.id === "deepseek");
+    if (!selectedProvider) throw new Error("Missing DeepSeek test provider");
+
     const options = buildModelOptions({
       kind: "text",
-      selectedProvider: providers[0]!,
+      selectedProvider,
       remoteModels: [
         { kind: "text", name: "deepseek-v4-flash", modelName: "deepseek-v4-flash" },
         { kind: "text", name: "deepseek-v4-pro", modelName: "deepseek-v4-pro" },
@@ -41,9 +49,30 @@ describe("ModelPicker state helpers", () => {
       value: { providerId: "lmstudio", modelName: "qwen3-local" },
     });
 
-    expect(options.map((option) => option.value)).toEqual([
-      "deepseek-v4-flash",
-      "deepseek-v4-pro",
-    ]);
+    expect(options.map((option) => option.value)).toEqual(["deepseek-v4-flash", "deepseek-v4-pro"]);
+  });
+
+  it("stores text model selections with their provider", () => {
+    expect(
+      pickerValueToStoredTextModel({
+        providerId: "lmstudio",
+        modelName: "qwen3.6-35b-a3b-claude-4.7-opus-reasoning-distilled-apex",
+      }),
+    ).toBe("lmstudio::qwen3.6-35b-a3b-claude-4.7-opus-reasoning-distilled-apex");
+  });
+
+  it("loads encoded and legacy text model values into the picker", () => {
+    expect(
+      storedTextModelToPickerValue(
+        "lmstudio::qwen3.6-35b-a3b-claude-4.7-opus-reasoning-distilled-apex",
+      ),
+    ).toEqual({
+      providerId: "lmstudio",
+      modelName: "qwen3.6-35b-a3b-claude-4.7-opus-reasoning-distilled-apex",
+    });
+    expect(storedTextModelToPickerValue("deepseek-v4-flash")).toEqual({
+      providerId: "",
+      modelName: "deepseek-v4-flash",
+    });
   });
 });

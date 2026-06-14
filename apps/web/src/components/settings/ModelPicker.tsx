@@ -43,6 +43,12 @@ export function ModelPicker({
   onChange: (next: { providerId: string; modelName: string }) => void;
 }) {
   const [draftProviderId, setDraftProviderId] = useState<string | null>(null);
+  const [manualRefresh, setManualRefresh] = useState<{
+    providerId: string;
+    kind: string;
+    nonce: number;
+  } | null>(null);
+  const [mismatchRefreshKey, setMismatchRefreshKey] = useState<string | null>(null);
   const providers = useQuery({
     queryKey: ["providers"],
     queryFn: () => api<{ providers: ProviderDef[]; configs: ProviderConfig[] }>("/api/providers"),
@@ -59,10 +65,11 @@ export function ModelPicker({
   const level1 = (providers.data?.providers ?? []).filter(
     (p) => enabledIds.has(p.id) && p.models.some((m) => m.kind === kind),
   );
+  const pickerIdentity = `${kind}:${value?.providerId ?? ""}:${value?.modelName ?? ""}`;
 
   useEffect(() => {
-    setDraftProviderId(null);
-  }, [kind, value?.providerId, value?.modelName]);
+    if (pickerIdentity) setDraftProviderId(null);
+  }, [pickerIdentity]);
 
   const selectedProviderId = resolveSelectedProviderId({
     providers: level1,
@@ -71,13 +78,44 @@ export function ModelPicker({
     draftProviderId,
   });
   const selectedProvider = level1.find((p) => p.id === selectedProviderId) ?? null;
+  const selectedModelKey =
+    value?.providerId === selectedProviderId && value.modelName
+      ? `${selectedProviderId}:${kind}:${value.modelName}`
+      : "";
+  const manualRefreshApplies =
+    manualRefresh?.providerId === selectedProviderId && manualRefresh.kind === kind;
+  const forceRefresh =
+    manualRefreshApplies || (!!selectedModelKey && mismatchRefreshKey === selectedModelKey);
 
   const remoteModels = useQuery({
-    queryKey: ["provider-models", selectedProviderId, kind],
+    queryKey: [
+      "provider-models",
+      selectedProviderId,
+      kind,
+      manualRefreshApplies ? manualRefresh.nonce : 0,
+      mismatchRefreshKey === selectedModelKey ? mismatchRefreshKey : "",
+    ],
     queryFn: () =>
-      api<{ models: ProviderModel[] }>(`/api/providers/${selectedProviderId}/models?kind=${kind}`),
+      api<{ models: ProviderModel[] }>(
+        `/api/providers/${selectedProviderId}/models?kind=${kind}${forceRefresh ? "&refresh=1" : ""}`,
+      ),
     enabled: !!selectedProviderId && selectedProviderId !== "comfyui",
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: Number.POSITIVE_INFINITY,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
+
+  useEffect(() => {
+    if (!selectedModelKey || !remoteModels.data?.models) return;
+    const hasSelectedModel = remoteModels.data.models.some(
+      (model) => model.modelName === value?.modelName,
+    );
+    if (!hasSelectedModel && mismatchRefreshKey !== selectedModelKey) {
+      setMismatchRefreshKey(selectedModelKey);
+    }
+  }, [mismatchRefreshKey, remoteModels.data?.models, selectedModelKey, value?.modelName]);
 
   const level2: { label: string; value: string }[] = useMemo(() => {
     return buildModelOptions({
@@ -87,14 +125,7 @@ export function ModelPicker({
       comfyFiles: comfy.data?.files ?? [],
       value,
     });
-  }, [
-    comfy.data?.files,
-    kind,
-    remoteModels.data?.models,
-    selectedProvider,
-    value?.modelName,
-    value?.providerId,
-  ]);
+  }, [comfy.data?.files, kind, remoteModels.data?.models, selectedProvider, value]);
   const selectedModelValue =
     value?.providerId === selectedProviderId &&
     value?.modelName &&
@@ -139,7 +170,14 @@ export function ModelPicker({
           className="btn-ghost h-10 w-10 justify-center px-0"
           title="Refresh models"
           disabled={!selectedProvider || remoteModels.isFetching}
-          onClick={() => void remoteModels.refetch()}
+          onClick={() =>
+            selectedProvider &&
+            setManualRefresh((current) => ({
+              providerId: selectedProvider.id,
+              kind,
+              nonce: manualRefreshApplies ? (current?.nonce ?? 0) + 1 : 1,
+            }))
+          }
         >
           <RefreshCw size={16} className={remoteModels.isFetching ? "animate-spin" : ""} />
         </button>

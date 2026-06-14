@@ -15,6 +15,8 @@ import { BarChart3, Bot, FolderCog, Plug, Server, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ModelPicker } from "./ModelPicker";
 import { UsageSection } from "./UsageSection";
+import { pickerValueToStoredTextModel, storedTextModelToPickerValue } from "./modelPickerState";
+import { providerInputAttributes } from "./providerInputState";
 
 type Section = "project" | "connections" | "services" | "agent" | "usage";
 
@@ -173,11 +175,7 @@ function ProjectSection({ projectId }: { projectId: string }) {
           />
         </Field>
         <Field label={t.genre}>
-          <select
-            className="input disabled:opacity-60"
-            disabled
-            value={form.genre ?? ""}
-          >
+          <select className="input disabled:opacity-60" disabled value={form.genre ?? ""}>
             {PROJECT_GENRE_OPTIONS.map((option) => (
               <option key={option} value={option}>
                 {t[`genre_${option}` as keyof typeof t]}
@@ -186,11 +184,7 @@ function ProjectSection({ projectId }: { projectId: string }) {
           </select>
         </Field>
         <Field label={t.artStyle}>
-          <select
-            className="input disabled:opacity-60"
-            disabled
-            value={form.artStyle ?? ""}
-          >
+          <select className="input disabled:opacity-60" disabled value={form.artStyle ?? ""}>
             {PROJECT_ART_STYLE_OPTIONS.map((option) => (
               <option key={option} value={option}>
                 {t[`artStyle_${option}` as keyof typeof t]}
@@ -263,8 +257,21 @@ function ProjectSection({ projectId }: { projectId: string }) {
             <div className="flex-1">
               <ModelPicker
                 kind={kind}
-                value={form[key] ? { providerId: "", modelName: form[key] ?? "" } : null}
-                onChange={(next) => set(key, next.modelName)}
+                value={
+                  key === "defaultTextModel"
+                    ? storedTextModelToPickerValue(form[key])
+                    : form[key]
+                      ? { providerId: "", modelName: form[key] ?? "" }
+                      : null
+                }
+                onChange={(next) =>
+                  set(
+                    key,
+                    (key === "defaultTextModel"
+                      ? pickerValueToStoredTextModel(next)
+                      : next.modelName) as Project[typeof key],
+                  )
+                }
               />
             </div>
           </div>
@@ -380,6 +387,7 @@ function ConnectionsSection() {
                         key={input.key}
                         className="input w-60"
                         type={input.type === "password" ? "password" : "text"}
+                        {...providerInputAttributes(provider.id, input)}
                         placeholder={
                           config?.setKeys.includes(input.key)
                             ? `${input.label} (set)`
@@ -432,6 +440,29 @@ function ConnectionsSection() {
   );
 }
 
+/** Small circle: spinner while the workflow adapts, then a ready/failed dot. */
+function ComfyFileStatus({ status, errorReason }: { status: string; errorReason: string | null }) {
+  if (status === "adapting") {
+    return (
+      <span
+        title="Adapting workflow…"
+        className="inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-zinc-600 border-t-sky-400"
+      />
+    );
+  }
+  if (status === "failed") {
+    return (
+      <span
+        title={errorReason ?? "Adaptation failed"}
+        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-red-500"
+      />
+    );
+  }
+  return (
+    <span title="Ready" className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" />
+  );
+}
+
 function ComfyFilesManager() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -441,7 +472,19 @@ function ComfyFilesManager() {
 
   const files = useQuery({
     queryKey: ["comfy-files"],
-    queryFn: () => api<{ files: { id: string; name: string; kind: string }[] }>("/api/comfy-files"),
+    queryFn: () =>
+      api<{
+        files: {
+          id: string;
+          name: string;
+          kind: string;
+          status: string;
+          errorReason: string | null;
+        }[];
+      }>("/api/comfy-files"),
+    // Poll only while a workflow is still being adapted, then stop.
+    refetchInterval: (query) =>
+      query.state.data?.files.some((f) => f.status === "adapting") ? 1500 : false,
   });
 
   const add = useMutation({
@@ -463,6 +506,7 @@ function ComfyFilesManager() {
       <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">{t.comfyFiles}</p>
       {files.data?.files.map((file) => (
         <div key={file.id} className="flex items-center gap-2 text-sm text-zinc-300">
+          <ComfyFileStatus status={file.status} errorReason={file.errorReason} />
           <span className="chip bg-zinc-800 text-zinc-400">{file.kind}</span>
           <span className="flex-1">{file.name}</span>
           <button
@@ -611,11 +655,12 @@ function AgentSection() {
           <div className="flex-1">
             <ModelPicker
               kind="text"
-              value={
-                form.defaultTextModel ? { providerId: "", modelName: form.defaultTextModel } : null
-              }
+              value={storedTextModelToPickerValue(form.defaultTextModel)}
               onChange={(next) =>
-                setForm((prev) => ({ ...prev, defaultTextModel: next.modelName }))
+                setForm((prev) => ({
+                  ...prev,
+                  defaultTextModel: pickerValueToStoredTextModel(next),
+                }))
               }
             />
           </div>
@@ -625,8 +670,13 @@ function AgentSection() {
           <div className="flex-1">
             <ModelPicker
               kind="text"
-              value={form.subagentModel ? { providerId: "", modelName: form.subagentModel } : null}
-              onChange={(next) => setForm((prev) => ({ ...prev, subagentModel: next.modelName }))}
+              value={storedTextModelToPickerValue(form.subagentModel)}
+              onChange={(next) =>
+                setForm((prev) => ({
+                  ...prev,
+                  subagentModel: pickerValueToStoredTextModel(next),
+                }))
+              }
             />
           </div>
         </div>

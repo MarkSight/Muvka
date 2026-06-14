@@ -1,5 +1,6 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { cachedModelDiscovery, modelDiscoveryCacheKey } from "@/lib/server/modelDiscoveryCache";
 import { providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS, discoverProviderModels } from "@markartland/providers";
 import { ModelKind } from "@markartland/shared";
@@ -17,6 +18,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ providerId: str
   const url = new URL(req.url);
   const kind = ModelKind.safeParse(url.searchParams.get("kind") ?? "text");
   if (!kind.success) return NextResponse.json({ error: "invalid_kind" }, { status: 400 });
+  const forceRefresh = url.searchParams.get("refresh") === "1";
 
   const { db } = serverContext();
   const config = db
@@ -24,10 +26,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ providerId: str
     .from(providerConfigs)
     .where(eq(providerConfigs.providerId, providerId))
     .get();
-  const models = await discoverProviderModels(
-    def,
-    config ? { ...config, lastTestAt: null, lastTestOk: null } : null,
-    kind.data,
+  const providerConfig = config ? { ...config, lastTestAt: null, lastTestOk: null } : null;
+  const models = await cachedModelDiscovery(
+    db,
+    modelDiscoveryCacheKey(def, providerConfig, kind.data),
+    () => discoverProviderModels(def, providerConfig, kind.data),
+    { forceRefresh },
   );
 
   return NextResponse.json({ models });

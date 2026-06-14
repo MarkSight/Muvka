@@ -21,6 +21,24 @@ export interface PickerValue {
   modelName: string;
 }
 
+const MODEL_REF_SEPARATOR = "::";
+
+export function pickerValueToStoredTextModel(value: PickerValue | null): string | null {
+  if (!value?.modelName) return null;
+  if (!value.providerId) return value.modelName;
+  return `${value.providerId}${MODEL_REF_SEPARATOR}${value.modelName}`;
+}
+
+export function storedTextModelToPickerValue(value: string | null | undefined): PickerValue | null {
+  if (!value) return null;
+  const index = value.indexOf(MODEL_REF_SEPARATOR);
+  if (index === -1) return { providerId: "", modelName: value };
+  return {
+    providerId: value.slice(0, index),
+    modelName: value.slice(index + MODEL_REF_SEPARATOR.length),
+  };
+}
+
 export function resolveSelectedProviderId({
   providers,
   kind,
