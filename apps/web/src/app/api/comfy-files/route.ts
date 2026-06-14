@@ -1,8 +1,9 @@
 import { currentUserId } from "@/lib/server/auth";
+import { adaptComfyWorkflow } from "@/lib/server/comfyAdapt";
 import { serverContext } from "@/lib/server/context";
 import { comfyApiFiles } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -15,6 +16,8 @@ export async function GET() {
       id: comfyApiFiles.id,
       name: comfyApiFiles.name,
       kind: comfyApiFiles.kind,
+      status: comfyApiFiles.status,
+      errorReason: comfyApiFiles.errorReason,
       createdAt: comfyApiFiles.createdAt,
     })
     .from(comfyApiFiles)
@@ -41,7 +44,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "invalid_workflow_json" }, { status: 400 });
   }
   const { db } = serverContext();
-  const file = { id: newId("cwf"), ...parsed.data, createdAt: now() };
+  const file = { id: newId("cwf"), ...parsed.data, status: "adapting", createdAt: now() };
   db.insert(comfyApiFiles).values(file).run();
+  // Background skill: check, adapt, and register the workflow. Fire-and-forget;
+  // it writes status (ready | failed) back to the row for the UI to poll.
+  void adaptComfyWorkflow(db, file.id).catch(() => {
+    db.update(comfyApiFiles)
+      .set({ status: "failed", errorReason: "adaptation crashed" })
+      .where(eq(comfyApiFiles.id, file.id))
+      .run();
+  });
   return NextResponse.json({ file: { ...file, json: undefined } });
 }
