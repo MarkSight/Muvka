@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+# Allow the auto-merge job to merge the PR and delete its branch.
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: validate (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-2022 ships Visual Studio 2022, which node-gyp can detect to
+        # compile native modules (better-sqlite3). windows-latest now redirects
+        # to a VS 2026 image that current node-gyp cannot find, breaking the build.
+        os: [ubuntu-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        # Version is read from the "packageManager" field in package.json.
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+  automerge:
+    name: auto-merge on green
+    needs: validate
+    # Only squash-merge branches produced by ./sync.sh (work/**); manual PRs
+    # from other branches are validated but left for you to merge.
+    if: ${{ startsWith(github.head_ref, 'work/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Squash-merge and delete branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh pr merge ${{ github.event.pull_request.number }} --squash --delete-branch

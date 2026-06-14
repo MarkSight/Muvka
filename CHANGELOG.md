@@ -2,6 +2,8 @@
 
 ## 2026-06-14
 
+- Added a trunk-based cross-machine workflow: `sync.sh`/`sync.cmd` (start of work — fast-forward main, conditional dependency reinstall, fresh `work/<host>-<timestamp>` branch) and `ship.sh`/`ship.cmd` (end of work — commit, local validation gate, push, open PR).
+- Added `.github/workflows/ci.yml`: validates every PR on Ubuntu + Windows and squash-merges `work/**` PRs into `main` on green, deleting the branch so no long-lived branches accumulate. macOS coverage is provided by the local `ship` validation gate.
 - Changed new-project genre and art-style fields to curated dropdowns, added labeled field descriptions above inputs, and limited resolution choices to 1080p, 720p, and 480p with aspect-ratio-derived output dimensions.
 - Locked created project production settings after creation, leaving only project name, project intro, and model defaults editable in project settings.
 - Added multilingual labels for project options and settings across English, Chinese, and Japanese.

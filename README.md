@@ -108,6 +108,48 @@ packages/
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
 
+## Working across machines
+
+A trunk-based workflow keeps `main` the single source of truth and avoids
+long-lived branches. Two actions wrap the whole loop (no manual pulling,
+conflict-fixing, or merge decisions).
+
+**Double-click (no terminal):**
+
+- macOS — double-click **`sync.command`** to start, **`ship.command`** to finish.
+  `ship.command` pops up a box for the commit message (leave it blank for an
+  automatic one).
+- Windows — double-click **`sync.cmd`** to start, **`ship.cmd`** to finish.
+  `ship.cmd` shows the same message box.
+
+**Terminal (optional):**
+
+```bash
+# Start of a work session, on any machine:
+./sync.sh            # fast-forward main, reinstall deps if the lockfile moved,
+                     # then cut a fresh work/<host>-<timestamp> branch
+./sync.sh feature-x  # optional topic slug in the branch name
+
+# End of a work session:
+./ship.sh -m "what I did"   # commit, validate locally, push, open a PR
+```
+
+Windows uses the same commands as `.\sync.cmd` / `.\ship.cmd`.
+
+`ship.sh` runs the full local gate (`typecheck` + `test` + `build`) before
+pushing — on a Mac this is your macOS compatibility coverage. The PR is then
+validated by GitHub Actions on **Ubuntu + Windows** (`.github/workflows/ci.yml`),
+and on green the workflow **squash-merges into `main` and deletes the work
+`docs/`) are never touched by either script.
+
+One-time GitHub setup (run once, by a maintainer):
+
+```bash
+gh api -X PUT repos/MarkSight/MarkArtLand/actions/permissions/workflow \
+  -F default_workflow_permissions=write -F can_approve_pull_request_reviews=false
+gh api -X PATCH repos/MarkSight/MarkArtLand -F delete_branch_on_merge=true
+```
+
 ## Tests
 
 ```bash
