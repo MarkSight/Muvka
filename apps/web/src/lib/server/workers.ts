@@ -22,9 +22,19 @@ import {
   BUILTIN_PROVIDERS,
   buildVideoPrompt,
   createAsyncJobTransport,
+  inputContractFromModel,
   matchVoice,
+  project,
 } from "@markartland/providers";
-import { VideoDescSchema, type VideoPromptFormat, newId, now } from "@markartland/shared";
+import {
+  GenerationIntentSchema,
+  VideoDescSchema,
+  type GenerationIntent,
+  type ModelDef,
+  type VideoPromptFormat,
+  newId,
+  now,
+} from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
@@ -403,6 +413,33 @@ async function submitAndPoll(
   throw new Error("Generation timed out after 5 minutes");
 }
 
+/**
+ * Shape the outgoing job payload through the adaptation engine: derive the
+ * model's input contract, project the gathered intent onto it (role mapping,
+ * capability-correct capping, user-request ceiling), and prepend the model id.
+ * A missing required input fails fast with a plain-language reason — never a
+ * raw diagnostic dump.
+ */
+function buildJobPayload(
+  resolved: ResolvedJobProvider,
+  kind: "image" | "video",
+  intent: GenerationIntent,
+): Record<string, unknown> {
+  const model = resolved.def.models.find(
+    (m): m is Extract<ModelDef, { kind: typeof kind }> =>
+      m.kind === kind && m.modelName === resolved.modelName,
+  );
+  if (!model) throw new Error(`Model ${resolved.modelName} not found on provider ${resolved.def.id}`);
+
+  const projection = project(intent, inputContractFromModel(model));
+  if (!projection.feasible) {
+    throw new Error(
+      `This model can't make that yet — it still needs ${projection.gaps.join(", ")}.`,
+    );
+  }
+  return { model: resolved.modelName, ...projection.payload };
+}
+
 type ImageTargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow";
 
 /** One worker drives all four image targets — same job, different state rows. */
@@ -422,11 +459,12 @@ async function runImageGeneration(
   target.setState("generating", null);
   try {
     const resolved = resolveJobProvider(db, "image", task.model);
-    const resultUrl = await submitAndPoll(resolved, {
-      model: resolved.modelName,
-      prompt,
-      ...(referenceImages.length > 0 ? { images: referenceImages } : {}),
+    const intent = GenerationIntentSchema.parse({
+      modality: "image",
+      content: { text: prompt },
+      material: referenceImages.map((value) => ({ role: "identity_ref", value })),
     });
+    const resultUrl = await submitAndPoll(resolved, buildJobPayload(resolved, "image", intent));
     target.finish(resultUrl);
     recordUnitUsage(db, {
       projectId: task.projectId,
@@ -619,12 +657,13 @@ async function runVideoGeneration(db: MarkArtLandDb, task: TaskRow): Promise<voi
         (p): p is string => !!p,
       );
     }
-    const resultUrl = await submitAndPoll(resolved, {
-      model: resolved.modelName,
-      prompt: track.prompt,
-      duration: track.durationSec,
-      ...(images.length > 0 ? { images } : {}),
+    const intent = GenerationIntentSchema.parse({
+      modality: "video",
+      content: { text: track.prompt },
+      material: images.map((value) => ({ role: "identity_ref", value })),
+      durationSec: track.durationSec > 0 ? track.durationSec : null,
     });
+    const resultUrl = await submitAndPoll(resolved, buildJobPayload(resolved, "video", intent));
 
     db.update(videoCandidates)
       .set({ state: "succeeded", filePath: resultUrl })

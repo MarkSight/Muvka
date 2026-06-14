@@ -1,0 +1,88 @@
+import { z } from "zod";
+import {
+  InputContractSchema,
+  OutputContractSchema,
+  SlotRole,
+  StyleCapabilitySchema,
+} from "./contract.js";
+import { ModelKind } from "./enums.js";
+
+/**
+ * The normalized generation request: a SUPERSET of role-tagged material the
+ * system has gathered for one item. The engine projects this onto whichever
+ * target contract it selects. Variety lives in which slots are filled — not in
+ * different request shapes.
+ *
+ * End users never see this. They make simple choices (one reference image vs.
+ * several; with voice or not); those choices become `request` ceilings here.
+ */
+
+/** One piece of input material, tagged with the role it plays. */
+export const IntentMaterialSchema = z.object({
+  role: SlotRole,
+  /** a file path / url, or literal text (for voice_text / voice_id) */
+  value: z.string(),
+  /** optional human-facing label, e.g. a character name for an identity ref */
+  label: z.string().optional(),
+});
+export type IntentMaterial = z.infer<typeof IntentMaterialSchema>;
+
+/** The target art style the project/episode is going for. */
+export const StyleTargetSchema = z.object({
+  domain: z.string(),
+  descriptors: z.array(z.string()).default([]),
+});
+export type StyleTarget = z.infer<typeof StyleTargetSchema>;
+
+/**
+ * The user's explicit choices, treated as CEILINGS the engine must not exceed.
+ * If the user asked for a single reference image, the engine sends one image
+ * even to a model that could read nine.
+ */
+export const IntentRequestSchema = z
+  .object({
+    /** per-role upper bound on how much material to actually use */
+    maxByRole: z.record(z.number().int().nonnegative()).default({}),
+    /** whether the user wants spoken voice at all */
+    wantsVoice: z.boolean().default(false),
+  })
+  .default({});
+export type IntentRequest = z.infer<typeof IntentRequestSchema>;
+
+export const GenerationIntentSchema = z.object({
+  modality: ModelKind,
+  /** the textual content / prompt for this item */
+  content: z.object({ text: z.string().default("") }).default({ text: "" }),
+  material: z.array(IntentMaterialSchema).default([]),
+  request: IntentRequestSchema,
+  aspect: z.string().nullable().default(null),
+  durationSec: z.number().positive().nullable().default(null),
+  resolution: z.string().nullable().default(null),
+  styleTarget: StyleTargetSchema.nullable().default(null),
+});
+export type GenerationIntent = z.infer<typeof GenerationIntentSchema>;
+
+/**
+ * A selectable target: a provider model (or ComfyUI workflow) plus its
+ * declarative contracts and fitness metadata. The ranker scores these; the
+ * projector compiles the chosen one.
+ */
+export const GenerationCandidateSchema = z.object({
+  /** opaque reference the executor resolves back to a provider/model/workflow */
+  ref: z.object({
+    providerId: z.string(),
+    modelName: z.string().optional(),
+    workflowId: z.string().optional(),
+  }),
+  kind: ModelKind,
+  /** friendly name for the picker UI — never exposes payload internals */
+  displayName: z.string().default(""),
+  input: InputContractSchema,
+  output: OutputContractSchema.default({}),
+  styles: z.array(StyleCapabilitySchema).default([]),
+  /** user pinned this target → strong preference */
+  pinned: z.boolean().default(false),
+  /** relative cost-per-unit hint (0 = free/local); used by cost-aware profiles */
+  costHint: z.number().nonnegative().default(0),
+});
+export type GenerationCandidate = z.infer<typeof GenerationCandidateSchema>;

@@ -32,6 +32,22 @@ export const RESOLUTION_OPTIONS = ["1080p", "720p", "480p"] as const;
 
 export type ProjectGenre = (typeof PROJECT_GENRE_OPTIONS)[number];
 export type ProjectArtStyle = (typeof PROJECT_ART_STYLE_OPTIONS)[number];
+
+/**
+ * The three art-style families every option belongs to. Generation targets in
+ * the same family are interchangeable (at a quality discount); across families
+ * they are not — a real-people workflow can't serve a 2D-anime project. Derived
+ * from the option id prefix so it covers all current and future style ids
+ * without a hand-maintained table.
+ */
+export const STYLE_FAMILIES = ["2d", "3d", "realpeople"] as const;
+export type StyleFamily = (typeof STYLE_FAMILIES)[number];
+
+export function artStyleFamily(style: string): StyleFamily | null {
+  const head = style.split("_")[0] ?? "";
+  return (STYLE_FAMILIES as readonly string[]).includes(head) ? (head as StyleFamily) : null;
+}
+
 export type VideoRatio = (typeof VIDEO_RATIO_OPTIONS)[number];
 export type ResolutionTier = (typeof RESOLUTION_OPTIONS)[number];
 
