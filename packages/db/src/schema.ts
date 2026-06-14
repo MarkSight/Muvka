@@ -705,5 +705,10 @@ export const comfyApiFiles = sqliteTable("comfy_api_files", {
   name: text("name").notNull(),
   kind: text("kind").notNull(), // image | video
   json: text("json").notNull(),
+  /** background adaptation lifecycle: adapting | ready | failed */
+  status: text("status").notNull().default("ready"),
+  errorReason: text("error_reason"),
+  /** derived capability/mapping summary from the adaptation skill (JSON) */
+  meta: text("meta"),
   createdAt: integer("created_at").notNull(),
 });
