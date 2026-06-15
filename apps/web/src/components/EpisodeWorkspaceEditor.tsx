@@ -55,6 +55,7 @@ export function EpisodeWorkspaceEditor({
       saving={save.isPending}
       onSave={({ content }) => save.mutateAsync(content)}
       heightClass="min-h-[55vh]"
+      mentionProjectId={projectId}
       toolbar={
         <span className="text-xs text-zinc-500">v{workspace.data?.workspace?.version ?? 0}</span>
       }

@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -9,7 +10,7 @@ import remarkGfm from "remark-gfm";
  * plan) and task lists. Styling is mapped per element instead of a global
  * typography plugin so it stays consistent with the existing panels.
  */
-export function MarkdownView({ content }: { content: string }) {
+export const MarkdownView = memo(function MarkdownView({ content }: { content: string }) {
   return (
     <div className="markdown-view space-y-3 text-sm leading-relaxed text-zinc-200">
       <ReactMarkdown
@@ -87,4 +88,4 @@ export function MarkdownView({ content }: { content: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});

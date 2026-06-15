@@ -38,14 +38,14 @@ export default function TasksPage() {
     <div className="space-y-4">
       <h1 className="text-lg font-semibold text-white">{t.tasks}</h1>
       <div className="panel overflow-x-auto">
-        <table className="w-full text-left text-xs">
+        <table className="w-full min-w-[760px] text-left text-xs">
           <thead className="text-zinc-500">
             <tr>
               <th className="px-3 py-2 font-medium">{t.taskType}</th>
-              <th className="px-3 py-2 font-medium">Description</th>
-              <th className="px-3 py-2 font-medium">Model</th>
-              <th className="px-3 py-2 font-medium">{t.taskState}</th>
-              <th className="px-3 py-2 font-medium">Start</th>
+              <th className="px-3 py-2 font-medium">{t.taskDescription}</th>
+              <th className="w-40 whitespace-nowrap px-3 py-2 font-medium">{t.taskModel}</th>
+              <th className="w-24 whitespace-nowrap px-3 py-2 font-medium">{t.taskState}</th>
+              <th className="w-24 whitespace-nowrap px-3 py-2 font-medium">{t.taskStart}</th>
               <th className="px-3 py-2 font-medium" />
             </tr>
           </thead>
@@ -59,14 +59,14 @@ export default function TasksPage() {
                     <span className="block text-red-400">{task.failureReason}</span>
                   )}
                 </td>
-                <td className="px-3 py-2 text-zinc-400">{task.model ?? "—"}</td>
-                <td className="px-3 py-2">
+                <td className="whitespace-nowrap px-3 py-2 text-zinc-400">{task.model ?? "—"}</td>
+                <td className="whitespace-nowrap px-3 py-2">
                   <StateChip state={task.state} />
                   {task.retryCount > 0 && (
                     <span className="ml-1 text-zinc-500">×{task.retryCount + 1}</span>
                   )}
                 </td>
-                <td className="px-3 py-2 text-zinc-500">
+                <td className="whitespace-nowrap px-3 py-2 text-zinc-500">
                   {task.startTime ? new Date(task.startTime).toLocaleTimeString() : "—"}
                 </td>
                 <td className="px-3 py-2">

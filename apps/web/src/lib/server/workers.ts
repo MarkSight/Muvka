@@ -29,11 +29,14 @@ import {
   project,
 } from "@markartland/providers";
 import {
+  type AssetMentionCatalogItem,
   type GenerationIntent,
   GenerationIntentSchema,
   type ModelDef,
+  type StoryboardAssetRef,
   VideoDescSchema,
   type VideoPromptFormat,
+  compileStoryboardImagePrompt,
   newId,
   now,
 } from "@markartland/shared";
@@ -567,7 +570,8 @@ async function runImageGeneration(
   let referenceImages = target.referenceImages?.() ?? [];
   if (instruction) {
     const current = target.currentImage?.();
-    if (current) referenceImages = [current, ...referenceImages.filter((p) => p !== current)];
+    if (current)
+      referenceImages = [{ value: current }, ...referenceImages.filter((r) => r.value !== current)];
   }
 
   target.setState("generating", null);
@@ -576,7 +580,11 @@ async function runImageGeneration(
     const intent = GenerationIntentSchema.parse({
       modality: "image",
       content: { text: prompt },
-      material: referenceImages.map((value) => ({ role: "identity_ref", value })),
+      material: referenceImages.map((ref) => ({
+        role: "identity_ref",
+        value: ref.value,
+        ...(ref.label ? { label: ref.label } : {}),
+      })),
     });
     const resultUrl = await dispatchJob(db, resolved, "image", intent, signal);
     target.finish(resultUrl);
@@ -599,43 +607,78 @@ async function runImageGeneration(
  * assets/derived assets linked through the storyboard_assets join, in join
  * order (the order is meaningful for identity-preserving generation).
  */
-function storyboardReferenceImages(db: MarkArtLandDb, storyboardId: string): string[] {
+function assetMentionCatalog(db: MarkArtLandDb, projectId: string): AssetMentionCatalogItem[] {
+  const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
+  const baseById = new Map(base.map((row) => [row.id, row]));
+  const derived = db
+    .select()
+    .from(derivedAssets)
+    .where(eq(derivedAssets.projectId, projectId))
+    .all();
+  return [
+    ...base.map((row) => ({
+      assetId: row.id,
+      assetKind: "asset" as const,
+      name: row.name,
+      type: row.type,
+    })),
+    ...derived.map((row) => ({
+      assetId: row.id,
+      assetKind: "derived_asset" as const,
+      name: row.name,
+      type: baseById.get(row.baseAssetId)?.type ?? "character",
+    })),
+  ];
+}
+
+function storyboardReferenceMaterial(
+  db: MarkArtLandDb,
+  storyboardId: string,
+): { refs: StoryboardAssetRef[]; material: { value: string; label?: string }[] } {
   const links = db
     .select()
     .from(storyboardAssets)
     .where(eq(storyboardAssets.storyboardId, storyboardId))
     .orderBy(asc(storyboardAssets.order))
     .all();
-  const images: string[] = [];
+  const refs: StoryboardAssetRef[] = [];
+  const material: { value: string; label?: string }[] = [];
   for (const link of links) {
     if (link.assetKind === "derived_asset") {
       const row = db
         .select({
           generated: derivedAssets.generatedImagePath,
           reference: derivedAssets.referenceImagePath,
+          name: derivedAssets.name,
         })
         .from(derivedAssets)
         .where(eq(derivedAssets.id, link.assetId))
         .get();
       const path = row?.generated ?? row?.reference;
-      if (path) images.push(path);
+      refs.push({ assetId: link.assetId, assetKind: "derived_asset", order: link.order });
+      if (path) material.push({ value: path, label: row?.name });
     } else {
       const row = db
-        .select({ generated: assets.generatedImagePath, reference: assets.referenceImagePath })
+        .select({
+          generated: assets.generatedImagePath,
+          reference: assets.referenceImagePath,
+          name: assets.name,
+        })
         .from(assets)
         .where(eq(assets.id, link.assetId))
         .get();
       const path = row?.generated ?? row?.reference;
-      if (path) images.push(path);
+      refs.push({ assetId: link.assetId, assetKind: "asset", order: link.order });
+      if (path) material.push({ value: path, label: row?.name });
     }
   }
-  return images;
+  return { refs, material };
 }
 
 interface ImageTargetHandle {
   prompt: () => string;
   /** ordered identity reference images fed to the image model */
-  referenceImages?: () => string[];
+  referenceImages?: () => { value: string; label?: string }[];
   /** the current generated result, used as the base for instruction edits */
   currentImage?: () => string | null;
   setState: (state: string, error: string | null) => unknown;
@@ -694,8 +737,15 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       const row = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
       if (!row) throw new Error(`Storyboard not found: ${id}`);
       return {
-        prompt: () => row.visualPrompt,
-        referenceImages: () => storyboardReferenceImages(db, id),
+        prompt: () => {
+          const refs = storyboardReferenceMaterial(db, id).refs;
+          return compileStoryboardImagePrompt({
+            prompt: row.visualPrompt,
+            refs,
+            catalog: assetMentionCatalog(db, row.projectId),
+          }).prompt;
+        },
+        referenceImages: () => storyboardReferenceMaterial(db, id).material,
         currentImage: () => row.imagePath,
         setState: (state: string, error: string | null) =>
           db
@@ -962,24 +1012,24 @@ function buildTrackVideoPrompt(
   const referencedAssetIds: string[] = [];
   for (const row of rows) {
     const desc = VideoDescSchema.parse(row.videoDesc);
-    const linkedAssetIds =
+    const linkedAssetRefs =
       db
-        .select({ assetId: storyboardAssets.assetId })
+        .select({ assetId: storyboardAssets.assetId, assetKind: storyboardAssets.assetKind })
         .from(storyboardAssets)
         .where(eq(storyboardAssets.storyboardId, row.id))
         .orderBy(asc(storyboardAssets.order))
-        .all()
-        .map((l) => l.assetId) ?? [];
-    const assetIds = linkedAssetIds.length > 0 ? linkedAssetIds : desc.assetIds;
+        .all() ?? [];
+    const assetIds =
+      linkedAssetRefs.length > 0 ? linkedAssetRefs.map((ref) => ref.assetId) : desc.assetIds;
+    const catalog = assetMentionCatalog(db, row.projectId);
     const assetNames = assetIds.map(
-      (id) =>
-        db.select({ name: assets.name }).from(assets).where(eq(assets.id, id)).get()?.name ?? id,
+      (id) => catalog.find((item) => item.assetId === id)?.name ?? id,
     );
     for (const id of assetIds) {
       if (!referencedAssetIds.includes(id)) referencedAssetIds.push(id);
     }
-    for (const path of storyboardReferenceImages(db, row.id)) {
-      if (!referenceImagePaths.includes(path)) referenceImagePaths.push(path);
+    for (const ref of storyboardReferenceMaterial(db, row.id).material) {
+      if (!referenceImagePaths.includes(ref.value)) referenceImagePaths.push(ref.value);
     }
     const built = buildVideoPrompt(format, {
       desc,

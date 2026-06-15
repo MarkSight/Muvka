@@ -86,13 +86,7 @@ describe("parseTaggedOutputs", () => {
 
   it("unwraps fenced XML output before capturing production documents", () => {
     const parsed = parseTaggedOutputs(
-      [
-        "```xml",
-        '<scriptPlan episode="2">',
-        "拍摄计划正文",
-        "</scriptPlan>",
-        "```",
-      ].join("\n"),
+      ["```xml", '<scriptPlan episode="2">', "拍摄计划正文", "</scriptPlan>", "```"].join("\n"),
     );
 
     expect(parsed.scriptPlan?.content).toBe("拍摄计划正文");
@@ -110,6 +104,37 @@ describe("parseTaggedOutputs", () => {
     );
 
     expect(parsed.scriptPlan?.content).toBe("拍摄计划正文");
+  });
+
+  it("strips markdown cruft before duplicated production document tags", () => {
+    const parsed = parseTaggedOutputs(
+      [
+        '<scriptPlan episode="3">',
+        "`**：",
+        "",
+        "<scriptPlan>",
+        "",
+        "### 分场汇总表",
+        "",
+        "| 场次 | 场景名 |",
+        "|---|---|",
+        "| Sc1 | 地下室 |",
+        "",
+        "</scriptPlan>",
+        "`",
+        "</scriptPlan>",
+      ].join("\n"),
+    );
+
+    expect(parsed.scriptPlan?.content).toBe(
+      ["### 分场汇总表", "", "| 场次 | 场景名 |", "|---|---|", "| Sc1 | 地下室 |"].join("\n"),
+    );
+  });
+
+  it("strips markdown cruft when the captured tag itself is bolded", () => {
+    const parsed = parseTaggedOutputs("**<scriptPlan>**：\n### 分场汇总表\n**</scriptPlan>**");
+
+    expect(parsed.scriptPlan?.content).toBe("### 分场汇总表");
   });
 
   it("is empty for plain text", () => {

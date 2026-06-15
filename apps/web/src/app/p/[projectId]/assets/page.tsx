@@ -6,10 +6,11 @@ import {
   resolveMediaSrc,
   useProjectRatio,
 } from "@/components/MediaPreview";
+import { MentionTextarea } from "@/components/MentionTextarea";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Eye, Pencil, RefreshCw, X } from "lucide-react";
+import { Check, Eye, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
@@ -54,15 +55,16 @@ function isUngenerated(asset: Asset): boolean {
 }
 
 const TYPES = ["character", "scene", "prop", "clip", "audio"] as const;
+type AssetType = (typeof TYPES)[number];
 
 export default function AssetsPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const ratio = useProjectRatio(projectId);
-  const [typeFilter, setTypeFilter] = useState<string>("character");
-  const [name, setName] = useState("");
+  const [typeFilter, setTypeFilter] = useState<AssetType>("character");
   const [prompt, setPrompt] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [preview, setPreview] = useState<Asset | null>(null);
 
@@ -77,11 +79,11 @@ export default function AssetsPage() {
     mutationFn: () =>
       api(`/api/projects/${projectId}/assets`, {
         method: "POST",
-        json: { type: typeFilter, name, prompt },
+        json: { type: typeFilter, name: buildAssetName(typeLabels[typeFilter], prompt), prompt },
       }),
     onSuccess: () => {
-      setName("");
       setPrompt("");
+      setCreateOpen(false);
       queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
     },
   });
@@ -108,7 +110,7 @@ export default function AssetsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
   });
 
-  const typeLabels: Record<string, string> = {
+  const typeLabels: Record<AssetType, string> = {
     character: t.characters,
     scene: t.scenes,
     prop: t.props,
@@ -144,7 +146,13 @@ export default function AssetsPage() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold text-white">{t.assets}</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-lg font-semibold text-white">{t.assets}</h1>
+        <button type="button" className="btn" onClick={() => setCreateOpen(true)}>
+          <Plus size={14} />
+          {t.newAsset}
+        </button>
+      </div>
 
       <div className="flex items-center gap-1 border-b border-edge">
         {TYPES.map((type) => (
@@ -160,29 +168,6 @@ export default function AssetsPage() {
       </div>
 
       <ImportRow projectId={projectId} ratio={ratio} />
-
-      <div className="panel flex gap-2 p-3">
-        <input
-          className="input w-48 flex-none"
-          placeholder={t.projectName}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <input
-          className="input flex-1"
-          placeholder="Prompt"
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-        />
-        <button
-          type="button"
-          className="btn"
-          disabled={!name || create.isPending}
-          onClick={() => create.mutate()}
-        >
-          {t.create}
-        </button>
-      </div>
 
       {/* Batch controls */}
       <div className="flex flex-wrap items-center gap-2">
@@ -236,6 +221,83 @@ export default function AssetsPage() {
       {preview && (
         <AssetLightbox projectId={projectId} asset={preview} onClose={() => setPreview(null)} />
       )}
+      {createOpen && (
+        <CreateAssetDialog
+          projectId={projectId}
+          typeLabel={typeLabels[typeFilter]}
+          prompt={prompt}
+          busy={create.isPending}
+          onPromptChange={setPrompt}
+          onClose={() => setCreateOpen(false)}
+          onSave={() => create.mutate()}
+        />
+      )}
+    </div>
+  );
+}
+
+function buildAssetName(typeLabel: string, prompt: string): string {
+  const normalized = prompt.trim().replace(/\s+/g, " ");
+  return normalized ? `${typeLabel} - ${normalized.slice(0, 24)}` : typeLabel;
+}
+
+function CreateAssetDialog({
+  projectId,
+  typeLabel,
+  prompt,
+  busy,
+  onPromptChange,
+  onClose,
+  onSave,
+}: {
+  projectId: string;
+  typeLabel: string;
+  prompt: string;
+  busy: boolean;
+  onPromptChange: (prompt: string) => void;
+  onClose: () => void;
+  onSave: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
+      <button
+        type="button"
+        className="absolute inset-0 h-full w-full bg-black/70"
+        onClick={onClose}
+        aria-label={t.close}
+      />
+      <div className="panel relative z-10 w-full max-w-lg space-y-4 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-white">{t.newAsset}</h2>
+            <p className="text-xs text-zinc-500">{typeLabel}</p>
+          </div>
+          <button
+            type="button"
+            className="text-zinc-400 hover:text-white"
+            onClick={onClose}
+            aria-label={t.close}
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <MentionTextarea
+          projectId={projectId}
+          className="input min-h-32 w-full resize-y text-sm"
+          placeholder={t.prompt}
+          value={prompt}
+          onChange={onPromptChange}
+        />
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-ghost" onClick={onClose}>
+            {t.cancel}
+          </button>
+          <button type="button" className="btn" disabled={!prompt.trim() || busy} onClick={onSave}>
+            {t.save}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -321,63 +383,67 @@ function ImportRow({ projectId, ratio }: { projectId: string; ratio: string }) {
   });
 
   return (
-    <div className="panel flex items-center gap-2 p-2">
+    <div className="panel flex min-h-12 items-center gap-2 p-2">
       <span className="shrink-0 text-xs text-zinc-400">{t.importFromProject}</span>
-      <select
-        className="input h-7 w-44 py-0 text-xs"
-        value={srcProject}
-        onChange={(e) => {
-          setSrcProject(e.target.value);
-          setSrcAsset("");
-        }}
-      >
-        <option value="">{others.length === 0 ? t.noOtherProjects : t.chooseProject}</option>
-        {others.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-      <select
-        className="input h-7 min-w-0 flex-1 py-0 text-xs disabled:opacity-50"
-        value={srcAsset}
-        disabled={srcProject === ""}
-        onChange={(e) => setSrcAsset(e.target.value)}
-      >
-        <option value="">{t.chooseAsset}</option>
-        {(srcAssets.data?.assets ?? []).map((a) => (
-          <option key={a.id} value={a.id}>
-            {a.type} · {a.name}
-          </option>
-        ))}
-      </select>
-      {selectedAsset && (
-        <div className="group relative shrink-0">
-          <span className="flex h-7 cursor-default items-center gap-1 rounded-md border border-edge px-2 text-xs text-zinc-400">
-            <Eye size={12} />
-            {t.previewLabel}
-          </span>
-          <div className="panel invisible absolute right-0 top-full z-20 mt-1 w-44 p-2 group-hover:visible">
-            <MediaPreview
-              projectId={srcProject}
-              src={assetMedia(selectedAsset).src}
-              kind={assetMedia(selectedAsset).kind}
-              ratio={ratio}
-              state={selectedAsset.generationState}
-              alt={selectedAsset.name}
-            />
-            <p className="mt-1 truncate text-xs text-zinc-300">{selectedAsset.name}</p>
-          </div>
+      <div className="grid min-w-0 flex-1 grid-cols-3 items-center gap-2">
+        <select
+          className="input min-h-8 w-full py-1 text-xs"
+          value={srcProject}
+          onChange={(e) => {
+            setSrcProject(e.target.value);
+            setSrcAsset("");
+          }}
+        >
+          <option value="">{others.length === 0 ? t.noOtherProjects : t.chooseProject}</option>
+          {others.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <select
+          className="input min-h-8 min-w-0 w-full py-1 text-xs disabled:opacity-50"
+          value={srcAsset}
+          disabled={srcProject === ""}
+          onChange={(e) => setSrcAsset(e.target.value)}
+        >
+          <option value="">{t.chooseAsset}</option>
+          {(srcAssets.data?.assets ?? []).map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.type} · {a.name}
+            </option>
+          ))}
+        </select>
+        <div className="flex min-w-0 justify-end gap-2">
+          {selectedAsset && (
+            <div className="group relative shrink-0">
+              <span className="flex h-8 cursor-default items-center gap-1 rounded-md border border-edge px-2 text-xs text-zinc-400">
+                <Eye size={12} />
+                {t.previewLabel}
+              </span>
+              <div className="panel invisible absolute right-0 top-full z-20 mt-1 w-44 p-2 group-hover:visible">
+                <MediaPreview
+                  projectId={srcProject}
+                  src={assetMedia(selectedAsset).src}
+                  kind={assetMedia(selectedAsset).kind}
+                  ratio={ratio}
+                  state={selectedAsset.generationState}
+                  alt={selectedAsset.name}
+                />
+                <p className="mt-1 truncate text-xs text-zinc-300">{selectedAsset.name}</p>
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn h-8 shrink-0 px-3 text-xs"
+            disabled={srcAsset === "" || importMut.isPending}
+            onClick={() => importMut.mutate()}
+          >
+            {t.importAction}
+          </button>
         </div>
-      )}
-      <button
-        type="button"
-        className="btn h-7 shrink-0 px-3 text-xs"
-        disabled={srcAsset === "" || importMut.isPending}
-        onClick={() => importMut.mutate()}
-      >
-        {t.importAction}
-      </button>
+      </div>
     </div>
   );
 }
@@ -420,17 +486,19 @@ function AssetCard({
   }
 
   return (
-    <div className="panel flex gap-3 p-3">
-      <input
-        type="checkbox"
-        className="mt-1 shrink-0"
-        checked={selected}
-        onChange={onToggle}
-        aria-label={asset.name}
-      />
+    <div className="panel flex items-start gap-3 p-3">
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="truncate font-medium text-white">{asset.name}</h3>
+          <div className="flex min-w-0 items-center gap-2">
+            <input
+              type="checkbox"
+              className="shrink-0"
+              checked={selected}
+              onChange={onToggle}
+              aria-label={asset.name}
+            />
+            <h3 className="truncate font-medium text-white">{asset.name}</h3>
+          </div>
           <div className="flex shrink-0 items-center gap-1">
             <StateChip state={asset.generationState} />
             <button
@@ -464,11 +532,12 @@ function AssetCard({
 
         {editing ? (
           <div className="space-y-1">
-            <textarea
+            <MentionTextarea
+              projectId={projectId}
               className="input min-h-16 w-full resize-y font-mono text-[11px]"
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="Prompt"
+              onChange={setDraft}
+              placeholder={t.prompt}
             />
             <div className="flex items-center gap-1">
               <button

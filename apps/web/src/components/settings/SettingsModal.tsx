@@ -485,13 +485,13 @@ function PoolLimits({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
-      <label className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-zinc-400">
+      <label className="flex items-center gap-1.5 whitespace-nowrap">
         {t.concurrencyLimit}
         <input
           type="number"
           min={1}
-          className="input h-7 w-16 py-0 text-xs"
+          className="input h-7 w-12 py-0 text-xs"
           placeholder={String(def.defaultConcurrency)}
           value={conc}
           onChange={(e) => setConc(e.target.value)}
@@ -499,12 +499,12 @@ function PoolLimits({
           onKeyDown={(e) => e.key === "Enter" && commitConc()}
         />
       </label>
-      <label className="flex items-center gap-1.5">
+      <label className="flex items-center gap-1.5 whitespace-nowrap">
         {t.rateLimitPerMin}
         <input
           type="number"
           min={0}
-          className="input h-7 w-20 py-0 text-xs"
+          className="input h-7 w-14 py-0 text-xs"
           placeholder={
             def.defaultRateLimitPerMin > 0 ? String(def.defaultRateLimitPerMin) : t.unlimited
           }
@@ -514,7 +514,7 @@ function PoolLimits({
           onKeyDown={(e) => e.key === "Enter" && commitRate()}
         />
       </label>
-      <span className="text-zinc-600">{t.poolLimitsHint}</span>
+      <span className="whitespace-nowrap text-zinc-600">{t.poolLimitsHint}</span>
     </div>
   );
 }
