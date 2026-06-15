@@ -3,13 +3,51 @@
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode, UIEvent } from "react";
 import { useMemo, useRef, useState } from "react";
 
 interface MentionAsset {
   id: string;
   type: string;
   name: string;
+}
+
+/** Matches one @[asset:TOKEN] mention; TOKEN may be an id (legacy) or a name. */
+const MENTION_RE = /@\[asset:([^\]]+)\]/g;
+
+/**
+ * Render the raw value into a highlight backdrop: plain text is kept verbatim
+ * (so it aligns with the transparent textarea on top, character-for-character)
+ * while each @[asset:…] mention becomes a pill. The `@[asset:` / `]` syntax is
+ * dimmed so the eye reads the name inside.
+ */
+function renderHighlighted(value: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let last = 0;
+  let key = 0;
+  MENTION_RE.lastIndex = 0;
+  for (const match of value.matchAll(MENTION_RE)) {
+    const start = match.index ?? 0;
+    if (start > last) nodes.push(value.slice(last, start));
+    const inner = match[1] ?? "";
+    nodes.push(
+      <mark
+        key={`m${key++}`}
+        className="rounded bg-accent/25 text-accent"
+        style={{ padding: 0 }}
+      >
+        <span className="opacity-40">@[asset:</span>
+        {inner}
+        <span className="opacity-40">]</span>
+      </mark>,
+    );
+    last = start + match[0].length;
+  }
+  if (last < value.length) nodes.push(value.slice(last));
+  // A trailing newline is not rendered by the browser unless followed by content;
+  // mirror the textarea by appending a zero-width space so heights stay in sync.
+  nodes.push("​");
+  return nodes;
 }
 
 export function MentionTextarea({
@@ -29,6 +67,7 @@ export function MentionTextarea({
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLTextAreaElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const assets = useQuery({
     queryKey: ["mention-assets", projectId],
@@ -62,9 +101,20 @@ export function MentionTextarea({
     const before = value.slice(0, caret);
     const at = before.lastIndexOf("@");
     if (at < 0) return;
-    onChange(`${before.slice(0, at)}@[asset:${asset.id}] ${value.slice(caret)}`);
+    // Serialize the readable name when it's safe to embed (resolvers accept name
+    // or id); fall back to the id if the name contains the closing bracket.
+    const token = asset.name.includes("]") ? asset.id : asset.name;
+    onChange(`${before.slice(0, at)}@[asset:${token}] ${value.slice(caret)}`);
     setMentionQuery(null);
     el?.focus();
+  }
+
+  // Keep the highlight backdrop scroll-locked to the textarea.
+  function syncScroll(event: UIEvent<HTMLTextAreaElement>) {
+    const el = backdropRef.current;
+    if (!el) return;
+    el.scrollTop = event.currentTarget.scrollTop;
+    el.scrollLeft = event.currentTarget.scrollLeft;
   }
 
   return (
@@ -87,14 +137,26 @@ export function MentionTextarea({
           ))}
         </div>
       )}
-      <textarea
-        ref={ref}
-        className={className}
-        placeholder={placeholder}
-        value={value}
-        onChange={(event) => handleChange(event.target.value, event.target.selectionStart)}
-        onKeyDown={onKeyDown}
-      />
+      <div className="relative">
+        {/* Backdrop shares the textarea's box metrics so the pills align with
+            the (transparent) text the user is editing. */}
+        <div
+          ref={backdropRef}
+          aria-hidden
+          className={`pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words ${className ?? ""}`}
+        >
+          {renderHighlighted(value)}
+        </div>
+        <textarea
+          ref={ref}
+          className={`relative bg-transparent text-transparent caret-zinc-100 ${className ?? ""}`}
+          placeholder={placeholder}
+          value={value}
+          onChange={(event) => handleChange(event.target.value, event.target.selectionStart)}
+          onKeyDown={onKeyDown}
+          onScroll={syncScroll}
+        />
+      </div>
     </div>
   );
 }

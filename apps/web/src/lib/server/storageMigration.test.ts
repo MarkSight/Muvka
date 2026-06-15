@@ -83,9 +83,9 @@ describe("migrateRemoteMediaToStorage", () => {
 
     expect(result.migrated).toBe(2);
     expect(storageStats(db).categories.find((c) => c.category === "images")?.files).toBe(2);
-    expect(
-      db.select().from(assets).where(eq(assets.id, "ast_1")).get()?.generatedImagePath,
-    ).toMatch(/^storage\/images\/obj_.*\.png$/);
+    expect(db.select().from(assets).where(eq(assets.id, "ast_1")).get()?.generatedImagePath).toMatch(
+      /^storage\/images\/obj_.*\.png$/,
+    );
     expect(
       db.select().from(derivedAssets).where(eq(derivedAssets.id, "drv_1")).get()
         ?.generatedImagePath,

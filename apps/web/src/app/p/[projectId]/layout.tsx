@@ -8,7 +8,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
 import { getScenario } from "@/lib/scenarios/registry";
 import { useTheme } from "@/lib/theme/provider";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Home, Moon, Settings, Sun } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
@@ -19,13 +19,38 @@ interface ConnectionStatus {
   state: "connected" | "disconnected" | "unknown";
 }
 
+/**
+ * Each stage's primary query, so hovering a nav item can warm it before the
+ * click — the page then mounts with data already cached (no loading flash).
+ * Keys/urls must match what the destination page's useQuery uses.
+ */
+const STAGE_PREFETCH: Record<string, (projectId: string) => { queryKey: unknown[]; url: string }> =
+  {
+    canvas: (p) => ({ queryKey: ["episodes", p], url: `/api/projects/${p}/episodes` }),
+    production: (p) => ({ queryKey: ["episodes", p], url: `/api/projects/${p}/episodes` }),
+    assets: (p) => ({ queryKey: ["assets", p], url: `/api/projects/${p}/assets` }),
+    novel: (p) => ({ queryKey: ["chapters", p], url: `/api/projects/${p}/chapters` }),
+    tasks: (p) => ({ queryKey: ["tasks", p], url: `/api/projects/${p}/tasks` }),
+    agent: (p) => ({ queryKey: ["overview", p], url: `/api/projects/${p}/overview` }),
+    skills: () => ({ queryKey: ["skills"], url: "/api/skills" }),
+  };
+
 export default function ProjectLayout({ children }: { children: React.ReactNode }) {
   const { t, locale, setLocale } = useI18n();
   const { theme, toggleTheme } = useTheme();
   const params = useParams<{ projectId: string }>();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const base = `/p/${params.projectId}`;
+
+  // Warm the destination page's primary query on hover/focus. prefetchQuery
+  // respects staleTime, so a fresh cache is left untouched.
+  const prefetchStage = (stageId: string) => {
+    const entry = STAGE_PREFETCH[stageId]?.(params.projectId);
+    if (!entry) return;
+    queryClient.prefetchQuery({ queryKey: entry.queryKey, queryFn: () => api(entry.url) });
+  };
 
   // The project's scenario (projects.projectType) drives the workflow stages.
   // Defaults to comic_drama, which reproduces the original fixed nav.
@@ -36,6 +61,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   const scenario = getScenario(project.data?.project.projectType);
 
   const nav = scenario.stages.map((stage) => ({
+    id: stage.id,
     href: `${base}/${stage.id}`,
     label: t[stage.labelKey as keyof typeof t],
     icon: stageIcon(stage.icon),
@@ -49,10 +75,12 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
           <span className="font-semibold">{t.appName}</span>
         </Link>
         <nav className="flex-1 space-y-1">
-          {nav.map(({ href, label, icon: Icon }) => (
+          {nav.map(({ id, href, label, icon: Icon }) => (
             <Link
               key={href}
               href={href}
+              onMouseEnter={() => prefetchStage(id)}
+              onFocus={() => prefetchStage(id)}
               className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
                 pathname.startsWith(href)
                   ? "bg-accent/20 text-white"

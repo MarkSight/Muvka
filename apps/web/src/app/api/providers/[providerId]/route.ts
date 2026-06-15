@@ -2,7 +2,7 @@ import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
-import { newId } from "@markartland/shared";
+import { newId, providerInputValuesSchema } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -20,12 +20,17 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const { providerId } = await ctx.params;
-  if (!BUILTIN_PROVIDERS.some((p) => p.id === providerId)) {
+  const provider = BUILTIN_PROVIDERS.find((p) => p.id === providerId);
+  if (!provider) {
     return NextResponse.json({ error: "unknown_provider" }, { status: 404 });
   }
 
   const parsed = Body.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (parsed.data.inputValues) {
+    const inputValues = providerInputValuesSchema(provider).safeParse(parsed.data.inputValues);
+    if (!inputValues.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  }
 
   const { db } = serverContext();
   const existing = db

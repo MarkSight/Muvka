@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 describe("AgentConversation layout", () => {
-  it("keeps usage, model picker, and send in one composer action row", () => {
+  it("lets composer actions wrap without squeezing the send button", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
       "utf8",
@@ -15,6 +15,10 @@ describe("AgentConversation layout", () => {
     expect(source).not.toContain("\n\n      <UsageStrip projectId={projectId} messages={messages} />");
     expect(chatInputCall).toContain("usageStrip=");
     expect(chatInputCall).toContain("modelPicker=");
+    expect(chatInput).not.toContain("flex-nowrap items-center gap-2 overflow-hidden");
+    expect(chatInput).toContain("flex-wrap");
+    expect(chatInput).toContain("w-full min-w-0");
+    expect(chatInput).toContain("min-w-16 shrink-0 whitespace-nowrap");
     expect(chatInput.indexOf("{usageStrip}")).toBeGreaterThan(-1);
     expect(chatInput.indexOf("{modelPicker}")).toBeGreaterThan(-1);
     expect(chatInput.indexOf("{usageStrip}")).toBeLessThan(chatInput.indexOf("{modelPicker}"));

@@ -9,6 +9,45 @@ import { ModelKind, VideoPromptFormat } from "./enums.js";
  * ever executing arbitrary code.
  */
 
+/** Closed set of transport strategies — the sandbox boundary. Per-vendor video
+ * transports are first-party adapters (NOT user-supplied code) that match each
+ * provider's exact request/response shape. */
+export const TransportKind = z.enum([
+  "openai_compatible",
+  "anthropic",
+  "openai_image",
+  "generic_async_job",
+  "generic_tts",
+  "comfyui",
+  "seedance_ark",
+  "minimax_video",
+  "vidu_video",
+  "dashscope_video",
+]);
+export type TransportKind = z.infer<typeof TransportKind>;
+
+/** Declarative request mapping for a transport's HTTP calls. */
+export const EndpointsSchema = z.object({
+  baseUrl: z.string().default(""),
+  submitPath: z.string().default(""),
+  pollPath: z.string().default(""),
+  authHeader: z.string().default("Authorization"),
+  authPrefix: z.string().default("Bearer "),
+});
+export type Endpoints = z.infer<typeof EndpointsSchema>;
+
+/**
+ * A provider is the unit of configuration (one credential set), but each model
+ * may speak a DIFFERENT modality with its own transport + endpoints — so a
+ * single vendor can offer text, image, video, and TTS together. These optional
+ * per-model overrides fall back to the provider-level transport/endpoints when
+ * absent, so single-modality providers need not set them.
+ */
+const perModelTransport = {
+  transport: TransportKind.optional(),
+  endpoints: EndpointsSchema.partial().optional(),
+};
+
 export const TextModelDefSchema = z.object({
   kind: z.literal("text"),
   name: z.string(),
@@ -17,6 +56,7 @@ export const TextModelDefSchema = z.object({
   contextWindow: z.number().int().positive().default(128_000),
   maxOutputTokens: z.number().int().positive().default(8192),
   supportsPromptCache: z.boolean().default(false),
+  ...perModelTransport,
 });
 
 export const ImageModelDefSchema = z.object({
@@ -25,6 +65,7 @@ export const ImageModelDefSchema = z.object({
   modelName: z.string(),
   modes: z.array(z.enum(["text", "single_image", "multi_reference"])).default(["text"]),
   aspectRatios: z.array(z.string()).default(["1:1", "9:16", "16:9"]),
+  ...perModelTransport,
 });
 
 export const VideoModelDefSchema = z.object({
@@ -36,6 +77,7 @@ export const VideoModelDefSchema = z.object({
   supportsAudio: z.boolean().default(false),
   durations: z.array(z.number()).default([5]),
   resolutions: z.array(z.string()).default(["720p"]),
+  ...perModelTransport,
 });
 
 export const TtsModelDefSchema = z.object({
@@ -53,6 +95,7 @@ export const TtsModelDefSchema = z.object({
       }),
     )
     .default([]),
+  ...perModelTransport,
 });
 
 export const ModelDefSchema = z.discriminatedUnion("kind", [
@@ -62,17 +105,6 @@ export const ModelDefSchema = z.discriminatedUnion("kind", [
   TtsModelDefSchema,
 ]);
 export type ModelDef = z.infer<typeof ModelDefSchema>;
-
-/** Closed set of transport strategies — the sandbox boundary. */
-export const TransportKind = z.enum([
-  "openai_compatible",
-  "anthropic",
-  "openai_image",
-  "generic_async_job",
-  "generic_tts",
-  "comfyui",
-]);
-export type TransportKind = z.infer<typeof TransportKind>;
 
 export const ProviderDefSchema = z.object({
   id: z.string(),
@@ -92,16 +124,11 @@ export const ProviderDefSchema = z.object({
       }),
     )
     .default([]),
-  /** declarative request mapping for generic_async_job / generic_tts transports */
-  endpoints: z
-    .object({
-      baseUrl: z.string().default(""),
-      submitPath: z.string().default(""),
-      pollPath: z.string().default(""),
-      authHeader: z.string().default("Authorization"),
-      authPrefix: z.string().default("Bearer "),
-    })
-    .default({}),
+  /**
+   * Provider-level default request mapping. Individual models may override
+   * `endpoints` (and `transport`) when their modality lives on a different API.
+   */
+  endpoints: EndpointsSchema.default({}),
   models: z.array(ModelDefSchema).default([]),
   /**
    * Default execution-pool limits for the centralized scheduler. Local servers
@@ -113,6 +140,38 @@ export const ProviderDefSchema = z.object({
   defaultRateLimitPerMin: z.number().int().nonnegative().default(0),
 });
 export type ProviderDef = z.infer<typeof ProviderDefSchema>;
+
+type ProviderInputDef = Pick<z.infer<typeof ProviderDefSchema>["inputs"][number], "key" | "type">;
+
+export function providerInputValuesSchema(def: { inputs: ProviderInputDef[] }) {
+  const urlKeys = new Set(
+    def.inputs.filter((input) => input.type === "url").map((input) => input.key),
+  );
+  return z.record(z.string()).superRefine((values, ctx) => {
+    for (const key of urlKeys) {
+      const value = values[key];
+      if (value === undefined) continue;
+      let url: URL;
+      try {
+        url = new URL(value);
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "Invalid URL",
+        });
+        continue;
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "URL must use http or https",
+        });
+      }
+    }
+  });
+}
 
 /** Per-user stored configuration of a provider (key values, enablement). */
 export const ProviderConfigSchema = z.object({
