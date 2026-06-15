@@ -7,6 +7,7 @@ import { useChat } from "@ai-sdk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlignStartVertical,
+  ArrowUp,
   Film,
   Image as ImageIcon,
   Layers,
@@ -56,15 +57,16 @@ interface CanvasNode {
 
 type LayoutMode = "type" | "scene";
 
-type EdgeKind = "storyboard_asset" | "track_storyboard";
+type EdgeKind = "storyboard_asset" | "track_storyboard" | "asset_variation";
 
 interface Edge {
   id: string;
   from: string;
   to: string;
   kind: EdgeKind;
-  /** body sent to DELETE /canvas/link to remove this edge */
-  payload: Record<string, unknown>;
+  /** body sent to DELETE /canvas/link to remove this edge; absent for
+   *  structural edges (asset→variation) that are not user-removable */
+  payload?: Record<string, unknown>;
 }
 
 interface XY {
@@ -285,6 +287,13 @@ export function InfiniteCanvas({
             storyboardId: l.storyboardId,
           },
         });
+    }
+    // Structural base→variation edges (display-only; not user-removable).
+    for (const d of assetsQ.data?.derivedAssets ?? []) {
+      const from = `as:${d.baseAssetId}`;
+      const to = `da:${d.id}`;
+      if (ids.has(from) && ids.has(to))
+        edges.push({ id: `${from}~>${to}`, from, to, kind: "asset_variation" });
     }
 
     return { nodes, edges };
@@ -630,13 +639,26 @@ export function InfiniteCanvas({
   });
 
   const addDerived = useMutation({
-    mutationFn: (base: { id: string; name: string }) =>
-      api(`/api/projects/${projectId}/assets/${base.id}/derive`, {
+    mutationFn: (input: { baseId: string; kind: string; name: string; prompt: string }) =>
+      api(`/api/projects/${projectId}/assets/${input.baseId}/derive`, {
         method: "POST",
-        // Seed a real name from the base asset; the user renames it in the
-        // inspector. Never seed data with a localized UI label.
-        json: { kind: "other", name: `${base.name} ·` },
+        json: { kind: input.kind, name: input.name, prompt: input.prompt },
       }),
+    onSuccess: invalidate,
+  });
+
+  const resyncVariation = useMutation({
+    mutationFn: (derivedRefId: string) =>
+      api(`/api/projects/${projectId}/assets/derived/${derivedRefId}`, {
+        method: "PATCH",
+        json: { resyncReference: true },
+      }),
+    onSuccess: invalidate,
+  });
+
+  const promoteVariation = useMutation({
+    mutationFn: (derivedRefId: string) =>
+      api(`/api/projects/${projectId}/assets/derived/${derivedRefId}/promote`, { method: "POST" }),
     onSuccess: invalidate,
   });
 
@@ -746,6 +768,8 @@ export function InfiniteCanvas({
     createStoryboard.isPending ||
     buildTracks.isPending ||
     addDerived.isPending ||
+    resyncVariation.isPending ||
+    promoteVariation.isPending ||
     deleteNodes.isPending ||
     generatePrompt.isPending ||
     generateAudio.isPending ||
@@ -753,8 +777,19 @@ export function InfiniteCanvas({
     link.isPending ||
     unlink.isPending;
 
+  // Variation counts per base asset, for the node badge.
+  const variationCount = new Map<string, number>();
+  for (const n of nodes) {
+    if (n.kind === "derived" && n.baseAssetId)
+      variationCount.set(n.baseAssetId, (variationCount.get(n.baseAssetId) ?? 0) + 1);
+  }
+
+  // Only removable association edges appear in the inspector's unlink list;
+  // structural base→variation edges are managed by deleting the variation.
   const nodeEdges = soleNode
-    ? edges.filter((e) => e.from === soleNode.id || e.to === soleNode.id)
+    ? edges.filter(
+        (e) => e.kind !== "asset_variation" && (e.from === soleNode.id || e.to === soleNode.id),
+      )
     : [];
 
   return (
@@ -860,6 +895,7 @@ export function InfiniteCanvas({
             {edges.map((e) => {
               const a = center(e.from);
               const b = center(e.to);
+              const variation = e.kind === "asset_variation";
               return (
                 <line
                   key={e.id}
@@ -867,9 +903,10 @@ export function InfiniteCanvas({
                   y1={a.y}
                   x2={b.x}
                   y2={b.y}
-                  className="stroke-accent"
+                  className={variation ? "stroke-amber-500" : "stroke-accent"}
                   strokeWidth={2}
-                  strokeOpacity={0.5}
+                  strokeOpacity={variation ? 0.7 : 0.5}
+                  strokeDasharray={variation ? "3 3" : undefined}
                 />
               );
             })}
@@ -926,6 +963,14 @@ export function InfiniteCanvas({
                   >
                     {node.title}
                   </span>
+                  {node.kind === "asset" && (variationCount.get(node.refId) ?? 0) > 0 && (
+                    <span
+                      className="chip bg-amber-900 px-1 py-0 text-[10px] text-amber-300"
+                      title={t.variations}
+                    >
+                      ◇ {variationCount.get(node.refId)}
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -999,7 +1044,12 @@ export function InfiniteCanvas({
           onGenerate={() => generate.mutate(soleNode)}
           onGeneratePrompt={() => generatePrompt.mutate(soleNode.refId)}
           onGenerateAudio={() => generateAudio.mutate(soleNode.refId)}
-          onAddDerived={() => addDerived.mutate({ id: soleNode.refId, name: soleNode.name })}
+          variationCount={variationCount.get(soleNode.refId) ?? 0}
+          onAddVariation={(kind, name, prompt) =>
+            addDerived.mutate({ baseId: soleNode.refId, kind, name, prompt })
+          }
+          onResync={() => resyncVariation.mutate(soleNode.refId)}
+          onPromote={() => promoteVariation.mutate(soleNode.refId)}
           onDelete={removeSelected}
           onUnlink={(payload) => unlink.mutate(payload)}
           onSave={(prompt, name) => savePrompt.mutate({ node: soleNode, prompt, name })}
@@ -1107,7 +1157,10 @@ function Inspector({
   onClose,
   onGenerate,
   onGeneratePrompt,
-  onAddDerived,
+  onAddVariation,
+  onResync,
+  onPromote,
+  variationCount,
   onDelete,
   onUnlink,
   onSave,
@@ -1124,7 +1177,10 @@ function Inspector({
   onClose: () => void;
   onGenerate: () => void;
   onGeneratePrompt: () => void;
-  onAddDerived: () => void;
+  onAddVariation: (kind: string, name: string, prompt: string) => void;
+  onResync: () => void;
+  onPromote: () => void;
+  variationCount: number;
   onDelete: () => void;
   onUnlink: (payload: Record<string, unknown>) => void;
   onSave: (prompt: string, name: string) => void;
@@ -1250,16 +1306,29 @@ function Inspector({
             {t.generatePrompt}
           </button>
         )}
-        {node.kind === "asset" && (
-          <button
-            type="button"
-            className="btn-ghost bg-surface px-2 py-1.5 text-xs"
-            disabled={busy}
-            onClick={onAddDerived}
-          >
-            <Plus size={13} />
-            {t.addDerived}
-          </button>
+        {node.kind === "derived" && (
+          <>
+            <button
+              type="button"
+              className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+              disabled={busy}
+              onClick={onResync}
+              title={t.resyncReference}
+            >
+              <RefreshCw size={13} />
+              {t.resyncReference}
+            </button>
+            <button
+              type="button"
+              className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+              disabled={busy || !node.media.src}
+              onClick={onPromote}
+              title={t.promoteVariation}
+            >
+              <ArrowUp size={13} />
+              {t.promoteVariation}
+            </button>
+          </>
         )}
         {node.kind === "storyboard" && (
           <button
@@ -1283,6 +1352,10 @@ function Inspector({
           {t.delete}
         </button>
       </div>
+
+      {node.kind === "asset" && (
+        <VariationCreator count={variationCount} busy={busy} onCreate={onAddVariation} />
+      )}
 
       {node.kind === "storyboard" && node.audioPath && (
         <MediaPreview
@@ -1311,7 +1384,7 @@ function Inspector({
                   className="btn-ghost px-1 py-0.5 text-red-400"
                   title={t.unlink}
                   disabled={busy}
-                  onClick={() => onUnlink(e.payload)}
+                  onClick={() => e.payload && onUnlink(e.payload)}
                 >
                   <X size={12} />
                 </button>
@@ -1332,10 +1405,14 @@ function parseId(id: string): { prefix: string; refId: string } {
 const colForKind = (kind: NodeKind): "left" | "mid" | "right" =>
   kind === "storyboard" ? "mid" : kind === "track" ? "right" : "left";
 
+/** indent of a variation node from its base asset's column */
+const VAR_INDENT = 28;
+
 /**
- * Auto-layout positions. "type" stacks each kind in its own column;
- * "scene" groups nodes into vertical bands per storyboard scene (assets and
- * tracks inherit the scene of the storyboard they connect to).
+ * Auto-layout positions. Variations always sit clustered directly under their
+ * base asset (indented). "type" stacks each kind in its own column; "scene"
+ * groups nodes into vertical bands per storyboard scene (assets and tracks
+ * inherit the scene of the storyboard they connect to).
  */
 function computeAutoLayout(
   nodes: CanvasNode[],
@@ -1344,31 +1421,75 @@ function computeAutoLayout(
   mode: LayoutMode,
 ): Record<string, XY> {
   const nodeH = NODE_W * aspectH(ratio) + 64;
+  const step = nodeH + ROW_GAP;
   const pos: Record<string, XY> = {};
 
-  if (mode === "type") {
-    const colY: Record<string, number> = { left: 40, mid: 40, right: 40 };
-    for (const n of nodes) {
-      const col = colForKind(n.kind);
-      pos[n.id] = { x: COL_X[col], y: colY[col] ?? 40 };
-      colY[col] = (colY[col] ?? 40) + nodeH + ROW_GAP;
+  // Variations grouped by their base, preserving node (creation) order.
+  const variationsByBase = new Map<string, CanvasNode[]>();
+  for (const n of nodes) {
+    if (n.kind === "derived" && n.baseAssetId) {
+      const arr = variationsByBase.get(n.baseAssetId) ?? [];
+      arr.push(n);
+      variationsByBase.set(n.baseAssetId, arr);
     }
+  }
+  const placed = new Set<string>();
+
+  // Place a base asset followed by its variations (indented); returns next y.
+  const placeAssetCluster = (base: CanvasNode, y: number): number => {
+    pos[base.id] = { x: COL_X.left, y };
+    placed.add(base.id);
+    let next = y + step;
+    for (const v of variationsByBase.get(base.refId) ?? []) {
+      pos[v.id] = { x: COL_X.left + VAR_INDENT, y: next };
+      placed.add(v.id);
+      next += step;
+    }
+    return next;
+  };
+
+  const scopedLayout = (scope: CanvasNode[], top: number): number => {
+    let leftY = top;
+    for (const n of scope) if (n.kind === "asset") leftY = placeAssetCluster(n, leftY);
+    // variations whose base is absent from this scope, plus any other left node
+    for (const n of scope) {
+      if (placed.has(n.id) || colForKind(n.kind) !== "left") continue;
+      pos[n.id] = { x: COL_X.left + (n.kind === "derived" ? VAR_INDENT : 0), y: leftY };
+      placed.add(n.id);
+      leftY += step;
+    }
+    let midY = top;
+    let rightY = top;
+    for (const n of scope) {
+      if (n.kind === "storyboard") {
+        pos[n.id] = { x: COL_X.mid, y: midY };
+        midY += step;
+      } else if (n.kind === "track") {
+        pos[n.id] = { x: COL_X.right, y: rightY };
+        rightY += step;
+      }
+    }
+    return Math.max(leftY, midY, rightY);
+  };
+
+  if (mode === "type") {
+    scopedLayout(nodes, 40);
     return pos;
   }
 
   const sceneByNode = buildSceneMap(nodes, edges);
+  // Variations follow their base's scene so they stay in the same band.
+  for (const n of nodes) {
+    if (n.kind === "derived" && n.baseAssetId) {
+      const baseScene = sceneByNode.get(`as:${n.baseAssetId}`);
+      if (baseScene != null) sceneByNode.set(n.id, baseScene);
+    }
+  }
   const scenes = [...new Set(nodes.map((n) => sceneByNode.get(n.id) ?? 0))].sort((a, b) => a - b);
   let bandTop = 40;
   for (const scene of scenes) {
-    const colY: Record<string, number> = { left: bandTop, mid: bandTop, right: bandTop };
-    for (const n of nodes) {
-      if ((sceneByNode.get(n.id) ?? 0) !== scene) continue;
-      const col = colForKind(n.kind);
-      pos[n.id] = { x: COL_X[col], y: colY[col] ?? bandTop };
-      colY[col] = (colY[col] ?? bandTop) + nodeH + ROW_GAP;
-    }
-    bandTop =
-      Math.max(colY.left ?? bandTop, colY.mid ?? bandTop, colY.right ?? bandTop) + ROW_GAP * 2;
+    const scope = nodes.filter((n) => (sceneByNode.get(n.id) ?? 0) === scene && !placed.has(n.id));
+    bandTop = scopedLayout(scope, bandTop) + ROW_GAP * 2;
   }
   return pos;
 }
@@ -1399,6 +1520,87 @@ function buildSceneMap(nodes: CanvasNode[], edges: Edge[]): Map<string, number> 
 function aspectH(ratio: string): number {
   const [w, h] = ratio.split(":").map(Number);
   return w && h && w > 0 && h > 0 ? h / w : 16 / 9;
+}
+
+/** Variation types a derived asset can represent (mirrors the derive route). */
+const VARIATION_KINDS = [
+  "outfit",
+  "expression",
+  "injured",
+  "age",
+  "time_of_day",
+  "damaged",
+  "pose",
+  "other",
+] as const;
+
+/** Create a new variation of the selected base asset: pick a kind, name it,
+ *  and optionally add a prompt note. The variation inherits the base image as
+ *  its reference (server-side) so generation stays on-model. */
+function VariationCreator({
+  count,
+  busy,
+  onCreate,
+}: {
+  count: number;
+  busy: boolean;
+  onCreate: (kind: string, name: string, prompt: string) => void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState<string>("outfit");
+  const [name, setName] = useState("");
+  const [prompt, setPrompt] = useState("");
+
+  return (
+    <div className="space-y-2 border-t border-edge pt-3">
+      <button
+        type="button"
+        className="btn-ghost w-full justify-start bg-surface px-2 py-1.5 text-xs"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Plus size={13} />
+        {t.addDerived}
+        {count > 0 && <span className="ml-auto text-amber-300">◇ {count}</span>}
+      </button>
+      {open && (
+        <div className="space-y-2 rounded-md bg-surface p-2">
+          <select className="input text-xs" value={kind} onChange={(e) => setKind(e.target.value)}>
+            {VARIATION_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {(t as Record<string, string>)[`variationKind_${k}`] ?? k}
+              </option>
+            ))}
+          </select>
+          <input
+            className="input text-xs"
+            placeholder={t.nameLabel}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <input
+            className="input text-xs"
+            placeholder={t.prompt}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn w-full justify-center text-xs"
+            disabled={busy || !name.trim()}
+            onClick={() => {
+              onCreate(kind, name.trim(), prompt.trim());
+              setName("");
+              setPrompt("");
+              setOpen(false);
+            }}
+          >
+            {t.create}
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function NodeKindDot({ kind }: { kind: NodeKind }) {
