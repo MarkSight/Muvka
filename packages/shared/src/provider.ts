@@ -114,6 +114,38 @@ export const ProviderDefSchema = z.object({
 });
 export type ProviderDef = z.infer<typeof ProviderDefSchema>;
 
+type ProviderInputDef = Pick<z.infer<typeof ProviderDefSchema>["inputs"][number], "key" | "type">;
+
+export function providerInputValuesSchema(def: { inputs: ProviderInputDef[] }) {
+  const urlKeys = new Set(
+    def.inputs.filter((input) => input.type === "url").map((input) => input.key),
+  );
+  return z.record(z.string()).superRefine((values, ctx) => {
+    for (const key of urlKeys) {
+      const value = values[key];
+      if (value === undefined) continue;
+      let url: URL;
+      try {
+        url = new URL(value);
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "Invalid URL",
+        });
+        continue;
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "URL must use http or https",
+        });
+      }
+    }
+  });
+}
+
 /** Per-user stored configuration of a provider (key values, enablement). */
 export const ProviderConfigSchema = z.object({
   id: z.string(),
