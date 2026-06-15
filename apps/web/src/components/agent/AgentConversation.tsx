@@ -247,21 +247,6 @@ function ChatSession({
         )}
       </div>
 
-      <UsageStrip projectId={projectId} messages={messages} />
-
-      <div className="flex items-center gap-2 border-t border-edge px-3 py-1.5">
-        <span className="shrink-0 text-[11px] uppercase tracking-wide text-zinc-500">
-          {t.slot_text}
-        </span>
-        <div className="min-w-0 flex-1">
-          <ModelPicker
-            kind="text"
-            value={storedTextModelToPickerValue(model)}
-            onChange={(next) => changeModel(pickerValueToStoredTextModel(next) ?? "")}
-          />
-        </div>
-      </div>
-
       <ChatInput
         projectId={projectId}
         input={input}
@@ -272,6 +257,15 @@ function ChatSession({
         files={files}
         setFiles={setFiles}
         fileRef={fileRef}
+        usageStrip={<UsageStrip projectId={projectId} messages={messages} />}
+        modelPicker={
+          <ModelPicker
+            compact
+            kind="text"
+            value={storedTextModelToPickerValue(model)}
+            onChange={(next) => changeModel(pickerValueToStoredTextModel(next) ?? "")}
+          />
+        }
       />
     </>
   );
@@ -542,14 +536,14 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
 
   const totals = summary.data?.summary.totals;
   return (
-    <div className="flex items-center gap-3 border-t border-edge px-3 py-1.5 text-[11px] text-zinc-500">
-      <span title={t.cacheHits}>
+    <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap text-[11px] leading-8 text-zinc-500">
+      <span className="shrink-0" title={t.cacheHits}>
         ⚡ {t.cacheHits}: {totals?.cacheHits ?? session.hits}
       </span>
-      <span title={t.tokens}>
+      <span className="shrink-0" title={t.tokens}>
         ◌ {t.tokens}: {formatTokens(totals?.totalTokens ?? session.tokens)}
       </span>
-      <span title={t.estCost}>
+      <span className="shrink-0" title={t.estCost}>
         $ {t.estCost}: {formatCost(totals?.costUsd ?? session.cost)}
       </span>
     </div>
@@ -583,6 +577,8 @@ function ChatInput({
   files,
   setFiles,
   fileRef,
+  usageStrip,
+  modelPicker,
 }: {
   projectId: string;
   input: string;
@@ -593,6 +589,8 @@ function ChatInput({
   files: FileList | undefined;
   setFiles: (f: FileList | undefined) => void;
   fileRef: React.RefObject<HTMLInputElement | null>;
+  usageStrip?: React.ReactNode;
+  modelPicker?: React.ReactNode;
 }) {
   const { t } = useI18n();
   const formRef = useRef<HTMLFormElement>(null);
@@ -724,7 +722,7 @@ function ChatInput({
           }
         }}
       />
-      <div className="flex items-center gap-2">
+      <div className="flex flex-nowrap items-center gap-2 overflow-hidden">
         <input
           ref={fileRef}
           type="file"
@@ -755,7 +753,8 @@ function ChatInput({
         >
           <AtSign size={14} />
         </button>
-        <div className="flex-1" />
+        {usageStrip && <div className="min-w-0 flex-1 overflow-hidden">{usageStrip}</div>}
+        {modelPicker && <div className="min-w-56 max-w-sm flex-1">{modelPicker}</div>}
         {streaming ? (
           <button type="button" className="btn inline-flex items-center gap-1.5" onClick={stop}>
             <Square size={12} /> {t.stop}

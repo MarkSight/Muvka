@@ -38,10 +38,12 @@ export function ModelPicker({
   kind,
   value,
   onChange,
+  compact = false,
 }: {
   kind: "text" | "image" | "video" | "tts";
   value: { providerId: string; modelName: string } | null;
   onChange: (next: { providerId: string; modelName: string }) => void;
+  compact?: boolean;
 }) {
   const [draftProviderId, setDraftProviderId] = useState<string | null>(null);
   const [manualRefresh, setManualRefresh] = useState<{
@@ -135,10 +137,21 @@ export function ModelPicker({
       ? value.modelName
       : (level2[0]?.value ?? "");
 
+  const providerClassName = compact
+    ? "input h-9 !w-24 shrink-0 rounded-md px-2 !py-0 text-[10px] leading-none text-zinc-400"
+    : "input !w-36 shrink-0";
+  const modelClassName = compact
+    ? "input h-9 min-w-0 flex-1 rounded-md px-2 !py-0 text-[10px] leading-none text-zinc-400"
+    : "input min-w-0 flex-1";
+  const refreshClassName = compact
+    ? "btn-ghost h-9 w-9 justify-center px-0 text-zinc-500"
+    : "btn-ghost h-10 w-10 justify-center px-0";
+  const iconSize = compact ? 12 : 16;
+
   return (
-    <div className="flex w-full gap-2">
+    <div className={compact ? "flex min-w-0 items-center gap-1" : "flex w-full gap-2"}>
       <select
-        className="input !w-36 shrink-0"
+        className={providerClassName}
         value={selectedProviderId}
         onChange={(e) => {
           setDraftProviderId(e.target.value);
@@ -152,7 +165,7 @@ export function ModelPicker({
         ))}
       </select>
       <select
-        className="input min-w-0 flex-1"
+        className={modelClassName}
         value={selectedModelValue}
         onChange={(e) =>
           selectedProvider &&
@@ -169,7 +182,7 @@ export function ModelPicker({
       {selectedProvider?.id !== "comfyui" && (
         <button
           type="button"
-          className="btn-ghost h-10 w-10 justify-center px-0"
+          className={refreshClassName}
           title="Refresh models"
           disabled={!selectedProvider || remoteModels.isFetching}
           onClick={() =>
@@ -181,7 +194,7 @@ export function ModelPicker({
             }))
           }
         >
-          <RefreshCw size={16} className={remoteModels.isFetching ? "animate-spin" : ""} />
+          <RefreshCw size={iconSize} className={remoteModels.isFetching ? "animate-spin" : ""} />
         </button>
       )}
     </div>

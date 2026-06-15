@@ -49,7 +49,7 @@ export default function ProductionPage() {
         </h1>
         {rows.length > 0 && (
           <select
-            className="input min-w-0 max-w-44 shrink"
+            className="input w-[32rem] min-w-72 max-w-full shrink"
             value={episodeId ?? ""}
             onChange={(e) => setEpisodeId(e.target.value)}
           >

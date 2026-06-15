@@ -36,7 +36,7 @@ export default function CanvasPage() {
         <h1 className="shrink-0 text-lg font-semibold text-white">{t.canvas}</h1>
         {rows.length > 0 && (
           <select
-            className="input min-w-0 max-w-56"
+            className="input w-[32rem] min-w-72 max-w-full"
             value={episodeId ?? ""}
             onChange={(e) => setEpisodeId(e.target.value)}
             aria-label={t.selectEpisode}
