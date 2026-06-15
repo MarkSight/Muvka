@@ -16,3 +16,4 @@ export * from "./tagged.js";
 export * from "./episode.js";
 export * from "./scriptEpisodeInput.js";
 export * from "./storyboardInput.js";
+export * from "./assetMentions.js";

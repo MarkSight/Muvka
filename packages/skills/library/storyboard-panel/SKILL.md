@@ -63,7 +63,7 @@ description: >-
 | `prompt` | `string \| null` | 分镜图片提示词；本模式无 prompt 时传 `null` |
 | `track` | `string` | 分组 |
 | `duration` | `number` | 视频推荐时长（秒） |
-| `associateAssetsIds` | `number[] \| null` | 该分镜/组所需的资产ID列表 |
+| `associateAssetsIds` / `assetRefs` | `string[] \| { assetId, assetKind }[] \| null` | 该分镜/组所需的真实资产 ID 列表；推荐使用 `assetRefs`，ID 必须来自 assets/derived_assets，禁止数字索引 |
 | `shouldGenerateImage` | `"true" \| "false"` | 是否生成分镜图（字符串枚举） |
 
 ### 路由（第一步必做）
@@ -99,11 +99,11 @@ description: >-
 - `prompt`：`null`（本模式不生成提示词）
 - `track`：**按顺序累加**，跨场连续递增（第 1 个组 track="1"、第 2 个组 track="2"…，换场不重置）
 - `duration`：**直接取该组标注时长**数值（如「第1组（约10s）」→ `10`）
-- `associateAssetsIds`：**直接取该组所属「场」的「引用资产ID」**列表（同一场内各组共用）
+- `assetRefs`：**直接取该组所属「场」的「引用资产ID」**列表（同一场内各组共用），按可见角色、场景、道具的顺序写入；旧字段 `associateAssetsIds` 仅作兼容
 - `shouldGenerateImage`：`"false"`
 
 ```
-add_flowData_storyboard({ videoDesc: "该组视频描述", prompt: null, track: "顺序累加的组序号", duration: 该组时长, associateAssetsIds: [该场引用资产ID列表], shouldGenerateImage: "false" })
+add_flowData_storyboard({ videoDesc: "该组视频描述", prompt: null, track: "顺序累加的组序号", duration: 该组时长, assetRefs: [{ assetId: "ast_真实ID", assetKind: "asset" }], shouldGenerateImage: "false" })
 ```
 
 **第 4 步 · 结束**
@@ -131,8 +131,8 @@ add_flowData_storyboard({ videoDesc: "该组视频描述", prompt: null, track: 
 **第 3 步 · 确定分组（track）**
 **不分组**：每条分镜独立一组，`track` 按顺序递增（第 1 行 track=1，第 2 行 track=2，以此类推）。每条 `duration` 必须严格使用 `storyboardTable` 对应行时长。
 
-**第 4 步 · 图像资产标注与正文绑定**
-为每条分镜的 prompt 生成图像资产标注前缀，按 `associateAssetsIds` 的引用顺序，依次标注 `@图N 为xx{类型}`；**提示词正文中所有涉及该角色/场景/道具的位置，必须使用对应的 `@图N` 替代其名称**，建立参考图与画面描述的直接绑定（依据已加载技法中的「prompt 图像资产标注规则」）。
+**第 4 步 · 结构化资产绑定**
+为每条分镜写入真实资产引用，推荐字段为 `assetRefs: [{ assetId, assetKind }]`；旧字段 `associateAssetsIds` 仅作兼容。`assetId` 必须是 assets/derived_assets 中真实存在的字符串 ID。`@图N` 前缀由系统在生成阶段根据 `assetRefs` 顺序自动编译，本阶段不得把 `@图N` 当作唯一关系来源。
 
 **第 5 步 · 生成视频描述（videoDesc）**
 根据 `storyboardTable` 对应行的完整分镜数据（画面描述、场景、关联资产名称、时长、景别、运镜、角色动作、朝向、空间关系、情绪、台词、音效、关联资产ID），整合为一段结构化视频描述文本，填入 `videoDesc` 字段。**禁止包含任何光影/色温/明暗/色调描述**。
@@ -154,11 +154,11 @@ add_flowData_storyboard({ videoDesc: "该组视频描述", prompt: null, track: 
 - `prompt`：第 6 步生成并校验通过的该行提示词
 - `track`：按顺序递增的独立分组（字符串）
 - `duration`：**直接取该行时长**数值
-- `associateAssetsIds`：该分镜所需的资产ID列表
+- `assetRefs`：该分镜所需的真实资产 ID 列表，顺序必须与参考图期望顺序一致；旧字段 `associateAssetsIds` 仅作兼容
 - `shouldGenerateImage`：`"true"`
 
 ```
-add_flowData_storyboard({ videoDesc: "视频描述", prompt: "提示词内容", track: "按顺序递增的独立分组", duration: 视频推荐时间, associateAssetsIds: [该分镜所需的资产ID列表], shouldGenerateImage: "true" })
+add_flowData_storyboard({ videoDesc: "视频描述", prompt: "提示词内容，可使用 @[asset:ast_真实ID] 表达主体", track: "按顺序递增的独立分组", duration: 视频推荐时间, assetRefs: [{ assetId: "ast_真实ID", assetKind: "asset" }], shouldGenerateImage: "true" })
 ```
 
 **第 8 步 · 结束**

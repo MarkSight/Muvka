@@ -4,7 +4,16 @@ import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Film, Image as ImageIcon, Maximize, Plus, RefreshCw } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Film,
+  Image as ImageIcon,
+  Maximize,
+  Plus,
+  RefreshCw,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 /*
@@ -74,6 +83,7 @@ interface StoryboardAssetLink {
   storyboardId: string;
   assetId: string;
   assetKind?: string;
+  order?: number;
 }
 interface TrackRow {
   id: string;
@@ -125,9 +135,11 @@ export function InfiniteCanvas({
   const tracksQ = useQuery({
     queryKey: ["canvas-tracks", projectId, episodeId],
     queryFn: () =>
-      api<{ tracks: TrackRow[]; candidates: CandidateRow[]; trackStoryboards: TrackStoryboardLink[] }>(
-        `/api/projects/${projectId}/tracks?${ep}`,
-      ),
+      api<{
+        tracks: TrackRow[];
+        candidates: CandidateRow[];
+        trackStoryboards: TrackStoryboardLink[];
+      }>(`/api/projects/${projectId}/tracks?${ep}`),
     refetchInterval: 4000,
   });
   const layoutQ = useQuery({
@@ -154,7 +166,10 @@ export function InfiniteCanvas({
         assetType: a.type,
         media: {
           kind: a.type === "clip" ? "video" : a.type === "audio" ? "audio" : "image",
-          src: a.type === "clip" || a.type === "audio" ? a.filePath : a.generatedImagePath ?? a.referenceImagePath,
+          src:
+            a.type === "clip" || a.type === "audio"
+              ? a.filePath
+              : (a.generatedImagePath ?? a.referenceImagePath),
         },
       });
     }
@@ -198,11 +213,12 @@ export function InfiniteCanvas({
     const ids = new Set(nodes.map((n) => n.id));
     for (const l of storyboards.data?.storyboardAssets ?? []) {
       const to = `${l.assetKind === "derived_asset" ? "da" : "as"}:${l.assetId}`;
-      if (ids.has(`sb:${l.storyboardId}`) && ids.has(to)) edges.push({ from: `sb:${l.storyboardId}`, to });
+      if (ids.has(`sb:${l.storyboardId}`) && ids.has(to))
+        edges.push({ from: to, to: `sb:${l.storyboardId}` });
     }
     for (const l of tracksQ.data?.trackStoryboards ?? []) {
       if (ids.has(`tr:${l.videoTrackId}`) && ids.has(`sb:${l.storyboardId}`))
-        edges.push({ from: `tr:${l.videoTrackId}`, to: `sb:${l.storyboardId}` });
+        edges.push({ from: `sb:${l.storyboardId}`, to: `tr:${l.videoTrackId}` });
     }
 
     // Auto-layout: assets/derived left, storyboards middle, tracks right.
@@ -275,7 +291,10 @@ export function InfiniteCanvas({
     const up = (ev: MouseEvent) => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      persist({ ...saved, ...overrides }, { ...base, x: base.x + (ev.clientX - start.x), y: base.y + (ev.clientY - start.y) });
+      persist(
+        { ...saved, ...overrides },
+        { ...base, x: base.x + (ev.clientX - start.x), y: base.y + (ev.clientY - start.y) },
+      );
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -338,10 +357,10 @@ export function InfiniteCanvas({
   const fitView = () => {
     if (nodes.length === 0) return setView({ x: 0, y: 0, scale: 1 });
     const nodeH = NODE_W * aspectH(ratio) + 64;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
     for (const n of nodes) {
       const p = posOf(n.id);
       minX = Math.min(minX, p.x);
@@ -352,7 +371,10 @@ export function InfiniteCanvas({
     const rect = surfaceRef.current?.getBoundingClientRect();
     const cw = rect?.width ?? 800;
     const ch = rect?.height ?? 600;
-    const scale = Math.min(1, Math.max(0.2, Math.min(cw / (maxX - minX + 80), ch / (maxY - minY + 80))));
+    const scale = Math.min(
+      1,
+      Math.max(0.2, Math.min(cw / (maxX - minX + 80), ch / (maxY - minY + 80))),
+    );
     setView({ scale, x: 40 - minX * scale, y: 40 - minY * scale });
   };
 
@@ -400,12 +422,35 @@ export function InfiniteCanvas({
       api(`/api/projects/${projectId}/canvas/link`, { method: "POST", json: body }),
     onSuccess: invalidate,
   });
+  const unlink = useMutation({
+    mutationFn: (body: Record<string, unknown>) =>
+      api(`/api/projects/${projectId}/canvas/link`, { method: "DELETE", json: body }),
+    onSuccess: invalidate,
+  });
+  const reorderLinks = useMutation({
+    mutationFn: (body: Record<string, unknown>) =>
+      api(`/api/projects/${projectId}/canvas/link`, { method: "PATCH", json: body }),
+    onSuccess: invalidate,
+  });
+
+  const storyboardLinks = useMemo(() => {
+    const byBoard = new Map<string, StoryboardAssetLink[]>();
+    for (const link of storyboards.data?.storyboardAssets ?? []) {
+      byBoard.set(link.storyboardId, [...(byBoard.get(link.storyboardId) ?? []), link]);
+    }
+    for (const [key, value] of byBoard.entries()) {
+      byBoard.set(
+        key,
+        [...value].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+      );
+    }
+    return byBoard;
+  }, [storyboards.data]);
 
   function tryLink(fromId: string, toId: string) {
     const a = parseId(fromId);
     const b = parseId(toId);
-    const [sb, other] =
-      a.prefix === "sb" ? [a, b] : b.prefix === "sb" ? [b, a] : [null, null];
+    const [sb, other] = a.prefix === "sb" ? [a, b] : b.prefix === "sb" ? [b, a] : [null, null];
     if (sb && other && (other.prefix === "as" || other.prefix === "da")) {
       link.mutate({
         type: "storyboard_asset",
@@ -427,6 +472,7 @@ export function InfiniteCanvas({
     return { x: p.x + NODE_W / 2, y: p.y + nodeH / 2 };
   };
   const busy = generate.isPending || createAsset.isPending || link.isPending;
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-lg border border-edge bg-surface">
@@ -520,7 +566,10 @@ export function InfiniteCanvas({
               >
                 <div className="flex items-center gap-1 px-2 py-1">
                   <NodeKindDot kind={node.kind} />
-                  <span className="flex-1 truncate text-xs font-medium text-white" title={node.subtitle}>
+                  <span
+                    className="flex-1 truncate text-xs font-medium text-white"
+                    title={node.subtitle}
+                  >
                     {node.title}
                   </span>
                 </div>
@@ -534,29 +583,53 @@ export function InfiniteCanvas({
                   className="w-full rounded-none border-x-0"
                 />
                 {selected === node.id && (
-                  <div className="flex items-center gap-1 px-2 py-1">
-                    <button
-                      type="button"
-                      className="btn-ghost flex-1 justify-center px-1 py-1 text-[11px]"
-                      disabled={busy}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        generate.mutate(node);
-                      }}
-                    >
-                      {node.kind === "track" ? (
-                        <Film size={12} />
-                      ) : node.media.src ? (
-                        <RefreshCw size={12} />
-                      ) : (
-                        <ImageIcon size={12} />
-                      )}
-                      {node.kind === "track"
-                        ? t.generateVideo
-                        : node.media.src
-                          ? t.repaint
-                          : t.generateImage}
-                    </button>
+                  <div className="space-y-1 px-2 py-1">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        className="btn-ghost flex-1 justify-center px-1 py-1 text-[11px]"
+                        disabled={busy}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          generate.mutate(node);
+                        }}
+                      >
+                        {node.kind === "track" ? (
+                          <Film size={12} />
+                        ) : node.media.src ? (
+                          <RefreshCw size={12} />
+                        ) : (
+                          <ImageIcon size={12} />
+                        )}
+                        {node.kind === "track"
+                          ? t.generateVideo
+                          : node.media.src
+                            ? t.repaint
+                            : t.generateImage}
+                      </button>
+                    </div>
+                    {node.kind === "storyboard" && (
+                      <StoryboardAssetLinks
+                        links={storyboardLinks.get(node.refId) ?? []}
+                        nodeById={nodeById}
+                        busy={unlink.isPending || reorderLinks.isPending}
+                        onRemove={(assetId, assetKind) =>
+                          unlink.mutate({
+                            type: "storyboard_asset",
+                            storyboardId: node.refId,
+                            assetId,
+                            assetKind,
+                          })
+                        }
+                        onReorder={(refs) =>
+                          reorderLinks.mutate({
+                            type: "storyboard_asset_order",
+                            storyboardId: node.refId,
+                            refs,
+                          })
+                        }
+                      />
+                    )}
                   </div>
                 )}
                 {/* connect handle */}
@@ -572,6 +645,83 @@ export function InfiniteCanvas({
           })}
         </div>
       </div>
+    </div>
+  );
+}
+
+function StoryboardAssetLinks({
+  links,
+  nodeById,
+  busy,
+  onRemove,
+  onReorder,
+}: {
+  links: StoryboardAssetLink[];
+  nodeById: Map<string, CanvasNode>;
+  busy: boolean;
+  onRemove: (assetId: string, assetKind: "asset" | "derived_asset") => void;
+  onReorder: (refs: { assetId: string; assetKind: "asset" | "derived_asset" }[]) => void;
+}) {
+  if (links.length === 0) return null;
+  const refs = links.map((link) => ({
+    assetId: link.assetId,
+    assetKind: link.assetKind === "derived_asset" ? ("derived_asset" as const) : ("asset" as const),
+  }));
+  const move = (from: number, to: number) => {
+    const next = [...refs];
+    const item = next[from];
+    if (!item || to < 0 || to >= next.length) return;
+    next.splice(from, 1);
+    next.splice(to, 0, item);
+    onReorder(next);
+  };
+  return (
+    <div className="space-y-1 border-t border-edge pt-1">
+      {links.map((link, index) => {
+        const kind = link.assetKind === "derived_asset" ? "derived_asset" : "asset";
+        const nodeId = `${kind === "derived_asset" ? "da" : "as"}:${link.assetId}`;
+        const label = nodeById.get(nodeId)?.title ?? link.assetId;
+        return (
+          <div key={`${kind}:${link.assetId}`} className="flex items-center gap-1 text-[11px]">
+            <span className="min-w-0 flex-1 truncate text-zinc-400" title={label}>
+              {index + 1}. {label}
+            </span>
+            <button
+              type="button"
+              className="btn-ghost p-0.5"
+              disabled={busy || index === 0}
+              onClick={(e) => {
+                e.stopPropagation();
+                move(index, index - 1);
+              }}
+            >
+              <ArrowUp size={10} />
+            </button>
+            <button
+              type="button"
+              className="btn-ghost p-0.5"
+              disabled={busy || index === links.length - 1}
+              onClick={(e) => {
+                e.stopPropagation();
+                move(index, index + 1);
+              }}
+            >
+              <ArrowDown size={10} />
+            </button>
+            <button
+              type="button"
+              className="btn-ghost p-0.5 text-red-300"
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove(link.assetId, kind);
+              }}
+            >
+              <X size={10} />
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }
