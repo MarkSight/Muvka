@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -54,7 +54,7 @@ function run(command, args, options = {}) {
     cwd: options.cwd ?? ROOT_DIR,
     env: process.env,
     stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
-    shell: false,
+    shell: options.shell ?? false,
     encoding: "utf8",
   });
 
@@ -71,11 +71,11 @@ function capture(command, args) {
   return run(command, args, { capture: true }).stdout.trim();
 }
 
-function commandWorks(command, args = ["--version"]) {
+function commandWorks(command, args = ["--version"], options = {}) {
   const result = spawnSync(command, args, {
     cwd: ROOT_DIR,
     stdio: "ignore",
-    shell: false,
+    shell: options.shell ?? false,
   });
   return !result.error && result.status === 0;
 }
@@ -86,24 +86,39 @@ function requireCommand(command, hint) {
   }
 }
 
-function pnpmArgs(args) {
-  if (commandWorks("pnpm")) return ["pnpm", args];
-  if (commandWorks("corepack", ["--version"])) return ["corepack", ["pnpm", ...args]];
+function commandCandidates(command, platform = process.platform) {
+  return platform === "win32" ? [{ command, shell: true }] : [{ command, shell: false }];
+}
+
+export function resolvePnpmCommand(
+  args,
+  { platform = process.platform, commandWorks: works = commandWorks } = {},
+) {
+  for (const candidate of commandCandidates("pnpm", platform)) {
+    if (works(candidate.command, ["--version"], { shell: candidate.shell })) {
+      return [candidate.command, args, { shell: candidate.shell }];
+    }
+  }
+  for (const candidate of commandCandidates("corepack", platform)) {
+    if (works(candidate.command, ["--version"], { shell: candidate.shell })) {
+      return [candidate.command, ["pnpm", ...args], { shell: candidate.shell }];
+    }
+  }
   throw new Error("pnpm is required. Install pnpm or enable Corepack.");
 }
 
 function pnpm(args) {
-  const [command, commandArgs] = pnpmArgs(args);
-  run(command, commandArgs);
+  const [command, commandArgs, options] = resolvePnpmCommand(args);
+  run(command, commandArgs, options);
 }
 
 function spawnPnpm(args) {
-  const [command, commandArgs] = pnpmArgs(args);
+  const [command, commandArgs, options] = resolvePnpmCommand(args);
   return spawn(command, commandArgs, {
     cwd: ROOT_DIR,
     env: process.env,
     stdio: "inherit",
-    shell: false,
+    shell: options.shell,
   });
 }
 
@@ -124,6 +139,28 @@ function ensureGitAndGh() {
 function ensureDependencies() {
   if (!existsSync(resolve(ROOT_DIR, "node_modules"))) {
     throw new Error("Dependencies are missing. Choose option 1 first.");
+  }
+}
+
+export function electronInstallState(rootDir = ROOT_DIR) {
+  const electronDir = resolve(rootDir, "apps", "desktop", "node_modules", "electron");
+  const installScript = join(electronDir, "install.js");
+  return {
+    installed: existsSync(join(electronDir, "path.txt")),
+    installScript,
+  };
+}
+
+function ensureElectronInstalled() {
+  const state = electronInstallState();
+  if (state.installed) return;
+  if (!existsSync(state.installScript)) {
+    throw new Error("Electron is missing. Choose option 1 to install dependencies first.");
+  }
+  console.log("Repairing Electron install...");
+  run(process.execPath, [state.installScript], { cwd: dirname(state.installScript) });
+  if (!electronInstallState().installed) {
+    throw new Error("Electron failed to install correctly. Re-run option 1 to reinstall dependencies.");
   }
 }
 
@@ -225,6 +262,7 @@ async function waitForWeb() {
 async function startDesktop() {
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
+  ensureElectronInstalled();
   const web = spawnPnpm(["--filter", "@markartland/web", "dev"]);
   const stopWeb = () => {
     if (!web.killed) web.kill();
@@ -412,6 +450,7 @@ After rebase finishes, choose option 5 again.`);
 function packageInstaller() {
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
+  ensureElectronInstalled();
   validateWorkspace();
 
   if (process.platform === "darwin") {
@@ -477,8 +516,10 @@ async function main() {
   throw new Error(`Unknown command: ${command}`);
 }
 
-main().catch((error) => {
-  console.error("");
-  console.error(`ERROR: ${error.message}`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error("");
+    console.error(`ERROR: ${error.message}`);
+    process.exitCode = 1;
+  });
+}
