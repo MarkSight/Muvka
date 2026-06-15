@@ -5,6 +5,11 @@ import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
 import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
+import {
+  type AssetMentionCatalogItem,
+  renderAssetMentionParts,
+  resolveAssetLabel,
+} from "@markartland/shared/assetMentions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -276,7 +281,7 @@ function EpisodeStoryboardTable({
   });
 
   const rows = data.data?.storyboards ?? [];
-  const assetLabels = buildAssetLabelMap(
+  const assetCatalog = buildAssetMentionCatalog(
     assetsQ.data?.assets ?? [],
     assetsQ.data?.derivedAssets ?? [],
   );
@@ -333,13 +338,16 @@ function EpisodeStoryboardTable({
                   {cameraMovementLabel(row.videoDesc?.cameraMovement)}
                 </td>
                 <td className="px-3 py-2 leading-5">
-                  {row.visualPrompt || row.videoDesc?.characterAction || t.empty}
+                  <AssetMentionText
+                    text={row.visualPrompt || row.videoDesc?.characterAction || t.empty}
+                    catalog={assetCatalog}
+                  />
                 </td>
                 <td className="px-3 py-2 leading-5 text-zinc-400">{row.subtitle || t.empty}</td>
                 <td className="px-3 py-2">
                   <AssetRefChips
                     links={linksByStoryboard.get(row.id) ?? []}
-                    assetLabels={assetLabels}
+                    catalog={assetCatalog}
                   />
                 </td>
                 <td className="px-3 py-2">
@@ -382,7 +390,7 @@ function EpisodeStoryboardsPanel({
       ),
     refetchInterval: 5000,
   });
-  const assetLabels = buildAssetLabelMap(
+  const assetCatalog = buildAssetMentionCatalog(
     assetsQ.data?.assets ?? [],
     assetsQ.data?.derivedAssets ?? [],
   );
@@ -411,9 +419,12 @@ function EpisodeStoryboardsPanel({
             {row.sceneNo}-{row.order + 1}
           </span>
           <span className="flex-1 truncate text-zinc-300" title={row.visualPrompt}>
-            {row.visualPrompt || row.subtitle || t.empty}
+            <AssetMentionText
+              text={row.visualPrompt || row.subtitle || t.empty}
+              catalog={assetCatalog}
+            />
           </span>
-          <AssetRefChips links={linksByStoryboard.get(row.id) ?? []} assetLabels={assetLabels} />
+          <AssetRefChips links={linksByStoryboard.get(row.id) ?? []} catalog={assetCatalog} />
           <span className="text-xs text-zinc-500">
             {t.duration}: {row.durationSec}s
           </span>
@@ -620,25 +631,60 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
 
 /* ── shared bits ────────────────────────────────────────────────────────── */
 
-function buildAssetLabelMap(assets: Asset[], derivedAssets: DerivedAsset[]) {
-  const map = new Map<string, { name: string; type: string }>();
+function buildAssetMentionCatalog(
+  assets: Asset[],
+  derivedAssets: DerivedAsset[],
+): AssetMentionCatalogItem[] {
+  const catalog: AssetMentionCatalogItem[] = [];
   const baseById = new Map(assets.map((asset) => [asset.id, asset]));
-  for (const asset of assets) map.set(`asset:${asset.id}`, { name: asset.name, type: asset.type });
+  for (const asset of assets) {
+    catalog.push({ assetId: asset.id, assetKind: "asset", name: asset.name, type: asset.type });
+  }
   for (const derived of derivedAssets) {
-    map.set(`derived_asset:${derived.id}`, {
+    catalog.push({
+      assetId: derived.id,
+      assetKind: "derived_asset",
       name: derived.name,
       type: baseById.get(derived.baseAssetId)?.type ?? derived.kind,
     });
   }
-  return map;
+  return catalog;
+}
+
+function AssetMentionText({
+  text,
+  catalog,
+}: {
+  text: string;
+  catalog: AssetMentionCatalogItem[];
+}) {
+  const parts = renderAssetMentionParts(text, catalog);
+  if (parts.length === 0) return text;
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.type === "mention" ? (
+          <mark
+            key={`${part.assetKind}:${part.assetId}:${index}`}
+            className="rounded bg-accent/25 px-1 py-0.5 text-accent"
+            title={part.assetId}
+          >
+            {part.text}
+          </mark>
+        ) : (
+          <span key={`text:${part.text}`}>{part.text}</span>
+        ),
+      )}
+    </>
+  );
 }
 
 function AssetRefChips({
   links,
-  assetLabels,
+  catalog,
 }: {
   links: StoryboardAssetLink[];
-  assetLabels: Map<string, { name: string; type: string }>;
+  catalog: AssetMentionCatalogItem[];
 }) {
   const { t } = useI18n();
   if (links.length === 0) {
@@ -650,7 +696,7 @@ function AssetRefChips({
         .sort((a, b) => a.order - b.order)
         .map((link) => {
           const kind = link.assetKind === "derived_asset" ? "derived_asset" : "asset";
-          const label = assetLabels.get(`${kind}:${link.assetId}`);
+          const label = resolveAssetLabel(link.assetId, kind, catalog);
           return (
             <span
               key={`${kind}:${link.assetId}`}

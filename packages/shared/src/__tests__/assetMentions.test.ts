@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   compileStoryboardImagePrompt,
   parseAssetMentions,
+  renderAssetMentionParts,
+  resolveAssetLabel,
   resolveStoryboardAssetRefs,
 } from "../assetMentions.js";
 
@@ -38,6 +40,34 @@ describe("asset mention helpers", () => {
     expect(parseAssetMentions("@[asset:missing]", catalog)).toEqual({
       refs: [],
       unresolved: ["missing"],
+    });
+  });
+
+  it("renders known asset mentions as display names without technical syntax", () => {
+    const parts = renderAssetMentionParts(
+      "@[asset:ast_role] enters @[asset:dst_blood] near @[asset:missing]",
+      catalog,
+    );
+
+    expect(parts).toEqual([
+      { type: "mention", text: "林晚", assetId: "ast_role", assetKind: "asset" },
+      { type: "text", text: " enters " },
+      {
+        type: "mention",
+        text: "林晚·染血",
+        assetId: "dst_blood",
+        assetKind: "derived_asset",
+      },
+      { type: "text", text: " near missing" },
+    ]);
+  });
+
+  it("resolves labels by id even when stored asset kind is stale", () => {
+    expect(resolveAssetLabel("dst_blood", "asset", catalog)).toEqual({
+      assetId: "dst_blood",
+      name: "林晚·染血",
+      type: "character",
+      assetKind: "derived_asset",
     });
   });
 
