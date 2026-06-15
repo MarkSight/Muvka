@@ -27,11 +27,12 @@ function aspectRatio(ratio: string): string {
 }
 
 /** Remote/data/blob URLs load directly; local paths route through the media API. */
-function resolveSrc(projectId: string, src: string | null | undefined): string | null {
+export function resolveMediaSrc(projectId: string, src: string | null | undefined): string | null {
   if (!src) return null;
   if (/^(https?:|data:|blob:)/i.test(src)) return src;
   return `/api/projects/${projectId}/media?path=${encodeURIComponent(src)}`;
 }
+const resolveSrc = resolveMediaSrc;
 
 /**
  * Uniform image/video/audio preview with a generated-or-stub fallback. When no
@@ -46,6 +47,7 @@ export function MediaPreview({
   state,
   alt,
   className = "",
+  onClick,
 }: {
   projectId: string;
   src: string | null | undefined;
@@ -54,6 +56,8 @@ export function MediaPreview({
   state?: string;
   alt?: string;
   className?: string;
+  /** when set on an image, the thumbnail becomes clickable (e.g. open a lightbox) */
+  onClick?: () => void;
 }) {
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
@@ -100,11 +104,13 @@ export function MediaPreview({
           />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
+          // biome-ignore lint/a11y/useKeyWithClickEvents: thumbnail zoom is a convenience; the asset card stays keyboard-operable
           <img
             src={url}
             alt={alt ?? ""}
-            className="h-full w-full object-cover"
+            className={`h-full w-full object-cover ${onClick ? "cursor-zoom-in" : ""}`}
             onError={() => setFailed(true)}
+            onClick={onClick}
           />
         )
       ) : (

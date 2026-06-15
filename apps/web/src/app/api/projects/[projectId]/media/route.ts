@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
+import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { defaultDataDir } from "@markartland/db";
+import { allowedMediaRoots } from "@/lib/server/storage";
 import { NextResponse } from "next/server";
 
 /**
@@ -37,14 +38,17 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const raw = new URL(req.url).searchParams.get("path");
   if (!raw) return NextResponse.json({ error: "missing_path" }, { status: 400 });
 
-  const root = realpathSync(defaultDataDir());
+  // Serve only from the app data dir or the (possibly custom) storage root, so
+  // a crafted `path` can't escape to arbitrary files.
+  const { db } = serverContext();
+  const roots = allowedMediaRoots(db);
   let full: string;
   try {
     full = realpathSync(resolve(raw));
   } catch {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
-  if (full !== root && !full.startsWith(root + sep)) {
+  if (!roots.some((root) => full === root || full.startsWith(root + sep))) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
   if (!existsSync(full) || !statSync(full).isFile()) {

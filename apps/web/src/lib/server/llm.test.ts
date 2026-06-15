@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import { describe, expect, it } from "vitest";
 import { encodeModelRef, resolveTextModelCandidate } from "./llm";
 
 const defs: ProviderDef[] = [
@@ -9,6 +9,8 @@ const defs: ProviderDef[] = [
     name: "DeepSeek",
     description: "",
     transport: "openai_compatible",
+    defaultConcurrency: 4,
+    defaultRateLimitPerMin: 0,
     inputs: [],
     endpoints: {
       baseUrl: "https://api.deepseek.com/v1",
@@ -35,6 +37,8 @@ const defs: ProviderDef[] = [
     name: "LM Studio",
     description: "",
     transport: "openai_compatible",
+    defaultConcurrency: 4,
+    defaultRateLimitPerMin: 0,
     inputs: [],
     endpoints: {
       baseUrl: "http://127.0.0.1:1234/v1",
@@ -61,6 +65,8 @@ const configs: ProviderConfig[] = defs.map((def) => ({
   id: `cfg_${def.id}`,
   providerId: def.id,
   enabled: true,
+  concurrency: null,
+  rateLimitPerMin: null,
   inputValues: {},
   enabledModels: [],
   lastTestAt: null,

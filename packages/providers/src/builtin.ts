@@ -21,6 +21,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
   {
     id: "openai-compatible",
     version: "1.0",
+    defaultConcurrency: 4,
+    defaultRateLimitPerMin: 0,
     name: "OpenAI-Compatible",
     description: "Any OpenAI-compatible endpoint (bring your own key and base URL)",
     transport: "openai_compatible",
@@ -47,6 +49,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
   {
     id: "anthropic",
     version: "1.0",
+    defaultConcurrency: 4,
+    defaultRateLimitPerMin: 50,
     name: "Claude",
     description: "Anthropic Claude models with prompt caching",
     transport: "anthropic",
@@ -82,6 +86,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
   {
     id: "deepseek",
     version: "1.0",
+    defaultConcurrency: 4,
+    defaultRateLimitPerMin: 60,
     name: "DeepSeek",
     description: "DeepSeek chat and reasoner models",
     transport: "openai_compatible",
@@ -117,6 +123,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
   {
     id: "kimi",
     version: "1.0",
+    defaultConcurrency: 4,
+    defaultRateLimitPerMin: 60,
     name: "Kimi",
     description: "Moonshot Kimi models",
     transport: "openai_compatible",
@@ -143,6 +151,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
   {
     id: "openrouter",
     version: "1.0",
+    defaultConcurrency: 4,
+    defaultRateLimitPerMin: 0,
     name: "OpenRouter",
     description: "Aggregated routing across many models",
     transport: "openai_compatible",
@@ -169,6 +179,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
   {
     id: "lmstudio",
     version: "1.0",
+    defaultConcurrency: 1,
+    defaultRateLimitPerMin: 0,
     name: "LM Studio",
     description: "Local LM Studio server (OpenAI-compatible, no API key needed)",
     transport: "openai_compatible",
@@ -198,6 +210,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
   {
     id: "comfyui",
     version: "1.0",
+    defaultConcurrency: 1,
+    defaultRateLimitPerMin: 0,
     name: "ComfyUI",
     description: "Local ComfyUI server — image/video generation via workflow API files",
     transport: "comfyui",
@@ -232,6 +246,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
   {
     id: "generic-image",
     version: "1.0",
+    defaultConcurrency: 3,
+    defaultRateLimitPerMin: 0,
     name: "Generic Image API",
     description: "Async image generation endpoint (submit + poll), OpenAI-images compatible",
     transport: "generic_async_job",
@@ -256,6 +272,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
   {
     id: "generic-video",
     version: "1.0",
+    defaultConcurrency: 2,
+    defaultRateLimitPerMin: 0,
     name: "Generic Video API",
     description: "Async video generation endpoint (submit + poll)",
     transport: "generic_async_job",
@@ -303,6 +321,8 @@ export const BUILTIN_PROVIDERS: ProviderDef[] = [
   {
     id: "generic-tts",
     version: "1.0",
+    defaultConcurrency: 3,
+    defaultRateLimitPerMin: 0,
     name: "Generic TTS API",
     description: "Text-to-speech endpoint with a declared voice list",
     transport: "generic_tts",

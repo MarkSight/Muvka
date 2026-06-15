@@ -36,6 +36,13 @@
       "when": 1781451746758,
       "tag": "0004_supreme_demogoblin",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1781486668533,
+      "tag": "0005_chilly_shooting_star",
+      "breakpoints": true
     }
   ]
 }

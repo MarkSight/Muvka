@@ -39,23 +39,37 @@ async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name:
 }
 
 /** Upload one image to ComfyUI's input store; returns the name LoadImage expects. */
-async function uploadImage(baseUrl: string, pathOrUrl: string): Promise<string> {
+async function uploadImage(
+  baseUrl: string,
+  pathOrUrl: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const { bytes, name } = await loadBytes(pathOrUrl);
   const form = new FormData();
   form.append("image", new Blob([bytes]), name);
   form.append("overwrite", "true");
-  const res = await fetch(`${trimBase(baseUrl)}/upload/image`, { method: "POST", body: form });
+  const res = await fetch(`${trimBase(baseUrl)}/upload/image`, {
+    method: "POST",
+    body: form,
+    signal,
+  });
   if (!res.ok) throw new Error(`ComfyUI image upload failed (${res.status})`);
   const data = (await res.json()) as { name?: string; subfolder?: string };
   if (!data.name) throw new Error("ComfyUI upload returned no name");
   return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
 }
 
-async function queuePrompt(baseUrl: string, graph: ComfyGraph, clientId: string): Promise<string> {
+async function queuePrompt(
+  baseUrl: string,
+  graph: ComfyGraph,
+  clientId: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const res = await fetch(`${trimBase(baseUrl)}/prompt`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ prompt: graph, client_id: clientId }),
+    signal,
   });
   if (!res.ok)
     throw new Error(`ComfyUI rejected the workflow (${res.status}): ${await res.text()}`);
@@ -73,11 +87,15 @@ async function pollHistory(
   baseUrl: string,
   promptId: string,
   outputNodeId?: string,
+  signal?: AbortSignal,
 ): Promise<ComfyOutputRef> {
   const deadline = Date.now() + POLL_TIMEOUT_MS;
   while (Date.now() < deadline) {
+    if (signal?.aborted) throw new Error("cancelled");
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-    const res = await fetch(`${trimBase(baseUrl)}/history/${encodeURIComponent(promptId)}`);
+    const res = await fetch(`${trimBase(baseUrl)}/history/${encodeURIComponent(promptId)}`, {
+      signal,
+    });
     if (!res.ok) continue;
     const history = (await res.json()) as Record<string, unknown>;
     const entry = history[promptId] as { status?: { status_str?: string } } | undefined;
@@ -98,6 +116,7 @@ export async function runComfyJob(
   baseUrl: string,
   workflowJson: string,
   intent: GenerationIntent,
+  signal?: AbortSignal,
 ): Promise<string> {
   if (!baseUrl) throw new Error("ComfyUI base URL is not configured");
   let graph: ComfyGraph;
@@ -109,12 +128,22 @@ export async function runComfyJob(
   const mapping = analyzeComfyWorkflow(graph);
   const projection = project(intent, inputContractFromComfy(mapping));
   if (!projection.feasible) {
+    const needed = mapping.imagePaths.length;
+    const provided = intent.material.filter((m) => m.role === "identity_ref").length;
+    if (needed > 0 && projection.gaps.includes("identity_ref")) {
+      const plural = needed === 1 ? "" : "s";
+      throw new Error(
+        `This workflow needs ${needed} reference image${plural}, but ${provided} ${
+          provided === 1 ? "was" : "were"
+        } provided. Attach the missing reference image${plural}.`,
+      );
+    }
     throw new Error(`This workflow still needs ${projection.gaps.join(", ")}.`);
   }
 
   const localImages = (projection.payload.images as string[] | undefined) ?? [];
   const imageNames: string[] = [];
-  for (const path of localImages) imageNames.push(await uploadImage(baseUrl, path));
+  for (const path of localImages) imageNames.push(await uploadImage(baseUrl, path, signal));
 
   const submitGraph = applyWorkflowInputs(graph, mapping, {
     prompt: String(projection.payload.prompt ?? ""),
@@ -125,7 +154,7 @@ export async function runComfyJob(
   });
 
   const clientId = crypto.randomUUID();
-  const promptId = await queuePrompt(baseUrl, submitGraph, clientId);
-  const ref = await pollHistory(baseUrl, promptId, mapping.outputNodeId);
+  const promptId = await queuePrompt(baseUrl, submitGraph, clientId, signal);
+  const ref = await pollHistory(baseUrl, promptId, mapping.outputNodeId, signal);
   return comfyViewUrl(baseUrl, ref);
 }

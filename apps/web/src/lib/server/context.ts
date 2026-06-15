@@ -8,6 +8,7 @@ import {
 } from "@markartland/db";
 import { BUILTIN_DIRECTOR_STYLES, BUILTIN_GENRE_STRATEGIES } from "@markartland/skills";
 import { TaskCenter } from "@markartland/tasks";
+import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
 import { registerWorkers } from "./workers";
 
 /**
@@ -34,11 +35,19 @@ export function serverContext(): ServerContext {
   migrateLegacyEpisodeData(db);
   seedLibraries(db);
 
-  const taskCenter = new TaskCenter(db, { pollMs: 1500, concurrency: 3 });
+  // Each model connection is a managed pool; the scheduler reads per-provider
+  // concurrency/rate/health live via this policy. maxConcurrency is the overall
+  // safety cap across all pools.
+  const taskCenter = new TaskCenter(db, {
+    pollMs: 1500,
+    maxConcurrency: 16,
+    policy: buildPoolPolicy(db),
+  });
   // Without registered workers the center polls forever and every task stays
   // "pending" — registration must happen before the loop starts.
   registerWorkers(db, taskCenter);
   taskCenter.start();
+  startHealthLoop(db);
 
   globalRef.__markartland = { db, taskCenter };
   return globalRef.__markartland;

@@ -566,6 +566,9 @@ export const providerConfigs = sqliteTable("provider_configs", {
     .$type<Record<string, string>>()
     .default({}),
   enabledModels: text("enabled_models", { mode: "json" }).notNull().$type<string[]>().default([]),
+  /** scheduler pool overrides; null → fall back to the provider def defaults */
+  concurrency: integer("concurrency"),
+  rateLimitPerMin: integer("rate_limit_per_min"),
   lastTestAt: integer("last_test_at"),
   lastTestOk: integer("last_test_ok", { mode: "boolean" }),
 });

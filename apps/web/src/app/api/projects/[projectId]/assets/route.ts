@@ -1,3 +1,4 @@
+import { reconcileProjectAssets } from "@/lib/server/assetReconcile";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { assets, derivedAssets, scriptEpisodeAssets, scriptEpisodes } from "@markartland/db";
@@ -18,6 +19,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const scriptEpisodeId = new URL(req.url).searchParams.get("scriptEpisodeId");
 
   const { db } = serverContext();
+  // Self-heal: reset assets whose local media was deleted back to "Not Generated".
+  reconcileProjectAssets(db, projectId);
   if (!scriptEpisodeId) {
     const baseAssets = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
     const derived = db

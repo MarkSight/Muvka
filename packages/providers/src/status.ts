@@ -19,7 +19,11 @@ export async function checkConnection(
   def: ProviderDef,
   config: ProviderConfig,
   fetchImpl: typeof fetch = fetch,
-  timeoutMs = 2000,
+  // Generous default: local servers may live on a slow/remote link (e.g. a
+  // ComfyUI box reached over Tailscale), where a 2s probe spuriously reports
+  // "disconnected". 10s tolerates a sluggish first response without hanging
+  // the sidebar indefinitely.
+  timeoutMs = 10000,
 ): Promise<ConnectionStatus> {
   const base = { providerId: def.id, providerName: def.name };
   const baseUrl = (config.inputValues.baseUrl || def.endpoints.baseUrl).replace(/\/$/, "");

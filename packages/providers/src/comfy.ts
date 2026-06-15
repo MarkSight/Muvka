@@ -17,6 +17,27 @@ export interface ComfyNode {
 }
 export type ComfyGraph = Record<string, ComfyNode>;
 
+/**
+ * A ReferenceLatent "ladder": the additive reference-image structure used by
+ * Flux-style edit/reference workflows. A base text→image graph (CLIPTextEncode
+ * positive/negative) is extended by N stacked ReferenceLatent groups, each
+ * group adding one image and rewiring the sampler's conditioning one rung
+ * deeper. Detecting it lets the engine run the SAME workflow with 0..N images:
+ * point the sampler at the rung matching the supplied count and the unused
+ * groups fall away. Mirrors the standard vendor's getWorkflowJson by-count
+ * construction, but derived from the graph instead of hand-coded node ids.
+ */
+export interface ComfyReferenceChain {
+  samplerNodeId: string;
+  positiveKey: string;
+  negativeKey: string;
+  /** conditioning node to wire into the sampler for k images; index 0..capacity */
+  positiveByCount: string[];
+  negativeByCount: string[];
+  /** the image-loader node for each group, in reference order; length = capacity */
+  imageLoaders: string[];
+}
+
 /** Where the engine injects each value, discovered from the graph. */
 export interface ComfyWorkflowMapping {
   kind: "image" | "video";
@@ -30,6 +51,8 @@ export interface ComfyWorkflowMapping {
   seedPaths: string[];
   /** the Save/Create node whose outputs hold the result file */
   outputNodeId?: string;
+  /** present when the graph degrades to 0..N images via a ReferenceLatent ladder */
+  referenceChain?: ComfyReferenceChain;
 }
 
 const NEGATIVE_RE = /neg|负/i;
@@ -92,20 +115,139 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     durationPath,
     seedPaths,
     outputNodeId,
+    referenceChain: detectReferenceChain(graph, imagePaths.length),
   };
 }
 
-/** A ComfyUI workflow's input contract: capacity is the number of LoadImage nodes. */
+const SAMPLER_CLASSES = ["KSampler", "KSamplerAdvanced", "SamplerCustom", "SamplerCustomAdvanced"];
+const IMAGE_LOADER_CLASSES = ["LoadImage", "easy loadImageBase64"];
+
+/** A node input shaped like a graph edge `[nodeId, slot]` → the source node id. */
+function linkTarget(value: unknown): string | undefined {
+  return Array.isArray(value) && typeof value[0] === "string" ? value[0] : undefined;
+}
+
+/**
+ * Walk the conditioning input backwards from `startId`, collecting the
+ * ReferenceLatent rungs down to the base CLIPTextEncode. Returns the rungs in
+ * by-count order: index 0 = base (no images), index k = the terminal to feed
+ * the sampler when k reference images are used.
+ */
+function conditioningLadder(graph: ComfyGraph, startId: string | undefined): string[] {
+  const rungs: string[] = [];
+  const seen = new Set<string>();
+  let cur = startId;
+  while (cur && graph[cur] && !seen.has(cur)) {
+    seen.add(cur);
+    rungs.push(cur);
+    if (graph[cur]?.class_type !== "ReferenceLatent") break;
+    cur = linkTarget(graph[cur]?.inputs.conditioning);
+  }
+  return rungs.reverse();
+}
+
+/** From a ReferenceLatent's latent input, find the image-loader feeding it. */
+function loaderForRung(graph: ComfyGraph, rungId: string): string | undefined {
+  const start = linkTarget(graph[rungId]?.inputs.latent);
+  if (!start) return undefined;
+  const seen = new Set<string>();
+  const stack = [start];
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (!id || seen.has(id) || !graph[id]) continue;
+    seen.add(id);
+    if (IMAGE_LOADER_CLASSES.includes(graph[id]?.class_type ?? "")) return id;
+    for (const v of Object.values(graph[id]?.inputs ?? {})) {
+      const t = linkTarget(v);
+      if (t) stack.push(t);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Detect the additive ReferenceLatent ladder (see ComfyReferenceChain). Returns
+ * undefined unless the positive/negative chains, image loaders and capacity all
+ * line up — so a plain LoadImage workflow (no ladder) is left to the
+ * fill-every-slot path.
+ */
+function detectReferenceChain(
+  graph: ComfyGraph,
+  capacity: number,
+): ComfyReferenceChain | undefined {
+  if (capacity === 0) return undefined;
+  const samplerNodeId = Object.keys(graph)
+    .filter((id) => SAMPLER_CLASSES.includes(graph[id]?.class_type ?? ""))
+    .find((id) => {
+      const inp = graph[id]?.inputs ?? {};
+      return linkTarget(inp.positive) && linkTarget(inp.negative);
+    });
+  if (!samplerNodeId) return undefined;
+
+  const sampler = graph[samplerNodeId];
+  if (!sampler) return undefined;
+  const positiveByCount = conditioningLadder(graph, linkTarget(sampler.inputs.positive));
+  const negativeByCount = conditioningLadder(graph, linkTarget(sampler.inputs.negative));
+
+  // Exactly `capacity` rungs above each base, both chains equal depth.
+  if (positiveByCount.length !== capacity + 1) return undefined;
+  if (negativeByCount.length !== capacity + 1) return undefined;
+
+  const imageLoaders: string[] = [];
+  for (let k = 1; k <= capacity; k += 1) {
+    const loader = loaderForRung(graph, positiveByCount[k] ?? "");
+    if (!loader) return undefined;
+    imageLoaders.push(loader);
+  }
+
+  return {
+    samplerNodeId,
+    positiveKey: "positive",
+    negativeKey: "negative",
+    positiveByCount,
+    negativeByCount,
+    imageLoaders,
+  };
+}
+
+/** Drop every node not reachable from the output, following graph edges. */
+function pruneUnreachable(graph: ComfyGraph, outputNodeId?: string): void {
+  if (!outputNodeId || !graph[outputNodeId]) return;
+  const keep = new Set<string>();
+  const stack = [outputNodeId];
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (!id || keep.has(id) || !graph[id]) continue;
+    keep.add(id);
+    for (const v of Object.values(graph[id]?.inputs ?? {})) {
+      const t = linkTarget(v);
+      if (t) stack.push(t);
+    }
+  }
+  for (const id of Object.keys(graph)) if (!keep.has(id)) delete graph[id];
+}
+
+/**
+ * A ComfyUI workflow's input contract. Capacity is the LoadImage count. The
+ * floor depends on the topology: a ReferenceLatent-ladder workflow ADAPTS down
+ * to text→image, so references are optional (min 0). A plain LoadImage workflow
+ * can't drop a slot — every LoadImage feeds the output and ComfyUI rejects any
+ * with a missing file — so all are required (min = capacity), failing fast with
+ * a clear message instead of a raw 400.
+ */
 export function inputContractFromComfy(mapping: ComfyWorkflowMapping): InputContract {
+  const capacity = mapping.imagePaths.length;
+  const adaptable = mapping.referenceChain !== undefined;
   return InputContractSchema.parse({
     kind: mapping.kind,
     slots:
-      mapping.imagePaths.length > 0
+      capacity > 0
         ? [
             {
               role: "identity_ref",
-              min: 0,
-              max: mapping.imagePaths.length,
+              required: !adaptable,
+              min: adaptable ? 0 : capacity,
+              max: capacity,
               field: "images",
               as: "url_array",
             },
@@ -148,17 +290,46 @@ export function applyWorkflowInputs(
 ): ComfyGraph {
   const clone = structuredClone(graph);
   if (values.prompt && mapping.promptPath) setByPath(clone, mapping.promptPath, values.prompt);
-  for (let i = 0; i < (values.imageNames?.length ?? 0); i += 1) {
-    const path = mapping.imagePaths[i];
-    const name = values.imageNames?.[i];
-    if (path && name) setByPath(clone, path, name);
+
+  const names = values.imageNames ?? [];
+  const chain = mapping.referenceChain;
+  if (chain) {
+    // Adaptive ladder: wire the sampler to the rung matching the supplied
+    // count, fill only those loaders, and drop the unused groups so a 3-image
+    // workflow runs as text→image (0), single, double, or triple reference.
+    const n = Math.min(names.length, chain.imageLoaders.length);
+    setByPath(clone, `${chain.samplerNodeId}.inputs.${chain.positiveKey}`, [
+      chain.positiveByCount[n],
+      0,
+    ]);
+    setByPath(clone, `${chain.samplerNodeId}.inputs.${chain.negativeKey}`, [
+      chain.negativeByCount[n],
+      0,
+    ]);
+    for (let i = 0; i < n; i += 1) {
+      const node = clone[chain.imageLoaders[i] ?? ""];
+      const name = names[i];
+      if (!node || !name) continue;
+      if (node.class_type === "easy loadImageBase64") node.inputs.base64_data = name;
+      else node.inputs.image = name;
+    }
+  } else {
+    for (let i = 0; i < names.length; i += 1) {
+      const path = mapping.imagePaths[i];
+      const name = names[i];
+      if (path && name) setByPath(clone, path, name);
+    }
   }
+
   if (values.durationSec !== undefined && mapping.durationPath) {
     setByPath(clone, mapping.durationPath, values.durationSec);
   }
   if (values.seed !== undefined) {
     for (const path of mapping.seedPaths) setByPath(clone, path, values.seed);
   }
+  // Pruning last keeps the sampler (and its seed) but removes the now-orphaned
+  // reference groups — the same minimal graph the reference vendor builds.
+  if (chain) pruneUnreachable(clone, mapping.outputNodeId);
   return clone;
 }
 

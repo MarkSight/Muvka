@@ -103,6 +103,14 @@ export const ProviderDefSchema = z.object({
     })
     .default({}),
   models: z.array(ModelDefSchema).default([]),
+  /**
+   * Default execution-pool limits for the centralized scheduler. Local servers
+   * (ComfyUI, LM Studio) default to 1 — serialize, never hammer one GPU; remote
+   * APIs allow more parallelism. 0 rpm = unlimited rate. Users override both per
+   * connection in Settings → Model Connections.
+   */
+  defaultConcurrency: z.number().int().positive().default(3),
+  defaultRateLimitPerMin: z.number().int().nonnegative().default(0),
 });
 export type ProviderDef = z.infer<typeof ProviderDefSchema>;
 
@@ -114,6 +122,10 @@ export const ProviderConfigSchema = z.object({
   inputValues: z.record(z.string()).default({}),
   /** which models the user enabled, keyed by modelName */
   enabledModels: z.array(z.string()).default([]),
+  /** override of the provider's default pool concurrency; null = use the default */
+  concurrency: z.number().int().positive().nullable().default(null),
+  /** override of the provider's default requests/min (0 = unlimited); null = default */
+  rateLimitPerMin: z.number().int().nonnegative().nullable().default(null),
   lastTestAt: z.number().nullable().default(null),
   lastTestOk: z.boolean().nullable().default(null),
 });

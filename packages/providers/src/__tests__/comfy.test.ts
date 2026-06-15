@@ -92,9 +92,11 @@ describe("analyzeComfyWorkflow — auto-detect injection points", () => {
 });
 
 describe("inputContractFromComfy — capacity follows LoadImage count", () => {
-  it("image workflow accepts up to 3 references", () => {
+  it("plain LoadImage workflow (no ladder) requires every slot filled", () => {
     const c = inputContractFromComfy(analyzeComfyWorkflow(imageGraph));
     expect(c.slots[0]?.max).toBe(3);
+    expect(c.slots[0]?.min).toBe(3);
+    expect(c.slots[0]?.required).toBe(true);
   });
 
   it("projecting 5 refs onto the 3-image workflow caps to 3", () => {
@@ -104,7 +106,146 @@ describe("inputContractFromComfy — capacity follows LoadImage count", () => {
       material: ["a", "b", "c", "d", "e"].map((v) => ({ role: "identity_ref", value: v })),
     });
     const r = project(intent, inputContractFromComfy(analyzeComfyWorkflow(imageGraph)));
+    expect(r.feasible).toBe(true);
     expect(r.payload.images).toEqual(["a", "b", "c"]);
+  });
+
+  it("a plain LoadImage workflow is INFEASIBLE when too few images are supplied", () => {
+    const intent: GenerationIntent = GenerationIntentSchema.parse({
+      modality: "image",
+      content: { text: "a brand-new character" },
+      material: [],
+    });
+    const r = project(intent, inputContractFromComfy(analyzeComfyWorkflow(imageGraph)));
+    expect(r.feasible).toBe(false);
+    expect(r.gaps).toContain("identity_ref");
+  });
+});
+
+/* A Flux2-style ReferenceLatent ladder (the "三图参考" topology): a text→image
+   base (108 positive / 109 negative) extended by three additive image groups,
+   the sampler consuming the deepest rung. Mirrors the imported sample. */
+const ladderGraph: ComfyGraph = {
+  "107": { class_type: "CLIPLoader", inputs: { clip_name: "x" } },
+  "108": {
+    class_type: "CLIPTextEncode",
+    inputs: { text: "base", clip: ["107", 0] },
+    _meta: { title: "CLIP Text Encode (Positive Prompt)" },
+  },
+  "109": {
+    class_type: "CLIPTextEncode",
+    inputs: { text: "", clip: ["107", 0] },
+    _meta: { title: "CLIP Text Encode (Negative Prompt)" },
+  },
+  "110": { class_type: "VAELoader", inputs: { vae_name: "v" } },
+  "128": { class_type: "EmptyFlux2LatentImage", inputs: { width: 1280, height: 720 } },
+  "197": { class_type: "UNETLoader", inputs: { unet_name: "u" } },
+  "76": { class_type: "LoadImage", inputs: { image: "stale1.jpg" }, _meta: { title: "加载图像" } },
+  "112": { class_type: "ImageScaleToTotalPixels", inputs: { image: ["76", 0], megapixels: 1 } },
+  "116": { class_type: "VAEEncode", inputs: { pixels: ["112", 0], vae: ["110", 0] } },
+  "117": {
+    class_type: "ReferenceLatent",
+    inputs: { conditioning: ["108", 0], latent: ["116", 0] },
+  },
+  "115": {
+    class_type: "ReferenceLatent",
+    inputs: { conditioning: ["109", 0], latent: ["116", 0] },
+  },
+  "164": { class_type: "LoadImage", inputs: { image: "stale2.jpg" }, _meta: { title: "加载图像" } },
+  "165": { class_type: "ImageScaleToTotalPixels", inputs: { image: ["164", 0], megapixels: 1 } },
+  "163": { class_type: "VAEEncode", inputs: { pixels: ["165", 0], vae: ["110", 0] } },
+  "166": {
+    class_type: "ReferenceLatent",
+    inputs: { conditioning: ["117", 0], latent: ["163", 0] },
+  },
+  "167": {
+    class_type: "ReferenceLatent",
+    inputs: { conditioning: ["115", 0], latent: ["163", 0] },
+  },
+  "179": { class_type: "LoadImage", inputs: { image: "stale3.jpg" }, _meta: { title: "加载图像" } },
+  "176": { class_type: "ImageScaleToTotalPixels", inputs: { image: ["179", 0], megapixels: 1 } },
+  "178": { class_type: "VAEEncode", inputs: { pixels: ["176", 0], vae: ["110", 0] } },
+  "180": {
+    class_type: "ReferenceLatent",
+    inputs: { conditioning: ["166", 0], latent: ["178", 0] },
+  },
+  "182": {
+    class_type: "ReferenceLatent",
+    inputs: { conditioning: ["167", 0], latent: ["178", 0] },
+  },
+  "146": {
+    class_type: "KSampler",
+    inputs: {
+      seed: 5,
+      steps: 6,
+      model: ["197", 0],
+      positive: ["180", 0],
+      negative: ["182", 0],
+      latent_image: ["128", 0],
+    },
+    _meta: { title: "K采样器" },
+  },
+  "104": { class_type: "VAEDecode", inputs: { samples: ["146", 0], vae: ["110", 0] } },
+  "195": { class_type: "SaveImage", inputs: { images: ["104", 0] }, _meta: { title: "保存图像" } },
+};
+
+describe("ReferenceLatent ladder — one workflow, 0..N images", () => {
+  it("detects the by-count conditioning chains and per-group loaders", () => {
+    const chain = analyzeComfyWorkflow(ladderGraph).referenceChain;
+    expect(chain?.samplerNodeId).toBe("146");
+    expect(chain?.positiveByCount).toEqual(["108", "117", "166", "180"]);
+    expect(chain?.negativeByCount).toEqual(["109", "115", "167", "182"]);
+    expect(chain?.imageLoaders).toEqual(["76", "164", "179"]);
+  });
+
+  it("a ladder workflow makes references OPTIONAL (text→image at 0 images)", () => {
+    const c = inputContractFromComfy(analyzeComfyWorkflow(ladderGraph));
+    expect(c.slots[0]?.required).toBe(false);
+    expect(c.slots[0]?.min).toBe(0);
+    expect(c.slots[0]?.max).toBe(3);
+  });
+
+  it("0 images → pure text→image: sampler on the base, all groups pruned", () => {
+    const m = analyzeComfyWorkflow(ladderGraph);
+    const out = applyWorkflowInputs(ladderGraph, m, { prompt: "a hero", imageNames: [], seed: 9 });
+    expect(out["146"]?.inputs.positive).toEqual(["108", 0]);
+    expect(out["146"]?.inputs.negative).toEqual(["109", 0]);
+    expect(out["108"]?.inputs.text).toBe("a hero");
+    expect(out["146"]?.inputs.seed).toBe(9);
+    for (const id of ["76", "164", "179", "112", "116", "117", "115", "166", "180"]) {
+      expect(out[id]).toBeUndefined();
+    }
+    expect(out["195"]).toBeDefined();
+  });
+
+  it("2 images → group1+2 only: sampler on rung 2, third group pruned", () => {
+    const m = analyzeComfyWorkflow(ladderGraph);
+    const out = applyWorkflowInputs(ladderGraph, m, { imageNames: ["one.png", "two.png"] });
+    expect(out["146"]?.inputs.positive).toEqual(["166", 0]);
+    expect(out["146"]?.inputs.negative).toEqual(["167", 0]);
+    expect(out["76"]?.inputs.image).toBe("one.png");
+    expect(out["164"]?.inputs.image).toBe("two.png");
+    expect(out["179"]).toBeUndefined();
+    expect(out["180"]).toBeUndefined();
+  });
+
+  it("3 images → full ladder, all references injected", () => {
+    const m = analyzeComfyWorkflow(ladderGraph);
+    const out = applyWorkflowInputs(ladderGraph, m, { imageNames: ["a.png", "b.png", "c.png"] });
+    expect(out["146"]?.inputs.positive).toEqual(["180", 0]);
+    expect(out["76"]?.inputs.image).toBe("a.png");
+    expect(out["164"]?.inputs.image).toBe("b.png");
+    expect(out["179"]?.inputs.image).toBe("c.png");
+  });
+
+  it("ladder workflow is feasible with zero references", () => {
+    const intent: GenerationIntent = GenerationIntentSchema.parse({
+      modality: "image",
+      content: { text: "a brand-new character" },
+      material: [],
+    });
+    const r = project(intent, inputContractFromComfy(analyzeComfyWorkflow(ladderGraph)));
+    expect(r.feasible).toBe(true);
   });
 });
 

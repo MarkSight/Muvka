@@ -11,14 +11,14 @@ import {
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Bot, FolderCog, Plug, Server, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { BarChart3, Bot, FolderCog, HardDrive, Plug, Server, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { ModelPicker } from "./ModelPicker";
 import { UsageSection } from "./UsageSection";
 import { pickerValueToStoredTextModel, storedTextModelToPickerValue } from "./modelPickerState";
 import { providerInputAttributes } from "./providerInputState";
 
-type Section = "project" | "connections" | "services" | "agent" | "usage";
+type Section = "project" | "connections" | "services" | "agent" | "storage" | "usage";
 
 /**
  * Unified settings entry point, shown as a popup with internal left-side
@@ -44,6 +44,7 @@ export function SettingsModal({
     { id: "connections", label: t.modelConnections, icon: Plug },
     { id: "services", label: t.modelServices, icon: Server },
     { id: "agent", label: t.agentSettings, icon: Bot },
+    { id: "storage", label: t.storage, icon: HardDrive },
     { id: "usage", label: t.usage, icon: BarChart3 },
   ];
 
@@ -91,6 +92,7 @@ export function SettingsModal({
           {section === "connections" && <ConnectionsSection />}
           {section === "services" && <ServicesSection />}
           {section === "agent" && <AgentSection />}
+          {section === "storage" && <StorageSection />}
           {section === "usage" && <UsageSection projectId={projectId} />}
         </div>
       </dialog>
@@ -293,12 +295,16 @@ interface ProviderDef {
   description: string;
   inputs: { key: string; label: string; type: string; required: boolean; placeholder: string }[];
   models: { kind: string; name: string; modelName: string }[];
+  defaultConcurrency: number;
+  defaultRateLimitPerMin: number;
 }
 interface ProviderConfig {
   providerId: string;
   enabled: boolean;
   setKeys: string[];
   lastTestOk: boolean | null;
+  concurrency: number | null;
+  rateLimitPerMin: number | null;
 }
 
 function ConnectionsSection() {
@@ -422,6 +428,11 @@ function ConnectionsSection() {
                       {t.test}
                     </button>
                   </div>
+                  <PoolLimits
+                    def={provider}
+                    config={config}
+                    onSave={(body) => save.mutate({ providerId: provider.id, body })}
+                  />
                   <div className="flex flex-wrap gap-1.5">
                     {provider.models.map((model) => (
                       <span key={model.modelName} className="chip bg-zinc-800 text-zinc-400">
@@ -436,6 +447,74 @@ function ConnectionsSection() {
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Per-connection scheduler pool limits. Blank input clears the override → the
+ * provider default applies. Saved on blur/Enter and effective on the next
+ * dispatch (running jobs are never disturbed).
+ */
+function PoolLimits({
+  def,
+  config,
+  onSave,
+}: {
+  def: ProviderDef;
+  config: ProviderConfig | undefined;
+  onSave: (body: { concurrency?: number | null; rateLimitPerMin?: number | null }) => void;
+}) {
+  const { t } = useI18n();
+  const [conc, setConc] = useState(config?.concurrency != null ? String(config.concurrency) : "");
+  const [rate, setRate] = useState(
+    config?.rateLimitPerMin != null ? String(config.rateLimitPerMin) : "",
+  );
+
+  function commitConc() {
+    const raw = conc.trim();
+    if (raw === "") return onSave({ concurrency: null });
+    const n = Math.floor(Number(raw));
+    if (Number.isFinite(n) && n >= 1) onSave({ concurrency: n });
+  }
+  function commitRate() {
+    const raw = rate.trim();
+    if (raw === "") return onSave({ rateLimitPerMin: null });
+    const n = Math.floor(Number(raw));
+    if (Number.isFinite(n) && n >= 0) onSave({ rateLimitPerMin: n });
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+      <label className="flex items-center gap-1.5">
+        {t.concurrencyLimit}
+        <input
+          type="number"
+          min={1}
+          className="input h-7 w-16 py-0 text-xs"
+          placeholder={String(def.defaultConcurrency)}
+          value={conc}
+          onChange={(e) => setConc(e.target.value)}
+          onBlur={commitConc}
+          onKeyDown={(e) => e.key === "Enter" && commitConc()}
+        />
+      </label>
+      <label className="flex items-center gap-1.5">
+        {t.rateLimitPerMin}
+        <input
+          type="number"
+          min={0}
+          className="input h-7 w-20 py-0 text-xs"
+          placeholder={
+            def.defaultRateLimitPerMin > 0 ? String(def.defaultRateLimitPerMin) : t.unlimited
+          }
+          value={rate}
+          onChange={(e) => setRate(e.target.value)}
+          onBlur={commitRate}
+          onKeyDown={(e) => e.key === "Enter" && commitRate()}
+        />
+      </label>
+      <span className="text-zinc-600">{t.poolLimitsHint}</span>
     </div>
   );
 }
@@ -463,37 +542,42 @@ function ComfyFileStatus({ status, errorReason }: { status: string; errorReason:
   );
 }
 
+interface ComfyFileRow {
+  id: string;
+  name: string;
+  kind: string;
+  status: string;
+  errorReason: string | null;
+}
+
+/**
+ * ComfyUI workflow registry (global, not project-scoped). Importing the API
+ * JSON you export from ComfyUI is the primary action — image vs. video is
+ * detected during adaptation, so there's nothing to classify by hand. A paste
+ * box stays available for copy-paste, but it's secondary.
+ */
 function ComfyFilesManager() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
-  const [name, setName] = useState("");
-  const [kind, setKind] = useState<"image" | "video">("image");
-  const [json, setJson] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteName, setPasteName] = useState("");
+  const [pasteJson, setPasteJson] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
 
   const files = useQuery({
     queryKey: ["comfy-files"],
-    queryFn: () =>
-      api<{
-        files: {
-          id: string;
-          name: string;
-          kind: string;
-          status: string;
-          errorReason: string | null;
-        }[];
-      }>("/api/comfy-files"),
+    queryFn: () => api<{ files: ComfyFileRow[] }>("/api/comfy-files"),
     // Poll only while a workflow is still being adapted, then stop.
     refetchInterval: (query) =>
       query.state.data?.files.some((f) => f.status === "adapting") ? 1500 : false,
   });
 
+  // kind is a placeholder here — adaptation detects and overwrites it.
   const add = useMutation({
-    mutationFn: () => api("/api/comfy-files", { method: "POST", json: { name, kind, json } }),
-    onSuccess: () => {
-      setName("");
-      setJson("");
-      queryClient.invalidateQueries({ queryKey: ["comfy-files"] });
-    },
+    mutationFn: (body: { name: string; json: string }) =>
+      api("/api/comfy-files", { method: "POST", json: { kind: "image", ...body } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
   });
 
   const remove = useMutation({
@@ -501,53 +585,125 @@ function ComfyFilesManager() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
   });
 
+  /** Register one workflow, validating JSON client-side so failures are visible. */
+  async function register(name: string, json: string): Promise<boolean> {
+    try {
+      JSON.parse(json);
+    } catch {
+      setImportError(`${name}: ${t.importInvalidJson}`);
+      return false;
+    }
+    try {
+      await add.mutateAsync({ name, json });
+      return true;
+    } catch (err) {
+      setImportError(`${name}: ${err instanceof Error ? err.message : t.importFailed}`);
+      return false;
+    }
+  }
+
+  async function importFiles(list: FileList | null) {
+    if (!list) return;
+    setImportError(null);
+    for (const file of Array.from(list)) {
+      await register(file.name.replace(/\.json$/i, ""), await file.text());
+    }
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  const rows = files.data?.files ?? [];
+
   return (
-    <div className="space-y-2 border-t border-edge pt-3">
+    <div className="space-y-3 border-t border-edge pt-3">
       <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">{t.comfyFiles}</p>
-      {files.data?.files.map((file) => (
-        <div key={file.id} className="flex items-center gap-2 text-sm text-zinc-300">
-          <ComfyFileStatus status={file.status} errorReason={file.errorReason} />
-          <span className="chip bg-zinc-800 text-zinc-400">{file.kind}</span>
-          <span className="flex-1">{file.name}</span>
-          <button
-            type="button"
-            className="text-xs text-zinc-500 hover:text-red-400"
-            onClick={() => remove.mutate(file.id)}
-          >
-            {t.delete}
-          </button>
+      <p className="text-xs text-zinc-500">{t.comfyFilesHint}</p>
+
+      {rows.length > 0 ? (
+        <div className="space-y-1">
+          {rows.map((file) => (
+            <div
+              key={file.id}
+              className="rounded-md bg-surface/60 px-2 py-1.5 text-sm text-zinc-300"
+            >
+              <div className="flex items-center gap-2">
+                <ComfyFileStatus status={file.status} errorReason={file.errorReason} />
+                <span className="chip bg-zinc-800 text-zinc-400">{file.kind}</span>
+                <span className="flex-1 truncate">{file.name}</span>
+                <button
+                  type="button"
+                  className="text-xs text-zinc-500 hover:text-red-400"
+                  onClick={() => remove.mutate(file.id)}
+                >
+                  {t.delete}
+                </button>
+              </div>
+              {file.status === "failed" && file.errorReason && (
+                <p className="mt-1 pl-5 text-xs text-red-400">{file.errorReason}</p>
+              )}
+            </div>
+          ))}
         </div>
-      ))}
-      <div className="flex gap-2">
-        <input
-          className="input w-40"
-          placeholder={t.projectName}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <select
-          className="input w-24"
-          value={kind}
-          onChange={(e) => setKind(e.target.value as never)}
-        >
-          <option value="image">image</option>
-          <option value="video">video</option>
-        </select>
-        <input
-          className="input flex-1"
-          placeholder={t.workflowJson}
-          value={json}
-          onChange={(e) => setJson(e.target.value)}
-        />
+      ) : (
+        <p className="text-xs text-zinc-600">{t.comfyFilesEmpty}</p>
+      )}
+
+      {importError && (
+        <p className="rounded-md bg-red-950/50 px-2 py-1.5 text-xs text-red-400">{importError}</p>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json,.json"
+        multiple
+        className="hidden"
+        onChange={(e) => importFiles(e.target.files)}
+      />
+      <div className="flex items-center gap-2">
         <button
           type="button"
           className="btn"
-          disabled={!name || !json || add.isPending}
-          onClick={() => add.mutate()}
+          disabled={add.isPending}
+          onClick={() => fileInputRef.current?.click()}
         >
-          {t.addComfyFile}
+          {t.importApiFile}
+        </button>
+        <button type="button" className="btn-ghost text-xs" onClick={() => setPasteOpen((v) => !v)}>
+          {t.orPasteJson}
         </button>
       </div>
+
+      {pasteOpen && (
+        <div className="space-y-2 rounded-md border border-edge bg-surface/40 p-2">
+          <input
+            className="input w-full"
+            placeholder={t.workflowName}
+            value={pasteName}
+            onChange={(e) => setPasteName(e.target.value)}
+          />
+          <textarea
+            className="input min-h-28 w-full resize-y font-mono text-xs"
+            placeholder={t.workflowJson}
+            value={pasteJson}
+            onChange={(e) => setPasteJson(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={!pasteName || !pasteJson || add.isPending}
+            onClick={async () => {
+              setImportError(null);
+              if (await register(pasteName, pasteJson)) {
+                setPasteName("");
+                setPasteJson("");
+                setPasteOpen(false);
+              }
+            }}
+          >
+            {t.addComfyFile}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -703,6 +859,161 @@ function AgentSection() {
       <button type="button" className="btn" disabled={save.isPending} onClick={() => save.mutate()}>
         {t.save}
       </button>
+    </div>
+  );
+}
+
+/* ── Storage (local object storage for generated media) ───────────────── */
+
+interface StorageStats {
+  root: string;
+  default: string;
+  categories: { category: string; files: number; bytes: number }[];
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  return `${v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
+}
+
+function StorageSection() {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const [root, setRoot] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+
+  const data = useQuery({
+    queryKey: ["storage"],
+    queryFn: () => api<StorageStats>("/api/settings/storage"),
+  });
+
+  const saveRoot = useMutation({
+    mutationFn: (value: string) =>
+      api("/api/settings/storage", { method: "PUT", json: { root: value } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["storage"] }),
+  });
+
+  const clear = useMutation({
+    mutationFn: (category: string) =>
+      api("/api/settings/storage/clear", { method: "POST", json: { category } }),
+    onSuccess: () => {
+      setConfirm(null);
+      queryClient.invalidateQueries({ queryKey: ["storage"] });
+      queryClient.invalidateQueries({ queryKey: ["assets"] });
+    },
+  });
+
+  const catLabel = (c: string) => (t as Record<string, string>)[`cat_${c}`] ?? c;
+  const rootValue = root ?? data.data?.root ?? "";
+
+  return (
+    <div className="space-y-4">
+      <h2 className="text-base font-semibold text-white">{t.storage}</h2>
+
+      <Field label={t.storageRoot}>
+        <div className="flex gap-2">
+          <input
+            className="input flex-1 font-mono text-xs"
+            value={rootValue}
+            placeholder={data.data?.default}
+            onChange={(e) => setRoot(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={saveRoot.isPending || rootValue.trim() === ""}
+            onClick={() => saveRoot.mutate(rootValue)}
+          >
+            {t.save}
+          </button>
+        </div>
+        <p className="text-xs text-zinc-500">
+          {t.storageRootHint} <span className="font-mono">{data.data?.default}</span>
+        </p>
+      </Field>
+
+      <div className="divide-y divide-edge rounded-md border border-edge">
+        {(data.data?.categories ?? []).map((c) => (
+          <div key={c.category} className="flex items-center gap-3 px-3 py-2 text-sm">
+            <span className="w-32 shrink-0 font-medium text-zinc-200">{catLabel(c.category)}</span>
+            <span className="flex-1 text-xs text-zinc-500">
+              {c.files} {t.files} · {formatBytes(c.bytes)}
+            </span>
+            <button
+              type="button"
+              className="btn-ghost text-xs text-red-400 disabled:opacity-40"
+              disabled={c.files === 0 || clear.isPending}
+              onClick={() => setConfirm(c.category)}
+            >
+              {t.clear}
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {confirm && (
+        <ConfirmDialog
+          title={t.clearConfirmTitle}
+          body={`${t.clearConfirmBody} "${catLabel(confirm)}"`}
+          confirmLabel={t.clear}
+          pending={clear.isPending}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => clear.mutate(confirm)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Centered confirm modal used for destructive actions (clearing storage). */
+function ConfirmDialog({
+  title,
+  body,
+  confirmLabel,
+  pending,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  pending: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center">
+      <button
+        type="button"
+        className="absolute inset-0 h-full w-full bg-black/60"
+        onClick={onCancel}
+        aria-label={t.cancel}
+      />
+      <div className="panel relative z-10 w-80 space-y-3 p-4">
+        <h3 className="text-sm font-semibold text-white">{title}</h3>
+        <p className="text-xs text-zinc-400">{body}</p>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-ghost text-xs" onClick={onCancel}>
+            {t.cancel}
+          </button>
+          <button
+            type="button"
+            className="btn bg-red-700 text-xs hover:bg-red-600"
+            disabled={pending}
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

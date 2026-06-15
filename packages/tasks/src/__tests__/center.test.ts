@@ -1,12 +1,30 @@
 import { join } from "node:path";
-import { createDb, runMigrations } from "@markartland/db";
+import { createDb, eq, runMigrations, tasks } from "@markartland/db";
+import { now } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
-import { TaskCenter } from "../center.js";
+import { type PoolPolicy, TaskCenter, type TaskRow } from "../center.js";
 
 function makeDb() {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "db", "drizzle"));
   return db;
+}
+
+/** Let pending microtasks + the synchronous dispatch portion of tick() settle. */
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+/** A worker that blocks until its task's gate is resolved (to hold jobs "running"). */
+function gatedWorker(gates: Map<string, () => void>) {
+  return (task: TaskRow) => new Promise<void>((resolve) => gates.set(task.id, resolve));
+}
+
+function stateCounts(center: TaskCenter, ids: string[]) {
+  const c: Record<string, number> = {};
+  for (const id of ids) {
+    const s = center.get(id)?.state ?? "missing";
+    c[s] = (c[s] ?? 0) + 1;
+  }
+  return c;
 }
 
 describe("TaskCenter", () => {
@@ -89,5 +107,232 @@ describe("TaskCenter", () => {
     center.cancel(a.id);
     expect(center.get(a.id)?.state).toBe("cancelled");
     expect(center.list("p1", ["cancelled"])).toHaveLength(1);
+  });
+});
+
+/** Build a center whose pool policy is fully controllable from the test. */
+function poolCenter(policy: Partial<PoolPolicy>, gates: Map<string, () => void>) {
+  const center = new TaskCenter(makeDb(), { maxConcurrency: 64, policy });
+  for (const type of ["asset_image_generation", "video_generation", "voice_binding"] as const) {
+    center.registerWorker(type, gatedWorker(gates));
+  }
+  return center;
+}
+
+describe("TaskCenter — provider-pool scheduler", () => {
+  const basePolicy = (over: Partial<PoolPolicy> = {}): Partial<PoolPolicy> => ({
+    poolKey: () => "comfyui",
+    concurrency: () => 3,
+    rateLimitPerMin: () => 0,
+    healthy: () => true,
+    priority: () => 0,
+    ...over,
+  });
+
+  it("caps a pool at its concurrency limit", async () => {
+    const gates = new Map<string, () => void>();
+    const center = poolCenter(basePolicy({ concurrency: () => 2 }), gates);
+    const ids = [1, 2, 3, 4].map(
+      () => center.create({ projectId: "p1", type: "asset_image_generation" }).id,
+    );
+    center.tick();
+    await flush();
+    expect(stateCounts(center, ids)).toEqual({ running: 2, pending: 2 });
+  });
+
+  it("lowering the limit lets running jobs finish and blocks dispatch until active < limit", async () => {
+    const gates = new Map<string, () => void>();
+    let limit = 3;
+    const center = poolCenter(basePolicy({ concurrency: () => limit }), gates);
+    const ids = [1, 2, 3, 4].map(
+      () => center.create({ projectId: "p1", type: "asset_image_generation" }).id,
+    );
+
+    center.tick();
+    await flush();
+    expect(stateCounts(center, ids).running).toBe(3);
+
+    // Drop the limit mid-flight: no cancellations, no new dispatch.
+    limit = 1;
+    center.tick();
+    await flush();
+    expect(stateCounts(center, ids)).toEqual({ running: 3, pending: 1 });
+
+    // Finish two: active falls to 1, still == new limit → still no dispatch.
+    const running = ids.filter((id) => center.get(id)?.state === "running");
+    gates.get(running[0] as string)?.();
+    gates.get(running[1] as string)?.();
+    await flush();
+    center.tick();
+    await flush();
+    expect(stateCounts(center, ids)).toEqual({ succeeded: 2, running: 1, pending: 1 });
+
+    // Finish the last running: active 0 < 1 → the queued job dispatches.
+    gates.get(running[2] as string)?.();
+    await flush();
+    center.tick();
+    await flush();
+    expect(stateCounts(center, ids)).toEqual({ succeeded: 3, running: 1 });
+  });
+
+  it("raising the limit dispatches more on the next tick", async () => {
+    const gates = new Map<string, () => void>();
+    let limit = 1;
+    const center = poolCenter(basePolicy({ concurrency: () => limit }), gates);
+    const ids = [1, 2, 3].map(
+      () => center.create({ projectId: "p1", type: "asset_image_generation" }).id,
+    );
+    center.tick();
+    await flush();
+    expect(stateCounts(center, ids).running).toBe(1);
+    limit = 3;
+    center.tick();
+    await flush();
+    expect(stateCounts(center, ids).running).toBe(3);
+  });
+
+  it("holds a pool whose provider is unhealthy, then dispatches on recovery", async () => {
+    const gates = new Map<string, () => void>();
+    let up = false;
+    const center = poolCenter(basePolicy({ healthy: () => up }), gates);
+    const id = center.create({ projectId: "p1", type: "asset_image_generation" }).id;
+    center.tick();
+    await flush();
+    expect(center.get(id)?.state).toBe("pending");
+    up = true;
+    center.tick();
+    await flush();
+    expect(center.get(id)?.state).toBe("running");
+  });
+
+  it("respects a per-minute rate limit independent of concurrency", async () => {
+    const gates = new Map<string, () => void>();
+    const center = poolCenter(
+      basePolicy({ concurrency: () => 10, rateLimitPerMin: () => 2 }),
+      gates,
+    );
+    const ids = [1, 2, 3].map(
+      () => center.create({ projectId: "p1", type: "asset_image_generation" }).id,
+    );
+    center.tick();
+    await flush();
+    expect(stateCounts(center, ids)).toEqual({ running: 2, pending: 1 });
+    // The window holds across an immediate re-tick.
+    center.tick();
+    await flush();
+    expect(stateCounts(center, ids)).toEqual({ running: 2, pending: 1 });
+  });
+
+  it("schedules fairly so one project cannot monopolize a pool", async () => {
+    const gates = new Map<string, () => void>();
+    const center = poolCenter(basePolicy({ concurrency: () => 2 }), gates);
+    // Project A queues three first; B queues one. With two slots, fairness must
+    // give B a slot rather than running A twice.
+    const a = [1, 2, 3].map(
+      () => center.create({ projectId: "A", type: "asset_image_generation" }).id,
+    );
+    const b = center.create({ projectId: "B", type: "asset_image_generation" }).id;
+    center.tick();
+    await flush();
+    const runningA = a.filter((id) => center.get(id)?.state === "running").length;
+    expect(runningA).toBe(1);
+    expect(center.get(b)?.state).toBe("running");
+  });
+
+  it("dispatches higher-priority task types first within a pool", async () => {
+    const gates = new Map<string, () => void>();
+    // voice_binding priority 0, asset image priority 1; one slot.
+    const center = poolCenter(
+      basePolicy({
+        concurrency: () => 1,
+        priority: (t) => (t.type === "voice_binding" ? 0 : 1),
+      }),
+      gates,
+    );
+    const img = center.create({ projectId: "p1", type: "asset_image_generation" }).id;
+    const voice = center.create({ projectId: "p1", type: "voice_binding" }).id;
+    center.tick();
+    await flush();
+    expect(center.get(voice)?.state).toBe("running");
+    expect(center.get(img)?.state).toBe("pending");
+  });
+
+  it("separates pools: a busy image pool does not block a video pool", async () => {
+    const gates = new Map<string, () => void>();
+    const center = poolCenter(
+      basePolicy({
+        poolKey: (t) => (t.type === "video_generation" ? "vid" : "img"),
+        concurrency: () => 1,
+      }),
+      gates,
+    );
+    const img = center.create({ projectId: "p1", type: "asset_image_generation" }).id;
+    const img2 = center.create({ projectId: "p1", type: "asset_image_generation" }).id;
+    const vid = center.create({ projectId: "p1", type: "video_generation" }).id;
+    center.tick();
+    await flush();
+    expect(center.get(img)?.state).toBe("running"); // img pool slot
+    expect(center.get(img2)?.state).toBe("pending"); // img pool full
+    expect(center.get(vid)?.state).toBe("running"); // independent vid pool
+  });
+
+  it("cooperatively cancels a running job and frees the slot", async () => {
+    const aborted = new Map<string, () => void>();
+    const center = new TaskCenter(makeDb(), {
+      maxConcurrency: 8,
+      policy: { poolKey: () => "comfyui", concurrency: () => 1 },
+    });
+    center.registerWorker(
+      "asset_image_generation",
+      (task, signal) =>
+        new Promise<void>((_resolve, reject) => {
+          if (signal.aborted) return reject(new Error("aborted"));
+          signal.addEventListener("abort", () => reject(new Error("aborted")));
+          aborted.set(task.id, () => reject(new Error("aborted")));
+        }),
+    );
+    const running = center.create({ projectId: "p1", type: "asset_image_generation" }).id;
+    const queued = center.create({ projectId: "p1", type: "asset_image_generation" }).id;
+    center.tick();
+    await flush();
+    expect(center.get(running)?.state).toBe("running");
+    expect(center.get(queued)?.state).toBe("pending"); // pool full (limit 1)
+
+    center.cancel(running);
+    await flush();
+    expect(center.get(running)?.state).toBe("cancelled");
+
+    // Slot freed → the queued job dispatches.
+    center.tick();
+    await flush();
+    expect(center.get(queued)?.state).toBe("running");
+  });
+
+  it("recovers orphaned 'running' rows on start (restart persistence)", async () => {
+    const db = makeDb();
+    // Simulate a row left running by a previous process.
+    db.insert(tasks)
+      .values({
+        id: "tsk_orphan",
+        projectId: "p1",
+        type: "asset_image_generation",
+        relatedObject: null,
+        model: null,
+        description: "",
+        state: "running",
+        startTime: now(),
+        endTime: null,
+        failureReason: null,
+        retryCount: 0,
+        maxRetries: 2,
+        payload: {},
+        createdAt: now(),
+      })
+      .run();
+    const center = new TaskCenter(db, { pollMs: 100000 });
+    center.start();
+    center.stop();
+    expect(center.get("tsk_orphan")?.state).toBe("pending");
+    expect(db.select().from(tasks).where(eq(tasks.id, "tsk_orphan")).get()?.startTime).toBeNull();
   });
 });

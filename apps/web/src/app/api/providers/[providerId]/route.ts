@@ -11,6 +11,9 @@ const Body = z.object({
   enabled: z.boolean().optional(),
   inputValues: z.record(z.string()).optional(),
   enabledModels: z.array(z.string()).optional(),
+  /** scheduler pool overrides; null clears the override → provider default applies */
+  concurrency: z.number().int().positive().nullable().optional(),
+  rateLimitPerMin: z.number().int().nonnegative().nullable().optional(),
 });
 
 export async function PUT(req: Request, ctx: { params: Promise<{ providerId: string }> }) {
@@ -39,6 +42,10 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
           ? { inputValues: { ...existing.inputValues, ...parsed.data.inputValues } }
           : {}),
         ...(parsed.data.enabledModels ? { enabledModels: parsed.data.enabledModels } : {}),
+        ...(parsed.data.concurrency !== undefined ? { concurrency: parsed.data.concurrency } : {}),
+        ...(parsed.data.rateLimitPerMin !== undefined
+          ? { rateLimitPerMin: parsed.data.rateLimitPerMin }
+          : {}),
       })
       .where(eq(providerConfigs.id, existing.id))
       .run();
@@ -50,6 +57,8 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
         enabled: parsed.data.enabled ?? false,
         inputValues: parsed.data.inputValues ?? {},
         enabledModels: parsed.data.enabledModels ?? [],
+        concurrency: parsed.data.concurrency ?? null,
+        rateLimitPerMin: parsed.data.rateLimitPerMin ?? null,
       })
       .run();
   }

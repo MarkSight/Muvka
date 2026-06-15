@@ -1,9 +1,15 @@
 "use client";
 
-import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
+import {
+  type MediaKind,
+  MediaPreview,
+  resolveMediaSrc,
+  useProjectRatio,
+} from "@/components/MediaPreview";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, Eye, Pencil, RefreshCw, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
@@ -30,11 +36,21 @@ interface DerivedAsset {
   generatedImagePath: string | null;
 }
 
+interface ProjectRow {
+  id: string;
+  name: string;
+}
+
 /** Which media field/kind an asset type previews with. */
 function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   if (asset.type === "clip") return { kind: "video", src: asset.filePath };
   if (asset.type === "audio") return { kind: "audio", src: asset.filePath };
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
+}
+
+/** An asset still needs generating when it has no generated/result media yet. */
+function isUngenerated(asset: Asset): boolean {
+  return asset.generatedImagePath == null && asset.filePath == null;
 }
 
 const TYPES = ["character", "scene", "prop", "clip", "audio"] as const;
@@ -47,6 +63,8 @@ export default function AssetsPage() {
   const [typeFilter, setTypeFilter] = useState<string>("character");
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [preview, setPreview] = useState<Asset | null>(null);
 
   const data = useQuery({
     queryKey: ["assets", projectId],
@@ -74,6 +92,22 @@ export default function AssetsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
   });
 
+  // Regenerate = persist the (possibly edited) prompt, then queue generation so
+  // the run uses the user's latest prompt.
+  const regenerate = useMutation({
+    mutationFn: async ({ assetId, prompt: text }: { assetId: string; prompt: string }) => {
+      await api(`/api/projects/${projectId}/assets/${assetId}`, {
+        method: "PATCH",
+        json: { prompt: text },
+      });
+      await api(`/api/projects/${projectId}/assets/generate`, {
+        method: "POST",
+        json: { assetIds: [assetId] },
+      });
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
+  });
+
   const typeLabels: Record<string, string> = {
     character: t.characters,
     scene: t.scenes,
@@ -86,6 +120,26 @@ export default function AssetsPage() {
   const derivedByBase = new Map<string, DerivedAsset[]>();
   for (const d of data.data?.derivedAssets ?? []) {
     derivedByBase.set(d.baseAssetId, [...(derivedByBase.get(d.baseAssetId) ?? []), d]);
+  }
+
+  function toggle(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  }
+  function selectAllUngenerated() {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const a of filtered) if (isUngenerated(a)) next.add(a.id);
+      return next;
+    });
+  }
+  function generateSelected() {
+    if (selected.size === 0) return;
+    generate.mutate([...selected]);
+    setSelected(new Set());
   }
 
   return (
@@ -105,9 +159,11 @@ export default function AssetsPage() {
         ))}
       </div>
 
+      <ImportRow projectId={projectId} ratio={ratio} />
+
       <div className="panel flex gap-2 p-3">
         <input
-          className="input flex-none w-48"
+          className="input w-48 flex-none"
           placeholder={t.projectName}
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -128,81 +184,364 @@ export default function AssetsPage() {
         </button>
       </div>
 
+      {/* Batch controls */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn-ghost text-xs" onClick={selectAllUngenerated}>
+          {t.selectAllUngenerated}
+        </button>
+        <button
+          type="button"
+          className="btn text-xs"
+          disabled={selected.size === 0 || generate.isPending}
+          onClick={generateSelected}
+        >
+          {t.generateSelected}
+          {selected.size > 0 ? ` (${selected.size})` : ""}
+        </button>
+        {selected.size > 0 && (
+          <>
+            <span className="text-xs text-zinc-500">
+              {selected.size} {t.selectedCount}
+            </span>
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              onClick={() => setSelected(new Set())}
+            >
+              {t.clearSelection}
+            </button>
+          </>
+        )}
+      </div>
+
       <div className="grid grid-cols-2 gap-3">
         {filtered.map((asset) => (
-          <div key={asset.id} className="panel flex gap-3 p-3">
-            <div className="min-w-0 flex-1 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="truncate font-medium text-white">{asset.name}</h3>
-                <div className="flex shrink-0 items-center gap-2">
-                  <StateChip state={asset.generationState} />
-                  <button
-                    type="button"
-                    className="btn-ghost px-2 py-1 text-xs"
-                    onClick={() => generate.mutate([asset.id])}
-                  >
-                    ▶
-                  </button>
-                </div>
-              </div>
-              {asset.description && <p className="text-xs text-zinc-400">{asset.description}</p>}
-              {asset.prompt && (
-                <p className="line-clamp-2 font-mono text-[11px] text-zinc-500">{asset.prompt}</p>
-              )}
-              {asset.errorReason && <p className="text-xs text-red-400">{asset.errorReason}</p>}
-              {assetMedia(asset).kind === "audio" && (
-                <MediaPreview
-                  projectId={projectId}
-                  src={asset.filePath}
-                  kind="audio"
-                  ratio={ratio}
-                  state={asset.generationState}
-                />
-              )}
-              {(derivedByBase.get(asset.id) ?? []).length > 0 && (
-                <div className="border-t border-edge pt-2">
-                  <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
-                    {t.derived}
-                  </p>
-                  {(derivedByBase.get(asset.id) ?? []).map((derived) => (
-                    <div
-                      key={derived.id}
-                      className="flex items-center gap-2 py-1 text-xs text-zinc-300"
-                    >
-                      <MediaPreview
-                        projectId={projectId}
-                        src={derived.generatedImagePath}
-                        kind="image"
-                        ratio={ratio}
-                        state={derived.generationState}
-                        alt={derived.name}
-                        className="w-10 shrink-0"
-                      />
-                      <span className="chip bg-zinc-800 text-zinc-400">{derived.kind}</span>
-                      <span className="truncate">{derived.name}</span>
-                      <span className="ml-auto">
-                        <StateChip state={derived.generationState} />
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-            {assetMedia(asset).kind !== "audio" && (
-              <MediaPreview
-                projectId={projectId}
-                src={assetMedia(asset).src}
-                kind={assetMedia(asset).kind}
-                ratio={ratio}
-                state={asset.generationState}
-                alt={asset.name}
-                className="w-20 shrink-0"
-              />
-            )}
-          </div>
+          <AssetCard
+            key={asset.id}
+            projectId={projectId}
+            asset={asset}
+            ratio={ratio}
+            derived={derivedByBase.get(asset.id) ?? []}
+            selected={selected.has(asset.id)}
+            onToggle={() => toggle(asset.id)}
+            onGenerate={() => generate.mutate([asset.id])}
+            onRegenerate={(text) => regenerate.mutate({ assetId: asset.id, prompt: text })}
+            onOpenPreview={() => setPreview(asset)}
+            busy={regenerate.isPending || generate.isPending}
+          />
         ))}
         {filtered.length === 0 && <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>}
       </div>
+
+      {preview && (
+        <AssetLightbox projectId={projectId} asset={preview} onClose={() => setPreview(null)} />
+      )}
+    </div>
+  );
+}
+
+/** Enlarged preview overlay: the full image with its prompt below. */
+function AssetLightbox({
+  projectId,
+  asset,
+  onClose,
+}: {
+  projectId: string;
+  asset: Asset;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const url = resolveMediaSrc(projectId, assetMedia(asset).src);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
+      <button
+        type="button"
+        className="absolute inset-0 h-full w-full bg-black/70"
+        onClick={onClose}
+        aria-label={t.close}
+      />
+      <div className="panel relative z-10 flex max-h-[90vh] w-auto max-w-3xl flex-col gap-3 p-4">
+        <button
+          type="button"
+          className="absolute right-3 top-3 text-zinc-400 hover:text-white"
+          onClick={onClose}
+          aria-label={t.close}
+        >
+          <X size={16} />
+        </button>
+        <h3 className="truncate pr-6 font-medium text-white">{asset.name}</h3>
+        {url && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={url}
+            alt={asset.name}
+            className="max-h-[65vh] w-auto rounded-md border border-edge object-contain"
+          />
+        )}
+        {asset.prompt && (
+          <p className="max-w-2xl whitespace-pre-wrap font-mono text-xs text-zinc-400">
+            {asset.prompt}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Compact single-row cross-project importer with a hover preview popover. */
+function ImportRow({ projectId, ratio }: { projectId: string; ratio: string }) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const [srcProject, setSrcProject] = useState("");
+  const [srcAsset, setSrcAsset] = useState("");
+
+  const projects = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => api<{ projects: ProjectRow[] }>("/api/projects"),
+  });
+  const others = (projects.data?.projects ?? []).filter((p) => p.id !== projectId);
+
+  const srcAssets = useQuery({
+    queryKey: ["assets", srcProject],
+    queryFn: () => api<{ assets: Asset[] }>(`/api/projects/${srcProject}/assets`),
+    enabled: srcProject !== "",
+  });
+  const selectedAsset = srcAssets.data?.assets.find((a) => a.id === srcAsset) ?? null;
+
+  const importMut = useMutation({
+    mutationFn: () =>
+      api(`/api/projects/${projectId}/assets/import`, {
+        method: "POST",
+        json: { sourceProjectId: srcProject, sourceAssetId: srcAsset },
+      }),
+    onSuccess: () => {
+      setSrcAsset("");
+      queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
+    },
+  });
+
+  return (
+    <div className="panel flex items-center gap-2 p-2">
+      <span className="shrink-0 text-xs text-zinc-400">{t.importFromProject}</span>
+      <select
+        className="input h-7 w-44 py-0 text-xs"
+        value={srcProject}
+        onChange={(e) => {
+          setSrcProject(e.target.value);
+          setSrcAsset("");
+        }}
+      >
+        <option value="">{others.length === 0 ? t.noOtherProjects : t.chooseProject}</option>
+        {others.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <select
+        className="input h-7 min-w-0 flex-1 py-0 text-xs disabled:opacity-50"
+        value={srcAsset}
+        disabled={srcProject === ""}
+        onChange={(e) => setSrcAsset(e.target.value)}
+      >
+        <option value="">{t.chooseAsset}</option>
+        {(srcAssets.data?.assets ?? []).map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.type} · {a.name}
+          </option>
+        ))}
+      </select>
+      {selectedAsset && (
+        <div className="group relative shrink-0">
+          <span className="flex h-7 cursor-default items-center gap-1 rounded-md border border-edge px-2 text-xs text-zinc-400">
+            <Eye size={12} />
+            {t.previewLabel}
+          </span>
+          <div className="panel invisible absolute right-0 top-full z-20 mt-1 w-44 p-2 group-hover:visible">
+            <MediaPreview
+              projectId={srcProject}
+              src={assetMedia(selectedAsset).src}
+              kind={assetMedia(selectedAsset).kind}
+              ratio={ratio}
+              state={selectedAsset.generationState}
+              alt={selectedAsset.name}
+            />
+            <p className="mt-1 truncate text-xs text-zinc-300">{selectedAsset.name}</p>
+          </div>
+        </div>
+      )}
+      <button
+        type="button"
+        className="btn h-7 shrink-0 px-3 text-xs"
+        disabled={srcAsset === "" || importMut.isPending}
+        onClick={() => importMut.mutate()}
+      >
+        {t.importAction}
+      </button>
+    </div>
+  );
+}
+
+function AssetCard({
+  projectId,
+  asset,
+  ratio,
+  derived,
+  selected,
+  onToggle,
+  onGenerate,
+  onRegenerate,
+  onOpenPreview,
+  busy,
+}: {
+  projectId: string;
+  asset: Asset;
+  ratio: string;
+  derived: DerivedAsset[];
+  selected: boolean;
+  onToggle: () => void;
+  onGenerate: () => void;
+  onRegenerate: (prompt: string) => void;
+  onOpenPreview: () => void;
+  busy: boolean;
+}) {
+  const { t } = useI18n();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(asset.prompt);
+  const media = assetMedia(asset);
+
+  function startEdit() {
+    setDraft(asset.prompt);
+    setEditing(true);
+  }
+  function saveAndRegenerate() {
+    onRegenerate(draft);
+    setEditing(false);
+  }
+
+  return (
+    <div className="panel flex gap-3 p-3">
+      <input
+        type="checkbox"
+        className="mt-1 shrink-0"
+        checked={selected}
+        onChange={onToggle}
+        aria-label={asset.name}
+      />
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="truncate font-medium text-white">{asset.name}</h3>
+          <div className="flex shrink-0 items-center gap-1">
+            <StateChip state={asset.generationState} />
+            <button
+              type="button"
+              className="btn-ghost px-1.5 py-1 text-xs"
+              title={t.editPrompt}
+              onClick={editing ? () => setEditing(false) : startEdit}
+            >
+              <Pencil size={13} />
+            </button>
+            <button
+              type="button"
+              className="btn-ghost px-1.5 py-1 text-xs"
+              title={t.regenerate}
+              disabled={busy}
+              onClick={() => onRegenerate(asset.prompt)}
+            >
+              <RefreshCw size={13} />
+            </button>
+            <button
+              type="button"
+              className="btn-ghost px-2 py-1 text-xs"
+              title={t.generateImage}
+              onClick={onGenerate}
+            >
+              ▶
+            </button>
+          </div>
+        </div>
+        {asset.description && <p className="text-xs text-zinc-400">{asset.description}</p>}
+
+        {editing ? (
+          <div className="space-y-1">
+            <textarea
+              className="input min-h-16 w-full resize-y font-mono text-[11px]"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Prompt"
+            />
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="btn flex items-center gap-1 px-2 py-1 text-xs"
+                disabled={busy}
+                onClick={saveAndRegenerate}
+              >
+                <Check size={12} />
+                {t.regenerate}
+              </button>
+              <button
+                type="button"
+                className="btn-ghost flex items-center gap-1 px-2 py-1 text-xs"
+                onClick={() => setEditing(false)}
+              >
+                <X size={12} />
+                {t.cancel}
+              </button>
+            </div>
+          </div>
+        ) : (
+          asset.prompt && (
+            <p className="line-clamp-2 font-mono text-[11px] text-zinc-500">{asset.prompt}</p>
+          )
+        )}
+
+        {asset.errorReason && <p className="text-xs text-red-400">{asset.errorReason}</p>}
+        {media.kind === "audio" && (
+          <MediaPreview
+            projectId={projectId}
+            src={asset.filePath}
+            kind="audio"
+            ratio={ratio}
+            state={asset.generationState}
+          />
+        )}
+        {derived.length > 0 && (
+          <div className="border-t border-edge pt-2">
+            <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">{t.derived}</p>
+            {derived.map((d) => (
+              <div key={d.id} className="flex items-center gap-2 py-1 text-xs text-zinc-300">
+                <MediaPreview
+                  projectId={projectId}
+                  src={d.generatedImagePath}
+                  kind="image"
+                  ratio={ratio}
+                  state={d.generationState}
+                  alt={d.name}
+                  className="w-10 shrink-0"
+                />
+                <span className="chip bg-zinc-800 text-zinc-400">{d.kind}</span>
+                <span className="truncate">{d.name}</span>
+                <span className="ml-auto">
+                  <StateChip state={d.generationState} />
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      {media.kind !== "audio" && (
+        <MediaPreview
+          projectId={projectId}
+          src={media.src}
+          kind={media.kind}
+          ratio={ratio}
+          state={asset.generationState}
+          alt={asset.name}
+          className="w-20 shrink-0"
+          onClick={media.kind === "image" && media.src ? onOpenPreview : undefined}
+        />
+      )}
     </div>
   );
 }

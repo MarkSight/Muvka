@@ -40,6 +40,7 @@ import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { runComfyJob } from "./comfyClient";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
+import { storeRemoteAsset } from "./storage";
 import { recordUnitUsage } from "./usage";
 
 /**
@@ -55,19 +56,21 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
     runChapterEventExtraction(db, task),
   );
   taskCenter.registerWorker("asset_extraction", (task) => runAssetExtraction(db, task));
-  taskCenter.registerWorker("asset_image_generation", (task) =>
-    runImageGeneration(db, task, "asset"),
+  taskCenter.registerWorker("asset_image_generation", (task, signal) =>
+    runImageGeneration(db, task, "asset", signal),
   );
-  taskCenter.registerWorker("derived_asset_generation", (task) =>
-    runImageGeneration(db, task, "derived_asset"),
+  taskCenter.registerWorker("derived_asset_generation", (task, signal) =>
+    runImageGeneration(db, task, "derived_asset", signal),
   );
-  taskCenter.registerWorker("storyboard_image_generation", (task) =>
-    runImageGeneration(db, task, "storyboard"),
+  taskCenter.registerWorker("storyboard_image_generation", (task, signal) =>
+    runImageGeneration(db, task, "storyboard", signal),
   );
-  taskCenter.registerWorker("image_flow_generation", (task) =>
-    runImageGeneration(db, task, "image_flow"),
+  taskCenter.registerWorker("image_flow_generation", (task, signal) =>
+    runImageGeneration(db, task, "image_flow", signal),
   );
-  taskCenter.registerWorker("video_generation", (task) => runVideoGeneration(db, task));
+  taskCenter.registerWorker("video_generation", (task, signal) =>
+    runVideoGeneration(db, task, signal),
+  );
   taskCenter.registerWorker("video_prompt_generation", (task) =>
     runVideoPromptGeneration(db, task),
   );
@@ -421,6 +424,7 @@ const POLL_TIMEOUT_MS = 5 * 60_000;
 async function submitAndPoll(
   resolved: ResolvedJobProvider,
   payload: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<string> {
   if (resolved.def.transport === "comfyui") {
     throw new Error(
@@ -438,6 +442,7 @@ async function submitAndPoll(
   const { jobId } = await transport.submit(payload);
   const deadline = Date.now() + POLL_TIMEOUT_MS;
   while (Date.now() < deadline) {
+    if (signal?.aborted) throw new Error("cancelled");
     await sleep(POLL_INTERVAL_MS);
     const result = await transport.poll(jobId);
     if (result.state === "succeeded") {
@@ -518,13 +523,20 @@ async function dispatchJob(
   resolved: ResolvedJobProvider,
   kind: "image" | "video",
   intent: GenerationIntent,
+  signal?: AbortSignal,
 ): Promise<string> {
-  if (resolved.def.transport === "comfyui") {
-    const baseUrl = resolved.config.inputValues.baseUrl || resolved.def.endpoints.baseUrl;
-    const file = resolveComfyWorkflow(db, kind, resolved.workflowFileId);
-    return runComfyJob(baseUrl, file.json, intent);
-  }
-  return submitAndPoll(resolved, buildJobPayload(resolved, kind, intent));
+  const remoteUrl =
+    resolved.def.transport === "comfyui"
+      ? await runComfyJob(
+          resolved.config.inputValues.baseUrl || resolved.def.endpoints.baseUrl,
+          resolveComfyWorkflow(db, kind, resolved.workflowFileId).json,
+          intent,
+          signal,
+        )
+      : await submitAndPoll(resolved, buildJobPayload(resolved, kind, intent), signal);
+  // Pull the result off the remote server into local object storage so previews
+  // never depend on the provider staying up. Already-local paths pass through.
+  return storeRemoteAsset(db, remoteUrl, kind === "video" ? "videos" : "images", signal);
 }
 
 type ImageTargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow";
@@ -534,6 +546,7 @@ async function runImageGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
   targetKind: ImageTargetKind,
+  signal?: AbortSignal,
 ): Promise<void> {
   const id = task.relatedObject?.id;
   if (!id) throw new Error("Task has no related object");
@@ -551,7 +564,7 @@ async function runImageGeneration(
       content: { text: prompt },
       material: referenceImages.map((value) => ({ role: "identity_ref", value })),
     });
-    const resultUrl = await dispatchJob(db, resolved, "image", intent);
+    const resultUrl = await dispatchJob(db, resolved, "image", intent, signal);
     target.finish(resultUrl);
     recordUnitUsage(db, {
       projectId: task.projectId,
@@ -709,7 +722,11 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
 
 /* ── video generation ─────────────────────────────────────────────────── */
 
-async function runVideoGeneration(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+async function runVideoGeneration(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+): Promise<void> {
   const trackId = task.relatedObject?.id;
   if (!trackId) throw new Error("Task has no related video track");
   const track = db.select().from(videoTracks).where(eq(videoTracks.id, trackId)).get();
@@ -750,7 +767,7 @@ async function runVideoGeneration(db: MarkArtLandDb, task: TaskRow): Promise<voi
       material: images.map((value) => ({ role: "identity_ref", value })),
       durationSec: track.durationSec > 0 ? track.durationSec : null,
     });
-    const resultUrl = await dispatchJob(db, resolved, "video", intent);
+    const resultUrl = await dispatchJob(db, resolved, "video", intent, signal);
 
     db.update(videoCandidates)
       .set({ state: "succeeded", filePath: resultUrl })

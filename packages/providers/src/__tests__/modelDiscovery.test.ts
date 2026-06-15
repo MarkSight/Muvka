@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import { describe, expect, it } from "vitest";
 import { discoverProviderModels } from "../modelDiscovery.js";
 
 const openaiCompatibleDef: ProviderDef = {
@@ -8,6 +8,8 @@ const openaiCompatibleDef: ProviderDef = {
   name: "DeepSeek",
   description: "",
   transport: "openai_compatible",
+  defaultConcurrency: 4,
+  defaultRateLimitPerMin: 0,
   inputs: [],
   endpoints: {
     baseUrl: "https://api.deepseek.com/v1",
@@ -33,6 +35,8 @@ const config: ProviderConfig = {
   id: "cfg_1",
   providerId: "deepseek",
   enabled: true,
+  concurrency: null,
+  rateLimitPerMin: null,
   inputValues: { apiKey: "secret" },
   enabledModels: [],
   lastTestAt: null,

@@ -1,4 +1,4 @@
-import { and, eq, inArray, type MarkArtLandDb, tasks } from "@markartland/db";
+import { type MarkArtLandDb, and, eq, inArray, tasks } from "@markartland/db";
 import { type TaskState, type TaskType, newId, now } from "@markartland/shared";
 
 export type TaskRow = typeof tasks.$inferSelect;
@@ -14,25 +14,87 @@ export interface CreateTaskInput {
 }
 
 /**
- * A worker executes one task type. Workers receive the row and report
- * success or throw; the center owns all state transitions and retry logic.
+ * A worker executes one task type. It receives the row and an AbortSignal for
+ * cooperative cancellation (long polls/HTTP should pass it through and bail when
+ * aborted). Workers report success or throw; the center owns all state
+ * transitions, retries, and cancellation.
  */
-export type TaskWorker = (task: TaskRow) => Promise<void>;
+export type TaskWorker = (task: TaskRow, signal: AbortSignal) => Promise<void>;
 
 /**
- * Unified task center. Every async job — extraction, image/video/TTS
- * generation, voice binding, export — is a row here, executed by registered
- * workers on a polling loop with bounded concurrency and retries.
+ * Scheduling policy the host app injects so the (pure, db-only) center can make
+ * provider-pool decisions without importing the provider registry. Every method
+ * is read live each scheduling pass — so concurrency/rate/health changes take
+ * effect on the next tick, without a restart and without touching running jobs.
+ */
+export interface PoolPolicy {
+  /** which provider pool a task draws from; null → the shared local pool */
+  poolKey(task: TaskRow): string | null;
+  /** live concurrency limit for a pool */
+  concurrency(poolKey: string): number;
+  /** live requests/min for a pool; 0 = unlimited */
+  rateLimitPerMin(poolKey: string): number;
+  /** health gate; false → hold this pool's jobs (provider down / disabled) */
+  healthy(poolKey: string): boolean;
+  /** scheduling priority; lower dispatches sooner */
+  priority(task: TaskRow): number;
+}
+
+export interface TaskCenterOptions {
+  pollMs?: number;
+  /** legacy single-pool size; seeds maxConcurrency + local pool when unset */
+  concurrency?: number;
+  /** overall safety cap across all pools */
+  maxConcurrency?: number;
+  /** concurrency for the shared local pool (tasks whose poolKey is null) */
+  localConcurrency?: number;
+  policy?: Partial<PoolPolicy>;
+}
+
+/** Internal pool id for tasks with no provider pool (export, unresolved, …). */
+const LOCAL_POOL = "__local__";
+const RATE_WINDOW_MS = 60_000;
+
+interface InFlight {
+  pool: string;
+  project: string;
+  controller: AbortController;
+}
+
+/**
+ * Unified task center + centralized scheduler. Every async job is a row here.
+ * Each provider is a managed execution pool (concurrency, rate limit, health);
+ * the scheduler decides — every tick — which pending jobs may dispatch, honoring
+ * per-pool limits, fairness across projects, and task priority. Config is read
+ * live, so limit changes apply to NEW dispatches without disturbing running work.
  */
 export class TaskCenter {
   private workers = new Map<string, TaskWorker>();
   private timer: ReturnType<typeof setInterval> | null = null;
-  private inFlight = new Set<string>();
+  private inFlight = new Map<string, InFlight>();
+  /** sliding window of dispatch timestamps per pool, for rate limiting */
+  private dispatchLog = new Map<string, number[]>();
+  private readonly maxConcurrency: number;
+  private readonly localConcurrency: number;
+  private readonly policy: PoolPolicy;
 
   constructor(
     private readonly db: MarkArtLandDb,
-    private readonly options: { pollMs?: number; concurrency?: number } = {},
-  ) {}
+    private readonly options: TaskCenterOptions = {},
+  ) {
+    this.maxConcurrency = options.maxConcurrency ?? options.concurrency ?? 16;
+    this.localConcurrency = options.localConcurrency ?? options.concurrency ?? this.maxConcurrency;
+    // Defaults make the center behave as one shared local pool when no policy
+    // is supplied (preserving the pre-scheduler single-concurrency semantics).
+    this.policy = {
+      poolKey: () => null,
+      concurrency: () => this.localConcurrency,
+      rateLimitPerMin: () => 0,
+      healthy: () => true,
+      priority: () => 0,
+      ...options.policy,
+    };
+  }
 
   registerWorker(type: TaskType, worker: TaskWorker): void {
     this.workers.set(type, worker);
@@ -82,14 +144,23 @@ export class TaskCenter {
     return this.get(id);
   }
 
+  /**
+   * Cancel a task. Queued → cancelled immediately (never dispatched). Running →
+   * its worker's AbortSignal fires; the pool slot frees when the worker returns.
+   */
   cancel(id: string): void {
     const task = this.get(id);
-    if (!task || task.state === "succeeded") return;
+    if (!task || task.state === "succeeded" || task.state === "cancelled") return;
     this.db.update(tasks).set({ state: "cancelled", endTime: now() }).where(eq(tasks.id, id)).run();
+    this.inFlight.get(id)?.controller.abort();
   }
 
   start(): void {
     if (this.timer) return;
+    // Restart recovery: any row still "running" was orphaned by a process exit
+    // (nothing is in flight yet), so re-queue it. The DB already persists the
+    // pending/failed queue across refreshes and restarts.
+    this.recoverOrphans();
     this.timer = setInterval(() => void this.tick(), this.options.pollMs ?? 1000);
   }
 
@@ -98,39 +169,141 @@ export class TaskCenter {
     this.timer = null;
   }
 
-  /** One scheduling pass — exposed for tests and manual pumping. */
-  async tick(): Promise<void> {
-    const concurrency = this.options.concurrency ?? 3;
-    const free = concurrency - this.inFlight.size;
-    if (free <= 0) return;
+  private recoverOrphans(): void {
+    const orphans = this.db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(eq(tasks.state, "running"))
+      .all()
+      .filter((t) => !this.inFlight.has(t.id));
+    for (const o of orphans) {
+      this.db
+        .update(tasks)
+        .set({ state: "pending", startTime: null })
+        .where(eq(tasks.id, o.id))
+        .run();
+    }
+  }
 
-    // Filter BEFORE taking the concurrency slice — otherwise pending tasks
-    // with no registered worker would permanently occupy the slice and starve
-    // runnable tasks behind them.
-    const pending = this.db
+  private poolOf(task: TaskRow): string {
+    return this.policy.poolKey(task) ?? LOCAL_POOL;
+  }
+  private limitFor(pool: string): number {
+    return pool === LOCAL_POOL ? this.localConcurrency : this.policy.concurrency(pool);
+  }
+  private rpmFor(pool: string): number {
+    return pool === LOCAL_POOL ? 0 : this.policy.rateLimitPerMin(pool);
+  }
+  private healthyFor(pool: string): boolean {
+    return pool === LOCAL_POOL ? true : this.policy.healthy(pool);
+  }
+
+  /** Dispatches in this pool within the trailing rate window (prunes as it reads). */
+  private recentDispatchCount(pool: string): number {
+    const cutoff = Date.now() - RATE_WINDOW_MS;
+    const log = (this.dispatchLog.get(pool) ?? []).filter((ts) => ts >= cutoff);
+    this.dispatchLog.set(pool, log);
+    return log.length;
+  }
+
+  /**
+   * One scheduling pass. Greedily selects dispatchable pending tasks honoring,
+   * per pool: concurrency, rate limit, health; and across the system: a global
+   * cap, task priority, and fairness (a project already using a pool's workers
+   * yields to one that isn't, so no project monopolizes a provider).
+   */
+  async tick(): Promise<void> {
+    let freeGlobal = this.maxConcurrency - this.inFlight.size;
+    if (freeGlobal <= 0) return;
+
+    // Live active counts, per pool and per (pool, project).
+    const active = new Map<string, number>();
+    const activePP = new Map<string, number>();
+    for (const f of this.inFlight.values()) {
+      active.set(f.pool, (active.get(f.pool) ?? 0) + 1);
+      const k = `${f.pool} ${f.project}`;
+      activePP.set(k, (activePP.get(k) ?? 0) + 1);
+    }
+
+    const candidates = this.db
       .select()
       .from(tasks)
       .where(eq(tasks.state, "pending"))
       .all()
-      .filter((t) => !this.inFlight.has(t.id) && this.workers.has(t.type))
-      .slice(0, free);
+      .filter((t) => !this.inFlight.has(t.id) && this.workers.has(t.type));
+    if (candidates.length === 0) return;
 
-    await Promise.all(pending.map((t) => this.run(t)));
+    // Projected counters include picks made earlier in THIS tick, so fairness
+    // and limits hold within a single pass (not just across passes).
+    const dispatchedThisTick = new Map<string, number>();
+    const toRun: TaskRow[] = [];
+    const remaining = new Set(candidates);
+
+    while (freeGlobal > 0 && remaining.size > 0) {
+      let best: TaskRow | null = null;
+      let bestRank: [number, number, number] | null = null;
+
+      for (const task of remaining) {
+        const pool = this.poolOf(task);
+        if (!this.healthyFor(pool)) continue;
+        if ((active.get(pool) ?? 0) >= this.limitFor(pool)) continue;
+        const rpm = this.rpmFor(pool);
+        if (
+          rpm > 0 &&
+          this.recentDispatchCount(pool) + (dispatchedThisTick.get(pool) ?? 0) >= rpm
+        ) {
+          continue;
+        }
+        const fairness = activePP.get(`${pool} ${task.projectId}`) ?? 0;
+        const rank: [number, number, number] = [
+          this.policy.priority(task),
+          fairness,
+          task.createdAt,
+        ];
+        if (!bestRank || lessThan(rank, bestRank)) {
+          best = task;
+          bestRank = rank;
+        }
+      }
+
+      if (!best) break; // nothing dispatchable right now (limits/health/rate)
+      remaining.delete(best);
+      const pool = this.poolOf(best);
+      active.set(pool, (active.get(pool) ?? 0) + 1);
+      activePP.set(`${pool} ${best.projectId}`, fairnessNext(activePP, pool, best.projectId));
+      dispatchedThisTick.set(pool, (dispatchedThisTick.get(pool) ?? 0) + 1);
+      toRun.push(best);
+      freeGlobal -= 1;
+    }
+
+    await Promise.all(toRun.map((t) => this.run(t)));
+  }
+
+  private recordDispatch(pool: string): void {
+    if (pool === LOCAL_POOL) return;
+    const log = this.dispatchLog.get(pool) ?? [];
+    log.push(Date.now());
+    this.dispatchLog.set(pool, log);
   }
 
   private async run(task: TaskRow): Promise<void> {
     const worker = this.workers.get(task.type);
     if (!worker) return;
-    this.inFlight.add(task.id);
+    const pool = this.poolOf(task);
+    const controller = new AbortController();
+    this.inFlight.set(task.id, { pool, project: task.projectId, controller });
+    this.recordDispatch(pool);
     this.db
       .update(tasks)
       .set({ state: "running", startTime: now() })
       .where(eq(tasks.id, task.id))
       .run();
     try {
-      await worker({ ...task, state: "running" });
-      // Worker may have cancelled/failed the task itself; only finish if still running.
-      if (this.get(task.id)?.state === "running") {
+      await worker({ ...task, state: "running" }, controller.signal);
+      if (controller.signal.aborted) {
+        this.markCancelled(task.id);
+      } else if (this.get(task.id)?.state === "running") {
+        // Worker may have cancelled/failed the task itself; only finish if still running.
         this.db
           .update(tasks)
           .set({ state: "succeeded", endTime: now() })
@@ -138,25 +311,51 @@ export class TaskCenter {
           .run();
       }
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      const current = this.get(task.id);
-      const retryCount = current?.retryCount ?? 0;
-      const maxRetries = current?.maxRetries ?? 0;
-      if (retryCount < maxRetries) {
-        this.db
-          .update(tasks)
-          .set({ state: "pending", retryCount: retryCount + 1, failureReason: reason })
-          .where(eq(tasks.id, task.id))
-          .run();
+      if (controller.signal.aborted) {
+        this.markCancelled(task.id);
       } else {
-        this.db
-          .update(tasks)
-          .set({ state: "failed", endTime: now(), failureReason: reason })
-          .where(eq(tasks.id, task.id))
-          .run();
+        this.failOrRetry(task.id, err instanceof Error ? err.message : String(err));
       }
     } finally {
       this.inFlight.delete(task.id);
     }
   }
+
+  private markCancelled(id: string): void {
+    const current = this.get(id);
+    if (!current || current.state === "succeeded") return;
+    this.db.update(tasks).set({ state: "cancelled", endTime: now() }).where(eq(tasks.id, id)).run();
+  }
+
+  private failOrRetry(id: string, reason: string): void {
+    const current = this.get(id);
+    if (current?.state === "cancelled") return; // cancelled mid-run; leave it
+    const retryCount = current?.retryCount ?? 0;
+    const maxRetries = current?.maxRetries ?? 0;
+    if (retryCount < maxRetries) {
+      this.db
+        .update(tasks)
+        .set({ state: "pending", retryCount: retryCount + 1, failureReason: reason })
+        .where(eq(tasks.id, id))
+        .run();
+    } else {
+      this.db
+        .update(tasks)
+        .set({ state: "failed", endTime: now(), failureReason: reason })
+        .where(eq(tasks.id, id))
+        .run();
+    }
+  }
+}
+
+/** Lexicographic compare of two equal-length numeric rank tuples. */
+function lessThan(a: readonly number[], b: readonly number[]): boolean {
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return (a[i] ?? 0) < (b[i] ?? 0);
+  }
+  return false;
+}
+
+function fairnessNext(map: Map<string, number>, pool: string, project: string): number {
+  return (map.get(`${pool} ${project}`) ?? 0) + 1;
 }
