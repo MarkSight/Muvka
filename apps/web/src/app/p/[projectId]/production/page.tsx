@@ -433,6 +433,24 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ["episode-tracks", projectId, episodeId] });
 
+  const build = useMutation({
+    mutationFn: () =>
+      api(`/api/projects/${projectId}/tracks`, {
+        method: "POST",
+        json: { scriptEpisodeId: episodeId },
+      }),
+    onSuccess: invalidate,
+  });
+
+  const generatePrompt = useMutation({
+    mutationFn: (trackId: string) =>
+      api(`/api/projects/${projectId}/tracks/prompt`, {
+        method: "POST",
+        json: { trackIds: [trackId] },
+      }),
+    onSuccess: invalidate,
+  });
+
   const generate = useMutation({
     mutationFn: (trackId: string) =>
       api(`/api/projects/${projectId}/tracks/generate`, {
@@ -461,9 +479,20 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     memberCount.set(link.videoTrackId, (memberCount.get(link.videoTrackId) ?? 0) + 1);
   }
 
-  if (tracks.length === 0) return <p className="text-sm text-zinc-500">{t.empty}</p>;
+  const busy = (state: string) => state === "queued" || state === "generating";
   return (
     <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          className="btn"
+          disabled={build.isPending}
+          onClick={() => build.mutate()}
+        >
+          {t.buildTracks}
+        </button>
+      </div>
+      {tracks.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
       {tracks.map((track) => (
         <div key={track.id} className="panel flex gap-3 p-3">
           <MediaPreview
@@ -488,8 +517,16 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
               </span>
               <button
                 type="button"
+                className="btn-ghost"
+                disabled={generatePrompt.isPending || busy(track.state)}
+                onClick={() => generatePrompt.mutate(track.id)}
+              >
+                {t.generatePrompt}
+              </button>
+              <button
+                type="button"
                 className="btn"
-                disabled={generate.isPending || !track.prompt}
+                disabled={generate.isPending || busy(track.state) || !track.prompt}
                 onClick={() => generate.mutate(track.id)}
               >
                 {t.generateVideo}
