@@ -264,6 +264,33 @@ describe("AgentSession", () => {
     expect(captured[1]).toContain("scriptItem");
   });
 
+  it("passes the current user turn to captureStructured", async () => {
+    const captured: unknown[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      captureStructured: async (_text, context) => {
+        captured.push(context);
+        return {};
+      },
+    };
+    const llm = new FakeLlm([
+      { text: "<scriptPlan>导演计划</scriptPlan>", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state,
+    });
+
+    await session.send("请为 EP3 生成导演计划");
+
+    expect(captured).toEqual([{ userText: "请为 EP3 生成导演计划" }]);
+  });
+
   it("a throwing captureStructured never breaks the turn", async () => {
     const state: ProjectStateAccess = {
       ...fakeState(),
@@ -424,9 +451,9 @@ describe("AgentSession", () => {
     expect(secondMainCall.some((message) => message.content.includes("SUBAGENT PROMPT"))).toBe(
       false,
     );
-    expect(secondMainCall.some((message) => message.content.includes("subagent private result"))).toBe(
-      true,
-    );
+    expect(
+      secondMainCall.some((message) => message.content.includes("subagent private result")),
+    ).toBe(true);
     expect(session.visibleHistory()).toEqual([
       { id: "history-1", role: "user", content: "run the skill" },
       { id: "history-2", role: "assistant", content: "first done" },
@@ -492,9 +519,9 @@ describe("AgentSession", () => {
 
     await expect(session.compress()).rejects.toThrow("compression failed");
 
-    expect(session.history.some((message) => message.content.includes("MEMORY COMPRESSION MODE"))).toBe(
-      false,
-    );
+    expect(
+      session.history.some((message) => message.content.includes("MEMORY COMPRESSION MODE")),
+    ).toBe(false);
     expect(session.visibleHistory()).toEqual([
       { id: "history-1", role: "user", content: "hi" },
       { id: "history-2", role: "assistant", content: "first reply" },

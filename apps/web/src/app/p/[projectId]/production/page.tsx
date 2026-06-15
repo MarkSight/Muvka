@@ -244,6 +244,7 @@ interface StoryboardRow {
 interface StoryboardAssetLink {
   storyboardId: string;
   assetId: string;
+  assetKind?: string;
   order: number;
 }
 
@@ -265,11 +266,26 @@ function EpisodeStoryboardTable({
       ),
     refetchInterval: 5000,
   });
+  const assetsQ = useQuery({
+    queryKey: ["episode-assets", projectId, episodeId],
+    queryFn: () =>
+      api<{ assets: Asset[]; derivedAssets: DerivedAsset[] }>(
+        `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeId}`,
+      ),
+    refetchInterval: 5000,
+  });
 
   const rows = data.data?.storyboards ?? [];
-  const linkCount = new Map<string, number>();
+  const assetLabels = buildAssetLabelMap(
+    assetsQ.data?.assets ?? [],
+    assetsQ.data?.derivedAssets ?? [],
+  );
+  const linksByStoryboard = new Map<string, StoryboardAssetLink[]>();
   for (const link of data.data?.storyboardAssets ?? []) {
-    linkCount.set(link.storyboardId, (linkCount.get(link.storyboardId) ?? 0) + 1);
+    linksByStoryboard.set(link.storyboardId, [
+      ...(linksByStoryboard.get(link.storyboardId) ?? []),
+      link,
+    ]);
   }
 
   if (rows.length === 0) return <p className="text-sm text-zinc-500">{t.empty}</p>;
@@ -320,7 +336,12 @@ function EpisodeStoryboardTable({
                   {row.visualPrompt || row.videoDesc?.characterAction || t.empty}
                 </td>
                 <td className="px-3 py-2 leading-5 text-zinc-400">{row.subtitle || t.empty}</td>
-                <td className="px-3 py-2 text-zinc-400">{linkCount.get(row.id) ?? 0}</td>
+                <td className="px-3 py-2">
+                  <AssetRefChips
+                    links={linksByStoryboard.get(row.id) ?? []}
+                    assetLabels={assetLabels}
+                  />
+                </td>
                 <td className="px-3 py-2">
                   <StateChip state={row.generationState} />
                 </td>
@@ -353,9 +374,24 @@ function EpisodeStoryboardsPanel({
   });
 
   const rows = data.data?.storyboards ?? [];
-  const linkCount = new Map<string, number>();
+  const assetsQ = useQuery({
+    queryKey: ["episode-assets", projectId, episodeId],
+    queryFn: () =>
+      api<{ assets: Asset[]; derivedAssets: DerivedAsset[] }>(
+        `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeId}`,
+      ),
+    refetchInterval: 5000,
+  });
+  const assetLabels = buildAssetLabelMap(
+    assetsQ.data?.assets ?? [],
+    assetsQ.data?.derivedAssets ?? [],
+  );
+  const linksByStoryboard = new Map<string, StoryboardAssetLink[]>();
   for (const link of data.data?.storyboardAssets ?? []) {
-    linkCount.set(link.storyboardId, (linkCount.get(link.storyboardId) ?? 0) + 1);
+    linksByStoryboard.set(link.storyboardId, [
+      ...(linksByStoryboard.get(link.storyboardId) ?? []),
+      link,
+    ]);
   }
 
   if (rows.length === 0) return <p className="text-sm text-zinc-500">{t.empty}</p>;
@@ -377,9 +413,7 @@ function EpisodeStoryboardsPanel({
           <span className="flex-1 truncate text-zinc-300" title={row.visualPrompt}>
             {row.visualPrompt || row.subtitle || t.empty}
           </span>
-          <span className="text-xs text-zinc-500">
-            {t.assets}: {linkCount.get(row.id) ?? 0}
-          </span>
+          <AssetRefChips links={linksByStoryboard.get(row.id) ?? []} assetLabels={assetLabels} />
           <span className="text-xs text-zinc-500">
             {t.duration}: {row.durationSec}s
           </span>
@@ -585,6 +619,51 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
 }
 
 /* ── shared bits ────────────────────────────────────────────────────────── */
+
+function buildAssetLabelMap(assets: Asset[], derivedAssets: DerivedAsset[]) {
+  const map = new Map<string, { name: string; type: string }>();
+  const baseById = new Map(assets.map((asset) => [asset.id, asset]));
+  for (const asset of assets) map.set(`asset:${asset.id}`, { name: asset.name, type: asset.type });
+  for (const derived of derivedAssets) {
+    map.set(`derived_asset:${derived.id}`, {
+      name: derived.name,
+      type: baseById.get(derived.baseAssetId)?.type ?? derived.kind,
+    });
+  }
+  return map;
+}
+
+function AssetRefChips({
+  links,
+  assetLabels,
+}: {
+  links: StoryboardAssetLink[];
+  assetLabels: Map<string, { name: string; type: string }>;
+}) {
+  const { t } = useI18n();
+  if (links.length === 0) {
+    return <span className="chip bg-red-950 text-red-300">{t.assets}: 0</span>;
+  }
+  return (
+    <div className="flex max-w-72 flex-wrap gap-1">
+      {[...links]
+        .sort((a, b) => a.order - b.order)
+        .map((link) => {
+          const kind = link.assetKind === "derived_asset" ? "derived_asset" : "asset";
+          const label = assetLabels.get(`${kind}:${link.assetId}`);
+          return (
+            <span
+              key={`${kind}:${link.assetId}`}
+              className="chip max-w-28 bg-zinc-800 text-zinc-300"
+              title={link.assetId}
+            >
+              <span className="truncate">{label?.name ?? link.assetId}</span>
+            </span>
+          );
+        })}
+    </div>
+  );
+}
 
 /** Queue asset extraction for the selected episode's script. */
 function ExtractAssetsButton({

@@ -1,6 +1,7 @@
 "use client";
 
 import { MarkdownView } from "@/components/MarkdownView";
+import { MentionTextarea } from "@/components/MentionTextarea";
 import { useI18n } from "@/lib/i18n/provider";
 import { Pencil } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -19,6 +20,7 @@ export function MarkdownEditor({
   titlePlaceholder,
   heightClass = "min-h-[55vh]",
   toolbar,
+  mentionProjectId,
 }: {
   /** saved markdown from the server (view-mode source of truth) */
   content: string;
@@ -30,6 +32,8 @@ export function MarkdownEditor({
   heightClass?: string;
   /** extra controls rendered in the header row (version chip, delete …) */
   toolbar?: ReactNode;
+  /** when provided, typing @ opens project asset mention suggestions */
+  mentionProjectId?: string;
 }) {
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
@@ -112,16 +116,29 @@ export function MarkdownEditor({
           </button>
         </div>
       </div>
-      <textarea
-        ref={textareaRef}
-        className={`input w-full font-mono text-xs leading-relaxed ${heightClass}`}
-        placeholder={t.empty}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") setEditing(false);
-        }}
-      />
+      {mentionProjectId ? (
+        <MentionTextarea
+          projectId={mentionProjectId}
+          value={draft}
+          onChange={setDraft}
+          className={`input w-full font-mono text-xs leading-relaxed ${heightClass}`}
+          placeholder={t.empty}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setEditing(false);
+          }}
+        />
+      ) : (
+        <textarea
+          ref={textareaRef}
+          className={`input w-full font-mono text-xs leading-relaxed ${heightClass}`}
+          placeholder={t.empty}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setEditing(false);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -5,6 +5,8 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowDown,
+  ArrowUp,
   Film,
   Image as ImageIcon,
   Layers,
@@ -93,6 +95,7 @@ interface StoryboardAssetLink {
   storyboardId: string;
   assetId: string;
   assetKind?: string;
+  order?: number;
 }
 interface TrackRow {
   id: string;
@@ -604,6 +607,26 @@ export function InfiniteCanvas({
     onSuccess: invalidate,
   });
 
+  const reorderLinks = useMutation({
+    mutationFn: (body: Record<string, unknown>) =>
+      api(`/api/projects/${projectId}/canvas/link`, { method: "PATCH", json: body }),
+    onSuccess: invalidate,
+  });
+
+  const storyboardLinks = useMemo(() => {
+    const byBoard = new Map<string, StoryboardAssetLink[]>();
+    for (const link of storyboards.data?.storyboardAssets ?? []) {
+      byBoard.set(link.storyboardId, [...(byBoard.get(link.storyboardId) ?? []), link]);
+    }
+    for (const [key, value] of byBoard.entries()) {
+      byBoard.set(
+        key,
+        [...value].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+      );
+    }
+    return byBoard;
+  }, [storyboards.data]);
+
   const deleteNodes = useMutation({
     mutationFn: async (ids: string[]) => {
       for (const id of ids) {
@@ -674,7 +697,8 @@ export function InfiniteCanvas({
     addDerived.isPending ||
     deleteNodes.isPending ||
     link.isPending ||
-    unlink.isPending;
+    unlink.isPending ||
+    reorderLinks.isPending;
 
   const nodeEdges = soleNode
     ? edges.filter((e) => e.from === soleNode.id || e.to === soleNode.id)
@@ -852,7 +876,7 @@ export function InfiniteCanvas({
                   />
                 </button>
                 {isSel && selected.size === 1 && (
-                  <div className="flex items-center gap-1 px-2 py-1">
+                  <div className="space-y-1 px-2 py-1">
                     <button
                       type="button"
                       className="btn-ghost flex-1 justify-center px-1 py-1 text-[11px]"
@@ -875,6 +899,28 @@ export function InfiniteCanvas({
                           ? t.repaint
                           : t.generateImage}
                     </button>
+                    {node.kind === "storyboard" && (
+                      <StoryboardAssetLinks
+                        links={storyboardLinks.get(node.refId) ?? []}
+                        nodeById={nodeById}
+                        busy={unlink.isPending || reorderLinks.isPending}
+                        onRemove={(assetId, assetKind) =>
+                          unlink.mutate({
+                            type: "storyboard_asset",
+                            storyboardId: node.refId,
+                            assetId,
+                            assetKind,
+                          })
+                        }
+                        onReorder={(refs) =>
+                          reorderLinks.mutate({
+                            type: "storyboard_asset_order",
+                            storyboardId: node.refId,
+                            refs,
+                          })
+                        }
+                      />
+                    )}
                   </div>
                 )}
                 {/* connect handle */}
@@ -933,6 +979,85 @@ export function InfiniteCanvas({
           />
         </button>
       )}
+    </div>
+  );
+}
+
+function StoryboardAssetLinks({
+  links,
+  nodeById,
+  busy,
+  onRemove,
+  onReorder,
+}: {
+  links: StoryboardAssetLink[];
+  nodeById: Map<string, CanvasNode>;
+  busy: boolean;
+  onRemove: (assetId: string, assetKind: "asset" | "derived_asset") => void;
+  onReorder: (refs: { assetId: string; assetKind: "asset" | "derived_asset" }[]) => void;
+}) {
+  if (links.length === 0) return null;
+
+  const refs = links.map((link) => ({
+    assetId: link.assetId,
+    assetKind: link.assetKind === "derived_asset" ? ("derived_asset" as const) : ("asset" as const),
+  }));
+  const move = (from: number, to: number) => {
+    const next = [...refs];
+    const item = next[from];
+    if (!item || to < 0 || to >= next.length) return;
+    next.splice(from, 1);
+    next.splice(to, 0, item);
+    onReorder(next);
+  };
+
+  return (
+    <div className="space-y-1 border-t border-edge pt-1">
+      {links.map((link, index) => {
+        const kind = link.assetKind === "derived_asset" ? "derived_asset" : "asset";
+        const nodeId = `${kind === "derived_asset" ? "da" : "as"}:${link.assetId}`;
+        const label = nodeById.get(nodeId)?.title ?? link.assetId;
+        return (
+          <div key={`${kind}:${link.assetId}`} className="flex items-center gap-1 text-[11px]">
+            <span className="min-w-0 flex-1 truncate text-zinc-400" title={label}>
+              {index + 1}. {label}
+            </span>
+            <button
+              type="button"
+              className="btn-ghost p-0.5"
+              disabled={busy || index === 0}
+              onClick={(e) => {
+                e.stopPropagation();
+                move(index, index - 1);
+              }}
+            >
+              <ArrowUp size={10} />
+            </button>
+            <button
+              type="button"
+              className="btn-ghost p-0.5"
+              disabled={busy || index === links.length - 1}
+              onClick={(e) => {
+                e.stopPropagation();
+                move(index, index + 1);
+              }}
+            >
+              <ArrowDown size={10} />
+            </button>
+            <button
+              type="button"
+              className="btn-ghost p-0.5 text-red-300"
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove(link.assetId, kind);
+              }}
+            >
+              <X size={10} />
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }

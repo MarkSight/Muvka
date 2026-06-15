@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { getScenario } from "@/lib/scenarios/registry";
 import {
   AgentSession,
   DEFAULT_BASE_PROMPT,
@@ -35,6 +36,7 @@ import {
   worldbuilding,
 } from "@markartland/db";
 import {
+  type AssetMentionCatalogItem,
   ProductionWorkspaceKind,
   ScriptWorkspaceKind,
   type TaskType,
@@ -45,9 +47,10 @@ import {
   now,
   parseEpisodeNumber,
   parseTaggedOutputs,
+  resolveStoryboardAssetRefs,
 } from "@markartland/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
-import { getScenario } from "@/lib/scenarios/registry";
+import { inferEpisodeCaptureRef } from "./agentCapture";
 import { readAgentSettings } from "./agentSettings";
 import { serverContext } from "./context";
 import { buildRecordingLlmClient } from "./llm";
@@ -220,6 +223,54 @@ function upsertEpisodeWorkspace(
 interface AssetRef {
   assetId: string;
   assetKind: "asset" | "derived_asset";
+}
+
+function assetMentionCatalog(db: Db, projectId: string): AssetMentionCatalogItem[] {
+  const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
+  const baseById = new Map(base.map((row) => [row.id, row]));
+  const derived = db
+    .select()
+    .from(derivedAssets)
+    .where(eq(derivedAssets.projectId, projectId))
+    .all();
+  return [
+    ...base.map((row) => ({
+      assetId: row.id,
+      assetKind: "asset" as const,
+      name: row.name,
+      type: row.type,
+    })),
+    ...derived.map((row) => ({
+      assetId: row.id,
+      assetKind: "derived_asset" as const,
+      name: row.name,
+      type: baseById.get(row.baseAssetId)?.type ?? "character",
+    })),
+  ];
+}
+
+function rowCarriesAssetRefs(row: Record<string, unknown>): boolean {
+  if (
+    row.assetRefs !== undefined ||
+    row.assetIds !== undefined ||
+    row.relatedAssetIds !== undefined ||
+    row.associateAssetsIds !== undefined ||
+    row.assets !== undefined
+  ) {
+    return true;
+  }
+  return [row.visualPrompt, row.prompt, row.videoDesc].some(
+    (value) => typeof value === "string" && value.includes("@[asset:"),
+  );
+}
+
+function validateAssetRefs(refs: AssetRef[], catalog: AssetMentionCatalogItem[]): string[] {
+  return refs
+    .filter(
+      (ref) =>
+        !catalog.some((item) => item.assetId === ref.assetId && item.assetKind === ref.assetKind),
+    )
+    .map((ref) => `${ref.assetKind}:${ref.assetId}`);
 }
 
 function toAssetRefs(value: unknown, defaultKind = "asset"): AssetRef[] {
@@ -616,10 +667,21 @@ function stateAccess(projectId: string): ProjectStateAccess {
           }
           const rows = Array.isArray(data.rows) ? (data.rows as Record<string, unknown>[]) : [];
           if (rows.length === 0) return { error: "Provide rows: [...] to write storyboards" };
+          const catalog = assetMentionCatalog(db, projectId);
           const ids: string[] = [];
           for (const [i, row] of rows.entries()) {
             const normalized = normalizeStoryboardInput(row, i);
-            const refs = toAssetRefs(row.relatedAssetIds ?? row.assetIds);
+            const shouldReplaceRefs = rowCarriesAssetRefs(row);
+            const resolved = shouldReplaceRefs
+              ? resolveStoryboardAssetRefs(row, catalog)
+              : { refs: [], unresolved: [] };
+            const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
+            const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
+            if (invalid.length > 0) {
+              return {
+                error: `Invalid storyboard asset reference(s): ${invalid.join(", ")}`,
+              };
+            }
             const existing =
               typeof row.id === "string"
                 ? db.select().from(storyboards).where(eq(storyboards.id, row.id)).get()
@@ -637,7 +699,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
                   visualPrompt: normalized.visualPrompt,
                   videoDesc: normalized.videoDesc,
                   subtitle: normalized.subtitle,
-                  ...(refs.length > 0 ? { relatedAssetIds: refs.map((r) => r.assetId) } : {}),
+                  ...(shouldReplaceRefs ? { relatedAssetIds: refs.map((r) => r.assetId) } : {}),
                   updatedAt: timestamp,
                 })
                 .where(eq(storyboards.id, id))
@@ -662,7 +724,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 })
                 .run();
             }
-            if (refs.length > 0) replaceStoryboardAssets(db, projectId, id, refs);
+            if (shouldReplaceRefs) replaceStoryboardAssets(db, projectId, id, refs);
             ids.push(id);
           }
           return { ok: true, scriptEpisodeId: episode.id, storyboardIds: ids };
@@ -673,7 +735,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
             ? db.select().from(storyboards).where(eq(storyboards.id, storyboardId)).get()
             : undefined;
           if (!row) return { error: `Storyboard not found: ${storyboardId}` };
-          const refs = toAssetRefs(data.assetIds ?? data.assets);
+          const catalog = assetMentionCatalog(db, projectId);
+          const resolved = resolveStoryboardAssetRefs(data, catalog);
+          const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
+          const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
+          if (invalid.length > 0) {
+            return { error: `Invalid storyboard asset reference(s): ${invalid.join(", ")}` };
+          }
           replaceStoryboardAssets(db, projectId, storyboardId, refs);
           db.update(storyboards)
             .set({ relatedAssetIds: refs.map((r) => r.assetId), updatedAt: timestamp })
@@ -974,7 +1042,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
      * funnels every assistant message through here so those documents are
      * persisted even when the model never calls write_project_state.
      */
-    async captureStructured(text) {
+    async captureStructured(text, context) {
       const parsed = parseTaggedOutputs(text);
       const captured: Record<string, unknown> = {};
 
@@ -1009,11 +1077,9 @@ function stateAccess(projectId: string): ProjectStateAccess {
         episodeScoped.push({ kind: "storyboard_table", block: parsed.storyboardTable });
       }
       for (const { kind, block } of episodeScoped) {
+        const inferredRef = inferEpisodeCaptureRef(block.attrs, context?.userText);
         const target =
-          resolveEpisode(db, projectId, {
-            scriptEpisodeId: block.attrs.scriptEpisodeId,
-            episode: block.attrs.episode ?? parseEpisodeNumber(block.attrs.name ?? "") ?? undefined,
-          }) ??
+          resolveEpisode(db, projectId, inferredRef) ??
           db
             .select()
             .from(scriptEpisodes)
