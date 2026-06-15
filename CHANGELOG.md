@@ -2,6 +2,10 @@
 
 ## 2026-06-14
 
+- Added configurable local storage settings with a clear-storage API, durable storage metadata, and media URL handling that respects the active storage root.
+- Added project asset management improvements, including imported asset support, richer asset browsing UI, and server-side reconciliation for generated/imported media.
+- Added pool-aware task scheduling and provider capability metadata so image/video generation work can be routed more predictably across available workers.
+- Improved ComfyUI integration with workflow adaptation support, better prompt/status handling, and expanded provider tests for image and video workflows.
 - Fixed Agent/Subagent turn handling so local OpenAI-compatible models such as LM Studio cannot freeze the workspace: LLM calls now time out, abort immediately on stop/new turns, roll back failed turns, and keep background idle prewarm/compression from interleaving with user messages.
 - Hardened consecutive Agent/Subagent conversations by keeping subagent prompts isolated from main-agent history, routing subagents through the configured subagent model, preserving subagent results as tool context, and cleaning temporary compression instructions after failures.
 - Added a trunk-based cross-machine workflow: `sync.sh`/`sync.cmd` (start of work — fast-forward main, conditional dependency reinstall, fresh `work/<host>-<timestamp>` branch) and `ship.sh`/`ship.cmd` (end of work — commit, local validation gate, push, open PR).
