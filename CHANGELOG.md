@@ -4,6 +4,8 @@
 
 - Stabilized local startup by moving runtime paths onto the Data Root, persisting the chosen storage root through a bootstrap config, and normalizing legacy absolute file references so old local installs can boot and migrate cleanly.
 - Hardened the web build/startup path on Windows/Electron with a bootstrap-aware build wrapper and portable stored refs for uploads, generated media, and skill paths.
+- Added automated three-number version management: merged PRs bump the patch number, manual integration runs bump the minor number and reset patch, and major version changes remain manual.
+- Added a shared version bump script with tests, wired into the root test command so GitHub Actions validates the patch/minor version rules.
 
 ## 2026-06-15
 
