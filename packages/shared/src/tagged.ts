@@ -38,15 +38,26 @@ export function extractTaggedBlocks(text: string, tag: string): TaggedBlock[] {
 
 function cleanCapturedContent(content: string, tag: string): string {
   let cleaned = content.trim();
-  const opening = new RegExp(`^<${tag}(\\s[^>]*)?>\\s*`);
-  const closing = new RegExp(`\\s*</${tag}>$`);
+  const opening = new RegExp(`^[\\s\`*_：:，,\\-–—#>]*<${tag}(\\s[^>]*)?>\\s*`);
+  const closing = new RegExp(`\\s*</${tag}>[\\s\`*_：:，,\\-–—#>]*$`);
   while (opening.test(cleaned)) {
     cleaned = cleaned.replace(opening, "").trim();
   }
   while (closing.test(cleaned)) {
     cleaned = cleaned.replace(closing, "").trim();
   }
-  return cleaned;
+  return stripBoundaryNoiseLines(cleaned);
+}
+
+function stripBoundaryNoiseLines(content: string): string {
+  const lines = content.trim().split("\n");
+  while (lines.length > 0 && isBoundaryNoiseLine(lines[0] ?? "")) lines.shift();
+  while (lines.length > 0 && isBoundaryNoiseLine(lines[lines.length - 1] ?? "")) lines.pop();
+  return lines.join("\n").trim();
+}
+
+function isBoundaryNoiseLine(line: string): boolean {
+  return /^[\s`*_：:，,\-–—#>]+$/.test(line);
 }
 
 function parseAttrs(raw: string): Record<string, string> {

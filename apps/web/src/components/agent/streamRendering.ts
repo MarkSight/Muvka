@@ -1,0 +1,16 @@
+/**
+ * Keep chat streaming cheap enough that the rest of the workspace stays usable.
+ * The provider may emit many tiny deltas per second; without throttling, each
+ * delta re-renders the conversation and reparses Markdown/GFM tables.
+ */
+export const CHAT_STREAM_THROTTLE_MS = 120;
+
+export function shouldRenderMarkdownForTextPart({
+  live,
+  lastGroup,
+}: {
+  live: boolean;
+  lastGroup: boolean;
+}): boolean {
+  return !(live && lastGroup);
+}

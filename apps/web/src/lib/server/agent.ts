@@ -50,6 +50,7 @@ import {
   resolveStoryboardAssetRefs,
 } from "@markartland/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
+import { inferEpisodeCaptureRef } from "./agentCapture";
 import { readAgentSettings } from "./agentSettings";
 import { serverContext } from "./context";
 import { buildRecordingLlmClient } from "./llm";
@@ -1041,7 +1042,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
      * funnels every assistant message through here so those documents are
      * persisted even when the model never calls write_project_state.
      */
-    async captureStructured(text) {
+    async captureStructured(text, context) {
       const parsed = parseTaggedOutputs(text);
       const captured: Record<string, unknown> = {};
 
@@ -1076,11 +1077,9 @@ function stateAccess(projectId: string): ProjectStateAccess {
         episodeScoped.push({ kind: "storyboard_table", block: parsed.storyboardTable });
       }
       for (const { kind, block } of episodeScoped) {
+        const inferredRef = inferEpisodeCaptureRef(block.attrs, context?.userText);
         const target =
-          resolveEpisode(db, projectId, {
-            scriptEpisodeId: block.attrs.scriptEpisodeId,
-            episode: block.attrs.episode ?? parseEpisodeNumber(block.attrs.name ?? "") ?? undefined,
-          }) ??
+          resolveEpisode(db, projectId, inferredRef) ??
           db
             .select()
             .from(scriptEpisodes)

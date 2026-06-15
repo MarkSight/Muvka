@@ -86,7 +86,7 @@ export interface ProjectStateAccess {
    * every assistant message, so saving never depends on the model
    * remembering to call write_project_state.
    */
-  captureStructured?(text: string): Promise<unknown>;
+  captureStructured?(text: string, context?: { userText: string }): Promise<unknown>;
 }
 
 export interface LlmUsage {

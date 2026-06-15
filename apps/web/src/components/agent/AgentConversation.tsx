@@ -22,6 +22,7 @@ import {
   storedTextModelToPickerValue,
 } from "../settings/modelPickerState";
 import { coerceChatError } from "./error";
+import { CHAT_STREAM_THROTTLE_MS, shouldRenderMarkdownForTextPart } from "./streamRendering";
 
 /**
  * The shared agent conversation: history load → streaming session turn in the
@@ -143,6 +144,7 @@ function ChatSession({
     useChat({
       api: `/api/projects/${projectId}/agent/stream`,
       initialMessages,
+      experimental_throttle: CHAT_STREAM_THROTTLE_MS,
       onFinish: () => {
         setSubmissionError(null);
         invalidatePageData();
@@ -374,7 +376,14 @@ function MessageView({
             key={`text-${message.id}-${i}`}
             className="rounded-lg bg-zinc-800 px-3 py-2 text-sm text-zinc-200"
           >
-            {group.part.type === "text" ? <MarkdownView content={group.part.text} /> : null}
+            {group.part.type === "text" &&
+              (shouldRenderMarkdownForTextPart({ live, lastGroup }) ? (
+                <MarkdownView content={group.part.text} />
+              ) : (
+                <pre className="whitespace-pre-wrap font-sans leading-relaxed text-zinc-200">
+                  {group.part.text}
+                </pre>
+              ))}
           </div>
         );
       })}

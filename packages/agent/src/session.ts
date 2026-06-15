@@ -92,6 +92,7 @@ export class AgentSession {
   private chunks: ChunkRef[] = [];
   private pendingInjections: PendingInjection[] = [];
   private turnContext: AgentMessage | null = null;
+  private turnUserText: string | null = null;
   private turnSignal?: AbortSignal;
   private maintenance: { controller: AbortController; settled: Promise<void> } | null = null;
 
@@ -176,6 +177,7 @@ export class AgentSession {
     this.turnContext = opts.context?.trim()
       ? { role: "user", content: opts.context.trim(), systemInjected: true }
       : null;
+    this.turnUserText = userText;
     this.turnSignal = opts.signal;
     this.messages.push({ role: "user", content: userText });
 
@@ -231,6 +233,7 @@ export class AgentSession {
       throw err;
     } finally {
       this.turnContext = null;
+      this.turnUserText = null;
       this.turnSignal = undefined;
     }
   }
@@ -329,7 +332,10 @@ export class AgentSession {
   private async captureAssistantText(text: string): Promise<void> {
     if (!text || !this.state.captureStructured) return;
     try {
-      await this.state.captureStructured(text);
+      await this.state.captureStructured(
+        text,
+        this.turnUserText ? { userText: this.turnUserText } : undefined,
+      );
     } catch {
       // non-fatal by design
     }
