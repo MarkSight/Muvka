@@ -56,7 +56,8 @@ for entry in \
   run.sh start.command start-web.command start-web.cmd \
   start-desktop.command start-desktop.cmd \
   sync.sh sync.command sync.cmd \
-  ship.sh ship.command ship.cmd
+  ship.sh ship.command ship.cmd \
+  run.bat run-web.bat
 do
   assert_absent "$ROOT_DIR/$entry"
 done
@@ -70,5 +71,7 @@ for script in \
 do
   assert_absent "$ROOT_DIR/$script"
 done
+
+assert_absent "$ROOT_DIR/scripts/windows-bin"
 
 printf 'markartland launcher contract ok\n'
