@@ -10,6 +10,7 @@ import {
   inputContractFromComfy,
   project,
 } from "@markartland/providers";
+import { materializeForProvider } from "@markartland/db";
 import type { GenerationIntent } from "@markartland/shared";
 
 /**
@@ -33,9 +34,10 @@ async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name:
     const name = basename(new URL(pathOrUrl).pathname) || "ref.png";
     return { bytes: await res.arrayBuffer(), name };
   }
-  const buf = await readFile(pathOrUrl);
+  const fullPath = materializeForProvider(pathOrUrl);
+  const buf = await readFile(fullPath);
   const bytes = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-  return { bytes, name: basename(pathOrUrl) };
+  return { bytes, name: basename(fullPath) };
 }
 
 /** Upload one image to ComfyUI's input store; returns the name LoadImage expects. */

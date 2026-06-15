@@ -8,10 +8,11 @@ import { buildProjectTurnContext } from "@/lib/server/projectContext";
 import {
   assets,
   chapters,
-  defaultDataDir,
+  dataPath,
   episodeProductionWorkspaces,
   scriptEpisodes,
   scriptWorkspaces,
+  toDataRef,
 } from "@markartland/db";
 import type { MarkArtLandDb } from "@markartland/db";
 import { estimateTextCost } from "@markartland/providers";
@@ -230,7 +231,7 @@ function buildAgentMessage(
   if (referenced) sections.push(referenced);
 
   if (attachments.length > 0) {
-    const dir = join(defaultDataDir(), "projects", projectId, "uploads");
+    const dir = dataPath("projects", projectId, "uploads");
     mkdirSync(dir, { recursive: true });
     const lines: string[] = [];
     for (const att of attachments) {
@@ -240,7 +241,7 @@ function buildAgentMessage(
       if (dataUrl?.[2]) {
         const path = join(dir, `${Date.now()}-${name}`);
         writeFileSync(path, Buffer.from(dataUrl[2], "base64"));
-        lines.push(`- ${name} (${kind}) saved at: ${path}`);
+        lines.push(`- ${name} (${kind}) saved at: ${toDataRef(path)}`);
       } else {
         lines.push(`- ${name} (${kind}): ${att.url}`);
       }

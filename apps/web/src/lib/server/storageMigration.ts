@@ -1,12 +1,16 @@
 import {
+  agentSessions,
   type MarkArtLandDb,
   assets,
   derivedAssets,
   imageFlows,
+  normalizeStoredRef,
+  skillRegistry,
   storyboards,
   videoCandidates,
   videoTracks,
 } from "@markartland/db";
+import { isAbsolute } from "node:path";
 import { eq } from "drizzle-orm";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type StorageCategory, storeRemoteAsset } from "./storage";
@@ -79,6 +83,13 @@ const FIELDS: RemoteMediaField[] = [
     category: "images",
   },
   {
+    table: storyboards,
+    id: storyboards.id,
+    key: "audioPath",
+    column: storyboards.audioPath,
+    category: "audio",
+  },
+  {
     table: imageFlows,
     id: imageFlows.id,
     key: "resultImagePath",
@@ -106,6 +117,26 @@ const FIELDS: RemoteMediaField[] = [
     column: videoCandidates.filePath,
     category: "videos",
   },
+];
+
+interface StoredRefField {
+  table: Table;
+  id: AnySQLiteColumn;
+  key: string;
+}
+
+const STORED_REF_FIELDS: StoredRefField[] = [
+  { table: assets, id: assets.id, key: "generatedImagePath" },
+  { table: assets, id: assets.id, key: "referenceImagePath" },
+  { table: assets, id: assets.id, key: "filePath" },
+  { table: derivedAssets, id: derivedAssets.id, key: "generatedImagePath" },
+  { table: derivedAssets, id: derivedAssets.id, key: "referenceImagePath" },
+  { table: storyboards, id: storyboards.id, key: "imagePath" },
+  { table: storyboards, id: storyboards.id, key: "audioPath" },
+  { table: imageFlows, id: imageFlows.id, key: "resultImagePath" },
+  { table: videoTracks, id: videoTracks.id, key: "storyboardImagePath" },
+  { table: videoTracks, id: videoTracks.id, key: "lastFrameImagePath" },
+  { table: videoCandidates, id: videoCandidates.id, key: "filePath" },
 ];
 
 function isRemoteMedia(value: unknown): value is string {
@@ -143,6 +174,84 @@ export async function migrateRemoteMediaToStorage(db: MarkArtLandDb): Promise<Mi
       } finally {
         clearTimeout(timeout);
       }
+    }
+  }
+
+  return { migrated, failed };
+}
+
+function normalizeStringRef(value: unknown): string | null {
+  return typeof value === "string" ? normalizeStoredRef(value) : null;
+}
+
+function normalizePersistedSkillPath(value: unknown): string | null {
+  const normalized = normalizeStringRef(value);
+  if (normalized === null) return null;
+  return isAbsolute(normalized) ? "" : normalized;
+}
+
+/** Convert legacy machine-specific absolute file refs to Data Root-relative refs. */
+export function migrateStoredFileRefsToDataRoot(db: MarkArtLandDb): MigrationResult {
+  let migrated = 0;
+  let failed = 0;
+
+  for (const field of STORED_REF_FIELDS) {
+    const rows = db.select().from(field.table).all() as Record<string, unknown>[];
+    const idName = field.id.name;
+    for (const row of rows) {
+      const value = row[field.key];
+      const next = normalizeStringRef(value);
+      if (!next || next === value) continue;
+      try {
+        db.update(field.table)
+          .set({ [field.key]: next })
+          .where(eq(field.id, row[idName] as string))
+          .run();
+        migrated += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+  }
+
+  for (const row of db.select().from(imageFlows).all()) {
+    const next = row.referenceImagePaths.map((value) => normalizeStoredRef(value) ?? value);
+    if (JSON.stringify(next) === JSON.stringify(row.referenceImagePaths)) continue;
+    try {
+      db.update(imageFlows)
+        .set({ referenceImagePaths: next })
+        .where(eq(imageFlows.id, row.id))
+        .run();
+      migrated += next.filter((value, index) => value !== row.referenceImagePaths[index]).length;
+    } catch {
+      failed += 1;
+    }
+  }
+
+  for (const row of db.select().from(agentSessions).all()) {
+    let changed = 0;
+    const chunks = row.chunks.map((chunk) => {
+      const path = normalizeStoredRef(chunk.path) ?? chunk.path;
+      if (path !== chunk.path) changed += 1;
+      return { ...chunk, path };
+    });
+    if (changed === 0) continue;
+    try {
+      db.update(agentSessions).set({ chunks }).where(eq(agentSessions.id, row.id)).run();
+      migrated += changed;
+    } catch {
+      failed += 1;
+    }
+  }
+
+  for (const row of db.select().from(skillRegistry).all()) {
+    const next = normalizePersistedSkillPath(row.path);
+    if (next === null || next === row.path) continue;
+    try {
+      db.update(skillRegistry).set({ path: next }).where(eq(skillRegistry.id, row.id)).run();
+      migrated += 1;
+    } catch {
+      failed += 1;
     }
   }
 

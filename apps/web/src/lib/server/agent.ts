@@ -18,7 +18,7 @@ import {
   chapters,
   characterBios,
   creativeMemory,
-  defaultDataDir,
+  dataPath,
   derivedAssets,
   directorStyles,
   episodeOutlines,
@@ -30,6 +30,7 @@ import {
   scriptWorkspaces,
   storyboardAssets,
   storyboards,
+  toDataRef,
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
@@ -1134,7 +1135,7 @@ export function getAgentSession(projectId: string): { session: AgentSession; idl
     .orderBy(desc(agentSessions.updatedAt))
     .get();
 
-  const chunkDir = join(defaultDataDir(), "projects", projectId, "chunks");
+  const chunkDir = dataPath("projects", projectId, "chunks");
   const session = new AgentSession({
     sessionId: persisted?.systemPrompt === prompt.text ? persisted.id : newId("ses"),
     projectId,
@@ -1152,7 +1153,7 @@ export function getAgentSession(projectId: string): { session: AgentSession; idl
       mkdirSync(chunkDir, { recursive: true });
       const path = join(chunkDir, `chunk-${Date.now()}.md`);
       writeFileSync(path, markdown, "utf8");
-      return path;
+      return toDataRef(path);
     },
   });
   if (persisted?.systemPrompt === prompt.text) {

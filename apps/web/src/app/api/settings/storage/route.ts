@@ -1,6 +1,7 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
-import { defaultStorageRoot, setStorageRoot, storageStats } from "@/lib/server/storage";
+import { setStorageRoot, storageStats } from "@/lib/server/storage";
+import { defaultDataDir } from "@markartland/db";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -8,7 +9,7 @@ export async function GET() {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const { db } = serverContext();
-  return NextResponse.json({ ...storageStats(db), default: defaultStorageRoot() });
+  return NextResponse.json({ ...storageStats(db), default: defaultDataDir() });
 }
 
 const Body = z.object({ root: z.string() });
@@ -20,5 +21,5 @@ export async function PUT(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();
   const root = setStorageRoot(db, parsed.data.root);
-  return NextResponse.json({ ...storageStats(db), root, default: defaultStorageRoot() });
+  return NextResponse.json({ ...storageStats(db), root, default: defaultDataDir() });
 }

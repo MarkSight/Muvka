@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { defaultDataDir, skillRegistry } from "@markartland/db";
+import { isAbsolute, join } from "node:path";
+import { dataRoot, normalizeStoredRef, skillRegistry } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { FileSkillSource, type LoadedSkill, builtinLibraryDir } from "@markartland/skills";
 import { eq } from "drizzle-orm";
@@ -8,7 +8,7 @@ import { serverContext } from "./context";
 
 /**
  * System-level skill management. Skills live as SKILL.md files: the builtin
- * library ships with the app; user skills live in <dataDir>/skills and SHADOW
+ * library ships with the app; user skills live in <DataRoot>/skills and SHADOW
  * builtin skills with the same name (the user dir is loaded last). Enabled/
  * disabled state persists in the skill_registry table.
  */
@@ -16,7 +16,13 @@ import { serverContext } from "./context";
 const globalRef = globalThis as unknown as { __malSkills?: FileSkillSource };
 
 export function userSkillsDir(): string {
-  return join(defaultDataDir(), "skills");
+  return join(dataRoot(), "skills");
+}
+
+function storedSkillPath(path: string | undefined): string {
+  if (!path) return "";
+  const normalized = normalizeStoredRef(path) ?? "";
+  return isAbsolute(normalized) ? "" : normalized;
 }
 
 export function skillSource(): FileSkillSource {
@@ -66,7 +72,7 @@ export function setSkillEnabled(name: string, enabled: boolean): void {
         id: newId("skl"),
         name,
         description: skill?.description ?? "",
-        path: skill?.path ?? "",
+        path: storedSkillPath(skill?.path),
         md5: skill?.md5 ?? "",
         enabled,
         version: 1,

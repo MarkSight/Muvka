@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { extname, resolve, sep } from "node:path";
+import { extname, sep } from "node:path";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { allowedMediaRoots } from "@/lib/server/storage";
+import { materializeForProvider } from "@markartland/db";
 import { NextResponse } from "next/server";
 
 /**
@@ -44,7 +45,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const roots = allowedMediaRoots(db);
   let full: string;
   try {
-    full = realpathSync(resolve(raw));
+    full = realpathSync(materializeForProvider(raw));
   } catch {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }

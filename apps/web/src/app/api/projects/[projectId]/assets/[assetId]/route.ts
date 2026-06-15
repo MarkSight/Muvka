@@ -1,6 +1,6 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { assets, derivedAssets } from "@markartland/db";
+import { assets, derivedAssets, normalizeStoredRef } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -25,8 +25,12 @@ export async function PATCH(req: Request, ctx: Params) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
+  const patch = { ...parsed.data };
+  if ("referenceImagePath" in patch) {
+    patch.referenceImagePath = normalizeStoredRef(patch.referenceImagePath);
+  }
   db.update(assets)
-    .set({ ...parsed.data, updatedAt: now() })
+    .set({ ...patch, updatedAt: now() })
     .where(and(eq(assets.id, assetId), eq(assets.projectId, projectId)))
     .run();
   const updated = db.select().from(assets).where(eq(assets.id, assetId)).get();

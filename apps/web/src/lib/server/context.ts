@@ -9,6 +9,7 @@ import {
 import { BUILTIN_DIRECTOR_STYLES, BUILTIN_GENRE_STRATEGIES } from "@markartland/skills";
 import { TaskCenter } from "@markartland/tasks";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
+import { migrateStoredFileRefsToDataRoot } from "./storageMigration";
 import { registerWorkers } from "./workers";
 
 /**
@@ -33,6 +34,8 @@ export function serverContext(): ServerContext {
   // Convert pre-episode-layer rows (legacy "script" workspaces, JSON
   // relationship arrays) into the episode model. Idempotent.
   migrateLegacyEpisodeData(db);
+  // Convert machine-specific absolute file paths to Data Root-relative refs.
+  migrateStoredFileRefsToDataRoot(db);
   seedLibraries(db);
 
   // Each model connection is a managed pool; the scheduler reads per-provider

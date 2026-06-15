@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev -H 127.0.0.1 -p 4520",
-    "build": "node ../../scripts/rimraf.mjs .next && next build",
+    "build": "node ../../scripts/rimraf.mjs .next && node ../../scripts/next-build.mjs",
     "start": "next start -H 127.0.0.1 -p 4520",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests"

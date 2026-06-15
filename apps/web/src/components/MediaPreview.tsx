@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { Film, Image as ImageIcon, Music } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export type MediaKind = "image" | "video" | "audio";
 
@@ -62,6 +62,9 @@ export function MediaPreview({
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
   const url = resolveSrc(projectId, src);
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
   const ok = url && !failed;
 
   const stateLabel =

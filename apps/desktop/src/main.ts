@@ -23,8 +23,6 @@ function startServer(): void {
       cwd: webDir,
       env: {
         ...process.env,
-        // All local data (db, images, videos, chunks, skills) under userData.
-        MARKARTLAND_DATA_DIR: join(app.getPath("userData"), "data"),
         ELECTRON_RUN_AS_NODE: "1",
       },
       stdio: "inherit",

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-06-16
+
+- Stabilized local startup by moving runtime paths onto the Data Root, persisting the chosen storage root through a bootstrap config, and normalizing legacy absolute file references so old local installs can boot and migrate cleanly.
+- Hardened the web build/startup path on Windows/Electron with a bootstrap-aware build wrapper and portable stored refs for uploads, generated media, and skill paths.
+
 ## 2026-06-15
 
 - Made asset variations a first-class canvas feature (standard-style): variations (derived assets) now render clustered directly under their base with a dashed base→variation edge and a count badge, a base-asset inspector creates a variation by kind/name/prompt (inheriting the base image as reference), and a variation's inspector adds re-sync-from-base and promote-to-base actions alongside the existing edit/regenerate/instruction-edit. Backed by a re-sync flag on the derived PATCH and a new promote route.

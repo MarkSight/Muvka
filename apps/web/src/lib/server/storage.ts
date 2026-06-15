@@ -8,9 +8,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { extname, join, resolve } from "node:path";
-import { type MarkArtLandDb, defaultDataDir, settings } from "@markartland/db";
+import {
+  type MarkArtLandDb,
+  dataRoot,
+  materializeForProvider,
+  normalizeStoredRef,
+  toDataRef,
+  writeBootstrapDataRoot,
+} from "@markartland/db";
 import { newId } from "@markartland/shared";
-import { eq } from "drizzle-orm";
 
 /**
  * Local object storage for generated media. Everything ComfyUI (or a remote
@@ -19,32 +25,23 @@ import { eq } from "drizzle-orm";
  *   <root>/images       generated stills (assets, storyboards, derived)
  *   <root>/videos       generated clips
  *   <root>/audio        generated / bound audio
- *   <root>/intermediate preserved intermediate stage outputs
- *   <root>/final        final edited / exported results
- * Root defaults to <dataDir>/storage and is user-configurable in Settings.
+ *   <dataRoot>/storage/intermediate preserved intermediate stage outputs
+ *   <dataRoot>/storage/final        final edited / exported results
  */
 
 export const STORAGE_CATEGORIES = ["images", "videos", "audio", "intermediate", "final"] as const;
 export type StorageCategory = (typeof STORAGE_CATEGORIES)[number];
 
-const STORAGE_ROOT_KEY = "storage_root";
-
 export function defaultStorageRoot(): string {
-  return join(defaultDataDir(), "storage");
+  return join(dataRoot(), "storage");
 }
 
-export function storageRoot(db: MarkArtLandDb): string {
-  const row = db.select().from(settings).where(eq(settings.key, STORAGE_ROOT_KEY)).get();
-  return row?.value?.trim() || defaultStorageRoot();
+export function storageRoot(_db: MarkArtLandDb): string {
+  return defaultStorageRoot();
 }
 
-export function setStorageRoot(db: MarkArtLandDb, root: string): string {
-  const value = root.trim() || defaultStorageRoot();
-  db.insert(settings)
-    .values({ key: STORAGE_ROOT_KEY, value })
-    .onConflictDoUpdate({ target: settings.key, set: { value } })
-    .run();
-  return value;
+export function setStorageRoot(_db: MarkArtLandDb, root: string): string {
+  return writeBootstrapDataRoot(root.trim() || dataRoot());
 }
 
 function categoryDir(db: MarkArtLandDb, category: StorageCategory): string {
@@ -87,7 +84,7 @@ export async function storeRemoteAsset(
   category: StorageCategory,
   signal?: AbortSignal,
 ): Promise<string> {
-  if (!/^https?:|^data:/i.test(url)) return url;
+  if (!/^https?:|^data:/i.test(url)) return normalizeStoredRef(url) ?? url;
   const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`Could not download generated asset (${res.status})`);
   const buf = Buffer.from(await res.arrayBuffer());
@@ -95,7 +92,7 @@ export async function storeRemoteAsset(
   const ext = EXT_BY_TYPE[contentType] ?? extFromUrl(url) ?? ".bin";
   const file = join(categoryDir(db, category), `${newId("obj")}${ext}`);
   writeFileSync(file, buf);
-  return file;
+  return toDataRef(file);
 }
 
 /**
@@ -112,7 +109,7 @@ export function storeBytes(
   const ext = EXT_BY_TYPE[contentType.split(";")[0]?.trim() ?? ""] ?? ".bin";
   const file = join(categoryDir(db, category), `${newId("obj")}${ext}`);
   writeFileSync(file, Buffer.from(bytes));
-  return file;
+  return toDataRef(file);
 }
 
 export interface CategoryStat {
@@ -139,12 +136,13 @@ function statDir(dir: string): { files: number; bytes: number } {
 }
 
 export function storageStats(db: MarkArtLandDb): { root: string; categories: CategoryStat[] } {
-  const root = storageRoot(db);
+  const root = dataRoot();
+  const storage = storageRoot(db);
   return {
     root,
     categories: STORAGE_CATEGORIES.map((category) => ({
       category,
-      ...statDir(join(root, category)),
+      ...statDir(join(storage, category)),
     })),
   };
 }
@@ -161,7 +159,7 @@ export function clearCategory(db: MarkArtLandDb, category: StorageCategory): voi
 /** Realpath'd roots the media route is allowed to serve from (data dir + storage root). */
 export function allowedMediaRoots(db: MarkArtLandDb): string[] {
   const roots = new Set<string>();
-  for (const r of [defaultDataDir(), storageRoot(db)]) {
+  for (const r of [dataRoot(), storageRoot(db)]) {
     try {
       roots.add(realpathSync(resolve(r)));
     } catch {
@@ -175,5 +173,5 @@ export function allowedMediaRoots(db: MarkArtLandDb): string[] {
 export function isMissingLocalFile(path: string | null | undefined): boolean {
   if (!path) return false;
   if (/^(https?:|data:|blob:)/i.test(path)) return false; // remote refs aren't ours to track
-  return !existsSync(path);
+  return !existsSync(materializeForProvider(path));
 }

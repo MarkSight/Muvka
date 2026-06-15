@@ -8,6 +8,7 @@ import {
   comfyApiFiles,
   derivedAssets,
   imageFlows,
+  materializeForProvider,
   modelBindings,
   providerConfigs,
   scriptEpisodeAssets,
@@ -530,18 +531,29 @@ async function dispatchJob(
   intent: GenerationIntent,
   signal?: AbortSignal,
 ): Promise<string> {
+  const providerIntent = materializeIntentForProvider(intent);
   const remoteUrl =
     resolved.def.transport === "comfyui"
       ? await runComfyJob(
           resolved.config.inputValues.baseUrl || resolved.def.endpoints.baseUrl,
           resolveComfyWorkflow(db, kind, resolved.workflowFileId).json,
-          intent,
+          providerIntent,
           signal,
         )
-      : await submitAndPoll(resolved, buildJobPayload(resolved, kind, intent), signal);
+      : await submitAndPoll(resolved, buildJobPayload(resolved, kind, providerIntent), signal);
   // Pull the result off the remote server into local object storage so previews
   // never depend on the provider staying up. Already-local paths pass through.
   return storeRemoteAsset(db, remoteUrl, kind === "video" ? "videos" : "images", signal);
+}
+
+function materializeIntentForProvider(intent: GenerationIntent): GenerationIntent {
+  return {
+    ...intent,
+    material: intent.material.map((item) => ({
+      ...item,
+      value: materializeForProvider(item.value),
+    })),
+  };
 }
 
 type ImageTargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow";
