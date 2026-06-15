@@ -70,12 +70,19 @@ describe("migrateRemoteMediaToStorage", () => {
 
     expect(result.migrated).toBe(2);
     expect(storageStats(db).categories.find((c) => c.category === "images")?.files).toBe(2);
+    // Normalize separators so the assertion holds on Windows (\) and POSIX (/).
+    const toPosix = (p: string | null | undefined) => (p ?? "").replace(/\\/g, "/");
+    const expected = new RegExp(
+      `^${toPosix(root).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/images/obj_.*\\.png$`,
+    );
+    expect(toPosix(db.select().from(assets).where(eq(assets.id, "ast_1")).get()?.generatedImagePath)).toMatch(
+      expected,
+    );
     expect(
-      db.select().from(assets).where(eq(assets.id, "ast_1")).get()?.generatedImagePath,
-    ).toMatch(new RegExp(`^${root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/images/obj_.*\\.png$`));
-    expect(
-      db.select().from(derivedAssets).where(eq(derivedAssets.id, "drv_1")).get()
-        ?.generatedImagePath,
-    ).toMatch(new RegExp(`^${root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/images/obj_.*\\.png$`));
+      toPosix(
+        db.select().from(derivedAssets).where(eq(derivedAssets.id, "drv_1")).get()
+          ?.generatedImagePath,
+      ),
+    ).toMatch(expected);
   });
 });

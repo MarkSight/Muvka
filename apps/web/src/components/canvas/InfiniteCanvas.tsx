@@ -1,6 +1,7 @@
 "use client";
 
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
+import { MentionTextarea } from "@/components/MentionTextarea";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
@@ -1362,10 +1363,11 @@ function Inspector({
 
       <label className="block space-y-1">
         <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.prompt}</span>
-        <textarea
-          className="input min-h-24 resize-y font-mono text-[11px]"
+        <MentionTextarea
+          projectId={projectId}
+          className="input min-h-24 w-full resize-y font-mono text-[11px]"
           value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
+          onChange={setPrompt}
         />
       </label>
       <div className="flex gap-2">

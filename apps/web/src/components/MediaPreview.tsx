@@ -47,6 +47,7 @@ export function MediaPreview({
   state,
   alt,
   className = "",
+  fit = "contain",
   onClick,
 }: {
   projectId: string;
@@ -56,6 +57,11 @@ export function MediaPreview({
   state?: string;
   alt?: string;
   className?: string;
+  /**
+   * How the media fills the project-ratio frame. "contain" (default) shows the
+   * whole image letterboxed; "cover" crops to fill for a tight uniform grid.
+   */
+  fit?: "contain" | "cover";
   /** when set on an image, the thumbnail becomes clickable (e.g. open a lightbox) */
   onClick?: () => void;
 }) {
@@ -86,6 +92,9 @@ export function MediaPreview({
     );
   }
 
+  // Literal classes so Tailwind's content scanner keeps both (no dynamic `object-${fit}`).
+  const fitClass = fit === "cover" ? "object-cover" : "object-contain";
+
   const Icon = kind === "video" ? Film : ImageIcon;
   return (
     <div
@@ -99,7 +108,7 @@ export function MediaPreview({
             src={url}
             controls
             preload="metadata"
-            className="h-full w-full object-cover"
+            className={`h-full w-full ${fitClass}`}
             onError={() => setFailed(true)}
           />
         ) : (
@@ -108,7 +117,7 @@ export function MediaPreview({
           <img
             src={url}
             alt={alt ?? ""}
-            className={`h-full w-full object-cover ${onClick ? "cursor-zoom-in" : ""}`}
+            className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : ""}`}
             onError={() => setFailed(true)}
             onClick={onClick}
           />

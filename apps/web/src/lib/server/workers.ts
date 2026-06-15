@@ -580,6 +580,7 @@ async function runImageGeneration(
     const intent = GenerationIntentSchema.parse({
       modality: "image",
       content: { text: prompt },
+      aspect: target.aspect?.() ?? null,
       material: referenceImages.map((ref) => ({
         role: "identity_ref",
         value: ref.value,
@@ -675,8 +676,39 @@ function storyboardReferenceMaterial(
   return { refs, material };
 }
 
+/**
+ * standard-style framing for a base CHARACTER asset: the identity image is a
+ * multi-view turnaround design sheet on a clean neutral background — not an
+ * in-scene illustration. This keeps the character's face/build/outfit
+ * consistent and gives downstream shots clean front/side/back references.
+ * so the user's editable prompt stays clean. Scenes, props, and derived
+ * variations are NOT turnarounds and are left untouched.
+ */
+const CHARACTER_SHEET_FRAMING = [
+  "Character design sheet / turnaround of a SINGLE character.",
+  "One canvas, four views of the exact same person side by side, evenly spaced and clearly separated, left to right:",
+  "(1) portrait close-up, front-facing, from the top of the head to the collarbone, head uncropped, face filling most of the panel;",
+  "(2) front view, full body from head to toe;",
+  "(3) side (profile) view, full body from head to toe;",
+  "(4) back view, full body from head to toe.",
+  "Never crop the head or the feet in any full-body view.",
+  "Identical face, hairstyle, body proportions, and outfit across all four views; natural standing pose, arms relaxed, neutral expression.",
+  "Plain even light-grey studio background (#E8E8E8), soft uniform frontal-plus-side lighting, no hard shadows.",
+  "No scenery, no extra props, no accessories beyond the character, and no text, labels, or watermarks.",
+].join(" ");
+
+/** Wide canvas so the four side-by-side views are not squashed. */
+const CHARACTER_SHEET_ASPECT = "16:9";
+
+function framedAssetPrompt(type: string, basePrompt: string): string {
+  if (type !== "character") return basePrompt;
+  return `${CHARACTER_SHEET_FRAMING}\n\nCharacter to depict: ${basePrompt}`;
+}
+
 interface ImageTargetHandle {
   prompt: () => string;
+  /** preferred aspect ratio for this target, or null to use the provider default */
+  aspect?: () => string | null;
   /** ordered identity reference images fed to the image model */
   referenceImages?: () => { value: string; label?: string }[];
   /** the current generated result, used as the base for instruction edits */
@@ -692,7 +724,8 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       const row = db.select().from(assets).where(eq(assets.id, id)).get();
       if (!row) throw new Error(`Asset not found: ${id}`);
       return {
-        prompt: () => row.prompt || row.description,
+        prompt: () => framedAssetPrompt(row.type, row.prompt || row.description),
+        aspect: () => (row.type === "character" ? CHARACTER_SHEET_ASPECT : null),
         currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
         setState: (state: string, error: string | null) =>
           db
