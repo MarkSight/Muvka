@@ -26,7 +26,10 @@ async function resolve(projectId: string, episodeId: string) {
   return episode ? db : null;
 }
 
-export async function GET(_req: Request, ctx: { params: Promise<{ projectId: string; episodeId: string }> }) {
+export async function GET(
+  _req: Request,
+  ctx: { params: Promise<{ projectId: string; episodeId: string }> },
+) {
   const { projectId, episodeId } = await ctx.params;
   const db = await resolve(projectId, episodeId);
   if (!db) return NextResponse.json({ error: "not_found" }, { status: 404 });
@@ -47,7 +50,10 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
 
 const PutBody = z.object({ layout: z.record(z.unknown()) });
 
-export async function PUT(req: Request, ctx: { params: Promise<{ projectId: string; episodeId: string }> }) {
+export async function PUT(
+  req: Request,
+  ctx: { params: Promise<{ projectId: string; episodeId: string }> },
+) {
   const { projectId, episodeId } = await ctx.params;
   const db = await resolve(projectId, episodeId);
   if (!db) return NextResponse.json({ error: "not_found" }, { status: 404 });

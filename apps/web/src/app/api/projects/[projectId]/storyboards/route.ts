@@ -1,8 +1,10 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { storyboardAssets, storyboards } from "@markartland/db";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { scriptEpisodes, storyboardAssets, storyboards } from "@markartland/db";
+import { newId, now } from "@markartland/shared";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { z } from "zod";
 
 /**
  * Storyboard rows, optionally scoped to one script episode via
@@ -45,4 +47,55 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
       : [];
 
   return NextResponse.json({ storyboards: rows, storyboardAssets: assetLinks });
+}
+
+const CreateBody = z.object({
+  scriptEpisodeId: z.string(),
+  visualPrompt: z.string().default(""),
+  durationSec: z.number().positive().default(3),
+  sceneNo: z.number().int().nonnegative().optional(),
+});
+
+/** Create a storyboard row for an episode, appended after the existing rows. */
+export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const parsed = CreateBody.safeParse(await req.json());
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  const { scriptEpisodeId, visualPrompt, durationSec, sceneNo } = parsed.data;
+
+  const { db } = serverContext();
+  const episode = db
+    .select({ id: scriptEpisodes.id, episode: scriptEpisodes.episode })
+    .from(scriptEpisodes)
+    .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, scriptEpisodeId)))
+    .get();
+  if (!episode) return NextResponse.json({ error: "episode_not_found" }, { status: 404 });
+
+  const last = db
+    .select({ order: storyboards.order, sceneNo: storyboards.sceneNo })
+    .from(storyboards)
+    .where(
+      and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, scriptEpisodeId)),
+    )
+    .orderBy(desc(storyboards.order))
+    .get();
+
+  const timestamp = now();
+  const row = {
+    id: newId("stb"),
+    projectId,
+    scriptEpisodeId,
+    episode: episode.episode,
+    sceneNo: sceneNo ?? last?.sceneNo ?? 1,
+    order: (last?.order ?? -1) + 1,
+    durationSec,
+    visualPrompt,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  db.insert(storyboards).values(row).run();
+  return NextResponse.json({ storyboard: row });
 }

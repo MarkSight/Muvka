@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-06-15
+
+- Completed the video creation flow in the production app: a build-tracks route that turns an episode's storyboards into video tracks (one shot per clip, idempotent), a route that triggers the existing video-prompt worker, and video-tracks UI buttons to build tracks and generate prompts so the Build → Prompt → Generate → Select loop works end to end.
+- Upgraded the infinite canvas into a full editing surface: node inspector with inline prompt/name editing, node deletion with join cleanup, edge unlinking, create-storyboard / add-variation / build-tracks / generate-prompt actions, a media preview lightbox, and marquee multi-select with bulk generation.
+- Added canvas/storyboard/derived-asset API routes (link delete, node delete with cascade, storyboard create/patch, derived-asset patch) and multilingual labels for the new canvas actions.
+
 ## 2026-06-14
 
 - Added configurable local storage settings with a clear-storage API, durable storage metadata, and media URL handling that respects the active storage root.

@@ -23,7 +23,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const rows = db
     .select({ id: storyboards.id, sceneNo: storyboards.sceneNo, order: storyboards.order })
     .from(storyboards)
-    .where(and(eq(storyboards.projectId, projectId), inArray(storyboards.id, parsed.data.storyboardIds)))
+    .where(
+      and(eq(storyboards.projectId, projectId), inArray(storyboards.id, parsed.data.storyboardIds)),
+    )
     .all();
 
   const taskIds: string[] = [];
