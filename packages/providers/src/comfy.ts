@@ -24,7 +24,7 @@ export type ComfyGraph = Record<string, ComfyNode>;
  * group adding one image and rewiring the sampler's conditioning one rung
  * deeper. Detecting it lets the engine run the SAME workflow with 0..N images:
  * point the sampler at the rung matching the supplied count and the unused
- * groups fall away. Mirrors the standard vendor's getWorkflowJson by-count
+ * groups fall away. Mirrors the external reference vendor's getWorkflowJson by-count
  * construction, but derived from the graph instead of hand-coded node ids.
  */
 export interface ComfyReferenceChain {

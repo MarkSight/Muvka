@@ -1,0 +1,484 @@
+#!/usr/bin/env node
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { stdin as input, stdout as output } from "node:process";
+import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
+
+const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const DEFAULT_PORT = process.env.MARKARTLAND_PORT ?? "4520";
+
+const MENU = [
+  ["1", "安装或修复依赖", installWorkspace],
+  ["2", "启动 Web 应用", startWeb],
+  ["3", "启动桌面应用", startDesktop],
+  ["4", "拉取最新 main", pullLatestMain],
+  ["5", "提交当前工作到 main", submitAndMergePr],
+  ["6", "打包当前系统安装包", packageInstaller],
+  ["7", "执行集成/发布", releaseVersion],
+  ["8", "退出", null],
+];
+
+function printMenu() {
+  console.log("MarkArtLand");
+  console.log("");
+  for (const [key, label] of MENU) {
+    console.log(`${key}. ${label}`);
+  }
+}
+
+function usage() {
+  console.log(`Usage: node scripts/markartland.mjs [command]
+
+Commands:
+  menu                 Show the interactive double-click menu
+  install              Install dependencies, refresh DB migrations, build
+  start-web            Start the Web app at http://localhost:${DEFAULT_PORT}
+  start-desktop        Start the Web server and open Electron
+  pull-main            Fast-forward local main from origin/main
+  branch [topic]       Create a short-lived work branch from origin/main
+  submit-merge [msg]   Commit, rebase latest origin/main, validate, PR, merge
+                       If a rebase was just resolved, the same command resumes
+  package              Build the installer for the current OS
+  release <tag>        Validate latest main and push a version tag
+
+Options:
+  --menu-text          Print menu labels for launcher contract tests
+  --help, -h           Show this help
+`);
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, {
+    cwd: options.cwd ?? ROOT_DIR,
+    env: process.env,
+    stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
+    shell: false,
+    encoding: "utf8",
+  });
+
+  if (result.error) {
+    throw new Error(`${command} failed to start: ${result.error.message}`);
+  }
+  if (result.status !== 0 && !options.allowFailure) {
+    throw new Error(`Command failed: ${[command, ...args].join(" ")}`);
+  }
+  return result;
+}
+
+function capture(command, args) {
+  return run(command, args, { capture: true }).stdout.trim();
+}
+
+function commandWorks(command, args = ["--version"]) {
+  const result = spawnSync(command, args, {
+    cwd: ROOT_DIR,
+    stdio: "ignore",
+    shell: false,
+  });
+  return !result.error && result.status === 0;
+}
+
+function requireCommand(command, hint) {
+  if (!commandWorks(command)) {
+    throw new Error(`${command} is required. ${hint}`);
+  }
+}
+
+function pnpmArgs(args) {
+  if (commandWorks("pnpm")) return ["pnpm", args];
+  if (commandWorks("corepack", ["--version"])) return ["corepack", ["pnpm", ...args]];
+  throw new Error("pnpm is required. Install pnpm or enable Corepack.");
+}
+
+function pnpm(args) {
+  const [command, commandArgs] = pnpmArgs(args);
+  run(command, commandArgs);
+}
+
+function spawnPnpm(args) {
+  const [command, commandArgs] = pnpmArgs(args);
+  return spawn(command, commandArgs, {
+    cwd: ROOT_DIR,
+    env: process.env,
+    stdio: "inherit",
+    shell: false,
+  });
+}
+
+function git(args, options) {
+  return run("git", args, options);
+}
+
+function gh(args, options) {
+  return run("gh", args, options);
+}
+
+function ensureGitAndGh() {
+  requireCommand("git", "Install Git.");
+  requireCommand("gh", "Install the GitHub CLI: https://cli.github.com/");
+  gh(["auth", "status"], { capture: true });
+}
+
+function ensureDependencies() {
+  if (!existsSync(resolve(ROOT_DIR, "node_modules"))) {
+    throw new Error("Dependencies are missing. Choose option 1 first.");
+  }
+}
+
+function currentBranch() {
+  return capture("git", ["branch", "--show-current"]);
+}
+
+function originMainSha() {
+  return capture("git", ["rev-parse", "origin/main"]);
+}
+
+function hasWorkingTreeChanges() {
+  return capture("git", ["status", "--porcelain"]).length > 0;
+}
+
+function slug(value) {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/-{2,}/g, "-");
+}
+
+function hostSlug() {
+  const host =
+    process.env.COMPUTERNAME ??
+    process.env.HOSTNAME ??
+    run("git", ["config", "user.name"], { capture: true, allowFailure: true }).stdout.trim() ??
+    "local";
+  return slug(host) || "local";
+}
+
+function timestamp() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(
+    now.getHours(),
+  )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+}
+
+async function ask(question) {
+  const rl = createInterface({ input, output });
+  try {
+    return (await rl.question(question)).trim();
+  } finally {
+    rl.close();
+  }
+}
+
+async function askCommitMessage(defaultMessage) {
+  const message = await ask(`提交说明 [${defaultMessage}]: `);
+  return message || defaultMessage;
+}
+
+async function askTopic() {
+  const topic = await ask("分支主题（可留空）：");
+  return topic;
+}
+
+async function askReleaseTag() {
+  const tag = await ask("发布标签，例如 v0.1.1：");
+  if (!/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(tag)) {
+    throw new Error("Release tag must look like v0.1.1.");
+  }
+  return tag;
+}
+
+function installWorkspace() {
+  requireCommand("node", "Install Node.js 20 or newer.");
+  pnpm(["install"]);
+  pnpm(["--filter", "@markartland/db", "generate"]);
+  pnpm(["build"]);
+}
+
+function startWeb() {
+  requireCommand("node", "Install Node.js 20 or newer.");
+  ensureDependencies();
+  pnpm(["--filter", "@markartland/web", "dev"]);
+}
+
+function sleep(ms) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+
+async function waitForWeb() {
+  const url = `http://127.0.0.1:${DEFAULT_PORT}/api/auth/me`;
+  for (let i = 0; i < 75; i += 1) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return;
+    } catch {
+      // Server is still starting.
+    }
+    await sleep(400);
+  }
+  throw new Error(`Web server did not become ready at http://127.0.0.1:${DEFAULT_PORT}`);
+}
+
+async function startDesktop() {
+  requireCommand("node", "Install Node.js 20 or newer.");
+  ensureDependencies();
+  const web = spawnPnpm(["--filter", "@markartland/web", "dev"]);
+  const stopWeb = () => {
+    if (!web.killed) web.kill();
+  };
+  process.once("SIGINT", stopWeb);
+  process.once("SIGTERM", stopWeb);
+  try {
+    await waitForWeb();
+    pnpm(["--filter", "@markartland/desktop", "build"]);
+    pnpm(["--filter", "@markartland/desktop", "dev"]);
+  } finally {
+    stopWeb();
+  }
+}
+
+function pullLatestMain() {
+  requireCommand("git", "Install Git.");
+  if (hasWorkingTreeChanges()) {
+    throw new Error("You have uncommitted changes. Commit or stash them before pulling main.");
+  }
+
+  git(["fetch", "--prune", "origin"]);
+  git(["switch", "main"]);
+  const before = capture("git", ["rev-parse", "HEAD"]);
+  git(["pull", "--ff-only", "origin", "main"]);
+  const after = capture("git", ["rev-parse", "HEAD"]);
+
+  const lockChanged =
+    run("git", ["diff", "--quiet", before, after, "--", "pnpm-lock.yaml"], {
+      allowFailure: true,
+    }).status !== 0;
+  const packagesChanged =
+    run("git", ["diff", "--quiet", before, after, "--", "packages"], {
+      allowFailure: true,
+    }).status !== 0;
+
+  if (lockChanged) pnpm(["install"]);
+  if (lockChanged || packagesChanged) pnpm(["--filter", "./packages/*", "build"]);
+}
+
+async function createWorkBranch(topicArg) {
+  requireCommand("git", "Install Git.");
+  if (hasWorkingTreeChanges()) {
+    throw new Error("You have uncommitted changes. Commit or stash them before creating a branch.");
+  }
+
+  git(["fetch", "--prune", "origin"]);
+  git(["switch", "main"]);
+  git(["pull", "--ff-only", "origin", "main"]);
+
+  const topic = topicArg ?? (await askTopic());
+  const topicPart = topic ? `-${slug(topic)}` : "";
+  const branch = `work/${hostSlug()}${topicPart}-${timestamp()}`;
+  git(["switch", "-c", branch]);
+  console.log(`Ready on ${branch}`);
+}
+
+function validateWorkspace() {
+  ensureDependencies();
+  pnpm(["typecheck"]);
+  pnpm(["test"]);
+  pnpm(["build"]);
+}
+
+function explainRebaseConflict(branch) {
+  throw new Error(`Rebase stopped because ${branch} conflicts with the latest origin/main.
+
+Your local work is preserved on ${branch}; main was not modified.
+
+Resolve the conflicted files, then run:
+  git add <resolved files>
+  git rebase --continue
+
+After the rebase finishes, choose option 5 again or run:
+  node scripts/markartland.mjs submit-merge
+
+To abandon this submit attempt and return to the pre-rebase branch state:
+  git rebase --abort`);
+}
+
+function rebaseOntoOriginMain(branch) {
+  const result = git(["rebase", "origin/main"], { allowFailure: true });
+  if (result.status !== 0) explainRebaseConflict(branch);
+}
+
+async function commitPendingChanges(messageArg) {
+  git(["add", "-A"]);
+  if (run("git", ["diff", "--cached", "--quiet"], { allowFailure: true }).status === 0) {
+    git(["fetch", "origin"]);
+    const ahead = run("git", ["rev-list", "origin/main..HEAD"], {
+      capture: true,
+      allowFailure: true,
+    }).stdout.trim();
+    if (!ahead)
+      throw new Error("Nothing to submit. No changes and no commits ahead of origin/main.");
+    return;
+  }
+
+  const defaultMessage = `Work from ${hostSlug()} ${timestamp()}`;
+  const message = messageArg ?? (await askCommitMessage(defaultMessage));
+  git(["commit", "-m", message]);
+}
+
+function validateAgainstMovingMain(branch) {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    console.log(`Preparing merge attempt ${attempt}/3`);
+    git(["fetch", "--prune", "origin"]);
+    const baseBeforeValidation = originMainSha();
+    rebaseOntoOriginMain(branch);
+    validateWorkspace();
+    git(["fetch", "--prune", "origin"]);
+    const baseAfterValidation = originMainSha();
+    if (baseBeforeValidation === baseAfterValidation) return;
+    if (attempt === 3) {
+      throw new Error("origin/main changed during validation too many times. Re-run submit later.");
+    }
+    console.log("origin/main changed during validation; rebasing and validating again.");
+  }
+}
+
+function pushPrAndMerge(branch) {
+  git(["push", "-u", "origin", `HEAD:${branch}`, "--force-with-lease"]);
+
+  const prView = gh(["pr", "view", branch, "--json", "url", "-q", ".url"], {
+    capture: true,
+    allowFailure: true,
+  });
+  if (prView.status !== 0 || !prView.stdout.trim()) {
+    gh(["pr", "create", "--base", "main", "--head", branch, "--fill"]);
+  } else {
+    console.log(`PR already exists: ${prView.stdout.trim()}`);
+  }
+
+  gh(["pr", "merge", branch, "--squash", "--delete-branch"]);
+  git(["switch", "main"]);
+  git(["pull", "--ff-only", "origin", "main"]);
+  console.log("Merged into origin/main and cleaned up the remote work branch.");
+}
+
+function rebaseInProgress() {
+  const gitDir = capture("git", ["rev-parse", "--git-dir"]);
+  return (
+    existsSync(resolve(ROOT_DIR, gitDir, "rebase-merge")) ||
+    existsSync(resolve(ROOT_DIR, gitDir, "rebase-apply"))
+  );
+}
+
+async function submitAndMergePr(messageArg) {
+  ensureGitAndGh();
+
+  let branch = currentBranch();
+  if (!branch) throw new Error("Detached HEAD. Checkout or create a work branch first.");
+  if (rebaseInProgress()) {
+    throw new Error(`A rebase in progress is not finished yet.
+
+Resolve the conflicted files, then run:
+  git add <resolved files>
+  git rebase --continue
+
+After rebase finishes, choose option 5 again.`);
+  }
+  if (branch === "main") {
+    if (!hasWorkingTreeChanges()) {
+      throw new Error("Nothing to submit on main. Create a work branch or make changes first.");
+    }
+    git(["fetch", "--prune", "origin"]);
+    const localMain = capture("git", ["rev-parse", "main"]);
+    const remoteMain = originMainSha();
+    branch = `work/${hostSlug()}-submit-${timestamp()}`;
+    if (localMain !== remoteMain) {
+      console.log(
+        `main has local changes and is behind origin/main; moving local work to ${branch}`,
+      );
+    } else {
+      console.log(`On main with local changes; moving them to ${branch}`);
+    }
+    git(["switch", "-c", branch]);
+  }
+
+  await commitPendingChanges(messageArg);
+  validateAgainstMovingMain(branch);
+  pushPrAndMerge(branch);
+}
+
+function packageInstaller() {
+  requireCommand("node", "Install Node.js 20 or newer.");
+  ensureDependencies();
+  validateWorkspace();
+
+  if (process.platform === "darwin") {
+    pnpm(["--filter", "@markartland/desktop", "package:mac"]);
+    return;
+  }
+  if (process.platform === "win32") {
+    pnpm(["--filter", "@markartland/desktop", "package:win"]);
+    return;
+  }
+  throw new Error("Installer packaging is only supported from macOS or Windows.");
+}
+
+async function releaseVersion(tagArg) {
+  ensureGitAndGh();
+  const tag = tagArg ?? (await askReleaseTag());
+  if (hasWorkingTreeChanges()) {
+    throw new Error("Release requires a clean working tree.");
+  }
+
+  git(["fetch", "--prune", "origin"]);
+  git(["switch", "main"]);
+  git(["pull", "--ff-only", "origin", "main"]);
+  const local = capture("git", ["rev-parse", "main"]);
+  const remote = originMainSha();
+  if (local !== remote) throw new Error("Local main is not equal to origin/main.");
+
+  validateWorkspace();
+  git(["tag", "-a", tag, "-m", `Release ${tag}`]);
+  git(["push", "origin", tag]);
+  console.log(`Pushed ${tag}. Release CI/CD will run from the tag.`);
+}
+
+async function menu() {
+  while (true) {
+    printMenu();
+    const choice = await ask("\n请选择：");
+    const item = MENU.find(([key]) => key === choice);
+    if (!item) {
+      console.log("未知选项。");
+      continue;
+    }
+    if (!item[2]) return;
+    await item[2]();
+    console.log("");
+  }
+}
+
+async function main() {
+  const [command, ...args] = process.argv.slice(2);
+  if (!command || command === "menu") return menu();
+  if (command === "--help" || command === "-h") return usage();
+  if (command === "--menu-text") return printMenu();
+  if (command === "install") return installWorkspace();
+  if (command === "start-web") return startWeb();
+  if (command === "start-desktop") return startDesktop();
+  if (command === "pull-main") return pullLatestMain();
+  if (command === "branch") return createWorkBranch(args[0]);
+  if (command === "submit-merge") return submitAndMergePr(args.join(" ") || undefined);
+  if (command === "package") return packageInstaller();
+  if (command === "release") return releaseVersion(args[0]);
+  usage();
+  throw new Error(`Unknown command: ${command}`);
+}
+
+main().catch((error) => {
+  console.error("");
+  console.error(`ERROR: ${error.message}`);
+  process.exitCode = 1;
+});

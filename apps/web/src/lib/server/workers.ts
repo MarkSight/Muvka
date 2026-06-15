@@ -205,7 +205,7 @@ const ASSET_TYPE_LABEL: Record<string, string> = {
 
 /**
  * Produce the GOOD image prompt for a freshly extracted asset by running it
- * through the project's style manual — the link standard has via
+ * through the project's style manual — the link external reference has via
  * polishAssetsPrompt + getArtPrompt(art_skills, art_character|art_scene|art_prop).
  * The manual is the system prompt; the asset's name/description is the input;
  * the model returns the style-consistent prompt (4-view turnaround for
@@ -374,7 +374,7 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
     if (rows.length === 0) throw new Error("Model returned no extractable assets");
 
     // The project's style manual (a "style-*" skill pack) is the visual manual
-    // we polish each new asset's prompt through — the same link standard has.
+    // we polish each new asset's prompt through — the same link external reference has.
     const styleManual = styleManualForProject(db, task.projectId);
 
     const existing = new Map(

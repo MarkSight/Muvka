@@ -7,7 +7,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "electron dist/main.js",
-    "package": "electron-builder --dir"
+    "package": "pnpm build && electron-builder --dir",
+    "package:mac": "pnpm build && electron-builder --mac",
+    "package:win": "pnpm build && electron-builder --win"
   },
   "dependencies": {
     "@markartland/shared": "workspace:*"

@@ -12,6 +12,7 @@
     "dev": "turbo run dev",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "validate": "pnpm typecheck && pnpm test && pnpm build",
     "lint": "biome check .",
     "lint:fix": "biome check --write ."
   },

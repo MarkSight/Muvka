@@ -7,7 +7,17 @@
 
 ## 2026-06-15
 
-- Made asset variations a first-class canvas feature (standard-style): variations (derived assets) now render clustered directly under their base with a dashed base→variation edge and a count badge, a base-asset inspector creates a variation by kind/name/prompt (inheriting the base image as reference), and a variation's inspector adds re-sync-from-base and promote-to-base actions alongside the existing edit/regenerate/instruction-edit. Backed by a re-sync flag on the derived PATCH and a new promote route.
+- Reworked the README into an external-facing product introduction and moved
+  setup, collaboration, packaging, and release workflow details into docs.
+- Replaced the many one-click entry scripts with `markartland.command` and
+  `markartland.cmd`, both backed by `scripts/markartland.mjs`.
+- Split daily PR merging from release CI/CD: the launcher can locally validate,
+  PR, merge into `origin/main`, and delete the short-lived branch, while release
+  validation/packaging now runs only from tags or manual dispatch.
+- Collapsed branch creation and conflict resume into the single Chinese menu
+  action `提交当前工作到 main`.
+- Added OS-specific desktop packaging commands for macOS and Windows installers.
+- Made asset variations a first-class canvas feature (reference-style): variations (derived assets) now render clustered directly under their base with a dashed base→variation edge and a count badge, a base-asset inspector creates a variation by kind/name/prompt (inheriting the base image as reference), and a variation's inspector adds re-sync-from-base and promote-to-base actions alongside the existing edit/regenerate/instruction-edit. Backed by a re-sync flag on the derived PATCH and a new promote route.
 - Made the canvas an agentic editing surface: a command bar drives the project agent on the current selection (passing episode + selected-node context, streaming inline, with the canvas auto-refreshing as the agent writes), an inspector instruction-edit field runs image-to-image refinement using the current result as the leading reference (worker reads an `instruction` payload, leaving the stored prompt untouched), and the auto-layout gained "by type" / "by scene" arrangements plus a tidy action.
 - Added dialogue audio generation: a synchronous TTS transport, a tts_generation task + worker that voices each storyboard's subtitle line using the linked character's bound voice (falling back to a bio match, then the provider's first voice), per-storyboard audio state columns, a /storyboards/tts route, and a canvas inspector "Generate audio" action with inline playback.
 - Fixed three issues found while reviewing the video/canvas work: the video-prompt worker never cleared the track's busy state (leaving "Generate video" permanently disabled); the canvas inspector rendered media with an empty project id; and "Add variation" seeded a derived asset's name with a UI string.

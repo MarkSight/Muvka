@@ -1,157 +1,61 @@
 # MarkArtLand
 
-A local, cache-first AI comic-drama creation agent workspace. From novel import through event
-extraction, script planning, adaptation, asset generation, and storyboarding to video generation —
-driven by one main agent, a library of file-based creative skills, and structured project state.
+MarkArtLand is a local-first creative production workspace for turning long-form stories into
+structured short-drama and comic-video projects.
 
-## Highlights
+It helps creators move from source text to production-ready materials: story breakdowns, episode
+scripts, character and scene assets, storyboard planning, audio preparation, video prompts, and
+task tracking. The goal is simple: keep the creative process organized, consistent, and fast
+without scattering decisions across chats, documents, spreadsheets, and folders.
 
-- **One main agent, frozen prompt.** The system prompt is built once per project session and never
-  mutates — work titles, character settings, style parameters, and model switches all flow through
-  session context and tools, so the provider prefix cache stays hot (double cache markers +
-  Insert-then-Compress + idle pre-warming).
-- **Skills, not tool bloat.** A minimal core toolset (~7 tools); scriptwriting, adaptation,
-  director planning, storyboarding, video prompts, voice binding, and style control are markdown
-  `SKILL.md` files invoked via a single `invoke_skill` meta-tool, inline or in an isolated
-  subagent.
-- **Chapter-event-driven workflow.** Chapters become structured events (characters, core event,
-  main-plot relevance, information density, duration, emotional intensity, adaptation value) that
-  feed three fixed script workspaces (skeleton / strategy / script) and five fixed production
-  workspaces (shooting plan / asset list / storyboard table / storyboard panel / video tracks).
-- **Asset center with derived versions.** Characters, scenes, props, clips, audio — with outfit /
-  expression / injury / age / day-night / damage variations as independent derived assets for
-  character consistency and shot continuity.
-- **Structured video descriptions → model-specific prompts.** Multi-reference, first-frame,
-  first+last-frame, Seedance 2.0, and Wan 2.6 single-image formats, built by pure reformatters
-  that never invent assets, dialogue, shots, or plot.
-- **Unified task center.** Every extraction/generation/export job is a polled, retryable task,
-  executed by registered workers (event/asset extraction via the text model, image/video
-  generation via async-job providers, voice binding, video prompt building).
-- **Agent chat panel.** A collapsible right-side panel on the Novel / Script / Production pages
-  streams agent turns (Vercel AI SDK data-stream protocol): live reasoning that auto-collapses,
-  folded tool steps, image/video/audio attachments, and `@`-mentions of chapters, workspaces, and
-  assets. Structured outputs the agent writes are synced into the page in real time.
-- **Token tracking & billing.** Every text/image/video/TTS call lands in a unified usage table
-  with cache-aware cost estimation; the chat panel shows cache hits / tokens / cost above the
-  input, and Settings → Usage has project-level and global dashboards (dot-matrix daily activity,
-  per-service and per-model API detail).
-- **Declarative provider center.** Text/image/video/TTS providers are Zod-validated data with a
-  closed set of transports — no arbitrary vendor code execution. Built-in connections include
-  Claude, DeepSeek, Kimi, OpenRouter, any OpenAI-compatible endpoint, **LM Studio** (local), and
-  **ComfyUI** with multiple workflow API files; sidebar indicators show live connection status.
-- **Unified settings popup.** One entry point with internal section navigation: project-bound
-  comic-drama settings · model connections · model services (two-level model selection) · agent
-  orchestration. A system-level Skills page lets you view, edit, create, and enable/disable the
-  45+ built-in creative skills.
-- **Local multi-user, project isolation, i18n (en / zh / ja).**
+## What It Does
 
-## Getting started
+- **Turns stories into production structure.** Import source material, extract key events, shape
+  episode arcs, and keep scripts tied to the original narrative.
+- **Keeps creative decisions consistent.** Character traits, visual direction, scene rules,
+  asset usage, and revision notes stay attached to the project.
+- **Connects writing and production.** Script planning, shooting plans, storyboard tables, asset
+  lists, and video tracks live in one workspace instead of separate tools.
+- **Manages assets and variations.** Characters, locations, props, clips, audio, outfits,
+  expressions, injuries, day-night states, and other variations can be tracked as part of the
+  production plan.
+- **Coordinates generation work.** Long-running creative jobs are queued, retried, tracked, and
+  connected back to the relevant project objects.
+- **Supports multilingual teams.** The workspace is designed for English, Chinese, and Japanese
+  production contexts.
+- **Runs locally.** Project data, media, and creative state are designed to stay under the user's
+  control.
 
-One-click setup on macOS:
+## Who It Is For
 
-```bash
-./install.command
-./start.command          # Web app on http://localhost:4520
-./start-desktop.command  # Web dev server + Electron shell
-```
+MarkArtLand is built for small creative teams, solo producers, adaptation writers, storyboard
+artists, and short-drama studios that need a repeatable production pipeline from story to video.
 
-The same entry points are available for terminal use:
+It is especially useful when a project has many episodes, repeated characters, visual continuity
+requirements, and multiple rounds of production planning.
 
-```bash
-./scripts/install.sh
-./scripts/start-web.sh
-./scripts/start-desktop.sh
-```
+## Product Philosophy
 
-Windows setup:
+MarkArtLand treats a creative project as a living production package, not a loose pile of prompts.
+Each step should leave durable state behind: what happened in the story, which characters appear,
+what each episode needs, which assets are canonical, which variations are approved, and which
+video tracks are ready to generate or review.
 
-```powershell
-.\install.cmd
-.\start-web.cmd      # Web app on http://localhost:4520
-.\start-desktop.cmd  # Web dev server + Electron shell
-```
+The workspace is designed around three principles:
 
-Manual setup:
+- **Continuity first.** Creative outputs should remember prior decisions.
+- **Structured where it matters.** Production objects should be searchable, reusable, and linked.
+- **Human control stays central.** The system assists planning and execution, while the creator
+  keeps final judgment over story, style, and release.
 
-```bash
-pnpm install
-pnpm --filter @markartland/db generate   # generate SQL migrations (already committed)
-pnpm build                               # build all packages + apps
-pnpm --filter @markartland/web dev       # UI on http://localhost:4520
-```
+## Documentation
 
-Desktop shell (after `pnpm build`):
+- [Development and release workflow](docs/DEVELOPMENT.md)
+- [Architecture overview](docs/ARCHITECTURE.md)
+- [Project system notes](docs/PROJECT_SYSTEM.md)
 
-```bash
-pnpm --filter @markartland/desktop dev
-```
+## Status
 
-Data lives in `~/.markartland` (override with `MARKARTLAND_DATA_DIR`). Sign in with any
-username/password — local accounts are created on first sign-in.
-
-Then open **Providers**, enable a text provider (Claude / DeepSeek / Kimi / OpenRouter / any
-OpenAI-compatible endpoint) and add your API key. The **Agent** tab is live from that point on.
-
-## Layout
-
-```
-apps/web        Next.js UI + API + agent host (port 4520)
-apps/desktop    Electron shell
-packages/
-  shared        Zod domain schemas
-  db            Drizzle ORM + better-sqlite3 (migrations in packages/db/drizzle)
-  agent         Cache-first agent runtime (frozen prompt, cache markers, compression)
-  skills        SKILL.md loader + creative skill library + style/genre libraries
-  providers     Provider/model adaptation center + video prompt builders
-  tasks         Unified async task center
-```
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
-
-## Working across machines
-
-A trunk-based workflow keeps `main` the single source of truth and avoids
-long-lived branches. Two actions wrap the whole loop (no manual pulling,
-conflict-fixing, or merge decisions).
-
-**Double-click (no terminal):**
-
-- macOS — double-click **`sync.command`** to start, **`ship.command`** to finish.
-  `ship.command` pops up a box for the commit message (leave it blank for an
-  automatic one).
-- Windows — double-click **`sync.cmd`** to start, **`ship.cmd`** to finish.
-  `ship.cmd` shows the same message box.
-
-**Terminal (optional):**
-
-```bash
-# Start of a work session, on any machine:
-./sync.sh            # fast-forward main, reinstall deps if the lockfile moved,
-                     # then cut a fresh work/<host>-<timestamp> branch
-./sync.sh feature-x  # optional topic slug in the branch name
-
-# End of a work session:
-./ship.sh -m "what I did"   # commit, validate locally, push, open a PR
-```
-
-Windows uses the same commands as `.\sync.cmd` / `.\ship.cmd`.
-
-`ship.sh` runs the full local gate (`typecheck` + `test` + `build`) before
-pushing — on a Mac this is your macOS compatibility coverage. The PR is then
-validated by GitHub Actions on **Ubuntu + Windows** (`.github/workflows/ci.yml`),
-and on green the workflow **squash-merges into `main` and deletes the work
-`docs/`) are never touched by either script.
-
-One-time GitHub setup (run once, by a maintainer):
-
-```bash
-gh api -X PUT repos/MarkSight/MarkArtLand/actions/permissions/workflow \
-  -F default_workflow_permissions=write -F can_approve_pull_request_reviews=false
-gh api -X PATCH repos/MarkSight/MarkArtLand -F delete_branch_on_merge=true
-```
-
-## Tests
-
-```bash
-pnpm test   # 27 unit tests: agent cache/compression/skills, prompt builders, task center
-```
+MarkArtLand is under active development. The current focus is the local production workflow:
+story adaptation, asset continuity, storyboard planning, task orchestration, and installer
+packaging.
