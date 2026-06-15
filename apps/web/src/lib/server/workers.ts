@@ -865,6 +865,43 @@ async function runVideoPromptGeneration(db: MarkArtLandDb, task: TaskRow): Promi
   const track = db.select().from(videoTracks).where(eq(videoTracks.id, trackId)).get();
   if (!track) throw new Error(`Video track not found: ${trackId}`);
 
+  // Building the prompt makes the track busy; the enqueueing route sets
+  // "queued", so clear the state back to "idle" once the prompt is ready (or
+  // "failed" on error) — otherwise the track would stay busy forever and the
+  // video-generation step could never start.
+  db.update(videoTracks)
+    .set({ state: "generating", failureReason: null, updatedAt: now() })
+    .where(eq(videoTracks.id, trackId))
+    .run();
+  try {
+    buildTrackVideoPrompt(db, task, track);
+    db.update(videoTracks)
+      .set({ state: "idle", failureReason: null, updatedAt: now() })
+      .where(eq(videoTracks.id, trackId))
+      .run();
+  } catch (err) {
+    db.update(videoTracks)
+      .set({
+        state: "failed",
+        failureReason: err instanceof Error ? err.message : String(err),
+        updatedAt: now(),
+      })
+      .where(eq(videoTracks.id, trackId))
+      .run();
+    throw err;
+  }
+}
+
+/** Reformat a track's storyboard rows into a model-specific video prompt and
+ * persist the gathered references. Pure data work — no LLM, no state changes
+ * (the caller owns the track's busy/idle/failed state). */
+function buildTrackVideoPrompt(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  track: typeof videoTracks.$inferSelect,
+): void {
+  const trackId = track.id;
+
   // A track aggregates the ordered storyboard rows of its group; tracks
   // created before the join table existed fall back to the legacy 1:1 link.
   const memberIds = db

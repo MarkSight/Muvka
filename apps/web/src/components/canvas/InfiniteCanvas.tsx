@@ -556,10 +556,12 @@ export function InfiniteCanvas({
   });
 
   const addDerived = useMutation({
-    mutationFn: (baseAssetId: string) =>
-      api(`/api/projects/${projectId}/assets/${baseAssetId}/derive`, {
+    mutationFn: (base: { id: string; name: string }) =>
+      api(`/api/projects/${projectId}/assets/${base.id}/derive`, {
         method: "POST",
-        json: { kind: "other", name: t.addDerived },
+        // Seed a real name from the base asset; the user renames it in the
+        // inspector. Never seed data with a localized UI label.
+        json: { kind: "other", name: `${base.name} ·` },
       }),
     onSuccess: invalidate,
   });
@@ -896,11 +898,13 @@ export function InfiniteCanvas({
           node={soleNode}
           edges={nodeEdges}
           nodeById={nodeById}
+          projectId={projectId}
+          ratio={ratio}
           busy={busy}
           onClose={() => setSelected(new Set())}
           onGenerate={() => generate.mutate(soleNode)}
           onGeneratePrompt={() => generatePrompt.mutate(soleNode.refId)}
-          onAddDerived={() => addDerived.mutate(soleNode.refId)}
+          onAddDerived={() => addDerived.mutate({ id: soleNode.refId, name: soleNode.name })}
           onDelete={removeSelected}
           onUnlink={(payload) => unlink.mutate(payload)}
           onSave={(prompt, name) => savePrompt.mutate({ node: soleNode, prompt, name })}
@@ -943,6 +947,8 @@ function Inspector({
   node,
   edges,
   nodeById,
+  projectId,
+  ratio,
   busy,
   onClose,
   onGenerate,
@@ -956,6 +962,8 @@ function Inspector({
   node: CanvasNode;
   edges: Edge[];
   nodeById: Map<string, CanvasNode>;
+  projectId: string;
+  ratio: string;
   busy: boolean;
   onClose: () => void;
   onGenerate: () => void;
@@ -990,10 +998,10 @@ function Inspector({
       {node.media.src && (
         <button type="button" className="block w-full" onClick={onPreview}>
           <MediaPreview
-            projectId=""
+            projectId={projectId}
             src={node.media.src}
             kind={node.media.kind}
-            ratio="16:9"
+            ratio={ratio}
             state={node.state}
             className="w-full"
           />
@@ -1002,9 +1010,7 @@ function Inspector({
 
       {editableName && (
         <label className="block space-y-1">
-          <span className="text-[11px] uppercase tracking-wide text-zinc-500">
-            {t.previewLabel}
-          </span>
+          <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.nameLabel}</span>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
       )}
