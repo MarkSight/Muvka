@@ -10,7 +10,7 @@ const normalize = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "
 /**
  * The full per-style art manual for a project's art style — i.e. the matching
  * `style-*` skill pack's instructions. This is the "visual manual" that
- * standard loads via getArtPrompt(artStyle, "art_skills", …) and feeds to the
+ * external reference loads via getArtPrompt(artStyle, "art_skills", …) and feeds to the
  * model as the system prompt when polishing an asset's image prompt.
  *
  * Returns null when the project has no art style or no pack matches, in which

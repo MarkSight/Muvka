@@ -1,5 +1,4 @@
 # Reference repositories — not part of the product
-docs/*.md
 
 node_modules/
 dist/
@@ -7,6 +6,7 @@ dist/
 .turbo/
 out/
 coverage/
+apps/desktop/release/
 *.tsbuildinfo
 .DS_Store
 *.log

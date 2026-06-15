@@ -1,6 +1,6 @@
 {
   "name": "markartland",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "MarkArtLand — local, cache-first AI comic-drama creation agent workspace",
   "packageManager": "pnpm@10.6.2",
@@ -11,7 +11,8 @@
     "build": "turbo run build",
     "dev": "turbo run dev",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test",
+    "test": "node --test scripts/*.test.mjs && turbo run test",
+    "validate": "pnpm typecheck && pnpm test && pnpm build",
     "lint": "biome check .",
     "lint:fix": "biome check --write ."
   },

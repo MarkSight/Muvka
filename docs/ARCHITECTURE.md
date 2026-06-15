@@ -1,0 +1,161 @@
+# MarkArtLand Architecture
+
+MarkArtLand is a local, cache-first AI comic-drama creation agent workspace. It covers the full
+production pipeline: novel import → chapter event extraction → script planning → comic-drama
+adaptation → asset generation → storyboarding → video generation → export.
+
+## Top-level design
+
+**One main agent + many creative Skills + workflow state machine.**
+
+- The **main agent** understands goals, holds long sessions, dispatches tools, and preserves
+  context. Its system prompt is frozen when a project session starts and never mutates.
+- **Creative capabilities** (scriptwriting, adaptation, director style, storyboarding, character
+  consistency, video prompt generation, voice binding, style control) live in file-based Skills,
+  invoked through a single `invoke_skill` meta-tool — never baked into the core tool schema.
+- **Workflows** (chapter → events → skeleton → strategy → script → plan → assets → storyboard →
+  video) are modeled as an XState state machine over structured project state in SQLite.
+
+## Monorepo layout
+
+```
+apps/
+  desktop/        Electron shell (main process, IPC, packaging)
+  web/            Next.js renderer (workspaces UI, i18n en/zh/ja)
+packages/
+  shared/         Zod domain schemas + types shared everywhere
+  db/             Drizzle ORM + better-sqlite3 schema, project isolation
+  agent/          Cache-first agent runtime (the core)
+  skills/         File-based creative skills + director style / genre strategy libraries
+  providers/      Provider & model adaptation center (text/image/video/TTS)
+  tasks/          Unified async task center (queue, polling, retry)
+```
+
+## Agent runtime (packages/agent)
+
+Cache strategy, in order of importance:
+
+1. **Frozen system prompt.** Built once per project session from layered parts (role, base rules,
+   skills index). It never changes with work title, character settings, style parameters, or model
+   switching. Dynamic information is injected as session context messages, not prompt edits.
+2. **Double cache markers.** Marker A on the tool definitions / system block (stable prefix);
+   marker B on the second-to-last conversation position. Normal turns therefore re-read the whole
+   historical prefix from cache and only pay for the newest turn.
+3. **Insert-then-Compress.** Compression is not a separate API call. A compression instruction is
+   *inserted* into the live conversation, so the compression call itself hits the existing cache.
+   The result (`<topics>` + `<summary>`) replaces the old history: `system + summary + recent`.
+   Old chunks are archived to files and indexed in the summary so the agent can recall them.
+4. **Idle compression + pre-warm.** During idle time the runtime compresses creative history in
+   the background and fires a cheap pre-warm request so the user's next message hits a warm cache.
+5. **State out of conversation.** Scripts, storyboards, character libraries, worldbuilding, novel
+   events, asset libraries, and video tracks are structured project state in SQLite, read through
+   tools on demand — never repeatedly pasted into the conversation.
+6. **Retrievable memory.** Project-level creative memory (preferences, consistency rules, style
+   locks, model habits, revision feedback) is injected as retrievable project state via a tool,
+   never written into the system prompt.
+
+Minimal core toolset (~12 tools): project-state read/write, workspace update, event/asset/
+storyboard/track queries, task creation, memory search, todo, user feedback, and `invoke_skill`.
+
+`invoke_skill` has two execution modes, mirroring the skill's frontmatter:
+- **inject** (default): skill instructions are enqueued and flushed *after* the tool result, so
+  message ordering stays valid and the prefix cache is preserved.
+- **subagent**: the skill runs in an isolated sub-session with its own context; only the result
+  returns to the main conversation.
+
+## Data model (packages/db)
+
+Project-scoped tables (all rows carry `projectId`; users own projects → project isolation):
+
+- `users`, `projects`, `settings`
+- `novels`, `chapters`, `chapterEvents` (title, characters, core event, main-plot relevance,
+  information density, estimated duration, emotional intensity, adaptation value)
+- `scriptWorkspaces` — exactly three fixed kinds: `skeleton`, `strategy`, `script`
+- `productionWorkspaces` — five fixed kinds: `shootingPlan`, `assetList`, `storyboardTable`,
+  `storyboardPanel`, `videoTracks`
+- `assets` (character/scene/prop/clip/audio) + `derivedAssets` (outfit, expression, injured,
+  age, day/night, damaged …) each with own prompt, reference image, result, usage scenario
+- `storyboards` with structured `videoDesc` (visual, scene, assets, shot size, camera movement,
+  action, emotion, lighting, dialogue, sfx)
+- `videoTracks` with candidate videos + selected video
+- `imageFlows`, `audioBindings`, `tasks`, `providerConfigs`, `modelBindings`
+- `directorStyles`, `genreStrategies`, `creativeMemory`, `versions` (rollback)
+
+## Settings model: global vs project
+
+The comic-drama structure is project-based: everything from novel to video (chapters, events,
+script/production workspaces, assets, storyboards, tracks, per-project default models, art style,
+episode plan) is **bound to the project** (`projects` table + project-scoped rows). Only three
+areas are **global and independent**: the Agent (orchestration settings in the `settings` table:
+default/subagent text model, compression threshold, keep-recent, idle delay, tool rounds), Skills
+(system-level SKILL.md files; user dir `<dataDir>/skills` shadows the builtin library, enablement
+persists in `skill_registry`), and the model layer (provider connections, global model-service
+bindings in `model_bindings`, ComfyUI workflow API files in `comfy_api_files`).
+
+The UI exposes one unified Settings popup with internal left-side section navigation: Project ·
+Model Connections · Model Services · Agent. Model connections render as compact rows (name +
+description on one line, expandable for inputs/test/models). Model selection is two-level:
+provider first, then that provider's models — for ComfyUI the second level lists the registered
+workflow API files (multiple supported; values `comfyui-image:<fileId>` / `comfyui-video:<fileId>`).
+The sidebar shows small connection indicators (text/image/video/tts) under the language switcher;
+local servers (LM Studio via `/models`, ComfyUI via `/system_stats`) are live-pinged green/red,
+remote API providers show amber "configured" without burning quota.
+
+## Providers (packages/providers)
+
+Declarative, Zod-validated provider configs — **no arbitrary vendor code execution**. Each
+provider declares inputs (apiKey, baseUrl …), models with capability tags, and request mappings
+chosen from a closed set of built-in transport strategies. Text models bridge through the Vercel
+AI SDK (OpenAI-compatible, Anthropic, DeepSeek, Kimi/Moonshot, OpenRouter). Image/video/TTS
+adapters implement submit/poll/fetch with unified task states.
+
+Video prompt builders translate the structured `videoDesc` into model-specific formats:
+multi-reference-image, first-frame, first+last-frame, Seedance 2.0, Wan 2.6 single-image
+first-frame. Builders never invent assets, dialogue, shots, or plot — they only reformat.
+
+## Task center (packages/tasks)
+
+Every async job — event extraction, asset extraction, asset/derived/storyboard image generation,
+image flow, video prompt generation, video generation, voice binding, export — becomes a row in
+`tasks` (type, related object, model, description, state, startTime, failure reason, retries) and
+is executed by a polling worker pool with retry and cancellation.
+
+Workers live in the web host (`apps/web/src/lib/server/workers.ts`) and are registered into the
+center at server boot, before the polling loop starts. Each worker owns the related object's
+state machine (queued → generating → succeeded/failed + error reason). Text workers (event/asset
+extraction) call the configured text model through the same usage-recording LLM client the agent
+uses; image/video workers run on generic async-job providers (submit + poll); unsupported
+capabilities fail fast with an actionable reason rather than leaving tasks pending.
+
+## Usage & billing
+
+Every billable call — agent chat turns, task workers, image/video/TTS jobs — is recorded into
+`usage_records` (tokens, cache read/write, units, estimated USD cost, project scope). Pricing
+lives in `packages/providers/src/pricing.ts` (cache-aware semantics: prompt tokens include cache
+reads; unknown models report null cost, never guesses). `/api/usage` aggregates totals, daily
+buckets, per-service and per-model breakdowns for both project-level and global scope; the
+Settings → Usage page renders the dashboards and the chat panel shows a live cache/token/cost
+strip above the input.
+
+## Agent chat panel (apps/web)
+
+`/api/projects/:id/agent/stream` runs one `AgentSession` turn and emits the Vercel AI SDK
+data-stream protocol: reasoning deltas (`g:`), text deltas (`0:`), tool call/result parts, a
+usage annotation, and `sync` data items whenever a state-writing tool finishes so the host page
+re-pulls structured content mid-stream. The panel (`components/agent/AgentChatPanel.tsx`) is a
+collapsible right-side column on Novel / Script / Production with attachments (persisted under
+the project's `uploads/` dir) and `@[kind:name]` mentions resolved server-side into referenced
+context blocks.
+
+## UI (apps/web + apps/desktop)
+
+Next.js app rendered inside Electron. Fixed workspace layout:
+
+- **Script area (3):** story skeleton · adaptation strategy · script content
+- **Production area (5):** shooting plan · asset list · storyboard table · storyboard panel ·
+  video tracks
+
+Plus: novel/chapter/event manager, asset center, image-flow editor, task center, provider center,
+director style & genre strategy libraries, settings, local multi-user login. i18n: en / zh / ja
+(extensible). State: Zustand + TanStack Query; forms: React Hook Form + Zod; tables: TanStack
+Table; canvas: tldraw; code/prompt editing: Monaco; compositing: FFmpeg + Remotion.

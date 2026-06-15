@@ -14,27 +14,61 @@ assert_executable() {
   [[ -x "$path" ]] || fail "file is not executable: $path"
 }
 
+assert_file() {
+  local path="$1"
+  [[ -f "$path" ]] || fail "missing file: $path"
+}
+
+assert_absent() {
+  local path="$1"
+  [[ ! -e "$path" ]] || fail "legacy entry should be removed: $path"
+}
+
 assert_contains() {
   local path="$1"
   local text="$2"
   grep -Fq "$text" "$path" || fail "$path does not contain: $text"
 }
 
-for script in install start-web start-desktop; do
-  assert_executable "$ROOT_DIR/scripts/${script}.sh"
-  "$ROOT_DIR/scripts/${script}.sh" --help | grep -Fq "Usage:" ||
-    fail "scripts/${script}.sh --help does not print usage"
+assert_executable "$ROOT_DIR/markartland.command"
+assert_file "$ROOT_DIR/markartland.cmd"
+assert_executable "$ROOT_DIR/scripts/markartland.mjs"
+
+"$ROOT_DIR/scripts/markartland.mjs" --help | grep -Fq "Usage:" ||
+  fail "scripts/markartland.mjs --help does not print usage"
+"$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "提交当前工作到 main" ||
+  fail "menu does not expose PR merge workflow"
+"$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "打包当前系统安装包" ||
+  fail "menu does not expose OS installer packaging"
+"$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "创建工作分支" &&
+  fail "work branch creation should be internal, not a menu item"
+"$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "冲突后继续" &&
+  fail "conflict resume should be internal, not a menu item"
+
+assert_contains "$ROOT_DIR/markartland.command" "scripts/markartland.mjs"
+assert_contains "$ROOT_DIR/markartland.cmd" "scripts\\markartland.mjs"
+assert_contains "$ROOT_DIR/scripts/markartland.mjs" "main has local changes and is behind origin/main"
+assert_contains "$ROOT_DIR/scripts/markartland.mjs" "git rebase --continue"
+assert_contains "$ROOT_DIR/scripts/markartland.mjs" "rebase in progress"
+
+for entry in \
+  install.sh install.command install.cmd \
+  run.sh start.command start-web.command start-web.cmd \
+  start-desktop.command start-desktop.cmd \
+  sync.sh sync.command sync.cmd \
+  ship.sh ship.command ship.cmd
+do
+  assert_absent "$ROOT_DIR/$entry"
 done
 
-for command in install start start-web start-desktop; do
-  assert_executable "$ROOT_DIR/${command}.command"
-  assert_contains "$ROOT_DIR/${command}.command" "scripts/"
+for script in \
+  scripts/install.sh scripts/install.ps1 scripts/lib.sh \
+  scripts/start-web.sh scripts/start-web.ps1 \
+  scripts/start-desktop.sh scripts/start-desktop.ps1 \
+  scripts/sync.sh scripts/sync.ps1 \
+  scripts/ship.sh scripts/ship.ps1
+do
+  assert_absent "$ROOT_DIR/$script"
 done
 
-assert_contains "$ROOT_DIR/scripts/install.sh" "pnpm install"
-assert_contains "$ROOT_DIR/scripts/install.sh" "pnpm --filter @markartland/db generate"
-assert_contains "$ROOT_DIR/scripts/install.sh" "pnpm build"
-assert_contains "$ROOT_DIR/scripts/start-web.sh" "pnpm --filter @markartland/web dev"
-assert_contains "$ROOT_DIR/scripts/start-desktop.sh" "pnpm --filter @markartland/desktop dev"
-
-printf 'one-click script contract ok\n'
+printf 'markartland launcher contract ok\n'
