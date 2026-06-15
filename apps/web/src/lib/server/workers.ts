@@ -25,9 +25,13 @@ import {
   createAsyncJobTransport,
   createTtsTransport,
   inputContractFromModel,
+  isVendorVideoTransport,
   matchVoice,
   project,
+  runVendorVideoJob,
+  specializeDefForModel,
 } from "@markartland/providers";
+import type { VendorVideoTransport, VideoJobParams } from "@markartland/providers";
 import {
   type AssetMentionCatalogItem,
   type GenerationIntent,
@@ -42,9 +46,11 @@ import {
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { readFile } from "node:fs/promises";
 import { runComfyJob } from "./comfyClient";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { storeBytes, storeRemoteAsset } from "./storage";
+import { directorStyleFragment, styleManualForProject } from "./styleManual";
 import { recordUnitUsage } from "./usage";
 
 /**
@@ -190,6 +196,102 @@ Rules:
 
 const EXTRACTION_SOURCE_LIMIT = 12_000;
 
+const ASSET_TYPE_LABEL: Record<string, string> = {
+  character: "character",
+  scene: "scene",
+  prop: "prop",
+};
+
+/**
+ * Produce the GOOD image prompt for a freshly extracted asset by running it
+ * through the project's style manual — the link standard has via
+ * polishAssetsPrompt + getArtPrompt(art_skills, art_character|art_scene|art_prop).
+ * The manual is the system prompt; the asset's name/description is the input;
+ * the model returns the style-consistent prompt (4-view turnaround for
+ * characters, etc.). Falls back to the concise extraction prompt — plus a
+ * generic turnaround framing for characters — when no style pack matches or
+ * the call fails, so a missing manual never blocks generation.
+ */
+async function polishAssetImagePrompt(opts: {
+  llm: ReturnType<typeof buildRecordingLlmClient>;
+  model: string | undefined;
+  manual: string | null;
+  type: string;
+  name: string;
+  description: string;
+  concise: string;
+}): Promise<string> {
+  const fallback =
+    opts.type === "character"
+      ? `${CHARACTER_SHEET_FALLBACK_FRAMING}\n\nCharacter to depict: ${opts.concise || opts.description}`
+      : opts.concise || opts.description;
+
+  // Characters are ALWAYS rewritten into a turnaround sheet — via the project's
+  // style manual when one matches, otherwise a built-in character-sheet system
+  // prompt. This is what strips the original in-scene description down to a
+  // clean multi-view sheet; a plain prepend would leave the scene fighting the
+  // turnaround. Scenes/props are only polished when a style manual exists.
+  const manual = opts.manual ?? (opts.type === "character" ? CHARACTER_SHEET_SYSTEM : null);
+  if (!manual) return fallback;
+
+  const label = ASSET_TYPE_LABEL[opts.type] ?? opts.type;
+  try {
+    const response = await opts.llm.call({
+      system: manual,
+      messages: [
+        {
+          role: "user",
+          content: `Generate the image prompt for this ${label} following the manual's templates and rules. Output ONLY the prompt text.\n\n- name: ${opts.name}\n- description: ${opts.description || opts.concise}`,
+        },
+      ],
+      tools: [],
+      model: opts.model ?? undefined,
+    });
+    const text = response.text.trim();
+    return text || fallback;
+  } catch {
+    // Polishing is best-effort; never fail generation/extraction over it.
+    return fallback;
+  }
+}
+
+/** Heuristic: does this prompt already describe a multi-view turnaround sheet?
+ * Used to avoid re-polishing an already-good character prompt. */
+function looksLikeTurnaround(prompt: string): boolean {
+  return /character design sheet|turnaround|multi-?view|\b(?:three|four)\s+views?\b|front view|side view|back view|三视图|四视图|多视图/i.test(
+    prompt,
+  );
+}
+
+/**
+ * Ensure a character asset's stored prompt is a turnaround sheet before we
+ * generate its image. Assets extracted before the style link existed (or with
+ * a hand-written in-scene prompt) get rewritten once, persisted, and reused —
+ * so existing characters produce the 4-view without needing re-extraction.
+ */
+async function ensureCharacterSheetPrompt(
+  db: MarkArtLandDb,
+  assetId: string,
+  projectId: string,
+): Promise<void> {
+  const row = db.select().from(assets).where(eq(assets.id, assetId)).get();
+  if (!row || row.type !== "character") return;
+  if (looksLikeTurnaround(row.prompt)) return;
+
+  const polished = await polishAssetImagePrompt({
+    llm: buildRecordingLlmClient(db, projectId, "task:asset_prompt_polish"),
+    model: defaultTextModelName(db, projectId) ?? undefined,
+    manual: styleManualForProject(db, projectId),
+    type: "character",
+    name: row.name,
+    description: row.description,
+    concise: row.prompt,
+  });
+  if (polished && polished !== row.prompt) {
+    db.update(assets).set({ prompt: polished, updatedAt: now() }).where(eq(assets.id, assetId)).run();
+  }
+}
+
 /**
  * Extract base assets from one or more script episodes. Assets stay
  * project-scoped and deduplicated by name; per-episode usage is recorded in
@@ -270,6 +372,10 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
     const rows = parseJsonArray(response.text);
     if (rows.length === 0) throw new Error("Model returned no extractable assets");
 
+    // The project's style manual (a "style-*" skill pack) is the visual manual
+    // we polish each new asset's prompt through — the same link standard has.
+    const styleManual = styleManualForProject(db, task.projectId);
+
     const existing = new Map(
       db
         .select({ id: assets.id, name: assets.name })
@@ -286,6 +392,16 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
 
       let assetId = existing.get(name);
       if (!assetId) {
+        const description = String(row.description ?? "");
+        const imagePrompt = await polishAssetImagePrompt({
+          llm,
+          model: model ?? undefined,
+          manual: styleManual,
+          type,
+          name,
+          description,
+          concise: String(row.prompt ?? ""),
+        });
         assetId = newId("ast");
         db.insert(assets)
           .values({
@@ -293,8 +409,8 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
             projectId: task.projectId,
             type,
             name,
-            description: String(row.description ?? ""),
-            prompt: String(row.prompt ?? ""),
+            description,
+            prompt: imagePrompt,
             createdAt: timestamp,
             updatedAt: timestamp,
           })
@@ -384,7 +500,14 @@ function resolveJobProvider(
     const config = enabled.get(def.id);
     if (!config) continue;
     for (const m of def.models) {
-      if (m.kind === kind) candidates.push({ def, config, modelName: m.modelName });
+      // Specialize transport/endpoints to this model so a multimodal provider
+      // routes each modality to its own API while sharing one credential set.
+      if (m.kind === kind)
+        candidates.push({
+          def: specializeDefForModel(def, m.modelName),
+          config,
+          modelName: m.modelName,
+        });
     }
   }
   if (candidates.length === 0) {
@@ -523,6 +646,53 @@ function resolveComfyWorkflow(
  * a local ComfyUI workflow, or a generic async-job HTTP API. Both go through
  * the adaptation engine; only the execution differs.
  */
+/** Resolve a stored image reference to an inline base64 data URL (vendors that
+ * accept base64/URL inputs); already-remote URLs pass through unchanged. */
+async function imageToInlineUrl(value: string): Promise<string> {
+  if (/^(https?:|data:)/i.test(value)) return value;
+  const buf = await readFile(value);
+  const ext = value.split(".").pop()?.toLowerCase();
+  const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+  return `data:${mime};base64,${buf.toString("base64")}`;
+}
+
+/** Run a video job against a first-party per-vendor transport (Seedance/Hailuo/
+ * Vidu/Wan): map the intent to that vendor's params and inline image refs. */
+async function dispatchVendorVideo(
+  resolved: ResolvedJobProvider,
+  intent: GenerationIntent,
+  signal?: AbortSignal,
+): Promise<string> {
+  const model = resolved.def.models.find(
+    (m): m is Extract<ModelDef, { kind: "video" }> =>
+      m.kind === "video" && m.modelName === resolved.modelName,
+  );
+  if (!model) throw new Error(`Video model ${resolved.modelName} not found on ${resolved.def.id}`);
+
+  const values = intent.material.map((m) => m.value);
+  const lastValue = values.length > 1 ? values[values.length - 1] : undefined;
+  const firstFrame = values[0] ? await imageToInlineUrl(values[0]) : undefined;
+  const lastFrame = lastValue ? await imageToInlineUrl(lastValue) : undefined;
+
+  const params: VideoJobParams = {
+    modelName: resolved.modelName,
+    prompt: intent.content.text,
+    firstFrame,
+    lastFrame,
+    durationSec: intent.durationSec ?? model.durations[0] ?? 5,
+    resolution: intent.resolution ?? model.resolutions[0] ?? "720p",
+    aspect: intent.aspect ?? "16:9",
+    generateAudio: !!model.supportsAudio,
+  };
+  return runVendorVideoJob(
+    resolved.def.transport as VendorVideoTransport,
+    resolved.def,
+    { ...resolved.config, lastTestAt: null, lastTestOk: null },
+    params,
+    { signal },
+  );
+}
+
 async function dispatchJob(
   db: MarkArtLandDb,
   resolved: ResolvedJobProvider,
@@ -530,6 +700,10 @@ async function dispatchJob(
   intent: GenerationIntent,
   signal?: AbortSignal,
 ): Promise<string> {
+  if (isVendorVideoTransport(resolved.def.transport)) {
+    const url = await dispatchVendorVideo(resolved, intent, signal);
+    return storeRemoteAsset(db, url, "videos", signal);
+  }
   const remoteUrl =
     resolved.def.transport === "comfyui"
       ? await runComfyJob(
@@ -555,6 +729,15 @@ async function runImageGeneration(
 ): Promise<void> {
   const id = task.relatedObject?.id;
   if (!id) throw new Error("Task has no related object");
+
+  // A base character image must be a turnaround sheet — rewrite the stored
+  // prompt once if it isn't yet (handles assets extracted before the style
+  // link, and characters with hand-written in-scene prompts). Skipped for
+  // instruction edits, which refine the existing result as-is.
+  const isEdit = typeof task.payload.instruction === "string" && task.payload.instruction.trim();
+  if (targetKind === "asset" && !isEdit) {
+    await ensureCharacterSheetPrompt(db, id, task.projectId);
+  }
 
   const target = imageTarget(db, targetKind, id);
   // An edit instruction turns this into an image-to-image refinement: the
@@ -677,14 +860,11 @@ function storyboardReferenceMaterial(
 }
 
 /**
- * standard-style framing for a base CHARACTER asset: the identity image is a
- * multi-view turnaround design sheet on a clean neutral background — not an
- * in-scene illustration. This keeps the character's face/build/outfit
- * consistent and gives downstream shots clean front/side/back references.
- * so the user's editable prompt stays clean. Scenes, props, and derived
- * variations are NOT turnarounds and are left untouched.
+ * Generic turnaround framing for a base CHARACTER asset, used as a FALLBACK
+ * only when the project's art style has no matching style pack to polish with.
+ * clean neutral background, not an in-scene illustration.
  */
-const CHARACTER_SHEET_FRAMING = [
+const CHARACTER_SHEET_FALLBACK_FRAMING = [
   "Character design sheet / turnaround of a SINGLE character.",
   "One canvas, four views of the exact same person side by side, evenly spaced and clearly separated, left to right:",
   "(1) portrait close-up, front-facing, from the top of the head to the collarbone, head uncropped, face filling most of the panel;",
@@ -700,10 +880,25 @@ const CHARACTER_SHEET_FRAMING = [
 /** Wide canvas so the four side-by-side views are not squashed. */
 const CHARACTER_SHEET_ASPECT = "16:9";
 
-function framedAssetPrompt(type: string, basePrompt: string): string {
-  if (type !== "character") return basePrompt;
-  return `${CHARACTER_SHEET_FRAMING}\n\nCharacter to depict: ${basePrompt}`;
-}
+/**
+ * Built-in character-sheet visual manual — the fallback "art_character" used to
+ * rewrite a character into a turnaround when the project's art style has no
+ * any scene/location from the input and output a clean multi-view sheet.
+ */
+const CHARACTER_SHEET_SYSTEM = `You write a single image-generation prompt for a CHARACTER DESIGN SHEET (turnaround) of ONE character.
+
+Rules:
+- Output ONLY the prompt text — no explanation, headings, or quotes.
+- Use ONLY the character's own appearance (face, hair, body, outfit). DISCARD any scene, location, background, action, or other characters mentioned in the input — those never belong on a turnaround.
+- The sheet shows the EXACT SAME person in four views, side by side on one canvas, evenly spaced and clearly separated, left to right:
+  1) portrait close-up, front-facing, from the top of the head to the collarbone, head uncropped, face filling most of the panel;
+  2) front view, full body from head to toe;
+  3) side (profile) view, full body from head to toe;
+  4) back view, full body from head to toe.
+- Never crop the head or feet in any full-body view.
+- Identical face, hairstyle, body proportions, and outfit across all four views; natural standing pose, arms relaxed, neutral expression.
+- Plain even light-grey studio background (#E8E8E8), soft uniform lighting, no hard shadows.
+- No scenery, no extra props or accessories beyond the character, and no text, labels, or watermarks.`;
 
 interface ImageTargetHandle {
   prompt: () => string;
@@ -724,7 +919,9 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       const row = db.select().from(assets).where(eq(assets.id, id)).get();
       if (!row) throw new Error(`Asset not found: ${id}`);
       return {
-        prompt: () => framedAssetPrompt(row.type, row.prompt || row.description),
+        // The stored prompt is already polished through the style manual at
+        // extraction time (or carries the fallback framing); use it verbatim.
+        prompt: () => row.prompt || row.description,
         aspect: () => (row.type === "character" ? CHARACTER_SHEET_ASPECT : null),
         currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
         setState: (state: string, error: string | null) =>
@@ -1038,6 +1235,11 @@ function buildTrackVideoPrompt(
   const firstFramePath = firstRow?.imagePath ?? track.storyboardImagePath;
   const lastFramePath = (rows.length > 1 ? lastRow?.imagePath : null) ?? track.lastFrameImagePath;
 
+  // Visual-style fragment from the project's bound director style, prepended to
+  // each segment so video prompts carry the project's look (reconnects style to
+  // video generation without altering the per-model prompt format).
+  const styleFragment = directorStyleFragment(db, task.projectId) ?? undefined;
+
   // One prompt segment per storyboard row, in track order; identity
   // references come from each row's ordered storyboard_assets join.
   const segments: string[] = [];
@@ -1068,6 +1270,7 @@ function buildTrackVideoPrompt(
       desc,
       assetNames,
       durationSec: row.durationSec || durationSec,
+      styleFragment,
       firstFramePath,
       lastFramePath,
       referenceImagePaths,

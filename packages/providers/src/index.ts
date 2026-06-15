@@ -1,5 +1,7 @@
 export * from "./registry.js";
 export * from "./builtin.js";
+export * from "./specialize.js";
+export * from "./vendorVideo.js";
 export * from "./textBridge.js";
 export * from "./videoPrompt.js";
 export * from "./asyncJob.js";

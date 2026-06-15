@@ -47,7 +47,7 @@ export function MediaPreview({
   state,
   alt,
   className = "",
-  fit = "contain",
+  fit = "cover",
   onClick,
 }: {
   projectId: string;
@@ -58,8 +58,9 @@ export function MediaPreview({
   alt?: string;
   className?: string;
   /**
-   * How the media fills the project-ratio frame. "contain" (default) shows the
-   * whole image letterboxed; "cover" crops to fill for a tight uniform grid.
+   * How the media fills the project-ratio frame. "cover" (default) scales the
+   * image up and crops it so the frame is fully filled with no empty borders;
+   * "contain" shows the whole image letterboxed.
    */
   fit?: "contain" | "cover";
   /** when set on an image, the thumbnail becomes clickable (e.g. open a lightbox) */

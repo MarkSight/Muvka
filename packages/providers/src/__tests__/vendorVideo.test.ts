@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import { BUILTIN_PROVIDERS } from "../builtin.js";
+import {
+  buildHailuoBody,
+  buildSeedanceBody,
+  buildViduRequest,
+  buildWanBody,
+  isVendorVideoTransport,
+} from "../vendorVideo.js";
+
+const base = {
+  modelName: "m",
+  prompt: "a hero turns",
+  durationSec: 6,
+  resolution: "720p",
+  aspect: "16:9",
+  generateAudio: true,
+};
+
+describe("vendor video body builders", () => {
+  it("Seedance uses a content[] array with first/last frame roles", () => {
+    const body = buildSeedanceBody({ ...base, firstFrame: "data:img1", lastFrame: "data:img2" });
+    expect(body.ratio).toBe("16:9");
+    expect(body.generate_audio).toBe(true);
+    const content = body.content as { role?: string; type: string }[];
+    expect(content[0]).toMatchObject({ type: "text" });
+    expect(content.find((c) => c.role === "first_frame")).toBeTruthy();
+    expect(content.find((c) => c.role === "last_frame")).toBeTruthy();
+  });
+
+  it("Hailuo sends a flat body with first/last frame images", () => {
+    const body = buildHailuoBody({ ...base, firstFrame: "data:img1" });
+    expect(body).toMatchObject({ model: "m", prompt: "a hero turns", first_frame_image: "data:img1" });
+    expect(body.last_frame_image).toBeUndefined();
+  });
+
+  it("Vidu picks the endpoint by image count and uses an images[] array", () => {
+    expect(buildViduRequest({ ...base }).path).toBe("/text2video");
+    expect(buildViduRequest({ ...base, firstFrame: "u1" }).path).toBe("/img2video");
+    const startEnd = buildViduRequest({ ...base, firstFrame: "u1", lastFrame: "u2" });
+    expect(startEnd.path).toBe("/start-end2video");
+    expect(startEnd.body.images).toEqual(["u1", "u2"]);
+  });
+
+  it("Wan nests input/parameters and maps single vs first-last frame", () => {
+    expect(buildWanBody({ ...base, firstFrame: "u1" }).input).toMatchObject({ img_url: "u1" });
+    const fl = buildWanBody({ ...base, firstFrame: "u1", lastFrame: "u2" }).input as Record<string, unknown>;
+    expect(fl).toMatchObject({ first_frame_url: "u1", last_frame_url: "u2" });
+    expect(buildWanBody({ ...base, firstFrame: "u1" }).parameters).toMatchObject({
+      resolution: "720p",
+      duration: 6,
+    });
+  });
+
+  it("recognizes the four vendor transports and the builtin defs declare them", () => {
+    for (const t of ["seedance_ark", "minimax_video", "vidu_video", "dashscope_video"]) {
+      expect(isVendorVideoTransport(t)).toBe(true);
+    }
+    expect(isVendorVideoTransport("generic_async_job")).toBe(false);
+    const vendorIds = BUILTIN_PROVIDERS.filter((p) => isVendorVideoTransport(p.transport)).map(
+      (p) => p.id,
+    );
+    expect(vendorIds).toEqual(
+      expect.arrayContaining(["seedance-volcengine", "hailuo-minimax", "vidu", "wan-dashscope"]),
+    );
+  });
+});
