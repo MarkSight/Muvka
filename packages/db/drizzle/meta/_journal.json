@@ -43,6 +43,13 @@
       "when": 1781486668533,
       "tag": "0005_chilly_shooting_star",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1781510292861,
+      "tag": "0006_sad_gamma_corps",
+      "breakpoints": true
     }
   ]
 }

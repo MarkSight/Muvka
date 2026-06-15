@@ -22,6 +22,7 @@ const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
   image_flow_generation: "image",
   video_generation: "video",
   voice_binding: "tts",
+  tts_generation: "tts",
   export: null,
 };
 
@@ -31,6 +32,7 @@ const TYPE_PRIORITY: Record<string, number> = {
   asset_extraction: 0,
   video_prompt_generation: 0,
   voice_binding: 1,
+  tts_generation: 1,
   asset_image_generation: 2,
   derived_asset_generation: 2,
   storyboard_image_generation: 2,

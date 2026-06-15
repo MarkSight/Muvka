@@ -2,6 +2,8 @@
 
 ## 2026-06-15
 
+- Added dialogue audio generation: a synchronous TTS transport, a tts_generation task + worker that voices each storyboard's subtitle line using the linked character's bound voice (falling back to a bio match, then the provider's first voice), per-storyboard audio state columns, a /storyboards/tts route, and a canvas inspector "Generate audio" action with inline playback.
+- Fixed three issues found while reviewing the video/canvas work: the video-prompt worker never cleared the track's busy state (leaving "Generate video" permanently disabled); the canvas inspector rendered media with an empty project id; and "Add variation" seeded a derived asset's name with a UI string.
 - Completed the video creation flow in the production app: a build-tracks route that turns an episode's storyboards into video tracks (one shot per clip, idempotent), a route that triggers the existing video-prompt worker, and video-tracks UI buttons to build tracks and generate prompts so the Build → Prompt → Generate → Select loop works end to end.
 - Upgraded the infinite canvas into a full editing surface: node inspector with inline prompt/name editing, node deletion with join cleanup, edge unlinking, create-storyboard / add-variation / build-tracks / generate-prompt actions, a media preview lightbox, and marquee multi-select with bulk generation.
 - Added canvas/storyboard/derived-asset API routes (link delete, node delete with cascade, storyboard create/patch, derived-asset patch) and multilingual labels for the new canvas actions.

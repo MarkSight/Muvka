@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  Volume2,
   Wand2,
   X,
 } from "lucide-react";
@@ -40,6 +41,10 @@ interface CanvasNode {
   state: string;
   media: { kind: MediaKind; src: string | null };
   assetType?: string;
+  /** storyboard dialogue line + its generated audio (TTS) */
+  dialogue?: string;
+  audioPath?: string | null;
+  audioState?: string;
 }
 
 type EdgeKind = "storyboard_asset" | "track_storyboard";
@@ -86,8 +91,11 @@ interface StoryboardRow {
   sceneNo: number;
   order: number;
   visualPrompt: string;
+  subtitle: string;
   imagePath: string | null;
   generationState: string;
+  audioPath: string | null;
+  audioState: string;
 }
 interface StoryboardAssetLink {
   storyboardId: string;
@@ -210,6 +218,9 @@ export function InfiniteCanvas({
         name: `${s.sceneNo}-${s.order + 1}`,
         state: s.generationState,
         media: { kind: "image", src: s.imagePath },
+        dialogue: s.subtitle,
+        audioPath: s.audioPath,
+        audioState: s.audioState,
       });
     }
     for (const tr of tracksQ.data?.tracks ?? []) {
@@ -528,6 +539,15 @@ export function InfiniteCanvas({
     onSuccess: invalidate,
   });
 
+  const generateAudio = useMutation({
+    mutationFn: (storyboardRefId: string) =>
+      api(`/api/projects/${projectId}/storyboards/tts`, {
+        method: "POST",
+        json: { storyboardIds: [storyboardRefId] },
+      }),
+    onSuccess: invalidate,
+  });
+
   const createAsset = useMutation({
     mutationFn: (input: { type: string; name: string; prompt: string }) =>
       api(`/api/projects/${projectId}/assets`, {
@@ -673,6 +693,8 @@ export function InfiniteCanvas({
     buildTracks.isPending ||
     addDerived.isPending ||
     deleteNodes.isPending ||
+    generatePrompt.isPending ||
+    generateAudio.isPending ||
     link.isPending ||
     unlink.isPending;
 
@@ -904,6 +926,7 @@ export function InfiniteCanvas({
           onClose={() => setSelected(new Set())}
           onGenerate={() => generate.mutate(soleNode)}
           onGeneratePrompt={() => generatePrompt.mutate(soleNode.refId)}
+          onGenerateAudio={() => generateAudio.mutate(soleNode.refId)}
           onAddDerived={() => addDerived.mutate({ id: soleNode.refId, name: soleNode.name })}
           onDelete={removeSelected}
           onUnlink={(payload) => unlink.mutate(payload)}
@@ -958,6 +981,7 @@ function Inspector({
   onUnlink,
   onSave,
   onPreview,
+  onGenerateAudio,
 }: {
   node: CanvasNode;
   edges: Edge[];
@@ -973,6 +997,7 @@ function Inspector({
   onUnlink: (payload: Record<string, unknown>) => void;
   onSave: (prompt: string, name: string) => void;
   onPreview: () => void;
+  onGenerateAudio: () => void;
 }) {
   const { t } = useI18n();
   const [name, setName] = useState(node.name);
@@ -1072,6 +1097,18 @@ function Inspector({
             {t.addDerived}
           </button>
         )}
+        {node.kind === "storyboard" && (
+          <button
+            type="button"
+            className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+            disabled={busy || !node.dialogue?.trim()}
+            title={node.dialogue?.trim() ? undefined : t.empty}
+            onClick={onGenerateAudio}
+          >
+            <Volume2 size={13} />
+            {t.generateAudio}
+          </button>
+        )}
         <button
           type="button"
           className="btn-ghost bg-surface px-2 py-1.5 text-xs text-red-400"
@@ -1082,6 +1119,17 @@ function Inspector({
           {t.delete}
         </button>
       </div>
+
+      {node.kind === "storyboard" && node.audioPath && (
+        <MediaPreview
+          projectId={projectId}
+          src={node.audioPath}
+          kind="audio"
+          ratio={ratio}
+          state={node.audioState ?? "succeeded"}
+          className="w-full"
+        />
+      )}
 
       {edges.length > 0 && (
         <div className="space-y-1 border-t border-edge pt-3">

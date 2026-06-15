@@ -396,6 +396,10 @@ export const storyboards = sqliteTable(
       .$type<{ at: number; reason: string }[]>()
       .default([]),
     subtitle: text("subtitle").notNull().default(""),
+    /** generated dialogue audio for `subtitle` (TTS), and its own state machine */
+    audioPath: text("audio_path"),
+    audioState: text("audio_state").notNull().default("idle"),
+    audioError: text("audio_error"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
