@@ -554,9 +554,21 @@ async function runImageGeneration(
   if (!id) throw new Error("Task has no related object");
 
   const target = imageTarget(db, targetKind, id);
-  const prompt = target.prompt();
+  // An edit instruction turns this into an image-to-image refinement: the
+  // current result becomes the leading reference and the instruction is folded
+  // into the prompt, leaving the stored prompt untouched.
+  const instruction =
+    typeof task.payload.instruction === "string" ? task.payload.instruction.trim() : "";
+  const basePrompt = target.prompt();
+  const prompt = instruction
+    ? [basePrompt, instruction].filter((s) => s.trim()).join("\n\n")
+    : basePrompt;
   if (!prompt.trim()) throw new Error("Target has no image prompt yet");
-  const referenceImages = target.referenceImages?.() ?? [];
+  let referenceImages = target.referenceImages?.() ?? [];
+  if (instruction) {
+    const current = target.currentImage?.();
+    if (current) referenceImages = [current, ...referenceImages.filter((p) => p !== current)];
+  }
 
   target.setState("generating", null);
   try {
@@ -624,6 +636,8 @@ interface ImageTargetHandle {
   prompt: () => string;
   /** ordered identity reference images fed to the image model */
   referenceImages?: () => string[];
+  /** the current generated result, used as the base for instruction edits */
+  currentImage?: () => string | null;
   setState: (state: string, error: string | null) => unknown;
   finish: (url: string) => unknown;
 }
@@ -636,6 +650,7 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       if (!row) throw new Error(`Asset not found: ${id}`);
       return {
         prompt: () => row.prompt || row.description,
+        currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
         setState: (state: string, error: string | null) =>
           db
             .update(assets)
@@ -660,6 +675,7 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       if (!row) throw new Error(`Derived asset not found: ${id}`);
       return {
         prompt: () => row.prompt,
+        currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
         setState: (state: string, error: string | null) =>
           db
             .update(derivedAssets)
@@ -680,6 +696,7 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       return {
         prompt: () => row.visualPrompt,
         referenceImages: () => storyboardReferenceImages(db, id),
+        currentImage: () => row.imagePath,
         setState: (state: string, error: string | null) =>
           db
             .update(storyboards)
@@ -705,6 +722,7 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       if (!row) throw new Error(`Image flow not found: ${id}`);
       return {
         prompt: () => row.prompt,
+        currentImage: () => row.resultImagePath,
         setState: (state: string, error: string | null) =>
           db
             .update(imageFlows)

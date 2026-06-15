@@ -3,14 +3,19 @@
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
+import { useChat } from "@ai-sdk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlignStartVertical,
   Film,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
   Maximize,
   Plus,
   RefreshCw,
+  Send,
+  Sparkles,
   Trash2,
   Volume2,
   Wand2,
@@ -45,7 +50,11 @@ interface CanvasNode {
   dialogue?: string;
   audioPath?: string | null;
   audioState?: string;
+  /** storyboard scene number, used by the "by scene" auto-layout */
+  sceneNo?: number;
 }
+
+type LayoutMode = "type" | "scene";
 
 type EdgeKind = "storyboard_asset" | "track_storyboard";
 
@@ -168,7 +177,7 @@ export function InfiniteCanvas({
       ),
   });
 
-  const { nodes, edges, autoPos } = useMemo(() => {
+  const { nodes, edges } = useMemo(() => {
     const nodes: CanvasNode[] = [];
     const candidateByTrack = new Map<string, CandidateRow>();
     for (const c of tracksQ.data?.candidates ?? []) candidateByTrack.set(c.trackId, c);
@@ -221,6 +230,7 @@ export function InfiniteCanvas({
         dialogue: s.subtitle,
         audioPath: s.audioPath,
         audioState: s.audioState,
+        sceneNo: s.sceneNo,
       });
     }
     for (const tr of tracksQ.data?.tracks ?? []) {
@@ -277,17 +287,14 @@ export function InfiniteCanvas({
         });
     }
 
-    // Auto-layout: assets/derived left, storyboards middle, tracks right.
-    const autoPos: Record<string, XY> = {};
-    const colY: Record<string, number> = { left: 40, mid: 40, right: 40 };
-    const nodeH = NODE_W * aspectH(ratio) + 64;
-    for (const n of nodes) {
-      const col = n.kind === "storyboard" ? "mid" : n.kind === "track" ? "right" : "left";
-      autoPos[n.id] = { x: COL_X[col], y: colY[col] ?? 40 };
-      colY[col] = (colY[col] ?? 40) + nodeH + ROW_GAP;
-    }
-    return { nodes, edges, autoPos };
-  }, [assetsQ.data, storyboards.data, tracksQ.data, ratio]);
+    return { nodes, edges };
+  }, [assetsQ.data, storyboards.data, tracksQ.data]);
+
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>("type");
+  const autoPos = useMemo(
+    () => computeAutoLayout(nodes, edges, ratio, layoutMode),
+    [nodes, edges, ratio, layoutMode],
+  );
 
   const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const saved = layoutQ.data?.layout?.positions ?? {};
@@ -489,6 +496,14 @@ export function InfiniteCanvas({
     setView({ scale, x: 40 - minX * scale, y: 40 - minY * scale });
   };
 
+  /* ── auto-layout: switch arrangement / tidy ──────────────────────────── */
+  const arrange = (mode: LayoutMode) => {
+    setLayoutMode(mode);
+    const pos = computeAutoLayout(nodes, edges, ratio, mode);
+    setOverrides(pos); // overrides win over saved → the arrangement shows at once
+    persist({ ...saved, ...pos }, viewRef.current);
+  };
+
   /* ── actions ──────────────────────────────────────────────────────────── */
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["canvas-storyboards", projectId, episodeId] });
@@ -547,6 +562,45 @@ export function InfiniteCanvas({
       }),
     onSuccess: invalidate,
   });
+
+  const editImage = useMutation({
+    mutationFn: (input: { kind: NodeKind; id: string; instruction: string }) =>
+      api(`/api/projects/${projectId}/canvas/edit`, {
+        method: "POST",
+        json: { kind: input.kind, id: input.id, instruction: input.instruction },
+      }),
+    onSuccess: invalidate,
+  });
+
+  /* ── agent command bar: drive the project agent on the selection ──────── */
+  const agentChat = useChat({
+    api: `/api/projects/${projectId}/agent/stream`,
+    onFinish: invalidate,
+  });
+  const [agentInput, setAgentInput] = useState("");
+  const [agentOpen, setAgentOpen] = useState(false);
+  const agentBusy = agentChat.status === "submitted" || agentChat.status === "streaming";
+  const askAgent = () => {
+    const text = agentInput.trim();
+    if (!text || agentBusy) return;
+    // Give the shared project agent the canvas context so it targets the right
+    // episode and the nodes the user has selected.
+    const ctx: string[] = [`episode ${episodeId}`];
+    if (selected.size > 0) {
+      ctx.push(
+        `selected: ${[...selected]
+          .map((id) => {
+            const n = nodeById.get(id);
+            return n ? `${n.kind} "${n.title}" (id ${n.refId})` : id;
+          })
+          .join("; ")}`,
+      );
+    }
+    agentChat.append({ role: "user", content: `[Canvas context — ${ctx.join("; ")}]\n\n${text}` });
+    setAgentInput("");
+    setAgentOpen(true);
+  };
+  const lastAssistant = [...agentChat.messages].reverse().find((m) => m.role === "assistant");
 
   const createAsset = useMutation({
     mutationFn: (input: { type: string; name: string; prompt: string }) =>
@@ -695,6 +749,7 @@ export function InfiniteCanvas({
     deleteNodes.isPending ||
     generatePrompt.isPending ||
     generateAudio.isPending ||
+    editImage.isPending ||
     link.isPending ||
     unlink.isPending;
 
@@ -746,6 +801,23 @@ export function InfiniteCanvas({
           title={t.buildTracks}
         >
           <Layers size={14} />
+        </button>
+        <button
+          type="button"
+          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+          onClick={() => arrange(layoutMode === "type" ? "scene" : "type")}
+          title={layoutMode === "type" ? t.arrangeByScene : t.arrangeByType}
+        >
+          <LayoutGrid size={14} />
+          {layoutMode === "type" ? t.arrangeByScene : t.arrangeByType}
+        </button>
+        <button
+          type="button"
+          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+          onClick={() => arrange(layoutMode)}
+          title={t.tidyLayout}
+        >
+          <AlignStartVertical size={14} />
         </button>
         <button
           type="button"
@@ -935,8 +1007,67 @@ export function InfiniteCanvas({
             soleNode.media.src &&
             setLightbox({ kind: soleNode.media.kind, src: soleNode.media.src })
           }
+          onEdit={(instruction) =>
+            editImage.mutate({ kind: soleNode.kind, id: soleNode.refId, instruction })
+          }
         />
       )}
+
+      {/* agent command bar — acts on the current selection */}
+      <div className="absolute bottom-3 left-3 z-20 w-80 max-w-[calc(100%-1.5rem)]">
+        {agentOpen && (lastAssistant || agentBusy) && (
+          <div className="mb-1 max-h-48 overflow-y-auto rounded-md border border-edge bg-panel p-2 text-[11px] text-zinc-300 shadow-lg">
+            <div className="mb-1 flex items-center gap-1 text-zinc-500">
+              <Sparkles size={11} className={agentBusy ? "animate-pulse text-accent" : ""} />
+              <span className="flex-1 font-medium">{t.agent}</span>
+              {agentBusy && (
+                <button
+                  type="button"
+                  className="btn-ghost px-1 py-0.5"
+                  onClick={() => agentChat.stop()}
+                >
+                  {t.cancel}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-ghost px-1 py-0.5"
+                onClick={() => setAgentOpen(false)}
+                aria-label={t.close}
+              >
+                <X size={11} />
+              </button>
+            </div>
+            <p className="whitespace-pre-wrap">
+              {lastAssistant?.content || (agentBusy ? `${t.generating}…` : "")}
+            </p>
+          </div>
+        )}
+        <div className="flex items-center gap-1 rounded-md border border-edge bg-panel p-1 shadow-lg">
+          <Sparkles size={14} className="ml-1 shrink-0 text-accent" />
+          <input
+            className="input flex-1 border-0 bg-transparent px-1 py-1 text-xs focus:ring-0"
+            placeholder={t.askAgent}
+            value={agentInput}
+            onChange={(e) => setAgentInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                askAgent();
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="btn px-2 py-1"
+            disabled={agentBusy || !agentInput.trim()}
+            onClick={askAgent}
+            aria-label={t.askAgent}
+          >
+            <Send size={13} />
+          </button>
+        </div>
+      </div>
 
       {/* media lightbox */}
       {lightbox && (
@@ -982,6 +1113,7 @@ function Inspector({
   onSave,
   onPreview,
   onGenerateAudio,
+  onEdit,
 }: {
   node: CanvasNode;
   edges: Edge[];
@@ -998,12 +1130,20 @@ function Inspector({
   onSave: (prompt: string, name: string) => void;
   onPreview: () => void;
   onGenerateAudio: () => void;
+  onEdit: (instruction: string) => void;
 }) {
   const { t } = useI18n();
   const [name, setName] = useState(node.name);
   const [prompt, setPrompt] = useState(node.prompt);
+  const [instruction, setInstruction] = useState("");
   const editableName = node.kind === "asset" || node.kind === "derived";
   const dirty = prompt !== node.prompt || (editableName && name !== node.name);
+  // Instruction edit (image-to-image) applies to image nodes that already have
+  // a result to refine.
+  const canEdit =
+    (node.kind === "asset" || node.kind === "derived" || node.kind === "storyboard") &&
+    node.media.kind === "image" &&
+    !!node.media.src;
 
   return (
     <div className="absolute right-0 top-0 z-30 flex h-full w-72 flex-col gap-3 overflow-y-auto border-l border-edge bg-panel p-3 shadow-lg">
@@ -1058,6 +1198,30 @@ function Inspector({
           {t.save}
         </button>
       </div>
+
+      {canEdit && (
+        <label className="block space-y-1 border-t border-edge pt-3">
+          <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.editImage}</span>
+          <textarea
+            className="input min-h-12 resize-y text-[11px]"
+            placeholder={t.editImageHint}
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn w-full justify-center text-xs"
+            disabled={busy || !instruction.trim()}
+            onClick={() => {
+              onEdit(instruction.trim());
+              setInstruction("");
+            }}
+          >
+            <Wand2 size={12} />
+            {t.applyEdit}
+          </button>
+        </label>
+      )}
 
       <div className="flex flex-wrap gap-2 border-t border-edge pt-3">
         <button
@@ -1163,6 +1327,73 @@ function Inspector({
 function parseId(id: string): { prefix: string; refId: string } {
   const i = id.indexOf(":");
   return { prefix: id.slice(0, i), refId: id.slice(i + 1) };
+}
+
+const colForKind = (kind: NodeKind): "left" | "mid" | "right" =>
+  kind === "storyboard" ? "mid" : kind === "track" ? "right" : "left";
+
+/**
+ * Auto-layout positions. "type" stacks each kind in its own column;
+ * "scene" groups nodes into vertical bands per storyboard scene (assets and
+ * tracks inherit the scene of the storyboard they connect to).
+ */
+function computeAutoLayout(
+  nodes: CanvasNode[],
+  edges: Edge[],
+  ratio: string,
+  mode: LayoutMode,
+): Record<string, XY> {
+  const nodeH = NODE_W * aspectH(ratio) + 64;
+  const pos: Record<string, XY> = {};
+
+  if (mode === "type") {
+    const colY: Record<string, number> = { left: 40, mid: 40, right: 40 };
+    for (const n of nodes) {
+      const col = colForKind(n.kind);
+      pos[n.id] = { x: COL_X[col], y: colY[col] ?? 40 };
+      colY[col] = (colY[col] ?? 40) + nodeH + ROW_GAP;
+    }
+    return pos;
+  }
+
+  const sceneByNode = buildSceneMap(nodes, edges);
+  const scenes = [...new Set(nodes.map((n) => sceneByNode.get(n.id) ?? 0))].sort((a, b) => a - b);
+  let bandTop = 40;
+  for (const scene of scenes) {
+    const colY: Record<string, number> = { left: bandTop, mid: bandTop, right: bandTop };
+    for (const n of nodes) {
+      if ((sceneByNode.get(n.id) ?? 0) !== scene) continue;
+      const col = colForKind(n.kind);
+      pos[n.id] = { x: COL_X[col], y: colY[col] ?? bandTop };
+      colY[col] = (colY[col] ?? bandTop) + nodeH + ROW_GAP;
+    }
+    bandTop =
+      Math.max(colY.left ?? bandTop, colY.mid ?? bandTop, colY.right ?? bandTop) + ROW_GAP * 2;
+  }
+  return pos;
+}
+
+/** Map each node to a scene number: storyboards by their own scene, assets and
+ * tracks by the scene of the storyboard they connect to (else 0). */
+function buildSceneMap(nodes: CanvasNode[], edges: Edge[]): Map<string, number> {
+  const sceneByNode = new Map<string, number>();
+  const sbScene = new Map<string, number>();
+  for (const n of nodes) {
+    if (n.kind === "storyboard" && n.sceneNo != null) {
+      sbScene.set(n.id, n.sceneNo);
+      sceneByNode.set(n.id, n.sceneNo);
+    }
+  }
+  for (const e of edges) {
+    if (e.kind === "storyboard_asset") {
+      const scene = sbScene.get(e.from); // from = storyboard, to = asset/derived
+      if (scene != null && !sceneByNode.has(e.to)) sceneByNode.set(e.to, scene);
+    } else if (e.kind === "track_storyboard") {
+      const scene = sbScene.get(e.to); // from = track, to = storyboard
+      if (scene != null && !sceneByNode.has(e.from)) sceneByNode.set(e.from, scene);
+    }
+  }
+  return sceneByNode;
 }
 
 function aspectH(ratio: string): number {
