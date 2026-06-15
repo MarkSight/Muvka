@@ -23,6 +23,7 @@ import {
   BUILTIN_PROVIDERS,
   buildVideoPrompt,
   createAsyncJobTransport,
+  createTtsTransport,
   inputContractFromModel,
   matchVoice,
   project,
@@ -43,7 +44,7 @@ import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { runComfyJob } from "./comfyClient";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
-import { storeRemoteAsset } from "./storage";
+import { storeBytes, storeRemoteAsset } from "./storage";
 import { recordUnitUsage } from "./usage";
 
 /**
@@ -78,6 +79,7 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
     runVideoPromptGeneration(db, task),
   );
   taskCenter.registerWorker("voice_binding", (task) => runVoiceBinding(db, task));
+  taskCenter.registerWorker("tts_generation", (task, signal) => runTtsGeneration(db, task, signal));
   taskCenter.registerWorker("export", async () => {
     throw new Error(
       "Export is not available in this build yet — select clips in the video tracks workspace and export manually.",
@@ -555,9 +557,22 @@ async function runImageGeneration(
   if (!id) throw new Error("Task has no related object");
 
   const target = imageTarget(db, targetKind, id);
-  const prompt = target.prompt();
+  // An edit instruction turns this into an image-to-image refinement: the
+  // current result becomes the leading reference and the instruction is folded
+  // into the prompt, leaving the stored prompt untouched.
+  const instruction =
+    typeof task.payload.instruction === "string" ? task.payload.instruction.trim() : "";
+  const basePrompt = target.prompt();
+  const prompt = instruction
+    ? [basePrompt, instruction].filter((s) => s.trim()).join("\n\n")
+    : basePrompt;
   if (!prompt.trim()) throw new Error("Target has no image prompt yet");
-  const referenceImages = target.referenceImages?.() ?? [];
+  let referenceImages = target.referenceImages?.() ?? [];
+  if (instruction) {
+    const current = target.currentImage?.();
+    if (current)
+      referenceImages = [{ value: current }, ...referenceImages.filter((r) => r.value !== current)];
+  }
 
   target.setState("generating", null);
   try {
@@ -664,6 +679,8 @@ interface ImageTargetHandle {
   prompt: () => string;
   /** ordered identity reference images fed to the image model */
   referenceImages?: () => { value: string; label?: string }[];
+  /** the current generated result, used as the base for instruction edits */
+  currentImage?: () => string | null;
   setState: (state: string, error: string | null) => unknown;
   finish: (url: string) => unknown;
 }
@@ -676,6 +693,7 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       if (!row) throw new Error(`Asset not found: ${id}`);
       return {
         prompt: () => row.prompt || row.description,
+        currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
         setState: (state: string, error: string | null) =>
           db
             .update(assets)
@@ -700,6 +718,7 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       if (!row) throw new Error(`Derived asset not found: ${id}`);
       return {
         prompt: () => row.prompt,
+        currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
         setState: (state: string, error: string | null) =>
           db
             .update(derivedAssets)
@@ -727,6 +746,7 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
           }).prompt;
         },
         referenceImages: () => storyboardReferenceMaterial(db, id).material,
+        currentImage: () => row.imagePath,
         setState: (state: string, error: string | null) =>
           db
             .update(storyboards)
@@ -752,6 +772,7 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       if (!row) throw new Error(`Image flow not found: ${id}`);
       return {
         prompt: () => row.prompt,
+        currentImage: () => row.resultImagePath,
         setState: (state: string, error: string | null) =>
           db
             .update(imageFlows)
@@ -1136,6 +1157,135 @@ async function runVoiceBinding(db: MarkArtLandDb, task: TaskRow): Promise<void> 
     db.update(assets).set({ voiceBindState: "failed" }).where(eq(assets.id, assetId)).run();
     throw err;
   }
+}
+
+/* ── dialogue TTS generation (synchronous speech provider) ────────────── */
+
+/**
+ * Synthesize a storyboard's `subtitle` line into a dialogue audio clip. The
+ * voice is the bound voice of the storyboard's linked character (set by
+ * voice_binding), falling back to a bio match and then the provider's first
+ * voice. The result is stored locally and the storyboard's audio state machine
+ * is driven generating → succeeded/failed.
+ */
+async function runTtsGeneration(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+): Promise<void> {
+  const storyboardId = task.relatedObject?.id;
+  if (!storyboardId) throw new Error("Task has no related storyboard");
+  const board = db.select().from(storyboards).where(eq(storyboards.id, storyboardId)).get();
+  if (!board) throw new Error(`Storyboard not found: ${storyboardId}`);
+  const text = board.subtitle.trim();
+  if (!text) throw new Error("Storyboard has no subtitle line to voice");
+
+  db.update(storyboards)
+    .set({ audioState: "generating", audioError: null, updatedAt: now() })
+    .where(eq(storyboards.id, storyboardId))
+    .run();
+
+  try {
+    if (signal?.aborted) throw new Error("cancelled");
+    const resolved = resolveJobProvider(db, "tts", task.model);
+    if (resolved.def.transport !== "generic_tts") {
+      throw new Error(
+        `Provider ${resolved.def.id} cannot synthesize speech — enable a Generic TTS provider.`,
+      );
+    }
+    const ttsModel = resolved.def.models.find(
+      (m) => m.kind === "tts" && m.modelName === resolved.modelName,
+    );
+    const voices = ttsModel && "voices" in ttsModel ? ttsModel.voices : [];
+    const voiceId = resolveStoryboardVoice(db, task.projectId, storyboardId, voices);
+    if (!voiceId) throw new Error("No voice available — bind a voice or enable a TTS provider");
+
+    const transport = createTtsTransport(resolved.def, {
+      ...resolved.config,
+      lastTestAt: null,
+      lastTestOk: null,
+    });
+    const { bytes, contentType } = await transport.synthesize({
+      text,
+      voiceId,
+      model: resolved.modelName,
+    });
+    if (signal?.aborted) throw new Error("cancelled");
+    const filePath = storeBytes(db, bytes, "audio", contentType);
+
+    db.update(storyboards)
+      .set({ audioState: "succeeded", audioError: null, audioPath: filePath, updatedAt: now() })
+      .where(eq(storyboards.id, storyboardId))
+      .run();
+    recordUnitUsage(db, {
+      projectId: task.projectId,
+      source: `task:${task.type}`,
+      serviceKind: "tts",
+      providerId: resolved.def.id,
+      model: resolved.modelName,
+      units: text.length,
+    });
+  } catch (err) {
+    db.update(storyboards)
+      .set({
+        audioState: "failed",
+        audioError: err instanceof Error ? err.message : String(err),
+        updatedAt: now(),
+      })
+      .where(eq(storyboards.id, storyboardId))
+      .run();
+    throw err;
+  }
+}
+
+/**
+ * Pick the voice id for a storyboard's dialogue: the bound voice of the first
+ * linked character asset, then a deterministic bio match, then the first voice.
+ */
+function resolveStoryboardVoice(
+  db: MarkArtLandDb,
+  projectId: string,
+  storyboardId: string,
+  voices: Parameters<typeof matchVoice>[1],
+): string | undefined {
+  const linkedAssetIds = db
+    .select({ assetId: storyboardAssets.assetId })
+    .from(storyboardAssets)
+    .where(
+      and(eq(storyboardAssets.storyboardId, storyboardId), eq(storyboardAssets.assetKind, "asset")),
+    )
+    .orderBy(asc(storyboardAssets.order))
+    .all()
+    .map((l) => l.assetId);
+  const characters = linkedAssetIds
+    .map((id) => db.select().from(assets).where(eq(assets.id, id)).get())
+    .filter((a): a is NonNullable<typeof a> => !!a && a.type === "character");
+
+  for (const c of characters) {
+    if (c.voiceId) return c.voiceId;
+  }
+  if (voices.length === 0) return undefined;
+  const first = characters[0];
+  if (first) {
+    const bio = db
+      .select()
+      .from(characterBios)
+      .where(and(eq(characterBios.projectId, projectId), eq(characterBios.name, first.name)))
+      .get();
+    const matched = matchVoice(
+      {
+        name: first.name,
+        gender: bio?.gender ?? "",
+        age: bio?.age ?? "",
+        personality: bio?.personality ?? "",
+        identity: bio?.identity ?? "",
+        description: first.description,
+      },
+      voices,
+    );
+    if (matched) return matched.voiceId;
+  }
+  return voices[0]?.voiceId;
 }
 
 /* ── shared parsing helpers ───────────────────────────────────────────── */

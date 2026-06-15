@@ -3,17 +3,23 @@
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
+import { useChat } from "@ai-sdk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlignStartVertical,
   ArrowDown,
   ArrowUp,
   Film,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
   Maximize,
   Plus,
   RefreshCw,
+  Send,
+  Sparkles,
   Trash2,
+  Volume2,
   Wand2,
   X,
 } from "lucide-react";
@@ -42,17 +48,26 @@ interface CanvasNode {
   state: string;
   media: { kind: MediaKind; src: string | null };
   assetType?: string;
+  /** storyboard dialogue line + its generated audio (TTS) */
+  dialogue?: string;
+  audioPath?: string | null;
+  audioState?: string;
+  /** storyboard scene number, used by the "by scene" auto-layout */
+  sceneNo?: number;
 }
 
-type EdgeKind = "storyboard_asset" | "track_storyboard";
+type LayoutMode = "type" | "scene";
+
+type EdgeKind = "storyboard_asset" | "track_storyboard" | "asset_variation";
 
 interface Edge {
   id: string;
   from: string;
   to: string;
   kind: EdgeKind;
-  /** body sent to DELETE /canvas/link to remove this edge */
-  payload: Record<string, unknown>;
+  /** body sent to DELETE /canvas/link to remove this edge; absent for
+   *  structural edges (asset→variation) that are not user-removable */
+  payload?: Record<string, unknown>;
 }
 
 interface XY {
@@ -88,8 +103,11 @@ interface StoryboardRow {
   sceneNo: number;
   order: number;
   visualPrompt: string;
+  subtitle: string;
   imagePath: string | null;
   generationState: string;
+  audioPath: string | null;
+  audioState: string;
 }
 interface StoryboardAssetLink {
   storyboardId: string;
@@ -163,7 +181,7 @@ export function InfiniteCanvas({
       ),
   });
 
-  const { nodes, edges, autoPos } = useMemo(() => {
+  const { nodes, edges } = useMemo(() => {
     const nodes: CanvasNode[] = [];
     const candidateByTrack = new Map<string, CandidateRow>();
     for (const c of tracksQ.data?.candidates ?? []) candidateByTrack.set(c.trackId, c);
@@ -213,6 +231,10 @@ export function InfiniteCanvas({
         name: `${s.sceneNo}-${s.order + 1}`,
         state: s.generationState,
         media: { kind: "image", src: s.imagePath },
+        dialogue: s.subtitle,
+        audioPath: s.audioPath,
+        audioState: s.audioState,
+        sceneNo: s.sceneNo,
       });
     }
     for (const tr of tracksQ.data?.tracks ?? []) {
@@ -268,18 +290,22 @@ export function InfiniteCanvas({
           },
         });
     }
-
-    // Auto-layout: assets/derived left, storyboards middle, tracks right.
-    const autoPos: Record<string, XY> = {};
-    const colY: Record<string, number> = { left: 40, mid: 40, right: 40 };
-    const nodeH = NODE_W * aspectH(ratio) + 64;
-    for (const n of nodes) {
-      const col = n.kind === "storyboard" ? "mid" : n.kind === "track" ? "right" : "left";
-      autoPos[n.id] = { x: COL_X[col], y: colY[col] ?? 40 };
-      colY[col] = (colY[col] ?? 40) + nodeH + ROW_GAP;
+    // Structural base→variation edges (display-only; not user-removable).
+    for (const d of assetsQ.data?.derivedAssets ?? []) {
+      const from = `as:${d.baseAssetId}`;
+      const to = `da:${d.id}`;
+      if (ids.has(from) && ids.has(to))
+        edges.push({ id: `${from}~>${to}`, from, to, kind: "asset_variation" });
     }
-    return { nodes, edges, autoPos };
-  }, [assetsQ.data, storyboards.data, tracksQ.data, ratio]);
+
+    return { nodes, edges };
+  }, [assetsQ.data, storyboards.data, tracksQ.data]);
+
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>("type");
+  const autoPos = useMemo(
+    () => computeAutoLayout(nodes, edges, ratio, layoutMode),
+    [nodes, edges, ratio, layoutMode],
+  );
 
   const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const saved = layoutQ.data?.layout?.positions ?? {};
@@ -481,6 +507,14 @@ export function InfiniteCanvas({
     setView({ scale, x: 40 - minX * scale, y: 40 - minY * scale });
   };
 
+  /* ── auto-layout: switch arrangement / tidy ──────────────────────────── */
+  const arrange = (mode: LayoutMode) => {
+    setLayoutMode(mode);
+    const pos = computeAutoLayout(nodes, edges, ratio, mode);
+    setOverrides(pos); // overrides win over saved → the arrangement shows at once
+    persist({ ...saved, ...pos }, viewRef.current);
+  };
+
   /* ── actions ──────────────────────────────────────────────────────────── */
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["canvas-storyboards", projectId, episodeId] });
@@ -531,6 +565,54 @@ export function InfiniteCanvas({
     onSuccess: invalidate,
   });
 
+  const generateAudio = useMutation({
+    mutationFn: (storyboardRefId: string) =>
+      api(`/api/projects/${projectId}/storyboards/tts`, {
+        method: "POST",
+        json: { storyboardIds: [storyboardRefId] },
+      }),
+    onSuccess: invalidate,
+  });
+
+  const editImage = useMutation({
+    mutationFn: (input: { kind: NodeKind; id: string; instruction: string }) =>
+      api(`/api/projects/${projectId}/canvas/edit`, {
+        method: "POST",
+        json: { kind: input.kind, id: input.id, instruction: input.instruction },
+      }),
+    onSuccess: invalidate,
+  });
+
+  /* ── agent command bar: drive the project agent on the selection ──────── */
+  const agentChat = useChat({
+    api: `/api/projects/${projectId}/agent/stream`,
+    onFinish: invalidate,
+  });
+  const [agentInput, setAgentInput] = useState("");
+  const [agentOpen, setAgentOpen] = useState(false);
+  const agentBusy = agentChat.status === "submitted" || agentChat.status === "streaming";
+  const askAgent = () => {
+    const text = agentInput.trim();
+    if (!text || agentBusy) return;
+    // Give the shared project agent the canvas context so it targets the right
+    // episode and the nodes the user has selected.
+    const ctx: string[] = [`episode ${episodeId}`];
+    if (selected.size > 0) {
+      ctx.push(
+        `selected: ${[...selected]
+          .map((id) => {
+            const n = nodeById.get(id);
+            return n ? `${n.kind} "${n.title}" (id ${n.refId})` : id;
+          })
+          .join("; ")}`,
+      );
+    }
+    agentChat.append({ role: "user", content: `[Canvas context — ${ctx.join("; ")}]\n\n${text}` });
+    setAgentInput("");
+    setAgentOpen(true);
+  };
+  const lastAssistant = [...agentChat.messages].reverse().find((m) => m.role === "assistant");
+
   const createAsset = useMutation({
     mutationFn: (input: { type: string; name: string; prompt: string }) =>
       api(`/api/projects/${projectId}/assets`, {
@@ -559,13 +641,26 @@ export function InfiniteCanvas({
   });
 
   const addDerived = useMutation({
-    mutationFn: (base: { id: string; name: string }) =>
-      api(`/api/projects/${projectId}/assets/${base.id}/derive`, {
+    mutationFn: (input: { baseId: string; kind: string; name: string; prompt: string }) =>
+      api(`/api/projects/${projectId}/assets/${input.baseId}/derive`, {
         method: "POST",
-        // Seed a real name from the base asset; the user renames it in the
-        // inspector. Never seed data with a localized UI label.
-        json: { kind: "other", name: `${base.name} ·` },
+        json: { kind: input.kind, name: input.name, prompt: input.prompt },
       }),
+    onSuccess: invalidate,
+  });
+
+  const resyncVariation = useMutation({
+    mutationFn: (derivedRefId: string) =>
+      api(`/api/projects/${projectId}/assets/derived/${derivedRefId}`, {
+        method: "PATCH",
+        json: { resyncReference: true },
+      }),
+    onSuccess: invalidate,
+  });
+
+  const promoteVariation = useMutation({
+    mutationFn: (derivedRefId: string) =>
+      api(`/api/projects/${projectId}/assets/derived/${derivedRefId}/promote`, { method: "POST" }),
     onSuccess: invalidate,
   });
 
@@ -695,13 +790,29 @@ export function InfiniteCanvas({
     createStoryboard.isPending ||
     buildTracks.isPending ||
     addDerived.isPending ||
+    resyncVariation.isPending ||
+    promoteVariation.isPending ||
     deleteNodes.isPending ||
+    generatePrompt.isPending ||
+    generateAudio.isPending ||
+    editImage.isPending ||
     link.isPending ||
     unlink.isPending ||
     reorderLinks.isPending;
 
+  // Variation counts per base asset, for the node badge.
+  const variationCount = new Map<string, number>();
+  for (const n of nodes) {
+    if (n.kind === "derived" && n.baseAssetId)
+      variationCount.set(n.baseAssetId, (variationCount.get(n.baseAssetId) ?? 0) + 1);
+  }
+
+  // Only removable association edges appear in the inspector's unlink list;
+  // structural base→variation edges are managed by deleting the variation.
   const nodeEdges = soleNode
-    ? edges.filter((e) => e.from === soleNode.id || e.to === soleNode.id)
+    ? edges.filter(
+        (e) => e.kind !== "asset_variation" && (e.from === soleNode.id || e.to === soleNode.id),
+      )
     : [];
 
   return (
@@ -752,6 +863,23 @@ export function InfiniteCanvas({
         <button
           type="button"
           className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+          onClick={() => arrange(layoutMode === "type" ? "scene" : "type")}
+          title={layoutMode === "type" ? t.arrangeByScene : t.arrangeByType}
+        >
+          <LayoutGrid size={14} />
+          {layoutMode === "type" ? t.arrangeByScene : t.arrangeByType}
+        </button>
+        <button
+          type="button"
+          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+          onClick={() => arrange(layoutMode)}
+          title={t.tidyLayout}
+        >
+          <AlignStartVertical size={14} />
+        </button>
+        <button
+          type="button"
+          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
           onClick={fitView}
           title={t.fitView}
         >
@@ -790,6 +918,7 @@ export function InfiniteCanvas({
             {edges.map((e) => {
               const a = center(e.from);
               const b = center(e.to);
+              const variation = e.kind === "asset_variation";
               return (
                 <line
                   key={e.id}
@@ -797,9 +926,10 @@ export function InfiniteCanvas({
                   y1={a.y}
                   x2={b.x}
                   y2={b.y}
-                  className="stroke-accent"
+                  className={variation ? "stroke-amber-500" : "stroke-accent"}
                   strokeWidth={2}
-                  strokeOpacity={0.5}
+                  strokeOpacity={variation ? 0.7 : 0.5}
+                  strokeDasharray={variation ? "3 3" : undefined}
                 />
               );
             })}
@@ -856,6 +986,14 @@ export function InfiniteCanvas({
                   >
                     {node.title}
                   </span>
+                  {node.kind === "asset" && (variationCount.get(node.refId) ?? 0) > 0 && (
+                    <span
+                      className="chip bg-amber-900 px-1 py-0 text-[10px] text-amber-300"
+                      title={t.variations}
+                    >
+                      ◇ {variationCount.get(node.refId)}
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -950,7 +1088,13 @@ export function InfiniteCanvas({
           onClose={() => setSelected(new Set())}
           onGenerate={() => generate.mutate(soleNode)}
           onGeneratePrompt={() => generatePrompt.mutate(soleNode.refId)}
-          onAddDerived={() => addDerived.mutate({ id: soleNode.refId, name: soleNode.name })}
+          onGenerateAudio={() => generateAudio.mutate(soleNode.refId)}
+          variationCount={variationCount.get(soleNode.refId) ?? 0}
+          onAddVariation={(kind, name, prompt) =>
+            addDerived.mutate({ baseId: soleNode.refId, kind, name, prompt })
+          }
+          onResync={() => resyncVariation.mutate(soleNode.refId)}
+          onPromote={() => promoteVariation.mutate(soleNode.refId)}
           onDelete={removeSelected}
           onUnlink={(payload) => unlink.mutate(payload)}
           onSave={(prompt, name) => savePrompt.mutate({ node: soleNode, prompt, name })}
@@ -958,8 +1102,67 @@ export function InfiniteCanvas({
             soleNode.media.src &&
             setLightbox({ kind: soleNode.media.kind, src: soleNode.media.src })
           }
+          onEdit={(instruction) =>
+            editImage.mutate({ kind: soleNode.kind, id: soleNode.refId, instruction })
+          }
         />
       )}
+
+      {/* agent command bar — acts on the current selection */}
+      <div className="absolute bottom-3 left-3 z-20 w-80 max-w-[calc(100%-1.5rem)]">
+        {agentOpen && (lastAssistant || agentBusy) && (
+          <div className="mb-1 max-h-48 overflow-y-auto rounded-md border border-edge bg-panel p-2 text-[11px] text-zinc-300 shadow-lg">
+            <div className="mb-1 flex items-center gap-1 text-zinc-500">
+              <Sparkles size={11} className={agentBusy ? "animate-pulse text-accent" : ""} />
+              <span className="flex-1 font-medium">{t.agent}</span>
+              {agentBusy && (
+                <button
+                  type="button"
+                  className="btn-ghost px-1 py-0.5"
+                  onClick={() => agentChat.stop()}
+                >
+                  {t.cancel}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-ghost px-1 py-0.5"
+                onClick={() => setAgentOpen(false)}
+                aria-label={t.close}
+              >
+                <X size={11} />
+              </button>
+            </div>
+            <p className="whitespace-pre-wrap">
+              {lastAssistant?.content || (agentBusy ? `${t.generating}…` : "")}
+            </p>
+          </div>
+        )}
+        <div className="flex items-center gap-1 rounded-md border border-edge bg-panel p-1 shadow-lg">
+          <Sparkles size={14} className="ml-1 shrink-0 text-accent" />
+          <input
+            className="input flex-1 border-0 bg-transparent px-1 py-1 text-xs focus:ring-0"
+            placeholder={t.askAgent}
+            value={agentInput}
+            onChange={(e) => setAgentInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                askAgent();
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="btn px-2 py-1"
+            disabled={agentBusy || !agentInput.trim()}
+            onClick={askAgent}
+            aria-label={t.askAgent}
+          >
+            <Send size={13} />
+          </button>
+        </div>
+      </div>
 
       {/* media lightbox */}
       {lightbox && (
@@ -1078,11 +1281,16 @@ function Inspector({
   onClose,
   onGenerate,
   onGeneratePrompt,
-  onAddDerived,
+  onAddVariation,
+  onResync,
+  onPromote,
+  variationCount,
   onDelete,
   onUnlink,
   onSave,
   onPreview,
+  onGenerateAudio,
+  onEdit,
 }: {
   node: CanvasNode;
   edges: Edge[];
@@ -1093,17 +1301,29 @@ function Inspector({
   onClose: () => void;
   onGenerate: () => void;
   onGeneratePrompt: () => void;
-  onAddDerived: () => void;
+  onAddVariation: (kind: string, name: string, prompt: string) => void;
+  onResync: () => void;
+  onPromote: () => void;
+  variationCount: number;
   onDelete: () => void;
   onUnlink: (payload: Record<string, unknown>) => void;
   onSave: (prompt: string, name: string) => void;
   onPreview: () => void;
+  onGenerateAudio: () => void;
+  onEdit: (instruction: string) => void;
 }) {
   const { t } = useI18n();
   const [name, setName] = useState(node.name);
   const [prompt, setPrompt] = useState(node.prompt);
+  const [instruction, setInstruction] = useState("");
   const editableName = node.kind === "asset" || node.kind === "derived";
   const dirty = prompt !== node.prompt || (editableName && name !== node.name);
+  // Instruction edit (image-to-image) applies to image nodes that already have
+  // a result to refine.
+  const canEdit =
+    (node.kind === "asset" || node.kind === "derived" || node.kind === "storyboard") &&
+    node.media.kind === "image" &&
+    !!node.media.src;
 
   return (
     <div className="absolute right-0 top-0 z-30 flex h-full w-72 flex-col gap-3 overflow-y-auto border-l border-edge bg-panel p-3 shadow-lg">
@@ -1159,6 +1379,30 @@ function Inspector({
         </button>
       </div>
 
+      {canEdit && (
+        <label className="block space-y-1 border-t border-edge pt-3">
+          <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.editImage}</span>
+          <textarea
+            className="input min-h-12 resize-y text-[11px]"
+            placeholder={t.editImageHint}
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn w-full justify-center text-xs"
+            disabled={busy || !instruction.trim()}
+            onClick={() => {
+              onEdit(instruction.trim());
+              setInstruction("");
+            }}
+          >
+            <Wand2 size={12} />
+            {t.applyEdit}
+          </button>
+        </label>
+      )}
+
       <div className="flex flex-wrap gap-2 border-t border-edge pt-3">
         <button
           type="button"
@@ -1186,15 +1430,40 @@ function Inspector({
             {t.generatePrompt}
           </button>
         )}
-        {node.kind === "asset" && (
+        {node.kind === "derived" && (
+          <>
+            <button
+              type="button"
+              className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+              disabled={busy}
+              onClick={onResync}
+              title={t.resyncReference}
+            >
+              <RefreshCw size={13} />
+              {t.resyncReference}
+            </button>
+            <button
+              type="button"
+              className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+              disabled={busy || !node.media.src}
+              onClick={onPromote}
+              title={t.promoteVariation}
+            >
+              <ArrowUp size={13} />
+              {t.promoteVariation}
+            </button>
+          </>
+        )}
+        {node.kind === "storyboard" && (
           <button
             type="button"
             className="btn-ghost bg-surface px-2 py-1.5 text-xs"
-            disabled={busy}
-            onClick={onAddDerived}
+            disabled={busy || !node.dialogue?.trim()}
+            title={node.dialogue?.trim() ? undefined : t.empty}
+            onClick={onGenerateAudio}
           >
-            <Plus size={13} />
-            {t.addDerived}
+            <Volume2 size={13} />
+            {t.generateAudio}
           </button>
         )}
         <button
@@ -1207,6 +1476,21 @@ function Inspector({
           {t.delete}
         </button>
       </div>
+
+      {node.kind === "asset" && (
+        <VariationCreator count={variationCount} busy={busy} onCreate={onAddVariation} />
+      )}
+
+      {node.kind === "storyboard" && node.audioPath && (
+        <MediaPreview
+          projectId={projectId}
+          src={node.audioPath}
+          kind="audio"
+          ratio={ratio}
+          state={node.audioState ?? "succeeded"}
+          className="w-full"
+        />
+      )}
 
       {edges.length > 0 && (
         <div className="space-y-1 border-t border-edge pt-3">
@@ -1224,7 +1508,7 @@ function Inspector({
                   className="btn-ghost px-1 py-0.5 text-red-400"
                   title={t.unlink}
                   disabled={busy}
-                  onClick={() => onUnlink(e.payload)}
+                  onClick={() => e.payload && onUnlink(e.payload)}
                 >
                   <X size={12} />
                 </button>
@@ -1242,9 +1526,205 @@ function parseId(id: string): { prefix: string; refId: string } {
   return { prefix: id.slice(0, i), refId: id.slice(i + 1) };
 }
 
+const colForKind = (kind: NodeKind): "left" | "mid" | "right" =>
+  kind === "storyboard" ? "mid" : kind === "track" ? "right" : "left";
+
+/** indent of a variation node from its base asset's column */
+const VAR_INDENT = 28;
+
+/**
+ * Auto-layout positions. Variations always sit clustered directly under their
+ * base asset (indented). "type" stacks each kind in its own column; "scene"
+ * groups nodes into vertical bands per storyboard scene (assets and tracks
+ * inherit the scene of the storyboard they connect to).
+ */
+function computeAutoLayout(
+  nodes: CanvasNode[],
+  edges: Edge[],
+  ratio: string,
+  mode: LayoutMode,
+): Record<string, XY> {
+  const nodeH = NODE_W * aspectH(ratio) + 64;
+  const step = nodeH + ROW_GAP;
+  const pos: Record<string, XY> = {};
+
+  // Variations grouped by their base, preserving node (creation) order.
+  const variationsByBase = new Map<string, CanvasNode[]>();
+  for (const n of nodes) {
+    if (n.kind === "derived" && n.baseAssetId) {
+      const arr = variationsByBase.get(n.baseAssetId) ?? [];
+      arr.push(n);
+      variationsByBase.set(n.baseAssetId, arr);
+    }
+  }
+  const placed = new Set<string>();
+
+  // Place a base asset followed by its variations (indented); returns next y.
+  const placeAssetCluster = (base: CanvasNode, y: number): number => {
+    pos[base.id] = { x: COL_X.left, y };
+    placed.add(base.id);
+    let next = y + step;
+    for (const v of variationsByBase.get(base.refId) ?? []) {
+      pos[v.id] = { x: COL_X.left + VAR_INDENT, y: next };
+      placed.add(v.id);
+      next += step;
+    }
+    return next;
+  };
+
+  const scopedLayout = (scope: CanvasNode[], top: number): number => {
+    let leftY = top;
+    for (const n of scope) if (n.kind === "asset") leftY = placeAssetCluster(n, leftY);
+    // variations whose base is absent from this scope, plus any other left node
+    for (const n of scope) {
+      if (placed.has(n.id) || colForKind(n.kind) !== "left") continue;
+      pos[n.id] = { x: COL_X.left + (n.kind === "derived" ? VAR_INDENT : 0), y: leftY };
+      placed.add(n.id);
+      leftY += step;
+    }
+    let midY = top;
+    let rightY = top;
+    for (const n of scope) {
+      if (n.kind === "storyboard") {
+        pos[n.id] = { x: COL_X.mid, y: midY };
+        midY += step;
+      } else if (n.kind === "track") {
+        pos[n.id] = { x: COL_X.right, y: rightY };
+        rightY += step;
+      }
+    }
+    return Math.max(leftY, midY, rightY);
+  };
+
+  if (mode === "type") {
+    scopedLayout(nodes, 40);
+    return pos;
+  }
+
+  const sceneByNode = buildSceneMap(nodes, edges);
+  // Variations follow their base's scene so they stay in the same band.
+  for (const n of nodes) {
+    if (n.kind === "derived" && n.baseAssetId) {
+      const baseScene = sceneByNode.get(`as:${n.baseAssetId}`);
+      if (baseScene != null) sceneByNode.set(n.id, baseScene);
+    }
+  }
+  const scenes = [...new Set(nodes.map((n) => sceneByNode.get(n.id) ?? 0))].sort((a, b) => a - b);
+  let bandTop = 40;
+  for (const scene of scenes) {
+    const scope = nodes.filter((n) => (sceneByNode.get(n.id) ?? 0) === scene && !placed.has(n.id));
+    bandTop = scopedLayout(scope, bandTop) + ROW_GAP * 2;
+  }
+  return pos;
+}
+
+/** Map each node to a scene number: storyboards by their own scene, assets and
+ * tracks by the scene of the storyboard they connect to (else 0). */
+function buildSceneMap(nodes: CanvasNode[], edges: Edge[]): Map<string, number> {
+  const sceneByNode = new Map<string, number>();
+  const sbScene = new Map<string, number>();
+  for (const n of nodes) {
+    if (n.kind === "storyboard" && n.sceneNo != null) {
+      sbScene.set(n.id, n.sceneNo);
+      sceneByNode.set(n.id, n.sceneNo);
+    }
+  }
+  for (const e of edges) {
+    if (e.kind === "storyboard_asset") {
+      const scene = sbScene.get(e.from); // from = storyboard, to = asset/derived
+      if (scene != null && !sceneByNode.has(e.to)) sceneByNode.set(e.to, scene);
+    } else if (e.kind === "track_storyboard") {
+      const scene = sbScene.get(e.to); // from = track, to = storyboard
+      if (scene != null && !sceneByNode.has(e.from)) sceneByNode.set(e.from, scene);
+    }
+  }
+  return sceneByNode;
+}
+
 function aspectH(ratio: string): number {
   const [w, h] = ratio.split(":").map(Number);
   return w && h && w > 0 && h > 0 ? h / w : 16 / 9;
+}
+
+/** Variation types a derived asset can represent (mirrors the derive route). */
+const VARIATION_KINDS = [
+  "outfit",
+  "expression",
+  "injured",
+  "age",
+  "time_of_day",
+  "damaged",
+  "pose",
+  "other",
+] as const;
+
+/** Create a new variation of the selected base asset: pick a kind, name it,
+ *  and optionally add a prompt note. The variation inherits the base image as
+ *  its reference (server-side) so generation stays on-model. */
+function VariationCreator({
+  count,
+  busy,
+  onCreate,
+}: {
+  count: number;
+  busy: boolean;
+  onCreate: (kind: string, name: string, prompt: string) => void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState<string>("outfit");
+  const [name, setName] = useState("");
+  const [prompt, setPrompt] = useState("");
+
+  return (
+    <div className="space-y-2 border-t border-edge pt-3">
+      <button
+        type="button"
+        className="btn-ghost w-full justify-start bg-surface px-2 py-1.5 text-xs"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Plus size={13} />
+        {t.addDerived}
+        {count > 0 && <span className="ml-auto text-amber-300">◇ {count}</span>}
+      </button>
+      {open && (
+        <div className="space-y-2 rounded-md bg-surface p-2">
+          <select className="input text-xs" value={kind} onChange={(e) => setKind(e.target.value)}>
+            {VARIATION_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {(t as Record<string, string>)[`variationKind_${k}`] ?? k}
+              </option>
+            ))}
+          </select>
+          <input
+            className="input text-xs"
+            placeholder={t.nameLabel}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <input
+            className="input text-xs"
+            placeholder={t.prompt}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn w-full justify-center text-xs"
+            disabled={busy || !name.trim()}
+            onClick={() => {
+              onCreate(kind, name.trim(), prompt.trim());
+              setName("");
+              setPrompt("");
+              setOpen(false);
+            }}
+          >
+            {t.create}
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function NodeKindDot({ kind }: { kind: NodeKind }) {

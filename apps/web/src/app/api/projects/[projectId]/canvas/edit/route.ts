@@ -1,0 +1,85 @@
+import { serverContext } from "@/lib/server/context";
+import { requireProject } from "@/lib/server/guard";
+import { assets, derivedAssets, storyboards } from "@markartland/db";
+import { now } from "@markartland/shared";
+import { and, eq } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+/**
+ * Instruction edit (image-to-image) for an image-bearing node. Enqueues the
+ * node's normal image-generation task, but carries an `instruction` in the
+ * payload — the worker folds it into the prompt and uses the current result as
+ * the leading reference, leaving the stored prompt untouched.
+ */
+const Body = z.object({
+  kind: z.enum(["asset", "derived", "storyboard"]),
+  id: z.string(),
+  instruction: z.string().min(1),
+  model: z.string().nullable().default(null),
+});
+
+const TASK_TYPE = {
+  asset: "asset_image_generation",
+  derived: "derived_asset_generation",
+  storyboard: "storyboard_image_generation",
+} as const;
+
+export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const parsed = Body.safeParse(await req.json());
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  const { kind, id, instruction, model } = parsed.data;
+
+  const { db, taskCenter } = serverContext();
+
+  // Verify the node exists in this project and mark it queued.
+  if (kind === "asset") {
+    const row = db
+      .select({ id: assets.id })
+      .from(assets)
+      .where(and(eq(assets.id, id), eq(assets.projectId, projectId)))
+      .get();
+    if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    db.update(assets)
+      .set({ generationState: "queued", updatedAt: now() })
+      .where(eq(assets.id, id))
+      .run();
+  } else if (kind === "derived") {
+    const row = db
+      .select({ id: derivedAssets.id })
+      .from(derivedAssets)
+      .where(and(eq(derivedAssets.id, id), eq(derivedAssets.projectId, projectId)))
+      .get();
+    if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    db.update(derivedAssets)
+      .set({ generationState: "queued" })
+      .where(eq(derivedAssets.id, id))
+      .run();
+  } else {
+    const row = db
+      .select({ id: storyboards.id })
+      .from(storyboards)
+      .where(and(eq(storyboards.id, id), eq(storyboards.projectId, projectId)))
+      .get();
+    if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    db.update(storyboards)
+      .set({ generationState: "queued", updatedAt: now() })
+      .where(eq(storyboards.id, id))
+      .run();
+  }
+
+  const task = taskCenter.create({
+    projectId,
+    type: TASK_TYPE[kind],
+    relatedObject: { kind: kind === "derived" ? "derived_asset" : kind, id },
+    model,
+    payload: { instruction },
+    description: `Edit ${kind} image: ${instruction.slice(0, 40)}`,
+  });
+
+  return NextResponse.json({ taskId: task.id });
+}

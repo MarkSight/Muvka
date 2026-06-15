@@ -24,6 +24,7 @@ export const TaskType = z.enum([
   "video_prompt_generation",
   "video_generation",
   "voice_binding",
+  "tts_generation",
   "export",
 ]);
 export type TaskType = z.infer<typeof TaskType>;

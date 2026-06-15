@@ -1,0 +1,47 @@
+import { serverContext } from "@/lib/server/context";
+import { requireProject } from "@/lib/server/guard";
+import { storyboards } from "@markartland/db";
+import { now } from "@markartland/shared";
+import { and, eq, inArray } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+const Body = z.object({
+  storyboardIds: z.array(z.string()).min(1),
+  model: z.string().nullable().default(null),
+});
+
+/** Single or batch dialogue TTS — one task per storyboard subtitle line. */
+export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const parsed = Body.safeParse(await req.json());
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+
+  const { db, taskCenter } = serverContext();
+  const rows = db
+    .select({ id: storyboards.id, sceneNo: storyboards.sceneNo, order: storyboards.order })
+    .from(storyboards)
+    .where(
+      and(eq(storyboards.projectId, projectId), inArray(storyboards.id, parsed.data.storyboardIds)),
+    )
+    .all();
+
+  const taskIds = rows.map((row) => {
+    db.update(storyboards)
+      .set({ audioState: "queued", audioError: null, updatedAt: now() })
+      .where(eq(storyboards.id, row.id))
+      .run();
+    return taskCenter.create({
+      projectId,
+      type: "tts_generation",
+      relatedObject: { kind: "storyboard", id: row.id },
+      model: parsed.data.model,
+      description: `Generate dialogue audio: ${row.sceneNo}-${row.order + 1}`,
+    }).id;
+  });
+
+  return NextResponse.json({ taskIds });
+}
