@@ -855,19 +855,19 @@ function EventsSheet({ projectId, events }: { projectId: string; events: EventRo
         </Link>
       </div>
       <div className="panel overflow-x-auto">
-        <table className="w-full text-left text-xs">
+        <table className="compact-table w-full text-left text-xs">
           <thead className="text-zinc-500">
             <tr>
               {[
                 "",
                 t.chapters,
                 t.characters,
-                "Event",
-                "Plot",
-                "Info",
-                "Sec",
-                "Emotion",
-                "Value",
+                t.eventCore,
+                t.plotRelevance,
+                t.informationDensity,
+                t.durationSecondsShort,
+                t.emotionalIntensity,
+                t.adaptationValue,
               ].map((h) => (
                 <th key={h || "row-number"} className="px-3 py-2 font-medium">
                   {h}

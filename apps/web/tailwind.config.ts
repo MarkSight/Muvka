@@ -5,6 +5,11 @@ export default {
   darkMode: "class",
   theme: {
     extend: {
+      fontFamily: {
+        sans: ["var(--font-ui)"],
+        content: ["var(--font-content)"],
+        mono: ["var(--font-mono)"],
+      },
       colors: {
         surface: "rgb(var(--color-surface) / <alpha-value>)",
         panel: "rgb(var(--color-panel) / <alpha-value>)",

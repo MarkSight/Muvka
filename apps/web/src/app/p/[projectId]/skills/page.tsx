@@ -4,6 +4,7 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { skillDescription, skillExecutionLabel } from "./skillDisplay";
 
 interface SkillMeta {
   name: string;
@@ -16,7 +17,7 @@ interface SkillMeta {
 
 /** System-level skill management: view, edit, create, enable/disable. */
 export default function SkillsPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<string | null>(null);
   const [raw, setRaw] = useState("");
@@ -146,9 +147,11 @@ export default function SkillsPage() {
                 {skill.name}
               </button>
               <span className="min-w-0 flex-1 truncate text-xs text-zinc-500">
-                {skill.description}
+                {skillDescription(skill.name, locale, skill.description)}
               </span>
-              <span className="chip bg-zinc-800 text-zinc-400">{skill.execution}</span>
+              <span className="chip bg-zinc-800 text-zinc-400">
+                {skillExecutionLabel(skill.execution, locale)}
+              </span>
               <span className="chip bg-zinc-800 text-zinc-400">
                 {skill.builtin ? t.builtin : t.custom}
               </span>

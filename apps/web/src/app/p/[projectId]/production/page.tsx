@@ -352,70 +352,92 @@ function EpisodeStoryboardTable({
       link,
     ]);
   }
+  const [preview, setPreview] = useState<PreviewItem | null>(null);
 
   if (rows.length === 0) return <p className="text-sm text-zinc-500">{t.empty}</p>;
 
   return (
-    <div className="overflow-hidden border border-edge bg-panel">
-      <div className="max-h-[calc(100vh-220px)] overflow-auto">
-        <table className="w-full min-w-[1120px] border-collapse text-left text-xs">
-          <thead className="sticky top-0 z-10 bg-zinc-950 text-zinc-400">
-            <tr className="border-b border-edge">
-              <th className="w-20 px-3 py-2 font-medium">{t.storyboardPanel}</th>
-              <th className="w-20 px-3 py-2 font-medium">{t.storyboardScene}</th>
-              <th className="w-16 px-3 py-2 font-medium">{t.duration}</th>
-              <th className="w-24 px-3 py-2 font-medium">{t.shotSize}</th>
-              <th className="w-24 px-3 py-2 font-medium">{t.cameraMovement}</th>
-              <th className="px-3 py-2 font-medium">{t.visualPrompt}</th>
-              <th className="w-64 px-3 py-2 font-medium">{t.dialogue}</th>
-              <th className="w-20 px-3 py-2 font-medium">{t.assets}</th>
-              <th className="w-24 px-3 py-2 font-medium">{t.status}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-edge">
-            {rows.map((row) => (
-              <tr key={row.id} className="align-top text-zinc-300">
-                <td className="px-3 py-2">
-                  <MediaPreview
-                    projectId={projectId}
-                    src={row.imagePath}
-                    kind="image"
-                    ratio={ratio}
-                    state={row.generationState}
-                    className="w-16"
-                  />
-                </td>
-                <td className="px-3 py-2">
-                  <span className="chip bg-zinc-800 text-zinc-300">
-                    {row.sceneNo}-{row.order + 1}
-                  </span>
-                </td>
-                <td className="px-3 py-2 text-zinc-400">{row.durationSec}s</td>
-                <td className="px-3 py-2 text-zinc-400">
-                  {shotSizeLabel(row.videoDesc?.shotSize, t)}
-                </td>
-                <td className="px-3 py-2 text-zinc-400">
-                  {cameraMovementLabel(row.videoDesc?.cameraMovement, t)}
-                </td>
-                <td className="px-3 py-2 leading-5">
-                  {row.visualPrompt || row.videoDesc?.characterAction || t.empty}
-                </td>
-                <td className="px-3 py-2 leading-5 text-zinc-400">{row.subtitle || t.empty}</td>
-                <td className="px-3 py-2">
-                  <AssetRefChips
-                    links={linksByStoryboard.get(row.id) ?? []}
-                    assetLabels={assetLabels}
-                  />
-                </td>
-                <td className="px-3 py-2">
-                  <StateChip state={row.generationState} />
-                </td>
+    <>
+      <div className="overflow-hidden border border-edge bg-panel">
+        <div className="max-h-[calc(100vh-220px)] overflow-auto">
+          <table className="compact-table w-full min-w-[1120px] border-collapse text-left text-xs">
+            <thead className="sticky top-0 z-10 bg-zinc-950 text-zinc-400">
+              <tr className="border-b border-edge">
+                <th className="w-20 px-3 py-2 font-medium">{t.storyboardPanel}</th>
+                <th className="w-20 px-3 py-2 font-medium">{t.storyboardScene}</th>
+                <th className="w-16 px-3 py-2 font-medium">{t.duration}</th>
+                <th className="w-24 px-3 py-2 font-medium">{t.shotSize}</th>
+                <th className="w-24 px-3 py-2 font-medium">{t.cameraMovement}</th>
+                <th className="px-3 py-2 font-medium">{t.visualPrompt}</th>
+                <th className="w-64 px-3 py-2 font-medium">{t.dialogue}</th>
+                <th className="w-20 px-3 py-2 font-medium">{t.assets}</th>
+                <th className="w-24 px-3 py-2 font-medium">{t.status}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-edge">
+              {rows.map((row) => (
+                <tr key={row.id} className="align-top text-zinc-300">
+                  <td className="px-3 py-2">
+                    <MediaPreview
+                      projectId={projectId}
+                      src={row.imagePath}
+                      kind="image"
+                      ratio={ratio}
+                      state={row.generationState}
+                      className="w-16"
+                      onClick={
+                        row.imagePath
+                          ? () =>
+                              setPreview({
+                                kind: "image",
+                                src: row.imagePath as string,
+                                title: `${row.sceneNo}-${row.order + 1}`,
+                                prompt: row.visualPrompt,
+                              })
+                          : undefined
+                      }
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    <span className="chip bg-zinc-800 text-zinc-300">
+                      {row.sceneNo}-{row.order + 1}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2 text-zinc-400">{row.durationSec}s</td>
+                  <td className="px-3 py-2 text-zinc-400">
+                    {shotSizeLabel(row.videoDesc?.shotSize, t)}
+                  </td>
+                  <td className="px-3 py-2 text-zinc-400">
+                    {cameraMovementLabel(row.videoDesc?.cameraMovement, t)}
+                  </td>
+                  <td className="px-3 py-2 leading-5">
+                    {row.visualPrompt || row.videoDesc?.characterAction || t.empty}
+                  </td>
+                  <td className="px-3 py-2 leading-5 text-zinc-400">{row.subtitle || t.empty}</td>
+                  <td className="px-3 py-2">
+                    <AssetRefChips
+                      links={linksByStoryboard.get(row.id) ?? []}
+                      assetLabels={assetLabels}
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    <StateChip state={row.generationState} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>
+      {preview && (
+        <MediaLightbox
+          projectId={projectId}
+          ratio={ratio}
+          item={preview}
+          onClose={() => setPreview(null)}
+        />
+      )}
+    </>
   );
 }
 
