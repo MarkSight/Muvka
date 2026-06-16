@@ -5,6 +5,7 @@ import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
+import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
@@ -361,14 +362,14 @@ function EpisodeStoryboardTable({
           <thead className="sticky top-0 z-10 bg-zinc-950 text-zinc-400">
             <tr className="border-b border-edge">
               <th className="w-20 px-3 py-2 font-medium">{t.storyboardPanel}</th>
-              <th className="w-20 px-3 py-2 font-medium">场次</th>
+              <th className="w-20 px-3 py-2 font-medium">{t.storyboardScene}</th>
               <th className="w-16 px-3 py-2 font-medium">{t.duration}</th>
-              <th className="w-24 px-3 py-2 font-medium">景别</th>
-              <th className="w-24 px-3 py-2 font-medium">运镜</th>
+              <th className="w-24 px-3 py-2 font-medium">{t.shotSize}</th>
+              <th className="w-24 px-3 py-2 font-medium">{t.cameraMovement}</th>
               <th className="px-3 py-2 font-medium">{t.visualPrompt}</th>
-              <th className="w-64 px-3 py-2 font-medium">台词</th>
+              <th className="w-64 px-3 py-2 font-medium">{t.dialogue}</th>
               <th className="w-20 px-3 py-2 font-medium">{t.assets}</th>
-              <th className="w-24 px-3 py-2 font-medium">状态</th>
+              <th className="w-24 px-3 py-2 font-medium">{t.status}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-edge">
@@ -391,10 +392,10 @@ function EpisodeStoryboardTable({
                 </td>
                 <td className="px-3 py-2 text-zinc-400">{row.durationSec}s</td>
                 <td className="px-3 py-2 text-zinc-400">
-                  {shotSizeLabel(row.videoDesc?.shotSize)}
+                  {shotSizeLabel(row.videoDesc?.shotSize, t)}
                 </td>
                 <td className="px-3 py-2 text-zinc-400">
-                  {cameraMovementLabel(row.videoDesc?.cameraMovement)}
+                  {cameraMovementLabel(row.videoDesc?.cameraMovement, t)}
                 </td>
                 <td className="px-3 py-2 leading-5">
                   {row.visualPrompt || row.videoDesc?.characterAction || t.empty}
@@ -723,9 +724,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   }
 
   const busy = (state: string) => state === "queued" || state === "generating";
-  const promptUngenerated = tracks
-    .filter((tr) => !tr.prompt && !busy(tr.state))
-    .map((tr) => tr.id);
+  const promptUngenerated = tracks.filter((tr) => !tr.prompt && !busy(tr.state)).map((tr) => tr.id);
   const videoUngenerated = tracks
     .filter((tr) => tr.prompt && !tr.selectedCandidateId && !busy(tr.state))
     .map((tr) => tr.id);
@@ -1184,34 +1183,36 @@ function StateChip({ state }: { state: string }) {
   return <span className={`chip ${colors[state] ?? colors.idle}`}>{label}</span>;
 }
 
-function shotSizeLabel(value?: string) {
-  const labels: Record<string, string> = {
-    extreme_wide: "远景",
-    wide: "全景",
-    full: "全身",
-    medium: "中景",
-    medium_close: "中近景",
-    close_up: "特写",
-    extreme_close_up: "大特写",
+function shotSizeLabel(value: string | undefined, t: Dict) {
+  const labels: Record<string, keyof Dict> = {
+    extreme_wide: "shotSize_extreme_wide",
+    wide: "shotSize_wide",
+    full: "shotSize_full",
+    medium: "shotSize_medium",
+    medium_close: "shotSize_medium_close",
+    close_up: "shotSize_close_up",
+    extreme_close_up: "shotSize_extreme_close_up",
   };
-  return value ? (labels[value] ?? value) : "";
+  const key = value ? labels[value] : undefined;
+  return key ? t[key] : (value ?? "");
 }
 
-function cameraMovementLabel(value?: string) {
-  const labels: Record<string, string> = {
-    static: "固定",
-    pan_left: "左摇",
-    pan_right: "右摇",
-    tilt_up: "上摇",
-    tilt_down: "下摇",
-    push_in: "缓推",
-    pull_out: "拉远",
-    tracking: "跟拍",
-    handheld: "手持",
-    crane: "升降",
-    orbit: "环绕",
-    zoom_in: "变焦推近",
-    zoom_out: "变焦拉远",
+function cameraMovementLabel(value: string | undefined, t: Dict) {
+  const labels: Record<string, keyof Dict> = {
+    static: "cameraMovement_static",
+    pan_left: "cameraMovement_pan_left",
+    pan_right: "cameraMovement_pan_right",
+    tilt_up: "cameraMovement_tilt_up",
+    tilt_down: "cameraMovement_tilt_down",
+    push_in: "cameraMovement_push_in",
+    pull_out: "cameraMovement_pull_out",
+    tracking: "cameraMovement_tracking",
+    handheld: "cameraMovement_handheld",
+    crane: "cameraMovement_crane",
+    orbit: "cameraMovement_orbit",
+    zoom_in: "cameraMovement_zoom_in",
+    zoom_out: "cameraMovement_zoom_out",
   };
-  return value ? (labels[value] ?? value) : "";
+  const key = value ? labels[value] : undefined;
+  return key ? t[key] : (value ?? "");
 }

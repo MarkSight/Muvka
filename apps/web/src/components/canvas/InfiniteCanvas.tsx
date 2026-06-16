@@ -1176,11 +1176,7 @@ export function InfiniteCanvas({
               <Sparkles size={11} className={agentBusy ? "animate-pulse text-accent" : ""} />
               <span className="flex-1 font-medium">{t.agent}</span>
               {agentBusy && (
-                <button
-                  type="button"
-                  className="btn-ghost px-1 py-0.5"
-                  onClick={cancelAgentTurn}
-                >
+                <button type="button" className="btn-ghost px-1 py-0.5" onClick={cancelAgentTurn}>
                   {t.cancel}
                 </button>
               )}
@@ -1864,7 +1860,7 @@ function NewAssetButton({
         <div className="absolute right-0 top-full z-30 mt-1 w-56 space-y-2 rounded-md border border-edge bg-panel p-2 shadow-lg">
           <input
             className="input"
-            placeholder={t.projectName}
+            placeholder={t.nameLabel}
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
@@ -1877,7 +1873,7 @@ function NewAssetButton({
           </select>
           <input
             className="input"
-            placeholder="Prompt"
+            placeholder={t.prompt}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
           />

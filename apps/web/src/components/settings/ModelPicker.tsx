@@ -1,9 +1,11 @@
 "use client";
 
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { modelDisplayName } from "./modelDisplay";
 import { buildModelOptions, resolveSelectedProviderId } from "./modelPickerState";
 
 interface ProviderDef {
@@ -45,6 +47,7 @@ export function ModelPicker({
   onChange: (next: { providerId: string; modelName: string }) => void;
   compact?: boolean;
 }) {
+  const { t } = useI18n();
   const [draftProviderId, setDraftProviderId] = useState<string | null>(null);
   const [manualRefresh, setManualRefresh] = useState<{
     providerId: string;
@@ -128,8 +131,8 @@ export function ModelPicker({
       // Only workflows that finished adapting are usable as a selection.
       comfyFiles: (comfy.data?.files ?? []).filter((f) => !f.status || f.status === "ready"),
       value,
-    });
-  }, [comfy.data?.files, kind, remoteModels.data?.models, selectedProvider, value]);
+    }).map((option) => ({ ...option, label: modelDisplayName(option.value, option.label, t) }));
+  }, [comfy.data?.files, kind, remoteModels.data?.models, selectedProvider, t, value]);
   const selectedModelValue =
     value?.providerId === selectedProviderId &&
     value?.modelName &&
@@ -183,7 +186,7 @@ export function ModelPicker({
         <button
           type="button"
           className={refreshClassName}
-          title="Refresh models"
+          title={t.refreshModels}
           disabled={!selectedProvider || remoteModels.isFetching}
           onClick={() =>
             selectedProvider &&

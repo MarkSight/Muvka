@@ -168,7 +168,7 @@ function ConnectionDots({ projectId }: { projectId: string }) {
 
   return (
     <div className="mt-2 flex items-center gap-2 px-2">
-      {connectionEntries(locale).map(({ key, label }) => {
+      {connectionEntries(locale, t).map(({ key, label }) => {
         const conn = status.data?.connections[key] ?? null;
         const busy = busyKinds.has(key);
         const color =

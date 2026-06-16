@@ -15,6 +15,12 @@ import { BarChart3, Bot, FolderCog, HardDrive, Plug, Server, X } from "lucide-re
 import { useEffect, useRef, useState } from "react";
 import { ModelPicker } from "./ModelPicker";
 import { UsageSection } from "./UsageSection";
+import {
+  modelDisplayName,
+  modelKindLabel,
+  providerDescription,
+  providerInputPlaceholder,
+} from "./modelDisplay";
 import { pickerValueToStoredTextModel, storedTextModelToPickerValue } from "./modelPickerState";
 import { providerInputAttributes } from "./providerInputState";
 
@@ -359,7 +365,7 @@ function ConnectionsSection() {
                 >
                   <span className="text-sm font-medium text-white">{provider.name}</span>
                   <span className="min-w-0 flex-1 truncate text-xs text-zinc-500">
-                    {provider.description}
+                    {providerDescription(provider.id, provider.description, t)}
                   </span>
                   {state && (
                     <span
@@ -395,9 +401,14 @@ function ConnectionsSection() {
                         type={input.type === "password" ? "password" : "text"}
                         {...providerInputAttributes(provider.id, input)}
                         placeholder={
-                          config?.setKeys.includes(input.key)
-                            ? `${input.label} (set)`
-                            : input.placeholder || input.label
+                          input.placeholder && !config?.setKeys.includes(input.key)
+                            ? input.placeholder
+                            : providerInputPlaceholder(
+                                input.key,
+                                input.label,
+                                config?.setKeys.includes(input.key) ?? false,
+                                t,
+                              )
                         }
                         value={draft[input.key] ?? ""}
                         onChange={(e) =>
@@ -436,7 +447,8 @@ function ConnectionsSection() {
                   <div className="flex flex-wrap gap-1.5">
                     {provider.models.map((model) => (
                       <span key={model.modelName} className="chip bg-zinc-800 text-zinc-400">
-                        {model.kind} · {model.name}
+                        {modelKindLabel(model.kind, t)} ·{" "}
+                        {modelDisplayName(model.modelName, model.name, t)}
                       </span>
                     ))}
                   </div>
@@ -521,10 +533,11 @@ function PoolLimits({
 
 /** Small circle: spinner while the workflow adapts, then a ready/failed dot. */
 function ComfyFileStatus({ status, errorReason }: { status: string; errorReason: string | null }) {
+  const { t } = useI18n();
   if (status === "adapting") {
     return (
       <span
-        title="Adapting workflow…"
+        title={t.adaptingWorkflow}
         className="inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-zinc-600 border-t-sky-400"
       />
     );
@@ -532,13 +545,16 @@ function ComfyFileStatus({ status, errorReason }: { status: string; errorReason:
   if (status === "failed") {
     return (
       <span
-        title={errorReason ?? "Adaptation failed"}
+        title={errorReason ?? t.adaptationFailed}
         className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-red-500"
       />
     );
   }
   return (
-    <span title="Ready" className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" />
+    <span
+      title={t.ready}
+      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
+    />
   );
 }
 

@@ -1,5 +1,6 @@
+import { DICTIONARIES, type Dict, type Locale } from "../../../lib/i18n/dictionaries";
+
 type ModelKind = "text" | "image" | "video" | "tts";
-type LabelLocale = "en" | "zh" | "ja";
 
 interface TaskLike {
   type: string;
@@ -23,39 +24,27 @@ const TASK_KIND: Record<string, ModelKind | null> = {
   export: null,
 };
 
-const LABELS: Record<LabelLocale, Record<ModelKind, string>> = {
-  zh: {
-    text: "文本",
-    image: "图像",
-    video: "视频",
-    tts: "语音",
-  },
-  ja: {
-    text: "文章",
-    image: "画像",
-    video: "動画",
-    tts: "音声",
-  },
-  en: {
-    text: "Text",
-    image: "Image",
-    video: "Video",
-    tts: "Voice",
-  },
+const MODEL_KIND_LABEL_KEYS: Record<ModelKind, keyof Dict> = {
+  text: "modelKindText",
+  image: "modelKindImage",
+  video: "modelKindVideo",
+  tts: "modelKindTts",
 };
-const DEFAULT_LABELS = LABELS.en;
 
-export function connectionEntries(locale: string): { key: ModelKind; label: string }[] {
-  const labels = isLabelLocale(locale) ? LABELS[locale] : DEFAULT_LABELS;
+export function connectionEntries(
+  locale: string,
+  labels?: Dict,
+): { key: ModelKind; label: string }[] {
+  const dict = labels ?? DICTIONARIES[isLocale(locale) ? locale : "en"];
   return [
-    { key: "text", label: labels.text },
-    { key: "image", label: labels.image },
-    { key: "video", label: labels.video },
-    { key: "tts", label: labels.tts },
+    { key: "text", label: dict[MODEL_KIND_LABEL_KEYS.text] },
+    { key: "image", label: dict[MODEL_KIND_LABEL_KEYS.image] },
+    { key: "video", label: dict[MODEL_KIND_LABEL_KEYS.video] },
+    { key: "tts", label: dict[MODEL_KIND_LABEL_KEYS.tts] },
   ];
 }
 
-function isLabelLocale(locale: string): locale is LabelLocale {
+function isLocale(locale: string): locale is Locale {
   return locale === "en" || locale === "zh" || locale === "ja";
 }
 

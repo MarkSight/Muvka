@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { connectionEntries, busyKindsFromTasks } from "./connectionIndicators";
+import { DICTIONARIES } from "../../../lib/i18n/dictionaries";
+import { busyKindsFromTasks, connectionEntries } from "./connectionIndicators";
 
 describe("connection indicators", () => {
   it("uses two-character Chinese labels for each model kind", () => {
-    expect(connectionEntries("zh").map((entry) => entry.label)).toEqual([
+    expect(connectionEntries("zh", DICTIONARIES.zh).map((entry) => entry.label)).toEqual([
       "文本",
       "图像",
       "视频",

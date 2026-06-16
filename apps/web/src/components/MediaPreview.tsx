@@ -69,6 +69,7 @@ export function MediaPreview({
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
   const url = resolveSrc(projectId, src);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset load failure when the resolved media URL changes
   useEffect(() => {
     setFailed(false);
   }, [url]);
@@ -145,6 +146,7 @@ function VideoPreview({
   onClick?: () => void;
   onError: () => void;
 }) {
+  const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -162,7 +164,10 @@ function VideoPreview({
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
-      void video.play().then(() => setPlaying(true)).catch(() => undefined);
+      void video
+        .play()
+        .then(() => setPlaying(true))
+        .catch(() => undefined);
     } else {
       video.pause();
       setPlaying(false);
@@ -202,7 +207,7 @@ function VideoPreview({
             e.stopPropagation();
             togglePlayback();
           }}
-          aria-label={playing ? "Pause" : "Play"}
+          aria-label={playing ? t.pauseVideo : t.playVideo}
         >
           {playing ? <Pause size={12} /> : <Play size={12} />}
         </button>
@@ -216,7 +221,7 @@ function VideoPreview({
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onChange={(e) => seek(Number(e.currentTarget.value))}
-          aria-label="Video progress"
+          aria-label={t.videoProgress}
         />
       </div>
     </>
