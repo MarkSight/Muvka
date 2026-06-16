@@ -1,4 +1,5 @@
 import { serverContext } from "@/lib/server/context";
+import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { storyboards } from "@markartland/db";
 import { now } from "@markartland/shared";
@@ -21,6 +22,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db, taskCenter } = serverContext();
+  const model = parsed.data.model ?? defaultModelRefForKind(db, projectId, "tts");
   const rows = db
     .select({ id: storyboards.id, sceneNo: storyboards.sceneNo, order: storyboards.order })
     .from(storyboards)
@@ -38,7 +40,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       projectId,
       type: "tts_generation",
       relatedObject: { kind: "storyboard", id: row.id },
-      model: parsed.data.model,
+      model,
       description: `Generate dialogue audio: ${row.sceneNo}-${row.order + 1}`,
     }).id;
   });

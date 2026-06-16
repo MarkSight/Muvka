@@ -48,10 +48,11 @@ const SYNC_TOOLS = new Set(["write_project_state", "create_generation_task", "in
 
 /**
  * One in-flight turn per project: a new message aborts
- * the previous turn, and a client disconnect/stop aborts the server-side loop
- * instead of letting it run to completion unobserved. `settled` lets the next
- * turn wait until the aborted turn has fully unwound (history rollback done)
- * before it touches the shared session.
+ * the previous turn, and an explicit DELETE cancels the current server-side
+ * loop. Browser stream disconnects are deliberately ignored so navigation or
+ * panel switching cannot roll back the just-submitted message. `settled` lets
+ * the next turn wait until the previous turn has fully unwound before it
+ * touches the shared session.
  */
 const activeTurns = new Map<string, { controller: AbortController; settled: Promise<void> }>();
 
@@ -82,8 +83,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   return createDataStreamResponse({
     async execute(writer) {
-      // A new message aborts the previous in-flight turn for this project;
-      // the panel's Stop button (request abort) also lands here via req.signal.
+      // A new message aborts the previous in-flight turn for this project.
+      // Request disconnects are not cancellation: switching pages/windows
+      // closes the stream, but the agent turn should still finish and persist.
       const previous = activeTurns.get(projectId);
       previous?.controller.abort();
       const turn = new AbortController();
@@ -92,7 +94,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         release = resolve;
       });
       activeTurns.set(projectId, { controller: turn, settled });
-      req.signal.addEventListener("abort", () => turn.abort());
 
       // The session is shared per project — wait for the aborted turn's
       // rollback to finish before starting ours, or both histories corrupt.
@@ -211,6 +212,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       return error instanceof Error ? error.message : "agent_error";
     },
   });
+}
+
+export async function DELETE(_req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  activeTurns.get(projectId)?.controller.abort();
+  return NextResponse.json({ ok: true });
 }
 
 function isAbortError(err: unknown): boolean {

@@ -1,4 +1,5 @@
 import { serverContext } from "@/lib/server/context";
+import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { chapters } from "@markartland/db";
 import { and, eq, inArray } from "drizzle-orm";
@@ -17,6 +18,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db, taskCenter } = serverContext();
+  const model = defaultModelRefForKind(db, projectId, "text");
   const rows = db
     .select({ id: chapters.id, title: chapters.title })
     .from(chapters)
@@ -30,6 +32,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       projectId,
       type: "chapter_event_extraction",
       relatedObject: { kind: "chapter", id: chapter.id },
+      model,
       description: `Extract events: ${chapter.title}`,
     });
     taskIds.push(task.id);

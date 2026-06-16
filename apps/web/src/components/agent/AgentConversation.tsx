@@ -185,6 +185,10 @@ function ChatSession({
   }, [data, invalidatePageData, setData]);
 
   const streaming = status === "submitted" || status === "streaming";
+  const cancelAgentTurn = useCallback(() => {
+    api(`/api/projects/${projectId}/agent/stream`, { method: "DELETE" }).catch(() => {});
+    stop();
+  }, [projectId, stop]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll whenever the transcript grows
   useEffect(() => {
@@ -253,11 +257,11 @@ function ChatSession({
         setInput={setInput}
         onSubmit={submit}
         streaming={streaming}
-        stop={stop}
         files={files}
         setFiles={setFiles}
         fileRef={fileRef}
         usageStrip={<UsageStrip projectId={projectId} messages={messages} />}
+        onStop={cancelAgentTurn}
         modelPicker={
           <ModelPicker
             compact
@@ -573,7 +577,7 @@ function ChatInput({
   setInput,
   onSubmit,
   streaming,
-  stop,
+  onStop,
   files,
   setFiles,
   fileRef,
@@ -585,7 +589,7 @@ function ChatInput({
   setInput: (v: string) => void;
   onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
   streaming: boolean;
-  stop: () => void;
+  onStop: () => void;
   files: FileList | undefined;
   setFiles: (f: FileList | undefined) => void;
   fileRef: React.RefObject<HTMLInputElement | null>;
@@ -760,7 +764,7 @@ function ChatInput({
             <button
               type="button"
               className="btn inline-flex min-w-16 shrink-0 items-center gap-1.5 whitespace-nowrap"
-              onClick={stop}
+              onClick={onStop}
             >
               <Square size={12} /> {t.stop}
             </button>

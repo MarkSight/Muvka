@@ -632,6 +632,10 @@ export function InfiniteCanvas({
     api: `/api/projects/${projectId}/agent/stream`,
     onFinish: invalidate,
   });
+  const cancelAgentTurn = useCallback(() => {
+    api(`/api/projects/${projectId}/agent/stream`, { method: "DELETE" }).catch(() => {});
+    agentChat.stop();
+  }, [agentChat.stop, projectId]);
   const [agentInput, setAgentInput] = useState("");
   const [agentOpen, setAgentOpen] = useState(false);
   const agentBusy = agentChat.status === "submitted" || agentChat.status === "streaming";
@@ -1175,7 +1179,7 @@ export function InfiniteCanvas({
                 <button
                   type="button"
                   className="btn-ghost px-1 py-0.5"
-                  onClick={() => agentChat.stop()}
+                  onClick={cancelAgentTurn}
                 >
                   {t.cancel}
                 </button>

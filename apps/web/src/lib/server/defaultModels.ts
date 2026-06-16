@@ -1,0 +1,123 @@
+import {
+  type MarkArtLandDb,
+  modelBindings,
+  projects,
+  providerConfigs,
+} from "@markartland/db";
+import { BUILTIN_PROVIDERS } from "@markartland/providers";
+import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import { and, eq, isNull } from "drizzle-orm";
+import { defaultTextModelName, encodeModelRef } from "./llm";
+
+export type TaskModelKind = "text" | "image" | "video" | "tts";
+
+interface DefaultBinding {
+  kind: string;
+  providerId: string;
+  modelName: string;
+}
+
+interface ResolveDefaultModelRefInput {
+  kind: TaskModelKind;
+  projectModel?: string | null;
+  bindings: DefaultBinding[];
+  configs: ProviderConfig[];
+  defs: ProviderDef[];
+}
+
+const PROJECT_MODEL_COLUMN = {
+  text: projects.defaultTextModel,
+  image: projects.defaultImageModel,
+  video: projects.defaultVideoModel,
+  tts: projects.defaultTtsModel,
+} as const;
+
+const TASK_MODEL_KIND: Record<string, TaskModelKind | null> = {
+  story_bible_generation: "text",
+  chapter_outline_generation: "text",
+  chapter_writing: "text",
+  chapter_event_extraction: "text",
+  asset_extraction: "text",
+  video_prompt_generation: "video",
+  asset_image_generation: "image",
+  derived_asset_generation: "image",
+  storyboard_image_generation: "image",
+  image_flow_generation: "image",
+  video_generation: "video",
+  voice_binding: "tts",
+  tts_generation: "tts",
+  export: null,
+};
+
+export function modelKindForTaskType(type: string): TaskModelKind | null {
+  return TASK_MODEL_KIND[type] ?? null;
+}
+
+export function resolveDefaultModelRef(input: ResolveDefaultModelRefInput): string | null {
+  if (input.projectModel) return input.projectModel;
+
+  const binding = input.bindings.find((row) => row.kind === input.kind);
+  if (binding) return encodeModelRef(binding.providerId, binding.modelName);
+
+  const enabled = new Set(
+    input.configs.filter((config) => config.enabled).map((config) => config.providerId),
+  );
+  for (const def of input.defs) {
+    if (!enabled.has(def.id)) continue;
+    const model = def.models.find((candidate) => candidate.kind === input.kind);
+    if (model) return encodeModelRef(def.id, model.modelName);
+  }
+  return null;
+}
+
+export function defaultModelRefForKind(
+  db: MarkArtLandDb,
+  projectId: string,
+  kind: TaskModelKind,
+): string | null {
+  const project = db
+    .select({ model: PROJECT_MODEL_COLUMN[kind] })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get();
+  if (kind === "text") {
+    const textModel = defaultTextModelName(db, projectId);
+    if (textModel) return textModel;
+  }
+  const bindings = db
+    .select({
+      kind: modelBindings.kind,
+      providerId: modelBindings.providerId,
+      modelName: modelBindings.modelName,
+    })
+    .from(modelBindings)
+    .where(and(eq(modelBindings.slot, "default"), isNull(modelBindings.projectId)))
+    .all();
+  const configs = db
+    .select()
+    .from(providerConfigs)
+    .where(eq(providerConfigs.enabled, true))
+    .all()
+    .map((config) => ({ ...config, lastTestAt: null, lastTestOk: null }));
+
+  return resolveDefaultModelRef({
+    kind,
+    projectModel: project?.model,
+    bindings,
+    configs,
+    defs: BUILTIN_PROVIDERS,
+  });
+}
+
+export function defaultModelRefForTaskType(
+  db: MarkArtLandDb,
+  projectId: string,
+  type: string,
+  explicitModel?: string | null,
+  fallbackModel?: string | null,
+): string | null {
+  if (explicitModel) return explicitModel;
+  if (fallbackModel) return fallbackModel;
+  const kind = modelKindForTaskType(type);
+  return kind ? defaultModelRefForKind(db, projectId, kind) : null;
+}

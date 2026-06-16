@@ -2,6 +2,12 @@
 
 ## 2026-06-16
 
+- Refined production UI media controls: global scrollbars are lighter and more rounded, storyboard/video candidate thumbnails can open the same enlarged preview as primary media, video previews use custom play/pause and full-width bottom progress controls instead of native browser controls, and enlarged previews only play after user interaction.
+- Split video-track batch actions into prompt and video workflows, with separate "select ungenerated" and "generate selected" controls, and moved "Build tracks from storyboards" into the video-track title row.
+- Fixed task rows showing `-` for model by resolving and storing the effective default model when generation/extraction tasks are queued, including project defaults, global bindings, and per-track video models.
+- Fixed agent chat turns being lost when switching away mid-response by separating browser stream disconnects from explicit user cancellation; Stop now sends an explicit cancel request, while navigation/panel changes let the server-side turn finish and persist.
+- Reworked the left-side model connection indicators so each service kind's own dot spins only while matching queued/running work is active, and localized Chinese labels to two-character names (`文本`, `图像`, `视频`, `语音`) instead of single-letter abbreviations.
+- Moved per-storyboard actions in the storyboard panel back into each storyboard row and right-aligned the repaint/generate-image and generate-audio buttons.
 - Stabilized local startup by moving runtime paths onto the Data Root, persisting the chosen storage root through a bootstrap config, and normalizing legacy absolute file references so old local installs can boot and migrate cleanly.
 - Hardened the web build/startup path on Windows/Electron with a bootstrap-aware build wrapper and portable stored refs for uploads, generated media, and skill paths.
 - Added automated three-number version management: merged PRs bump the patch number, manual integration runs bump the minor number and reset patch, and major version changes remain manual.

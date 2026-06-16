@@ -560,30 +560,30 @@ function EpisodeStoryboardsPanel({
                     {t.duration}: {row.durationSec}s
                   </span>
                   <StateChip state={row.generationState} />
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className="btn-ghost bg-surface px-2 py-1 text-xs"
-                    disabled={busy || generateImages.isPending}
-                    onClick={() => generateImages.mutate([row.id])}
-                  >
-                    {row.imagePath ? t.repaint : t.generateImage}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost bg-surface px-2 py-1 text-xs"
-                    disabled={
-                      !row.subtitle?.trim() ||
-                      row.audioState === "queued" ||
-                      row.audioState === "generating" ||
-                      generateAudio.isPending
-                    }
-                    title={row.subtitle?.trim() ? undefined : t.empty}
-                    onClick={() => generateAudio.mutate([row.id])}
-                  >
-                    {t.generateAudio}
-                  </button>
+                  <div className="ml-auto flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn-ghost bg-surface px-2 py-1 text-xs"
+                      disabled={busy || generateImages.isPending}
+                      onClick={() => generateImages.mutate([row.id])}
+                    >
+                      {row.imagePath ? t.repaint : t.generateImage}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost bg-surface px-2 py-1 text-xs"
+                      disabled={
+                        !row.subtitle?.trim() ||
+                        row.audioState === "queued" ||
+                        row.audioState === "generating" ||
+                        generateAudio.isPending
+                      }
+                      title={row.subtitle?.trim() ? undefined : t.empty}
+                      onClick={() => generateAudio.mutate([row.id])}
+                    >
+                      {t.generateAudio}
+                    </button>
+                  </div>
                 </div>
                 {(candidatesByTarget.get(`storyboard:${row.id}:image`) ?? []).length > 0 && (
                   <MediaCandidateStrip
@@ -593,6 +593,14 @@ function EpisodeStoryboardsPanel({
                     ratio={ratio}
                     size="sm"
                     onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
+                    onPreview={(candidate) =>
+                      setPreview({
+                        kind: "image",
+                        src: candidate.filePath as string,
+                        title: `${row.sceneNo}-${row.order + 1}`,
+                        prompt: row.visualPrompt,
+                      })
+                    }
                   />
                 )}
                 {((candidatesByTarget.get(`storyboard:${row.id}:audio`) ?? []).length > 0 ||
@@ -676,10 +684,10 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   });
 
   const generatePrompt = useMutation({
-    mutationFn: (trackId: string) =>
+    mutationFn: (trackIds: string[]) =>
       api(`/api/projects/${projectId}/tracks/prompt`, {
         method: "POST",
-        json: { trackIds: [trackId] },
+        json: { trackIds },
       }),
     onSuccess: invalidate,
   });
@@ -715,18 +723,26 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   }
 
   const busy = (state: string) => state === "queued" || state === "generating";
-  // "Ungenerated" tracks are ones with a prompt but no chosen video yet — the
-  // ones a batch render can actually act on.
-  const ungenerated = tracks
-    .filter((tr) => tr.prompt && !tr.selectedCandidateId)
+  const promptUngenerated = tracks
+    .filter((tr) => !tr.prompt && !busy(tr.state))
+    .map((tr) => tr.id);
+  const videoUngenerated = tracks
+    .filter((tr) => tr.prompt && !tr.selectedCandidateId && !busy(tr.state))
     .map((tr) => tr.id);
   const selectedIds = tracks.filter((tr) => selected.has(tr.id)).map((tr) => tr.id);
+  const selectedPromptIds = tracks
+    .filter((tr) => selected.has(tr.id) && !busy(tr.state))
+    .map((tr) => tr.id);
+  const selectedVideoIds = tracks
+    .filter((tr) => selected.has(tr.id) && tr.prompt && !busy(tr.state))
+    .map((tr) => tr.id);
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
+        <h2 className="text-sm font-medium text-white">{t.videoTracks}</h2>
         <button
           type="button"
-          className="btn"
+          className="btn ml-auto"
           disabled={build.isPending}
           onClick={() => build.mutate()}
         >
@@ -734,13 +750,19 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
         </button>
       </div>
       {tracks.length > 0 && (
-        <BatchToolbar
+        <VideoTrackBatchToolbar
           count={selectedIds.length}
-          ungeneratedCount={ungenerated.length}
-          busy={generate.isPending}
-          onSelectUngenerated={() => setSelected(new Set(ungenerated))}
+          promptActionCount={selectedPromptIds.length}
+          videoActionCount={selectedVideoIds.length}
+          promptUngeneratedCount={promptUngenerated.length}
+          videoUngeneratedCount={videoUngenerated.length}
+          promptBusy={generatePrompt.isPending}
+          videoBusy={generate.isPending}
+          onSelectPromptUngenerated={() => setSelected(new Set(promptUngenerated))}
+          onSelectVideoUngenerated={() => setSelected(new Set(videoUngenerated))}
           onClear={() => setSelected(new Set())}
-          onGenerate={() => generate.mutate(selectedIds)}
+          onGeneratePrompts={() => generatePrompt.mutate(selectedPromptIds)}
+          onGenerateVideos={() => generate.mutate(selectedVideoIds)}
         />
       )}
       {tracks.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
@@ -798,7 +820,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                   type="button"
                   className="btn-ghost"
                   disabled={generatePrompt.isPending || busy(track.state)}
-                  onClick={() => generatePrompt.mutate(track.id)}
+                  onClick={() => generatePrompt.mutate([track.id])}
                 >
                   {t.generatePrompt}
                 </button>
@@ -832,6 +854,14 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     ratio={ratio}
                     size="sm"
                     onSelect={(candidateId) => select.mutate({ trackId: track.id, candidateId })}
+                    onPreview={(candidate) =>
+                      setPreview({
+                        kind: "video",
+                        src: candidate.filePath as string,
+                        title: `#${track.order + 1}`,
+                        prompt: track.prompt,
+                      })
+                    }
                   />
                 </div>
               )}
@@ -852,6 +882,82 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
 }
 
 /* ── shared bits ────────────────────────────────────────────────────────── */
+
+function VideoTrackBatchToolbar({
+  count,
+  promptActionCount,
+  videoActionCount,
+  promptUngeneratedCount,
+  videoUngeneratedCount,
+  promptBusy,
+  videoBusy,
+  onSelectPromptUngenerated,
+  onSelectVideoUngenerated,
+  onClear,
+  onGeneratePrompts,
+  onGenerateVideos,
+}: {
+  count: number;
+  promptActionCount: number;
+  videoActionCount: number;
+  promptUngeneratedCount: number;
+  videoUngeneratedCount: number;
+  promptBusy: boolean;
+  videoBusy: boolean;
+  onSelectPromptUngenerated: () => void;
+  onSelectVideoUngenerated: () => void;
+  onClear: () => void;
+  onGeneratePrompts: () => void;
+  onGenerateVideos: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        className="btn-ghost text-xs"
+        disabled={promptUngeneratedCount === 0}
+        onClick={onSelectPromptUngenerated}
+      >
+        {t.selectAllPromptUngenerated}
+        {promptUngeneratedCount > 0 ? ` (${promptUngeneratedCount})` : ""}
+      </button>
+      <button
+        type="button"
+        className="btn-ghost text-xs"
+        disabled={videoUngeneratedCount === 0}
+        onClick={onSelectVideoUngenerated}
+      >
+        {t.selectAllVideoUngenerated}
+        {videoUngeneratedCount > 0 ? ` (${videoUngeneratedCount})` : ""}
+      </button>
+      <button type="button" className="btn-ghost text-xs" disabled={count === 0} onClick={onClear}>
+        {t.clearSelection}
+      </button>
+      <span className="ml-auto text-xs text-zinc-500">
+        {count} {t.selectedCount}
+      </span>
+      <button
+        type="button"
+        className="btn-ghost bg-surface text-xs"
+        disabled={promptActionCount === 0 || promptBusy}
+        onClick={onGeneratePrompts}
+      >
+        {t.generateSelectedPrompts}
+        {promptActionCount > 0 ? ` (${promptActionCount})` : ""}
+      </button>
+      <button
+        type="button"
+        className="btn text-xs"
+        disabled={videoActionCount === 0 || videoBusy}
+        onClick={onGenerateVideos}
+      >
+        {t.generateSelectedVideos}
+        {videoActionCount > 0 ? ` (${videoActionCount})` : ""}
+      </button>
+    </div>
+  );
+}
 
 function buildAssetLabelMap(assets: Asset[], derivedAssets: DerivedAsset[]) {
   const map = new Map<string, { name: string; type: string }>();

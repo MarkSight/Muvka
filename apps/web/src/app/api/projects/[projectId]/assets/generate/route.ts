@@ -1,4 +1,5 @@
 import { serverContext } from "@/lib/server/context";
+import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { assets, derivedAssets } from "@markartland/db";
 import { and, eq, inArray } from "drizzle-orm";
@@ -21,6 +22,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db, taskCenter } = serverContext();
+  const model = parsed.data.model ?? defaultModelRefForKind(db, projectId, "image");
   const taskIds: string[] = [];
 
   if (parsed.data.assetIds.length > 0) {
@@ -36,7 +38,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           projectId,
           type: "asset_image_generation",
           relatedObject: { kind: "asset", id: row.id },
-          model: parsed.data.model,
+          model,
           description: `Generate image: ${row.name}`,
         }).id,
       );
@@ -64,7 +66,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           projectId,
           type: "derived_asset_generation",
           relatedObject: { kind: "derived_asset", id: row.id },
-          model: parsed.data.model,
+          model,
           description: `Generate derived image: ${row.name}`,
         }).id,
       );

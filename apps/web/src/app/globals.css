@@ -31,6 +31,8 @@
   --color-zinc-800: 39 39 42;
   --color-zinc-900: 24 24 27;
   --color-zinc-950: 9 9 11;
+  --scrollbar-thumb: 113 113 122;
+  --scrollbar-thumb-hover: 161 161 170;
 }
 
 .light {
@@ -50,10 +52,42 @@
   --color-zinc-800: 236 236 239;
   --color-zinc-900: 244 244 245;
   --color-zinc-950: 250 250 250;
+  --scrollbar-thumb: 184 184 192;
+  --scrollbar-thumb-hover: 138 138 148;
 }
 
 body {
   @apply bg-surface text-zinc-200 antialiased;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--scrollbar-thumb) / 0.5) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  min-height: 36px;
+  border: 4px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: inset 0 0 0 999px rgb(var(--scrollbar-thumb) / 0.5);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  box-shadow: inset 0 0 0 999px rgb(var(--scrollbar-thumb-hover) / 0.72);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .panel {

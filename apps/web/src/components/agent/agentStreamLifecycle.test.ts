@@ -1,0 +1,26 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const root = process.cwd();
+
+function source(path: string) {
+  return readFileSync(join(root, path), "utf8");
+}
+
+describe("agent stream lifecycle", () => {
+  it("does not abort the server turn just because the browser stream disconnects", () => {
+    const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
+
+    expect(route).not.toContain('req.signal.addEventListener("abort", () => turn.abort())');
+    expect(route).toContain("export async function DELETE");
+  });
+
+  it("sends an explicit cancel request before stopping the local chat stream", () => {
+    const component = source("src/components/agent/AgentConversation.tsx");
+
+    expect(component).toContain("cancelAgentTurn");
+    expect(component).toContain("method: \"DELETE\"");
+    expect(component).toContain("onStop={cancelAgentTurn}");
+  });
+});

@@ -1,4 +1,5 @@
 import { serverContext } from "@/lib/server/context";
+import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { scriptEpisodes } from "@markartland/db";
 import { and, eq } from "drizzle-orm";
@@ -31,7 +32,7 @@ export async function POST(_req: Request, ctx: Params) {
     projectId,
     type: "asset_extraction",
     relatedObject: { kind: "script_episode", id: episodeId },
-    model: null,
+    model: defaultModelRefForKind(db, projectId, "text"),
     description: `Extract assets from ${episode.name || `EP${episode.episode}`}`,
     payload: { scriptEpisodeIds: [episodeId] },
   });

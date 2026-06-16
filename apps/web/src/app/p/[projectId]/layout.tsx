@@ -8,11 +8,12 @@ import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
 import { getScenario } from "@/lib/scenarios/registry";
 import { useTheme } from "@/lib/theme/provider";
-import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Home, Moon, Settings, Sun } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState } from "react";
+import { busyKindsFromTasks, connectionEntries } from "./connectionIndicators";
 
 interface ConnectionStatus {
   providerName: string;
@@ -149,26 +150,27 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
 
 /** Small system connection indicators under the language setting. */
 function ConnectionDots({ projectId }: { projectId: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const status = useQuery({
     queryKey: ["connections"],
     queryFn: () =>
       api<{ connections: Record<string, ConnectionStatus | null> }>("/api/status/connections"),
     refetchInterval: 12000,
   });
-
-  const entries: { key: string; label: string }[] = [
-    { key: "text", label: "T" },
-    { key: "image", label: "I" },
-    { key: "video", label: "V" },
-    { key: "tts", label: "S" },
-  ];
+  const tasks = useQuery({
+    queryKey: ["active-tasks", projectId],
+    queryFn: () =>
+      api<{ tasks: { type: string; state: string }[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: (query) =>
+      busyKindsFromTasks(query.state.data?.tasks ?? []).size > 0 ? 1500 : 5000,
+  });
+  const busyKinds = busyKindsFromTasks(tasks.data?.tasks ?? []);
 
   return (
     <div className="mt-2 flex items-center gap-2 px-2">
-      <ActivityIndicator projectId={projectId} />
-      {entries.map(({ key, label }) => {
+      {connectionEntries(locale).map(({ key, label }) => {
         const conn = status.data?.connections[key] ?? null;
+        const busy = busyKinds.has(key);
         const color =
           conn?.state === "connected"
             ? "bg-emerald-500"
@@ -188,8 +190,8 @@ function ConnectionDots({ projectId }: { projectId: string }) {
           : `${label}: ${t.notConfigured}`;
         return (
           <span key={key} className="flex items-center gap-1" title={title}>
-            <span className={`h-2 w-2 rounded-full ${color}`} />
-            <span className="text-[10px] text-zinc-500">{label}</span>
+            <ConnectionDot busy={busy} color={color} />
+            <span className="whitespace-nowrap text-[10px] text-zinc-500">{label}</span>
           </span>
         );
       })}
@@ -203,33 +205,10 @@ function ConnectionDots({ projectId }: { projectId: string }) {
  * and settles to a static dot once everything finishes, fails, or is cancelled.
  * Driven by the shared task queue, so it reflects every generation surface.
  */
-function ActivityIndicator({ projectId }: { projectId: string }) {
-  const { t } = useI18n();
-  const mutating = useIsMutating();
-  const tasks = useQuery({
-    queryKey: ["active-tasks", projectId],
-    queryFn: () => api<{ tasks: { state: string }[] }>(`/api/projects/${projectId}/tasks`),
-    refetchInterval: (query) => {
-      const rows = query.state.data?.tasks ?? [];
-      const active = rows.some((task) => task.state === "pending" || task.state === "running");
-      // Poll briskly while work runs; back off when the queue is quiet.
-      return active ? 1500 : 5000;
-    },
-  });
-  const activeCount = (tasks.data?.tasks ?? []).filter(
-    (task) => task.state === "pending" || task.state === "running",
-  ).length;
-  const busy = activeCount > 0 || mutating > 0;
-
+function ConnectionDot({ busy, color }: { busy: boolean; color: string }) {
   return busy ? (
-    <span
-      title={activeCount > 0 ? `${t.generating} (${activeCount})` : t.generating}
-      className="inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-emerald-500/30 border-t-emerald-400"
-    />
+    <span className="inline-block h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-2 border-emerald-500/30 border-t-emerald-400" />
   ) : (
-    <span
-      title={t.state_idle}
-      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500/40"
-    />
+    <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${color}`} />
   );
 }

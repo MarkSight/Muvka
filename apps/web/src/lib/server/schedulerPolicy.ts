@@ -15,7 +15,7 @@ import { and, eq, isNull } from "drizzle-orm";
 const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
   chapter_event_extraction: "text",
   asset_extraction: "text",
-  video_prompt_generation: "text",
+  video_prompt_generation: "video",
   asset_image_generation: "image",
   derived_asset_generation: "image",
   storyboard_image_generation: "image",

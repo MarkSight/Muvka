@@ -54,6 +54,7 @@ import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { inferEpisodeCaptureRef } from "./agentCapture";
 import { readAgentSettings } from "./agentSettings";
 import { serverContext } from "./context";
+import { defaultModelRefForTaskType } from "./defaultModels";
 import { buildRecordingLlmClient } from "./llm";
 import { skillSource } from "./skills";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
@@ -999,11 +1000,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
     },
 
     async createTask(input) {
+      const type = input.type as TaskType;
+      const explicitModel = (input.model as string | null) ?? null;
       const task = taskCenter.create({
         projectId,
-        type: input.type as TaskType,
+        type,
         relatedObject: (input.relatedObject as { kind: string; id: string } | null) ?? null,
-        model: (input.model as string | null) ?? null,
+        model: defaultModelRefForTaskType(db, projectId, type, explicitModel),
         description: String(input.description ?? ""),
         payload: (input.payload as Record<string, unknown>) ?? {},
       });

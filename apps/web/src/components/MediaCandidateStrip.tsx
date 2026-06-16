@@ -32,6 +32,7 @@ export function MediaCandidateStrip({
   kind,
   ratio,
   onSelect,
+  onPreview,
   className = "",
   size = "md",
 }: {
@@ -40,6 +41,7 @@ export function MediaCandidateStrip({
   kind: MediaKind;
   ratio: string;
   onSelect: (candidateId: string) => void;
+  onPreview?: (candidate: MediaCandidate) => void;
   className?: string;
   /** Thumbnail size. "sm" for dense production lists, "md" (default) elsewhere. */
   size?: "sm" | "md";
@@ -115,6 +117,9 @@ export function MediaCandidateStrip({
                     ratio={ratio}
                     state={candidate.state}
                     className="w-full rounded-none border-0"
+                    onClick={
+                      candidate.filePath && onPreview ? () => onPreview(candidate) : undefined
+                    }
                   />
                   <span className="absolute left-1 top-1">
                     <StateDot state={candidate.state} />

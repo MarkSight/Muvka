@@ -3,8 +3,8 @@
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
-import { Film, Image as ImageIcon, Music } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Film, Image as ImageIcon, Music, Pause, Play } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 export type MediaKind = "image" | "video" | "audio";
 
@@ -107,18 +107,11 @@ export function MediaPreview({
     >
       {ok ? (
         kind === "video" ? (
-          // biome-ignore lint/a11y/useMediaCaption: generated video has no captions
-          // biome-ignore lint/a11y/useKeyWithClickEvents: thumbnail zoom is a convenience; the card stays keyboard-operable
-          <video
+          <VideoPreview
             src={url}
-            // A click handler means this is a thumbnail that opens a larger
-            // view; drop the inline controls so the click zooms instead of
-            // toggling playback.
-            controls={!onClick}
-            preload="metadata"
-            className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : ""}`}
-            onError={() => setFailed(true)}
+            fitClass={fitClass}
             onClick={onClick}
+            onError={() => setFailed(true)}
           />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
@@ -138,5 +131,94 @@ export function MediaPreview({
         </div>
       )}
     </div>
+  );
+}
+
+function VideoPreview({
+  src,
+  fitClass,
+  onClick,
+  onError,
+}: {
+  src: string;
+  fitClass: string;
+  onClick?: () => void;
+  onError: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
+
+  const syncProgress = () => {
+    const video = videoRef.current;
+    if (!video || !Number.isFinite(video.duration) || video.duration <= 0) {
+      setProgress(0);
+      return;
+    }
+    setProgress((video.currentTime / video.duration) * 100);
+  };
+
+  const togglePlayback = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      void video.play().then(() => setPlaying(true)).catch(() => undefined);
+    } else {
+      video.pause();
+      setPlaying(false);
+    }
+  };
+
+  const seek = (value: number) => {
+    const video = videoRef.current;
+    if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+    video.currentTime = (value / 100) * video.duration;
+    setProgress(value);
+  };
+
+  return (
+    <>
+      {/* biome-ignore lint/a11y/useMediaCaption: generated video has no captions */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: preview click is a thumbnail/lightbox shortcut */}
+      <video
+        ref={videoRef}
+        src={src}
+        preload="metadata"
+        playsInline
+        className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : "cursor-pointer"}`}
+        onError={onError}
+        onClick={onClick ?? togglePlayback}
+        onLoadedMetadata={syncProgress}
+        onTimeUpdate={syncProgress}
+        onPause={() => setPlaying(false)}
+        onPlay={() => setPlaying(true)}
+        onEnded={() => setPlaying(false)}
+      />
+      <div className="absolute inset-x-1 bottom-1 flex items-center gap-1.5 rounded-full bg-black/45 px-1.5 py-1 backdrop-blur-sm">
+        <button
+          type="button"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/90 text-zinc-950 hover:bg-white"
+          onClick={(e) => {
+            e.stopPropagation();
+            togglePlayback();
+          }}
+          aria-label={playing ? "Pause" : "Play"}
+        >
+          {playing ? <Pause size={12} /> : <Play size={12} />}
+        </button>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          step="0.1"
+          value={progress}
+          className="h-5 min-w-0 flex-1 cursor-pointer accent-white"
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onChange={(e) => seek(Number(e.currentTarget.value))}
+          aria-label="Video progress"
+        />
+      </div>
+    </>
   );
 }

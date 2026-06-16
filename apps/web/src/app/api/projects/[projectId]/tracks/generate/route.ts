@@ -1,4 +1,5 @@
 import { serverContext } from "@/lib/server/context";
+import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { videoTracks } from "@markartland/db";
 import { and, eq, inArray } from "drizzle-orm";
@@ -20,8 +21,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db, taskCenter } = serverContext();
+  const defaultModel = defaultModelRefForKind(db, projectId, "video");
   const rows = db
-    .select({ id: videoTracks.id, order: videoTracks.order })
+    .select({ id: videoTracks.id, order: videoTracks.order, model: videoTracks.model })
     .from(videoTracks)
     .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.id, parsed.data.trackIds)))
     .all();
@@ -32,7 +34,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       projectId,
       type: "video_generation",
       relatedObject: { kind: "video_track", id: row.id },
-      model: parsed.data.model,
+      model: parsed.data.model ?? row.model ?? defaultModel,
       description: `Generate video for track #${row.order + 1}`,
     }).id;
   });

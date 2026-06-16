@@ -1,4 +1,5 @@
 import { serverContext } from "@/lib/server/context";
+import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { assets, derivedAssets, storyboards } from "@markartland/db";
 import { now } from "@markartland/shared";
@@ -32,9 +33,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const parsed = Body.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
-  const { kind, id, instruction, model } = parsed.data;
+  const { kind, id, instruction } = parsed.data;
 
   const { db, taskCenter } = serverContext();
+  const model = parsed.data.model ?? defaultModelRefForKind(db, projectId, "image");
 
   // Verify the node exists in this project and mark it queued.
   if (kind === "asset") {

@@ -46,7 +46,7 @@ export default function TasksPage() {
               <th className="w-40 whitespace-nowrap px-3 py-2 font-medium">{t.taskModel}</th>
               <th className="w-24 whitespace-nowrap px-3 py-2 font-medium">{t.taskState}</th>
               <th className="w-24 whitespace-nowrap px-3 py-2 font-medium">{t.taskStart}</th>
-              <th className="px-3 py-2 font-medium" />
+              <th className="w-28 px-3 py-2 font-medium" />
             </tr>
           </thead>
           <tbody className="divide-y divide-edge">
@@ -69,11 +69,11 @@ export default function TasksPage() {
                 <td className="whitespace-nowrap px-3 py-2 text-zinc-500">
                   {task.startTime ? new Date(task.startTime).toLocaleTimeString() : "—"}
                 </td>
-                <td className="px-3 py-2">
+                <td className="w-28 px-3 py-2 text-right">
                   {task.state === "failed" && (
                     <button
                       type="button"
-                      className="btn-ghost px-2 py-0.5 text-xs"
+                      className="btn-ghost whitespace-nowrap px-2 py-0.5 text-xs"
                       onClick={() => retry.mutate(task.id)}
                     >
                       {t.retry}
