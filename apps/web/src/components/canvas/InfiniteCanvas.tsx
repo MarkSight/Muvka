@@ -1,5 +1,6 @@
 "use client";
 
+import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { api } from "@/lib/api";
@@ -42,12 +43,17 @@ interface CanvasNode {
   kind: NodeKind;
   refId: string;
   title: string;
+  /** short positional code (e.g. "1-2" scene-shot, "#3" track) shown as a dim
+   *  chip before the title; assets have real names and omit it */
+  index?: string;
   subtitle?: string;
   prompt: string;
   name: string;
   baseAssetId?: string;
   state: string;
   media: { kind: MediaKind; src: string | null };
+  candidates?: MediaCandidate[];
+  audioCandidates?: MediaCandidate[];
   assetType?: string;
   /** storyboard dialogue line + its generated audio (TTS) */
   dialogue?: string;
@@ -128,6 +134,8 @@ interface CandidateRow {
   id: string;
   trackId: string;
   filePath: string | null;
+  state: string;
+  createdAt?: number;
 }
 interface TrackStoryboardLink {
   videoTrackId: string;
@@ -151,15 +159,17 @@ export function InfiniteCanvas({
   const storyboards = useQuery({
     queryKey: ["canvas-storyboards", projectId, episodeId],
     queryFn: () =>
-      api<{ storyboards: StoryboardRow[]; storyboardAssets: StoryboardAssetLink[] }>(
-        `/api/projects/${projectId}/storyboards?${ep}`,
-      ),
+      api<{
+        storyboards: StoryboardRow[];
+        storyboardAssets: StoryboardAssetLink[];
+        mediaCandidates: MediaCandidate[];
+      }>(`/api/projects/${projectId}/storyboards?${ep}`),
     refetchInterval: 4000,
   });
   const assetsQ = useQuery({
     queryKey: ["canvas-assets", projectId, episodeId],
     queryFn: () =>
-      api<{ assets: AssetRow[]; derivedAssets: DerivedRow[] }>(
+      api<{ assets: AssetRow[]; derivedAssets: DerivedRow[]; mediaCandidates: MediaCandidate[] }>(
         `/api/projects/${projectId}/assets?${ep}`,
       ),
     refetchInterval: 4000,
@@ -186,6 +196,8 @@ export function InfiniteCanvas({
     const nodes: CanvasNode[] = [];
     const candidateByTrack = new Map<string, CandidateRow>();
     for (const c of tracksQ.data?.candidates ?? []) candidateByTrack.set(c.trackId, c);
+    const assetCandidates = groupMediaCandidates(assetsQ.data?.mediaCandidates ?? []);
+    const storyboardCandidates = groupMediaCandidates(storyboards.data?.mediaCandidates ?? []);
 
     for (const a of assetsQ.data?.assets ?? []) {
       nodes.push({
@@ -205,6 +217,7 @@ export function InfiniteCanvas({
               ? a.filePath
               : (a.generatedImagePath ?? a.referenceImagePath),
         },
+        candidates: assetCandidates.get(`asset:${a.id}:image`) ?? [],
       });
     }
     for (const d of assetsQ.data?.derivedAssets ?? []) {
@@ -219,19 +232,27 @@ export function InfiniteCanvas({
         baseAssetId: d.baseAssetId,
         state: d.generationState,
         media: { kind: "image", src: d.generatedImagePath },
+        candidates: assetCandidates.get(`derived_asset:${d.id}:image`) ?? [],
       });
     }
     for (const s of storyboards.data?.storyboards ?? []) {
+      const sbIndex = `${s.sceneNo}-${s.order + 1}`;
+      // Prefer a human-readable label (the shot's dialogue, else its visual
+      // description) so the node reads as a name, not just a slot number.
+      const sbName = s.subtitle?.trim() || s.visualPrompt?.trim() || sbIndex;
       nodes.push({
         id: `sb:${s.id}`,
         kind: "storyboard",
         refId: s.id,
-        title: `${s.sceneNo}-${s.order + 1}`,
+        title: sbName,
+        index: sbIndex,
         subtitle: s.visualPrompt,
         prompt: s.visualPrompt,
-        name: `${s.sceneNo}-${s.order + 1}`,
+        name: sbName,
         state: s.generationState,
         media: { kind: "image", src: s.imagePath },
+        candidates: storyboardCandidates.get(`storyboard:${s.id}:image`) ?? [],
+        audioCandidates: storyboardCandidates.get(`storyboard:${s.id}:audio`) ?? [],
         dialogue: s.subtitle,
         audioPath: s.audioPath,
         audioState: s.audioState,
@@ -240,18 +261,25 @@ export function InfiniteCanvas({
     }
     for (const tr of tracksQ.data?.tracks ?? []) {
       const cand = tr.selectedCandidateId ? candidateByTrack.get(tr.id) : undefined;
+      const trackCandidates = (tracksQ.data?.candidates ?? [])
+        .filter((candidate) => candidate.trackId === tr.id)
+        .map((candidate) => ({ ...candidate, selected: tr.selectedCandidateId === candidate.id }));
+      const trIndex = `#${tr.order + 1}`;
+      const trName = tr.prompt?.trim() || trIndex;
       nodes.push({
         id: `tr:${tr.id}`,
         kind: "track",
         refId: tr.id,
-        title: `#${tr.order + 1}`,
+        title: trName,
+        index: trIndex,
         subtitle: tr.prompt,
         prompt: tr.prompt,
-        name: `#${tr.order + 1}`,
+        name: trName,
         state: tr.state,
         media: cand?.filePath
           ? { kind: "video", src: cand.filePath }
           : { kind: "image", src: tr.storyboardImagePath },
+        candidates: trackCandidates,
       });
     }
 
@@ -571,6 +599,21 @@ export function InfiniteCanvas({
       api(`/api/projects/${projectId}/storyboards/tts`, {
         method: "POST",
         json: { storyboardIds: [storyboardRefId] },
+      }),
+    onSuccess: invalidate,
+  });
+
+  const selectMediaCandidate = useMutation({
+    mutationFn: (candidateId: string) =>
+      api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
+    onSuccess: invalidate,
+  });
+
+  const selectVideoCandidate = useMutation({
+    mutationFn: (input: { trackId: string; candidateId: string }) =>
+      api(`/api/projects/${projectId}/tracks/${input.trackId}`, {
+        method: "PATCH",
+        json: { selectedCandidateId: input.candidateId },
       }),
     onSuccess: invalidate,
   });
@@ -981,9 +1024,14 @@ export function InfiniteCanvas({
               >
                 <div className="flex items-center gap-1 px-2 py-1">
                   <NodeKindDot kind={node.kind} />
+                  {node.index && (
+                    <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                      {node.index}
+                    </span>
+                  )}
                   <span
                     className="flex-1 truncate text-xs font-medium text-white"
-                    title={node.subtitle}
+                    title={node.subtitle ?? node.title}
                   >
                     {node.title}
                   </span>
@@ -1106,6 +1154,13 @@ export function InfiniteCanvas({
           onEdit={(instruction) =>
             editImage.mutate({ kind: soleNode.kind, id: soleNode.refId, instruction })
           }
+          onSelectCandidate={(candidateId) => {
+            if (soleNode.kind === "track") {
+              selectVideoCandidate.mutate({ trackId: soleNode.refId, candidateId });
+            } else {
+              selectMediaCandidate.mutate(candidateId);
+            }
+          }}
         />
       )}
 
@@ -1266,6 +1321,16 @@ function StoryboardAssetLinks({
   );
 }
 
+function groupMediaCandidates(candidates: MediaCandidate[]) {
+  const map = new Map<string, MediaCandidate[]>();
+  for (const candidate of candidates) {
+    if (!candidate.targetKind || !candidate.targetId || !candidate.mediaKind) continue;
+    const key = `${candidate.targetKind}:${candidate.targetId}:${candidate.mediaKind}`;
+    map.set(key, [...(map.get(key) ?? []), candidate]);
+  }
+  return map;
+}
+
 interface ViewState {
   x: number;
   y: number;
@@ -1292,6 +1357,7 @@ function Inspector({
   onPreview,
   onGenerateAudio,
   onEdit,
+  onSelectCandidate,
 }: {
   node: CanvasNode;
   edges: Edge[];
@@ -1312,6 +1378,7 @@ function Inspector({
   onPreview: () => void;
   onGenerateAudio: () => void;
   onEdit: (instruction: string) => void;
+  onSelectCandidate: (candidateId: string) => void;
 }) {
   const { t } = useI18n();
   const [name, setName] = useState(node.name);
@@ -1330,7 +1397,12 @@ function Inspector({
     <div className="absolute right-0 top-0 z-30 flex h-full w-72 flex-col gap-3 overflow-y-auto border-l border-edge bg-panel p-3 shadow-lg">
       <div className="flex items-center gap-2">
         <NodeKindDot kind={node.kind} />
-        <span className="flex-1 truncate text-sm font-semibold text-white">{node.title}</span>
+        {node.index && (
+          <span className="shrink-0 font-mono text-[11px] text-zinc-500">{node.index}</span>
+        )}
+        <span className="flex-1 truncate text-sm font-semibold text-white" title={node.title}>
+          {node.title}
+        </span>
         <button
           type="button"
           className="btn-ghost px-1.5 py-1"
@@ -1354,6 +1426,16 @@ function Inspector({
         </button>
       )}
 
+      {(node.candidates ?? []).length > 0 && (
+        <MediaCandidateStrip
+          projectId={projectId}
+          candidates={node.candidates ?? []}
+          kind={node.kind === "track" ? "video" : "image"}
+          ratio={ratio}
+          onSelect={onSelectCandidate}
+        />
+      )}
+
       {editableName && (
         <label className="block space-y-1">
           <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.nameLabel}</span>
@@ -1361,7 +1443,7 @@ function Inspector({
         </label>
       )}
 
-      <label className="block space-y-1">
+      <div className="block space-y-1">
         <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.prompt}</span>
         <MentionTextarea
           projectId={projectId}
@@ -1369,7 +1451,7 @@ function Inspector({
           value={prompt}
           onChange={setPrompt}
         />
-      </label>
+      </div>
       <div className="flex gap-2">
         <button
           type="button"
@@ -1491,6 +1573,16 @@ function Inspector({
           ratio={ratio}
           state={node.audioState ?? "succeeded"}
           className="w-full"
+        />
+      )}
+
+      {node.kind === "storyboard" && (node.audioCandidates ?? []).length > 0 && (
+        <MediaCandidateStrip
+          projectId={projectId}
+          candidates={node.audioCandidates ?? []}
+          kind="audio"
+          ratio={ratio}
+          onSelect={onSelectCandidate}
         />
       )}
 

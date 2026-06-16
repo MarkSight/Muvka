@@ -17,15 +17,18 @@ export function normalizeStoryboardInput(
   const shot = stringValue(row.shot ?? row.shotNo ?? row.number);
   const parsedShot = parseShot(shot);
   const sceneText = stringValue(row.scene ?? row.sceneName ?? row.location);
-  const visual = stringValue(
-    row.visualPrompt ?? row.prompt ?? row.videoDescription ?? row.videoDesc ?? row.action,
-  );
   const action = stringValue(row.action ?? row.characterAction);
   const subtitle = stringValue(row.subtitle ?? row.dialogue ?? row.line);
   const existingVideoDesc =
     row.videoDesc && typeof row.videoDesc === "object" && !Array.isArray(row.videoDesc)
       ? (row.videoDesc as Partial<VideoDesc>)
       : {};
+  const visual =
+    textValue(row.visualPrompt) ||
+    textValue(row.prompt) ||
+    textValue(row.videoDescription) ||
+    textValue(row.videoDesc) ||
+    textValue(row.action);
 
   return {
     sceneNo: numberValue(row.sceneNo) ?? parsedShot.sceneNo ?? parseSceneNo(sceneText) ?? 0,
@@ -57,6 +60,21 @@ function stringValue(value: unknown): string {
     : value === undefined || value === null
       ? ""
       : String(value);
+}
+
+function textValue(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "object" || Array.isArray(value)) return String(value).trim();
+  const record = value as Record<string, unknown>;
+  return (
+    stringValue(record.visual) ||
+    stringValue(record.visualPrompt) ||
+    stringValue(record.prompt) ||
+    stringValue(record.videoDescription) ||
+    stringValue(record.characterAction) ||
+    stringValue(record.action)
+  );
 }
 
 function numberValue(value: unknown): number | undefined {

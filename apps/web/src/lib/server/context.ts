@@ -8,8 +8,10 @@ import {
 } from "@markartland/db";
 import { BUILTIN_DIRECTOR_STYLES, BUILTIN_GENRE_STRATEGIES } from "@markartland/skills";
 import { TaskCenter } from "@markartland/tasks";
+import { ensureMediaCandidatesBackfilled } from "./mediaCandidates";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
 import { migrateStoredFileRefsToDataRoot } from "./storageMigration";
+import { ensureStoryboardRowsRepaired } from "./storyboardsMaintenance";
 import { registerWorkers } from "./workers";
 
 /**
@@ -36,6 +38,10 @@ export function serverContext(): ServerContext {
   migrateLegacyEpisodeData(db);
   // Convert machine-specific absolute file paths to Data Root-relative refs.
   migrateStoredFileRefsToDataRoot(db);
+  // Repair legacy storyboard duplicates created by append-only regeneration.
+  ensureStoryboardRowsRepaired(db);
+  // Promote existing single media fields into selectable generated versions.
+  ensureMediaCandidatesBackfilled(db);
   seedLibraries(db);
 
   // Each model connection is a managed pool; the scheduler reads per-provider

@@ -53,9 +53,73 @@ export const novels = sqliteTable(
     title: text("title").notNull(),
     author: text("author").notNull().default(""),
     sourcePath: text("source_path"),
+    /** "authored" (idea→bible→generate) | "import" (paste existing text). */
+    mode: text("mode").notNull().default("import"),
+    /** The user's seed idea for an authored novel. */
+    idea: text("idea").notNull().default(""),
+    /** Genre/style skill id (a `genre-*`/`style-*` pack) chosen at setup. */
+    styleId: text("style_id").notNull().default(""),
+    /** Authoring options: { chapterTargetWords, targetChapters, tone, extra }. */
+    setup: text("setup", { mode: "json" }).notNull().$type<Record<string, unknown>>().default({}),
+    /** draft | bible | outlined | writing | done. */
+    status: text("status").notNull().default("draft"),
     createdAt: integer("created_at").notNull(),
   },
   (t) => [index("novels_project_idx").on(t.projectId)],
+);
+
+/**
+ * The Story Bible (project/novel 1:1) — the LLM-generated "settings" that seed
+ * every authored chapter. `structured` is section-keyed (genre, premise, theme,
+ * world, lore, powerSystem, factions[], characters[], conflict, mainPlot,
+ * characterArcs[], synopsis, styleNotes). Its own generation state machine.
+ */
+export const storyBible = sqliteTable(
+  "story_bible",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    novelId: text("novel_id")
+      .notNull()
+      .references(() => novels.id),
+    structured: text("structured", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    content: text("content").notNull().default(""),
+    state: text("state").notNull().default("idle"),
+    errorReason: text("error_reason"),
+    version: integer("version").notNull().default(0),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("story_bible_project_unique").on(t.projectId)],
+);
+
+/**
+ * Running authoring memory (novel 1:1) — the managed context that keeps an
+ * authored novel coherent across chapters without re-sending the whole book.
+ * rollingSynopsis is compressed story-so-far; keyFacts is canon the model must
+ * not contradict; tail is the verbatim end of the latest chapter for voice.
+ */
+export const novelMemory = sqliteTable(
+  "novel_memory",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    novelId: text("novel_id")
+      .notNull()
+      .references(() => novels.id),
+    rollingSynopsis: text("rolling_synopsis").notNull().default(""),
+    keyFacts: text("key_facts", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    lastChapterIndex: integer("last_chapter_index").notNull().default(-1),
+    tail: text("tail").notNull().default(""),
+    version: integer("version").notNull().default(0),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("novel_memory_novel_unique").on(t.novelId)],
 );
 
 export const chapters = sqliteTable(
@@ -70,6 +134,13 @@ export const chapters = sqliteTable(
     title: text("title").notNull(),
     content: text("content").notNull(),
     wordCount: integer("word_count").notNull().default(0),
+    /** Per-chapter plan/beats — the generation target (authored novels). */
+    outline: text("outline").notNull().default(""),
+    /** One-paragraph recap produced after writing; feeds novel_memory. */
+    summary: text("summary").notNull().default(""),
+    /** Chapter-writing state machine (separate from eventState). */
+    writeState: text("write_state").notNull().default("idle"),
+    writeError: text("write_error"),
     eventState: text("event_state").notNull().default("idle"),
     eventError: text("event_error"),
   },
@@ -532,6 +603,29 @@ export const videoCandidates = sqliteTable(
     createdAt: integer("created_at").notNull(),
   },
   (t) => [index("candidates_track_idx").on(t.trackId)],
+);
+
+export const mediaCandidates = sqliteTable(
+  "media_candidates",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    targetKind: text("target_kind").notNull(),
+    targetId: text("target_id").notNull(),
+    mediaKind: text("media_kind").notNull(),
+    filePath: text("file_path"),
+    state: text("state").notNull().default("idle"),
+    errorReason: text("error_reason"),
+    selected: integer("selected", { mode: "boolean" }).notNull().default(false),
+    prompt: text("prompt"),
+    model: text("model"),
+    createdAt: integer("created_at").notNull(),
+    selectedAt: integer("selected_at"),
+  },
+  (t) => [
+    index("media_candidates_target_idx").on(t.projectId, t.targetKind, t.targetId, t.mediaKind),
+    index("media_candidates_selected_idx").on(t.projectId, t.selected),
+  ],
 );
 
 export const tasks = sqliteTable(

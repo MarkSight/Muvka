@@ -8,7 +8,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
 import { getScenario } from "@/lib/scenarios/registry";
 import { useTheme } from "@/lib/theme/provider";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Home, Moon, Settings, Sun } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
@@ -130,7 +130,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
           ))}
         </select>
 
-        <ConnectionDots />
+        <ConnectionDots projectId={params.projectId} />
       </aside>
       <main className="min-w-0 flex-1 overflow-y-auto p-6">{children}</main>
       {scenario.stages
@@ -148,7 +148,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
 }
 
 /** Small system connection indicators under the language setting. */
-function ConnectionDots() {
+function ConnectionDots({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const status = useQuery({
     queryKey: ["connections"],
@@ -166,6 +166,7 @@ function ConnectionDots() {
 
   return (
     <div className="mt-2 flex items-center gap-2 px-2">
+      <ActivityIndicator projectId={projectId} />
       {entries.map(({ key, label }) => {
         const conn = status.data?.connections[key] ?? null;
         const color =
@@ -193,5 +194,42 @@ function ConnectionDots() {
         );
       })}
     </div>
+  );
+}
+
+/**
+ * Bottom-left activity light. It spins while real backend work is in flight —
+ * any task that is pending/running, or a generation request still mid-POST —
+ * and settles to a static dot once everything finishes, fails, or is cancelled.
+ * Driven by the shared task queue, so it reflects every generation surface.
+ */
+function ActivityIndicator({ projectId }: { projectId: string }) {
+  const { t } = useI18n();
+  const mutating = useIsMutating();
+  const tasks = useQuery({
+    queryKey: ["active-tasks", projectId],
+    queryFn: () => api<{ tasks: { state: string }[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: (query) => {
+      const rows = query.state.data?.tasks ?? [];
+      const active = rows.some((task) => task.state === "pending" || task.state === "running");
+      // Poll briskly while work runs; back off when the queue is quiet.
+      return active ? 1500 : 5000;
+    },
+  });
+  const activeCount = (tasks.data?.tasks ?? []).filter(
+    (task) => task.state === "pending" || task.state === "running",
+  ).length;
+  const busy = activeCount > 0 || mutating > 0;
+
+  return busy ? (
+    <span
+      title={activeCount > 0 ? `${t.generating} (${activeCount})` : t.generating}
+      className="inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-emerald-500/30 border-t-emerald-400"
+    />
+  ) : (
+    <span
+      title={t.state_idle}
+      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500/40"
+    />
   );
 }

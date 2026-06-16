@@ -1,7 +1,14 @@
 import { reconcileProjectAssets } from "@/lib/server/assetReconcile";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { assets, derivedAssets, scriptEpisodeAssets, scriptEpisodes } from "@markartland/db";
+import { ensureMediaCandidatesBackfilled } from "@/lib/server/mediaCandidates";
+import {
+  assets,
+  derivedAssets,
+  mediaCandidates,
+  scriptEpisodeAssets,
+  scriptEpisodes,
+} from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -21,6 +28,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const { db } = serverContext();
   // Self-heal: reset assets whose local media was deleted back to "Not Generated".
   reconcileProjectAssets(db, projectId);
+  ensureMediaCandidatesBackfilled(db);
   if (!scriptEpisodeId) {
     const baseAssets = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
     const derived = db
@@ -28,7 +36,17 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
       .from(derivedAssets)
       .where(eq(derivedAssets.projectId, projectId))
       .all();
-    return NextResponse.json({ assets: baseAssets, derivedAssets: derived, links: [] });
+    const candidates = db
+      .select()
+      .from(mediaCandidates)
+      .where(eq(mediaCandidates.projectId, projectId))
+      .all();
+    return NextResponse.json({
+      assets: baseAssets,
+      derivedAssets: derived,
+      links: [],
+      mediaCandidates: candidates,
+    });
   }
 
   const links = db
@@ -54,8 +72,27 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
     .where(eq(derivedAssets.projectId, projectId))
     .all()
     .filter((d) => derivedIds.includes(d.id) || baseIds.includes(d.baseAssetId));
+  const targetIds = [...baseAssets.map((asset) => asset.id), ...derived.map((asset) => asset.id)];
+  const candidates =
+    targetIds.length > 0
+      ? db
+          .select()
+          .from(mediaCandidates)
+          .where(
+            and(
+              eq(mediaCandidates.projectId, projectId),
+              inArray(mediaCandidates.targetId, targetIds),
+            ),
+          )
+          .all()
+      : [];
 
-  return NextResponse.json({ assets: baseAssets, derivedAssets: derived, links });
+  return NextResponse.json({
+    assets: baseAssets,
+    derivedAssets: derived,
+    links,
+    mediaCandidates: candidates,
+  });
 }
 
 const CreateBody = z.object({

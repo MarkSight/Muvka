@@ -150,8 +150,18 @@ function backfillTrackEpisodesAndJoins(db: MarkArtLandDb): void {
           .run();
       }
     }
-    // membership join from the legacy 1:1 link
-    if (track.storyboardId) {
+    // membership join from the legacy 1:1 link. The pointer is a plain text
+    // column (no FK), so it can dangle after a storyboard is removed elsewhere
+    // (e.g. duplicate-slot repair); only materialize the join when the target
+    // row still exists, otherwise the insert trips the join-table FK.
+    const linkedStoryboard =
+      track.storyboardId &&
+      db
+        .select({ id: storyboards.id })
+        .from(storyboards)
+        .where(eq(storyboards.id, track.storyboardId))
+        .get();
+    if (track.storyboardId && linkedStoryboard) {
       const member = db
         .select({ id: videoTrackStoryboards.id })
         .from(videoTrackStoryboards)

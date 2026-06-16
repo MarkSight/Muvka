@@ -31,11 +31,7 @@ function renderHighlighted(value: string): ReactNode[] {
     if (start > last) nodes.push(value.slice(last, start));
     const inner = match[1] ?? "";
     nodes.push(
-      <mark
-        key={`m${key++}`}
-        className="rounded bg-accent/25 text-accent"
-        style={{ padding: 0 }}
-      >
+      <mark key={`m${key++}`} className="rounded bg-accent/25 text-accent" style={{ padding: 0 }}>
         <span className="opacity-40">@[asset:</span>
         {inner}
         <span className="opacity-40">]</span>
@@ -137,19 +133,21 @@ export function MentionTextarea({
           ))}
         </div>
       )}
-      <div className="relative">
-        {/* Backdrop shares the textarea's box metrics so the pills align with
-            the (transparent) text the user is editing. */}
+      {/* A single box (the caller's `.input` chrome) holds two transparent,
+          identically-padded overlays: a highlight backdrop and the textarea.
+          Only the wrapper draws a border/background, so they can never diverge
+          into two stacked boxes. */}
+      <div className={`relative overflow-hidden focus-within:border-accent ${className ?? ""}`}>
         <div
           ref={backdropRef}
           aria-hidden
-          className={`pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words ${className ?? ""}`}
+          className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-3 py-2 text-current"
         >
           {renderHighlighted(value)}
         </div>
         <textarea
           ref={ref}
-          className={`relative bg-transparent text-transparent caret-zinc-100 ${className ?? ""}`}
+          className="absolute inset-0 h-full w-full resize-none bg-transparent px-3 py-2 text-transparent caret-zinc-100 outline-none placeholder:text-zinc-500"
           placeholder={placeholder}
           value={value}
           onChange={(event) => handleChange(event.target.value, event.target.selectionStart)}

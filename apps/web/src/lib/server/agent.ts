@@ -56,6 +56,7 @@ import { readAgentSettings } from "./agentSettings";
 import { serverContext } from "./context";
 import { buildRecordingLlmClient } from "./llm";
 import { skillSource } from "./skills";
+import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 
 /** One live session per project, kept for the whole process lifetime. */
 const sessions = new Map<string, { session: AgentSession; idle: IdleManager }>();
@@ -683,48 +684,21 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 error: `Invalid storyboard asset reference(s): ${invalid.join(", ")}`,
               };
             }
-            const existing =
-              typeof row.id === "string"
-                ? db.select().from(storyboards).where(eq(storyboards.id, row.id)).get()
-                : undefined;
-            const id = existing?.id ?? newId("sb");
-            if (existing) {
-              db.update(storyboards)
-                .set({
-                  scriptEpisodeId: episode.id,
-                  episode: episode.episode,
-                  sceneNo: normalized.sceneNo,
-                  order: normalized.order,
-                  durationSec: normalized.durationSec,
-                  trackId: normalized.trackId,
-                  visualPrompt: normalized.visualPrompt,
-                  videoDesc: normalized.videoDesc,
-                  subtitle: normalized.subtitle,
-                  ...(shouldReplaceRefs ? { relatedAssetIds: refs.map((r) => r.assetId) } : {}),
-                  updatedAt: timestamp,
-                })
-                .where(eq(storyboards.id, id))
-                .run();
-            } else {
-              db.insert(storyboards)
-                .values({
-                  id,
-                  projectId,
-                  scriptEpisodeId: episode.id,
-                  episode: episode.episode,
-                  sceneNo: normalized.sceneNo,
-                  order: normalized.order,
-                  durationSec: normalized.durationSec,
-                  trackId: normalized.trackId,
-                  visualPrompt: normalized.visualPrompt,
-                  videoDesc: normalized.videoDesc,
-                  relatedAssetIds: refs.map((r) => r.assetId),
-                  subtitle: normalized.subtitle,
-                  createdAt: timestamp,
-                  updatedAt: timestamp,
-                })
-                .run();
-            }
+            const { id } = upsertStoryboardRowBySlot(db, {
+              id: typeof row.id === "string" ? row.id : undefined,
+              projectId,
+              scriptEpisodeId: episode.id,
+              episode: episode.episode,
+              sceneNo: normalized.sceneNo,
+              order: normalized.order,
+              durationSec: normalized.durationSec,
+              trackId: normalized.trackId,
+              visualPrompt: normalized.visualPrompt,
+              videoDesc: normalized.videoDesc,
+              relatedAssetIds: shouldReplaceRefs ? refs.map((r) => r.assetId) : undefined,
+              subtitle: normalized.subtitle,
+              timestamp,
+            });
             if (shouldReplaceRefs) replaceStoryboardAssets(db, projectId, id, refs);
             ids.push(id);
           }

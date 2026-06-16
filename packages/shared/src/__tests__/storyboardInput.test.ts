@@ -53,4 +53,25 @@ describe("normalizeStoryboardInput", () => {
       videoDesc: { visual: "已有视频描述", scene: "已有场景" },
     });
   });
+
+  it("uses structured video description text instead of stringifying objects", () => {
+    const row = normalizeStoryboardInput(
+      {
+        shot: "S1-1",
+        prompt: {
+          visual: "厨房里烤鸭滋滋冒油。",
+          characterAction: "苏明转动烤架。",
+        },
+        videoDesc: {
+          visual: "厨房里烤鸭滋滋冒油。",
+          characterAction: "苏明转动烤架。",
+        },
+      },
+      0,
+    );
+
+    expect(row.visualPrompt).toBe("厨房里烤鸭滋滋冒油。");
+    expect(row.videoDesc.visual).toBe("厨房里烤鸭滋滋冒油。");
+    expect(row.videoDesc.characterAction).toBe("苏明转动烤架。");
+  });
 });

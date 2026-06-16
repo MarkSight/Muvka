@@ -15,6 +15,9 @@ export const TaskState = z.enum(["pending", "running", "succeeded", "failed", "c
 export type TaskState = z.infer<typeof TaskState>;
 
 export const TaskType = z.enum([
+  "story_bible_generation",
+  "chapter_outline_generation",
+  "chapter_writing",
   "chapter_event_extraction",
   "asset_extraction",
   "asset_image_generation",

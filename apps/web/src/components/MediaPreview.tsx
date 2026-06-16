@@ -108,12 +108,17 @@ export function MediaPreview({
       {ok ? (
         kind === "video" ? (
           // biome-ignore lint/a11y/useMediaCaption: generated video has no captions
+          // biome-ignore lint/a11y/useKeyWithClickEvents: thumbnail zoom is a convenience; the card stays keyboard-operable
           <video
             src={url}
-            controls
+            // A click handler means this is a thumbnail that opens a larger
+            // view; drop the inline controls so the click zooms instead of
+            // toggling playback.
+            controls={!onClick}
             preload="metadata"
-            className={`h-full w-full ${fitClass}`}
+            className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : ""}`}
             onError={() => setFailed(true)}
+            onClick={onClick}
           />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element

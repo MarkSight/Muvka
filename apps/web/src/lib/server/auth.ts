@@ -6,6 +6,17 @@ import { cookies } from "next/headers";
 import { serverContext } from "./context";
 
 const COOKIE = "mal_uid";
+export const SESSION_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
+
+export function sessionCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    path: "/",
+    maxAge: SESSION_COOKIE_MAX_AGE_SECONDS,
+    expires: new Date(Date.now() + SESSION_COOKIE_MAX_AGE_SECONDS * 1000),
+  };
+}
 
 export function hashPassword(password: string): string {
   const salt = randomBytes(16).toString("hex");
@@ -41,7 +52,7 @@ export function loginOrRegister(name: string, password: string) {
 }
 
 export async function setSession(userId: string): Promise<void> {
-  (await cookies()).set(COOKIE, userId, { httpOnly: true, sameSite: "lax", path: "/" });
+  (await cookies()).set(COOKIE, userId, sessionCookieOptions());
 }
 
 export async function clearSession(): Promise<void> {

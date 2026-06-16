@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { join } from "node:path";
-import { BrowserWindow, app, shell } from "electron";
+import { BrowserWindow, Menu, app, shell } from "electron";
 
 /**
  * Electron shell: hosts the Next.js app (the workspace UI + API + agent
@@ -69,6 +69,7 @@ async function createWindow(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
   startServer();
   await createWindow();
   app.on("activate", () => {

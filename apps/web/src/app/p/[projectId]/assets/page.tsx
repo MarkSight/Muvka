@@ -1,5 +1,6 @@
 "use client";
 
+import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import {
   type MediaKind,
   MediaPreview,
@@ -71,7 +72,9 @@ export default function AssetsPage() {
   const data = useQuery({
     queryKey: ["assets", projectId],
     queryFn: () =>
-      api<{ assets: Asset[]; derivedAssets: DerivedAsset[] }>(`/api/projects/${projectId}/assets`),
+      api<{ assets: Asset[]; derivedAssets: DerivedAsset[]; mediaCandidates: MediaCandidate[] }>(
+        `/api/projects/${projectId}/assets`,
+      ),
     refetchInterval: 4000,
   });
 
@@ -110,6 +113,12 @@ export default function AssetsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
   });
 
+  const selectCandidate = useMutation({
+    mutationFn: (candidateId: string) =>
+      api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
+  });
+
   const typeLabels: Record<AssetType, string> = {
     character: t.characters,
     scene: t.scenes,
@@ -123,6 +132,7 @@ export default function AssetsPage() {
   for (const d of data.data?.derivedAssets ?? []) {
     derivedByBase.set(d.baseAssetId, [...(derivedByBase.get(d.baseAssetId) ?? []), d]);
   }
+  const candidatesByTarget = groupMediaCandidates(data.data?.mediaCandidates ?? []);
 
   function toggle(id: string) {
     setSelected((prev) => {
@@ -207,10 +217,13 @@ export default function AssetsPage() {
             asset={asset}
             ratio={ratio}
             derived={derivedByBase.get(asset.id) ?? []}
+            assetCandidates={candidatesByTarget.get(`asset:${asset.id}:image`) ?? []}
+            derivedCandidatesById={candidatesByTarget}
             selected={selected.has(asset.id)}
             onToggle={() => toggle(asset.id)}
             onGenerate={() => generate.mutate([asset.id])}
             onRegenerate={(text) => regenerate.mutate({ assetId: asset.id, prompt: text })}
+            onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
             onOpenPreview={() => setPreview(asset)}
             busy={regenerate.isPending || generate.isPending}
           />
@@ -239,6 +252,16 @@ export default function AssetsPage() {
 function buildAssetName(typeLabel: string, prompt: string): string {
   const normalized = prompt.trim().replace(/\s+/g, " ");
   return normalized ? `${typeLabel} - ${normalized.slice(0, 24)}` : typeLabel;
+}
+
+function groupMediaCandidates(candidates: MediaCandidate[]) {
+  const map = new Map<string, MediaCandidate[]>();
+  for (const candidate of candidates) {
+    if (!candidate.targetKind || !candidate.targetId || !candidate.mediaKind) continue;
+    const key = `${candidate.targetKind}:${candidate.targetId}:${candidate.mediaKind}`;
+    map.set(key, [...(map.get(key) ?? []), candidate]);
+  }
+  return map;
 }
 
 function CreateAssetDialog({
@@ -453,10 +476,13 @@ function AssetCard({
   asset,
   ratio,
   derived,
+  assetCandidates,
+  derivedCandidatesById,
   selected,
   onToggle,
   onGenerate,
   onRegenerate,
+  onSelectCandidate,
   onOpenPreview,
   busy,
 }: {
@@ -464,10 +490,13 @@ function AssetCard({
   asset: Asset;
   ratio: string;
   derived: DerivedAsset[];
+  assetCandidates: MediaCandidate[];
+  derivedCandidatesById: Map<string, MediaCandidate[]>;
   selected: boolean;
   onToggle: () => void;
   onGenerate: () => void;
   onRegenerate: (prompt: string) => void;
+  onSelectCandidate: (candidateId: string) => void;
   onOpenPreview: () => void;
   busy: boolean;
 }) {
@@ -566,6 +595,15 @@ function AssetCard({
         )}
 
         {asset.errorReason && <p className="text-xs text-red-400">{asset.errorReason}</p>}
+        {media.kind === "image" && assetCandidates.length > 0 && (
+          <MediaCandidateStrip
+            projectId={projectId}
+            candidates={assetCandidates}
+            kind="image"
+            ratio={ratio}
+            onSelect={onSelectCandidate}
+          />
+        )}
         {media.kind === "audio" && (
           <MediaPreview
             projectId={projectId}
@@ -579,7 +617,10 @@ function AssetCard({
           <div className="border-t border-edge pt-2">
             <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">{t.derived}</p>
             {derived.map((d) => (
-              <div key={d.id} className="flex items-center gap-2 py-1 text-xs text-zinc-300">
+              <div
+                key={d.id}
+                className="flex flex-wrap items-center gap-2 py-1 text-xs text-zinc-300"
+              >
                 <MediaPreview
                   projectId={projectId}
                   src={d.generatedImagePath}
@@ -594,6 +635,17 @@ function AssetCard({
                 <span className="ml-auto">
                   <StateChip state={d.generationState} />
                 </span>
+                {(derivedCandidatesById.get(`derived_asset:${d.id}:image`) ?? []).length > 0 && (
+                  <div className="basis-full pl-12">
+                    <MediaCandidateStrip
+                      projectId={projectId}
+                      candidates={derivedCandidatesById.get(`derived_asset:${d.id}:image`) ?? []}
+                      kind="image"
+                      ratio={ratio}
+                      onSelect={onSelectCandidate}
+                    />
+                  </div>
+                )}
               </div>
             ))}
           </div>

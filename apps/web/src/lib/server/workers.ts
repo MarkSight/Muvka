@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import {
   type MarkArtLandDb,
   assets,
@@ -10,9 +11,12 @@ import {
   imageFlows,
   materializeForProvider,
   modelBindings,
+  novelMemory,
+  novels,
   providerConfigs,
   scriptEpisodeAssets,
   scriptEpisodes,
+  storyBible,
   storyboardAssets,
   storyboards,
   videoCandidates,
@@ -47,9 +51,19 @@ import {
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
-import { readFile } from "node:fs/promises";
 import { runComfyJob } from "./comfyClient";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
+import {
+  type NovelMemoryState,
+  emptyMemory,
+  formatMemoryForPrompt,
+  normalizeKeyFacts,
+  parseMemoryDelta,
+  reduceMemory,
+  synopsisNeedsCompression,
+} from "./novelMemory";
+import { skillSource } from "./skills";
+import { recordMediaCandidate } from "./mediaCandidates";
 import { storeBytes, storeRemoteAsset } from "./storage";
 import { directorStyleFragment, styleManualForProject } from "./styleManual";
 import { recordUnitUsage } from "./usage";
@@ -289,7 +303,10 @@ async function ensureCharacterSheetPrompt(
     concise: row.prompt,
   });
   if (polished && polished !== row.prompt) {
-    db.update(assets).set({ prompt: polished, updatedAt: now() }).where(eq(assets.id, assetId)).run();
+    db.update(assets)
+      .set({ prompt: polished, updatedAt: now() })
+      .where(eq(assets.id, assetId))
+      .run();
   }
 }
 
@@ -784,6 +801,17 @@ async function runImageGeneration(
     });
     const resultUrl = await dispatchJob(db, resolved, "image", intent, signal);
     target.finish(resultUrl);
+    recordMediaCandidate(db, {
+      projectId: task.projectId,
+      targetKind,
+      targetId: id,
+      mediaKind: "image",
+      filePath: resultUrl,
+      state: "succeeded",
+      prompt,
+      model: resolved.modelName,
+      select: true,
+    });
     recordUnitUsage(db, {
       projectId: task.projectId,
       source: `task:${task.type}`,
@@ -793,7 +821,19 @@ async function runImageGeneration(
       units: 1,
     });
   } catch (err) {
-    target.setState("failed", err instanceof Error ? err.message : String(err));
+    const reason = err instanceof Error ? err.message : String(err);
+    target.setState("failed", reason);
+    recordMediaCandidate(db, {
+      projectId: task.projectId,
+      targetKind,
+      targetId: id,
+      mediaKind: "image",
+      filePath: null,
+      state: "failed",
+      errorReason: reason,
+      prompt,
+      model: task.model ?? null,
+    });
     throw err;
   }
 }
@@ -1465,6 +1505,17 @@ async function runTtsGeneration(
       .set({ audioState: "succeeded", audioError: null, audioPath: filePath, updatedAt: now() })
       .where(eq(storyboards.id, storyboardId))
       .run();
+    recordMediaCandidate(db, {
+      projectId: task.projectId,
+      targetKind: "storyboard",
+      targetId: storyboardId,
+      mediaKind: "audio",
+      filePath,
+      state: "succeeded",
+      prompt: text,
+      model: resolved.modelName,
+      select: true,
+    });
     recordUnitUsage(db, {
       projectId: task.projectId,
       source: `task:${task.type}`,
@@ -1474,14 +1525,26 @@ async function runTtsGeneration(
       units: text.length,
     });
   } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
     db.update(storyboards)
       .set({
         audioState: "failed",
-        audioError: err instanceof Error ? err.message : String(err),
+        audioError: reason,
         updatedAt: now(),
       })
       .where(eq(storyboards.id, storyboardId))
       .run();
+    recordMediaCandidate(db, {
+      projectId: task.projectId,
+      targetKind: "storyboard",
+      targetId: storyboardId,
+      mediaKind: "audio",
+      filePath: null,
+      state: "failed",
+      errorReason: reason,
+      prompt: text,
+      model: task.model ?? null,
+    });
     throw err;
   }
 }

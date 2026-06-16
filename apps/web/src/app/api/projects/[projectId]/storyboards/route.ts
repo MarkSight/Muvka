@@ -1,6 +1,8 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { scriptEpisodes, storyboardAssets, storyboards } from "@markartland/db";
+import { ensureMediaCandidatesBackfilled } from "@/lib/server/mediaCandidates";
+import { ensureStoryboardRowsRepaired } from "@/lib/server/storyboardsMaintenance";
+import { mediaCandidates, scriptEpisodes, storyboardAssets, storyboards } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -17,6 +19,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const scriptEpisodeId = new URL(req.url).searchParams.get("scriptEpisodeId");
 
   const { db } = serverContext();
+  ensureStoryboardRowsRepaired(db);
+  ensureMediaCandidatesBackfilled(db);
   const rows = db
     .select()
     .from(storyboards)
@@ -45,8 +49,29 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
           .orderBy(asc(storyboardAssets.order))
           .all()
       : [];
+  const candidates =
+    rows.length > 0
+      ? db
+          .select()
+          .from(mediaCandidates)
+          .where(
+            and(
+              eq(mediaCandidates.projectId, projectId),
+              eq(mediaCandidates.targetKind, "storyboard"),
+              inArray(
+                mediaCandidates.targetId,
+                rows.map((r) => r.id),
+              ),
+            ),
+          )
+          .all()
+      : [];
 
-  return NextResponse.json({ storyboards: rows, storyboardAssets: assetLinks });
+  return NextResponse.json({
+    storyboards: rows,
+    storyboardAssets: assetLinks,
+    mediaCandidates: candidates,
+  });
 }
 
 const CreateBody = z.object({
