@@ -51,8 +51,12 @@ export type IntentRequest = z.infer<typeof IntentRequestSchema>;
 
 export const GenerationIntentSchema = z.object({
   modality: ModelKind,
-  /** the textual content / prompt for this item */
-  content: z.object({ text: z.string().default("") }).default({ text: "" }),
+  /** the textual content / prompt for this item. `negative` is the suppression
+   * prompt (the visual bible's negative template) for providers that accept one;
+   * empty means none. */
+  content: z
+    .object({ text: z.string().default(""), negative: z.string().optional() })
+    .default({ text: "" }),
   material: z.array(IntentMaterialSchema).default([]),
   request: IntentRequestSchema,
   aspect: z.string().nullable().default(null),

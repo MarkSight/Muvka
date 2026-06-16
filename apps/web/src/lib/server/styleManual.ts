@@ -2,10 +2,108 @@ import { type MarkArtLandDb, directorStyles, projects } from "@markartland/db";
 import { eq } from "drizzle-orm";
 import { skillSource } from "./skills";
 
+export type ArtManualAssetType = "character" | "scene" | "prop";
+
 /** Loosely compare identifiers across the artStyle ↔ skill-name slug gap
  * (e.g. "2d_flat_design" vs "style-2-d-flat-design"): drop everything but
  * lowercase letters and digits so separator/hyphenation differences vanish. */
 const normalize = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+const MANUAL_HEADINGS: Record<ArtManualAssetType, { base: RegExp; derivative: RegExp }> = {
+  character: {
+    base: /人物基础形象生成|人物(?:基础)?形象生成|角色(?:基础)?形象生成|art[_ -]?character(?![_ -]?derivative)/i,
+    derivative: /人物衍生资产生成|角色衍生资产生成|art[_ -]?character[_ -]?derivative/i,
+  },
+  prop: {
+    base: /道具图像生成|道具(?:设定)?图|art[_ -]?prop(?![_ -]?derivative)/i,
+    derivative: /道具衍生(?:状态|资产)?生成|art[_ -]?prop[_ -]?derivative/i,
+  },
+  scene: {
+    base: /场景图生成|场景主视图|art[_ -]?scene(?![_ -]?derivative)/i,
+    derivative: /场景衍生资产生成|art[_ -]?scene[_ -]?derivative/i,
+  },
+};
+
+const ANY_MANUAL_HEADING =
+  /人物基础形象生成|人物(?:基础)?形象生成|角色(?:基础)?形象生成|人物衍生资产生成|角色衍生资产生成|道具图像生成|道具(?:设定)?图|道具衍生(?:状态|资产)?生成|场景图生成|场景主视图|场景衍生资产生成|art[_ -]?(?:character|prop|scene)/i;
+
+function headingLine(line: string): string | null {
+  const match = line.match(/^#{1,3}\s+(.+?)\s*$/);
+  return match?.[1] ?? null;
+}
+
+/**
+ * Drop the agent-facing scaffolding the bundled SKILL.md carries for the
+ * orchestration agent — the `## Tool Mapping` table (legacy → core tool names)
+ * and the workspace-state notes that follow it. The image-prompt model only
+ * needs the visual bible (standard's `prefix.md` never includes this), so it is
+ * removed before the manual becomes a system prompt. Idempotent: a pack without
+ * the block is returned unchanged.
+ */
+export function stripAgentScaffolding(pack: string): string {
+  const lines = pack.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^##\s+Tool Mapping\b/i.test(l));
+  if (start < 0) return pack;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^#{1,6}\s/.test(lines[i] ?? "")) {
+      end = i;
+      break;
+    }
+  }
+  return [...lines.slice(0, start), ...lines.slice(end)].join("\n").trim();
+}
+
+/**
+ * Extract the standard-style per-object visual manual from a bundled style
+ * skill. The imported skills concatenate global style rules, asset manuals,
+ * and director/storyboard manuals into one file, while standard passes only
+ * `art_character` / `art_scene` / `art_prop` to the LLM. Keeping the global
+ * prelude and one matching section avoids cross-contamination between
+ * character sheets, prop sheets, scene images, and storyboard rules.
+ */
+export function extractArtManualSection(
+  pack: string,
+  type: ArtManualAssetType,
+  derivative: boolean,
+): string {
+  const cleaned = stripAgentScaffolding(pack);
+  const lines = cleaned.split(/\r?\n/);
+  const target = derivative ? MANUAL_HEADINGS[type].derivative : MANUAL_HEADINGS[type].base;
+  let start = -1;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const heading = headingLine(lines[i] ?? "");
+    if (heading && target.test(heading)) {
+      start = i;
+      break;
+    }
+  }
+
+  if (start < 0) return cleaned.trim();
+
+  let firstManual = start;
+  for (let i = 0; i < start; i += 1) {
+    const heading = headingLine(lines[i] ?? "");
+    if (heading && ANY_MANUAL_HEADING.test(heading)) {
+      firstManual = i;
+      break;
+    }
+  }
+
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const heading = headingLine(lines[i] ?? "");
+    if (heading && ANY_MANUAL_HEADING.test(heading)) {
+      end = i;
+      break;
+    }
+  }
+
+  const prelude = lines.slice(0, firstManual).join("\n").trim();
+  const section = lines.slice(start, end).join("\n").trim();
+  return [prelude, section].filter(Boolean).join("\n\n---\n\n");
+}
 
 /**
  * The full per-style art manual for a project's art style — i.e. the matching
@@ -33,6 +131,138 @@ export function styleManualForProject(db: MarkArtLandDb, projectId: string): str
     }
   }
   return null;
+}
+
+export function artManualForProject(
+  db: MarkArtLandDb,
+  projectId: string,
+  type: ArtManualAssetType,
+  derivative = false,
+): string | null {
+  const pack = styleManualForProject(db, projectId);
+  return pack ? extractArtManualSection(pack, type, derivative) : null;
+}
+
+/** The delivery aspect ratio for a project's final frames and videos. Stored on
+ * the project at creation (and surfaced in the UI), but until now never threaded
+ * into generation. Falls back to the product default so a blank value never
+ * silently becomes the provider's 16:9. */
+export function projectVideoRatio(db: MarkArtLandDb, projectId: string): string {
+  const project = db
+    .select({ videoRatio: projects.videoRatio })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get();
+  return project?.videoRatio?.trim() || "9:16";
+}
+
+/**
+ * The project art style's MANDATORY video visual-style tags — the visual-bible
+ * layer standard injects into every storyboard-frame and video prompt to anchor
+ * the look (e.g. live-action "real human actors photography … non-CGI
+ * non-rendered" vs "90s Japanese anime, hand-drawn cel animation …"). Without
+ * these the image/video model drifts to its default (cartoon) even on a
+ * live-action project.
+ *
+ * Parsed from the `# 视频提示词 · 视觉风格约束` section of the project's bundled
+ * `style-*` pack: the backtick-wrapped tag strings of the universal-English row
+ * (`通用多参模式（英文）`) and the Seedance Chinese row (`Seedance 2.0（中文）`).
+ * Returns nulls when no pack/section matches; `styleManualForProject` already
+ * substitutes the default pack for an empty artStyle.
+ */
+export function artStyleVideoTags(
+  db: MarkArtLandDb,
+  projectId: string,
+): { english: string | null; seedanceCn: string | null } {
+  const empty = { english: null, seedanceCn: null };
+  const pack = styleManualForProject(db, projectId);
+  if (!pack) return empty;
+
+  const lines = pack.split(/\r?\n/);
+  let start = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const heading = headingLine(lines[i] ?? "");
+    if (heading && /视频提示词.*视觉风格约束/.test(heading)) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return empty;
+
+  // Stop at the next heading so we only read this section's table.
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (headingLine(lines[i] ?? "")) {
+      end = i;
+      break;
+    }
+  }
+
+  const tagFromRow = (label: RegExp): string | null => {
+    for (let i = start + 1; i < end; i += 1) {
+      const line = lines[i] ?? "";
+      if (!label.test(line)) continue;
+      const tag = line.match(/`([^`]+)`/)?.[1]?.trim();
+      if (tag) return tag;
+    }
+    return null;
+  };
+
+  return {
+    english: tagFromRow(/通用多参模式（英文）/),
+    seedanceCn: tagFromRow(/Seedance\s*2\.0（中文）/),
+  };
+}
+
+/**
+ * The project art style's storyboard-frame anchors — the richer visual-bible
+ * layer standard's `director_storyboard` skill injects into every final frame
+ * (beyond the thin `art_storyboard_video` tag line):
+ *
+ * - `positive`: the English mode-B "quality lock" anchor (e.g. live-action:
+ *   `live-action cinematic photography, real human skin texture … no UI
+ *   elements`; 90s anime: `high-quality 90s anime style, clear line art …`).
+ *   Appended to the frame prompt to pin the medium and quality.
+ * - `negative`: the English mode-B negative template (`no 3D render, no CGI, no
+ *   2D cartoon, no anime …`). The strongest lever against style drift; only
+ *   reaches providers that accept a negative prompt (ComfyUI, some video APIs).
+ *
+ * Parsed from the pack's `固定风格锚定词` (quality-lock `模式B（英文）——默认：`
+ * row) and `负向词模板` (`模式B（英文）：` row). Returns nulls when the pack or a
+ * section is missing.
+ */
+export function artStyleAnchors(
+  db: MarkArtLandDb,
+  projectId: string,
+): { positive: string | null; negative: string | null } {
+  const empty = { positive: null, negative: null };
+  const pack = styleManualForProject(db, projectId);
+  if (!pack) return empty;
+  const lines = pack.split(/\r?\n/);
+
+  // The non-empty line following the first line matching `marker`, optionally
+  // only searching at/after the line matching `after`.
+  const lineAfter = (marker: RegExp, after?: RegExp): string | null => {
+    let from = 0;
+    if (after) {
+      const idx = lines.findIndex((l) => after.test(l));
+      if (idx < 0) return null;
+      from = idx;
+    }
+    for (let i = from; i < lines.length; i += 1) {
+      if (!marker.test(lines[i] ?? "")) continue;
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const text = (lines[j] ?? "").trim();
+        if (text) return text;
+      }
+    }
+    return null;
+  };
+
+  return {
+    positive: lineAfter(/模式B（英文）——默认：/),
+    negative: lineAfter(/模式B（英文）：/, /负向词模板/),
+  };
 }
 
 /**

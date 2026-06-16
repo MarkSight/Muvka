@@ -3,6 +3,7 @@
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Square } from "lucide-react";
 import { useParams } from "next/navigation";
 
 interface TaskRow {
@@ -34,9 +35,38 @@ export default function TasksPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks", projectId] }),
   });
 
+  const cancelTask = useMutation({
+    mutationFn: (taskId: string) =>
+      api(`/api/projects/${projectId}/tasks/${taskId}/cancel`, { method: "POST" }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks", projectId] }),
+  });
+
+  const cancelAll = useMutation({
+    mutationFn: () =>
+      api(`/api/projects/${projectId}/tasks`, {
+        method: "POST",
+        json: { action: "cancel_unfinished" },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks", projectId] }),
+  });
+
+  const hasUnfinished = tasks.data?.tasks.some(isUnfinished) ?? false;
+
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold text-white">{t.tasks}</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-lg font-semibold text-white">{t.tasks}</h1>
+        {hasUnfinished && (
+          <button
+            type="button"
+            className="btn-ghost inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 text-xs"
+            disabled={cancelAll.isPending}
+            onClick={() => cancelAll.mutate()}
+          >
+            <Square size={12} /> {t.stopAllTasks}
+          </button>
+        )}
+      </div>
       <div className="panel overflow-x-auto">
         <table className="w-full min-w-[760px] text-left text-xs">
           <thead className="text-zinc-500">
@@ -70,6 +100,16 @@ export default function TasksPage() {
                   {task.startTime ? new Date(task.startTime).toLocaleTimeString() : "—"}
                 </td>
                 <td className="w-28 px-3 py-2 text-right">
+                  {isUnfinished(task) && (
+                    <button
+                      type="button"
+                      className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
+                      disabled={cancelTask.isPending}
+                      onClick={() => cancelTask.mutate(task.id)}
+                    >
+                      <Square size={11} /> {t.stop}
+                    </button>
+                  )}
                   {task.state === "failed" && (
                     <button
                       type="button"
@@ -94,6 +134,10 @@ export default function TasksPage() {
       </div>
     </div>
   );
+}
+
+function isUnfinished(task: TaskRow) {
+  return task.state === "pending" || task.state === "running";
 }
 
 function StateChip({ state }: { state: string }) {

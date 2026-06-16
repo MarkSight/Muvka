@@ -53,6 +53,7 @@ import {
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { inferEpisodeCaptureRef } from "./agentCapture";
 import { readAgentSettings } from "./agentSettings";
+import { polishProjectAssetPrompt } from "./assetPrompt";
 import { serverContext } from "./context";
 import { defaultModelRefForTaskType } from "./defaultModels";
 import { buildRecordingLlmClient } from "./llm";
@@ -834,14 +835,26 @@ function stateAccess(projectId: string): ProjectStateAccess {
               .where(and(eq(assets.projectId, projectId), eq(assets.name, name)))
               .get();
             const id = existing?.id ?? newId("ast");
+            const type = String(row.type ?? existing?.type ?? "character");
+            const description =
+              row.description !== undefined
+                ? String(row.description)
+                : (existing?.description ?? "");
+            const rawPrompt =
+              row.prompt !== undefined ? String(row.prompt) : (existing?.prompt ?? "");
+            const prompt = await polishProjectAssetPrompt(db, projectId, {
+              type,
+              name,
+              description,
+              prompt: rawPrompt,
+              source: "agent_asset_prompt_polish",
+            });
             if (existing) {
               db.update(assets)
                 .set({
-                  ...(row.type !== undefined ? { type: String(row.type) } : {}),
-                  ...(row.description !== undefined
-                    ? { description: String(row.description) }
-                    : {}),
-                  ...(row.prompt !== undefined ? { prompt: String(row.prompt) } : {}),
+                  type,
+                  description,
+                  prompt,
                   updatedAt: timestamp,
                 })
                 .where(eq(assets.id, id))
@@ -851,10 +864,10 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 .values({
                   id,
                   projectId,
-                  type: String(row.type ?? "character"),
+                  type,
                   name,
-                  description: String(row.description ?? ""),
-                  prompt: String(row.prompt ?? ""),
+                  description,
+                  prompt,
                   createdAt: timestamp,
                   updatedAt: timestamp,
                 })
@@ -894,20 +907,36 @@ function stateAccess(projectId: string): ProjectStateAccess {
                   .get()?.id ?? "";
             }
             if (!name || !baseAssetId) continue;
+            const baseAsset = db.select().from(assets).where(eq(assets.id, baseAssetId)).get();
+            if (!baseAsset) continue;
             const existing = db
               .select()
               .from(derivedAssets)
               .where(and(eq(derivedAssets.baseAssetId, baseAssetId), eq(derivedAssets.name, name)))
               .get();
             const id = existing?.id ?? newId("dst");
+            const usageScenario =
+              row.usageScenario !== undefined
+                ? String(row.usageScenario)
+                : (existing?.usageScenario ?? "");
+            const rawPrompt =
+              row.prompt !== undefined ? String(row.prompt) : (existing?.prompt ?? "");
+            const prompt = await polishProjectAssetPrompt(db, projectId, {
+              type: baseAsset.type,
+              name: `${baseAsset.name} · ${name}`,
+              description: [baseAsset.description, usageScenario, rawPrompt]
+                .filter(Boolean)
+                .join("\n"),
+              prompt: rawPrompt,
+              derivative: true,
+              source: "agent_asset_prompt_polish",
+            });
             if (existing) {
               db.update(derivedAssets)
                 .set({
                   ...(row.kind !== undefined ? { kind: String(row.kind) } : {}),
-                  ...(row.prompt !== undefined ? { prompt: String(row.prompt) } : {}),
-                  ...(row.usageScenario !== undefined
-                    ? { usageScenario: String(row.usageScenario) }
-                    : {}),
+                  prompt,
+                  usageScenario,
                 })
                 .where(eq(derivedAssets.id, id))
                 .run();
@@ -919,8 +948,8 @@ function stateAccess(projectId: string): ProjectStateAccess {
                   baseAssetId,
                   kind: String(row.kind ?? "other"),
                   name,
-                  prompt: String(row.prompt ?? ""),
-                  usageScenario: String(row.usageScenario ?? ""),
+                  prompt,
+                  usageScenario,
                   createdAt: timestamp,
                 })
                 .run();
@@ -1011,6 +1040,18 @@ function stateAccess(projectId: string): ProjectStateAccess {
         payload: (input.payload as Record<string, unknown>) ?? {},
       });
       return { taskId: task.id, state: task.state };
+    },
+
+    async cancelTask(taskId) {
+      const task = taskCenter.get(taskId);
+      if (!task || task.projectId !== projectId) return { error: "not_found" };
+      taskCenter.cancel(taskId);
+      const updated = taskCenter.get(taskId);
+      return { taskId, state: updated?.state ?? task.state };
+    },
+
+    async cancelAllTasks() {
+      return taskCenter.cancelAll(projectId);
     },
 
     /**

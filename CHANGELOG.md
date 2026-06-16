@@ -2,6 +2,11 @@
 
 ## 2026-06-16
 
+- Added task cancellation from the task center through the agent, API, and Tasks page: agents can cancel one task or all unfinished project tasks, and the UI now exposes per-task Stop plus "Stop all unfinished" actions.
+- Reconnected project visual style manuals to asset, storyboard, and video generation: base and derived assets are polished through type-specific character/scene/prop manuals, storyboard frames append the style quality-lock anchor, and video prompts include art-style tags while stripping dialogue text into action-only cues to avoid burned-in subtitles.
+- Threaded negative/suppression prompts and project delivery ratios through the generation pipeline, including ComfyUI negative CLIP injection, vendor video negative-prompt fields, closest aspect-ratio snapping, 4:1 character sheets, 1:1 prop sheets, and project-ratio storyboard/video output.
+- Improved media and navigation performance by streaming local media with range/ETag support, lazy-decoding thumbnails, reducing canvas pan re-renders with a direct transform layer, and showing a localized project-stage loading state instead of a blank pane.
+- Changed local web/desktop startup to build once and run the production Next.js server by default, preserving direct `pnpm --filter @markartland/web dev` for hot-reload development.
 - Refined production UI media controls: global scrollbars are lighter and more rounded, storyboard/video candidate thumbnails can open the same enlarged preview as primary media, video previews use custom play/pause and full-width bottom progress controls instead of native browser controls, and enlarged previews only play after user interaction.
 - Split video-track batch actions into prompt and video workflows, with separate "select ungenerated" and "generate selected" controls, and moved "Build tracks from storyboards" into the video-track title row.
 - Fixed task rows showing `-` for model by resolving and storing the effective default model when generation/extraction tasks are queued, including project defaults, global bindings, and per-track video models.

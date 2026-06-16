@@ -81,6 +81,8 @@ export const ScalarFieldsSchema = z
   .object({
     model: z.string().default("model"),
     prompt: z.string().default("prompt"),
+    /** payload key for the negative/suppression prompt; empty = api has none. */
+    negative: z.string().default(""),
     aspect: z.string().default("aspect_ratio"),
     duration: z.string().default("duration"),
     resolution: z.string().default("resolution"),

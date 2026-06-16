@@ -49,6 +49,8 @@ function fakeState(): ProjectStateAccess {
     write: async () => ({ ok: true }),
     searchMemory: async () => [],
     createTask: async () => ({ taskId: "tsk_1" }),
+    cancelTask: async () => ({ cancelled: true }),
+    cancelAllTasks: async () => ({ cancelled: 2 }),
   };
 }
 
@@ -66,12 +68,50 @@ function makeRegistry() {
   return registry;
 }
 
+function toolContext(state: ProjectStateAccess) {
+  return {
+    projectId: "p1",
+    sessionId: "s1",
+    state,
+    enqueueInjection: () => {},
+    runSubagent: async () => "",
+  };
+}
+
 describe("FrozenPrompt", () => {
   it("is immutable and stable", () => {
     const p = makePrompt();
     expect(p.text).toContain("AVAILABLE SKILLS");
     expect(Object.isFrozen(p)).toBe(true);
     expect(makePrompt().text).toBe(p.text); // deterministic build
+  });
+});
+
+describe("core tools", () => {
+  it("lets the agent cancel one task or all unfinished tasks", async () => {
+    const calls: string[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      cancelTask: async (taskId) => {
+        calls.push(`one:${taskId}`);
+        return { taskId, state: "cancelled" };
+      },
+      cancelAllTasks: async () => {
+        calls.push("all");
+        return { cancelled: 2 };
+      },
+    };
+    const registry = makeRegistry();
+
+    expect(registry.get("cancel_task")?.description).toContain("Cancel");
+    expect(registry.get("cancel_all_tasks")?.description).toContain("Cancel");
+    await expect(
+      registry.execute("cancel_task", { taskId: "tsk_1" }, toolContext(state)),
+    ).resolves.toEqual({ taskId: "tsk_1", state: "cancelled" });
+    await expect(registry.execute("cancel_all_tasks", {}, toolContext(state))).resolves.toEqual({
+      cancelled: 2,
+    });
+    expect(calls).toEqual(["one:tsk_1", "all"]);
   });
 });
 

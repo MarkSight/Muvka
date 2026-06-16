@@ -13,3 +13,15 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
     .slice(0, 200);
   return NextResponse.json({ tasks: rows });
 }
+
+export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  const body = (await req.json().catch(() => ({}))) as { action?: string };
+  if (body.action !== "cancel_unfinished") {
+    return NextResponse.json({ error: "unsupported_action" }, { status: 400 });
+  }
+  const { taskCenter } = serverContext();
+  return NextResponse.json(taskCenter.cancelAll(projectId));
+}

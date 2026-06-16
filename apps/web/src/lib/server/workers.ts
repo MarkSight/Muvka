@@ -51,6 +51,12 @@ import {
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import {
+  ensureAssetPromptPolished,
+  ensureDerivedAssetPromptPolished,
+  isArtManualAssetType,
+  polishAssetImagePrompt,
+} from "./assetPrompt";
 import { runComfyJob } from "./comfyClient";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { recordMediaCandidate } from "./mediaCandidates";
@@ -65,7 +71,13 @@ import {
 } from "./novelMemory";
 import { skillSource } from "./skills";
 import { storeBytes, storeRemoteAsset } from "./storage";
-import { directorStyleFragment, styleManualForProject } from "./styleManual";
+import {
+  artManualForProject,
+  artStyleAnchors,
+  artStyleVideoTags,
+  directorStyleFragment,
+  projectVideoRatio,
+} from "./styleManual";
 import { recordUnitUsage } from "./usage";
 
 /**
@@ -749,105 +761,6 @@ Rules:
 
 const EXTRACTION_SOURCE_LIMIT = 12_000;
 
-const ASSET_TYPE_LABEL: Record<string, string> = {
-  character: "character",
-  scene: "scene",
-  prop: "prop",
-};
-
-/**
- * Produce the GOOD image prompt for a freshly extracted asset by running it
- * through the project's style manual — the link external reference has via
- * polishAssetsPrompt + getArtPrompt(art_skills, art_character|art_scene|art_prop).
- * The manual is the system prompt; the asset's name/description is the input;
- * the model returns the style-consistent prompt (4-view turnaround for
- * characters, etc.). Falls back to the concise extraction prompt — plus a
- * generic turnaround framing for characters — when no style pack matches or
- * the call fails, so a missing manual never blocks generation.
- */
-async function polishAssetImagePrompt(opts: {
-  llm: ReturnType<typeof buildRecordingLlmClient>;
-  model: string | undefined;
-  manual: string | null;
-  type: string;
-  name: string;
-  description: string;
-  concise: string;
-}): Promise<string> {
-  const fallback =
-    opts.type === "character"
-      ? `${CHARACTER_SHEET_FALLBACK_FRAMING}\n\nCharacter to depict: ${opts.concise || opts.description}`
-      : opts.concise || opts.description;
-
-  // Characters are ALWAYS rewritten into a turnaround sheet — via the project's
-  // style manual when one matches, otherwise a built-in character-sheet system
-  // prompt. This is what strips the original in-scene description down to a
-  // clean multi-view sheet; a plain prepend would leave the scene fighting the
-  // turnaround. Scenes/props are only polished when a style manual exists.
-  const manual = opts.manual ?? (opts.type === "character" ? CHARACTER_SHEET_SYSTEM : null);
-  if (!manual) return fallback;
-
-  const label = ASSET_TYPE_LABEL[opts.type] ?? opts.type;
-  try {
-    const response = await opts.llm.call({
-      system: manual,
-      messages: [
-        {
-          role: "user",
-          content: `Generate the image prompt for this ${label} following the manual's templates and rules. Output ONLY the prompt text.\n\n- name: ${opts.name}\n- description: ${opts.description || opts.concise}`,
-        },
-      ],
-      tools: [],
-      model: opts.model ?? undefined,
-    });
-    const text = response.text.trim();
-    return text || fallback;
-  } catch {
-    // Polishing is best-effort; never fail generation/extraction over it.
-    return fallback;
-  }
-}
-
-/** Heuristic: does this prompt already describe a multi-view turnaround sheet?
- * Used to avoid re-polishing an already-good character prompt. */
-function looksLikeTurnaround(prompt: string): boolean {
-  return /character design sheet|turnaround|multi-?view|\b(?:three|four)\s+views?\b|front view|side view|back view|三视图|四视图|多视图/i.test(
-    prompt,
-  );
-}
-
-/**
- * Ensure a character asset's stored prompt is a turnaround sheet before we
- * generate its image. Assets extracted before the style link existed (or with
- * a hand-written in-scene prompt) get rewritten once, persisted, and reused —
- * so existing characters produce the 4-view without needing re-extraction.
- */
-async function ensureCharacterSheetPrompt(
-  db: MarkArtLandDb,
-  assetId: string,
-  projectId: string,
-): Promise<void> {
-  const row = db.select().from(assets).where(eq(assets.id, assetId)).get();
-  if (!row || row.type !== "character") return;
-  if (looksLikeTurnaround(row.prompt)) return;
-
-  const polished = await polishAssetImagePrompt({
-    llm: buildRecordingLlmClient(db, projectId, "task:asset_prompt_polish"),
-    model: defaultTextModelName(db, projectId) ?? undefined,
-    manual: styleManualForProject(db, projectId),
-    type: "character",
-    name: row.name,
-    description: row.description,
-    concise: row.prompt,
-  });
-  if (polished && polished !== row.prompt) {
-    db.update(assets)
-      .set({ prompt: polished, updatedAt: now() })
-      .where(eq(assets.id, assetId))
-      .run();
-  }
-}
-
 /**
  * Extract base assets from one or more script episodes. Assets stay
  * project-scoped and deduplicated by name; per-episode usage is recorded in
@@ -928,10 +841,6 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
     const rows = parseJsonArray(response.text);
     if (rows.length === 0) throw new Error("Model returned no extractable assets");
 
-    // The project's style manual (a "style-*" skill pack) is the visual manual
-    // we polish each new asset's prompt through — the same link external reference has.
-    const styleManual = styleManualForProject(db, task.projectId);
-
     const existing = new Map(
       db
         .select({ id: assets.id, name: assets.name })
@@ -944,7 +853,7 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
     for (const row of rows) {
       const name = String(row.name ?? "").trim();
       const type = String(row.type ?? "");
-      if (!name || !["character", "scene", "prop"].includes(type)) continue;
+      if (!name || !isArtManualAssetType(type)) continue;
 
       let assetId = existing.get(name);
       if (!assetId) {
@@ -952,7 +861,7 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
         const imagePrompt = await polishAssetImagePrompt({
           llm,
           model: model ?? undefined,
-          manual: styleManual,
+          manual: artManualForProject(db, task.projectId, type),
           type,
           name,
           description,
@@ -1233,6 +1142,7 @@ async function dispatchVendorVideo(
   const params: VideoJobParams = {
     modelName: resolved.modelName,
     prompt: intent.content.text,
+    ...(intent.content.negative ? { negativePrompt: intent.content.negative } : {}),
     firstFrame,
     lastFrame,
     durationSec: intent.durationSec ?? model.durations[0] ?? 5,
@@ -1297,13 +1207,13 @@ async function runImageGeneration(
   const id = task.relatedObject?.id;
   if (!id) throw new Error("Task has no related object");
 
-  // A base character image must be a turnaround sheet — rewrite the stored
-  // prompt once if it isn't yet (handles assets extracted before the style
-  // link, and characters with hand-written in-scene prompts). Skipped for
-  // instruction edits, which refine the existing result as-is.
+  // Base and derived assets must be object-level design prompts, not in-scene
+  // storyboard prose. Rewrite stale/manual prompts once before image creation.
   const isEdit = typeof task.payload.instruction === "string" && task.payload.instruction.trim();
   if (targetKind === "asset" && !isEdit) {
-    await ensureCharacterSheetPrompt(db, id, task.projectId);
+    await ensureAssetPromptPolished(db, id, task.projectId);
+  } else if (targetKind === "derived_asset" && !isEdit) {
+    await ensureDerivedAssetPromptPolished(db, id, task.projectId);
   }
 
   const target = imageTarget(db, targetKind, id);
@@ -1329,7 +1239,7 @@ async function runImageGeneration(
     const resolved = resolveJobProvider(db, "image", task.model);
     const intent = GenerationIntentSchema.parse({
       modality: "image",
-      content: { text: prompt },
+      content: { text: prompt, negative: target.negative?.() ?? "" },
       aspect: target.aspect?.() ?? null,
       material: referenceImages.map((ref) => ({
         role: "identity_ref",
@@ -1450,48 +1360,22 @@ function storyboardReferenceMaterial(
 }
 
 /**
- * Generic turnaround framing for a base CHARACTER asset, used as a FALLBACK
- * only when the project's art style has no matching style pack to polish with.
- * clean neutral background, not an in-scene illustration.
+ * Reference design-sheet canvas per asset type, matching standard's per-manual
+ * 画面比例 recommendation: a 4-view character turnaround needs an ultra-wide
+ * 4:1 (providers that cap snap it to 16:9); a prop still-life is square 1:1; a
+ * scene key visual is 16:9. ComfyUI ignores aspect (uses the workflow's latent
+ * size). Derived sheets follow their base asset's type.
  */
-const CHARACTER_SHEET_FALLBACK_FRAMING = [
-  "Character design sheet / turnaround of a SINGLE character.",
-  "One canvas, four views of the exact same person side by side, evenly spaced and clearly separated, left to right:",
-  "(1) portrait close-up, front-facing, from the top of the head to the collarbone, head uncropped, face filling most of the panel;",
-  "(2) front view, full body from head to toe;",
-  "(3) side (profile) view, full body from head to toe;",
-  "(4) back view, full body from head to toe.",
-  "Never crop the head or the feet in any full-body view.",
-  "Identical face, hairstyle, body proportions, and outfit across all four views; natural standing pose, arms relaxed, neutral expression.",
-  "Plain even light-grey studio background (#E8E8E8), soft uniform frontal-plus-side lighting, no hard shadows.",
-  "No scenery, no extra props, no accessories beyond the character, and no text, labels, or watermarks.",
-].join(" ");
-
-/** Wide canvas so the four side-by-side views are not squashed. */
-const CHARACTER_SHEET_ASPECT = "16:9";
-
-/**
- * Built-in character-sheet visual manual — the fallback "art_character" used to
- * rewrite a character into a turnaround when the project's art style has no
- * any scene/location from the input and output a clean multi-view sheet.
- */
-const CHARACTER_SHEET_SYSTEM = `You write a single image-generation prompt for a CHARACTER DESIGN SHEET (turnaround) of ONE character.
-
-Rules:
-- Output ONLY the prompt text — no explanation, headings, or quotes.
-- Use ONLY the character's own appearance (face, hair, body, outfit). DISCARD any scene, location, background, action, or other characters mentioned in the input — those never belong on a turnaround.
-- The sheet shows the EXACT SAME person in four views, side by side on one canvas, evenly spaced and clearly separated, left to right:
-  1) portrait close-up, front-facing, from the top of the head to the collarbone, head uncropped, face filling most of the panel;
-  2) front view, full body from head to toe;
-  3) side (profile) view, full body from head to toe;
-  4) back view, full body from head to toe.
-- Never crop the head or feet in any full-body view.
-- Identical face, hairstyle, body proportions, and outfit across all four views; natural standing pose, arms relaxed, neutral expression.
-- Plain even light-grey studio background (#E8E8E8), soft uniform lighting, no hard shadows.
-- No scenery, no extra props or accessories beyond the character, and no text, labels, or watermarks.`;
+function sheetAspectForType(type: string): string {
+  if (type === "character") return "4:1";
+  if (type === "prop") return "1:1";
+  return "16:9";
+}
 
 interface ImageTargetHandle {
   prompt: () => string;
+  /** suppression prompt (visual-bible negative template), for providers that accept one */
+  negative?: () => string | null;
   /** preferred aspect ratio for this target, or null to use the provider default */
   aspect?: () => string | null;
   /** ordered identity reference images fed to the image model */
@@ -1512,7 +1396,8 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
         // The stored prompt is already polished through the style manual at
         // extraction time (or carries the fallback framing); use it verbatim.
         prompt: () => row.prompt || row.description,
-        aspect: () => (row.type === "character" ? CHARACTER_SHEET_ASPECT : null),
+        negative: () => artStyleAnchors(db, row.projectId).negative,
+        aspect: () => sheetAspectForType(row.type),
         currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
         setState: (state: string, error: string | null) =>
           db
@@ -1536,8 +1421,15 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
     case "derived_asset": {
       const row = db.select().from(derivedAssets).where(eq(derivedAssets.id, id)).get();
       if (!row) throw new Error(`Derived asset not found: ${id}`);
+      const baseType =
+        db.select({ type: assets.type }).from(assets).where(eq(assets.id, row.baseAssetId)).get()
+          ?.type ?? "character";
       return {
         prompt: () => row.prompt,
+        negative: () => artStyleAnchors(db, row.projectId).negative,
+        // Derived sheets share their base asset's canvas (costume turnaround
+        // 4:1, prop state 1:1, scene variant 16:9).
+        aspect: () => sheetAspectForType(baseType),
         currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
         setState: (state: string, error: string | null) =>
           db
@@ -1559,12 +1451,23 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       return {
         prompt: () => {
           const refs = storyboardReferenceMaterial(db, id).refs;
-          return compileStoryboardImagePrompt({
+          const compiled = compileStoryboardImagePrompt({
             prompt: row.visualPrompt,
             refs,
             catalog: assetMentionCatalog(db, row.projectId),
           }).prompt;
+          // Append the project art style's quality-lock anchor (standard places
+          // it at the prompt tail) so the frame does not drift to the image
+          // model's default look (cartoon).
+          const anchor = artStyleAnchors(db, row.projectId).positive;
+          return anchor ? `${compiled}, ${anchor}` : compiled;
         },
+        // The negative template actively suppresses the wrong medium (3D/CG/
+        // cartoon); reaches ComfyUI today, ignored by apis without a negative.
+        negative: () => artStyleAnchors(db, row.projectId).negative,
+        // Storyboard frames are the delivered shots — they follow the project
+        // ratio (default 9:16), unlike the wide reference design sheets.
+        aspect: () => projectVideoRatio(db, row.projectId),
         referenceImages: () => storyboardReferenceMaterial(db, id).material,
         currentImage: () => row.imagePath,
         setState: (state: string, error: string | null) =>
@@ -1592,6 +1495,7 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       if (!row) throw new Error(`Image flow not found: ${id}`);
       return {
         prompt: () => row.prompt,
+        aspect: () => row.aspectRatio,
         currentImage: () => row.resultImagePath,
         setState: (state: string, error: string | null) =>
           db
@@ -1653,9 +1557,12 @@ async function runVideoGeneration(
     }
     const intent = GenerationIntentSchema.parse({
       modality: "video",
-      content: { text: track.prompt },
+      content: { text: track.prompt, negative: artStyleAnchors(db, task.projectId).negative ?? "" },
       material: images.map((value) => ({ role: "identity_ref", value })),
       durationSec: track.durationSec > 0 ? track.durationSec : null,
+      // Final videos follow the project's delivery ratio (default 9:16), not the
+      // provider's 16:9 fallback.
+      aspect: projectVideoRatio(db, task.projectId),
     });
     const resultUrl = await dispatchJob(db, resolved, "video", intent, signal);
 
@@ -1825,10 +1732,15 @@ function buildTrackVideoPrompt(
   const firstFramePath = firstRow?.imagePath ?? track.storyboardImagePath;
   const lastFramePath = (rows.length > 1 ? lastRow?.imagePath : null) ?? track.lastFrameImagePath;
 
-  // Visual-style fragment from the project's bound director style, prepended to
-  // each segment so video prompts carry the project's look (reconnects style to
-  // video generation without altering the per-model prompt format).
-  const styleFragment = directorStyleFragment(db, task.projectId) ?? undefined;
+  // Visual-style fragment prepended to each segment so video prompts carry the
+  // project's look. Two layers, both optional: the art style's MANDATORY video
+  // visual-style tags (the visual bible — Seedance's Chinese tags for that
+  // format, otherwise the universal-English tags) anchor the medium (live-action
+  // vs cel anime, etc.); the bound director style adds optional flavour on top.
+  const videoTags = artStyleVideoTags(db, task.projectId);
+  const artTags = format === "seedance_2" ? videoTags.seedanceCn : videoTags.english;
+  const styleFragment =
+    [artTags, directorStyleFragment(db, task.projectId)].filter(Boolean).join(", ") || undefined;
 
   // One prompt segment per storyboard row, in track order; identity
   // references come from each row's ordered storyboard_assets join.

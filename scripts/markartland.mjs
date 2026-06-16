@@ -238,7 +238,15 @@ function installWorkspace() {
 function startWeb() {
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
-  pnpm(["--filter", "@markartland/web", "dev"]);
+  // Run a production build + `next start`, never `next dev`. Dev mode compiles
+  // each route on demand (a ~0.7s stall the first time you open a page) and
+  // ships ~15 MB of unminified JS per page, which is what made navigating feel
+  // sluggish. A prod build is pre-compiled and minified (~130 KB/page), so
+  // pages open near-instantly. Turbo caches the build, so this only does real
+  // work on the first run or after source changes. Developers who want hot
+  // reload can still run `pnpm --filter @markartland/web dev` directly.
+  pnpm(["build"]);
+  pnpm(["--filter", "@markartland/web", "start"]);
 }
 
 function sleep(ms) {
@@ -263,7 +271,11 @@ async function startDesktop() {
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
   ensureElectronInstalled();
-  const web = spawnPnpm(["--filter", "@markartland/web", "dev"]);
+  // Build everything for production first (turbo-cached: only real work on the
+  // first run or after changes), then host it with `next start`. This is the
+  // fix for sluggish page switching — see startWeb for the full reasoning.
+  pnpm(["build"]);
+  const web = spawnPnpm(["--filter", "@markartland/web", "start"]);
   const stopWeb = () => {
     if (!web.killed) web.kill();
   };
@@ -271,7 +283,6 @@ async function startDesktop() {
   process.once("SIGTERM", stopWeb);
   try {
     await waitForWeb();
-    pnpm(["--filter", "@markartland/desktop", "build"]);
     pnpm(["--filter", "@markartland/desktop", "dev"]);
   } finally {
     stopWeb();

@@ -128,6 +128,22 @@ export function buildCoreTools(): ToolDef<any>[] {
       execute: (args, ctx) => ctx.state.createTask(args),
     },
     {
+      name: "cancel_task",
+      description:
+        "Cancel a single asynchronous task by id. This stops pending or running tasks; completed, failed, or already-cancelled tasks are left unchanged.",
+      parameters: z.object({
+        taskId: z.string(),
+      }),
+      execute: (args, ctx) => ctx.state.cancelTask(args.taskId),
+    },
+    {
+      name: "cancel_all_tasks",
+      description:
+        "Cancel all unfinished asynchronous tasks in the current project. Unfinished means pending or running; completed, failed, and already-cancelled tasks are left unchanged.",
+      parameters: z.object({}),
+      execute: (_args, ctx) => ctx.state.cancelAllTasks(),
+    },
+    {
       name: "manage_todos",
       description: "Maintain the working todo list for the current creative goal.",
       parameters: z.object({

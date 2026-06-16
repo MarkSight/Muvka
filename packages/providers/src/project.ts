@@ -51,7 +51,20 @@ function encode(items: IntentMaterial[], as: ContractSlot["as"]): unknown {
   }
 }
 
-/** Snap an aspect ratio into the api's allowed set (exact, else first allowed). */
+/** Parse a "w:h" ratio to its numeric value; null when unparseable. */
+function ratioValue(ratio: string): number | null {
+  const [w, h] = ratio.split(":").map(Number);
+  if (!w || !h || !Number.isFinite(w) || !Number.isFinite(h)) return null;
+  return w / h;
+}
+
+/**
+ * Snap an aspect ratio into the api's allowed set: exact when supported, else
+ * the numerically CLOSEST allowed ratio (not just the first). This matters when
+ * a target asks for a ratio the api lacks — e.g. a 4:1 character turnaround
+ * against {1:1,9:16,16:9,3:4,4:3} snaps to 16:9, the widest available, instead
+ * of a square. Falls back to the first allowed only when ratios can't be parsed.
+ */
 function snapAspect(
   requested: string | null,
   allowed: string[],
@@ -59,7 +72,20 @@ function snapAspect(
 ): string | undefined {
   if (allowed.length === 0) return requested ?? undefined;
   if (requested && allowed.includes(requested)) return requested;
-  const fallback = allowed[0];
+  const want = requested ? ratioValue(requested) : null;
+  let fallback = allowed[0];
+  if (want !== null) {
+    let best = Number.POSITIVE_INFINITY;
+    for (const candidate of allowed) {
+      const value = ratioValue(candidate);
+      if (value === null) continue;
+      const distance = Math.abs(value - want);
+      if (distance < best) {
+        best = distance;
+        fallback = candidate;
+      }
+    }
+  }
   if (requested) coercions.push(`aspect ${requested} not supported, using ${fallback}`);
   return fallback;
 }
@@ -149,6 +175,9 @@ export function project(intent: GenerationIntent, contract: InputContract): Proj
 
   // 3. scalars: prompt passthrough + snapped value domains
   payload[sf.prompt] = intent.content.text;
+  // Negative prompt only when this api declares a field for one AND we have one;
+  // apis without a negative slot (most async image apis) simply never see it.
+  if (sf.negative && intent.content.negative) payload[sf.negative] = intent.content.negative;
   const aspect = snapAspect(intent.aspect, contract.aspectRatios, coercions);
   if (aspect !== undefined) payload[sf.aspect] = aspect;
   const dr = snapDurationResolution(intent, contract, coercions);

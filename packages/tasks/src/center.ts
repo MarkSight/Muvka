@@ -155,6 +155,13 @@ export class TaskCenter {
     this.inFlight.get(id)?.controller.abort();
   }
 
+  /** Cancel every unfinished task in one project (pending + running only). */
+  cancelAll(projectId: string): { cancelled: number } {
+    const unfinished = this.list(projectId, ["pending", "running"]);
+    for (const task of unfinished) this.cancel(task.id);
+    return { cancelled: unfinished.length };
+  }
+
   start(): void {
     if (this.timer) return;
     // Restart recovery: any row still "running" was orphaned by a process exit

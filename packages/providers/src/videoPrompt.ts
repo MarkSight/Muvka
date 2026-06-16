@@ -54,10 +54,21 @@ const CAMERA_TEXT: Record<string, string> = {
   zoom_out: "camera zooms out",
 };
 
-function dialogueLines(desc: VideoDesc): string[] {
-  return desc.dialogue.map((d) =>
-    d.kind === "narration" ? `Narration: "${d.line}"` : `${d.speaker}: "${d.line}"`,
-  );
+const NO_ONSCREEN_TEXT = "no subtitles, no captions, no watermark, no title overlay, no UI text";
+
+function dialogueActionLines(desc: VideoDesc): string[] {
+  const lines = desc.dialogue
+    .map((d) => {
+      if (d.kind === "narration") return "narration voiceover is present";
+      if (d.kind === "inner_voice") {
+        const speaker = d.speaker?.trim();
+        return speaker ? `${speaker} has inner voiceover` : "inner voiceover is present";
+      }
+      const speaker = d.speaker?.trim();
+      return speaker ? `${speaker} speaks` : "a character speaks";
+    })
+    .filter((line) => line.length > 0);
+  return [...new Set(lines)];
 }
 
 function corePromptParts(input: VideoPromptInput, includeAppearance: boolean): string[] {
@@ -76,9 +87,10 @@ function corePromptParts(input: VideoPromptInput, includeAppearance: boolean): s
   if (desc.characterAction) parts.push(`Action: ${desc.characterAction}`);
   if (desc.emotion) parts.push(`Emotion: ${desc.emotion}`);
   if (includeAppearance && desc.lighting) parts.push(`Lighting: ${desc.lighting}`);
-  const lines = dialogueLines(desc);
-  if (lines.length > 0) parts.push(lines.join(" "));
+  const lines = dialogueActionLines(desc);
+  if (lines.length > 0) parts.push(`Dialogue action: ${lines.join(", ")}`);
   if (desc.soundEffects.length > 0) parts.push(`SFX: ${desc.soundEffects.join(", ")}`);
+  parts.push(NO_ONSCREEN_TEXT);
   return parts;
 }
 
@@ -128,8 +140,9 @@ export function buildVideoPrompt(
         input.desc.characterAction ? `action: ${input.desc.characterAction}` : "",
         input.desc.emotion ? `mood: ${input.desc.emotion}` : "",
         input.desc.lighting ? `lighting: ${input.desc.lighting}` : "",
-        ...dialogueLines(input.desc),
+        ...dialogueActionLines(input.desc).map((line) => `dialogue action: ${line}`),
         input.desc.soundEffects.length > 0 ? `sfx: ${input.desc.soundEffects.join(", ")}` : "",
+        NO_ONSCREEN_TEXT,
       ].filter((s) => s.length > 0);
       const style = input.styleFragment ? `${input.styleFragment} -- ` : "";
       return {
@@ -147,6 +160,8 @@ export function buildVideoPrompt(
         CAMERA_TEXT[input.desc.cameraMovement] ?? "static camera",
         input.desc.characterAction,
         input.desc.emotion ? `${input.desc.emotion} mood` : "",
+        ...dialogueActionLines(input.desc).map((line) => `dialogue action: ${line}`),
+        NO_ONSCREEN_TEXT,
       ]
         .filter((s) => s && s.length > 0)
         .join(", ");

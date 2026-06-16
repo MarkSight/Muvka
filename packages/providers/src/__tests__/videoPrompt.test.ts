@@ -37,7 +37,10 @@ describe("buildVideoPrompt", () => {
     expect(built.prompt).toContain("[Image 1] is Lin Yan.");
     expect(built.prompt).toContain("close-up");
     expect(built.prompt).toContain("camera pushes in");
-    expect(built.prompt).toContain('Lin Yan: "You came."');
+    expect(built.prompt).toContain("Dialogue action: Lin Yan speaks");
+    expect(built.prompt).toContain("no subtitles");
+    expect(built.prompt).not.toContain("You came");
+    expect(built.prompt).not.toContain('"');
     expect(built.prompt).toContain("SFX: rain, distant thunder");
   });
 
@@ -66,6 +69,8 @@ describe("buildVideoPrompt", () => {
     });
     expect(built.prompt).toContain(" -- ");
     expect(built.prompt).toContain("subjects: Lin Yan, City rooftop");
+    expect(built.prompt).toContain("dialogue action: Lin Yan speaks");
+    expect(built.prompt).not.toContain("You came");
     expect(built.prompt).toContain("sfx: rain, distant thunder");
   });
 

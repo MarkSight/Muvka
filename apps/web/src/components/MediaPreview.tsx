@@ -120,6 +120,11 @@ export function MediaPreview({
           <img
             src={url}
             alt={alt ?? ""}
+            // Grids (assets, production, canvas) can hold dozens of full-res
+            // images. Lazy + async decode keeps offscreen thumbnails from all
+            // downloading and decoding on the main thread at once.
+            loading="lazy"
+            decoding="async"
             className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : ""}`}
             onError={() => setFailed(true)}
             onClick={onClick}

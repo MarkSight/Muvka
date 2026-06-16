@@ -108,6 +108,49 @@ describe("TaskCenter", () => {
     expect(center.get(a.id)?.state).toBe("cancelled");
     expect(center.list("p1", ["cancelled"])).toHaveLength(1);
   });
+
+  it("cancels all unfinished tasks in one project only", async () => {
+    const db = makeDb();
+    const center = new TaskCenter(db);
+
+    const running = center.create({ projectId: "p1", type: "export" });
+    const pending = center.create({ projectId: "p1", type: "export" });
+    const failed = center.create({
+      projectId: "p1",
+      type: "asset_image_generation",
+      maxRetries: 0,
+    });
+    const succeeded = center.create({ projectId: "p1", type: "voice_binding" });
+    const cancelled = center.create({ projectId: "p1", type: "video_generation" });
+    const otherProject = center.create({ projectId: "p2", type: "export" });
+
+    db.update(tasks)
+      .set({ state: "running", startTime: now() })
+      .where(eq(tasks.id, running.id))
+      .run();
+    db.update(tasks)
+      .set({ state: "failed", failureReason: "no provider" })
+      .where(eq(tasks.id, failed.id))
+      .run();
+    db.update(tasks)
+      .set({ state: "succeeded", endTime: now() })
+      .where(eq(tasks.id, succeeded.id))
+      .run();
+    db.update(tasks)
+      .set({ state: "cancelled", endTime: now() })
+      .where(eq(tasks.id, cancelled.id))
+      .run();
+
+    const result = center.cancelAll("p1");
+
+    expect(result.cancelled).toBe(2);
+    expect(center.get(running.id)?.state).toBe("cancelled");
+    expect(center.get(pending.id)?.state).toBe("cancelled");
+    expect(center.get(failed.id)?.state).toBe("failed");
+    expect(center.get(succeeded.id)?.state).toBe("succeeded");
+    expect(center.get(cancelled.id)?.state).toBe("cancelled");
+    expect(center.get(otherProject.id)?.state).toBe("pending");
+  });
 });
 
 /** Build a center whose pool policy is fully controllable from the test. */

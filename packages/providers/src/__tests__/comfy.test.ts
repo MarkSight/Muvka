@@ -273,6 +273,52 @@ describe("applyWorkflowInputs — inject without mutating the original", () => {
     expect(out["164"]?.inputs.image).toBe("y.png");
     expect(out["179"]?.inputs.image).toBe("z.png");
   });
+
+  it("injects the negative prompt at the detected negative CLIP node", () => {
+    const m = analyzeComfyWorkflow(videoGraph);
+    const out = applyWorkflowInputs(videoGraph, m, {
+      prompt: "a girl smiles",
+      negativePrompt: "no 3D render, no anime",
+    });
+    expect(out["15"]?.inputs.text).toBe("no 3D render, no anime");
+    // original untouched
+    expect(videoGraph["15"]?.inputs.text).toBe("blurry");
+  });
+});
+
+describe("negative prompt — end to end through the projector", () => {
+  it("forwards content.negative to payload when the workflow has a negative node", () => {
+    const contract = inputContractFromComfy(analyzeComfyWorkflow(videoGraph));
+    expect(contract.scalarFields.negative).toBe("negative");
+    const intent = GenerationIntentSchema.parse({
+      modality: "video",
+      content: { text: "a shot", negative: "no 3D render, no CGI" },
+    });
+    expect(project(intent, contract).payload.negative).toBe("no 3D render, no CGI");
+  });
+
+  it("never emits a negative key for a workflow with no negative CLIP node", () => {
+    const noNegGraph: ComfyGraph = {
+      "1": {
+        class_type: "CLIPTextEncode",
+        inputs: { text: "old", clip: ["8", 0] },
+        _meta: { title: "CLIP Text Encode (Positive Prompt)" },
+      },
+      "2": {
+        class_type: "KSampler",
+        inputs: { positive: ["1", 0], negative: ["1", 0] },
+        _meta: { title: "KSampler" },
+      },
+      "3": { class_type: "SaveImage", inputs: { images: ["2", 0] }, _meta: { title: "Save" } },
+    };
+    const contract = inputContractFromComfy(analyzeComfyWorkflow(noNegGraph));
+    expect(contract.scalarFields.negative).toBe("");
+    const intent = GenerationIntentSchema.parse({
+      modality: "image",
+      content: { text: "a shot", negative: "no 3D render" },
+    });
+    expect(project(intent, contract).payload).not.toHaveProperty("negative");
+  });
 });
 
 describe("extractComfyOutput + comfyViewUrl — read the result file", () => {

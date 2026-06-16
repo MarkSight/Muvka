@@ -240,6 +240,9 @@ export function inputContractFromComfy(mapping: ComfyWorkflowMapping): InputCont
   const adaptable = mapping.referenceChain !== undefined;
   return InputContractSchema.parse({
     kind: mapping.kind,
+    // Expose a negative slot only when the workflow actually has a negative CLIP
+    // node, so the projector forwards the suppression prompt to runComfyJob.
+    scalarFields: mapping.negativePath ? { negative: "negative" } : {},
     slots:
       capacity > 0
         ? [
@@ -273,6 +276,8 @@ export function setByPath(graph: ComfyGraph, path: string, value: unknown): void
 
 export interface ComfyInjectValues {
   prompt?: string;
+  /** suppression prompt for the workflow's negative CLIP node, when present */
+  negativePrompt?: string;
   /** uploaded ComfyUI filenames, in reference order */
   imageNames?: string[];
   durationSec?: number;
@@ -290,6 +295,9 @@ export function applyWorkflowInputs(
 ): ComfyGraph {
   const clone = structuredClone(graph);
   if (values.prompt && mapping.promptPath) setByPath(clone, mapping.promptPath, values.prompt);
+  if (values.negativePrompt && mapping.negativePath) {
+    setByPath(clone, mapping.negativePath, values.negativePrompt);
+  }
 
   const names = values.imageNames ?? [];
   const chain = mapping.referenceChain;

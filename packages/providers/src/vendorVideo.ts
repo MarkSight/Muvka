@@ -19,6 +19,8 @@ export type VendorVideoTransport =
 export interface VideoJobParams {
   modelName: string;
   prompt: string;
+  /** suppression prompt (visual-bible negative template); omitted when empty. */
+  negativePrompt?: string;
   /** ordered image inputs (base64 data URL or public URL) */
   firstFrame?: string;
   lastFrame?: string;
@@ -131,6 +133,7 @@ export function buildSeedanceBody(p: VideoJobParams): Record<string, unknown> {
     resolution: p.resolution,
     generate_audio: p.generateAudio,
     watermark: false,
+    ...(p.negativePrompt ? { negative_prompt: p.negativePrompt } : {}),
   };
 }
 
@@ -187,7 +190,11 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
     return { done: false };
   });
   // file_id → download URL
-  const file = await getJson(r, `/v1/files/retrieve?file_id=${encodeURIComponent(fileId)}`, headers);
+  const file = await getJson(
+    r,
+    `/v1/files/retrieve?file_id=${encodeURIComponent(fileId)}`,
+    headers,
+  );
   const url = str(obj(file.file).download_url);
   if (!url) throw new Error("Hailuo: file retrieve returned no download URL");
   return url;
@@ -211,6 +218,7 @@ export function buildViduRequest(p: VideoJobParams): {
     resolution: p.resolution,
     aspect_ratio: p.aspect,
   };
+  if (p.negativePrompt) body.negative_prompt = p.negativePrompt;
   if (images.length > 0) body.images = images;
   return { path, body };
 }
@@ -249,7 +257,11 @@ export function buildWanBody(p: VideoJobParams): Record<string, unknown> {
   return {
     model: p.modelName,
     input,
-    parameters: { resolution: p.resolution, duration: p.durationSec },
+    parameters: {
+      resolution: p.resolution,
+      duration: p.durationSec,
+      ...(p.negativePrompt ? { negative_prompt: p.negativePrompt } : {}),
+    },
   };
 }
 

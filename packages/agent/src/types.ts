@@ -79,6 +79,8 @@ export interface ProjectStateAccess {
   write(kind: string, data: Record<string, unknown>): Promise<unknown>;
   searchMemory(query: string): Promise<unknown>;
   createTask(input: Record<string, unknown>): Promise<unknown>;
+  cancelTask(taskId: string): Promise<unknown>;
+  cancelAllTasks(): Promise<unknown>;
   /**
    * Optional: parse XML-tagged workspace outputs (<storySkeleton>,
    * <adaptationStrategy>, <scriptItem name="…">, …) out of assistant text

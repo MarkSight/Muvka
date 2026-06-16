@@ -110,6 +110,25 @@ describe("project — user request is a ceiling", () => {
 
 /* ── coupled duration/resolution + aspect snapping ────────────────────── */
 
+describe("project — aspect snapping", () => {
+  const imageWithAspects: InputContract = InputContractSchema.parse({
+    kind: "image",
+    aspectRatios: ["1:1", "9:16", "16:9", "3:4", "4:3"],
+    scalarFields: { aspect: "ratio" },
+  });
+
+  it("snaps an unsupported wide ratio to the closest (widest) allowed, not the first", () => {
+    const r = project(intent({ modality: "image", aspect: "4:1" }), imageWithAspects);
+    expect(r.payload.ratio).toBe("16:9");
+    expect(r.coercions.join()).toMatch(/aspect 4:1 not supported, using 16:9/);
+  });
+
+  it("passes a supported ratio through unchanged", () => {
+    const r = project(intent({ modality: "image", aspect: "9:16" }), imageWithAspects);
+    expect(r.payload.ratio).toBe("9:16");
+  });
+});
+
 describe("project — value snapping", () => {
   it("snaps duration to the nearest valid value for the chosen resolution", () => {
     const r = project(

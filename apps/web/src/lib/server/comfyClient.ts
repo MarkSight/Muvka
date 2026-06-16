@@ -149,6 +149,7 @@ export async function runComfyJob(
 
   const submitGraph = applyWorkflowInputs(graph, mapping, {
     prompt: String(projection.payload.prompt ?? ""),
+    negativePrompt: String(projection.payload.negative ?? ""),
     imageNames,
     durationSec:
       typeof projection.payload.duration === "number" ? projection.payload.duration : undefined,

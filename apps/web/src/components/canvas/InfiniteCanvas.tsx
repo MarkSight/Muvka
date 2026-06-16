@@ -154,6 +154,11 @@ export function InfiniteCanvas({
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const surfaceRef = useRef<HTMLDivElement>(null);
+  // The pannable transform layer. During a drag we write its transform
+  // directly (rAF-throttled) instead of calling setView per mousemove, so the
+  // whole node tree (each node renders a MediaPreview) doesn't reconcile every
+  // frame. React state is committed once on mouseup.
+  const transformRef = useRef<HTMLDivElement>(null);
 
   const ep = `scriptEpisodeId=${episodeId}`;
   const storyboards = useQuery({
@@ -424,15 +429,25 @@ export function InfiniteCanvas({
     const start = { x: e.clientX, y: e.clientY };
     const base = { ...viewRef.current };
     setSelected(new Set());
-    const move = (ev: MouseEvent) =>
-      setView({ ...base, x: base.x + (ev.clientX - start.x), y: base.y + (ev.clientY - start.y) });
-    const up = (ev: MouseEvent) => {
+    let last = base;
+    let frame = 0;
+    const paint = () => {
+      frame = 0;
+      const el = transformRef.current;
+      if (el) el.style.transform = `translate(${last.x}px, ${last.y}px) scale(${last.scale})`;
+    };
+    const move = (ev: MouseEvent) => {
+      last = { ...base, x: base.x + (ev.clientX - start.x), y: base.y + (ev.clientY - start.y) };
+      if (!frame) frame = requestAnimationFrame(paint);
+    };
+    const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      persist(
-        { ...saved, ...overrides },
-        { ...base, x: base.x + (ev.clientX - start.x), y: base.y + (ev.clientY - start.y) },
-      );
+      if (frame) cancelAnimationFrame(frame);
+      // Commit the final position to React state (keeps style/state in sync)
+      // and persist the layout.
+      setView(last);
+      persist({ ...saved, ...overrides }, last);
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -953,6 +968,7 @@ export function InfiniteCanvas({
         onWheel={onWheel}
       >
         <div
+          ref={transformRef}
           className="relative h-full w-full origin-top-left"
           style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
         >
