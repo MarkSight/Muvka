@@ -95,15 +95,13 @@ describe("reduceMemory", () => {
 
 describe("parseMemoryDelta", () => {
   it("parses a fenced JSON object with prose around it", () => {
-    const raw =
-      "Here is the memory update:\n```json\n" +
-      JSON.stringify({
-        summary: "A duel breaks out.",
-        characters: { Lin: "wounded" },
-        resolvedThreads: ["who poisoned the king"],
-        canon: ["duels are to the death"],
-      }) +
-      "\n```\nDone.";
+    const payload = JSON.stringify({
+      summary: "A duel breaks out.",
+      characters: { Lin: "wounded" },
+      resolvedThreads: ["who poisoned the king"],
+      canon: ["duels are to the death"],
+    });
+    const raw = ["Here is the memory update:", "```json", payload, "```", "Done."].join("\n");
     const delta = parseMemoryDelta(raw);
     expect(delta.summary).toBe("A duel breaks out.");
     expect(delta.characters).toEqual({ Lin: "wounded" });

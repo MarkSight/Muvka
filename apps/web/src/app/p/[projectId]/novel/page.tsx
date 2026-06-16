@@ -2,15 +2,39 @@
 
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
+import { PROJECT_GENRE_OPTIONS } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+interface NovelRow {
+  id: string;
+  title: string;
+  mode: string;
+  idea: string;
+  styleId: string;
+  status: string;
+  setup: Record<string, unknown>;
+}
+
+interface BibleRow {
+  structured: Record<string, unknown>;
+  content: string;
+  state: string;
+  errorReason: string | null;
+}
 
 interface ChapterRow {
   id: string;
   index: number;
   title: string;
+  content: string;
+  outline: string;
+  summary: string;
   wordCount: number;
+  writeState: string;
+  writeError: string | null;
   eventState: string;
   eventError: string | null;
 }
@@ -27,43 +51,554 @@ interface EventRow {
   adaptationValue: number;
 }
 
+interface MemoryRow {
+  rollingSynopsis: string;
+  keyFacts: Record<string, unknown>;
+  lastChapterIndex: number;
+  tail: string;
+}
+
+type Tab = "setup" | "bible" | "chapters" | "events";
+
+const isActive = (s: string) => s === "queued" || s === "generating";
+
+const styleIdFor = (genre: string) => `genre-${genre.replaceAll("_", "-")}`;
+
 export default function NovelPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
-  const [title, setTitle] = useState("");
-  const [text, setText] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
-  const [view, setView] = useState<"chapters" | "events">("chapters");
+  const [tab, setTab] = useState<Tab>("setup");
+  const invalidate = (key: string) => queryClient.invalidateQueries({ queryKey: [key, projectId] });
+
+  const novels = useQuery({
+    queryKey: ["novels", projectId],
+    queryFn: () => api<{ novels: NovelRow[] }>(`/api/projects/${projectId}/novel`),
+  });
+  const novel = novels.data?.novels[0] ?? null;
 
   const chapters = useQuery({
     queryKey: ["chapters", projectId],
     queryFn: () => api<{ chapters: ChapterRow[] }>(`/api/projects/${projectId}/chapters`),
-    // Poll fast while extraction is in flight, slow when idle.
-    refetchInterval: (query) =>
-      query.state.data?.chapters.some(
-        (c) => c.eventState === "queued" || c.eventState === "generating",
-      )
+    refetchInterval: (q) =>
+      q.state.data?.chapters.some((c) => isActive(c.writeState) || isActive(c.eventState))
         ? 2000
         : 8000,
   });
+
+  const bible = useQuery({
+    queryKey: ["bible", projectId],
+    queryFn: () => api<{ bible: BibleRow | null }>(`/api/projects/${projectId}/novel/bible`),
+    refetchInterval: (q) =>
+      q.state.data?.bible && isActive(q.state.data.bible.state) ? 2000 : false,
+  });
+
   const events = useQuery({
     queryKey: ["events", projectId],
     queryFn: () => api<{ events: EventRow[] }>(`/api/projects/${projectId}/events`),
-    enabled: view === "events",
+    enabled: tab === "events",
     refetchInterval: 5000,
   });
 
-  const importNovel = useMutation({
+  const hasNovel = !!novel;
+  const hasChapters = (chapters.data?.chapters.length ?? 0) > 0;
+  const hasBible = !!bible.data?.bible;
+  // Writing/extending is available once a novel can be guided by a bible —
+  // authored novels always, imported novels once a bible has been generated.
+  const canWrite = novel?.mode === "authored" || hasBible;
+
+  // Land on the most useful sheet once the data is known.
+  useEffect(() => {
+    if (!novels.data) return;
+    if (!hasNovel) setTab("setup");
+    else if (novel?.mode === "authored" && !hasChapters) setTab("bible");
+    else setTab("chapters");
+    // Only re-evaluate when the high-level shape changes.
+  }, [novels.data, hasNovel, hasChapters, novel?.mode]);
+
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "setup", label: t.novelSetup },
+    { id: "bible", label: t.storyBible },
+    { id: "chapters", label: t.chapters },
+    { id: "events", label: t.events },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <h1 className="text-lg font-semibold text-white">{t.novel}</h1>
+
+      <div className="flex items-center gap-1 border-b border-edge">
+        {tabs.map((tb) => (
+          <button
+            key={tb.id}
+            type="button"
+            className={`tab ${tab === tb.id ? "tab-active" : ""}`}
+            onClick={() => setTab(tb.id)}
+          >
+            {tb.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "setup" && <SetupSheet novel={novel} onChanged={() => invalidate("novels")} />}
+      {tab === "bible" && (
+        <BibleSheet
+          projectId={projectId}
+          bible={bible.data?.bible ?? null}
+          hasNovel={hasNovel}
+          onChanged={() => {
+            invalidate("bible");
+            invalidate("chapters");
+            invalidate("novels");
+          }}
+        />
+      )}
+      {tab === "chapters" && (
+        <ChaptersSheet
+          projectId={projectId}
+          chapters={chapters.data?.chapters ?? []}
+          canWrite={canWrite}
+          onChanged={() => invalidate("chapters")}
+        />
+      )}
+      {tab === "events" && <EventsSheet projectId={projectId} events={events.data?.events ?? []} />}
+    </div>
+  );
+}
+
+/* ── Setup sheet ──────────────────────────────────────────────────────── */
+
+function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: () => void }) {
+  const { t } = useI18n();
+  const { projectId } = useParams<{ projectId: string }>();
+  const [mode, setMode] = useState<"authored" | "import">("authored");
+
+  // Authoring fields
+  const [title, setTitle] = useState("");
+  const [idea, setIdea] = useState("");
+  const [genre, setGenre] = useState<(typeof PROJECT_GENRE_OPTIONS)[number]>(
+    PROJECT_GENRE_OPTIONS[0],
+  );
+  const [words, setWords] = useState(2000);
+  const [total, setTotal] = useState(12);
+  const [tone, setTone] = useState("");
+
+  // Import fields
+  const [importText, setImportText] = useState("");
+
+  const createAuthored = useMutation({
     mutationFn: () =>
-      api(`/api/projects/${projectId}/novel`, { method: "POST", json: { title, text } }),
-    onSuccess: () => {
-      setTitle("");
-      setText("");
-      queryClient.invalidateQueries({ queryKey: ["chapters", projectId] });
-    },
+      api(`/api/projects/${projectId}/novel`, {
+        method: "POST",
+        json: {
+          mode: "authored",
+          title,
+          idea,
+          styleId: styleIdFor(genre),
+          setup: { chapterTargetWords: words, targetChapters: total, tone },
+        },
+      }),
+    onSuccess: onChanged,
+  });
+  const createImport = useMutation({
+    mutationFn: () =>
+      api(`/api/projects/${projectId}/novel`, {
+        method: "POST",
+        json: { mode: "import", title, text: importText },
+      }),
+    onSuccess: onChanged,
   });
 
+  if (novel) {
+    const setup = novel.setup ?? {};
+    return (
+      <div className="panel space-y-2 p-4 text-sm">
+        <Row label={t.novelTitle}>{novel.title}</Row>
+        <Row label={t.novelMode}>{novel.mode === "authored" ? t.authorNew : t.importExisting}</Row>
+        {novel.mode === "authored" && (
+          <>
+            <Row label={t.novelIdea}>{novel.idea}</Row>
+            <Row label={t.novelStyle}>{novel.styleId}</Row>
+            <Row label={t.wordsPerChapter}>{String(setup.chapterTargetWords ?? "—")}</Row>
+            <Row label={t.totalChapters}>{String(setup.targetChapters ?? "—")}</Row>
+          </>
+        )}
+        <Row label={t.status}>{novel.status}</Row>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-1">
+        <button
+          type="button"
+          className={`tab ${mode === "authored" ? "tab-active" : ""}`}
+          onClick={() => setMode("authored")}
+        >
+          {t.authorNew}
+        </button>
+        <button
+          type="button"
+          className={`tab ${mode === "import" ? "tab-active" : ""}`}
+          onClick={() => setMode("import")}
+        >
+          {t.importExisting}
+        </button>
+      </div>
+
+      {mode === "authored" ? (
+        <div className="panel space-y-3 p-4">
+          <input
+            className="input"
+            placeholder={t.novelTitle}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+          <textarea
+            className="input h-32"
+            placeholder={t.novelIdea}
+            value={idea}
+            onChange={(e) => setIdea(e.target.value)}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs text-zinc-400">
+              {t.novelStyle}
+              <select
+                className="input mt-1"
+                value={genre}
+                onChange={(e) => setGenre(e.target.value as typeof genre)}
+              >
+                {PROJECT_GENRE_OPTIONS.map((option) => (
+                  <option key={option} value={option}>
+                    {t[`genre_${option}` as keyof typeof t]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-zinc-400">
+              {t.novelTone}
+              <input
+                className="input mt-1"
+                value={tone}
+                onChange={(e) => setTone(e.target.value)}
+              />
+            </label>
+            <label className="text-xs text-zinc-400">
+              {t.wordsPerChapter}
+              <input
+                type="number"
+                className="input mt-1"
+                value={words}
+                onChange={(e) => setWords(Number(e.target.value))}
+              />
+            </label>
+            <label className="text-xs text-zinc-400">
+              {t.totalChapters}
+              <input
+                type="number"
+                className="input mt-1"
+                value={total}
+                onChange={(e) => setTotal(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            className="btn"
+            disabled={!title || !idea || createAuthored.isPending}
+            onClick={() => createAuthored.mutate()}
+          >
+            {t.generateBible}
+          </button>
+        </div>
+      ) : (
+        <div className="panel space-y-3 p-4">
+          <input
+            className="input"
+            placeholder={t.novelTitle}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+          <textarea
+            className="input h-48 font-mono text-xs"
+            placeholder={t.pasteNovel}
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={!title || !importText || createImport.isPending}
+            onClick={() => createImport.mutate()}
+          >
+            {t.importNovel}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Settings (Bible) sheet ───────────────────────────────────────────── */
+
+// [structuredKey, i18nKey, wide] — short fields share a 2-col row; wide ones
+// (world/lore/plot/synopsis) span the full width with a taller box.
+const STRING_SECTIONS: [string, string, boolean][] = [
+  ["genre", "bibleGenre", false],
+  ["premise", "biblePremise", false],
+  ["theme", "bibleTheme", false],
+  ["powerSystem", "biblePowerSystem", false],
+  ["conflict", "bibleConflict", false],
+  ["styleNotes", "bibleStyleNotes", false],
+  ["world", "bibleWorld", true],
+  ["lore", "bibleLore", true],
+  ["mainPlot", "bibleMainPlot", true],
+  ["synopsis", "bibleSynopsis", true],
+];
+const LIST_SECTIONS: [string, string][] = [
+  ["factions", "bibleFactions"],
+  ["characterArcs", "bibleCharacterArcs"],
+];
+
+function BibleSheet({
+  projectId,
+  bible,
+  hasNovel,
+  onChanged,
+}: {
+  projectId: string;
+  bible: BibleRow | null;
+  hasNovel: boolean;
+  onChanged: () => void;
+}) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState<Record<string, unknown>>({});
+
+  // Sync the editable draft whenever a fresh bible arrives.
+  useEffect(() => {
+    if (bible) setDraft(bible.structured ?? {});
+  }, [bible]);
+
+  const regen = useMutation({
+    mutationFn: () => api(`/api/projects/${projectId}/novel/bible`, { method: "POST" }),
+    onSuccess: onChanged,
+  });
+  const save = useMutation({
+    mutationFn: () =>
+      api(`/api/projects/${projectId}/novel/bible`, {
+        method: "PUT",
+        json: { structured: draft },
+      }),
+    onSuccess: onChanged,
+  });
+  const outline = useMutation({
+    mutationFn: () =>
+      api(`/api/projects/${projectId}/novel/outline`, {
+        method: "POST",
+        json: { append: false },
+      }),
+    onSuccess: onChanged,
+  });
+
+  if (!hasNovel) {
+    return <div className="panel p-6 text-center text-sm text-zinc-500">{t.empty}</div>;
+  }
+  // No bible yet (e.g. an imported novel, or before first generation) — offer
+  // to generate one. For imported novels it is derived from the manuscript.
+  if (!bible) {
+    return (
+      <div className="panel space-y-3 p-6 text-center text-sm text-zinc-500">
+        <p>{t.noBibleYet}</p>
+        <button
+          type="button"
+          className="btn"
+          disabled={regen.isPending}
+          onClick={() => regen.mutate()}
+        >
+          {t.generateBible}
+        </button>
+      </div>
+    );
+  }
+
+  const setField = (key: string, value: unknown) => setDraft((prev) => ({ ...prev, [key]: value }));
+
+  const characters: Record<string, unknown>[] = Array.isArray(draft.characters)
+    ? (draft.characters as Record<string, unknown>[])
+    : [];
+  const updateChar = (i: number, key: string, val: string) =>
+    setField(
+      "characters",
+      characters.map((c, idx) => (idx === i ? { ...c, [key]: val } : c)),
+    );
+  const addChar = () =>
+    setField("characters", [...characters, { name: "", role: "", bio: "", arc: "" }]);
+  const removeChar = (i: number) =>
+    setField(
+      "characters",
+      characters.filter((_, idx) => idx !== i),
+    );
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2">
+        <StateChip state={bible.state} error={bible.errorReason} />
+        <button
+          type="button"
+          className="btn"
+          disabled={regen.isPending || isActive(bible.state)}
+          onClick={() => regen.mutate()}
+        >
+          {t.regenerateBible}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={save.isPending || isActive(bible.state)}
+          onClick={() => save.mutate()}
+        >
+          {t.saveBible}
+        </button>
+        <button
+          type="button"
+          className="btn ml-auto"
+          disabled={outline.isPending || isActive(bible.state)}
+          onClick={() => outline.mutate()}
+        >
+          {t.generateOutline}
+        </button>
+      </div>
+
+      <div className="panel grid grid-cols-1 gap-x-4 gap-y-3 p-4 sm:grid-cols-2">
+        {STRING_SECTIONS.map(([key, labelKey, wide]) => (
+          <label key={key} className={`block text-xs text-zinc-400 ${wide ? "sm:col-span-2" : ""}`}>
+            {t[labelKey as keyof typeof t]}
+            <textarea
+              rows={wide ? 3 : 2}
+              className="input mt-1 resize-y text-sm text-zinc-100"
+              value={typeof draft[key] === "string" ? (draft[key] as string) : ""}
+              onChange={(e) => setField(key, e.target.value)}
+            />
+          </label>
+        ))}
+        {LIST_SECTIONS.map(([key, labelKey]) => (
+          <label key={key} className="block text-xs text-zinc-400 sm:col-span-2">
+            {t[labelKey as keyof typeof t]}{" "}
+            <span className="text-zinc-600">({t.biblePerLine})</span>
+            <textarea
+              rows={2}
+              className="input mt-1 resize-y text-sm text-zinc-100"
+              value={Array.isArray(draft[key]) ? (draft[key] as string[]).join("\n") : ""}
+              onChange={(e) => setField(key, e.target.value.split("\n").filter(Boolean))}
+            />
+          </label>
+        ))}
+        <div className="text-xs text-zinc-400 sm:col-span-2">
+          <div className="mb-1 flex items-center justify-between">
+            <span>{t.bibleCharacters}</span>
+            <button type="button" className="btn-ghost" onClick={addChar}>
+              {t.addCharacter}
+            </button>
+          </div>
+          <div className="space-y-2">
+            {characters.length === 0 && <p className="text-zinc-600">—</p>}
+            {characters.map((c, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: in-place editor, rows only added/removed at the end
+              <div key={i} className="space-y-2 rounded border border-edge p-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    className="input flex-1"
+                    placeholder={t.charName}
+                    value={String(c.name ?? "")}
+                    onChange={(e) => updateChar(i, "name", e.target.value)}
+                  />
+                  <input
+                    className="input flex-1"
+                    placeholder={t.charRole}
+                    value={String(c.role ?? "")}
+                    onChange={(e) => updateChar(i, "role", e.target.value)}
+                  />
+                  <button type="button" className="btn-ghost" onClick={() => removeChar(i)}>
+                    {t.delete}
+                  </button>
+                </div>
+                <textarea
+                  rows={2}
+                  className="input resize-y whitespace-pre-wrap text-zinc-100"
+                  placeholder={t.charBio}
+                  value={String(c.bio ?? "")}
+                  onChange={(e) => updateChar(i, "bio", e.target.value)}
+                />
+                <textarea
+                  rows={2}
+                  className="input resize-y whitespace-pre-wrap text-zinc-100"
+                  placeholder={t.charArc}
+                  value={String(c.arc ?? "")}
+                  onChange={(e) => updateChar(i, "arc", e.target.value)}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Chapters sheet ───────────────────────────────────────────────────── */
+
+function ChaptersSheet({
+  projectId,
+  chapters,
+  canWrite,
+  onChanged,
+}: {
+  projectId: string;
+  chapters: ChapterRow[];
+  canWrite: boolean;
+  onChanged: () => void;
+}) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
+  const [showMemory, setShowMemory] = useState(false);
+  const [extendN, setExtendN] = useState(6);
+  // The chapter currently being reworked + its (optional) guidance note.
+  const [reworkId, setReworkId] = useState<string | null>(null);
+  const [reworkText, setReworkText] = useState("");
+
+  const write = useMutation({
+    mutationFn: (body: {
+      chapterIds?: string[];
+      all?: boolean;
+      next?: boolean;
+      instruction?: string;
+    }) => api(`/api/projects/${projectId}/novel/chapters/write`, { method: "POST", json: body }),
+    onSuccess: () => {
+      setReworkId(null);
+      setReworkText("");
+      onChanged();
+    },
+  });
+  const extend = useMutation({
+    mutationFn: () =>
+      api(`/api/projects/${projectId}/novel/outline`, {
+        method: "POST",
+        json: { append: true, count: extendN },
+      }),
+    onSuccess: onChanged,
+  });
+  // Fresh outline — the first step before any chapter can be written.
+  const outline = useMutation({
+    mutationFn: () =>
+      api(`/api/projects/${projectId}/novel/outline`, {
+        method: "POST",
+        json: { append: false },
+      }),
+    onSuccess: onChanged,
+  });
   const extract = useMutation({
     mutationFn: () =>
       api(`/api/projects/${projectId}/chapters/extract`, {
@@ -72,147 +607,309 @@ export default function NovelPage() {
       }),
     onSuccess: () => {
       setSelected([]);
-      queryClient.invalidateQueries({ queryKey: ["chapters", projectId] });
+      onChanged();
+      queryClient.invalidateQueries({ queryKey: ["events", projectId] });
     },
   });
 
-  const hasChapters = (chapters.data?.chapters.length ?? 0) > 0;
+  // No chapters yet: writing has nothing to act on, so surface the actual
+  // first step — generate the chapter outline — right here instead of a dead end.
+  if (chapters.length === 0) {
+    return (
+      <div className="panel space-y-3 p-6 text-center text-sm text-zinc-500">
+        <p>{canWrite ? t.noOutlineYet : t.empty}</p>
+        {canWrite && (
+          <button
+            type="button"
+            className="btn mx-auto"
+            disabled={outline.isPending}
+            onClick={() => outline.mutate()}
+          >
+            {t.generateOutline}
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-lg font-semibold text-white">{t.novel}</h1>
-
-      {!hasChapters && (
-        <div className="panel space-y-3 p-4">
-          <h2 className="text-sm font-medium text-zinc-300">{t.importNovel}</h2>
-          <input
-            className="input"
-            placeholder={t.projectName}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <textarea
-            className="input h-48 font-mono text-xs"
-            placeholder={t.pasteNovel}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {canWrite && (
           <button
             type="button"
             className="btn"
-            disabled={!title || !text || importNovel.isPending}
-            onClick={() => importNovel.mutate()}
+            disabled={write.isPending}
+            onClick={() => write.mutate({ next: true })}
           >
-            {t.importNovel}
+            {t.writeNextChapter}
           </button>
-        </div>
-      )}
+        )}
+        {canWrite && (
+          <button
+            type="button"
+            className="btn"
+            disabled={write.isPending}
+            onClick={() => write.mutate({ all: true })}
+          >
+            {t.writeAllChapters}
+          </button>
+        )}
+        {canWrite && (
+          <div className="flex items-center gap-1">
+            <input
+              type="number"
+              className="input w-16"
+              min={1}
+              value={extendN}
+              onChange={(e) => setExtendN(Math.max(1, Number(e.target.value)))}
+            />
+            <button
+              type="button"
+              className="btn"
+              disabled={extend.isPending}
+              onClick={() => extend.mutate()}
+            >
+              {t.extendChapters}
+            </button>
+          </div>
+        )}
+        {canWrite && (
+          <button type="button" className="btn" onClick={() => setShowMemory((v) => !v)}>
+            {t.storyMemory}
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn ml-auto"
+          disabled={selected.length === 0 || extract.isPending}
+          onClick={() => extract.mutate()}
+        >
+          {t.extractEvents} ({selected.length})
+        </button>
+      </div>
 
-      {hasChapters && (
-        <>
-          <div className="flex items-center gap-1 border-b border-edge">
-            <button
-              type="button"
-              className={`tab ${view === "chapters" ? "tab-active" : ""}`}
-              onClick={() => setView("chapters")}
-            >
-              {t.chapters}
-            </button>
-            <button
-              type="button"
-              className={`tab ${view === "events" ? "tab-active" : ""}`}
-              onClick={() => setView("events")}
-            >
-              {t.events}
-            </button>
-            {view === "chapters" && (
+      {showMemory && <MemoryPanel projectId={projectId} />}
+
+      <div className="panel divide-y divide-edge">
+        {chapters.map((c) => (
+          <div key={c.id} className="px-4 py-2 text-sm">
+            <div className="flex items-center gap-3">
+              <input
+                type="checkbox"
+                checked={selected.includes(c.id)}
+                onChange={(e) =>
+                  setSelected((prev) =>
+                    e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id),
+                  )
+                }
+              />
+              <span className="w-10 text-zinc-500">#{c.index + 1}</span>
               <button
                 type="button"
-                className="btn ml-auto mb-1"
-                disabled={selected.length === 0 || extract.isPending}
-                onClick={() => extract.mutate()}
+                className="flex-1 truncate text-left text-zinc-200 hover:text-white"
+                onClick={() => setOpen(open === c.id ? null : c.id)}
               >
-                {t.extractEvents} ({selected.length})
+                {c.title}
               </button>
+              <span className="text-xs text-zinc-500">{c.wordCount || ""}</span>
+              {canWrite && <StateChip state={c.writeState} error={c.writeError} />}
+              <StateChip state={c.eventState} error={c.eventError} />
+              {canWrite &&
+                (c.writeState === "succeeded" ? (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={write.isPending || isActive(c.writeState)}
+                    onClick={() => {
+                      setReworkText("");
+                      setReworkId(reworkId === c.id ? null : c.id);
+                    }}
+                  >
+                    {t.reworkChapter}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={write.isPending || isActive(c.writeState)}
+                    onClick={() => write.mutate({ chapterIds: [c.id] })}
+                  >
+                    {t.writeChapter}
+                  </button>
+                ))}
+            </div>
+            {reworkId === c.id && (
+              <div className="mt-2 flex gap-2">
+                <input
+                  className="input flex-1"
+                  placeholder={t.reworkPlaceholder}
+                  value={reworkText}
+                  onChange={(e) => setReworkText(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={write.isPending}
+                  onClick={() =>
+                    write.mutate({ chapterIds: [c.id], instruction: reworkText || undefined })
+                  }
+                >
+                  {t.reworkChapter}
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setReworkId(null)}>
+                  {t.cancel}
+                </button>
+              </div>
+            )}
+            {open === c.id && (
+              <div className="mt-2 space-y-2 rounded bg-black/20 p-3">
+                {c.outline && (
+                  <p className="text-xs text-zinc-400">
+                    <span className="text-zinc-500">{t.chapterOutline}: </span>
+                    {c.outline}
+                  </p>
+                )}
+                <p className="whitespace-pre-wrap text-sm text-zinc-200">
+                  {c.content || <span className="text-zinc-600">—</span>}
+                </p>
+              </div>
             )}
           </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
-          {view === "chapters" && (
-            <div className="panel divide-y divide-edge">
-              {chapters.data?.chapters.map((chapter) => (
-                <label
-                  key={chapter.id}
-                  className="flex cursor-pointer items-center gap-3 px-4 py-2 text-sm"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(chapter.id)}
-                    onChange={(e) =>
-                      setSelected((prev) =>
-                        e.target.checked
-                          ? [...prev, chapter.id]
-                          : prev.filter((id) => id !== chapter.id),
-                      )
-                    }
-                  />
-                  <span className="w-10 text-zinc-500">#{chapter.index + 1}</span>
-                  <span className="flex-1 text-zinc-200">{chapter.title}</span>
-                  <span className="text-xs text-zinc-500">{chapter.wordCount}</span>
-                  <StateChip state={chapter.eventState} error={chapter.eventError} />
-                </label>
-              ))}
-            </div>
-          )}
-
-          {view === "events" && (
-            <div className="panel overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="text-zinc-500">
-                  <tr>
-                    {[
-                      "",
-                      t.chapters,
-                      t.characters,
-                      "Event",
-                      "Plot",
-                      "Info",
-                      "Sec",
-                      "Emotion",
-                      "Value",
-                    ].map((h) => (
-                      <th key={h || "row-number"} className="px-3 py-2 font-medium">
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-edge">
-                  {events.data?.events.map((event, i) => (
-                    <tr key={event.id}>
-                      <td className="px-3 py-2 text-zinc-500">{i + 1}</td>
-                      <td className="px-3 py-2">{event.chapterTitle}</td>
-                      <td className="px-3 py-2">{event.characters.join(", ")}</td>
-                      <td className="px-3 py-2 text-zinc-200">{event.coreEvent}</td>
-                      <td className="px-3 py-2">{event.mainPlotRelevance}</td>
-                      <td className="px-3 py-2">{event.informationDensity}</td>
-                      <td className="px-3 py-2">{event.estimatedDurationSec}</td>
-                      <td className="px-3 py-2">{event.emotionalIntensity}</td>
-                      <td className="px-3 py-2">{event.adaptationValue}</td>
-                    </tr>
-                  ))}
-                  {events.data?.events.length === 0 && (
-                    <tr>
-                      <td colSpan={9} className="px-3 py-6 text-center text-zinc-500">
-                        {t.empty}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
+function MemoryPanel({ projectId }: { projectId: string }) {
+  const { t } = useI18n();
+  const memory = useQuery({
+    queryKey: ["novelMemory", projectId],
+    queryFn: () => api<{ memory: MemoryRow | null }>(`/api/projects/${projectId}/novel/memory`),
+    refetchInterval: 4000,
+  });
+  const m = memory.data?.memory;
+  if (!m) return <div className="panel p-3 text-xs text-zinc-500">—</div>;
+  const kf = (m.keyFacts ?? {}) as {
+    characters?: Record<string, string>;
+    openThreads?: string[];
+    foreshadow?: string[];
+    timeline?: string[];
+    canon?: string[];
+  };
+  const charLines = Object.entries(kf.characters ?? {});
+  const factGroups: [string, string[]][] = [
+    [t.memoryOpenThreads, kf.openThreads ?? []],
+    [t.memoryForeshadow, kf.foreshadow ?? []],
+    [t.memoryTimeline, kf.timeline ?? []],
+    [t.memoryCanon, kf.canon ?? []],
+  ];
+  return (
+    <div className="panel space-y-3 p-3 text-xs">
+      <div>
+        <div className="mb-1 text-zinc-500">{t.memorySynopsis}</div>
+        <p className="whitespace-pre-wrap break-words text-zinc-300">{m.rollingSynopsis || "—"}</p>
+      </div>
+      {charLines.length > 0 && (
+        <div>
+          <div className="mb-1 text-zinc-500">{t.memoryCharacters}</div>
+          <ul className="space-y-0.5 text-zinc-300">
+            {charLines.map(([name, state]) => (
+              <li key={name} className="break-words">
+                <span className="text-zinc-400">{name}：</span>
+                {String(state)}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
+      {factGroups.map(
+        ([label, items]) =>
+          items.length > 0 && (
+            <div key={label}>
+              <div className="mb-1 text-zinc-500">{label}</div>
+              <ul className="list-disc space-y-0.5 pl-4 text-zinc-300">
+                {items.map((it) => (
+                  <li key={it} className="break-words">
+                    {it}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ),
+      )}
+    </div>
+  );
+}
+
+/* ── Events sheet ─────────────────────────────────────────────────────── */
+
+function EventsSheet({ projectId, events }: { projectId: string; events: EventRow[] }) {
+  const { t } = useI18n();
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-end">
+        <Link href={`/p/${projectId}/script`} className="btn">
+          {t.sendToScript}
+        </Link>
+      </div>
+      <div className="panel overflow-x-auto">
+        <table className="w-full text-left text-xs">
+          <thead className="text-zinc-500">
+            <tr>
+              {[
+                "",
+                t.chapters,
+                t.characters,
+                "Event",
+                "Plot",
+                "Info",
+                "Sec",
+                "Emotion",
+                "Value",
+              ].map((h) => (
+                <th key={h || "row-number"} className="px-3 py-2 font-medium">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-edge">
+            {events.map((event, i) => (
+              <tr key={event.id}>
+                <td className="px-3 py-2 text-zinc-500">{i + 1}</td>
+                <td className="px-3 py-2">{event.chapterTitle}</td>
+                <td className="px-3 py-2">{event.characters.join(", ")}</td>
+                <td className="px-3 py-2 text-zinc-200">{event.coreEvent}</td>
+                <td className="px-3 py-2">{event.mainPlotRelevance}</td>
+                <td className="px-3 py-2">{event.informationDensity}</td>
+                <td className="px-3 py-2">{event.estimatedDurationSec}</td>
+                <td className="px-3 py-2">{event.emotionalIntensity}</td>
+                <td className="px-3 py-2">{event.adaptationValue}</td>
+              </tr>
+            ))}
+            {events.length === 0 && (
+              <tr>
+                <td colSpan={9} className="px-3 py-6 text-center text-zinc-500">
+                  {t.empty}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/* ── shared bits ──────────────────────────────────────────────────────── */
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex gap-3">
+      <span className="w-28 shrink-0 text-zinc-500">{label}</span>
+      <span className="text-zinc-200">{children}</span>
     </div>
   );
 }
@@ -227,13 +924,12 @@ function StateChip({ state, error }: { state: string; error?: string | null }) {
     failed: "bg-red-900 text-red-300",
   };
   const label = (t as Record<string, string>)[`state_${state}`] ?? state;
-  const active = state === "queued" || state === "generating";
   return (
     <span
       className={`chip inline-flex items-center gap-1 ${colors[state] ?? colors.idle}`}
       title={state === "failed" && error ? error : undefined}
     >
-      {active && (
+      {isActive(state) && (
         <span className="h-2 w-2 animate-spin rounded-full border border-current border-t-transparent" />
       )}
       {label}

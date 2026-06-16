@@ -53,6 +53,7 @@ import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { runComfyJob } from "./comfyClient";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
+import { recordMediaCandidate } from "./mediaCandidates";
 import {
   type NovelMemoryState,
   emptyMemory,
@@ -63,7 +64,6 @@ import {
   synopsisNeedsCompression,
 } from "./novelMemory";
 import { skillSource } from "./skills";
-import { recordMediaCandidate } from "./mediaCandidates";
 import { storeBytes, storeRemoteAsset } from "./storage";
 import { directorStyleFragment, styleManualForProject } from "./styleManual";
 import { recordUnitUsage } from "./usage";
@@ -77,6 +77,12 @@ import { recordUnitUsage } from "./usage";
  * available fail fast with an actionable reason instead.
  */
 export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void {
+  taskCenter.registerWorker("story_bible_generation", (task) => runStoryBibleGeneration(db, task));
+  taskCenter.registerWorker("chapter_outline_generation", (task) =>
+    runChapterOutlineGeneration(db, task),
+  );
+  // chapter_writing may chain the next chapter — it needs the taskCenter handle.
+  taskCenter.registerWorker("chapter_writing", (task) => runChapterWriting(db, taskCenter, task));
   taskCenter.registerWorker("chapter_event_extraction", (task) =>
     runChapterEventExtraction(db, task),
   );
@@ -191,6 +197,538 @@ async function runChapterEventExtraction(db: MarkArtLandDb, task: TaskRow): Prom
       .run();
     throw err; // task center owns retry/failed bookkeeping
   }
+}
+
+/* ── novel authoring: story bible (text LLM) ──────────────────────────── */
+
+const BIBLE_FALLBACK_SYSTEM = `你是资深小说总策划。根据用户的创意与参数，产出一份完整的"故事设定圣经"。
+仅输出一个 JSON 对象，不要任何解释或 markdown 代码块。字段：
+{
+  "genre": string,            // 类型/题材
+  "premise": string,          // 一句话核心设定
+  "theme": string,            // 主题立意
+  "world": string,            // 世界观概览
+  "lore": string,             // 历史/背景设定
+  "powerSystem": string,      // 力量/规则体系（无则填"无"）
+  "factions": string[],       // 主要势力
+  "characters": [ { "name": string, "role": string, "bio": string, "arc": string } ],
+  "conflict": string,         // 核心冲突
+  "mainPlot": string,         // 主线剧情走向
+  "characterArcs": string[],  // 关键人物弧光
+  "synopsis": string,         // 整体故事梗概
+  "styleNotes": string        // 文风/叙事基调
+}
+要求：内部自洽、可支撑用户给定的章节数；人物动机清晰、冲突可持续推进。`;
+
+async function runStoryBibleGeneration(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+  const novelId = task.relatedObject?.id;
+  if (!novelId) throw new Error("Task has no related novel");
+  const novel = db.select().from(novels).where(eq(novels.id, novelId)).get();
+  if (!novel) throw new Error(`Novel not found: ${novelId}`);
+
+  upsertBible(db, novel.projectId, novelId, { state: "generating", errorReason: null });
+
+  try {
+    const model = task.model ?? defaultTextModelName(db, task.projectId);
+    const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
+    const system = composeSystem("novel-story-bible", BIBLE_FALLBACK_SYSTEM, novel.styleId);
+    const setup = (novel.setup ?? {}) as Record<string, unknown>;
+    // Authored novels seed from the idea; imported (or idea-less) novels seed
+    // by reverse-engineering the bible from the existing manuscript.
+    const source = novel.idea.trim()
+      ? `创意：${novel.idea}`
+      : `（基于已有书稿反推设定）现有正文节选：\n${sampleChapters(db, novelId)}`;
+    const response = await llm.call({
+      system,
+      messages: [
+        {
+          role: "user",
+          content: `${source}\n\n参数：${JSON.stringify({
+            targetChapters: setup.targetChapters,
+            chapterTargetWords: setup.chapterTargetWords,
+            tone: setup.tone,
+            extra: setup.extra,
+          })}\n\n请产出故事设定圣经 JSON。`,
+        },
+      ],
+      tools: [],
+      model: model ?? undefined,
+    });
+
+    const structured = parseJsonObject(response.text);
+    if (Object.keys(structured).length === 0) {
+      throw new Error("Model returned no story bible");
+    }
+    upsertBible(db, novel.projectId, novelId, {
+      structured,
+      content: bibleToMarkdown(structured),
+      state: "succeeded",
+      errorReason: null,
+    });
+    db.update(novels).set({ status: "bible" }).where(eq(novels.id, novelId)).run();
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    upsertBible(db, novel.projectId, novelId, { state: "failed", errorReason: reason });
+    throw err;
+  }
+}
+
+/* ── novel authoring: chapter outline (text LLM) ──────────────────────── */
+
+const OUTLINE_FALLBACK_SYSTEM = `你是小说分章大纲设计师。基于"故事设定圣经"，把主线拆解为指定数量的章节。
+仅输出一个 JSON 数组，不要解释或代码块。每个元素：
+{ "title": string, "outline": string }   // outline 是该章要写到的关键情节/节拍，2-5 句
+要求：章节之间因果连贯、节奏有起伏；伏笔的埋设与回收分布合理；最后一章收束主线。`;
+
+async function runChapterOutlineGeneration(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+  const novelId = task.relatedObject?.id;
+  if (!novelId) throw new Error("Task has no related novel");
+  const novel = db.select().from(novels).where(eq(novels.id, novelId)).get();
+  if (!novel) throw new Error(`Novel not found: ${novelId}`);
+  const bible = db.select().from(storyBible).where(eq(storyBible.novelId, novelId)).get();
+  if (!bible) throw new Error("Generate the story bible before the chapter outline");
+
+  const existing = db.select().from(chapters).where(eq(chapters.novelId, novelId)).all();
+  const append = !!task.payload?.append;
+  const setup = (novel.setup ?? {}) as Record<string, unknown>;
+
+  if (!append) {
+    // Fresh outline only runs when nothing has been written yet; it replaces
+    // empty/idle outline rows but never touches chapters that carry text
+    // (so an imported manuscript is safe).
+    if (existing.some((c) => c.writeState === "succeeded" || c.writeState === "generating")) {
+      throw new Error(
+        "Some chapters are already written — use Extend to add more, or clear them first",
+      );
+    }
+  }
+
+  const requested = Number(task.payload?.count) || Number(setup.targetChapters) || 12;
+  const target = Math.max(1, Math.min(200, requested));
+  const baseIndex = append ? existing.reduce((max, c) => Math.max(max, c.index + 1), 0) : 0;
+
+  const model = task.model ?? defaultTextModelName(db, task.projectId);
+  const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
+  const system = composeSystem("novel-chapter-outline", OUTLINE_FALLBACK_SYSTEM, novel.styleId);
+  const continuation = append
+    ? `\n\n已写到的章节（请在其之后继续，不要重复）：\n${chapterContextSoFar(db, novelId)}\n\n请从第 ${
+        baseIndex + 1
+      } 章开始，新增 ${target} 章的大纲。`
+    : `\n\n目标章节数：${target}，每章约 ${setup.chapterTargetWords || 2000} 字。`;
+  const response = await llm.call({
+    system,
+    messages: [
+      {
+        role: "user",
+        content: `故事设定圣经：\n${JSON.stringify(bible.structured)}${continuation}\n\n请产出分章大纲 JSON 数组。`,
+      },
+    ],
+    tools: [],
+    model: model ?? undefined,
+  });
+
+  const outlines = parseJsonArray(response.text);
+  if (outlines.length === 0) throw new Error("Model returned no chapter outline");
+
+  if (!append) {
+    // Replace empty outline rows only — keep any chapter that has real text.
+    db.delete(chapters)
+      .where(
+        and(
+          eq(chapters.novelId, novelId),
+          inArray(chapters.writeState, ["idle", "failed"]),
+          eq(chapters.content, ""),
+        ),
+      )
+      .run();
+  }
+  for (const [i, row] of outlines.entries()) {
+    const index = baseIndex + i;
+    db.insert(chapters)
+      .values({
+        id: newId("chp"),
+        novelId,
+        projectId: novel.projectId,
+        index,
+        title: String(row.title ?? `第${index + 1}章`),
+        content: "",
+        outline: String(row.outline ?? ""),
+        wordCount: 0,
+        writeState: "idle",
+      })
+      .run();
+  }
+  // Appending to a finished novel reopens it; a fresh outline marks it outlined.
+  db.update(novels)
+    .set({ status: append && novel.status === "done" ? "writing" : "outlined" })
+    .where(eq(novels.id, novelId))
+    .run();
+}
+
+/* ── novel authoring: chapter writing + memory (text LLM) ─────────────── */
+
+const WRITER_FALLBACK_SYSTEM = `你是专业小说写手。依据"故事设定圣经"、本章大纲、以及"前情记忆"，写出本章正文。
+要求：
+- 严格遵守设定圣经与关键事实记忆，不得与既有设定/已发生情节矛盾。
+- 推进本章大纲指定的情节；自然衔接上一章结尾的语感。
+- 只输出本章正文（可含分段），不要标题、不要旁白说明、不要 JSON。`;
+
+const MEMORY_DELTA_SYSTEM = `你是小说连续性记录员。读完本章正文后，输出一个 JSON 对象（不要解释/代码块）记录其对全书记忆的更新：
+{
+  "summary": string,             // 本章一段话梗概
+  "characters": { "名字": "最新状态" },
+  "openThreads": string[],       // 本章新引入、尚未解决的悬念/线索
+  "resolvedThreads": string[],   // 本章解决掉的旧悬念（须与已知悬念措辞一致）
+  "foreshadow": string[],        // 本章新埋下的铺垫
+  "paidOff": string[],           // 本章兑现的旧铺垫
+  "timeline": string[],          // 新的时间线锚点
+  "canon": string[]              // 本章确立、后文须遵守的新设定
+}
+没有的字段给空数组/空对象。`;
+
+async function runChapterWriting(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  task: TaskRow,
+): Promise<void> {
+  const chapterId = task.relatedObject?.id;
+  if (!chapterId) throw new Error("Task has no related chapter");
+  const chapter = db.select().from(chapters).where(eq(chapters.id, chapterId)).get();
+  if (!chapter) throw new Error(`Chapter not found: ${chapterId}`);
+  const novel = db.select().from(novels).where(eq(novels.id, chapter.novelId)).get();
+  if (!novel) throw new Error("Novel not found for chapter");
+  const bible = db.select().from(storyBible).where(eq(storyBible.novelId, chapter.novelId)).get();
+
+  db.update(chapters)
+    .set({ writeState: "generating", writeError: null })
+    .where(eq(chapters.id, chapterId))
+    .run();
+
+  try {
+    const model = task.model ?? defaultTextModelName(db, task.projectId);
+    const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
+    const memory = loadMemory(db, chapter.novelId);
+    const setup = (novel.setup ?? {}) as Record<string, unknown>;
+    const targetWords = Number(setup.chapterTargetWords) || 2000;
+    const instruction = String(task.payload?.instruction ?? "").trim();
+    // Memory only advances on forward progress. Reworking/rewriting an already
+    // captured chapter replaces its text but must NOT re-append to the synopsis
+    // (which would duplicate it) — so we skip the memory pass in that case.
+    const isForward = chapter.index > memory.lastChapterIndex;
+
+    // Stable layer (bible) is sent every chapter — provider prompt cache absorbs
+    // the cost; the running-memory layer is what keeps continuity bounded.
+    const bibleBlock = bible
+      ? `## 故事设定圣经（全程不可违背）\n${JSON.stringify(bible.structured)}`
+      : "";
+    const memoryBlock = formatMemoryForPrompt(memory);
+    // When reworking, anchor the model to the previous version + the user's note.
+    const reworkBlock =
+      instruction && chapter.content
+        ? `## 返工要求（按此修改本章）\n${instruction}\n\n## 本章上一版本正文\n${chapter.content}`
+        : instruction
+          ? `## 返工要求\n${instruction}`
+          : "";
+    const writerSystem = composeSystem(
+      "novel-chapter-writing",
+      WRITER_FALLBACK_SYSTEM,
+      novel.styleId,
+    );
+    const writeResp = await llm.call({
+      system: writerSystem,
+      messages: [
+        {
+          role: "user",
+          content: [
+            bibleBlock,
+            memoryBlock,
+            `## 本章任务\n第${chapter.index + 1}章《${chapter.title}》\n大纲：${chapter.outline}`,
+            reworkBlock,
+            `请写出本章正文，约 ${targetWords} 字。`,
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+        },
+      ],
+      tools: [],
+      model: model ?? undefined,
+    });
+    const content = writeResp.text.trim();
+    if (!content) throw new Error("Model returned empty chapter content");
+
+    // Structured memory delta — only for a forward (new) chapter.
+    let summary = chapter.summary;
+    if (isForward) {
+      const deltaResp = await llm.call({
+        system: MEMORY_DELTA_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: `已知未解决悬念：${JSON.stringify(memory.keyFacts.openThreads)}\n已知未兑现铺垫：${JSON.stringify(
+              memory.keyFacts.foreshadow,
+            )}\n\n本章正文：\n${content}`,
+          },
+        ],
+        tools: [],
+        model: model ?? undefined,
+      });
+      const delta = parseMemoryDelta(deltaResp.text);
+      summary = delta.summary ?? "";
+
+      let next = reduceMemory(memory, {
+        index: chapter.index,
+        title: chapter.title,
+        content,
+        delta,
+      });
+      // Compress the synopsis when it outgrows the budget (Insert-then-Compress).
+      if (synopsisNeedsCompression(next.rollingSynopsis)) {
+        next = {
+          ...next,
+          rollingSynopsis: await compressSynopsis(llm, model, next.rollingSynopsis),
+        };
+      }
+      saveMemory(db, task.projectId, chapter.novelId, next);
+    }
+
+    db.update(chapters)
+      .set({
+        content,
+        wordCount: content.length,
+        summary,
+        writeState: "succeeded",
+        writeError: null,
+      })
+      .where(eq(chapters.id, chapterId))
+      .run();
+
+    // Mark the novel done once every chapter is written, else "writing".
+    const remaining = db
+      .select({ id: chapters.id })
+      .from(chapters)
+      .where(
+        and(
+          eq(chapters.novelId, chapter.novelId),
+          inArray(chapters.writeState, ["idle", "failed", "generating"]),
+        ),
+      )
+      .all();
+    db.update(novels)
+      .set({ status: remaining.length === 0 ? "done" : "writing" })
+      .where(eq(novels.id, chapter.novelId))
+      .run();
+
+    // "Write all": chain the next idle chapter so each sees the prior memory.
+    if (task.payload?.chain) {
+      const nextChapter = db
+        .select()
+        .from(chapters)
+        .where(and(eq(chapters.novelId, chapter.novelId), eq(chapters.writeState, "idle")))
+        .orderBy(asc(chapters.index))
+        .get();
+      if (nextChapter) {
+        taskCenter.create({
+          projectId: task.projectId,
+          type: "chapter_writing",
+          relatedObject: { kind: "chapter", id: nextChapter.id },
+          model: task.model,
+          description: `Write chapter ${nextChapter.index + 1}: ${nextChapter.title}`,
+          payload: { chain: true },
+        });
+      }
+    }
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    db.update(chapters)
+      .set({ writeState: "failed", writeError: reason })
+      .where(eq(chapters.id, chapterId))
+      .run();
+    throw err;
+  }
+}
+
+async function compressSynopsis(
+  llm: ReturnType<typeof buildRecordingLlmClient>,
+  model: string | undefined,
+  synopsis: string,
+): Promise<string> {
+  try {
+    const resp = await llm.call({
+      system:
+        "你是小说梗概压缩器。把以下逐章梗概压缩为更精炼、保留所有关键因果与伏笔的连续梗概，只输出压缩后的梗概文本。",
+      messages: [{ role: "user", content: synopsis }],
+      tools: [],
+      model: model ?? undefined,
+    });
+    const text = resp.text.trim();
+    return text || synopsis;
+  } catch {
+    // Compression is best-effort; never fail a written chapter over it.
+    return synopsis;
+  }
+}
+
+/* ── novel authoring helpers ──────────────────────────────────────────── */
+
+/** Skill instructions + optional genre/style pack, falling back to inline text. */
+function composeSystem(skillName: string, fallback: string, styleId: string): string {
+  let base = fallback;
+  try {
+    const skill = skillSource().find(skillName);
+    if (skill?.instructions) base = skill.instructions;
+  } catch {
+    /* skill source unavailable — keep fallback */
+  }
+  if (styleId) {
+    try {
+      const pack = skillSource().find(styleId);
+      if (pack?.instructions) base = `${base}\n\n## 题材/文风风格包\n${pack.instructions}`;
+    } catch {
+      /* ignore missing style pack */
+    }
+  }
+  return base;
+}
+
+function upsertBible(
+  db: MarkArtLandDb,
+  projectId: string,
+  novelId: string,
+  patch: Partial<typeof storyBible.$inferInsert>,
+): void {
+  const existing = db.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
+  if (existing) {
+    db.update(storyBible)
+      .set({ ...patch, version: existing.version + 1, updatedAt: now() })
+      .where(eq(storyBible.id, existing.id))
+      .run();
+    return;
+  }
+  db.insert(storyBible)
+    .values({
+      id: newId("bible"),
+      projectId,
+      novelId,
+      structured: {},
+      content: "",
+      state: "idle",
+      version: 0,
+      updatedAt: now(),
+      ...patch,
+    })
+    .run();
+}
+
+/** A bounded sample of a novel's existing chapters, for reverse-engineering a
+ * bible or for giving the outline worker continuity context. */
+function sampleChapters(db: MarkArtLandDb, novelId: string, limitChars = 12_000): string {
+  const rows = db
+    .select()
+    .from(chapters)
+    .where(eq(chapters.novelId, novelId))
+    .orderBy(asc(chapters.index))
+    .all();
+  const parts: string[] = [];
+  let used = 0;
+  for (const c of rows) {
+    const body = (c.content || c.outline || c.summary || "").trim();
+    if (!body) continue;
+    const chunk = `第${c.index + 1}章 ${c.title}\n${body.slice(0, 2000)}`;
+    if (used + chunk.length > limitChars) break;
+    parts.push(chunk);
+    used += chunk.length;
+  }
+  return parts.join("\n\n");
+}
+
+/** Compact "what has happened so far" context (title + outline/summary per
+ * chapter) used when appending new chapter outlines to an existing novel. */
+function chapterContextSoFar(db: MarkArtLandDb, novelId: string): string {
+  const rows = db
+    .select()
+    .from(chapters)
+    .where(eq(chapters.novelId, novelId))
+    .orderBy(asc(chapters.index))
+    .all();
+  return rows
+    .map((c) => `第${c.index + 1}章 ${c.title}：${(c.summary || c.outline || "").slice(0, 200)}`)
+    .join("\n");
+}
+
+function loadMemory(db: MarkArtLandDb, novelId: string): NovelMemoryState {
+  const row = db.select().from(novelMemory).where(eq(novelMemory.novelId, novelId)).get();
+  if (!row) return emptyMemory();
+  return {
+    rollingSynopsis: row.rollingSynopsis,
+    keyFacts: normalizeKeyFacts(row.keyFacts),
+    lastChapterIndex: row.lastChapterIndex,
+    tail: row.tail,
+  };
+}
+
+function saveMemory(
+  db: MarkArtLandDb,
+  projectId: string,
+  novelId: string,
+  state: NovelMemoryState,
+): void {
+  const existing = db.select().from(novelMemory).where(eq(novelMemory.novelId, novelId)).get();
+  const value = {
+    rollingSynopsis: state.rollingSynopsis,
+    keyFacts: state.keyFacts as unknown as Record<string, unknown>,
+    lastChapterIndex: state.lastChapterIndex,
+    tail: state.tail,
+    updatedAt: now(),
+  };
+  if (existing) {
+    db.update(novelMemory)
+      .set({ ...value, version: existing.version + 1 })
+      .where(eq(novelMemory.id, existing.id))
+      .run();
+    return;
+  }
+  db.insert(novelMemory)
+    .values({ id: newId("nmem"), projectId, novelId, version: 0, ...value })
+    .run();
+}
+
+function bibleToMarkdown(structured: Record<string, unknown>): string {
+  const sections: [string, string][] = [
+    ["类型", "genre"],
+    ["核心设定", "premise"],
+    ["主题", "theme"],
+    ["世界观", "world"],
+    ["背景设定", "lore"],
+    ["力量体系", "powerSystem"],
+    ["核心冲突", "conflict"],
+    ["主线", "mainPlot"],
+    ["整体梗概", "synopsis"],
+    ["文风", "styleNotes"],
+  ];
+  const out: string[] = [];
+  for (const [label, key] of sections) {
+    const v = structured[key];
+    if (typeof v === "string" && v.trim()) out.push(`## ${label}\n${v.trim()}`);
+  }
+  const factions = structured.factions;
+  if (Array.isArray(factions) && factions.length) {
+    out.push(`## 势力\n${factions.map((f) => `- ${String(f)}`).join("\n")}`);
+  }
+  const characters = structured.characters;
+  if (Array.isArray(characters) && characters.length) {
+    const lines = characters.map((c) => {
+      const o = (c && typeof c === "object" ? c : {}) as Record<string, unknown>;
+      return `- **${String(o.name ?? "")}**（${String(o.role ?? "")}）：${String(o.bio ?? "")}${
+        o.arc ? ` 弧光：${String(o.arc)}` : ""
+      }`;
+    });
+    out.push(`## 人物\n${lines.join("\n")}`);
+  }
+  const arcs = structured.characterArcs;
+  if (Array.isArray(arcs) && arcs.length) {
+    out.push(`## 人物弧光\n${arcs.map((a) => `- ${String(a)}`).join("\n")}`);
+  }
+  return out.join("\n\n");
 }
 
 /* ── asset extraction (text LLM) ──────────────────────────────────────── */
@@ -1617,6 +2155,25 @@ function parseJsonArray(text: string): Record<string, unknown>[] {
   }
   if (!Array.isArray(parsed)) throw new Error("Result is not a JSON array");
   return parsed.filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null);
+}
+
+function parseJsonObject(text: string): Record<string, unknown> {
+  const cleaned = text.replace(/```(?:json)?/g, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start === -1 || end <= start) {
+    throw new Error(`Model response contained no JSON object: ${truncate(cleaned, 200)}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned.slice(start, end + 1));
+  } catch (err) {
+    throw new Error(`Failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Result is not a JSON object");
+  }
+  return parsed as Record<string, unknown>;
 }
 
 function toStringArray(value: unknown): string[] {

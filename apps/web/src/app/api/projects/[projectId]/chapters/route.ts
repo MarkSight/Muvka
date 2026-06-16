@@ -14,7 +14,12 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
       id: chapters.id,
       index: chapters.index,
       title: chapters.title,
+      content: chapters.content,
+      outline: chapters.outline,
+      summary: chapters.summary,
       wordCount: chapters.wordCount,
+      writeState: chapters.writeState,
+      writeError: chapters.writeError,
       eventState: chapters.eventState,
       eventError: chapters.eventError,
     })
