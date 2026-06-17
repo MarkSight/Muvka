@@ -1,12 +1,7 @@
 "use client";
 
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
-import {
-  type MediaKind,
-  MediaPreview,
-  resolveMediaSrc,
-  useProjectRatio,
-} from "@/components/MediaPreview";
+import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
@@ -224,30 +219,35 @@ export default function AssetsPage() {
         <LoadingPanel label={t.loading} />
       ) : (
         <div className="grid grid-cols-2 gap-3">
-        {filtered.map((asset) => (
-          <AssetCard
-            key={asset.id}
-            projectId={projectId}
-            asset={asset}
-            ratio={ratio}
-            derived={derivedByBase.get(asset.id) ?? []}
-            assetCandidates={candidatesByTarget.get(`asset:${asset.id}:image`) ?? []}
-            derivedCandidatesById={candidatesByTarget}
-            selected={selected.has(asset.id)}
-            onToggle={() => toggle(asset.id)}
-            onGenerate={() => generate.mutate([asset.id])}
-            onRegenerate={(text) => regenerate.mutate({ assetId: asset.id, prompt: text })}
-            onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
-            onOpenPreview={() => setPreview(asset)}
-            busy={regenerate.isPending || generate.isPending}
-          />
-        ))}
-        {filtered.length === 0 && <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>}
+          {filtered.map((asset) => (
+            <AssetCard
+              key={asset.id}
+              projectId={projectId}
+              asset={asset}
+              ratio={ratio}
+              derived={derivedByBase.get(asset.id) ?? []}
+              assetCandidates={candidatesByTarget.get(`asset:${asset.id}:image`) ?? []}
+              derivedCandidatesById={candidatesByTarget}
+              selected={selected.has(asset.id)}
+              onToggle={() => toggle(asset.id)}
+              onGenerate={() => generate.mutate([asset.id])}
+              onRegenerate={(text) => regenerate.mutate({ assetId: asset.id, prompt: text })}
+              onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
+              onOpenPreview={() => setPreview(asset)}
+              busy={regenerate.isPending || generate.isPending}
+            />
+          ))}
+          {filtered.length === 0 && <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>}
         </div>
       )}
 
       {preview && (
-        <AssetLightbox projectId={projectId} asset={preview} onClose={() => setPreview(null)} />
+        <AssetLightbox
+          projectId={projectId}
+          asset={preview}
+          ratio={ratio}
+          onClose={() => setPreview(null)}
+        />
       )}
       {createOpen && (
         <CreateAssetDialog
@@ -340,18 +340,20 @@ function CreateAssetDialog({
   );
 }
 
-/** Enlarged preview overlay: the full image with its prompt below. */
+/** Enlarged preview overlay: the full image/video with its prompt below. */
 function AssetLightbox({
   projectId,
   asset,
+  ratio,
   onClose,
 }: {
   projectId: string;
   asset: Asset;
+  ratio: string;
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const url = resolveMediaSrc(projectId, assetMedia(asset).src);
+  const media = assetMedia(asset);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
       <button
@@ -370,12 +372,16 @@ function AssetLightbox({
           <X size={16} />
         </button>
         <h3 className="truncate pr-6 font-medium text-white">{asset.name}</h3>
-        {url && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={url}
+        {media.src && (
+          <MediaPreview
+            projectId={projectId}
+            src={media.src}
+            kind={media.kind}
+            ratio={ratio}
+            state="succeeded"
             alt={asset.name}
-            className="max-h-[65vh] w-auto rounded-md border border-edge object-contain"
+            fit="contain"
+            className="max-h-[65vh] max-w-[60vw]"
           />
         )}
         {asset.prompt && (
@@ -675,7 +681,7 @@ function AssetCard({
           state={asset.generationState}
           alt={asset.name}
           className="w-20 shrink-0"
-          onClick={media.kind === "image" && media.src ? onOpenPreview : undefined}
+          onClick={media.src ? onOpenPreview : undefined}
         />
       )}
     </div>

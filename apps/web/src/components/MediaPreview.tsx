@@ -2,6 +2,7 @@
 
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
+import { DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { useQuery } from "@tanstack/react-query";
 import { Film, Image as ImageIcon, Music, Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -18,12 +19,12 @@ export function useProjectRatio(projectId: string): string {
     queryKey: ["project", projectId],
     queryFn: () => api<{ project: { videoRatio: string } }>(`/api/projects/${projectId}`),
   });
-  return project.data?.project.videoRatio || "9:16";
+  return project.data?.project.videoRatio || DEFAULT_VIDEO_RATIO;
 }
 
 function aspectRatio(ratio: string): string {
   const [w, h] = ratio.split(":").map(Number);
-  return w && h && w > 0 && h > 0 ? `${w} / ${h}` : "9 / 16";
+  return w && h && w > 0 && h > 0 ? `${w} / ${h}` : DEFAULT_VIDEO_RATIO.replace(":", " / ");
 }
 
 /** Remote/data/blob URLs load directly; local paths route through the media API. */
@@ -33,6 +34,13 @@ export function resolveMediaSrc(projectId: string, src: string | null | undefine
   return `/api/projects/${projectId}/media?path=${encodeURIComponent(src)}`;
 }
 const resolveSrc = resolveMediaSrc;
+
+function urlWithRetryToken(url: string, retryKey: number): string {
+  if (retryKey === 0) return url;
+  if (!url.startsWith("/api/")) return url;
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}retry=${retryKey}`;
+}
 
 /**
  * Uniform image/video/audio preview with a generated-or-stub fallback. When no
@@ -68,12 +76,27 @@ export function MediaPreview({
 }) {
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   const url = resolveSrc(projectId, src);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset load failure when the resolved media URL changes
   useEffect(() => {
     setFailed(false);
+    setRetryKey(0);
   }, [url]);
-  const ok = url && !failed;
+  useEffect(() => {
+    if (!failed || !url || state === "failed") return;
+    const retryDelayMs = kind === "video" ? 1200 : 1800;
+    const timer = window.setTimeout(() => {
+      setRetryKey((value) => value + 1);
+      setFailed(false);
+    }, retryDelayMs);
+    return () => clearTimeout(timer);
+  }, [failed, kind, state, url]);
+
+  const mediaUrl = url ? urlWithRetryToken(url, retryKey) : null;
+  const ok = mediaUrl && !failed;
+  const handleLoad = () => setFailed(false);
+  const handleError = () => setFailed(true);
 
   const stateLabel =
     failed || state === "failed"
@@ -86,7 +109,13 @@ export function MediaPreview({
   if (kind === "audio") {
     return ok ? (
       // biome-ignore lint/a11y/useMediaCaption: user-generated audio has no captions
-      <audio controls src={url} className={`w-full ${className}`} onError={() => setFailed(true)} />
+      <audio
+        controls
+        src={mediaUrl}
+        className={`w-full ${className}`}
+        onCanPlay={handleLoad}
+        onError={handleError}
+      />
     ) : (
       <div
         className={`flex items-center gap-2 rounded-md border border-edge bg-surface px-3 py-2 text-xs text-zinc-500 ${className}`}
@@ -109,16 +138,17 @@ export function MediaPreview({
       {ok ? (
         kind === "video" ? (
           <VideoPreview
-            src={url}
+            src={mediaUrl}
             fitClass={fitClass}
             onClick={onClick}
-            onError={() => setFailed(true)}
+            onReady={handleLoad}
+            onError={handleError}
           />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           // biome-ignore lint/a11y/useKeyWithClickEvents: thumbnail zoom is a convenience; the asset card stays keyboard-operable
           <img
-            src={url}
+            src={mediaUrl}
             alt={alt ?? ""}
             // Grids (assets, production, canvas) can hold dozens of full-res
             // images. Lazy + async decode keeps offscreen thumbnails from all
@@ -126,7 +156,8 @@ export function MediaPreview({
             loading="lazy"
             decoding="async"
             className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : ""}`}
-            onError={() => setFailed(true)}
+            onLoad={handleLoad}
+            onError={handleError}
             onClick={onClick}
           />
         )
@@ -144,11 +175,13 @@ function VideoPreview({
   src,
   fitClass,
   onClick,
+  onReady,
   onError,
 }: {
   src: string;
   fitClass: string;
   onClick?: () => void;
+  onReady: () => void;
   onError: () => void;
 }) {
   const { t } = useI18n();
@@ -193,12 +226,17 @@ function VideoPreview({
       <video
         ref={videoRef}
         src={src}
-        preload="none"
+        preload="metadata"
         playsInline
         className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : "cursor-pointer"}`}
         onError={onError}
         onClick={onClick ?? togglePlayback}
-        onLoadedMetadata={syncProgress}
+        onLoadedMetadata={() => {
+          onReady();
+          syncProgress();
+        }}
+        onLoadedData={onReady}
+        onCanPlay={onReady}
         onTimeUpdate={syncProgress}
         onPause={() => setPlaying(false)}
         onPlay={() => setPlaying(true)}

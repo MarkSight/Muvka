@@ -4,6 +4,8 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { DEFAULT_SCENARIO_ID, listScenarios } from "@/lib/scenarios/registry";
 import {
+  DEFAULT_RESOLUTION,
+  DEFAULT_VIDEO_RATIO,
   PROJECT_ART_STYLE_OPTIONS,
   PROJECT_GENRE_OPTIONS,
   RESOLUTION_OPTIONS,
@@ -42,8 +44,8 @@ export default function ProjectsPage() {
     useState<(typeof PROJECT_ART_STYLE_OPTIONS)[number]>(PROJECT_ART_STYLE_OPTIONS[0]);
   const [episodeCount, setEpisodeCount] = useState(60);
   const [episodeDurationSec, setEpisodeDurationSec] = useState(90);
-  const [videoRatio, setVideoRatio] = useState("9:16");
-  const [imageQuality, setImageQuality] = useState("720p");
+  const [videoRatio, setVideoRatio] = useState(DEFAULT_VIDEO_RATIO);
+  const [imageQuality, setImageQuality] = useState(DEFAULT_RESOLUTION);
 
   const me = useQuery({
     queryKey: ["me"],
@@ -86,8 +88,8 @@ export default function ProjectsPage() {
       setArtStyle(PROJECT_ART_STYLE_OPTIONS[0]);
       setEpisodeCount(60);
       setEpisodeDurationSec(90);
-      setVideoRatio("9:16");
-      setImageQuality("720p");
+      setVideoRatio(DEFAULT_VIDEO_RATIO);
+      setImageQuality(DEFAULT_RESOLUTION);
       router.push(`/p/${data.project.id}/novel`);
     },
   });
@@ -255,7 +257,7 @@ export default function ProjectsPage() {
             <h2 className="font-medium text-white">{project.name}</h2>
             <p className="mt-1 text-sm text-zinc-400">
               {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
-              {project.videoRatio ?? "9:16"}
+              {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
             </p>
           </button>
         ))}

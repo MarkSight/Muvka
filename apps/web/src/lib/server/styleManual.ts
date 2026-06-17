@@ -1,4 +1,5 @@
 import { type MarkArtLandDb, directorStyles, projects } from "@markartland/db";
+import { DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { eq } from "drizzle-orm";
 import { skillSource } from "./skills";
 
@@ -153,7 +154,7 @@ export function projectVideoRatio(db: MarkArtLandDb, projectId: string): string 
     .from(projects)
     .where(eq(projects.id, projectId))
     .get();
-  return project?.videoRatio?.trim() || "9:16";
+  return project?.videoRatio?.trim() || DEFAULT_VIDEO_RATIO;
 }
 
 /**

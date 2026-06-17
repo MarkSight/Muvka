@@ -29,6 +29,13 @@ export const PROJECT_ART_STYLE_OPTIONS = [
 
 export const VIDEO_RATIO_OPTIONS = ["9:16", "16:9", "1:1", "4:3", "3:4"] as const;
 export const RESOLUTION_OPTIONS = ["1080p", "720p", "480p"] as const;
+export const DEFAULT_VIDEO_RATIO = "9:16";
+export const DEFAULT_RESOLUTION = "720p";
+export const ASSET_SHEET_ASPECTS = {
+  character: "4:1",
+  prop: "1:1",
+  scene: "16:9",
+} as const;
 
 export type ProjectGenre = (typeof PROJECT_GENRE_OPTIONS)[number];
 export type ProjectArtStyle = (typeof PROJECT_ART_STYLE_OPTIONS)[number];
@@ -54,14 +61,25 @@ export type ResolutionTier = (typeof RESOLUTION_OPTIONS)[number];
 export function normalizeResolution(value: string | null | undefined): ResolutionTier {
   if (value === "1080p" || value === "720p" || value === "480p") return value;
   if (value === "high") return "1080p";
-  return "720p";
+  return DEFAULT_RESOLUTION;
+}
+
+/**
+ * Reference design-sheet canvas per asset type. Character sheets need room for
+ * multi-view turnarounds, props are square, and every other visual asset uses a
+ * landscape scene sheet.
+ */
+export function assetSheetAspectForType(type: string | null | undefined): string {
+  if (type === "character") return ASSET_SHEET_ASPECTS.character;
+  if (type === "prop") return ASSET_SHEET_ASPECTS.prop;
+  return ASSET_SHEET_ASPECTS.scene;
 }
 
 export function calculateVideoDimensions(
   ratio: string | null | undefined,
   resolution: string | null | undefined,
 ): { width: number; height: number } {
-  const parts = (ratio ?? "9:16").split(":").map(Number);
+  const parts = (ratio ?? DEFAULT_VIDEO_RATIO).split(":").map(Number);
   const rawWidth = parts[0] ?? 9;
   const rawHeight = parts[1] ?? 16;
   const ratioWidth = rawWidth > 0 ? rawWidth : 9;

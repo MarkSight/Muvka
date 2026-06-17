@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ModelKind, VideoPromptFormat } from "./enums.js";
+import { DEFAULT_RESOLUTION } from "./projectOptions.js";
 
 /**
  * The adaptation contract: a fully DECLARATIVE description of what one provider
@@ -73,7 +74,7 @@ export type ContractSlot = z.infer<typeof ContractSlotSchema>;
  */
 export const DurationResolutionSchema = z.object({
   duration: z.array(z.number()).default([5]),
-  resolution: z.array(z.string()).default(["720p"]),
+  resolution: z.array(z.string()).default([DEFAULT_RESOLUTION]),
 });
 
 /** Names of the always-present scalar fields in this api's payload. */

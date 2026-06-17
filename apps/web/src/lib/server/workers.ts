@@ -49,6 +49,9 @@ import {
   type StoryboardAssetRef,
   VideoDescSchema,
   type VideoPromptFormat,
+  DEFAULT_RESOLUTION,
+  DEFAULT_VIDEO_RATIO,
+  assetSheetAspectForType,
   compileStoryboardImagePrompt,
   newId,
   now,
@@ -1297,8 +1300,8 @@ async function dispatchVendorVideo(
     firstFrame,
     lastFrame,
     durationSec: intent.durationSec ?? model.durations[0] ?? 5,
-    resolution: intent.resolution ?? model.resolutions[0] ?? "720p",
-    aspect: intent.aspect ?? "16:9",
+    resolution: intent.resolution ?? model.resolutions[0] ?? DEFAULT_RESOLUTION,
+    aspect: intent.aspect ?? DEFAULT_VIDEO_RATIO,
     generateAudio: !!model.supportsAudio,
   };
   return runVendorVideoJob(
@@ -1517,12 +1520,6 @@ function storyboardReferenceMaterial(
  * scene key visual is 16:9. ComfyUI ignores aspect (uses the workflow's latent
  * size). Derived sheets follow their base asset's type.
  */
-function sheetAspectForType(type: string): string {
-  if (type === "character") return "4:1";
-  if (type === "prop") return "1:1";
-  return "16:9";
-}
-
 interface ImageTargetHandle {
   prompt: () => string;
   /** suppression prompt (visual-bible negative template), for providers that accept one */
@@ -1548,7 +1545,7 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
         // extraction time (or carries the fallback framing); use it verbatim.
         prompt: () => row.prompt || row.description,
         negative: () => artStyleAnchors(db, row.projectId).negative,
-        aspect: () => sheetAspectForType(row.type),
+        aspect: () => assetSheetAspectForType(row.type),
         currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
         setState: (state: string, error: string | null) =>
           db
@@ -1580,7 +1577,7 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
         negative: () => artStyleAnchors(db, row.projectId).negative,
         // Derived sheets share their base asset's canvas (costume turnaround
         // 4:1, prop state 1:1, scene variant 16:9).
-        aspect: () => sheetAspectForType(baseType),
+        aspect: () => assetSheetAspectForType(baseType),
         currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
         setState: (state: string, error: string | null) =>
           db

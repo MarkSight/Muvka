@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ModelKind, VideoPromptFormat } from "./enums.js";
+import { DEFAULT_RESOLUTION } from "./projectOptions.js";
 
 /**
  * Provider configs are fully declarative and validated against this closed
@@ -76,7 +77,7 @@ export const VideoModelDefSchema = z.object({
   maxReferenceImages: z.number().int().nonnegative().default(0),
   supportsAudio: z.boolean().default(false),
   durations: z.array(z.number()).default([5]),
-  resolutions: z.array(z.string()).default(["720p"]),
+  resolutions: z.array(z.string()).default([DEFAULT_RESOLUTION]),
   ...perModelTransport,
 });
 

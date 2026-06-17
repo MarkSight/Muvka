@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AssetType, DerivationKind, GenerationState } from "./enums.js";
+import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "./projectOptions.js";
 
 export const AssetSchema = z.object({
   id: z.string(),
@@ -53,8 +54,8 @@ export const ImageFlowSchema = z.object({
   referenceImagePaths: z.array(z.string()).default([]),
   prompt: z.string(),
   model: z.string(),
-  aspectRatio: z.string().default("9:16"),
-  quality: z.string().default("standard"),
+  aspectRatio: z.string().default(DEFAULT_VIDEO_RATIO),
+  quality: z.string().default(DEFAULT_RESOLUTION),
   styleNote: z.string().default(""),
   resultImagePath: z.string().nullable().default(null),
   state: GenerationState.default("idle"),

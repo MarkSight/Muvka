@@ -1,4 +1,5 @@
 import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 
 // JSON columns are stored as text with drizzle's json mode; all
 // project-scoped tables carry projectId for project isolation.
@@ -26,8 +27,8 @@ export const projects = sqliteTable(
     genre: text("genre").notNull().default(""),
     episodeCount: integer("episode_count").notNull().default(60),
     episodeDurationSec: integer("episode_duration_sec").notNull().default(90),
-    videoRatio: text("video_ratio").notNull().default("9:16"),
-    imageQuality: text("image_quality").notNull().default("standard"),
+    videoRatio: text("video_ratio").notNull().default(DEFAULT_VIDEO_RATIO),
+    imageQuality: text("image_quality").notNull().default(DEFAULT_RESOLUTION),
     defaultTextModel: text("default_text_model"),
     defaultImageModel: text("default_image_model"),
     defaultVideoModel: text("default_video_model"),
@@ -402,8 +403,8 @@ export const imageFlows = sqliteTable(
       .default([]),
     prompt: text("prompt").notNull(),
     model: text("model").notNull(),
-    aspectRatio: text("aspect_ratio").notNull().default("9:16"),
-    quality: text("quality").notNull().default("standard"),
+    aspectRatio: text("aspect_ratio").notNull().default(DEFAULT_VIDEO_RATIO),
+    quality: text("quality").notNull().default(DEFAULT_RESOLUTION),
     styleNote: text("style_note").notNull().default(""),
     resultImagePath: text("result_image_path"),
     state: text("state").notNull().default("idle"),

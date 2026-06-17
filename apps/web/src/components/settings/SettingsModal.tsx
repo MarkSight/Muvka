@@ -5,6 +5,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import {
   PROJECT_ART_STYLE_OPTIONS,
   PROJECT_GENRE_OPTIONS,
+  DEFAULT_VIDEO_RATIO,
   RESOLUTION_OPTIONS,
   VIDEO_RATIO_OPTIONS,
   calculateVideoDimensions,
@@ -227,7 +228,7 @@ function ProjectSection({ projectId }: { projectId: string }) {
             <select
               className="input disabled:opacity-60"
               disabled
-              value={form.videoRatio ?? "9:16"}
+              value={form.videoRatio ?? DEFAULT_VIDEO_RATIO}
             >
               {VIDEO_RATIO_OPTIONS.map((r) => (
                 <option key={r} value={r}>
