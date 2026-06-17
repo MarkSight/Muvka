@@ -15,6 +15,7 @@ import {
   toDataRef,
 } from "@markartland/db";
 import type { MarkArtLandDb } from "@markartland/db";
+import { collectProjectChanges } from "@markartland/shared";
 import { estimateTextCost } from "@markartland/providers";
 import { createDataStreamResponse, formatDataStreamPart } from "ai";
 import { and, desc, eq, like } from "drizzle-orm";
@@ -41,6 +42,15 @@ const Body = z.object({
     .min(1),
   /** per-chat text-model override (encoded "provider::model"); falls back to the project default */
   model: z.string().nullable().optional(),
+  sessionId: z.string().optional(),
+  context: z
+    .object({
+      stage: z.string(),
+      route: z.string().optional(),
+      activeTab: z.string().optional(),
+      scriptEpisodeId: z.string().optional(),
+    })
+    .optional(),
 });
 
 /** Tools whose results change structured page state → the panel re-syncs. */
@@ -76,9 +86,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db } = serverContext();
   const text = buildAgentMessage(db, projectId, last.content, last.experimental_attachments ?? []);
-  const projectContext = buildProjectTurnContext(db, projectId);
+  const projectContext = appendSurfaceContext(
+    buildProjectTurnContext(db, projectId),
+    parsed.data.context,
+  );
 
-  const { session, idle } = getAgentSession(projectId);
+  const { session, idle } = getAgentSession(projectId, parsed.data.sessionId);
   const totals = { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
   return createDataStreamResponse({
@@ -149,6 +162,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
             totals.cacheReadTokens += event.usage.cacheReadTokens ?? 0;
             totals.cacheWriteTokens += event.usage.cacheWriteTokens ?? 0;
             break;
+          case "state_changed":
+            safeWrite(() => writer.writeData({ type: "sync", changes: event.changes } as any));
+            break;
           case "user_question":
             safeWrite(() =>
               writer.writeData({ type: "user_question", question: event.question } as any),
@@ -161,7 +177,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         if (event.type === "tool_result") {
           const name = callNames.get(event.callId);
           if (name && SYNC_TOOLS.has(name)) {
-            safeWrite(() => writer.writeData({ type: "sync", tool: name }));
+            const changes = collectProjectChanges(event.result);
+            safeWrite(() => writer.writeData({ type: "sync", tool: name, changes } as any));
           }
         }
       };
@@ -173,7 +190,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           context: projectContext,
           model: parsed.data.model ?? undefined,
         });
-        saveAgentSession(projectId);
+        saveAgentSession(projectId, session.sessionId, {
+          makeActive: true,
+          firstUserText: last.content,
+        });
         const model = parsed.data.model || defaultTextModelName(db, projectId) || "";
         const { costUsd } = estimateTextCost(model, totals);
         safeWrite(() =>
@@ -221,6 +241,22 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ projectId: 
 
   activeTurns.get(projectId)?.controller.abort();
   return NextResponse.json({ ok: true });
+}
+
+function appendSurfaceContext(
+  projectContext: string,
+  context: z.infer<typeof Body>["context"],
+): string {
+  if (!context) return projectContext;
+  const lines = [
+    "",
+    "[SYSTEM SURFACE CONTEXT]",
+    `- stage: ${context.stage}`,
+    context.route ? `- route: ${context.route}` : null,
+    context.activeTab ? `- active tab: ${context.activeTab}` : null,
+    context.scriptEpisodeId ? `- selected scriptEpisodeId: ${context.scriptEpisodeId}` : null,
+  ].filter((line): line is string => typeof line === "string");
+  return `${projectContext}\n${lines.join("\n")}`;
 }
 
 function isAbortError(err: unknown): boolean {

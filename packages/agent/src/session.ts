@@ -1,3 +1,4 @@
+import { collectProjectChanges, type ProjectChange } from "@markartland/shared";
 import { applyCacheMarkers } from "./cacheMarkers.js";
 import {
   type ChunkRef,
@@ -52,6 +53,7 @@ export type SessionEvent =
   | { type: "tool_call"; call: ToolCall }
   | { type: "tool_result"; callId: string; result: unknown }
   | { type: "user_question"; question: UserQuestion }
+  | { type: "state_changed"; changes: ProjectChange[] }
   | { type: "usage"; usage: LlmUsage }
   | { type: "compressed"; chunkPath?: string; topics?: string | null }
   | { type: "prewarmed" };
@@ -134,6 +136,19 @@ export class AgentSession {
       throw new Error("Restored history must start with this session's frozen system prompt");
     }
     this.messages = messages;
+    this.chunks = chunks;
+  }
+
+  /**
+   * Restore user-visible history after the frozen prompt changes. Prompt text can
+   * legitimately change when skills or base rules are upgraded; that must not
+   * turn a project-level conversation into a new one-message chat.
+   */
+  restoreReplacingSystemPrompt(messages: AgentMessage[], chunks: ChunkRef[]): void {
+    if (messages[0]?.role !== "system") {
+      throw new Error("Restored history must start with a system prompt");
+    }
+    this.messages = [{ role: "system", content: this.prompt.text }, ...messages.slice(1)];
     this.chunks = chunks;
   }
 
@@ -335,10 +350,12 @@ export class AgentSession {
   private async captureAssistantText(text: string): Promise<void> {
     if (!text || !this.state.captureStructured) return;
     try {
-      await this.state.captureStructured(
+      const result = await this.state.captureStructured(
         text,
         this.turnUserText ? { userText: this.turnUserText } : undefined,
       );
+      const changes = collectProjectChanges(result);
+      if (changes.length > 0) this.onEvent?.({ type: "state_changed", changes });
     } catch {
       // non-fatal by design
     }

@@ -1060,4 +1060,41 @@ describe("AgentSession", () => {
       { id: "history-2", role: "assistant", content: "hello!" },
     ]);
   });
+
+  it("preserves visible history when restoring across frozen prompt changes", async () => {
+    const oldPrompt = makePrompt();
+    const newPrompt = new FrozenPrompt({
+      rolePrompt: "You are the main creative agent.",
+      basePrompt: "Follow the updated rules.",
+      skillsIndex: [{ name: "story-skeleton", description: "Build story skeleton" }],
+    });
+    const llm = new FakeLlm([]);
+    const session = new AgentSession({
+      sessionId: "s2",
+      projectId: "p1",
+      prompt: newPrompt,
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    session.restoreReplacingSystemPrompt(
+      [
+        { role: "system", content: oldPrompt.text },
+        { role: "user", content: "old question" },
+        { role: "assistant", content: "old answer" },
+      ],
+      [],
+    );
+
+    expect(session.serialize().messages[0]).toEqual({
+      role: "system",
+      content: newPrompt.text,
+    });
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "old question" },
+      { id: "history-2", role: "assistant", content: "old answer" },
+    ]);
+  });
 });

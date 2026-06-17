@@ -5,6 +5,7 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
+import type { ProjectChange } from "@markartland/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AtSign,
@@ -23,6 +24,7 @@ import {
   storedTextModelToPickerValue,
 } from "../settings/modelPickerState";
 import { coerceChatError } from "./error";
+import { invalidateProjectChanges } from "./projectChangeInvalidation";
 import { CHAT_STREAM_THROTTLE_MS, shouldRenderMarkdownForTextPart } from "./streamRendering";
 
 /**
@@ -67,17 +69,37 @@ interface UserQuestionData {
   };
 }
 
+export interface AgentSurfaceContext {
+  stage: string;
+  route?: string;
+  activeTab?: string;
+  scriptEpisodeId?: string;
+}
+
+interface SyncData {
+  type: "sync";
+  changes?: ProjectChange[];
+  tool?: string;
+}
+
 export function AgentConversation({
   projectId,
+  context,
+  sessionId,
   onReady,
 }: {
   projectId: string;
+  context?: AgentSurfaceContext;
+  sessionId?: string | null;
   onReady?: (api: AgentConversationApi) => void;
 }) {
   const { t } = useI18n();
   const history = useQuery({
-    queryKey: ["agent-history", projectId],
-    queryFn: () => api<{ messages: HistoryMessage[] }>(`/api/projects/${projectId}/agent`),
+    queryKey: ["agent-history", projectId, sessionId ?? "active"],
+    queryFn: () =>
+      api<{ sessionId: string; messages: HistoryMessage[] }>(
+        `/api/projects/${projectId}/agent${sessionId ? `?sessionId=${sessionId}` : ""}`,
+      ),
   });
 
   if (history.isLoading) {
@@ -87,7 +109,10 @@ export function AgentConversation({
   return (
     <ChatSession
       projectId={projectId}
+      key={`${projectId}:${history.dataUpdatedAt}`}
+      sessionId={history.data?.sessionId ?? sessionId ?? null}
       initialMessages={history.data?.messages ?? []}
+      context={context}
       onReady={onReady}
     />
   );
@@ -95,11 +120,15 @@ export function AgentConversation({
 
 function ChatSession({
   projectId,
+  sessionId,
   initialMessages,
+  context,
   onReady,
 }: {
   projectId: string;
+  sessionId: string | null;
   initialMessages: HistoryMessage[];
+  context?: AgentSurfaceContext;
   onReady?: (api: AgentConversationApi) => void;
 }) {
   const { t } = useI18n();
@@ -129,13 +158,12 @@ function ChatSession({
     [modelStorageKey],
   );
 
-  const invalidatePageData = useCallback(() => {
-    for (const key of ["chapters", "events", "workspace", "assets", "tasks"]) {
-      queryClient.invalidateQueries({ queryKey: [key, projectId] });
-    }
-    queryClient.invalidateQueries({ queryKey: ["usage"] });
-    queryClient.invalidateQueries({ queryKey: ["overview", projectId] });
-  }, [queryClient, projectId]);
+  const invalidatePageData = useCallback(
+    (changes?: ProjectChange[]) => {
+      invalidateProjectChanges(queryClient, projectId, changes);
+    },
+    [queryClient, projectId],
+  );
 
   const { messages, input, setInput, handleSubmit, append, status, stop, error, data, setData } =
     useChat({
@@ -144,7 +172,10 @@ function ChatSession({
       experimental_throttle: CHAT_STREAM_THROTTLE_MS,
       onFinish: () => {
         setSubmissionError(null);
-        invalidatePageData();
+        invalidatePageData([
+          { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
+        ]);
+        queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
       },
       onError: (err) => setSubmissionError(coerceChatError(err)),
     });
@@ -154,10 +185,21 @@ function ChatSession({
   // itself stable — otherwise onReady would re-fire on every render.
   const appendRef = useRef(append);
   appendRef.current = append;
+  const contextRef = useRef(context);
+  contextRef.current = context;
   const ask = useCallback((text: string) => {
     setSubmissionError(null);
     appendRef
-      .current({ role: "user", content: text }, { body: { model: modelRef.current || undefined } })
+      .current(
+        { role: "user", content: text },
+        {
+          body: {
+            model: modelRef.current || undefined,
+            context: contextRef.current,
+            sessionId,
+          },
+        },
+      )
       .catch((err: unknown) => {
         setSubmissionError(coerceChatError(err));
       });
@@ -170,15 +212,14 @@ function ChatSession({
   // mid-stream, not only when the turn completes.
   useEffect(() => {
     if (!data?.length) return;
-    const hasSync = data.some(
-      (d) => typeof d === "object" && d !== null && (d as { type?: string }).type === "sync",
-    );
+    const syncItems = data.map(asSyncData).filter((d): d is SyncData => !!d);
     const question = data.map(asUserQuestionData).find((d): d is UserQuestionData => !!d)?.question;
     if (question) setPendingQuestion(question);
-    if (hasSync) {
-      invalidatePageData();
+    if (syncItems.length > 0) {
+      const changes = syncItems.flatMap((item) => item.changes ?? []);
+      invalidatePageData(changes.length > 0 ? changes : undefined);
     }
-    if (hasSync || question) setData(undefined);
+    if (syncItems.length > 0 || question) setData(undefined);
   }, [data, invalidatePageData, setData]);
 
   const streaming = status === "submitted" || status === "streaming";
@@ -199,7 +240,7 @@ function ChatSession({
     try {
       await handleSubmit(e, {
         experimental_attachments: files,
-        body: { model: model || undefined },
+        body: { model: model || undefined, context, sessionId },
       });
       setFiles(undefined);
       if (fileRef.current) fileRef.current.value = "";
@@ -270,6 +311,26 @@ function ChatSession({
       />
     </>
   );
+}
+
+function asSyncData(value: unknown): SyncData | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as { type?: unknown; changes?: unknown; tool?: unknown };
+  if (item.type !== "sync") return null;
+  const changes = Array.isArray(item.changes)
+    ? item.changes.filter((change): change is ProjectChange => isProjectChange(change))
+    : undefined;
+  return {
+    type: "sync",
+    changes,
+    tool: typeof item.tool === "string" ? item.tool : undefined,
+  };
+}
+
+function isProjectChange(value: unknown): value is ProjectChange {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<ProjectChange>;
+  return typeof item.domain === "string" && typeof item.projectId === "string";
 }
 
 function asUserQuestionData(value: unknown): UserQuestionData | null {

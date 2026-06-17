@@ -5,6 +5,7 @@ import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import type { Dict } from "@/lib/i18n/dictionaries";
@@ -12,7 +13,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useParams } from "next/navigation";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 /** What the enlarged-preview overlay shows: the media plus its prompt. */
 interface PreviewItem {
@@ -32,6 +33,16 @@ export default function ProductionPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [episodeId, setEpisodeId] = useState<string | null>(null);
   const [active, setActive] = useState("shooting_plan");
+  useAgentSurfaceOverrides(
+    useMemo(
+      () => ({
+        stage: "production",
+        activeTab: active,
+        ...(episodeId ? { scriptEpisodeId: episodeId } : {}),
+      }),
+      [active, episodeId],
+    ),
+  );
 
   const episodes = useQuery({
     queryKey: ["episodes", projectId],

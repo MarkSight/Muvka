@@ -5,8 +5,8 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
 import { type OverviewCountKey, getScenario } from "@/lib/scenarios/registry";
-import { useQuery } from "@tanstack/react-query";
-import { Sparkles } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { MoreHorizontal, Plus, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -28,13 +28,24 @@ type OverviewCounts = Record<OverviewCountKey, number>;
 export default function AgentPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [chat, setChat] = useState<AgentConversationApi | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
   return (
     <div className="flex h-[calc(100vh-3rem)] gap-4">
       <section className="panel flex min-w-0 flex-1 flex-col overflow-hidden">
-        <AgentConversation projectId={projectId} onReady={setChat} />
+        <AgentConversation
+          projectId={projectId}
+          context={{ stage: "agent" }}
+          sessionId={selectedSessionId}
+          onReady={setChat}
+        />
       </section>
-      <ConsoleRail projectId={projectId} chat={chat} />
+      <ConsoleRail
+        projectId={projectId}
+        chat={chat}
+        selectedSessionId={selectedSessionId}
+        onSelectSession={setSelectedSessionId}
+      />
     </div>
   );
 }
@@ -42,11 +53,17 @@ export default function AgentPage() {
 function ConsoleRail({
   projectId,
   chat,
+  selectedSessionId,
+  onSelectSession,
 }: {
   projectId: string;
   chat: AgentConversationApi | null;
+  selectedSessionId: string | null;
+  onSelectSession: (sessionId: string | null) => void;
 }) {
   const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const [conversationLimit, setConversationLimit] = useState(5);
   const project = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => api<{ project: ProjectInfo }>(`/api/projects/${projectId}`),
@@ -54,6 +71,34 @@ function ConsoleRail({
   const overview = useQuery({
     queryKey: ["overview", projectId],
     queryFn: () => api<{ counts: OverviewCounts }>(`/api/projects/${projectId}/overview`),
+  });
+  const conversations = useQuery({
+    queryKey: ["agent-conversations", projectId, conversationLimit],
+    queryFn: () =>
+      api<{
+        activeSessionId: string | null;
+        conversations: { id: string; title: string; lastMessageAt: number; updatedAt: number }[];
+        hasMore: boolean;
+      }>(`/api/projects/${projectId}/agent/conversations?limit=${conversationLimit}`),
+  });
+  const createConversation = useMutation({
+    mutationFn: () =>
+      api<{ sessionId: string }>(`/api/projects/${projectId}/agent/conversations`, {
+        method: "POST",
+      }),
+    onSuccess: (data) => {
+      onSelectSession(data.sessionId);
+      queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
+    },
+  });
+  const deleteConversation = useMutation({
+    mutationFn: (sessionId: string) =>
+      api(`/api/projects/${projectId}/agent/conversations/${sessionId}`, { method: "DELETE" }),
+    onSuccess: (_data, sessionId) => {
+      if (selectedSessionId === sessionId) onSelectSession(null);
+      queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["agent-history", projectId, "active"] });
+    },
   });
 
   const scenario = getScenario(project.data?.project.projectType);
@@ -68,6 +113,68 @@ function ConsoleRail({
 
   return (
     <aside className="w-72 shrink-0 space-y-4 overflow-y-auto">
+      <div className="panel space-y-2 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[10px] uppercase tracking-wide text-zinc-500">对话历史</p>
+          <button
+            type="button"
+            className="btn-ghost p-1.5"
+            title="新对话"
+            aria-label="新对话"
+            disabled={createConversation.isPending}
+            onClick={() => createConversation.mutate()}
+          >
+            <Plus size={14} />
+          </button>
+        </div>
+        <div className="space-y-1">
+          {(conversations.data?.conversations ?? []).map((conversation) => {
+            const selected =
+              selectedSessionId === conversation.id ||
+              (!selectedSessionId && conversations.data?.activeSessionId === conversation.id);
+            return (
+              <div key={conversation.id} className="flex items-center gap-1">
+                <button
+                  type="button"
+                  className={`min-w-0 flex-1 rounded-md px-2 py-1.5 text-left text-xs ${
+                    selected
+                      ? "bg-accent/20 text-white"
+                      : "text-zinc-400 hover:bg-surface/60 hover:text-zinc-200"
+                  }`}
+                  title={conversation.title}
+                  onClick={() => onSelectSession(conversation.id)}
+                >
+                  <span className="block truncate">{conversation.title}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost p-1 text-zinc-500 hover:text-red-300"
+                  title="删除对话"
+                  aria-label="删除对话"
+                  disabled={deleteConversation.isPending}
+                  onClick={() => {
+                    if (window.confirm(`确认删除对话「${conversation.title}」？`)) {
+                      deleteConversation.mutate(conversation.id);
+                    }
+                  }}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            );
+          })}
+          {conversations.data?.hasMore && (
+            <button
+              type="button"
+              className="btn-ghost w-full justify-center text-xs"
+              onClick={() => setConversationLimit((n) => n + 5)}
+            >
+              <MoreHorizontal size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
       <div className="panel space-y-1 p-3">
         <span className="text-[10px] uppercase tracking-wide text-zinc-500">{t.scenarioLabel}</span>
         <p className="text-sm font-semibold text-white">{t[scenario.nameKey as keyof typeof t]}</p>

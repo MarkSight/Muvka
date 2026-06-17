@@ -1,6 +1,7 @@
 "use client";
 
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
+import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
 import { projectWarmupTargets } from "@/lib/client/projectWarmup";
@@ -111,7 +112,8 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   }));
 
   return (
-    <div className="flex h-screen overflow-hidden">
+    <AgentSurfaceProvider projectId={params.projectId}>
+      <div className="flex h-screen overflow-hidden">
       <aside className="flex h-screen w-52 shrink-0 flex-col overflow-y-auto border-r border-edge bg-panel p-3">
         <Link href="/" className="mb-4 flex items-center gap-2 px-2 text-white">
           <Home size={16} />
@@ -186,7 +188,8 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
       />
-    </div>
+      </div>
+    </AgentSurfaceProvider>
   );
 }
 

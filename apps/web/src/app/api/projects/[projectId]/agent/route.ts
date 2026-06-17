@@ -10,8 +10,10 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const { session } = getAgentSession(projectId);
-  return NextResponse.json({ messages: session.visibleHistory() });
+  const url = new URL(_req.url);
+  const sessionId = url.searchParams.get("sessionId");
+  const { session } = getAgentSession(projectId, sessionId);
+  return NextResponse.json({ sessionId: session.sessionId, messages: session.visibleHistory() });
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
@@ -25,7 +27,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   try {
     const { session, idle } = getAgentSession(projectId);
     const reply = await session.send(parsed.data.message);
-    saveAgentSession(projectId);
+    saveAgentSession(projectId, session.sessionId, {
+      makeActive: true,
+      firstUserText: parsed.data.message,
+    });
     idle.touch(); // reset idle clock → compression/pre-warm happens during quiet time
     return NextResponse.json({ reply });
   } catch (err) {

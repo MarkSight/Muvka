@@ -4,6 +4,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { DoorClosed, DoorOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AgentConversation } from "./AgentConversation";
+import { useAgentSurfaceContext } from "./AgentSurfaceContext";
 
 // Usage formatters live with the conversation now; re-exported here so existing
 // importers (e.g. settings/UsageSection) keep their import path.
@@ -17,6 +18,7 @@ export { formatTokens, formatCost } from "./AgentConversation";
 export function AgentChatPanel({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(true);
+  const context = useAgentSurfaceContext();
 
   useEffect(() => {
     setOpen(localStorage.getItem("agentPanelOpen") !== "0");
@@ -54,7 +56,7 @@ export function AgentChatPanel({ projectId }: { projectId: string }) {
           <DoorOpen size={16} />
         </button>
       </header>
-      <AgentConversation projectId={projectId} />
+      <AgentConversation projectId={projectId} context={context} />
     </aside>
   );
 }

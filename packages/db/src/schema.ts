@@ -753,6 +753,9 @@ export const agentSessions = sqliteTable(
       .$type<{ path: string; topics: string; createdAt: number }[]>()
       .default([]),
     model: text("model").notNull(),
+    title: text("title").notNull().default(""),
+    deletedAt: integer("deleted_at").notNull().default(0),
+    lastMessageAt: integer("last_message_at").notNull().default(0),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
