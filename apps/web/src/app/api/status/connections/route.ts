@@ -1,7 +1,8 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { cachedConnectionSnapshot } from "@/lib/server/healthCache";
 import { providerConfigs } from "@markartland/db";
-import { BUILTIN_PROVIDERS, type ConnectionStatus, checkConnection } from "@markartland/providers";
+import { BUILTIN_PROVIDERS, type ConnectionStatus } from "@markartland/providers";
 import type { ModelKind } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -20,22 +21,20 @@ export async function GET() {
   const kinds: ModelKind[] = ["text", "image", "video", "tts"];
   const result: Record<string, ConnectionStatus | null> = {};
 
-  await Promise.all(
-    kinds.map(async (kind) => {
-      // First enabled provider that offers this kind wins the indicator.
-      for (const config of configs) {
-        const def = BUILTIN_PROVIDERS.find((p) => p.id === config.providerId);
-        if (!def || !def.models.some((m) => m.kind === kind)) continue;
-        result[kind] = await checkConnection(def, {
-          ...config,
-          lastTestAt: null,
-          lastTestOk: null,
-        });
-        return;
-      }
-      result[kind] = null;
-    }),
-  );
+  for (const kind of kinds) {
+    // First enabled provider that offers this kind wins the indicator.
+    for (const config of configs) {
+      const def = BUILTIN_PROVIDERS.find((p) => p.id === config.providerId);
+      if (!def || !def.models.some((m) => m.kind === kind)) continue;
+      result[kind] = cachedConnectionSnapshot(def, {
+        ...config,
+        lastTestAt: null,
+        lastTestOk: null,
+      });
+      break;
+    }
+    result[kind] ??= null;
+  }
 
   return NextResponse.json({ connections: result });
 }

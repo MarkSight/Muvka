@@ -2,6 +2,7 @@ import { reconcileProjectAssets } from "@/lib/server/assetReconcile";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { ensureMediaCandidatesBackfilled } from "@/lib/server/mediaCandidates";
+import { scheduleMaintenance } from "@/lib/server/routeMaintenance";
 import {
   assets,
   derivedAssets,
@@ -26,9 +27,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const scriptEpisodeId = new URL(req.url).searchParams.get("scriptEpisodeId");
 
   const { db } = serverContext();
-  // Self-heal: reset assets whose local media was deleted back to "Not Generated".
-  reconcileProjectAssets(db, projectId);
-  ensureMediaCandidatesBackfilled(db);
+  // Self-heal and legacy candidate backfill are maintenance work. Keep the GET
+  // path fast; the next poll sees any repairs the background pass made.
+  scheduleMaintenance(`assets:reconcile:${projectId}`, () => reconcileProjectAssets(db, projectId));
+  scheduleMaintenance("media-candidate-backfill", () => ensureMediaCandidatesBackfilled(db), {
+    ttlMs: 5 * 60_000,
+  });
   if (!scriptEpisodeId) {
     const baseAssets = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
     const derived = db

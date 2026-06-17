@@ -1,6 +1,7 @@
 "use client";
 
 import { MarkdownEditor } from "@/components/MarkdownEditor";
+import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -97,7 +98,9 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
         </button>
       </div>
 
-      {rows.length === 0 ? (
+      {episodes.isLoading ? (
+        <LoadingPanel label={t.loading} className="min-h-32" />
+      ) : rows.length === 0 ? (
         <p className="text-sm text-zinc-500">{t.noEpisodes}</p>
       ) : (
         <div className="panel divide-y divide-edge">
@@ -121,29 +124,34 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
         </div>
       )}
 
-      {selectedId && episode && (
-        <MarkdownEditor
-          key={selectedId}
-          content={episode.content}
-          title={episode.name}
-          titlePlaceholder={t.episodeTitle}
-          saving={save.isPending}
-          onSave={({ content, title }) =>
-            save.mutateAsync({ name: title ?? episode.name, content })
-          }
-          heightClass="min-h-[50vh]"
-          toolbar={
-            <button
-              type="button"
-              className="btn-ghost text-red-400"
-              disabled={remove.isPending}
-              onClick={() => remove.mutate(selectedId)}
-            >
-              {t.delete}
-            </button>
-          }
-        />
-      )}
+      {selectedId &&
+        (selected.isLoading ? (
+          <LoadingPanel label={t.loading} className="min-h-[50vh]" />
+        ) : (
+          episode && (
+            <MarkdownEditor
+              key={selectedId}
+              content={episode.content}
+              title={episode.name}
+              titlePlaceholder={t.episodeTitle}
+              saving={save.isPending}
+              onSave={({ content, title }) =>
+                save.mutateAsync({ name: title ?? episode.name, content })
+              }
+              heightClass="min-h-[50vh]"
+              toolbar={
+                <button
+                  type="button"
+                  className="btn-ghost text-red-400"
+                  disabled={remove.isPending}
+                  onClick={() => remove.mutate(selectedId)}
+                >
+                  {t.delete}
+                </button>
+              }
+            />
+          )
+        ))}
     </div>
   );
 }

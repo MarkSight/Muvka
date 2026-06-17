@@ -8,6 +8,7 @@ import {
   useProjectRatio,
 } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
+import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -209,7 +210,10 @@ export default function AssetsPage() {
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
+      {data.isLoading ? (
+        <LoadingPanel label={t.loading} />
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
         {filtered.map((asset) => (
           <AssetCard
             key={asset.id}
@@ -229,7 +233,8 @@ export default function AssetsPage() {
           />
         ))}
         {filtered.length === 0 && <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>}
-      </div>
+        </div>
+      )}
 
       {preview && (
         <AssetLightbox projectId={projectId} asset={preview} onClose={() => setPreview(null)} />

@@ -3,6 +3,7 @@ import { extname, sep } from "node:path";
 import { Readable } from "node:stream";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { measured, measuredAsync } from "@/lib/server/perf";
 import { allowedMediaRoots } from "@/lib/server/storage";
 import { materializeForProvider } from "@markartland/db";
 import { NextResponse } from "next/server";
@@ -34,7 +35,7 @@ const CONTENT_TYPES: Record<string, string> = {
 
 export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
-  const project = await requireProject(projectId);
+  const project = await measuredAsync("media:require-project", () => requireProject(projectId));
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const raw = new URL(req.url).searchParams.get("path");
@@ -43,17 +44,17 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   // Serve only from the app data dir or the (possibly custom) storage root, so
   // a crafted `path` can't escape to arbitrary files.
   const { db } = serverContext();
-  const roots = allowedMediaRoots(db);
+  const roots = measured("media:allowed-roots", () => allowedMediaRoots(db));
   let full: string;
   try {
-    full = realpathSync(materializeForProvider(raw));
+    full = measured("media:realpath", () => realpathSync(materializeForProvider(raw)));
   } catch {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
   if (!roots.some((root) => full === root || full.startsWith(root + sep))) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
-  const stat = existsSync(full) ? statSync(full) : null;
+  const stat = measured("media:stat", () => (existsSync(full) ? statSync(full) : null));
   if (!stat?.isFile()) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }

@@ -1,6 +1,7 @@
 "use client";
 
 import { api } from "@/lib/api";
+import { LoadingPanel } from "@/components/StageLoadingShell";
 import { useI18n } from "@/lib/i18n/provider";
 import { PROJECT_GENRE_OPTIONS } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -140,28 +141,46 @@ export default function NovelPage() {
         ))}
       </div>
 
-      {tab === "setup" && <SetupSheet novel={novel} onChanged={() => invalidate("novels")} />}
+      {tab === "setup" &&
+        (novels.isLoading ? (
+          <LoadingPanel label={t.loading} />
+        ) : (
+          <SetupSheet novel={novel} onChanged={() => invalidate("novels")} />
+        ))}
       {tab === "bible" && (
-        <BibleSheet
-          projectId={projectId}
-          bible={bible.data?.bible ?? null}
-          hasNovel={hasNovel}
-          onChanged={() => {
-            invalidate("bible");
-            invalidate("chapters");
-            invalidate("novels");
-          }}
-        />
+        bible.isLoading ? (
+          <LoadingPanel label={t.loading} />
+        ) : (
+          <BibleSheet
+            projectId={projectId}
+            bible={bible.data?.bible ?? null}
+            hasNovel={hasNovel}
+            onChanged={() => {
+              invalidate("bible");
+              invalidate("chapters");
+              invalidate("novels");
+            }}
+          />
+        )
       )}
       {tab === "chapters" && (
-        <ChaptersSheet
-          projectId={projectId}
-          chapters={chapters.data?.chapters ?? []}
-          canWrite={canWrite}
-          onChanged={() => invalidate("chapters")}
-        />
+        chapters.isLoading ? (
+          <LoadingPanel label={t.loading} />
+        ) : (
+          <ChaptersSheet
+            projectId={projectId}
+            chapters={chapters.data?.chapters ?? []}
+            canWrite={canWrite}
+            onChanged={() => invalidate("chapters")}
+          />
+        )
       )}
-      {tab === "events" && <EventsSheet projectId={projectId} events={events.data?.events ?? []} />}
+      {tab === "events" &&
+        (events.isLoading ? (
+          <LoadingPanel label={t.loading} />
+        ) : (
+          <EventsSheet projectId={projectId} events={events.data?.events ?? []} />
+        ))}
     </div>
   );
 }

@@ -1,7 +1,9 @@
 "use client";
 
 import { MarkdownEditor } from "@/components/MarkdownEditor";
+import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 
@@ -31,6 +33,7 @@ export function WorkspaceTabs({
   projectId: string;
   tabs: WorkspaceTab[];
 }) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const first = tabs[0]?.kind ?? "";
   const [active, setActive] = useState(first);
@@ -70,7 +73,9 @@ export function WorkspaceTabs({
           </button>
         ))}
       </div>
-      {activeTab?.children ?? (
+      {activeTab?.children ?? (workspace.isLoading ? (
+        <LoadingPanel label={t.loading} className="min-h-[60vh]" />
+      ) : (
         <MarkdownEditor
           key={`${projectId}-${active}`}
           content={workspace.data?.workspace?.content ?? ""}
@@ -83,7 +88,7 @@ export function WorkspaceTabs({
             </span>
           }
         />
-      )}
+      ))}
     </div>
   );
 }

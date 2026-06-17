@@ -4,6 +4,7 @@ import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
+import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
@@ -74,7 +75,9 @@ export default function ProductionPage() {
         {selected && <ExtractAssetsButton projectId={projectId} episode={selected} />}
       </div>
 
-      {rows.length === 0 ? (
+      {episodes.isLoading ? (
+        <LoadingPanel label={t.loading} />
+      ) : rows.length === 0 ? (
         <div className="panel space-y-2 p-4">
           <p className="text-sm text-zinc-400">{t.productionNeedsEpisode}</p>
           <p className="text-sm text-zinc-500">{t.noEpisodes}</p>
@@ -354,6 +357,37 @@ function EpisodeStoryboardTable({
   }
   const [preview, setPreview] = useState<PreviewItem | null>(null);
 
+  if (data.isLoading) {
+    return (
+      <div className="overflow-hidden border border-edge bg-panel">
+        <div className="max-h-[calc(100vh-220px)] overflow-auto">
+          <table className="compact-table w-full min-w-[1120px] border-collapse text-left text-xs">
+            <thead className="sticky top-0 z-10 bg-zinc-950 text-zinc-400">
+              <tr className="border-b border-edge">
+                <th className="w-20 px-3 py-2 font-medium">{t.storyboardPanel}</th>
+                <th className="w-20 px-3 py-2 font-medium">{t.storyboardScene}</th>
+                <th className="w-16 px-3 py-2 font-medium">{t.duration}</th>
+                <th className="w-24 px-3 py-2 font-medium">{t.shotSize}</th>
+                <th className="w-24 px-3 py-2 font-medium">{t.cameraMovement}</th>
+                <th className="px-3 py-2 font-medium">{t.visualPrompt}</th>
+                <th className="w-64 px-3 py-2 font-medium">{t.dialogue}</th>
+                <th className="w-20 px-3 py-2 font-medium">{t.assets}</th>
+                <th className="w-24 px-3 py-2 font-medium">{t.status}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td colSpan={9} className="p-0">
+                  <LoadingPanel label={t.loading} className="min-h-40 border-0" />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
   if (rows.length === 0) return <p className="text-sm text-zinc-500">{t.empty}</p>;
 
   return (
@@ -510,8 +544,6 @@ function EpisodeStoryboardsPanel({
   }
   const candidatesByTarget = groupMediaCandidates(data.data?.mediaCandidates ?? []);
 
-  if (rows.length === 0) return <p className="text-sm text-zinc-500">{t.empty}</p>;
-
   // "Ungenerated" = no image yet; this is what the batch shortcut targets.
   const ungenerated = rows.filter((r) => !r.imagePath).map((r) => r.id);
   const selectedIds = rows.filter((r) => selected.has(r.id)).map((r) => r.id);
@@ -536,6 +568,9 @@ function EpisodeStoryboardsPanel({
           </button>
         }
       />
+      {data.isLoading && <LoadingPanel label={t.loading} />}
+      {!data.isLoading && rows.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
+      {!data.isLoading && (
       <div className="panel divide-y divide-edge">
         {rows.map((row) => {
           const busy = row.generationState === "queued" || row.generationState === "generating";
@@ -641,6 +676,7 @@ function EpisodeStoryboardsPanel({
           );
         })}
       </div>
+      )}
       {preview && (
         <MediaLightbox
           projectId={projectId}
@@ -786,8 +822,9 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           onGenerateVideos={() => generate.mutate(selectedVideoIds)}
         />
       )}
-      {tracks.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
-      {tracks.map((track) => {
+      {data.isLoading && <LoadingPanel label={t.loading} />}
+      {!data.isLoading && tracks.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
+      {!data.isLoading && tracks.map((track) => {
         const trackCands = candidatesByTrack.get(track.id) ?? [];
         // The chosen take (or a sole finished one) is the track's real result;
         // show it inline as the main preview so it stays visible even when the

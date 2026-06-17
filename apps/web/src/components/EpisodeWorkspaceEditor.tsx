@@ -1,7 +1,9 @@
 "use client";
 
 import { MarkdownEditor } from "@/components/MarkdownEditor";
+import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 interface Workspace {
@@ -26,6 +28,7 @@ export function EpisodeWorkspaceEditor({
   episodeId: string;
   kind: string;
 }) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const queryKey = ["episode-workspace", projectId, episodeId, kind];
   const workspace = useQuery({
@@ -47,6 +50,10 @@ export function EpisodeWorkspaceEditor({
       queryClient.invalidateQueries({ queryKey });
     },
   });
+
+  if (workspace.isLoading) {
+    return <LoadingPanel label={t.loading} className="min-h-[55vh]" />;
+  }
 
   return (
     <MarkdownEditor

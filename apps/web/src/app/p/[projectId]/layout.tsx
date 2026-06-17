@@ -3,6 +3,7 @@
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
+import { projectWarmupTargets } from "@/lib/client/projectWarmup";
 import { LOCALES } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
@@ -11,8 +12,8 @@ import { useTheme } from "@/lib/theme/provider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Home, Moon, Settings, Sun } from "lucide-react";
 import Link from "next/link";
-import { useParams, usePathname } from "next/navigation";
-import { useState } from "react";
+import { useParams, usePathname, useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 import { busyKindsFromTasks, connectionEntries } from "./connectionIndicators";
 
 interface ConnectionStatus {
@@ -41,6 +42,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   const { theme, toggleTheme } = useTheme();
   const params = useParams<{ projectId: string }>();
   const pathname = usePathname();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const base = `/p/${params.projectId}`;
@@ -60,6 +62,46 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     queryFn: () => api<{ project: { projectType: string } }>(`/api/projects/${params.projectId}`),
   });
   const scenario = getScenario(project.data?.project.projectType);
+  const warmupTargets = useMemo(
+    () =>
+      projectWarmupTargets(
+        params.projectId,
+        scenario.stages.map((stage) => stage.id),
+      ),
+    [params.projectId, scenario.stages],
+  );
+
+  useEffect(() => {
+    if (!project.data) return;
+    const apiTargets = warmupTargets.filter((target) => target.type === "api");
+    const routeTargets = warmupTargets.filter((target) => target.type === "route");
+    const timers = [
+      ...apiTargets.map((target, index) =>
+        window.setTimeout(
+          () => {
+            queryClient.prefetchQuery({
+              queryKey: target.queryKey,
+              queryFn: () => api(target.url),
+              staleTime: 5 * 60_000,
+            });
+          },
+          600 + index * 250,
+        ),
+      ),
+      ...routeTargets.map((target, index) =>
+        window.setTimeout(
+          () => {
+            router.prefetch(target.url);
+            void fetch(target.url, { credentials: "same-origin" }).catch(() => undefined);
+          },
+          6_000 + index * 1_000,
+        ),
+      ),
+    ];
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, [project.data, queryClient, router, warmupTargets]);
 
   const nav = scenario.stages.map((stage) => ({
     id: stage.id,
@@ -158,7 +200,7 @@ function ConnectionDots({ projectId }: { projectId: string }) {
     refetchInterval: 12000,
   });
   const tasks = useQuery({
-    queryKey: ["active-tasks", projectId],
+    queryKey: ["tasks", projectId],
     queryFn: () =>
       api<{ tasks: { type: string; state: string }[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) =>

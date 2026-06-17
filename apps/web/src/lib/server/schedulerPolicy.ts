@@ -1,7 +1,8 @@
 import { type MarkArtLandDb, modelBindings, providerConfigs } from "@markartland/db";
-import { BUILTIN_PROVIDERS, checkConnection } from "@markartland/providers";
+import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import type { PoolPolicy, TaskRow } from "@markartland/tasks";
 import { and, eq, isNull } from "drizzle-orm";
+import { cachedCheckConnection } from "./healthCache";
 
 /**
  * Builds the scheduler's PoolPolicy from the live provider registry + configs,
@@ -136,7 +137,11 @@ export function startHealthLoop(db: MarkArtLandDb, intervalMs = 15_000): () => v
       configs.map(async (cfg) => {
         const def = BUILTIN_PROVIDERS.find((p) => p.id === cfg.providerId);
         if (!def) return;
-        const status = await checkConnection(def, { ...cfg, lastTestAt: null, lastTestOk: null });
+        const status = await cachedCheckConnection(def, {
+          ...cfg,
+          lastTestAt: null,
+          lastTestOk: null,
+        });
         // "disconnected" → hold the pool; "connected"/"unknown" → eligible.
         healthCache.set(cfg.providerId, status.state !== "disconnected");
       }),

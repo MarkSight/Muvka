@@ -1,6 +1,7 @@
 "use client";
 
 import { MarkdownView } from "@/components/MarkdownView";
+import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
@@ -73,18 +74,14 @@ export function AgentConversation({
   projectId: string;
   onReady?: (api: AgentConversationApi) => void;
 }) {
+  const { t } = useI18n();
   const history = useQuery({
     queryKey: ["agent-history", projectId],
     queryFn: () => api<{ messages: HistoryMessage[] }>(`/api/projects/${projectId}/agent`),
   });
 
   if (history.isLoading) {
-    return (
-      <div className="flex flex-1 items-center justify-center text-xs text-zinc-500">
-        <Loader2 size={14} className="mr-2 animate-spin text-accent" />
-        Loading conversation…
-      </div>
-    );
+    return <LoadingPanel label={t.loading} className="min-h-full flex-1 border-0" />;
   }
 
   return (

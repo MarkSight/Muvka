@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { ensureMediaCandidatesBackfilled } from "@/lib/server/mediaCandidates";
+import { scheduleMaintenance } from "@/lib/server/routeMaintenance";
 import { ensureStoryboardRowsRepaired } from "@/lib/server/storyboardsMaintenance";
 import { mediaCandidates, scriptEpisodes, storyboardAssets, storyboards } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
@@ -19,8 +20,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const scriptEpisodeId = new URL(req.url).searchParams.get("scriptEpisodeId");
 
   const { db } = serverContext();
-  ensureStoryboardRowsRepaired(db);
-  ensureMediaCandidatesBackfilled(db);
+  scheduleMaintenance("storyboard-row-repair", () => ensureStoryboardRowsRepaired(db), {
+    ttlMs: 5 * 60_000,
+  });
+  scheduleMaintenance("media-candidate-backfill", () => ensureMediaCandidatesBackfilled(db), {
+    ttlMs: 5 * 60_000,
+  });
   const rows = db
     .select()
     .from(storyboards)

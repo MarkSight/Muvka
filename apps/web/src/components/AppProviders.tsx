@@ -16,12 +16,13 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
             // refetching (and flashing a loading state) on every mount. Live
             // views opt into freshness with their own refetchInterval, and
             // mutations invalidate explicitly, so a longer staleTime is safe.
-            staleTime: 30_000,
+            staleTime: 5 * 60_000,
             // Keep cached pages around long enough that navigating back is
             // instant even after a detour.
             gcTime: 10 * 60_000,
             // Liveness comes from polling + invalidation, not focus — avoid a
             // refetch storm of every query each time the window regains focus.
+            refetchOnMount: false,
             refetchOnWindowFocus: false,
           },
         },

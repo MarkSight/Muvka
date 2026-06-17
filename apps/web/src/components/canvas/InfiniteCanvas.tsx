@@ -1064,8 +1064,7 @@ export function InfiniteCanvas({
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
+                <div
                   className="block w-full"
                   onDoubleClick={(e) => {
                     e.stopPropagation();
@@ -1081,7 +1080,7 @@ export function InfiniteCanvas({
                     alt={node.title}
                     className="w-full rounded-none border-x-0"
                   />
-                </button>
+                </div>
                 {isSel && selected.size === 1 && (
                   <div className="space-y-1 px-2 py-1">
                     <button
@@ -1430,7 +1429,18 @@ function Inspector({
       </div>
 
       {node.media.src && (
-        <button type="button" className="block w-full" onClick={onPreview}>
+        // biome-ignore lint/a11y/useSemanticElements: cannot use <button> because video previews contain playback buttons.
+        <div
+          role="button"
+          tabIndex={0}
+          className="block w-full cursor-zoom-in"
+          onClick={onPreview}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault();
+            onPreview();
+          }}
+        >
           <MediaPreview
             projectId={projectId}
             src={node.media.src}
@@ -1439,7 +1449,7 @@ function Inspector({
             state={node.state}
             className="w-full"
           />
-        </button>
+        </div>
       )}
 
       {(node.candidates ?? []).length > 0 && (

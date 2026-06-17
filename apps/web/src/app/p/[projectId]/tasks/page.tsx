@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -80,6 +81,13 @@ export default function TasksPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-edge">
+            {tasks.isLoading && (
+              <tr>
+                <td colSpan={6} className="p-0">
+                  <LoadingPanel label={t.loading} className="min-h-32 border-0" />
+                </td>
+              </tr>
+            )}
             {tasks.data?.tasks.map((task) => (
               <tr key={task.id}>
                 <td className="px-3 py-2 font-mono text-zinc-400">{task.type}</td>
@@ -122,7 +130,7 @@ export default function TasksPage() {
                 </td>
               </tr>
             ))}
-            {tasks.data?.tasks.length === 0 && (
+            {!tasks.isLoading && tasks.data?.tasks.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-3 py-6 text-center text-zinc-500">
                   {t.empty}

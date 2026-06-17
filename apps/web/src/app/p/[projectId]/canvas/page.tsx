@@ -1,6 +1,7 @@
 "use client";
 
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
+import { LoadingPanel } from "@/components/StageLoadingShell";
 import { InfiniteCanvas } from "@/components/canvas/InfiniteCanvas";
 import { useProjectRatio } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
@@ -50,7 +51,9 @@ export default function CanvasPage() {
         )}
       </div>
 
-      {rows.length === 0 ? (
+      {episodes.isLoading ? (
+        <LoadingPanel label={t.loading} className="min-h-0 flex-1" />
+      ) : rows.length === 0 ? (
         <div className="panel p-4 text-sm text-zinc-500">{t.noEpisodes}</div>
       ) : !episodeId ? null : (
         <div className="min-h-0 flex-1">

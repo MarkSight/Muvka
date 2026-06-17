@@ -11,7 +11,9 @@ describe("MediaPreview video controls", () => {
     expect(source).toContain("<Pause size={12} />");
     expect(source).toContain('type="range"');
     expect(source).toContain("e.stopPropagation()");
+    expect(source).toContain('preload="none"');
     expect(source).not.toContain("controls={!onClick}");
     expect(source).not.toContain("autoPlay");
+    expect(source).not.toContain('preload="metadata"');
   });
 });

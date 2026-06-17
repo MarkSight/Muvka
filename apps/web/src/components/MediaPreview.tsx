@@ -193,7 +193,7 @@ function VideoPreview({
       <video
         ref={videoRef}
         src={src}
-        preload="metadata"
+        preload="none"
         playsInline
         className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : "cursor-pointer"}`}
         onError={onError}
