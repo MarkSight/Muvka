@@ -1,0 +1,59 @@
+import { join } from "node:path";
+import { createDb, modelBindings, projects, runMigrations, users } from "@markartland/db";
+import type { TaskRow } from "@markartland/tasks";
+import { describe, expect, it } from "vitest";
+import { withDisplayTaskModels } from "./taskPresentation";
+
+function makeDb() {
+  const db = createDb(":memory:");
+  runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
+  return db;
+}
+
+describe("withDisplayTaskModels", () => {
+  it("fills a missing task model from the task type default", () => {
+    const db = makeDb();
+    db.insert(users)
+      .values({ id: "usr_1", name: "Mark", passwordHash: "hash", locale: "zh", createdAt: 1 })
+      .run();
+    db.insert(projects)
+      .values({
+        id: "prj_1",
+        userId: "usr_1",
+        name: "Novel",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(modelBindings)
+      .values({
+        id: "bnd_1",
+        projectId: null,
+        kind: "text",
+        slot: "default",
+        providerId: "deepseek",
+        modelName: "deepseek-chat",
+      })
+      .run();
+    const task = {
+      id: "tsk_1",
+      projectId: "prj_1",
+      type: "story_bible_generation",
+      relatedObject: null,
+      model: null,
+      description: "Generate story bible: Cyber Duck Shop 2077",
+      state: "succeeded",
+      startTime: 1,
+      endTime: 2,
+      failureReason: null,
+      retryCount: 0,
+      maxRetries: 2,
+      payload: {},
+      createdAt: 1,
+    } satisfies TaskRow;
+
+    expect(withDisplayTaskModels(db, "prj_1", [task])[0]?.model).toBe(
+      "deepseek::deepseek-chat",
+    );
+  });
+});

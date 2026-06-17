@@ -1,5 +1,6 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { enqueueStoryBibleGeneration } from "@/lib/server/novelTasks";
 import { novels, storyBible } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { eq } from "drizzle-orm";
@@ -26,12 +27,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ projectId: st
   const novel = db.select().from(novels).where(eq(novels.projectId, projectId)).get();
   if (!novel) return NextResponse.json({ error: "no_novel" }, { status: 404 });
 
-  const task = taskCenter.create({
-    projectId,
-    type: "story_bible_generation",
-    relatedObject: { kind: "novel", id: novel.id },
-    description: `Generate story bible: ${novel.title}`,
-  });
+  const task = enqueueStoryBibleGeneration(db, taskCenter, projectId, novel);
   return NextResponse.json({ taskId: task.id });
 }
 

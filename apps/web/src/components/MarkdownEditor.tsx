@@ -6,6 +6,31 @@ import { useI18n } from "@/lib/i18n/provider";
 import { Pencil } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+function comparableTitle(value: string) {
+  return value
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/\*\*/g, "")
+    .replace(/[：:]/g, ":")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function withoutDuplicateLeadingTitle(content: string, title?: string) {
+  const normalizedTitle = title?.trim();
+  if (!normalizedTitle) return content;
+
+  const lines = content.split(/\r?\n/);
+  const firstContentLine = lines.findIndex((line) => line.trim());
+  if (firstContentLine === -1) return content;
+
+  const firstLine = lines[firstContentLine]?.trim() ?? "";
+  if (comparableTitle(firstLine) !== comparableTitle(normalizedTitle)) return content;
+
+  const nextLines = [...lines];
+  nextLines.splice(firstContentLine, 1);
+  return nextLines.join("\n").replace(/^\s*\n/, "");
+}
+
 /**
  * View-first markdown editor. The saved document renders as formatted
  * markdown; the Edit button switches to a plain textarea, and Save (or
@@ -30,7 +55,7 @@ export function MarkdownEditor({
   title?: string;
   titlePlaceholder?: string;
   heightClass?: string;
-  /** extra controls rendered in the header row (version chip, delete …) */
+  /** extra controls rendered in the header row (version chip, delete, etc.) */
   toolbar?: ReactNode;
   /** when provided, typing @ opens project asset mention suggestions */
   mentionProjectId?: string;
@@ -56,36 +81,38 @@ export function MarkdownEditor({
       await onSave({ content: draft, ...(title !== undefined ? { title: draftTitle } : {}) });
       setEditing(false);
     } catch {
-      // keep editing — the draft must survive a failed save
+      // Keep editing so the draft survives a failed save.
     }
   };
 
   if (!editing) {
+    const displayContent = withoutDuplicateLeadingTitle(content, title);
+
     return (
-      <div className="space-y-2">
-        <div className="flex items-center justify-end gap-2">{toolbar}</div>
-        <div className={`panel group relative p-4 ${heightClass}`}>
-          <button
-            type="button"
-            className="btn-ghost absolute right-2 top-2 flex items-center gap-1 px-2 py-1 text-xs text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"
-            onClick={enterEdit}
-          >
-            <Pencil size={12} />
-            {t.edit}
-          </button>
+      <div className={`panel p-4 ${heightClass}`}>
+        <div className="mb-3 flex items-center gap-3 border-b border-edge pb-2">
           {title !== undefined && title && (
-            <h2 className="mb-3 border-b border-edge pb-2 text-base font-semibold text-white">
-              {title}
-            </h2>
+            <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-white">{title}</h2>
           )}
-          {content.trim() ? (
-            <MarkdownView content={content} />
-          ) : (
-            <p className="text-sm text-zinc-500">
-              {t.empty} — {t.clickToEdit}
-            </p>
-          )}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              className="btn-ghost flex items-center gap-1 px-2 py-1 text-xs text-zinc-500"
+              onClick={enterEdit}
+            >
+              <Pencil size={12} />
+              {t.edit}
+            </button>
+            {toolbar}
+          </div>
         </div>
+        {displayContent.trim() ? (
+          <MarkdownView content={displayContent} />
+        ) : (
+          <p className="text-sm text-zinc-500">
+            {t.empty} - {t.clickToEdit}
+          </p>
+        )}
       </div>
     );
   }

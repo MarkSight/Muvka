@@ -1,6 +1,7 @@
 import { splitChapters } from "@/lib/server/chapterSplit";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { enqueueStoryBibleGeneration } from "@/lib/server/novelTasks";
 import { chapters as chaptersTable, novels } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { eq } from "drizzle-orm";
@@ -61,12 +62,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       createdAt: now(),
     };
     db.insert(novels).values(novel).run();
-    const task = taskCenter.create({
-      projectId,
-      type: "story_bible_generation",
-      relatedObject: { kind: "novel", id: novel.id },
-      description: `Generate story bible: ${novel.title}`,
-    });
+    const task = enqueueStoryBibleGeneration(db, taskCenter, projectId, novel);
     return NextResponse.json({ novel, taskId: task.id });
   }
 
