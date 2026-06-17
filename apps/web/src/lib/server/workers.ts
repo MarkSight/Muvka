@@ -59,6 +59,7 @@ import {
 } from "./assetPrompt";
 import { runComfyJob } from "./comfyClient";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
+import { defaultModelRefForKind } from "./defaultModels";
 import { recordMediaCandidate } from "./mediaCandidates";
 import {
   type NovelMemoryState,
@@ -543,7 +544,7 @@ async function runChapterWriting(
           projectId: task.projectId,
           type: "chapter_writing",
           relatedObject: { kind: "chapter", id: nextChapter.id },
-          model: task.model,
+          model: defaultModelRefForKind(db, task.projectId, "text"),
           description: `Write chapter ${nextChapter.index + 1}: ${nextChapter.title}`,
           payload: { chain: true },
         });

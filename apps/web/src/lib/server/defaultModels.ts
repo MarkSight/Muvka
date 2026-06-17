@@ -70,6 +70,55 @@ export function resolveDefaultModelRef(input: ResolveDefaultModelRefInput): stri
   return null;
 }
 
+function firstEnabledModelForKind(
+  kind: TaskModelKind,
+  configs: ProviderConfig[],
+  defs: ProviderDef[],
+): { providerId: string; modelName: string } | null {
+  const enabled = new Set(
+    configs.filter((config) => config.enabled).map((config) => config.providerId),
+  );
+  for (const def of defs) {
+    if (!enabled.has(def.id)) continue;
+    const model = def.models.find((candidate) => candidate.kind === kind);
+    if (model) return { providerId: def.id, modelName: model.modelName };
+  }
+  return null;
+}
+
+export function repairInvalidDefaultModelBindings(db: MarkArtLandDb): void {
+  const configs = db
+    .select()
+    .from(providerConfigs)
+    .all()
+    .map((config) => ({ ...config, lastTestAt: null, lastTestOk: null }));
+  const enabled = new Set(
+    configs.filter((config) => config.enabled).map((config) => config.providerId),
+  );
+  const bindings = db
+    .select()
+    .from(modelBindings)
+    .where(and(eq(modelBindings.slot, "default"), isNull(modelBindings.projectId)))
+    .all();
+
+  for (const binding of bindings) {
+    if (!["text", "image", "video", "tts"].includes(binding.kind)) continue;
+    const kind = binding.kind as TaskModelKind;
+    const provider = BUILTIN_PROVIDERS.find((def) => def.id === binding.providerId);
+    const valid =
+      enabled.has(binding.providerId) &&
+      !!provider?.models.some((model) => model.kind === kind);
+    if (valid) continue;
+
+    const replacement = firstEnabledModelForKind(kind, configs, BUILTIN_PROVIDERS);
+    if (!replacement) continue;
+    db.update(modelBindings)
+      .set({ providerId: replacement.providerId, modelName: replacement.modelName })
+      .where(eq(modelBindings.id, binding.id))
+      .run();
+  }
+}
+
 export function defaultModelRefForKind(
   db: MarkArtLandDb,
   projectId: string,

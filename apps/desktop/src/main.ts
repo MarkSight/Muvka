@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { BrowserWindow, Menu, app, shell } from "electron";
 
@@ -28,6 +28,17 @@ function startServer(): void {
       stdio: "inherit",
     },
   );
+}
+
+function stopServer(): void {
+  if (!server || server.killed) return;
+  if (process.platform === "win32" && server.pid) {
+    spawnSync("taskkill", ["/PID", String(server.pid), "/T", "/F"], {
+      stdio: "ignore",
+    });
+    return;
+  }
+  server.kill();
 }
 
 async function waitForServer(timeoutMs = 30_000): Promise<void> {
@@ -82,5 +93,5 @@ app.on("window-all-closed", () => {
 });
 
 app.on("quit", () => {
-  server?.kill();
+  stopServer();
 });

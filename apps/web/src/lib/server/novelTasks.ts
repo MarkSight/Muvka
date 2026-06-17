@@ -9,6 +9,21 @@ interface StoryBibleNovel {
   title: string;
 }
 
+interface ChapterOutlineNovel {
+  id: string;
+  title: string;
+  append: boolean;
+  count?: number;
+}
+
+interface ChapterWritingTarget {
+  id: string;
+  title: string;
+  index: number;
+  chain: boolean;
+  instruction?: string;
+}
+
 export function enqueueStoryBibleGeneration(
   db: MarkArtLandDb,
   taskCenter: TaskCenter,
@@ -22,6 +37,41 @@ export function enqueueStoryBibleGeneration(
     relatedObject: { kind: "novel", id: novel.id },
     model: defaultModelRefForKind(db, projectId, "text"),
     description: `Generate story bible: ${novel.title}`,
+  });
+}
+
+export function enqueueChapterOutlineGeneration(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  projectId: string,
+  novel: ChapterOutlineNovel,
+): TaskRow {
+  return taskCenter.create({
+    projectId,
+    type: "chapter_outline_generation",
+    relatedObject: { kind: "novel", id: novel.id },
+    model: defaultModelRefForKind(db, projectId, "text"),
+    description: `${novel.append ? "Extend" : "Generate"} chapter outline: ${novel.title}`,
+    payload: { append: novel.append, count: novel.count },
+  });
+}
+
+export function enqueueChapterWriting(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  projectId: string,
+  chapter: ChapterWritingTarget,
+): TaskRow {
+  return taskCenter.create({
+    projectId,
+    type: "chapter_writing",
+    relatedObject: { kind: "chapter", id: chapter.id },
+    model: defaultModelRefForKind(db, projectId, "text"),
+    description: `Write chapter ${chapter.index + 1}: ${chapter.title}`,
+    payload: {
+      chain: chapter.chain,
+      ...(chapter.instruction ? { instruction: chapter.instruction } : {}),
+    },
   });
 }
 

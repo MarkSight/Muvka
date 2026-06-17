@@ -14,6 +14,9 @@ import { cachedCheckConnection } from "./healthCache";
 
 /** Which capability a task type consumes (null → no provider pool). */
 const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
+  story_bible_generation: "text",
+  chapter_outline_generation: "text",
+  chapter_writing: "text",
   chapter_event_extraction: "text",
   asset_extraction: "text",
   video_prompt_generation: "video",
@@ -29,6 +32,9 @@ const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
 
 /** Lower dispatches sooner: unblock cheap text first, then images, then long video. */
 const TYPE_PRIORITY: Record<string, number> = {
+  story_bible_generation: 0,
+  chapter_outline_generation: 0,
+  chapter_writing: 0,
   chapter_event_extraction: 0,
   asset_extraction: 0,
   video_prompt_generation: 0,

@@ -138,15 +138,32 @@ export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): Re
 
 /** Preferred text model: project default → global agent settings → provider default. */
 export function defaultTextModelName(db: MarkArtLandDb, projectId: string): string | undefined {
+  const configs = db
+    .select()
+    .from(providerConfigs)
+    .where(eq(providerConfigs.enabled, true))
+    .all()
+    .map((config) => ({ ...config, lastTestAt: null, lastTestOk: null }));
+  const resolveEnabledRef = (modelRef?: string | null): string | undefined => {
+    const match = resolveTextModelCandidate(configs, BUILTIN_PROVIDERS, modelRef);
+    return match ? encodeModelRef(match.providerId, match.modelName) : undefined;
+  };
+
   const project = db
     .select({ defaultTextModel: projects.defaultTextModel })
     .from(projects)
     .where(eq(projects.id, projectId))
     .get();
-  if (project?.defaultTextModel) return project.defaultTextModel;
+  const projectDefault = resolveEnabledRef(project?.defaultTextModel);
+  if (projectDefault) return projectDefault;
+
   const row = db.select().from(settings).where(eq(settings.key, "agent_settings")).get();
   const parsed = AgentSettingsSchema.safeParse(row ? JSON.parse(row.value) : {});
-  if (parsed.success && parsed.data.defaultTextModel) return parsed.data.defaultTextModel;
+  const agentDefault = resolveEnabledRef(
+    parsed.success ? parsed.data.defaultTextModel : undefined,
+  );
+  if (agentDefault) return agentDefault;
+
   const binding = db
     .select()
     .from(modelBindings)
@@ -158,7 +175,10 @@ export function defaultTextModelName(db: MarkArtLandDb, projectId: string): stri
       ),
     )
     .get();
-  return binding ? encodeModelRef(binding.providerId, binding.modelName) : undefined;
+  const bindingDefault = resolveEnabledRef(
+    binding ? encodeModelRef(binding.providerId, binding.modelName) : undefined,
+  );
+  return bindingDefault ?? resolveEnabledRef();
 }
 
 /**

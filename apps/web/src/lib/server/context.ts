@@ -2,6 +2,7 @@ import { type MarkArtLandDb, createDb, runMigrations } from "@markartland/db";
 import { TaskCenter } from "@markartland/tasks";
 import { startBackgroundWarmup } from "./backgroundWarmup";
 import { measured } from "./perf";
+import { repairInvalidDefaultModelBindings } from "./defaultModels";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
 import { registerWorkers } from "./workers";
 
@@ -24,6 +25,7 @@ export function serverContext(): ServerContext {
   // The db package self-locates its bundled migrations via import.meta.url
   // (it runs unbundled as a server-external package).
   measured("startup:migrations", () => runMigrations(db));
+  measured("startup:model-bindings", () => repairInvalidDefaultModelBindings(db));
 
   // Each model connection is a managed pool; the scheduler reads per-provider
   // concurrency/rate/health live via this policy. maxConcurrency is the overall

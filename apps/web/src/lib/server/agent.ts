@@ -56,7 +56,7 @@ import { readAgentSettings } from "./agentSettings";
 import { polishProjectAssetPrompt } from "./assetPrompt";
 import { serverContext } from "./context";
 import { defaultModelRefForTaskType } from "./defaultModels";
-import { buildRecordingLlmClient } from "./llm";
+import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { skillSource } from "./skills";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 
@@ -1128,11 +1128,11 @@ export function getAgentSession(projectId: string): { session: AgentSession; idl
   const agentSettings = readAgentSettings();
   const { db } = serverContext();
   const projectRow = db
-    .select({ defaultTextModel: projects.defaultTextModel, projectType: projects.projectType })
+    .select({ projectType: projects.projectType })
     .from(projects)
     .where(eq(projects.id, projectId))
     .get();
-  const model = projectRow?.defaultTextModel ?? agentSettings.defaultTextModel ?? undefined;
+  const model = defaultTextModelName(db, projectId);
 
   // The scenario (projects.projectType) selects the agent's role prompt. The
   // default comic_drama scenario leaves rolePrompt undefined → DEFAULT_ROLE_PROMPT,

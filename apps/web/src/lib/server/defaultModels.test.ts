@@ -1,6 +1,8 @@
+import { join } from "node:path";
+import { createDb, modelBindings, providerConfigs, runMigrations } from "@markartland/db";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
-import { resolveDefaultModelRef } from "./defaultModels";
+import { repairInvalidDefaultModelBindings, resolveDefaultModelRef } from "./defaultModels";
 
 const defs: ProviderDef[] = [
   {
@@ -107,5 +109,60 @@ describe("resolveDefaultModelRef", () => {
         defs,
       }),
     ).toBe("video-provider::video-default");
+  });
+});
+
+function makeDb() {
+  const db = createDb(":memory:");
+  runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
+  return db;
+}
+
+describe("repairInvalidDefaultModelBindings", () => {
+  it("replaces a disabled text provider binding with the first enabled text provider", () => {
+    const db = makeDb();
+    db.insert(providerConfigs)
+      .values([
+        {
+          id: "pcf_deepseek",
+          providerId: "deepseek",
+          enabled: true,
+          inputValues: {},
+          enabledModels: [],
+          concurrency: null,
+          rateLimitPerMin: null,
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+        {
+          id: "pcf_lmstudio",
+          providerId: "lmstudio",
+          enabled: false,
+          inputValues: {},
+          enabledModels: [],
+          concurrency: null,
+          rateLimitPerMin: null,
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+      ])
+      .run();
+    db.insert(modelBindings)
+      .values({
+        id: "bnd_1",
+        projectId: null,
+        kind: "text",
+        slot: "default",
+        providerId: "lmstudio",
+        modelName: "qwen3-local",
+      })
+      .run();
+
+    repairInvalidDefaultModelBindings(db);
+
+    expect(db.select().from(modelBindings).get()).toMatchObject({
+      providerId: "deepseek",
+      modelName: "deepseek-v4-flash",
+    });
   });
 });

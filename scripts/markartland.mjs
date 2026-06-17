@@ -86,22 +86,34 @@ function requireCommand(command, hint) {
   }
 }
 
-function commandCandidates(command, platform = process.platform) {
-  return platform === "win32" ? [{ command, shell: true }] : [{ command, shell: false }];
+function commandCandidates(command, platform = process.platform, env = process.env) {
+  return platform === "win32"
+    ? [
+        {
+          command: env.ComSpec || "cmd.exe",
+          argsPrefix: ["/d", "/s", "/c", command],
+          shell: false,
+        },
+      ]
+    : [{ command, argsPrefix: [], shell: false }];
 }
 
 export function resolvePnpmCommand(
   args,
-  { platform = process.platform, commandWorks: works = commandWorks } = {},
+  { platform = process.platform, env = process.env, commandWorks: works = commandWorks } = {},
 ) {
-  for (const candidate of commandCandidates("pnpm", platform)) {
-    if (works(candidate.command, ["--version"], { shell: candidate.shell })) {
-      return [candidate.command, args, { shell: candidate.shell }];
+  for (const candidate of commandCandidates("pnpm", platform, env)) {
+    if (works(candidate.command, [...candidate.argsPrefix, "--version"], { shell: candidate.shell })) {
+      return [candidate.command, [...candidate.argsPrefix, ...args], { shell: candidate.shell }];
     }
   }
-  for (const candidate of commandCandidates("corepack", platform)) {
-    if (works(candidate.command, ["--version"], { shell: candidate.shell })) {
-      return [candidate.command, ["pnpm", ...args], { shell: candidate.shell }];
+  for (const candidate of commandCandidates("corepack", platform, env)) {
+    if (works(candidate.command, [...candidate.argsPrefix, "--version"], { shell: candidate.shell })) {
+      return [
+        candidate.command,
+        [...candidate.argsPrefix, "pnpm", ...args],
+        { shell: candidate.shell },
+      ];
     }
   }
   throw new Error("pnpm is required. Install pnpm or enable Corepack.");
@@ -120,6 +132,33 @@ function spawnPnpm(args) {
     stdio: "inherit",
     shell: options.shell,
   });
+}
+
+export function terminateProcessTree(
+  child,
+  { platform = process.platform, runCommand = run } = {},
+) {
+  if (!child || child.killed || !child.pid) return;
+  if (platform === "win32") {
+    runCommand("taskkill", ["/PID", String(child.pid), "/T", "/F"], { allowFailure: true });
+    return;
+  }
+  child.kill();
+}
+
+export async function shouldSkipWebStart({
+  port = DEFAULT_PORT,
+  fetchImpl = fetch,
+  log = console.log,
+} = {}) {
+  try {
+    const response = await fetchImpl(`http://127.0.0.1:${port}/api/auth/me`);
+    if (!response.ok) return false;
+    log(`Web app is already running at http://127.0.0.1:${port}`);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function git(args, options) {
@@ -263,9 +302,10 @@ function installWorkspace() {
   pnpm(["build"]);
 }
 
-function startWeb() {
+async function startWeb() {
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
+  if (await shouldSkipWebStart()) return;
   // Run a production build + `next start`, never `next dev`. Dev mode compiles
   // each route on demand (a ~0.7s stall the first time you open a page) and
   // ships ~15 MB of unminified JS per page, which is what made navigating feel
@@ -274,6 +314,7 @@ function startWeb() {
   // work on the first run or after source changes. Developers who want hot
   // reload can still run `pnpm --filter @markartland/web dev` directly.
   pnpm(["build"]);
+  if (await shouldSkipWebStart()) return;
   pnpm(["--filter", "@markartland/web", "start"]);
 }
 
@@ -303,9 +344,11 @@ async function startDesktop() {
   // first run or after changes), then host it with `next start`. This is the
   // fix for sluggish page switching — see startWeb for the full reasoning.
   pnpm(["build"]);
-  const web = spawnPnpm(["--filter", "@markartland/web", "start"]);
+  const web = (await shouldSkipWebStart())
+    ? null
+    : spawnPnpm(["--filter", "@markartland/web", "start"]);
   const stopWeb = () => {
-    if (!web.killed) web.kill();
+    terminateProcessTree(web);
   };
   process.once("SIGINT", stopWeb);
   process.once("SIGTERM", stopWeb);

@@ -1,5 +1,6 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { repairInvalidDefaultModelBindings } from "@/lib/server/defaultModels";
 import { providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { newId, providerInputValuesSchema } from "@markartland/shared";
@@ -67,5 +68,6 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
       })
       .run();
   }
+  repairInvalidDefaultModelBindings(db);
   return NextResponse.json({ ok: true });
 }

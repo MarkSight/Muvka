@@ -1,5 +1,6 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { enqueueChapterWriting } from "@/lib/server/novelTasks";
 import { chapters } from "@markartland/db";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -37,12 +38,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       .set({ writeState: "queued", writeError: null })
       .where(eq(chapters.id, id))
       .run();
-    return taskCenter.create({
-      projectId,
-      type: "chapter_writing",
-      relatedObject: { kind: "chapter", id },
-      description: `Write chapter ${index + 1}: ${title}`,
-      payload: { chain, ...(instruction ? { instruction } : {}) },
+    return enqueueChapterWriting(db, taskCenter, projectId, {
+      id,
+      title,
+      index,
+      chain,
+      instruction,
     }).id;
   };
 

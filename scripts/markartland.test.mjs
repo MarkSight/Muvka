@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { electronInstallEnv, electronInstallState, resolvePnpmCommand } from "./markartland.mjs";
+import {
+  shouldSkipWebStart,
+  electronInstallEnv,
+  electronInstallState,
+  resolvePnpmCommand,
+  terminateProcessTree,
+} from "./markartland.mjs";
 import {
   electronBin,
   electronSpawnOptions,
@@ -14,20 +20,35 @@ import {
 test("uses pnpm.cmd on Windows when only the command shim is available", () => {
   const result = resolvePnpmCommand(["test"], {
     platform: "win32",
-    commandWorks: (command, _args, options) => command === "pnpm" && options.shell === true,
+    env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+    commandWorks: (command, args, options) =>
+      command === "C:\\Windows\\System32\\cmd.exe" &&
+      args.join(" ") === "/d /s /c pnpm --version" &&
+      options.shell === false,
   });
 
-  assert.deepEqual(result, ["pnpm", ["test"], { shell: true }]);
+  assert.deepEqual(result, [
+    "C:\\Windows\\System32\\cmd.exe",
+    ["/d", "/s", "/c", "pnpm", "test"],
+    { shell: false },
+  ]);
 });
 
 test("uses corepack.cmd on Windows when pnpm is missing", () => {
   const result = resolvePnpmCommand(["install"], {
     platform: "win32",
+    env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
     commandWorks: (command, args, options) =>
-      command === "corepack" && args[0] === "--version" && options.shell === true,
+      command === "C:\\Windows\\System32\\cmd.exe" &&
+      args.join(" ") === "/d /s /c corepack --version" &&
+      options.shell === false,
   });
 
-  assert.deepEqual(result, ["corepack", ["pnpm", "install"], { shell: true }]);
+  assert.deepEqual(result, [
+    "C:\\Windows\\System32\\cmd.exe",
+    ["/d", "/s", "/c", "corepack", "pnpm", "install"],
+    { shell: false },
+  ]);
 });
 
 test("keeps direct process execution on macOS and Linux", () => {
@@ -106,4 +127,62 @@ test("does not duplicate the system CA flag for Electron repair", () => {
   const env = electronInstallEnv({ NODE_OPTIONS: "--use-system-ca" }, "win32");
 
   assert.equal(env.NODE_OPTIONS, "--use-system-ca");
+});
+
+test("skips starting the web server when the health endpoint is already available", async () => {
+  assert.equal(
+    await shouldSkipWebStart({
+      fetchImpl: async () => ({ ok: true }),
+      log: () => {},
+    }),
+    true,
+  );
+});
+
+test("starts the web server when the health endpoint is unavailable", async () => {
+  assert.equal(
+    await shouldSkipWebStart({
+      fetchImpl: async () => {
+        throw new Error("not listening");
+      },
+      log: () => {},
+    }),
+    false,
+  );
+});
+
+test("terminates the spawned web process tree on Windows", () => {
+  const calls = [];
+  const child = {
+    killed: false,
+    pid: 1234,
+    kill: () => calls.push(["kill"]),
+  };
+
+  terminateProcessTree(child, {
+    platform: "win32",
+    runCommand: (command, args, options) => {
+      calls.push([command, args, options]);
+      return { status: 0 };
+    },
+  });
+
+  assert.deepEqual(calls, [
+    ["taskkill", ["/PID", "1234", "/T", "/F"], { allowFailure: true }],
+  ]);
+});
+
+test("terminates spawned process directly outside Windows", () => {
+  let killed = false;
+  const child = {
+    killed: false,
+    pid: 1234,
+    kill: () => {
+      killed = true;
+    },
+  };
+
+  terminateProcessTree(child, { platform: "linux" });
+
+  assert.equal(killed, true);
 });

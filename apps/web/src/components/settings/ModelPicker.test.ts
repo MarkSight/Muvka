@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildModelOptions,
+  modelSelectionForProviderChange,
   pickerValueToStoredTextModel,
   resolveSelectedProviderId,
   storedTextModelToPickerValue,
@@ -34,6 +35,17 @@ describe("ModelPicker state helpers", () => {
     ).toBe("deepseek");
   });
 
+  it("preserves a saved provider id that is not currently selectable", () => {
+    expect(
+      resolveSelectedProviderId({
+        providers: [providers[0]!],
+        kind: "text",
+        value: { providerId: "lmstudio", modelName: "qwen3-local" },
+        draftProviderId: null,
+      }),
+    ).toBe("lmstudio");
+  });
+
   it("uses only the selected provider's model list", () => {
     const selectedProvider = providers.find((provider) => provider.id === "deepseek");
     if (!selectedProvider) throw new Error("Missing DeepSeek test provider");
@@ -50,6 +62,16 @@ describe("ModelPicker state helpers", () => {
     });
 
     expect(options.map((option) => option.value)).toEqual(["deepseek-v4-flash", "deepseek-v4-pro"]);
+  });
+
+  it("selects the provider's first model when changing provider", () => {
+    expect(
+      modelSelectionForProviderChange({
+        providerId: "deepseek",
+        providers,
+        kind: "text",
+      }),
+    ).toEqual({ providerId: "deepseek", modelName: "deepseek-v4-flash" });
   });
 
   it("stores text model selections with their provider", () => {

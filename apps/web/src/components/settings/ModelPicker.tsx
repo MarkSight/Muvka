@@ -6,7 +6,11 @@ import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { modelDisplayName } from "./modelDisplay";
-import { buildModelOptions, resolveSelectedProviderId } from "./modelPickerState";
+import {
+  buildModelOptions,
+  modelSelectionForProviderChange,
+  resolveSelectedProviderId,
+} from "./modelPickerState";
 
 interface ProviderDef {
   id: string;
@@ -71,6 +75,11 @@ export function ModelPicker({
   const level1 = (providers.data?.providers ?? []).filter(
     (p) => enabledIds.has(p.id) && p.models.some((m) => m.kind === kind),
   );
+  const staleProvider =
+    value?.providerId && !level1.some((provider) => provider.id === value.providerId)
+      ? (providers.data?.providers ?? []).find((provider) => provider.id === value.providerId) ??
+        null
+      : null;
   const pickerIdentity = `${kind}:${value?.providerId ?? ""}:${value?.modelName ?? ""}`;
 
   useEffect(() => {
@@ -83,7 +92,7 @@ export function ModelPicker({
     value,
     draftProviderId,
   });
-  const selectedProvider = level1.find((p) => p.id === selectedProviderId) ?? null;
+  const selectedProvider = level1.find((p) => p.id === selectedProviderId) ?? staleProvider;
   const selectedModelKey =
     value?.providerId === selectedProviderId && value.modelName
       ? `${selectedProviderId}:${kind}:${value.modelName}`
@@ -105,7 +114,7 @@ export function ModelPicker({
       api<{ models: ProviderModel[] }>(
         `/api/providers/${selectedProviderId}/models?kind=${kind}${forceRefresh ? "&refresh=1" : ""}`,
       ),
-    enabled: !!selectedProviderId && selectedProviderId !== "comfyui",
+    enabled: !!selectedProviderId && !staleProvider && selectedProviderId !== "comfyui",
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: Number.POSITIVE_INFINITY,
     refetchOnMount: false,
@@ -157,10 +166,22 @@ export function ModelPicker({
         className={providerClassName}
         value={selectedProviderId}
         onChange={(e) => {
-          setDraftProviderId(e.target.value);
+          const providerId = e.target.value;
+          setDraftProviderId(providerId);
+          const next = modelSelectionForProviderChange({
+            providerId,
+            providers: level1,
+            kind,
+          });
+          if (next) onChange(next);
         }}
       >
-        {level1.length === 0 && <option value="">—</option>}
+        {level1.length === 0 && !staleProvider && <option value="">—</option>}
+        {staleProvider && (
+          <option value={staleProvider.id}>
+            {staleProvider.name} ({staleProvider.id})
+          </option>
+        )}
         {level1.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}

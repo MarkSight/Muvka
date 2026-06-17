@@ -56,6 +56,7 @@ export function resolveSelectedProviderId({
   if (value?.providerId && providers.some((provider) => provider.id === value.providerId)) {
     return value.providerId;
   }
+  if (value?.providerId) return value.providerId;
   const matchedByModel = providers.find((provider) =>
     provider.models.some((model) => model.kind === kind && model.modelName === value?.modelName),
   );
@@ -95,4 +96,19 @@ export function buildModelOptions({
   }
 
   return options;
+}
+
+export function modelSelectionForProviderChange({
+  providerId,
+  providers,
+  kind,
+}: {
+  providerId: string;
+  providers: PickerProvider[];
+  kind: string;
+}): PickerValue | null {
+  const provider = providers.find((candidate) => candidate.id === providerId);
+  const model = provider?.models.find((candidate) => candidate.kind === kind);
+  if (!provider || !model) return null;
+  return { providerId: provider.id, modelName: model.modelName };
 }

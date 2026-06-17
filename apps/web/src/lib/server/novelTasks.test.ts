@@ -11,7 +11,11 @@ import {
 import { TaskCenter } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { enqueueStoryBibleGeneration } from "./novelTasks";
+import {
+  enqueueChapterOutlineGeneration,
+  enqueueChapterWriting,
+  enqueueStoryBibleGeneration,
+} from "./novelTasks";
 
 function makeDb() {
   const db = createDb(":memory:");
@@ -69,5 +73,49 @@ describe("enqueueStoryBibleGeneration", () => {
       state: "queued",
       errorReason: null,
     });
+  });
+});
+
+describe("novel text task enqueuing", () => {
+  it("records the text model on chapter outline and writing tasks", () => {
+    const db = makeDb();
+    db.insert(users)
+      .values({ id: "usr_1", name: "Mark", passwordHash: "hash", locale: "zh", createdAt: 1 })
+      .run();
+    db.insert(projects)
+      .values({
+        id: "prj_1",
+        userId: "usr_1",
+        name: "Novel",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(modelBindings)
+      .values({
+        id: "bnd_1",
+        projectId: null,
+        kind: "text",
+        slot: "default",
+        providerId: "deepseek",
+        modelName: "deepseek-chat",
+      })
+      .run();
+    const taskCenter = new TaskCenter(db);
+
+    const outlineTask = enqueueChapterOutlineGeneration(db, taskCenter, "prj_1", {
+      id: "nvl_1",
+      title: "Cyber Duck Shop 2077",
+      append: false,
+    });
+    const writingTask = enqueueChapterWriting(db, taskCenter, "prj_1", {
+      id: "chp_1",
+      title: "Neon Oven",
+      index: 0,
+      chain: true,
+    });
+
+    expect(outlineTask.model).toBe("deepseek::deepseek-chat");
+    expect(writingTask.model).toBe("deepseek::deepseek-chat");
   });
 });
