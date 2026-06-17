@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { storyboards } from "@markartland/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -30,21 +31,22 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     )
     .all();
 
-  const taskIds: string[] = [];
+  const submission = emptyTaskSubmission();
   for (const row of rows) {
-    db.update(storyboards)
-      .set({ generationState: "queued", needsImageGeneration: true })
-      .where(eq(storyboards.id, row.id))
-      .run();
-    taskIds.push(
-      taskCenter.create({
-        projectId,
-        type: "storyboard_image_generation",
-        relatedObject: { kind: "storyboard", id: row.id },
-        model,
-        description: `Generate storyboard image: ${row.sceneNo}-${row.order + 1}`,
-      }).id,
-    );
+    const result = taskCenter.createOrReuseActive({
+      projectId,
+      type: "storyboard_image_generation",
+      relatedObject: { kind: "storyboard", id: row.id },
+      model,
+      description: `Generate storyboard image: ${row.sceneNo}-${row.order + 1}`,
+    });
+    if (!result.reused) {
+      db.update(storyboards)
+        .set({ generationState: "queued", needsImageGeneration: true })
+        .where(eq(storyboards.id, row.id))
+        .run();
+    }
+    addTaskSubmission(submission, result);
   }
-  return NextResponse.json({ taskIds });
+  return NextResponse.json(submission);
 }

@@ -13,8 +13,8 @@ import {
   modelBindings,
   novelMemory,
   novels,
-  providerConfigs,
   projects,
+  providerConfigs,
   scriptEpisodeAssets,
   scriptEpisodes,
   storyBible,
@@ -40,17 +40,17 @@ import {
 import type { VendorVideoTransport, VideoJobParams } from "@markartland/providers";
 import {
   type AssetMentionCatalogItem,
-  type GenerationIntent,
-  GenerationIntentSchema,
   ChapterEventSchema,
   ChapterOutlineSchema,
-  StoryBibleSchema,
+  DEFAULT_RESOLUTION,
+  DEFAULT_VIDEO_RATIO,
+  type GenerationIntent,
+  GenerationIntentSchema,
   type ModelDef,
+  StoryBibleSchema,
   type StoryboardAssetRef,
   VideoDescSchema,
   type VideoPromptFormat,
-  DEFAULT_RESOLUTION,
-  DEFAULT_VIDEO_RATIO,
   newId,
   now,
 } from "@markartland/shared";
@@ -63,8 +63,8 @@ import {
   polishAssetImagePrompt,
 } from "./assetPrompt";
 import { runComfyJob } from "./comfyClient";
-import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { defaultModelRefForKind } from "./defaultModels";
+import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { recordMediaCandidate } from "./mediaCandidates";
 import {
   buildChapterLengthInstruction,
@@ -73,7 +73,6 @@ import {
   parseJsonArrayWithSchema,
   parseJsonObjectWithSchema,
 } from "./novelGeneration";
-import { selectChapterEventsInStoryOrder } from "./novelOrdering";
 import {
   type NovelMemoryState,
   emptyMemory,
@@ -83,6 +82,12 @@ import {
   reduceMemory,
   synopsisNeedsCompression,
 } from "./novelMemory";
+import { selectChapterEventsInStoryOrder } from "./novelOrdering";
+import {
+  type GenerationTargetKind,
+  buildGenerationEnvelope,
+  compileImageGenerationIntent,
+} from "./promptInjectionPolicy";
 import { skillSource } from "./skills";
 import { storeBytes, storeRemoteAsset } from "./storage";
 import {
@@ -90,11 +95,6 @@ import {
   artStyleVideoTags,
   directorStyleFragment,
 } from "./styleManual";
-import {
-  buildGenerationEnvelope,
-  compileImageGenerationIntent,
-  type GenerationTargetKind,
-} from "./promptInjectionPolicy";
 import { recordUnitUsage } from "./usage";
 
 /**
@@ -189,7 +189,7 @@ async function runChapterEventExtraction(db: MarkArtLandDb, task: TaskRow): Prom
       model: model ?? undefined,
     });
 
-    let events;
+    let events: Array<Record<string, unknown>>;
     try {
       events = parseJsonArrayWithSchema(
         response.text,
@@ -315,7 +315,7 @@ async function runStoryBibleGeneration(db: MarkArtLandDb, task: TaskRow): Promis
       model: model ?? undefined,
     });
 
-    let structured;
+    let structured: Record<string, unknown>;
     try {
       structured = parseJsonObjectWithSchema(response.text, StoryBibleSchema, "story bible");
     } catch (err) {
@@ -654,7 +654,7 @@ async function runChapterWriting(
         .orderBy(asc(chapters.index))
         .get();
       if (nextChapter) {
-        taskCenter.create({
+        taskCenter.createOrReuseActive({
           projectId: task.projectId,
           type: "chapter_writing",
           relatedObject: { kind: "chapter", id: nextChapter.id },

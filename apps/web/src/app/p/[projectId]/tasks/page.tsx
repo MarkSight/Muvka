@@ -4,7 +4,7 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Square } from "lucide-react";
+import { Loader2, Square } from "lucide-react";
 import { useParams } from "next/navigation";
 
 interface TaskRow {
@@ -64,7 +64,12 @@ export default function TasksPage() {
             disabled={cancelAll.isPending}
             onClick={() => cancelAll.mutate()}
           >
-            <Square size={12} /> {t.stopAllTasks}
+            {cancelAll.isPending ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <Square size={12} />
+            )}
+            {t.stopAllTasks}
           </button>
         )}
       </div>
@@ -115,15 +120,24 @@ export default function TasksPage() {
                       disabled={cancelTask.isPending}
                       onClick={() => cancelTask.mutate(task.id)}
                     >
-                      <Square size={11} /> {t.stop}
+                      {cancelTask.isPending && cancelTask.variables === task.id ? (
+                        <Loader2 size={11} className="animate-spin" />
+                      ) : (
+                        <Square size={11} />
+                      )}
+                      {t.stop}
                     </button>
                   )}
                   {task.state === "failed" && (
                     <button
                       type="button"
-                      className="btn-ghost whitespace-nowrap px-2 py-0.5 text-xs"
+                      className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
+                      disabled={retry.isPending}
                       onClick={() => retry.mutate(task.id)}
                     >
+                      {retry.isPending && retry.variables === task.id && (
+                        <Loader2 size={11} className="animate-spin" />
+                      )}
                       {t.retry}
                     </button>
                   )}

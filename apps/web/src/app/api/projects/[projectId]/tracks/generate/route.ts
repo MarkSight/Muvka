@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { videoTracks } from "@markartland/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -28,16 +29,20 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.id, parsed.data.trackIds)))
     .all();
 
-  const taskIds = rows.map((row) => {
-    db.update(videoTracks).set({ state: "queued" }).where(eq(videoTracks.id, row.id)).run();
-    return taskCenter.create({
+  const submission = emptyTaskSubmission();
+  for (const row of rows) {
+    const result = taskCenter.createOrReuseActive({
       projectId,
       type: "video_generation",
       relatedObject: { kind: "video_track", id: row.id },
       model: parsed.data.model ?? row.model ?? defaultModel,
       description: `Generate video for track #${row.order + 1}`,
-    }).id;
-  });
+    });
+    if (!result.reused) {
+      db.update(videoTracks).set({ state: "queued" }).where(eq(videoTracks.id, row.id)).run();
+    }
+    addTaskSubmission(submission, result);
+  }
 
-  return NextResponse.json({ taskIds });
+  return NextResponse.json(submission);
 }

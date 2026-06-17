@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { storyboards } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
@@ -31,19 +32,23 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     )
     .all();
 
-  const taskIds = rows.map((row) => {
-    db.update(storyboards)
-      .set({ audioState: "queued", audioError: null, updatedAt: now() })
-      .where(eq(storyboards.id, row.id))
-      .run();
-    return taskCenter.create({
+  const submission = emptyTaskSubmission();
+  for (const row of rows) {
+    const result = taskCenter.createOrReuseActive({
       projectId,
       type: "tts_generation",
       relatedObject: { kind: "storyboard", id: row.id },
       model,
       description: `Generate dialogue audio: ${row.sceneNo}-${row.order + 1}`,
-    }).id;
-  });
+    });
+    if (!result.reused) {
+      db.update(storyboards)
+        .set({ audioState: "queued", audioError: null, updatedAt: now() })
+        .where(eq(storyboards.id, row.id))
+        .run();
+    }
+    addTaskSubmission(submission, result);
+  }
 
-  return NextResponse.json({ taskIds });
+  return NextResponse.json(submission);
 }

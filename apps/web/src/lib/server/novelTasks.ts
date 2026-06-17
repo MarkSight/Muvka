@@ -1,6 +1,6 @@
 import { type MarkArtLandDb, storyBible } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
-import type { TaskCenter, TaskRow } from "@markartland/tasks";
+import type { CreateTaskResult, TaskCenter, TaskRow } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
 import { defaultModelRefForKind } from "./defaultModels";
 
@@ -31,14 +31,24 @@ export function enqueueStoryBibleGeneration(
   projectId: string,
   novel: StoryBibleNovel,
 ): TaskRow {
-  markStoryBibleQueued(db, projectId, novel.id);
-  return taskCenter.create({
+  return enqueueStoryBibleGenerationResult(db, taskCenter, projectId, novel).task;
+}
+
+export function enqueueStoryBibleGenerationResult(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  projectId: string,
+  novel: StoryBibleNovel,
+): CreateTaskResult {
+  const result = taskCenter.createOrReuseActive({
     projectId,
     type: "story_bible_generation",
     relatedObject: { kind: "novel", id: novel.id },
     model: defaultModelRefForKind(db, projectId, "text"),
     description: `Generate story bible: ${novel.title}`,
   });
+  if (!result.reused) markStoryBibleQueued(db, projectId, novel.id);
+  return result;
 }
 
 export function enqueueChapterOutlineGeneration(
@@ -47,7 +57,16 @@ export function enqueueChapterOutlineGeneration(
   projectId: string,
   novel: ChapterOutlineNovel,
 ): TaskRow {
-  return taskCenter.create({
+  return enqueueChapterOutlineGenerationResult(db, taskCenter, projectId, novel).task;
+}
+
+export function enqueueChapterOutlineGenerationResult(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  projectId: string,
+  novel: ChapterOutlineNovel,
+): CreateTaskResult {
+  return taskCenter.createOrReuseActive({
     projectId,
     type: "chapter_outline_generation",
     relatedObject: { kind: "novel", id: novel.id },
@@ -63,7 +82,16 @@ export function enqueueChapterWriting(
   projectId: string,
   chapter: ChapterWritingTarget,
 ): TaskRow {
-  return taskCenter.create({
+  return enqueueChapterWritingResult(db, taskCenter, projectId, chapter).task;
+}
+
+export function enqueueChapterWritingResult(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  projectId: string,
+  chapter: ChapterWritingTarget,
+): CreateTaskResult {
+  return taskCenter.createOrReuseActive({
     projectId,
     type: "chapter_writing",
     relatedObject: { kind: "chapter", id: chapter.id },

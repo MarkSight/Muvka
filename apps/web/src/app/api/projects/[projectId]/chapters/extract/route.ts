@@ -2,6 +2,7 @@ import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { selectChaptersForExtractionInStoryOrder } from "@/lib/server/novelOrdering";
+import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { chapters } from "@markartland/db";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -22,17 +23,19 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const model = defaultModelRefForKind(db, projectId, "text");
   const rows = selectChaptersForExtractionInStoryOrder(db, projectId, parsed.data.chapterIds);
 
-  const taskIds: string[] = [];
+  const submission = emptyTaskSubmission();
   for (const chapter of rows) {
-    db.update(chapters).set({ eventState: "queued" }).where(eq(chapters.id, chapter.id)).run();
-    const task = taskCenter.create({
+    const result = taskCenter.createOrReuseActive({
       projectId,
       type: "chapter_event_extraction",
       relatedObject: { kind: "chapter", id: chapter.id },
       model,
       description: `Extract events: ${chapter.title}`,
     });
-    taskIds.push(task.id);
+    if (!result.reused) {
+      db.update(chapters).set({ eventState: "queued" }).where(eq(chapters.id, chapter.id)).run();
+    }
+    addTaskSubmission(submission, result);
   }
-  return NextResponse.json({ taskIds });
+  return NextResponse.json(submission);
 }

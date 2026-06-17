@@ -109,6 +109,92 @@ describe("TaskCenter", () => {
     expect(center.list("p1", ["cancelled"])).toHaveLength(1);
   });
 
+  it("reuses an active equivalent task instead of creating a duplicate", () => {
+    const center = new TaskCenter(makeDb());
+    const first = center.create({
+      projectId: "p1",
+      type: "asset_image_generation",
+      relatedObject: { kind: "asset", id: "asset_1" },
+      model: "image-model-a",
+      description: "Generate asset 1",
+    });
+
+    const second = center.createOrReuseActive({
+      projectId: "p1",
+      type: "asset_image_generation",
+      relatedObject: { kind: "asset", id: "asset_1" },
+      model: "image-model-a",
+      description: "Generate asset 1 again",
+    });
+
+    expect(second.reused).toBe(true);
+    expect(second.task.id).toBe(first.id);
+    expect(center.list("p1")).toHaveLength(1);
+  });
+
+  it("creates a new equivalent task after the prior one is no longer active", () => {
+    const center = new TaskCenter(makeDb());
+    const first = center.create({
+      projectId: "p1",
+      type: "storyboard_image_generation",
+      relatedObject: { kind: "storyboard", id: "sb_1" },
+      model: "image-model-a",
+    });
+    center.cancel(first.id);
+
+    const second = center.createOrReuseActive({
+      projectId: "p1",
+      type: "storyboard_image_generation",
+      relatedObject: { kind: "storyboard", id: "sb_1" },
+      model: "image-model-a",
+    });
+
+    expect(second.reused).toBe(false);
+    expect(second.task.id).not.toBe(first.id);
+    expect(center.list("p1")).toHaveLength(2);
+  });
+
+  it("does not reuse when model, related object, or payload differs", () => {
+    const center = new TaskCenter(makeDb());
+    center.create({
+      projectId: "p1",
+      type: "chapter_outline_generation",
+      relatedObject: { kind: "novel", id: "novel_1" },
+      model: "text-model-a",
+      payload: { append: false, count: 12 },
+    });
+
+    expect(
+      center.createOrReuseActive({
+        projectId: "p1",
+        type: "chapter_outline_generation",
+        relatedObject: { kind: "novel", id: "novel_1" },
+        model: "text-model-b",
+        payload: { append: false, count: 12 },
+      }).reused,
+    ).toBe(false);
+    expect(
+      center.createOrReuseActive({
+        projectId: "p1",
+        type: "chapter_outline_generation",
+        relatedObject: { kind: "novel", id: "novel_2" },
+        model: "text-model-a",
+        payload: { append: false, count: 12 },
+      }).reused,
+    ).toBe(false);
+    expect(
+      center.createOrReuseActive({
+        projectId: "p1",
+        type: "chapter_outline_generation",
+        relatedObject: { kind: "novel", id: "novel_1" },
+        model: "text-model-a",
+        payload: { append: true, count: 12 },
+      }).reused,
+    ).toBe(false);
+
+    expect(center.list("p1")).toHaveLength(4);
+  });
+
   it("cancels all unfinished tasks in one project only", async () => {
     const db = makeDb();
     const center = new TaskCenter(db);

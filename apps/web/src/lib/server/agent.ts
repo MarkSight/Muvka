@@ -27,10 +27,10 @@ import {
   novelMemory,
   novels,
   projects,
-  settings,
   scriptEpisodeAssets,
   scriptEpisodes,
   scriptWorkspaces,
+  settings,
   storyBible,
   storyboardAssets,
   storyboards,
@@ -65,7 +65,7 @@ import { serverContext } from "./context";
 import { defaultModelRefForTaskType } from "./defaultModels";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { assertChapterWritingAllowed, selectChapterEventsInStoryOrder } from "./novelOrdering";
-import { enqueueChapterWriting } from "./novelTasks";
+import { enqueueChapterWritingResult } from "./novelTasks";
 import { skillSource } from "./skills";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 
@@ -1877,7 +1877,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
           .where(and(eq(chapters.projectId, projectId), eq(chapters.id, relatedObject.id)))
           .get();
         if (!chapter) return { error: "chapter_not_found" };
-        const task = enqueueChapterWriting(db, taskCenter, projectId, {
+        const result = enqueueChapterWritingResult(db, taskCenter, projectId, {
           id: chapter.id,
           novelId: chapter.novelId,
           title: chapter.title,
@@ -1886,12 +1886,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
           instruction,
         });
         return projectChangeResult([projectChange("tasks", { projectId })], {
-          taskId: task.id,
-          state: task.state,
+          taskId: result.task.id,
+          state: result.task.state,
+          reused: result.reused,
         });
       }
       const explicitModel = (input.model as string | null) ?? null;
-      const task = taskCenter.create({
+      const result = taskCenter.createOrReuseActive({
         projectId,
         type,
         relatedObject,
@@ -1900,8 +1901,9 @@ function stateAccess(projectId: string): ProjectStateAccess {
         payload,
       });
       return projectChangeResult([projectChange("tasks", { projectId })], {
-        taskId: task.id,
-        state: task.state,
+        taskId: result.task.id,
+        state: result.task.state,
+        reused: result.reused,
       });
     },
 

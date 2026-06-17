@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-06-17
+
+- Added global active-task de-duplication for async generation/extraction work: API, agent, and worker-created tasks now reuse equivalent pending/running rows instead of inserting duplicate jobs, and task submission responses expose created/reused ids plus a `deduped` flag.
+- Improved task button clarity in the asset, production, novel, and canvas workspaces: generation/extraction buttons now read the shared task list, show inline spinners with running labels while work is queued/running, disable when prerequisites are missing, and avoid resubmitting equivalent asset, storyboard, TTS, prompt, video, story-bible, outline, chapter-writing, event-extraction, and canvas edit tasks from another page.
+- Added immediate inline pending feedback to Tasks page Stop, Stop all, and Retry controls.
+
 ## 2026-06-16
 
 - Added task cancellation from the task center through the agent, API, and Tasks page: agents can cancel one task or all unfinished project tasks, and the UI now exposes per-task Stop plus "Stop all unfinished" actions.

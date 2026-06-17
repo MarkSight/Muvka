@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { scriptEpisodes } from "@markartland/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -24,11 +25,8 @@ export async function POST(_req: Request, ctx: Params) {
     return NextResponse.json({ error: "episode_has_no_content" }, { status: 400 });
   }
 
-  db.update(scriptEpisodes)
-    .set({ extractState: "queued", errorReason: null })
-    .where(eq(scriptEpisodes.id, episodeId))
-    .run();
-  const task = taskCenter.create({
+  const submission = emptyTaskSubmission();
+  const result = taskCenter.createOrReuseActive({
     projectId,
     type: "asset_extraction",
     relatedObject: { kind: "script_episode", id: episodeId },
@@ -36,5 +34,12 @@ export async function POST(_req: Request, ctx: Params) {
     description: `Extract assets from ${episode.name || `EP${episode.episode}`}`,
     payload: { scriptEpisodeIds: [episodeId] },
   });
-  return NextResponse.json({ taskId: task.id });
+  if (!result.reused) {
+    db.update(scriptEpisodes)
+      .set({ extractState: "queued", errorReason: null })
+      .where(eq(scriptEpisodes.id, episodeId))
+      .run();
+  }
+  addTaskSubmission(submission, result);
+  return NextResponse.json({ ...submission, taskId: result.task.id });
 }

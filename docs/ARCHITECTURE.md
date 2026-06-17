@@ -120,6 +120,12 @@ image flow, video prompt generation, video generation, voice binding, export —
 `tasks` (type, related object, model, description, state, startTime, failure reason, retries) and
 is executed by a polling worker pool with retry and cancellation.
 
+Task submission is globally idempotent while work is active. All UI/API/agent entry points call
+`TaskCenter.createOrReuseActive`, which compares project, task type, related object, model, and
+payload against pending/running rows. Equivalent active work returns the existing task id with
+`reusedTaskIds`/`deduped` response metadata instead of inserting another row; finished, failed, or
+cancelled work can be submitted again.
+
 Workers live in the web host (`apps/web/src/lib/server/workers.ts`) and are registered into the
 center at server boot, before the polling loop starts. Each worker owns the related object's
 state machine (queued → generating → succeeded/failed + error reason). Text workers (event/asset
@@ -159,3 +165,10 @@ Plus: novel/chapter/event manager, asset center, image-flow editor, task center,
 director style & genre strategy libraries, settings, local multi-user login. i18n: en / zh / ja
 (extensible). State: Zustand + TanStack Query; forms: React Hook Form + Zod; tables: TanStack
 Table; canvas: tldraw; code/prompt editing: Monaco; compositing: FFmpeg + Remotion.
+
+Generation buttons read the shared task query in addition to local mutation state. A button that
+submits async work must show an inline spinner and running label while its equivalent task is
+pending/running, and it must be disabled when prerequisites are missing or equivalent work is
+already active. This applies across pages: asset, storyboard, audio, prompt, video, novel bible,
+chapter outline, chapter writing, event extraction, and canvas node generation/editing surfaces all
+reflect the same task-center state instead of relying only on the current page.

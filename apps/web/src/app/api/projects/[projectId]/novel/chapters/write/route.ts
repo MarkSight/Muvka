@@ -1,7 +1,8 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { assertChapterWritingAllowed } from "@/lib/server/novelOrdering";
-import { enqueueChapterWriting } from "@/lib/server/novelTasks";
+import { enqueueChapterWritingResult } from "@/lib/server/novelTasks";
+import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { chapters, storyBible } from "@markartland/db";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -40,18 +41,21 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const enqueue = (id: string, title: string, index: number, chain: boolean) => {
     const chapter = db.select({ novelId: chapters.novelId }).from(chapters).where(eq(chapters.id, id)).get();
-    db.update(chapters)
-      .set({ writeState: "queued", writeError: null })
-      .where(eq(chapters.id, id))
-      .run();
-    return enqueueChapterWriting(db, taskCenter, projectId, {
+    const result = enqueueChapterWritingResult(db, taskCenter, projectId, {
       id,
       novelId: chapter?.novelId,
       title,
       index,
       chain,
       instruction,
-    }).id;
+    });
+    if (!result.reused) {
+      db.update(chapters)
+        .set({ writeState: "queued", writeError: null })
+        .where(eq(chapters.id, id))
+        .run();
+    }
+    return result;
   };
 
   // "all" chains sequentially; "next" writes a single step.
@@ -64,10 +68,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       )
       .orderBy(asc(chapters.index))
       .get();
-    if (!first) return NextResponse.json({ taskIds: [] });
-    return NextResponse.json({
-      taskIds: [enqueue(first.id, first.title, first.index, !!parsed.data.all)],
-    });
+    if (!first) return NextResponse.json(emptyTaskSubmission());
+    const submission = emptyTaskSubmission();
+    addTaskSubmission(submission, enqueue(first.id, first.title, first.index, !!parsed.data.all));
+    return NextResponse.json(submission);
   }
 
   const ids = parsed.data.chapterIds ?? [];
@@ -84,6 +88,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     .from(chapters)
     .where(and(eq(chapters.projectId, projectId), inArray(chapters.id, ids)))
     .all();
-  const taskIds = rows.map((r) => enqueue(r.id, r.title, r.index, false));
-  return NextResponse.json({ taskIds });
+  const submission = emptyTaskSubmission();
+  for (const row of rows) {
+    addTaskSubmission(submission, enqueue(row.id, row.title, row.index, false));
+  }
+  return NextResponse.json(submission);
 }

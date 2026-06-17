@@ -8,10 +8,11 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
+import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { X } from "lucide-react";
+import { Loader2, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
@@ -21,6 +22,42 @@ interface PreviewItem {
   src: string;
   title?: string;
   prompt?: string;
+}
+
+function isActiveTask(task: TaskLike): boolean {
+  return task.state === "pending" || task.state === "running";
+}
+
+function isActiveGenerationState(state: string): boolean {
+  return state === "queued" || state === "generating";
+}
+
+function isStoryboardImageTaskActive(tasks: TaskLike[], storyboardId: string): boolean {
+  return isEquivalentTaskActive(tasks, {
+    type: "storyboard_image_generation",
+    relatedObject: { kind: "storyboard", id: storyboardId },
+  });
+}
+
+function isTtsTaskActive(tasks: TaskLike[], storyboardId: string): boolean {
+  return isEquivalentTaskActive(tasks, {
+    type: "tts_generation",
+    relatedObject: { kind: "storyboard", id: storyboardId },
+  });
+}
+
+function isVideoPromptTaskActive(tasks: TaskLike[], trackId: string): boolean {
+  return isEquivalentTaskActive(tasks, {
+    type: "video_prompt_generation",
+    relatedObject: { kind: "video_track", id: trackId },
+  });
+}
+
+function isVideoTaskActive(tasks: TaskLike[], trackId: string): boolean {
+  return isEquivalentTaskActive(tasks, {
+    type: "video_generation",
+    relatedObject: { kind: "video_track", id: trackId },
+  });
 }
 
 /**
@@ -511,6 +548,12 @@ function EpisodeStoryboardsPanel({
       }>(`/api/projects/${projectId}/storyboards?scriptEpisodeId=${episodeId}`),
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
+  const tasks = useQuery({
+    queryKey: ["tasks", projectId],
+    queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: (query) =>
+      (query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false,
+  });
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ["episode-storyboards", projectId, episodeId] });
   const selectCandidate = useMutation({
@@ -558,28 +601,42 @@ function EpisodeStoryboardsPanel({
     ]);
   }
   const candidatesByTarget = groupMediaCandidates(data.data?.mediaCandidates ?? []);
+  const taskRows = tasks.data?.tasks ?? [];
 
   // "Ungenerated" = no image yet; this is what the batch shortcut targets.
-  const ungenerated = rows.filter((r) => !r.imagePath).map((r) => r.id);
+  const ungenerated = rows
+    .filter((r) => !r.imagePath && !isStoryboardImageTaskActive(taskRows, r.id))
+    .map((r) => r.id);
   const selectedIds = rows.filter((r) => selected.has(r.id)).map((r) => r.id);
+  const selectedImageIds = selectedIds.filter((id) => !isStoryboardImageTaskActive(taskRows, id));
+  const selectedAudioIds = selectedIds.filter((id) => !isTtsTaskActive(taskRows, id));
+  const audioBatchState = taskButtonState({
+    label: t.generateAudio,
+    activeLabel: t.generating,
+    submittingLabel: t.generating,
+    disabled: selectedAudioIds.length === 0,
+    active: selectedIds.length > 0 && selectedAudioIds.length === 0,
+    submitting: generateAudio.isPending,
+  });
 
   return (
     <div className="space-y-3">
       <BatchToolbar
-        count={selectedIds.length}
+        count={selectedImageIds.length}
         ungeneratedCount={ungenerated.length}
         busy={generateImages.isPending || generateAudio.isPending}
         onSelectUngenerated={() => setSelected(new Set(ungenerated))}
         onClear={() => setSelected(new Set())}
-        onGenerate={() => generateImages.mutate(selectedIds)}
+        onGenerate={() => generateImages.mutate(selectedImageIds)}
         extra={
           <button
             type="button"
             className="btn-ghost text-xs"
-            disabled={selectedIds.length === 0 || generateAudio.isPending}
-            onClick={() => generateAudio.mutate(selectedIds)}
+            disabled={audioBatchState.disabled}
+            onClick={() => generateAudio.mutate(selectedAudioIds)}
           >
-            {t.generateAudio}
+            {audioBatchState.busy && <Loader2 size={12} className="animate-spin" />}
+            {audioBatchState.label}
           </button>
         }
       />
@@ -588,7 +645,26 @@ function EpisodeStoryboardsPanel({
       {!data.isLoading && (
       <div className="panel divide-y divide-edge">
         {rows.map((row) => {
-          const busy = row.generationState === "queued" || row.generationState === "generating";
+          const imageActive =
+            isActiveGenerationState(row.generationState) ||
+            isStoryboardImageTaskActive(taskRows, row.id);
+          const audioActive =
+            isActiveGenerationState(row.audioState) || isTtsTaskActive(taskRows, row.id);
+          const imageState = taskButtonState({
+            label: row.imagePath ? t.repaint : t.generateImage,
+            activeLabel: t.generating,
+            submittingLabel: t.generating,
+            active: imageActive,
+            submitting: generateImages.isPending,
+          });
+          const audioState = taskButtonState({
+            label: t.generateAudio,
+            activeLabel: t.generating,
+            submittingLabel: t.generating,
+            disabled: !row.subtitle?.trim(),
+            active: audioActive,
+            submitting: generateAudio.isPending,
+          });
           return (
             <div key={row.id} className="grid grid-cols-[auto_3.5rem_1fr] gap-3 px-3 py-3 text-sm">
               <input
@@ -637,24 +713,21 @@ function EpisodeStoryboardsPanel({
                     <button
                       type="button"
                       className="btn-ghost bg-surface px-2 py-1 text-xs"
-                      disabled={busy || generateImages.isPending}
+                      disabled={imageState.disabled}
                       onClick={() => generateImages.mutate([row.id])}
                     >
-                      {row.imagePath ? t.repaint : t.generateImage}
+                      {imageState.busy && <Loader2 size={12} className="animate-spin" />}
+                      {imageState.label}
                     </button>
                     <button
                       type="button"
                       className="btn-ghost bg-surface px-2 py-1 text-xs"
-                      disabled={
-                        !row.subtitle?.trim() ||
-                        row.audioState === "queued" ||
-                        row.audioState === "generating" ||
-                        generateAudio.isPending
-                      }
+                      disabled={audioState.disabled}
                       title={row.subtitle?.trim() ? undefined : t.empty}
                       onClick={() => generateAudio.mutate([row.id])}
                     >
-                      {t.generateAudio}
+                      {audioState.busy && <Loader2 size={12} className="animate-spin" />}
+                      {audioState.label}
                     </button>
                   </div>
                 </div>
@@ -744,6 +817,12 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
       ),
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
+  const tasks = useQuery({
+    queryKey: ["tasks", projectId],
+    queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: (query) =>
+      (query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false,
+  });
 
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ["episode-tracks", projectId, episodeId] });
@@ -796,18 +875,26 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     memberCount.set(link.videoTrackId, (memberCount.get(link.videoTrackId) ?? 0) + 1);
   }
 
+  const taskRows = tasks.data?.tasks ?? [];
   const busy = (state: string) => state === "queued" || state === "generating";
-  const promptUngenerated = tracks.filter((tr) => !tr.prompt && !busy(tr.state)).map((tr) => tr.id);
+  const trackBusy = (tr: Track) =>
+    busy(tr.state) || isVideoPromptTaskActive(taskRows, tr.id) || isVideoTaskActive(taskRows, tr.id);
+  const promptUngenerated = tracks.filter((tr) => !tr.prompt && !trackBusy(tr)).map((tr) => tr.id);
   const videoUngenerated = tracks
-    .filter((tr) => tr.prompt && !tr.selectedCandidateId && !busy(tr.state))
+    .filter((tr) => tr.prompt && !tr.selectedCandidateId && !trackBusy(tr))
     .map((tr) => tr.id);
   const selectedIds = tracks.filter((tr) => selected.has(tr.id)).map((tr) => tr.id);
   const selectedPromptIds = tracks
-    .filter((tr) => selected.has(tr.id) && !busy(tr.state))
+    .filter((tr) => selected.has(tr.id) && !trackBusy(tr))
     .map((tr) => tr.id);
   const selectedVideoIds = tracks
-    .filter((tr) => selected.has(tr.id) && tr.prompt && !busy(tr.state))
+    .filter((tr) => selected.has(tr.id) && tr.prompt && !trackBusy(tr))
     .map((tr) => tr.id);
+  const buildState = taskButtonState({
+    label: t.buildTracks,
+    submittingLabel: t.generating,
+    submitting: build.isPending,
+  });
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
@@ -815,10 +902,11 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
         <button
           type="button"
           className="btn ml-auto"
-          disabled={build.isPending}
+          disabled={buildState.disabled}
           onClick={() => build.mutate()}
         >
-          {t.buildTracks}
+          {buildState.busy && <Loader2 size={13} className="animate-spin" />}
+          {buildState.label}
         </button>
       </div>
       {tracks.length > 0 && (
@@ -849,6 +937,23 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           (trackCands.length === 1 && trackCands[0]?.state === "succeeded"
             ? trackCands[0]
             : undefined);
+        const promptActive = isActiveGenerationState(track.state) || isVideoPromptTaskActive(taskRows, track.id);
+        const videoActive = isActiveGenerationState(track.state) || isVideoTaskActive(taskRows, track.id);
+        const promptState = taskButtonState({
+          label: t.generatePrompt,
+          activeLabel: t.generating,
+          submittingLabel: t.generating,
+          active: promptActive,
+          submitting: generatePrompt.isPending,
+        });
+        const videoState = taskButtonState({
+          label: track.selectedCandidateId ? t.regenerate : t.generateVideo,
+          activeLabel: t.generating,
+          submittingLabel: t.generating,
+          disabled: !track.prompt,
+          active: videoActive,
+          submitting: generate.isPending,
+        });
         return (
           <div key={track.id} className="panel flex gap-3 p-3">
             <input
@@ -892,18 +997,20 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                 <button
                   type="button"
                   className="btn-ghost"
-                  disabled={generatePrompt.isPending || busy(track.state)}
+                  disabled={promptState.disabled}
                   onClick={() => generatePrompt.mutate([track.id])}
                 >
-                  {t.generatePrompt}
+                  {promptState.busy && <Loader2 size={12} className="animate-spin" />}
+                  {promptState.label}
                 </button>
                 <button
                   type="button"
                   className="btn"
-                  disabled={generate.isPending || busy(track.state) || !track.prompt}
+                  disabled={videoState.disabled}
                   onClick={() => generate.mutate([track.id])}
                 >
-                  {track.selectedCandidateId ? t.regenerate : t.generateVideo}
+                  {videoState.busy && <Loader2 size={12} className="animate-spin" />}
+                  {videoState.label}
                 </button>
               </div>
               {track.prompt && (
@@ -984,6 +1091,20 @@ function VideoTrackBatchToolbar({
   onGenerateVideos: () => void;
 }) {
   const { t } = useI18n();
+  const promptState = taskButtonState({
+    label: `${t.generateSelectedPrompts}${promptActionCount > 0 ? ` (${promptActionCount})` : ""}`,
+    activeLabel: t.generating,
+    submittingLabel: t.generating,
+    disabled: promptActionCount === 0,
+    submitting: promptBusy,
+  });
+  const videoState = taskButtonState({
+    label: `${t.generateSelectedVideos}${videoActionCount > 0 ? ` (${videoActionCount})` : ""}`,
+    activeLabel: t.generating,
+    submittingLabel: t.generating,
+    disabled: videoActionCount === 0,
+    submitting: videoBusy,
+  });
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button
@@ -1013,20 +1134,20 @@ function VideoTrackBatchToolbar({
       <button
         type="button"
         className="btn-ghost bg-surface text-xs"
-        disabled={promptActionCount === 0 || promptBusy}
+        disabled={promptState.disabled}
         onClick={onGeneratePrompts}
       >
-        {t.generateSelectedPrompts}
-        {promptActionCount > 0 ? ` (${promptActionCount})` : ""}
+        {promptState.busy && <Loader2 size={12} className="animate-spin" />}
+        {promptState.label}
       </button>
       <button
         type="button"
         className="btn text-xs"
-        disabled={videoActionCount === 0 || videoBusy}
+        disabled={videoState.disabled}
         onClick={onGenerateVideos}
       >
-        {t.generateSelectedVideos}
-        {videoActionCount > 0 ? ` (${videoActionCount})` : ""}
+        {videoState.busy && <Loader2 size={12} className="animate-spin" />}
+        {videoState.label}
       </button>
     </div>
   );
@@ -1098,6 +1219,13 @@ function BatchToolbar({
   extra?: ReactNode;
 }) {
   const { t } = useI18n();
+  const generateState = taskButtonState({
+    label: `${t.generateSelected}${count > 0 ? ` (${count})` : ""}`,
+    activeLabel: t.generating,
+    submittingLabel: t.generating,
+    disabled: count === 0,
+    submitting: busy,
+  });
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button
@@ -1119,11 +1247,11 @@ function BatchToolbar({
       <button
         type="button"
         className="btn text-xs"
-        disabled={count === 0 || busy}
+        disabled={generateState.disabled}
         onClick={onGenerate}
       >
-        {t.generateSelected}
-        {count > 0 ? ` (${count})` : ""}
+        {generateState.busy && <Loader2 size={12} className="animate-spin" />}
+        {generateState.label}
       </button>
     </div>
   );
@@ -1221,6 +1349,12 @@ function ExtractAssetsButton({
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  const tasks = useQuery({
+    queryKey: ["tasks", projectId],
+    queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: (query) =>
+      (query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false,
+  });
   const extract = useMutation({
     mutationFn: () =>
       api(`/api/projects/${projectId}/episodes/${episode.id}/extract`, { method: "POST" }),
@@ -1229,16 +1363,28 @@ function ExtractAssetsButton({
       queryClient.invalidateQueries({ queryKey: ["episode-assets", projectId, episode.id] });
     },
   });
-  const busy = episode.extractState === "queued" || episode.extractState === "generating";
+  const active =
+    isActiveGenerationState(episode.extractState) ||
+    isEquivalentTaskActive(tasks.data?.tasks ?? [], {
+      type: "asset_extraction",
+      relatedObject: { kind: "script_episode", id: episode.id },
+    });
+  const state = taskButtonState({
+    label: t.extractAssets,
+    activeLabel: t.generating,
+    submittingLabel: t.generating,
+    active,
+    submitting: extract.isPending,
+  });
   return (
     <button
       type="button"
       className="btn shrink-0 whitespace-nowrap"
-      disabled={extract.isPending || busy}
+      disabled={state.disabled}
       onClick={() => extract.mutate()}
     >
-      {t.extractAssets}
-      {busy ? "…" : ""}
+      {state.busy && <Loader2 size={13} className="animate-spin" />}
+      {state.label}
     </button>
   );
 }

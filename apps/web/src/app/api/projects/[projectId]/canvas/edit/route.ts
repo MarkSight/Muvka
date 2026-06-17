@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { assets, derivedAssets, storyboards } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
@@ -38,7 +39,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const { db, taskCenter } = serverContext();
   const model = parsed.data.model ?? defaultModelRefForKind(db, projectId, "image");
 
-  // Verify the node exists in this project and mark it queued.
+  // Verify the node exists in this project.
   if (kind === "asset") {
     const row = db
       .select({ id: assets.id })
@@ -46,10 +47,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       .where(and(eq(assets.id, id), eq(assets.projectId, projectId)))
       .get();
     if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    db.update(assets)
-      .set({ generationState: "queued", updatedAt: now() })
-      .where(eq(assets.id, id))
-      .run();
   } else if (kind === "derived") {
     const row = db
       .select({ id: derivedAssets.id })
@@ -57,10 +54,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       .where(and(eq(derivedAssets.id, id), eq(derivedAssets.projectId, projectId)))
       .get();
     if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    db.update(derivedAssets)
-      .set({ generationState: "queued" })
-      .where(eq(derivedAssets.id, id))
-      .run();
   } else {
     const row = db
       .select({ id: storyboards.id })
@@ -68,13 +61,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       .where(and(eq(storyboards.id, id), eq(storyboards.projectId, projectId)))
       .get();
     if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    db.update(storyboards)
-      .set({ generationState: "queued", updatedAt: now() })
-      .where(eq(storyboards.id, id))
-      .run();
   }
 
-  const task = taskCenter.create({
+  const result = taskCenter.createOrReuseActive({
     projectId,
     type: TASK_TYPE[kind],
     relatedObject: { kind: kind === "derived" ? "derived_asset" : kind, id },
@@ -82,6 +71,26 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     payload: { instruction },
     description: `Edit ${kind} image: ${instruction.slice(0, 40)}`,
   });
+  if (!result.reused) {
+    if (kind === "asset") {
+      db.update(assets)
+        .set({ generationState: "queued", updatedAt: now() })
+        .where(eq(assets.id, id))
+        .run();
+    } else if (kind === "derived") {
+      db.update(derivedAssets)
+        .set({ generationState: "queued" })
+        .where(eq(derivedAssets.id, id))
+        .run();
+    } else {
+      db.update(storyboards)
+        .set({ generationState: "queued", updatedAt: now() })
+        .where(eq(storyboards.id, id))
+        .run();
+    }
+  }
 
-  return NextResponse.json({ taskId: task.id });
+  const submission = emptyTaskSubmission();
+  addTaskSubmission(submission, result);
+  return NextResponse.json({ ...submission, taskId: result.task.id });
 }

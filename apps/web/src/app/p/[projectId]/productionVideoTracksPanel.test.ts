@@ -13,10 +13,15 @@ describe("video tracks panel batch controls", () => {
       source.indexOf("/* ── shared bits"),
     );
 
+    expect(panel).toContain("const trackBusy = (tr: Track) =>");
+    expect(panel).toContain("isVideoPromptTaskActive(taskRows, tr.id)");
+    expect(panel).toContain("isVideoTaskActive(taskRows, tr.id)");
     expect(panel).toContain("const promptUngenerated = tracks");
-    expect(panel).toContain(".filter((tr) => !tr.prompt && !busy(tr.state))");
+    expect(panel).toContain(".filter((tr) => !tr.prompt && !trackBusy(tr))");
     expect(panel).toContain("const videoUngenerated = tracks");
-    expect(panel).toContain(".filter((tr) => tr.prompt && !tr.selectedCandidateId && !busy(tr.state))");
+    expect(panel).toContain(
+      ".filter((tr) => tr.prompt && !tr.selectedCandidateId && !trackBusy(tr))",
+    );
     expect(panel).toContain("const selectedPromptIds = tracks");
     expect(panel).toContain("const selectedVideoIds = tracks");
     expect(panel).toContain("onGeneratePrompts={() => generatePrompt.mutate(selectedPromptIds)}");

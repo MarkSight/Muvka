@@ -6,9 +6,10 @@ import { MentionTextarea } from "@/components/MentionTextarea";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
+import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Eye, Pencil, Plus, RefreshCw, X } from "lucide-react";
+import { Check, Eye, Loader2, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
@@ -52,6 +53,21 @@ function isUngenerated(asset: Asset): boolean {
   return asset.generatedImagePath == null && asset.filePath == null;
 }
 
+function isActiveTask(task: TaskLike): boolean {
+  return task.state === "pending" || task.state === "running";
+}
+
+function isActiveGenerationState(state: string): boolean {
+  return state === "queued" || state === "generating";
+}
+
+function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
+  return isEquivalentTaskActive(tasks, {
+    type: "asset_image_generation",
+    relatedObject: { kind: "asset", id: assetId },
+  });
+}
+
 const TYPES = ["character", "scene", "prop", "clip", "audio"] as const;
 type AssetType = (typeof TYPES)[number];
 
@@ -73,6 +89,12 @@ export default function AssetsPage() {
         `/api/projects/${projectId}/assets`,
       ),
     refetchInterval: activeOnlyQueryRefetchInterval(4000),
+  });
+  const tasks = useQuery({
+    queryKey: ["tasks", projectId],
+    queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: (query) =>
+      (query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false,
   });
 
   const create = useMutation({
@@ -150,15 +172,35 @@ export default function AssetsPage() {
   function selectAllUngenerated() {
     setSelected((prev) => {
       const next = new Set(prev);
-      for (const a of filtered) if (isUngenerated(a)) next.add(a.id);
+      for (const a of filtered) {
+        if (isUngenerated(a) && !isAssetImageTaskActive(tasks.data?.tasks ?? [], a.id)) {
+          next.add(a.id);
+        }
+      }
       return next;
     });
   }
   function generateSelected() {
-    if (selected.size === 0) return;
-    generate.mutate([...selected]);
+    const readyIds = [...selected].filter((id) => !isAssetImageTaskActive(tasks.data?.tasks ?? [], id));
+    if (readyIds.length === 0) return;
+    generate.mutate(readyIds);
     setSelected(new Set());
   }
+  const taskRows = tasks.data?.tasks ?? [];
+  const selectableUngeneratedCount = filtered.filter(
+    (asset) => isUngenerated(asset) && !isAssetImageTaskActive(taskRows, asset.id),
+  ).length;
+  const selectedReadyCount = [...selected].filter(
+    (id) => !isAssetImageTaskActive(taskRows, id),
+  ).length;
+  const batchState = taskButtonState({
+    label: `${t.generateSelected}${selected.size > 0 ? ` (${selected.size})` : ""}`,
+    activeLabel: t.generating,
+    submittingLabel: t.generating,
+    disabled: selectedReadyCount === 0,
+    active: selected.size > 0 && selectedReadyCount === 0,
+    submitting: generate.isPending,
+  });
 
   return (
     <div className="space-y-4">
@@ -187,17 +229,23 @@ export default function AssetsPage() {
 
       {/* Batch controls */}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn-ghost text-xs" onClick={selectAllUngenerated}>
+        <button
+          type="button"
+          className="btn-ghost text-xs"
+          disabled={selectableUngeneratedCount === 0}
+          onClick={selectAllUngenerated}
+        >
           {t.selectAllUngenerated}
+          {selectableUngeneratedCount > 0 ? ` (${selectableUngeneratedCount})` : ""}
         </button>
         <button
           type="button"
           className="btn text-xs"
-          disabled={selected.size === 0 || generate.isPending}
+          disabled={batchState.disabled}
           onClick={generateSelected}
         >
-          {t.generateSelected}
-          {selected.size > 0 ? ` (${selected.size})` : ""}
+          {batchState.busy && <Loader2 size={12} className="animate-spin" />}
+          {batchState.label}
         </button>
         {selected.size > 0 && (
           <>
@@ -234,6 +282,7 @@ export default function AssetsPage() {
               onRegenerate={(text) => regenerate.mutate({ assetId: asset.id, prompt: text })}
               onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
               onOpenPreview={() => setPreview(asset)}
+              active={isAssetImageTaskActive(taskRows, asset.id)}
               busy={regenerate.isPending || generate.isPending}
             />
           ))}
@@ -505,6 +554,7 @@ function AssetCard({
   onRegenerate,
   onSelectCandidate,
   onOpenPreview,
+  active,
   busy,
 }: {
   projectId: string;
@@ -519,6 +569,7 @@ function AssetCard({
   onRegenerate: (prompt: string) => void;
   onSelectCandidate: (candidateId: string) => void;
   onOpenPreview: () => void;
+  active: boolean;
   busy: boolean;
 }) {
   const { t } = useI18n();
@@ -534,6 +585,21 @@ function AssetCard({
     onRegenerate(draft);
     setEditing(false);
   }
+  const taskActive = active || isActiveGenerationState(asset.generationState);
+  const regenerateState = taskButtonState({
+    label: t.regenerate,
+    activeLabel: t.generating,
+    submittingLabel: t.generating,
+    active: taskActive,
+    submitting: busy,
+  });
+  const generateState = taskButtonState({
+    label: t.generateImage,
+    activeLabel: t.generating,
+    submittingLabel: t.generating,
+    active: taskActive,
+    submitting: busy,
+  });
 
   return (
     <div className="panel flex items-start gap-3 p-3">
@@ -562,19 +628,24 @@ function AssetCard({
             <button
               type="button"
               className="btn-ghost px-1.5 py-1 text-xs"
-              title={t.regenerate}
-              disabled={busy}
+              title={regenerateState.label}
+              disabled={regenerateState.disabled}
               onClick={() => onRegenerate(asset.prompt)}
             >
-              <RefreshCw size={13} />
+              {regenerateState.busy ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <RefreshCw size={13} />
+              )}
             </button>
             <button
               type="button"
               className="btn-ghost px-2 py-1 text-xs"
-              title={t.generateImage}
+              title={generateState.label}
+              disabled={generateState.disabled}
               onClick={onGenerate}
             >
-              ▶
+              {generateState.busy ? <Loader2 size={13} className="animate-spin" /> : "▶"}
             </button>
           </div>
         </div>
@@ -593,11 +664,15 @@ function AssetCard({
               <button
                 type="button"
                 className="btn flex items-center gap-1 px-2 py-1 text-xs"
-                disabled={busy}
+                disabled={regenerateState.disabled}
                 onClick={saveAndRegenerate}
               >
-                <Check size={12} />
-                {t.regenerate}
+                {regenerateState.busy ? (
+                  <Loader2 size={12} className="animate-spin" />
+                ) : (
+                  <Check size={12} />
+                )}
+                {regenerateState.label}
               </button>
               <button
                 type="button"

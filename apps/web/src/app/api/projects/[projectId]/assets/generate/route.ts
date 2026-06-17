@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { assets, derivedAssets } from "@markartland/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -23,7 +24,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db, taskCenter } = serverContext();
   const model = parsed.data.model ?? defaultModelRefForKind(db, projectId, "image");
-  const taskIds: string[] = [];
+  const submission = emptyTaskSubmission();
 
   if (parsed.data.assetIds.length > 0) {
     const rows = db
@@ -32,16 +33,17 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       .where(and(eq(assets.projectId, projectId), inArray(assets.id, parsed.data.assetIds)))
       .all();
     for (const row of rows) {
-      db.update(assets).set({ generationState: "queued" }).where(eq(assets.id, row.id)).run();
-      taskIds.push(
-        taskCenter.create({
-          projectId,
-          type: "asset_image_generation",
-          relatedObject: { kind: "asset", id: row.id },
-          model,
-          description: `Generate image: ${row.name}`,
-        }).id,
-      );
+      const result = taskCenter.createOrReuseActive({
+        projectId,
+        type: "asset_image_generation",
+        relatedObject: { kind: "asset", id: row.id },
+        model,
+        description: `Generate image: ${row.name}`,
+      });
+      if (!result.reused) {
+        db.update(assets).set({ generationState: "queued" }).where(eq(assets.id, row.id)).run();
+      }
+      addTaskSubmission(submission, result);
     }
   }
 
@@ -57,21 +59,22 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       )
       .all();
     for (const row of rows) {
-      db.update(derivedAssets)
-        .set({ generationState: "queued" })
-        .where(eq(derivedAssets.id, row.id))
-        .run();
-      taskIds.push(
-        taskCenter.create({
-          projectId,
-          type: "derived_asset_generation",
-          relatedObject: { kind: "derived_asset", id: row.id },
-          model,
-          description: `Generate derived image: ${row.name}`,
-        }).id,
-      );
+      const result = taskCenter.createOrReuseActive({
+        projectId,
+        type: "derived_asset_generation",
+        relatedObject: { kind: "derived_asset", id: row.id },
+        model,
+        description: `Generate derived image: ${row.name}`,
+      });
+      if (!result.reused) {
+        db.update(derivedAssets)
+          .set({ generationState: "queued" })
+          .where(eq(derivedAssets.id, row.id))
+          .run();
+      }
+      addTaskSubmission(submission, result);
     }
   }
 
-  return NextResponse.json({ taskIds });
+  return NextResponse.json(submission);
 }

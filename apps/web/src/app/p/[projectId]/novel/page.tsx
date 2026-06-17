@@ -3,9 +3,11 @@
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
+import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
 import { estimateTextareaRows } from "@/lib/client/textareaRows";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -21,6 +23,7 @@ interface NovelRow {
 }
 
 interface BibleRow {
+  novelId: string;
   structured: Record<string, unknown>;
   content: string;
   state: string;
@@ -65,6 +68,65 @@ interface MemoryRow {
 type Tab = "setup" | "bible" | "chapters" | "events";
 
 const isActive = (s: string) => s === "queued" || s === "generating";
+const isActiveTask = (task: TaskLike) => task.state === "pending" || task.state === "running";
+const activeTasksRefetch = activeOnlyQueryRefetchInterval<{ tasks: TaskLike[] }>(
+  1500,
+  (data) => data?.tasks,
+);
+
+function isStoryBibleTaskActive(tasks: TaskLike[], novelId: string | null | undefined): boolean {
+  if (!novelId) return false;
+  return isEquivalentTaskActive(tasks, {
+    type: "story_bible_generation",
+    relatedObject: { kind: "novel", id: novelId },
+  });
+}
+
+function isChapterOutlineTaskActive(
+  tasks: TaskLike[],
+  novelId: string | null | undefined,
+  append: boolean,
+  count?: number,
+): boolean {
+  if (!novelId) return false;
+  return isEquivalentTaskActive(tasks, {
+    type: "chapter_outline_generation",
+    relatedObject: { kind: "novel", id: novelId },
+    payload: count === undefined ? { append } : { append, count },
+  });
+}
+
+function isAnyChapterOutlineTaskActive(
+  tasks: TaskLike[],
+  novelId: string | null | undefined,
+): boolean {
+  if (!novelId) return false;
+  return tasks.some(
+    (task) =>
+      isActiveTask(task) &&
+      task.type === "chapter_outline_generation" &&
+      task.relatedObject?.kind === "novel" &&
+      task.relatedObject.id === novelId,
+  );
+}
+
+function isChapterWritingTaskActive(tasks: TaskLike[], chapterId: string): boolean {
+  return isEquivalentTaskActive(tasks, {
+    type: "chapter_writing",
+    relatedObject: { kind: "chapter", id: chapterId },
+  });
+}
+
+function isAnyChapterWritingTaskActive(tasks: TaskLike[]): boolean {
+  return tasks.some((task) => isActiveTask(task) && task.type === "chapter_writing");
+}
+
+function isChapterEventExtractionTaskActive(tasks: TaskLike[], chapterId: string): boolean {
+  return isEquivalentTaskActive(tasks, {
+    type: "chapter_event_extraction",
+    relatedObject: { kind: "chapter", id: chapterId },
+  });
+}
 
 export default function NovelPage() {
   const { t } = useI18n();
@@ -96,6 +158,12 @@ export default function NovelPage() {
       q.state.data?.bible && isActive(q.state.data.bible.state) ? 2000 : false,
   });
 
+  const tasks = useQuery({
+    queryKey: ["tasks", projectId],
+    queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: activeTasksRefetch,
+  });
+
   const events = useQuery({
     queryKey: ["events", projectId],
     queryFn: () => api<{ events: EventRow[] }>(`/api/projects/${projectId}/events`),
@@ -108,6 +176,7 @@ export default function NovelPage() {
   // Writing/extending is available once a novel can be guided by a bible 鈥?
   // authored novels always, imported novels once a bible has been generated.
   const canWrite = novel?.mode === "authored" || hasBible;
+  const taskRows = tasks.data?.tasks ?? [];
 
   // Land on the most useful sheet once the data is known.
   useEffect(() => {
@@ -156,10 +225,13 @@ export default function NovelPage() {
             projectId={projectId}
             bible={bible.data?.bible ?? null}
             hasNovel={hasNovel}
+            novelId={novel?.id ?? bible.data?.bible?.novelId ?? null}
+            tasks={taskRows}
             onChanged={() => {
               invalidate("bible");
               invalidate("chapters");
               invalidate("novels");
+              invalidate("tasks");
             }}
           />
         ))}
@@ -171,7 +243,12 @@ export default function NovelPage() {
             projectId={projectId}
             chapters={chapters.data?.chapters ?? []}
             canWrite={canWrite}
-            onChanged={() => invalidate("chapters")}
+            novelId={novel?.id ?? bible.data?.bible?.novelId ?? null}
+            tasks={taskRows}
+            onChanged={() => {
+              invalidate("chapters");
+              invalidate("tasks");
+            }}
           />
         ))}
       {tab === "events" &&
@@ -385,11 +462,15 @@ function BibleSheet({
   projectId,
   bible,
   hasNovel,
+  novelId,
+  tasks,
   onChanged,
 }: {
   projectId: string;
   bible: BibleRow | null;
   hasNovel: boolean;
+  novelId: string | null;
+  tasks: TaskLike[];
   onChanged: () => void;
 }) {
   const { t } = useI18n();
@@ -427,16 +508,23 @@ function BibleSheet({
   // No bible yet (e.g. an imported novel, or before first generation) 鈥?offer
   // to generate one. For imported novels it is derived from the manuscript.
   if (!bible) {
+    const generateState = taskButtonState({
+      label: t.generateBible,
+      activeLabel: t.generating,
+      active: isStoryBibleTaskActive(tasks, novelId),
+      submitting: regen.isPending,
+    });
     return (
       <div className="panel space-y-3 p-6 text-center text-sm text-zinc-500">
         <p>{t.noBibleYet}</p>
         <button
           type="button"
-          className="btn"
-          disabled={regen.isPending}
+          className="btn mx-auto"
+          disabled={generateState.disabled}
           onClick={() => regen.mutate()}
         >
-          {t.generateBible}
+          {generateState.busy && <Loader2 size={13} className="animate-spin" />}
+          {generateState.label}
         </button>
       </div>
     );
@@ -460,6 +548,28 @@ function BibleSheet({
       characters.filter((_, idx) => idx !== i),
     );
 
+  const bibleActive = isActive(bible.state) || isStoryBibleTaskActive(tasks, novelId);
+  const outlineActive = isChapterOutlineTaskActive(tasks, novelId, false);
+  const regenerateState = taskButtonState({
+    label: t.regenerateBible,
+    activeLabel: t.generating,
+    active: bibleActive,
+    submitting: regen.isPending,
+  });
+  const saveState = taskButtonState({
+    label: t.saveBible,
+    submittingLabel: t.saveBible,
+    disabled: bibleActive,
+    submitting: save.isPending,
+  });
+  const outlineState = taskButtonState({
+    label: t.generateOutline,
+    activeLabel: t.generating,
+    active: outlineActive,
+    submitting: outline.isPending,
+    disabled: bibleActive,
+  });
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
@@ -467,26 +577,29 @@ function BibleSheet({
         <button
           type="button"
           className="btn"
-          disabled={regen.isPending || isActive(bible.state)}
+          disabled={regenerateState.disabled}
           onClick={() => regen.mutate()}
         >
-          {t.regenerateBible}
+          {regenerateState.busy && <Loader2 size={13} className="animate-spin" />}
+          {regenerateState.label}
         </button>
         <button
           type="button"
           className="btn"
-          disabled={save.isPending || isActive(bible.state)}
+          disabled={saveState.disabled}
           onClick={() => save.mutate()}
         >
-          {t.saveBible}
+          {saveState.busy && <Loader2 size={13} className="animate-spin" />}
+          {saveState.label}
         </button>
         <button
           type="button"
           className="btn ml-auto"
-          disabled={outline.isPending || isActive(bible.state)}
+          disabled={outlineState.disabled}
           onClick={() => outline.mutate()}
         >
-          {t.generateOutline}
+          {outlineState.busy && <Loader2 size={13} className="animate-spin" />}
+          {outlineState.label}
         </button>
       </div>
 
@@ -586,11 +699,15 @@ function ChaptersSheet({
   projectId,
   chapters,
   canWrite,
+  novelId,
+  tasks,
   onChanged,
 }: {
   projectId: string;
   chapters: ChapterRow[];
   canWrite: boolean;
+  novelId: string | null;
+  tasks: TaskLike[];
   onChanged: () => void;
 }) {
   const { t } = useI18n();
@@ -635,10 +752,10 @@ function ChaptersSheet({
     onSuccess: onChanged,
   });
   const extract = useMutation({
-    mutationFn: () =>
+    mutationFn: (chapterIds: string[]) =>
       api(`/api/projects/${projectId}/chapters/extract`, {
         method: "POST",
-        json: { chapterIds: selected },
+        json: { chapterIds },
       }),
     onSuccess: () => {
       setSelected([]);
@@ -649,10 +766,25 @@ function ChaptersSheet({
   const nextWritableId =
     chapters.find((chapter) => chapter.writeState === "idle" || chapter.writeState === "failed")
       ?.id ?? null;
+  const writingActive =
+    isAnyChapterWritingTaskActive(tasks) || chapters.some((chapter) => isActive(chapter.writeState));
+  const selectedReadyForExtraction = selected.filter(
+    (id) => !isChapterEventExtractionTaskActive(tasks, id),
+  );
+  const selectedExtractionActive =
+    selected.length > 0 &&
+    selectedReadyForExtraction.length === 0 &&
+    selected.some((id) => isChapterEventExtractionTaskActive(tasks, id));
 
   // No chapters yet: writing has nothing to act on, so surface the actual
   // first step 鈥?generate the chapter outline 鈥?right here instead of a dead end.
   if (chapters.length === 0) {
+    const outlineState = taskButtonState({
+      label: t.generateOutline,
+      activeLabel: t.generating,
+      active: isChapterOutlineTaskActive(tasks, novelId, false),
+      submitting: outline.isPending,
+    });
     return (
       <div className="panel space-y-3 p-6 text-center text-sm text-zinc-500">
         <p>{canWrite ? t.noOutlineYet : t.empty}</p>
@@ -660,15 +792,46 @@ function ChaptersSheet({
           <button
             type="button"
             className="btn mx-auto"
-            disabled={outline.isPending}
+            disabled={outlineState.disabled}
             onClick={() => outline.mutate()}
           >
-            {t.generateOutline}
+            {outlineState.busy && <Loader2 size={13} className="animate-spin" />}
+            {outlineState.label}
           </button>
         )}
       </div>
     );
   }
+
+  const writeNextState = taskButtonState({
+    label: t.writeNextChapter,
+    activeLabel: t.generating,
+    active: writingActive,
+    submitting: write.isPending,
+    disabled: !nextWritableId,
+  });
+  const writeAllState = taskButtonState({
+    label: t.writeAllChapters,
+    activeLabel: t.generating,
+    active: writingActive,
+    submitting: write.isPending,
+    disabled: !nextWritableId,
+  });
+  const extendState = taskButtonState({
+    label: t.extendChapters,
+    activeLabel: t.generating,
+    active:
+      isChapterOutlineTaskActive(tasks, novelId, true, extendN) ||
+      isAnyChapterOutlineTaskActive(tasks, novelId),
+    submitting: extend.isPending,
+  });
+  const extractState = taskButtonState({
+    label: `${t.extractEvents} (${selectedReadyForExtraction.length})`,
+    activeLabel: t.generating,
+    active: selectedExtractionActive,
+    submitting: extract.isPending,
+    disabled: selectedReadyForExtraction.length === 0,
+  });
 
   return (
     <div className="space-y-3">
@@ -677,20 +840,22 @@ function ChaptersSheet({
           <button
             type="button"
             className="btn"
-            disabled={write.isPending}
+            disabled={writeNextState.disabled}
             onClick={() => write.mutate({ next: true })}
           >
-            {t.writeNextChapter}
+            {writeNextState.busy && <Loader2 size={13} className="animate-spin" />}
+            {writeNextState.label}
           </button>
         )}
         {canWrite && (
           <button
             type="button"
             className="btn"
-            disabled={write.isPending}
+            disabled={writeAllState.disabled}
             onClick={() => write.mutate({ all: true })}
           >
-            {t.writeAllChapters}
+            {writeAllState.busy && <Loader2 size={13} className="animate-spin" />}
+            {writeAllState.label}
           </button>
         )}
         {canWrite && (
@@ -705,10 +870,11 @@ function ChaptersSheet({
             <button
               type="button"
               className="btn"
-              disabled={extend.isPending}
+              disabled={extendState.disabled}
               onClick={() => extend.mutate()}
             >
-              {t.extendChapters}
+              {extendState.busy && <Loader2 size={13} className="animate-spin" />}
+              {extendState.label}
             </button>
           </div>
         )}
@@ -720,22 +886,42 @@ function ChaptersSheet({
         <button
           type="button"
           className="btn ml-auto"
-          disabled={selected.length === 0 || extract.isPending}
-          onClick={() => extract.mutate()}
+          disabled={extractState.disabled}
+          onClick={() => extract.mutate(selectedReadyForExtraction)}
         >
-          {t.extractEvents} ({selected.length})
+          {extractState.busy && <Loader2 size={13} className="animate-spin" />}
+          {extractState.label}
         </button>
       </div>
 
       {showMemory && <MemoryPanel projectId={projectId} />}
 
       <div className="panel divide-y divide-edge">
-        {chapters.map((c) => (
+        {chapters.map((c) => {
+          const chapterWriteActive = isActive(c.writeState) || isChapterWritingTaskActive(tasks, c.id);
+          const chapterExtractionActive =
+            isActive(c.eventState) || isChapterEventExtractionTaskActive(tasks, c.id);
+          const writeChapterState = taskButtonState({
+            label: t.writeChapter,
+            activeLabel: t.generating,
+            active: chapterWriteActive,
+            submitting: write.isPending,
+            disabled: c.id !== nextWritableId,
+          });
+          const reworkSubmitState = taskButtonState({
+            label: t.reworkChapter,
+            activeLabel: t.generating,
+            active: chapterWriteActive,
+            submitting: write.isPending,
+            disabled: !reworkText.trim(),
+          });
+          return (
           <div key={c.id} className="px-4 py-2 text-sm">
             <div className="flex items-center gap-3">
               <input
                 type="checkbox"
                 checked={selected.includes(c.id)}
+                disabled={chapterExtractionActive}
                 onChange={(e) =>
                   setSelected((prev) =>
                     e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id),
@@ -758,7 +944,7 @@ function ChaptersSheet({
                   <button
                     type="button"
                     className="btn-ghost"
-                    disabled={write.isPending || isActive(c.writeState)}
+                    disabled={write.isPending || chapterWriteActive}
                     onClick={() => {
                       setReworkText("");
                       setReworkId(reworkId === c.id ? null : c.id);
@@ -770,10 +956,11 @@ function ChaptersSheet({
                   <button
                     type="button"
                     className="btn"
-                    disabled={write.isPending || isActive(c.writeState) || c.id !== nextWritableId}
+                    disabled={writeChapterState.disabled}
                     onClick={() => write.mutate({ chapterIds: [c.id] })}
                   >
-                    {t.writeChapter}
+                    {writeChapterState.busy && <Loader2 size={12} className="animate-spin" />}
+                    {writeChapterState.label}
                   </button>
                 ))}
             </div>
@@ -788,12 +975,13 @@ function ChaptersSheet({
                 <button
                   type="button"
                   className="btn"
-                  disabled={write.isPending || !reworkText.trim()}
+                  disabled={reworkSubmitState.disabled}
                   onClick={() =>
                     write.mutate({ chapterIds: [c.id], instruction: reworkText.trim() })
                   }
                 >
-                  {t.reworkChapter}
+                  {reworkSubmitState.busy && <Loader2 size={12} className="animate-spin" />}
+                  {reworkSubmitState.label}
                 </button>
                 <button type="button" className="btn-ghost" onClick={() => setReworkId(null)}>
                   {t.cancel}
@@ -812,7 +1000,8 @@ function ChaptersSheet({
               </div>
             )}
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

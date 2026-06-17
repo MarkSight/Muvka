@@ -13,6 +13,11 @@ export interface CreateTaskInput {
   maxRetries?: number;
 }
 
+export interface CreateTaskResult {
+  task: TaskRow;
+  reused: boolean;
+}
+
 /**
  * A worker executes one task type. It receives the row and an AbortSignal for
  * cooperative cancellation (long polls/HTTP should pass it through and bail when
@@ -123,6 +128,18 @@ export class TaskCenter {
     };
     this.db.insert(tasks).values(row).run();
     return this.get(row.id) as TaskRow;
+  }
+
+  /**
+   * Create a task unless the same unit of work is already pending/running.
+   * This is the global duplicate-submission gate shared by every UI surface.
+   */
+  createOrReuseActive(input: CreateTaskInput): CreateTaskResult {
+    const existing = this.list(input.projectId, ["pending", "running"]).find((task) =>
+      equivalentTask(task, input),
+    );
+    if (existing) return { task: existing, reused: true };
+    return { task: this.create(input), reused: false };
   }
 
   get(id: string): TaskRow | undefined {
@@ -377,4 +394,31 @@ function lessThan(a: readonly number[], b: readonly number[]): boolean {
 
 function fairnessNext(map: Map<string, number>, pool: string, project: string): number {
   return (map.get(`${pool} ${project}`) ?? 0) + 1;
+}
+
+function equivalentTask(task: TaskRow, input: CreateTaskInput): boolean {
+  return (
+    task.type === input.type &&
+    (task.model ?? null) === (input.model ?? null) &&
+    relatedObjectKey(task.relatedObject) === relatedObjectKey(input.relatedObject ?? null) &&
+    stableJson(task.payload ?? {}) === stableJson(input.payload ?? {})
+  );
+}
+
+function relatedObjectKey(value: { kind: string; id: string } | null | undefined): string {
+  return value ? `${value.kind}:${value.id}` : "";
+}
+
+function stableJson(value: unknown): string {
+  return JSON.stringify(sortJson(value));
+}
+
+function sortJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortJson);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, child]) => [key, sortJson(child)]),
+  );
 }

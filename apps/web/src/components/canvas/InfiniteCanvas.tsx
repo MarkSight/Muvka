@@ -5,6 +5,7 @@ import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
+import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +17,7 @@ import {
   Image as ImageIcon,
   Layers,
   LayoutGrid,
+  Loader2,
   Maximize,
   Plus,
   RefreshCw,
@@ -87,6 +89,11 @@ const NODE_W = 168;
 const COL_X: Record<"left" | "mid" | "right", number> = { left: 40, mid: 360, right: 680 };
 const ROW_GAP = 60;
 
+const activeCanvasTasksRefetch = activeOnlyQueryRefetchInterval<{ tasks: TaskLike[] }>(
+  1500,
+  (data) => data?.tasks,
+);
+
 interface AssetRow {
   id: string;
   type: string;
@@ -143,6 +150,48 @@ interface TrackStoryboardLink {
   storyboardId: string;
 }
 
+function isActiveGenerationState(state: string | null | undefined): boolean {
+  return state === "queued" || state === "generating";
+}
+
+function nodeTaskTarget(node: CanvasNode): { type: string; kind: string; id: string } {
+  if (node.kind === "asset")
+    return { type: "asset_image_generation", kind: "asset", id: node.refId };
+  if (node.kind === "derived")
+    return { type: "derived_asset_generation", kind: "derived_asset", id: node.refId };
+  if (node.kind === "storyboard")
+    return { type: "storyboard_image_generation", kind: "storyboard", id: node.refId };
+  return { type: "video_generation", kind: "video_track", id: node.refId };
+}
+
+function isNodeGenerationTaskActive(tasks: TaskLike[], node: CanvasNode): boolean {
+  const target = nodeTaskTarget(node);
+  return (
+    isActiveGenerationState(node.state) ||
+    isEquivalentTaskActive(tasks, {
+      type: target.type,
+      relatedObject: { kind: target.kind, id: target.id },
+    })
+  );
+}
+
+function isTrackPromptTaskActive(tasks: TaskLike[], trackId: string): boolean {
+  return isEquivalentTaskActive(tasks, {
+    type: "video_prompt_generation",
+    relatedObject: { kind: "video_track", id: trackId },
+  });
+}
+
+function isStoryboardAudioTaskActive(tasks: TaskLike[], storyboard: CanvasNode): boolean {
+  return (
+    isActiveGenerationState(storyboard.audioState) ||
+    isEquivalentTaskActive(tasks, {
+      type: "tts_generation",
+      relatedObject: { kind: "storyboard", id: storyboard.refId },
+    })
+  );
+}
+
 export function InfiniteCanvas({
   projectId,
   episodeId,
@@ -197,6 +246,12 @@ export function InfiniteCanvas({
         `/api/projects/${projectId}/canvas/${episodeId}`,
       ),
   });
+  const tasksQ = useQuery({
+    queryKey: ["tasks", projectId],
+    queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: activeCanvasTasksRefetch,
+  });
+  const taskRows = tasksQ.data?.tasks ?? [];
 
   const { nodes, edges } = useMemo(() => {
     const nodes: CanvasNode[] = [];
@@ -565,6 +620,7 @@ export function InfiniteCanvas({
     queryClient.invalidateQueries({ queryKey: ["canvas-storyboards", projectId, episodeId] });
     queryClient.invalidateQueries({ queryKey: ["canvas-assets", projectId, episodeId] });
     queryClient.invalidateQueries({ queryKey: ["canvas-tracks", projectId, episodeId] });
+    queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
   };
 
   const generateOne = useCallback(
@@ -595,7 +651,7 @@ export function InfiniteCanvas({
     mutationFn: async () => {
       for (const id of selected) {
         const node = nodeById.get(id);
-        if (node) await generateOne(node);
+        if (node && !isNodeGenerationTaskActive(taskRows, node)) await generateOne(node);
       }
     },
     onSuccess: invalidate,
@@ -863,6 +919,24 @@ export function InfiniteCanvas({
     link.isPending ||
     unlink.isPending ||
     reorderLinks.isPending;
+  const selectedGeneratableNodes = selectedList
+    .map((id) => nodeById.get(id))
+    .filter((node): node is CanvasNode => Boolean(node))
+    .filter((node) => !isNodeGenerationTaskActive(taskRows, node));
+  const selectedGenerationActive =
+    selected.size > 1 &&
+    selectedGeneratableNodes.length === 0 &&
+    selectedList.some((id) => {
+      const node = nodeById.get(id);
+      return node ? isNodeGenerationTaskActive(taskRows, node) : false;
+    });
+  const selectedGenerateState = taskButtonState({
+    label: `${t.generateSelected} (${selectedGeneratableNodes.length})`,
+    activeLabel: t.generating,
+    active: selectedGenerationActive,
+    submitting: generateSelected.isPending,
+    disabled: selectedGeneratableNodes.length === 0,
+  });
 
   // Variation counts per base asset, for the node badge.
   const variationCount = new Map<string, number>();
@@ -888,11 +962,15 @@ export function InfiniteCanvas({
             <button
               type="button"
               className="btn px-2 py-1.5 text-xs"
-              disabled={busy}
+              disabled={selectedGenerateState.disabled}
               onClick={() => generateSelected.mutate()}
             >
-              <Wand2 size={14} />
-              {t.generateSelected} ({selected.size})
+              {selectedGenerateState.busy ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Wand2 size={14} />
+              )}
+              {selectedGenerateState.label}
             </button>
             <button
               type="button"
@@ -1028,6 +1106,17 @@ export function InfiniteCanvas({
           {nodes.map((node) => {
             const p = posOf(node.id);
             const isSel = selected.has(node.id);
+            const nodeGenerateState = taskButtonState({
+              label:
+                node.kind === "track"
+                  ? t.generateVideo
+                  : node.media.src
+                    ? t.repaint
+                    : t.generateImage,
+              activeLabel: t.generating,
+              active: isNodeGenerationTaskActive(taskRows, node),
+              submitting: generate.isPending,
+            });
             return (
               <div
                 key={node.id}
@@ -1087,24 +1176,22 @@ export function InfiniteCanvas({
                     <button
                       type="button"
                       className="btn-ghost flex-1 justify-center px-1 py-1 text-[11px]"
-                      disabled={busy}
+                      disabled={nodeGenerateState.disabled}
                       onClick={(e) => {
                         e.stopPropagation();
                         generate.mutate(node);
                       }}
                     >
-                      {node.kind === "track" ? (
+                      {nodeGenerateState.busy ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : node.kind === "track" ? (
                         <Film size={12} />
                       ) : node.media.src ? (
                         <RefreshCw size={12} />
                       ) : (
                         <ImageIcon size={12} />
                       )}
-                      {node.kind === "track"
-                        ? t.generateVideo
-                        : node.media.src
-                          ? t.repaint
-                          : t.generateImage}
+                      {nodeGenerateState.label}
                     </button>
                     {node.kind === "storyboard" && (
                       <StoryboardAssetLinks
@@ -1154,6 +1241,17 @@ export function InfiniteCanvas({
           projectId={projectId}
           ratio={ratio}
           busy={busy}
+          generationActive={isNodeGenerationTaskActive(taskRows, soleNode)}
+          generationSubmitting={generate.isPending}
+          promptActive={
+            soleNode.kind === "track" && isTrackPromptTaskActive(taskRows, soleNode.refId)
+          }
+          promptSubmitting={generatePrompt.isPending}
+          audioActive={
+            soleNode.kind === "storyboard" && isStoryboardAudioTaskActive(taskRows, soleNode)
+          }
+          audioSubmitting={generateAudio.isPending}
+          editSubmitting={editImage.isPending}
           onClose={() => setSelected(new Set())}
           onGenerate={() => generate.mutate(soleNode)}
           onGeneratePrompt={() => generatePrompt.mutate(soleNode.refId)}
@@ -1360,6 +1458,13 @@ function Inspector({
   projectId,
   ratio,
   busy,
+  generationActive,
+  generationSubmitting,
+  promptActive,
+  promptSubmitting,
+  audioActive,
+  audioSubmitting,
+  editSubmitting,
   onClose,
   onGenerate,
   onGeneratePrompt,
@@ -1381,6 +1486,13 @@ function Inspector({
   projectId: string;
   ratio: string;
   busy: boolean;
+  generationActive: boolean;
+  generationSubmitting: boolean;
+  promptActive: boolean;
+  promptSubmitting: boolean;
+  audioActive: boolean;
+  audioSubmitting: boolean;
+  editSubmitting: boolean;
   onClose: () => void;
   onGenerate: () => void;
   onGeneratePrompt: () => void;
@@ -1408,6 +1520,36 @@ function Inspector({
     (node.kind === "asset" || node.kind === "derived" || node.kind === "storyboard") &&
     node.media.kind === "image" &&
     !!node.media.src;
+  const generateLabel =
+    node.kind === "track" ? t.generateVideo : node.media.src ? t.repaint : t.generateImage;
+  const generateState = taskButtonState({
+    label: generateLabel,
+    activeLabel: t.generating,
+    active: generationActive,
+    submitting: generationSubmitting,
+    disabled: busy,
+  });
+  const editState = taskButtonState({
+    label: t.applyEdit,
+    activeLabel: t.generating,
+    active: generationActive,
+    submitting: editSubmitting,
+    disabled: busy || !instruction.trim(),
+  });
+  const promptState = taskButtonState({
+    label: t.generatePrompt,
+    activeLabel: t.generating,
+    active: promptActive,
+    submitting: promptSubmitting,
+    disabled: busy,
+  });
+  const audioState = taskButtonState({
+    label: t.generateAudio,
+    activeLabel: t.generating,
+    active: audioActive,
+    submitting: audioSubmitting,
+    disabled: busy || !node.dialogue?.trim(),
+  });
 
   return (
     <div className="absolute right-0 top-0 z-30 flex h-full w-72 flex-col gap-3 overflow-y-auto border-l border-edge bg-panel p-3 shadow-lg">
@@ -1502,14 +1644,18 @@ function Inspector({
           <button
             type="button"
             className="btn w-full justify-center text-xs"
-            disabled={busy || !instruction.trim()}
+            disabled={editState.disabled}
             onClick={() => {
               onEdit(instruction.trim());
               setInstruction("");
             }}
           >
-            <Wand2 size={12} />
-            {t.applyEdit}
+            {editState.busy ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <Wand2 size={12} />
+            )}
+            {editState.label}
           </button>
         </label>
       )}
@@ -1518,27 +1664,33 @@ function Inspector({
         <button
           type="button"
           className="btn-ghost bg-surface px-2 py-1.5 text-xs"
-          disabled={busy}
+          disabled={generateState.disabled}
           onClick={onGenerate}
         >
-          {node.kind === "track" ? (
+          {generateState.busy ? (
+            <Loader2 size={13} className="animate-spin" />
+          ) : node.kind === "track" ? (
             <Film size={13} />
           ) : node.media.src ? (
             <RefreshCw size={13} />
           ) : (
             <ImageIcon size={13} />
           )}
-          {node.kind === "track" ? t.generateVideo : node.media.src ? t.repaint : t.generateImage}
+          {generateState.label}
         </button>
         {node.kind === "track" && (
           <button
             type="button"
             className="btn-ghost bg-surface px-2 py-1.5 text-xs"
-            disabled={busy}
+            disabled={promptState.disabled}
             onClick={onGeneratePrompt}
           >
-            <Wand2 size={13} />
-            {t.generatePrompt}
+            {promptState.busy ? (
+              <Loader2 size={13} className="animate-spin" />
+            ) : (
+              <Wand2 size={13} />
+            )}
+            {promptState.label}
           </button>
         )}
         {node.kind === "derived" && (
@@ -1569,12 +1721,16 @@ function Inspector({
           <button
             type="button"
             className="btn-ghost bg-surface px-2 py-1.5 text-xs"
-            disabled={busy || !node.dialogue?.trim()}
+            disabled={audioState.disabled}
             title={node.dialogue?.trim() ? undefined : t.empty}
             onClick={onGenerateAudio}
           >
-            <Volume2 size={13} />
-            {t.generateAudio}
+            {audioState.busy ? (
+              <Loader2 size={13} className="animate-spin" />
+            ) : (
+              <Volume2 size={13} />
+            )}
+            {audioState.label}
           </button>
         )}
         <button
