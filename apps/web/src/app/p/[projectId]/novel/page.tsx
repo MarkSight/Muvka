@@ -1,7 +1,8 @@
 "use client";
 
-import { api } from "@/lib/api";
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { api } from "@/lib/api";
+import { estimateTextareaRows } from "@/lib/client/textareaRows";
 import { useI18n } from "@/lib/i18n/provider";
 import { PROJECT_GENRE_OPTIONS } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -147,8 +148,8 @@ export default function NovelPage() {
         ) : (
           <SetupSheet novel={novel} onChanged={() => invalidate("novels")} />
         ))}
-      {tab === "bible" && (
-        bible.isLoading ? (
+      {tab === "bible" &&
+        (bible.isLoading ? (
           <LoadingPanel label={t.loading} />
         ) : (
           <BibleSheet
@@ -161,10 +162,9 @@ export default function NovelPage() {
               invalidate("novels");
             }}
           />
-        )
-      )}
-      {tab === "chapters" && (
-        chapters.isLoading ? (
+        ))}
+      {tab === "chapters" &&
+        (chapters.isLoading ? (
           <LoadingPanel label={t.loading} />
         ) : (
           <ChaptersSheet
@@ -173,8 +173,7 @@ export default function NovelPage() {
             canWrite={canWrite}
             onChanged={() => invalidate("chapters")}
           />
-        )
-      )}
+        ))}
       {tab === "events" &&
         (events.isLoading ? (
           <LoadingPanel label={t.loading} />
@@ -380,6 +379,27 @@ const LIST_SECTIONS: [string, string][] = [
   ["characterArcs", "bibleCharacterArcs"],
 ];
 
+function AutoGrowTextarea({
+  value,
+  minRows,
+  charsPerLine,
+  className = "",
+  ...props
+}: React.TextareaHTMLAttributes<HTMLTextAreaElement> & {
+  value: string;
+  minRows: number;
+  charsPerLine: number;
+}) {
+  return (
+    <textarea
+      {...props}
+      rows={estimateTextareaRows(value, { minRows, charsPerLine })}
+      className={`input overflow-hidden resize-none whitespace-pre-wrap text-zinc-100 ${className}`}
+      value={value}
+    />
+  );
+}
+
 function BibleSheet({
   projectId,
   bible,
@@ -491,23 +511,35 @@ function BibleSheet({
 
       <div className="panel grid grid-cols-1 gap-x-4 gap-y-3 p-4 sm:grid-cols-2">
         {STRING_SECTIONS.map(([key, labelKey, wide]) => (
-          <label key={key} className={`block text-xs text-zinc-400 ${wide ? "sm:col-span-2" : ""}`}>
+          <label
+            key={key}
+            htmlFor={`bible-${key}`}
+            className={`flex h-full flex-col text-xs text-zinc-400 ${wide ? "sm:col-span-2" : ""}`}
+          >
             {t[labelKey as keyof typeof t]}
-            <textarea
-              rows={wide ? 3 : 2}
-              className="input mt-1 resize-y text-sm text-zinc-100"
+            <AutoGrowTextarea
+              id={`bible-${key}`}
+              minRows={wide ? 3 : 2}
+              charsPerLine={wide ? 118 : 56}
+              className="mt-1 flex-1 text-sm"
               value={typeof draft[key] === "string" ? (draft[key] as string) : ""}
               onChange={(e) => setField(key, e.target.value)}
             />
           </label>
         ))}
         {LIST_SECTIONS.map(([key, labelKey]) => (
-          <label key={key} className="block text-xs text-zinc-400 sm:col-span-2">
+          <label
+            key={key}
+            htmlFor={`bible-${key}`}
+            className="flex h-full flex-col text-xs text-zinc-400 sm:col-span-2"
+          >
             {t[labelKey as keyof typeof t]}{" "}
             <span className="text-zinc-600">({t.biblePerLine})</span>
-            <textarea
-              rows={2}
-              className="input mt-1 resize-y text-sm text-zinc-100"
+            <AutoGrowTextarea
+              id={`bible-${key}`}
+              minRows={2}
+              charsPerLine={118}
+              className="mt-1 flex-1 text-sm"
               value={Array.isArray(draft[key]) ? (draft[key] as string[]).join("\n") : ""}
               onChange={(e) => setField(key, e.target.value.split("\n").filter(Boolean))}
             />
@@ -542,16 +574,18 @@ function BibleSheet({
                     {t.delete}
                   </button>
                 </div>
-                <textarea
-                  rows={2}
-                  className="input resize-y whitespace-pre-wrap text-zinc-100"
+                <AutoGrowTextarea
+                  minRows={2}
+                  charsPerLine={110}
+                  className="text-sm"
                   placeholder={t.charBio}
                   value={String(c.bio ?? "")}
                   onChange={(e) => updateChar(i, "bio", e.target.value)}
                 />
-                <textarea
-                  rows={2}
-                  className="input resize-y whitespace-pre-wrap text-zinc-100"
+                <AutoGrowTextarea
+                  minRows={2}
+                  charsPerLine={110}
+                  className="text-sm"
                   placeholder={t.charArc}
                   value={String(c.arc ?? "")}
                   onChange={(e) => updateChar(i, "arc", e.target.value)}

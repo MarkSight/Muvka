@@ -71,6 +71,7 @@
   --color-panel: 24 24 31;
   --color-edge: 42 42 53;
   --color-accent: 124 108 240;
+  --color-accent-foreground: 255 255 255;
   --color-white: 255 255 255;
   --color-zinc-100: 244 244 245;
   --color-zinc-200: 228 228 231;
@@ -92,6 +93,7 @@
   --color-panel: 255 255 255;
   --color-edge: 216 216 224;
   --color-accent: 109 92 224;
+  --color-accent-foreground: 255 255 255;
   --color-white: 24 24 27;
   --color-zinc-100: 39 39 42;
   --color-zinc-200: 63 63 70;
@@ -159,7 +161,8 @@ body {
 }
 
 .btn {
-  @apply inline-flex items-center gap-1.5 rounded-md bg-accent text-sm font-medium text-white hover:opacity-90 disabled:opacity-50;
+  @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-accent text-sm font-medium hover:opacity-90 disabled:opacity-50;
+  color: rgb(var(--color-accent-foreground));
   padding: var(--control-padding-y) var(--control-padding-x);
   font-family: var(--font-ui);
   line-height: 1.1;

@@ -3,8 +3,8 @@
 import { AgentConversation, type AgentConversationApi } from "@/components/agent/AgentConversation";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
-import { type OverviewCountKey, getScenario } from "@/lib/scenarios/registry";
 import { stageIcon } from "@/lib/scenarios/icons";
+import { type OverviewCountKey, getScenario } from "@/lib/scenarios/registry";
 import { useQuery } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
 import Link from "next/link";
@@ -78,11 +78,10 @@ function ConsoleRail({
         <p className="text-[10px] uppercase tracking-wide text-zinc-500">{t.roadmap}</p>
         <div className="space-y-0.5">
           {scenario.stages
-            .filter((stage) => stage.id !== "agent")
+            .filter((stage) => stage.id !== "agent" && stage.id !== "skills")
             .map((stage) => {
               const Icon = stageIcon(stage.icon);
-              const started =
-                stage.countKey && counts ? counts[stage.countKey] > 0 : null;
+              const started = stage.countKey && counts ? counts[stage.countKey] > 0 : null;
               return (
                 <Link
                   key={stage.id}
@@ -91,11 +90,7 @@ function ConsoleRail({
                 >
                   <span
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      started === null
-                        ? "bg-zinc-700"
-                        : started
-                          ? "bg-emerald-500"
-                          : "bg-zinc-600"
+                      started === null ? "bg-zinc-700" : started ? "bg-emerald-500" : "bg-zinc-600"
                     }`}
                   />
                   <Icon size={14} />

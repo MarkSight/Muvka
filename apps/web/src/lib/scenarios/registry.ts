@@ -29,6 +29,7 @@ export type OverviewCountKey =
   | "chapters"
   | "scriptEpisodes"
   | "storyboards"
+  | "canvases"
   | "assets"
   | "tasks";
 
@@ -82,7 +83,13 @@ const COMIC_DRAMA: Scenario = {
       panel: true,
       countKey: "storyboards",
     },
-    { id: "canvas", labelKey: "canvas", icon: "layout-dashboard", panel: false },
+    {
+      id: "canvas",
+      labelKey: "canvas",
+      icon: "layout-dashboard",
+      panel: false,
+      countKey: "canvases",
+    },
     { id: "tasks", labelKey: "tasks", icon: "list-checks", panel: false, countKey: "tasks" },
     { id: "skills", labelKey: "skills", icon: "sparkles", panel: false },
     { id: "assets", labelKey: "assets", icon: "boxes", panel: false, countKey: "assets" },

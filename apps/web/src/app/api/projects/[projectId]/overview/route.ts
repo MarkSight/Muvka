@@ -1,7 +1,13 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { assets, chapters, scriptEpisodes, storyboards } from "@markartland/db";
-import { eq } from "drizzle-orm";
+import {
+  assets,
+  chapters,
+  episodeProductionWorkspaces,
+  scriptEpisodes,
+  storyboards,
+} from "@markartland/db";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 /**
@@ -17,7 +23,10 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
   const { db, taskCenter } = serverContext();
 
   const counts = {
-    chapters: db.select({ id: chapters.id }).from(chapters).where(eq(chapters.projectId, projectId))
+    chapters: db
+      .select({ id: chapters.id })
+      .from(chapters)
+      .where(eq(chapters.projectId, projectId))
       .all().length,
     scriptEpisodes: db
       .select({ id: scriptEpisodes.id })
@@ -28,6 +37,16 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
       .select({ id: storyboards.id })
       .from(storyboards)
       .where(eq(storyboards.projectId, projectId))
+      .all().length,
+    canvases: db
+      .select({ id: episodeProductionWorkspaces.id })
+      .from(episodeProductionWorkspaces)
+      .where(
+        and(
+          eq(episodeProductionWorkspaces.projectId, projectId),
+          eq(episodeProductionWorkspaces.kind, "infinite_canvas"),
+        ),
+      )
       .all().length,
     assets: db.select({ id: assets.id }).from(assets).where(eq(assets.projectId, projectId)).all()
       .length,

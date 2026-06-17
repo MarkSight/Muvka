@@ -10,7 +10,7 @@ function comparableTitle(value: string) {
   return value
     .replace(/^#{1,6}\s+/, "")
     .replace(/\*\*/g, "")
-    .replace(/[：:]/g, ":")
+    .replace(/[:\uFF1A]/g, ":")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -42,6 +42,7 @@ export function MarkdownEditor({
   onSave,
   saving = false,
   title,
+  heading,
   titlePlaceholder,
   heightClass = "min-h-[55vh]",
   toolbar,
@@ -53,6 +54,8 @@ export function MarkdownEditor({
   saving?: boolean;
   /** optional editable title shown above the document (e.g. episode name) */
   title?: string;
+  /** optional read-only heading shown above untitled workspace documents */
+  heading?: string;
   titlePlaceholder?: string;
   heightClass?: string;
   /** extra controls rendered in the header row (version chip, delete, etc.) */
@@ -65,6 +68,7 @@ export function MarkdownEditor({
   const [draft, setDraft] = useState("");
   const [draftTitle, setDraftTitle] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const headingText = title ?? heading;
 
   useEffect(() => {
     if (editing) textareaRef.current?.focus();
@@ -91,8 +95,10 @@ export function MarkdownEditor({
     return (
       <div className={`panel p-4 ${heightClass}`}>
         <div className="mb-3 flex items-center gap-3 border-b border-edge pb-2">
-          {title !== undefined && title && (
-            <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-white">{title}</h2>
+          {headingText && (
+            <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-white">
+              {headingText}
+            </h2>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <button
@@ -120,13 +126,19 @@ export function MarkdownEditor({
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2">
-        {title !== undefined && (
+        {title !== undefined ? (
           <input
             className="input flex-1"
             placeholder={titlePlaceholder}
             value={draftTitle}
             onChange={(e) => setDraftTitle(e.target.value)}
           />
+        ) : (
+          headingText && (
+            <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-white">
+              {headingText}
+            </h2>
+          )
         )}
         <div className="ml-auto flex items-center gap-2">
           {toolbar}

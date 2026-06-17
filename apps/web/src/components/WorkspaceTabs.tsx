@@ -73,22 +73,24 @@ export function WorkspaceTabs({
           </button>
         ))}
       </div>
-      {activeTab?.children ?? (workspace.isLoading ? (
-        <LoadingPanel label={t.loading} className="min-h-[60vh]" />
-      ) : (
-        <MarkdownEditor
-          key={`${projectId}-${active}`}
-          content={workspace.data?.workspace?.content ?? ""}
-          saving={save.isPending}
-          onSave={({ content }) => save.mutateAsync(content)}
-          heightClass="min-h-[60vh]"
-          toolbar={
-            <span className="text-xs text-zinc-500">
-              v{workspace.data?.workspace?.version ?? 0}
-            </span>
-          }
-        />
-      ))}
+      {activeTab?.children ??
+        (workspace.isLoading ? (
+          <LoadingPanel label={t.loading} className="min-h-[60vh]" />
+        ) : (
+          <MarkdownEditor
+            key={`${projectId}-${active}`}
+            content={workspace.data?.workspace?.content ?? ""}
+            heading={activeTab?.label}
+            saving={save.isPending}
+            onSave={({ content }) => save.mutateAsync(content)}
+            heightClass="min-h-[60vh]"
+            toolbar={
+              <span className="text-xs text-zinc-500">
+                v{workspace.data?.workspace?.version ?? 0}
+              </span>
+            }
+          />
+        ))}
     </div>
   );
 }

@@ -14,6 +14,23 @@ interface Workspace {
   updatedAt: number;
 }
 
+function workspaceHeading(kind: string, t: ReturnType<typeof useI18n>["t"]) {
+  switch (kind) {
+    case "shooting_plan":
+      return t.shootingPlan;
+    case "asset_list":
+      return t.assetList;
+    case "storyboard_table":
+      return t.storyboardTable;
+    case "storyboard_panel":
+      return t.storyboardPanel;
+    case "video_tracks":
+      return t.videoTracks;
+    default:
+      return kind;
+  }
+}
+
 /**
  * One episode-scoped production workspace (projectId + scriptEpisodeId +
  * kind). Renders as formatted markdown; explicit editing snapshots the
@@ -59,6 +76,7 @@ export function EpisodeWorkspaceEditor({
     <MarkdownEditor
       key={`${episodeId}-${kind}`}
       content={workspace.data?.workspace?.content ?? ""}
+      heading={workspaceHeading(kind, t)}
       saving={save.isPending}
       onSave={({ content }) => save.mutateAsync(content)}
       heightClass="min-h-[55vh]"
