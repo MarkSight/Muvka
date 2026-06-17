@@ -96,14 +96,38 @@ export function buildInvokeSkillTool(skills: SkillSource): ToolDef<any> {
         ctx.runSkillShellCommand,
       );
 
+      const activation = skillActivationOptions(skill);
+
       if (skill.execution === "subagent") {
-        const result = await ctx.runSubagent(instructions, args.task);
+        const result = await ctx.runSubagent(instructions, args.task, activation);
         return { skill: skill.name, mode: "subagent", result };
       }
 
-      ctx.enqueueInjection(instructions, args.task);
+      ctx.enqueueInjection(instructions, args.task, activation);
       return `Skill '${skill.name}' instructions expanded. Proceed to execute the task.`;
     },
+  };
+}
+
+export function skillActivationOptions(skill: Skill) {
+  const tools = skillToolPolicy(skill);
+  if (!tools && !skill.model && !skill.effort) return undefined;
+  return {
+    tools,
+    model: skill.model,
+    effort: skill.effort,
+  };
+}
+
+function skillToolPolicy(skill: Skill) {
+  const always = skill.resources ? ["read_skill_resource"] : undefined;
+  if (!skill.allowedTools?.length && !skill.disallowedTools?.length && !always?.length) {
+    return undefined;
+  }
+  return {
+    allowed: skill.allowedTools,
+    disallowed: skill.disallowedTools,
+    always,
   };
 }
 

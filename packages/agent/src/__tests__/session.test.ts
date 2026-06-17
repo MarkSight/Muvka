@@ -29,13 +29,25 @@ function makePrompt() {
 }
 
 class FakeLlm implements LlmClient {
-  calls: { system: string; messages: AgentMessage[]; model?: string }[] = [];
+  calls: {
+    system: string;
+    messages: AgentMessage[];
+    model?: string;
+    effort?: string;
+    tools: { name: string }[];
+  }[] = [];
   private script: LlmResponse[];
   constructor(script: LlmResponse[]) {
     this.script = [...script];
   }
   async call(input: LlmCallInput): Promise<LlmResponse> {
-    this.calls.push({ system: input.system, messages: input.messages, model: input.model });
+    this.calls.push({
+      system: input.system,
+      messages: input.messages,
+      model: input.model,
+      effort: input.effort,
+      tools: input.tools.map((tool) => ({ name: tool.name })),
+    });
     const next = this.script.shift();
     if (!next) throw new Error("FakeLlm script exhausted");
     return next;
@@ -653,6 +665,154 @@ describe("AgentSession", () => {
     expect(toolResult?.content).toContain("resource:pdf-processing:references/forms.md");
   });
 
+  it("limits tool schemas after skill activation using allowed and disallowed tools", async () => {
+    const skill: Skill = {
+      name: "safe-skill",
+      description: "Use safe tools",
+      execution: "inject",
+      instructions: "Only read state and resources.",
+      allowedTools: ["read_project_state", "write_project_state"],
+      disallowedTools: ["write_project_state"],
+      enabled: true,
+      version: 1,
+      resources: { scripts: [], references: ["references/guide.md"], assets: [] },
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "safe-skill", task: "run safely" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "safe", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+
+    await session.send("use safe skill");
+
+    expect(llm.calls[1]?.tools.map((tool) => tool.name)).toEqual([
+      "read_project_state",
+      "read_skill_resource",
+    ]);
+  });
+
+  it("uses skill model and effort for injected skill follow-up calls", async () => {
+    const skill: Skill = {
+      name: "focused-skill",
+      description: "Use a focused model",
+      execution: "inject",
+      instructions: "Run with the focused model.",
+      model: "skill-model",
+      effort: "high",
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "focused-skill", task: "focus" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "focused", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+      model: "main-model",
+    });
+
+    await session.send("use focused skill");
+
+    expect(llm.calls[0]?.model).toBe("main-model");
+    expect(llm.calls[0]?.effort).toBeUndefined();
+    expect(llm.calls[1]?.model).toBe("skill-model");
+    expect(llm.calls[1]?.effort).toBe("high");
+  });
+
+  it("lets users invoke an enabled user-invocable skill with a slash command", async () => {
+    const skill: Skill = {
+      name: "direct-skill",
+      description: "Use directly",
+      execution: "inject",
+      instructions: "Direct instructions for $ARGUMENTS",
+      model: "skill-model",
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([{ text: "direct done", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+      model: "main-model",
+    });
+
+    await session.send("/direct-skill build this");
+
+    expect(llm.calls[0]?.model).toBe("skill-model");
+    expect(llm.calls[0]?.messages.some((m) => m.content.includes("Direct instructions for build this"))).toBe(
+      true,
+    );
+  });
+
+  it("does not directly invoke skills that opt out of user invocation", async () => {
+    const skill: Skill = {
+      name: "private-skill",
+      description: "Private skill",
+      execution: "inject",
+      instructions: "PRIVATE INSTRUCTIONS",
+      userInvocable: false,
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([{ text: "ordinary reply", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+      model: "main-model",
+    });
+
+    await session.send("/private-skill build this");
+
+    expect(llm.calls[0]?.model).toBe("main-model");
+    expect(llm.calls[0]?.messages.some((m) => m.content.includes("PRIVATE INSTRUCTIONS"))).toBe(
+      false,
+    );
+  });
+
   it("invoke_skill (subagent) isolates skill messages from the main history", async () => {
     const skill: Skill = {
       name: "story-skeleton",
@@ -699,6 +859,52 @@ describe("AgentSession", () => {
     expect(
       session.history.some((m) => m.role === "tool" && m.content.includes("subagent result text")),
     ).toBe(true);
+  });
+
+  it("uses skill model and effort for isolated subagent skill calls", async () => {
+    const skill: Skill = {
+      name: "subagent-skill",
+      description: "Use a dedicated subagent model",
+      execution: "subagent",
+      instructions: "SUBAGENT PROMPT",
+      model: "skill-subagent-model",
+      effort: "medium",
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "subagent-skill", task: "go" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "subagent result", toolCalls: [], usage: noUsage },
+      { text: "done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+      model: "main-model",
+      subagentModel: "default-subagent-model",
+    });
+
+    await session.send("run subagent skill");
+
+    expect(llm.calls[0]?.model).toBe("main-model");
+    expect(llm.calls[1]?.model).toBe("skill-subagent-model");
+    expect(llm.calls[1]?.effort).toBe("medium");
+    expect(llm.calls[2]?.model).toBe("main-model");
   });
 
   it("keeps subagent prompts isolated across consecutive main-agent turns", async () => {

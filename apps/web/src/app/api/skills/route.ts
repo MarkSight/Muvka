@@ -1,5 +1,5 @@
 import { currentUserId } from "@/lib/server/auth";
-import { listSkills, writeSkill } from "@/lib/server/skills";
+import { listSkillDiagnostics, listSkills, writeSkill } from "@/lib/server/skills";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -10,7 +10,7 @@ export async function GET() {
     ...meta,
     searchText: [meta.name, meta.description, meta.execution, instructions].join("\n"),
   }));
-  return NextResponse.json({ skills });
+  return NextResponse.json({ skills, diagnostics: listSkillDiagnostics() });
 }
 
 const CreateBody = z.object({

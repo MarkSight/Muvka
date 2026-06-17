@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import type { SerializedTool, ToolContext, ToolDef } from "./types.js";
+import type { SerializedTool, ToolContext, ToolDef, ToolVisibilityPolicy } from "./types.js";
 
 /**
  * Minimal core toolset. Tool count is deliberately small: comic-drama
@@ -24,8 +24,8 @@ export class ToolRegistry {
   }
 
   /** Stable serialization — same input always yields the same JSON (cache!). */
-  serialize(): SerializedTool[] {
-    return this.list().map((t) => ({
+  serialize(policy?: ToolVisibilityPolicy): SerializedTool[] {
+    return this.list().filter((tool) => isToolVisible(tool.name, policy)).map((t) => ({
       name: t.name,
       description: t.description,
       parameters: zodToJsonSchema(t.parameters, { $refStrategy: "none" }) as Record<
@@ -47,6 +47,14 @@ export class ToolRegistry {
       return { error: err instanceof Error ? err.message : String(err) };
     }
   }
+}
+
+function isToolVisible(name: string, policy: ToolVisibilityPolicy | undefined): boolean {
+  if (!policy) return true;
+  const allowed = new Set([...(policy.allowed ?? []), ...(policy.always ?? [])]);
+  const disallowed = new Set(policy.disallowed ?? []);
+  if (allowed.size > 0 && !allowed.has(name)) return false;
+  return !disallowed.has(name);
 }
 
 function isRuntimeAbort(err: unknown): boolean {

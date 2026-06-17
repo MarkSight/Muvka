@@ -1,11 +1,14 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   deleteSkillResource,
+  listSkillDiagnostics,
   listSkillResources,
+  projectSkillDirs,
   readSkillResource,
+  skillDiscoveryRoots,
   userSkillsDir,
   writeSkillResource,
 } from "./skills";
@@ -28,6 +31,22 @@ describe("skills storage", () => {
 
   it("stores user skill files under the current Data Root", () => {
     expect(userSkillsDir()).toBe(join(root, "skills"));
+  });
+
+  it("includes official project skill directories in discovery roots", () => {
+    const projectRoot = join(root, "project");
+
+    expect(projectSkillDirs(projectRoot)).toEqual([
+      join(projectRoot, ".agents", "skills"),
+      join(projectRoot, ".claude", "skills"),
+    ]);
+    expect(skillDiscoveryRoots(projectRoot)).toEqual(
+      expect.arrayContaining([
+        join(root, "skills"),
+        join(projectRoot, ".agents", "skills"),
+        join(projectRoot, ".claude", "skills"),
+      ]),
+    );
   });
 
   it("writes package resources under allowed skill resource directories", () => {
@@ -63,5 +82,23 @@ describe("skills storage", () => {
     expect(deleteSkillResource("custom-skill", "references/schema.md")).toBe(true);
     expect(readSkillResource("custom-skill", "references/schema.md")).toBeNull();
     expect(deleteSkillResource("custom-skill", "references/schema.md")).toBe(false);
+  });
+
+  it("exposes loader diagnostics for UI review", () => {
+    const dir = join(userSkillsDir(), "folder-name");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      "---\nname: frontmatter-name\ndescription: Still loadable\n---\n\nBody",
+      "utf8",
+    );
+
+    expect(listSkillDiagnostics()).toEqual([
+      expect.objectContaining({
+        code: "name_directory_mismatch",
+        severity: "warning",
+        skillName: "frontmatter-name",
+      }),
+    ]);
   });
 });

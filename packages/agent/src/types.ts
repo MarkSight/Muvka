@@ -64,14 +64,30 @@ export interface ToolContext {
   /** structured project state access — implemented by the host app */
   state: ProjectStateAccess;
   /** enqueue a deferred skill injection (flushed after the tool result) */
-  enqueueInjection: (instructions: string, task: string) => void;
+  enqueueInjection: (instructions: string, task: string, options?: SkillActivationOptions) => void;
   /** run a task in an isolated subagent and return its final text */
-  runSubagent: (systemPrompt: string, task: string) => Promise<string>;
+  runSubagent: (
+    systemPrompt: string,
+    task: string,
+    options?: SkillActivationOptions,
+  ) => Promise<string>;
   /** optional host-provided executor for skill dynamic context placeholders */
   runSkillShellCommand?: (
     command: string,
     context: { skill: string; shell: "bash" | "powershell"; rootDir?: string },
   ) => Promise<string>;
+}
+
+export interface ToolVisibilityPolicy {
+  allowed?: string[];
+  disallowed?: string[];
+  always?: string[];
+}
+
+export interface SkillActivationOptions {
+  tools?: ToolVisibilityPolicy;
+  model?: string;
+  effort?: string;
 }
 
 /**
@@ -120,6 +136,7 @@ export interface LlmCallInput {
   messages: AgentMessage[];
   tools: SerializedTool[];
   model?: string;
+  effort?: string;
   /** cancels the underlying provider request when aborted */
   abortSignal?: AbortSignal;
 }

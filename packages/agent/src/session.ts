@@ -10,7 +10,13 @@ import {
   recentTail,
 } from "./compressor.js";
 import type { SkillSource } from "./skills.js";
-import { buildInvokeSkillTool, buildReadSkillResourceTool, frameInjection } from "./skills.js";
+import {
+  buildInvokeSkillTool,
+  buildReadSkillResourceTool,
+  frameInjection,
+  renderSkillPackageInstructionsAsync,
+  skillActivationOptions,
+} from "./skills.js";
 import type { FrozenPrompt } from "./systemPrompt.js";
 import type { ToolRegistry } from "./toolRegistry.js";
 import type {
@@ -19,6 +25,7 @@ import type {
   LlmResponse,
   LlmUsage,
   ProjectStateAccess,
+  SkillActivationOptions,
   ToolCall,
   ToolContext,
   UserQuestion,
@@ -61,6 +68,7 @@ export type SessionEvent =
 interface PendingInjection {
   instructions: string;
   task: string;
+  options?: SkillActivationOptions;
 }
 
 /**
@@ -93,6 +101,7 @@ export class AgentSession {
   private messages: AgentMessage[] = [];
   private chunks: ChunkRef[] = [];
   private pendingInjections: PendingInjection[] = [];
+  private activeSkillOptions?: SkillActivationOptions;
   private turnContext: AgentMessage | null = null;
   private turnUserText: string | null = null;
   private turnSignal?: AbortSignal;
@@ -200,6 +209,7 @@ export class AgentSession {
     this.messages.push({ role: "user", content: userText });
 
     try {
+      await this.activateUserInvokedSkill(userText);
       let finalText = "";
       for (let round = 0; round < this.maxToolRounds; round++) {
         throwIfAborted(opts.signal);
@@ -253,6 +263,7 @@ export class AgentSession {
       this.turnContext = null;
       this.turnUserText = null;
       this.turnSignal = undefined;
+      this.activeSkillOptions = undefined;
     }
   }
 
@@ -386,8 +397,9 @@ export class AgentSession {
     const input = {
       system: this.prompt.text,
       messages: applyCacheMarkers(messages),
-      tools: this.tools.serialize(),
-      model: this.model,
+      tools: this.tools.serialize(this.activeSkillOptions?.tools),
+      model: this.activeSkillOptions?.model ?? this.model,
+      effort: this.activeSkillOptions?.effort,
       abortSignal: timeout.signal,
     };
     let active = true;
@@ -419,8 +431,60 @@ export class AgentSession {
         content: frameInjection(inj.instructions, inj.task),
         systemInjected: true,
       });
+      this.activeSkillOptions = inj.options;
     }
     this.pendingInjections = [];
+  }
+
+  private async activateUserInvokedSkill(userText: string): Promise<void> {
+    const request = parseUserSkillInvocation(userText);
+    if (!request) return;
+
+    const skill = this.skills.find(request.name);
+    if (!skill?.enabled || skill.userInvocable === false) return;
+
+    const instructions = await renderSkillPackageInstructionsAsync(skill, request.argumentsText);
+    const options = skillActivationOptions(skill);
+    const task = request.task || userText;
+
+    if (skill.execution === "subagent") {
+      const result = await this.runSkillSubagent(instructions, task, options);
+      this.messages.push({
+        role: "user",
+        content: `Skill '${skill.name}' subagent result:\n${result}`,
+        systemInjected: true,
+      });
+      return;
+    }
+
+    this.pendingInjections.push({ instructions, task, options });
+    this.flushPendingInjections();
+  }
+
+  private async runSkillSubagent(
+    instructions: string,
+    task: string,
+    options?: SkillActivationOptions,
+  ): Promise<string> {
+    const timeout = createTurnTimeout(this.llmTimeoutMs, this.turnSignal);
+    let response: LlmResponse;
+    try {
+      response = await Promise.race([
+        this.llm.call({
+          system: instructions,
+          messages: [{ role: "user", content: task }],
+          tools: [],
+          model: options?.model ?? this.subagentModel ?? this.model,
+          effort: options?.effort,
+          abortSignal: timeout.signal,
+        }),
+        timeout.promise,
+      ]);
+    } finally {
+      timeout.dispose();
+    }
+    await this.captureAssistantText(response.text);
+    return response.text;
   }
 
   private toolContext(): ToolContext {
@@ -428,35 +492,26 @@ export class AgentSession {
       projectId: this.projectId,
       sessionId: this.sessionId,
       state: this.state,
-      enqueueInjection: (instructions, task) => {
-        this.pendingInjections.push({ instructions, task });
+      enqueueInjection: (instructions, task, options) => {
+        this.pendingInjections.push({ instructions, task, options });
       },
-      runSubagent: async (systemPrompt, task) => {
+      runSubagent: async (systemPrompt, task, options) => {
         // Isolated sub-session: fresh history, no core tools beyond state
         // reads, nothing leaks back into the main conversation.
-        const timeout = createTurnTimeout(this.llmTimeoutMs, this.turnSignal);
-        let response: LlmResponse;
-        try {
-          response = await Promise.race([
-            this.llm.call({
-              system: systemPrompt,
-              messages: [{ role: "user", content: task }],
-              tools: [],
-              model: this.subagentModel ?? this.model,
-              abortSignal: timeout.signal,
-            }),
-            timeout.promise,
-          ]);
-        } finally {
-          timeout.dispose();
-        }
-        // Subagent output returns as a tool result, never as assistant text,
-        // so tagged workspace outputs are captured here.
-        await this.captureAssistantText(response.text);
-        return response.text;
+        return this.runSkillSubagent(systemPrompt, task, options);
       },
     };
   }
+}
+
+function parseUserSkillInvocation(
+  text: string,
+): { name: string; task: string; argumentsText?: string } | null {
+  const match = text.trim().match(/^\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+([\s\S]*))?$/);
+  if (!match) return null;
+  const name = match[1] ?? "";
+  const task = (match[2] ?? "").trim();
+  return { name, task, argumentsText: task || undefined };
 }
 
 function normalizeToolResult(result: unknown): unknown {

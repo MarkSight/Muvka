@@ -252,7 +252,7 @@ function loadedSkillFromParsed(
   path: string,
 ): LoadedSkill {
   const rootDir = dirname(path);
-  const execution = executionMode(parsed.execution, parsed.metadata);
+  const execution = executionMode(parsed.execution, parsed.metadata, parsed.context);
   return {
     name: parsed.name,
     description: parsed.description,
@@ -486,6 +486,7 @@ function normalizeCommaList(value: string | string[] | undefined): string[] | un
 function executionMode(
   legacyExecution: "inject" | "subagent" | undefined,
   metadata: Record<string, unknown>,
+  context?: string,
 ): "inject" | "subagent" {
   const flat = metadata["markartland.execution"];
   if (flat === "inject" || flat === "subagent") return flat;
@@ -494,6 +495,8 @@ function executionMode(
   if (isRecord(nested) && (nested.execution === "inject" || nested.execution === "subagent")) {
     return nested.execution;
   }
+
+  if (context === "fork") return "subagent";
 
   return legacyExecution ?? "inject";
 }

@@ -43,6 +43,7 @@ export class AiSdkClient implements LlmClient {
       system: input.system,
       messages: toCoreMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
+      ...skillEffortOptions(input.effort),
       maxSteps: 1,
       abortSignal: input.abortSignal,
     });
@@ -78,6 +79,7 @@ export class AiSdkClient implements LlmClient {
       system: input.system,
       messages: toCoreMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
+      ...skillEffortOptions(input.effort),
       maxSteps: 1,
       abortSignal: input.abortSignal,
     });
@@ -184,6 +186,27 @@ function firstNumber(objects: Record<string, unknown>[], keys: string[]): number
 const CACHE_OPTIONS = {
   anthropic: { cacheControl: { type: "ephemeral" as const } },
 };
+
+export function skillEffortOptions(effort?: string) {
+  if (!effort) return {};
+  const anthropicBudget = anthropicThinkingBudget(effort);
+  return {
+    providerOptions: {
+      openai: { reasoningEffort: effort },
+      ...(anthropicBudget
+        ? { anthropic: { thinking: { type: "enabled" as const, budgetTokens: anthropicBudget } } }
+        : {}),
+    },
+  };
+}
+
+function anthropicThinkingBudget(effort: string): number | null {
+  if (effort === "low") return 1024;
+  if (effort === "medium") return 4096;
+  if (effort === "high") return 8192;
+  const parsed = Number(effort);
+  return Number.isInteger(parsed) && parsed >= 1024 ? parsed : null;
+}
 
 /** Map internal messages to AI SDK CoreMessages, stripping internal flags. */
 export function toCoreMessages(messages: AgentMessage[]): CoreMessage[] {

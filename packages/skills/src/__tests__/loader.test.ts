@@ -109,6 +109,25 @@ describe("parseSkillFile", () => {
     expect(skill.disableModelInvocation).toBe(true);
   });
 
+  it("maps Claude Code fork context to isolated subagent execution", () => {
+    const raw = `---
+name: fork-skill
+description: Run in an isolated context.
+context: fork
+agent: Explore
+---
+
+# Instructions
+
+Explore privately.`;
+
+    const skill = parseSkillFile(raw, "/x/fork-skill/SKILL.md");
+
+    expect(skill.context).toBe("fork");
+    expect(skill.agent).toBe("Explore");
+    expect(skill.execution).toBe("subagent");
+  });
+
   it("rejects names that do not match the parent directory", () => {
     expect(() => parseSkillFile(SAMPLE, "/x/other-name/SKILL.md")).toThrow(/parent directory/i);
   });

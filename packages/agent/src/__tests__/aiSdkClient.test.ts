@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { extractCacheUsageFromMetadata, toCoreMessages } from "../aiSdkClient.js";
+import {
+  extractCacheUsageFromMetadata,
+  skillEffortOptions,
+  toCoreMessages,
+} from "../aiSdkClient.js";
 import { applyCacheMarkers } from "../cacheMarkers.js";
 import type { AgentMessage } from "../types.js";
 
@@ -74,6 +78,28 @@ describe("toCoreMessages", () => {
     });
     expect((core[2] as any).providerOptions).toEqual({
       anthropic: { cacheControl: { type: "ephemeral" } },
+    });
+  });
+});
+
+describe("skillEffortOptions", () => {
+  it("maps skill effort to provider reasoning options", () => {
+    expect(skillEffortOptions("high")).toEqual({
+      providerOptions: {
+        openai: { reasoningEffort: "high" },
+        anthropic: { thinking: { type: "enabled", budgetTokens: 8192 } },
+      },
+    });
+    expect(skillEffortOptions("2048")).toEqual({
+      providerOptions: {
+        openai: { reasoningEffort: "2048" },
+        anthropic: { thinking: { type: "enabled", budgetTokens: 2048 } },
+      },
+    });
+    expect(skillEffortOptions("custom")).toEqual({
+      providerOptions: {
+        openai: { reasoningEffort: "custom" },
+      },
     });
   });
 });

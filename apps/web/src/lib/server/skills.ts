@@ -13,6 +13,7 @@ import { newId, now } from "@markartland/shared";
 import {
   FileSkillSource,
   type LoadedSkill,
+  type SkillDiagnostic,
   builtinLibraryDir,
   parseSkillFile,
 } from "@markartland/skills";
@@ -40,6 +41,14 @@ export function userSkillsDir(): string {
   return join(dataRoot(), "skills");
 }
 
+export function projectSkillDirs(projectRoot = process.cwd()): string[] {
+  return [join(projectRoot, ".agents", "skills"), join(projectRoot, ".claude", "skills")];
+}
+
+export function skillDiscoveryRoots(projectRoot = process.cwd()): string[] {
+  return [builtinLibraryDir(), userSkillsDir(), ...projectSkillDirs(projectRoot)];
+}
+
 function storedSkillPath(path: string | undefined): string {
   if (!path) return "";
   const normalized = normalizeStoredRef(path) ?? "";
@@ -48,7 +57,7 @@ function storedSkillPath(path: string | undefined): string {
 
 export function skillSource(): FileSkillSource {
   if (!globalRef.__malSkills) {
-    globalRef.__malSkills = new FileSkillSource([builtinLibraryDir(), userSkillsDir()]);
+    globalRef.__malSkills = new FileSkillSource(skillDiscoveryRoots());
     applyPersistedEnablement(globalRef.__malSkills);
   }
   return globalRef.__malSkills;
@@ -65,8 +74,13 @@ export function listSkills(): (LoadedSkill & { builtin: boolean })[] {
   const source = skillSource();
   source.reload();
   applyPersistedEnablement(source);
-  const userDir = userSkillsDir();
-  return source.all().map((skill) => ({ ...skill, builtin: !skill.path.startsWith(userDir) }));
+  const builtinDir = builtinLibraryDir();
+  return source.all().map((skill) => ({ ...skill, builtin: skill.path.startsWith(builtinDir) }));
+}
+
+export function listSkillDiagnostics(): SkillDiagnostic[] {
+  const source = new FileSkillSource(skillDiscoveryRoots());
+  return source.diagnostics();
 }
 
 /** Write (create or shadow-edit) a skill into the user skills dir. */
