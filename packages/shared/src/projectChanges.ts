@@ -1,6 +1,14 @@
 import { z } from "zod";
 
 export const ProjectChangeDomain = z.enum([
+  "novels",
+  "story_bible",
+  "novel_memory",
+  "chapters",
+  "chapter_events",
+  "character_bios",
+  "worldbuilding",
+  "episode_outlines",
   "script_workspace",
   "script_episodes",
   "episode_workspace",
@@ -8,6 +16,7 @@ export const ProjectChangeDomain = z.enum([
   "derived_assets",
   "storyboards",
   "video_tracks",
+  "creative_memory",
   "tasks",
   "agent_history",
 ]);

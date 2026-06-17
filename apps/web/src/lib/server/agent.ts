@@ -24,14 +24,18 @@ import {
   episodeOutlines,
   episodeProductionWorkspaces,
   genreStrategies,
+  novelMemory,
+  novels,
   projects,
   settings,
   scriptEpisodeAssets,
   scriptEpisodes,
   scriptWorkspaces,
+  storyBible,
   storyboardAssets,
   storyboards,
   toDataRef,
+  videoCandidates,
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
@@ -393,12 +397,163 @@ function replaceTrackReferences(
   }
 }
 
+function stateAction(action?: string): string {
+  return action === "create" ||
+    action === "update" ||
+    action === "replace" ||
+    action === "delete" ||
+    action === "link" ||
+    action === "unlink" ||
+    action === "reorder"
+    ? action
+    : "upsert";
+}
+
+function idsFromData(data: Record<string, unknown>, keys = ["ids", "id"]): string[] {
+  const ids = new Set<string>();
+  for (const key of keys) {
+    const value = data[key];
+    if (typeof value === "string" && value) ids.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) if (typeof item === "string" && item) ids.add(item);
+    }
+  }
+  return [...ids];
+}
+
+function rowsFromData(data: Record<string, unknown>, key: string): Record<string, unknown>[] {
+  const value = data[key];
+  return Array.isArray(value) ? (value as Record<string, unknown>[]) : [data];
+}
+
+function wordCount(content: string): number {
+  const compact = content.trim();
+  if (!compact) return 0;
+  const words = compact.match(/[\p{L}\p{N}]+/gu);
+  return words?.length ?? compact.length;
+}
+
+function change(domain: Parameters<typeof projectChange>[0], projectId: string, extra = {}) {
+  return projectChange(domain, { projectId, ...extra });
+}
+
+function deleteDerivedAssetRows(db: Db, projectId: string, ids: string[]): number {
+  if (ids.length === 0) return 0;
+  for (const id of ids) {
+    db.delete(storyboardAssets)
+      .where(and(eq(storyboardAssets.projectId, projectId), eq(storyboardAssets.assetId, id)))
+      .run();
+    db.delete(scriptEpisodeAssets)
+      .where(and(eq(scriptEpisodeAssets.projectId, projectId), eq(scriptEpisodeAssets.assetId, id)))
+      .run();
+    db.delete(videoTrackReferences)
+      .where(
+        and(eq(videoTrackReferences.projectId, projectId), eq(videoTrackReferences.sourceId, id)),
+      )
+      .run();
+  }
+  db.delete(derivedAssets)
+    .where(and(eq(derivedAssets.projectId, projectId), inArray(derivedAssets.id, ids)))
+    .run();
+  return ids.length;
+}
+
+function deleteAssetRows(db: Db, projectId: string, ids: string[]): number {
+  if (ids.length === 0) return 0;
+  const derived = db
+    .select({ id: derivedAssets.id })
+    .from(derivedAssets)
+    .where(and(eq(derivedAssets.projectId, projectId), inArray(derivedAssets.baseAssetId, ids)))
+    .all()
+    .map((row) => row.id);
+  deleteDerivedAssetRows(db, projectId, [...ids, ...derived]);
+  db.delete(assets)
+    .where(and(eq(assets.projectId, projectId), inArray(assets.id, ids)))
+    .run();
+  return ids.length;
+}
+
+function deleteStoryboardRows(db: Db, projectId: string, ids: string[]): number {
+  if (ids.length === 0) return 0;
+  db.delete(storyboardAssets)
+    .where(and(eq(storyboardAssets.projectId, projectId), inArray(storyboardAssets.storyboardId, ids)))
+    .run();
+  db.delete(videoTrackStoryboards)
+    .where(
+      and(eq(videoTrackStoryboards.projectId, projectId), inArray(videoTrackStoryboards.storyboardId, ids)),
+    )
+    .run();
+  db.delete(videoTrackReferences)
+    .where(and(eq(videoTrackReferences.projectId, projectId), inArray(videoTrackReferences.sourceId, ids)))
+    .run();
+  db.delete(storyboards)
+    .where(and(eq(storyboards.projectId, projectId), inArray(storyboards.id, ids)))
+    .run();
+  return ids.length;
+}
+
+function deleteVideoTrackRows(db: Db, projectId: string, ids: string[]): number {
+  if (ids.length === 0) return 0;
+  db.delete(videoCandidates)
+    .where(and(eq(videoCandidates.projectId, projectId), inArray(videoCandidates.trackId, ids)))
+    .run();
+  db.delete(videoTrackStoryboards)
+    .where(and(eq(videoTrackStoryboards.projectId, projectId), inArray(videoTrackStoryboards.videoTrackId, ids)))
+    .run();
+  db.delete(videoTrackReferences)
+    .where(and(eq(videoTrackReferences.projectId, projectId), inArray(videoTrackReferences.videoTrackId, ids)))
+    .run();
+  db.delete(videoTracks)
+    .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.id, ids)))
+    .run();
+  return ids.length;
+}
+
+function deleteScriptEpisodeRows(db: Db, projectId: string, ids: string[]): number {
+  if (ids.length === 0) return 0;
+  db.delete(episodeProductionWorkspaces)
+    .where(and(eq(episodeProductionWorkspaces.projectId, projectId), inArray(episodeProductionWorkspaces.scriptEpisodeId, ids)))
+    .run();
+  db.delete(scriptEpisodeAssets)
+    .where(and(eq(scriptEpisodeAssets.projectId, projectId), inArray(scriptEpisodeAssets.scriptEpisodeId, ids)))
+    .run();
+  db.update(storyboards)
+    .set({ scriptEpisodeId: null })
+    .where(and(eq(storyboards.projectId, projectId), inArray(storyboards.scriptEpisodeId, ids)))
+    .run();
+  db.update(videoTracks)
+    .set({ scriptEpisodeId: null })
+    .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.scriptEpisodeId, ids)))
+    .run();
+  db.delete(scriptEpisodes)
+    .where(and(eq(scriptEpisodes.projectId, projectId), inArray(scriptEpisodes.id, ids)))
+    .run();
+  return ids.length;
+}
+
+function deleteChapterRows(db: Db, projectId: string, ids: string[]): number {
+  if (ids.length === 0) return 0;
+  db.delete(chapterEvents)
+    .where(and(eq(chapterEvents.projectId, projectId), inArray(chapterEvents.chapterId, ids)))
+    .run();
+  db.delete(chapters)
+    .where(and(eq(chapters.projectId, projectId), inArray(chapters.id, ids)))
+    .run();
+  return ids.length;
+}
+
 /** Db-backed project state access — the agent's window onto structured state. */
 function stateAccess(projectId: string): ProjectStateAccess {
   const { db, taskCenter } = serverContext();
   return {
     async read(kind, query) {
       switch (kind) {
+        case "novels":
+          return db.select().from(novels).where(eq(novels.projectId, projectId)).all();
+        case "story_bible":
+          return db.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
+        case "novel_memory":
+          return db.select().from(novelMemory).where(eq(novelMemory.projectId, projectId)).get();
         case "script_workspace": {
           const k = String(query?.kind ?? "skeleton");
           if (!ScriptWorkspaceKind.safeParse(k).success) {
@@ -588,10 +743,153 @@ function stateAccess(projectId: string): ProjectStateAccess {
       }
     },
 
-    async write(kind, data) {
+    async write(kind, data, action) {
       const timestamp = now();
+      const op = stateAction(action);
       switch (kind) {
+        case "novels": {
+          if (op === "delete") {
+            const count = idsFromData(data).length;
+            if (count > 0) {
+              db.delete(novels)
+                .where(and(eq(novels.projectId, projectId), inArray(novels.id, idsFromData(data))))
+                .run();
+            }
+            return projectChangeResult([change("novels", projectId)], { ok: true, count });
+          }
+          const rows = rowsFromData(data, "novels");
+          if (op === "replace") {
+            db.delete(novels).where(eq(novels.projectId, projectId)).run();
+          }
+          const ids: string[] = [];
+          for (const row of rows) {
+            const id = typeof row.id === "string" ? row.id : newId("nov");
+            const existing = db
+              .select()
+              .from(novels)
+              .where(and(eq(novels.projectId, projectId), eq(novels.id, id)))
+              .get();
+            const values = {
+              title: String(row.title ?? existing?.title ?? "Untitled Novel"),
+              author: String(row.author ?? existing?.author ?? ""),
+              sourcePath:
+                row.sourcePath === null
+                  ? null
+                  : row.sourcePath !== undefined
+                    ? String(row.sourcePath)
+                    : (existing?.sourcePath ?? null),
+              mode: String(row.mode ?? existing?.mode ?? "import"),
+              idea: String(row.idea ?? existing?.idea ?? ""),
+              styleId: String(row.styleId ?? existing?.styleId ?? ""),
+              setup:
+                row.setup && typeof row.setup === "object"
+                  ? (row.setup as Record<string, unknown>)
+                  : (existing?.setup ?? {}),
+              status: String(row.status ?? existing?.status ?? "draft"),
+            };
+            if (existing) {
+              db.update(novels).set(values).where(eq(novels.id, id)).run();
+            } else {
+              db.insert(novels)
+                .values({ id, projectId, ...values, createdAt: timestamp })
+                .run();
+            }
+            ids.push(id);
+          }
+          return projectChangeResult([change("novels", projectId)], { ok: true, novelIds: ids });
+        }
+        case "story_bible": {
+          if (op === "delete") {
+            db.delete(storyBible).where(eq(storyBible.projectId, projectId)).run();
+            return projectChangeResult([change("story_bible", projectId)], { ok: true });
+          }
+          const existing = db.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
+          const novelId =
+            typeof data.novelId === "string"
+              ? data.novelId
+              : existing?.novelId ??
+                db.select({ id: novels.id }).from(novels).where(eq(novels.projectId, projectId)).get()?.id;
+          if (!novelId) return { error: "story_bible requires novelId or an existing project novel" };
+          const values = {
+            novelId,
+            structured:
+              data.structured && typeof data.structured === "object"
+                ? (data.structured as Record<string, unknown>)
+                : op === "replace"
+                  ? {}
+                  : (existing?.structured ?? {}),
+            content: String(data.content ?? (op === "replace" ? "" : (existing?.content ?? ""))),
+            state: String(data.state ?? existing?.state ?? "idle"),
+            errorReason:
+              data.errorReason === null
+                ? null
+                : data.errorReason !== undefined
+                  ? String(data.errorReason)
+                  : (existing?.errorReason ?? null),
+            version: (existing?.version ?? 0) + 1,
+            updatedAt: timestamp,
+          };
+          if (existing) {
+            db.update(storyBible).set(values).where(eq(storyBible.id, existing.id)).run();
+          } else {
+            db.insert(storyBible)
+              .values({ id: newId("bib"), projectId, ...values })
+              .run();
+          }
+          return projectChangeResult([change("story_bible", projectId)], { ok: true });
+        }
+        case "novel_memory": {
+          if (op === "delete") {
+            db.delete(novelMemory).where(eq(novelMemory.projectId, projectId)).run();
+            return projectChangeResult([change("novel_memory", projectId)], { ok: true });
+          }
+          const existing = db.select().from(novelMemory).where(eq(novelMemory.projectId, projectId)).get();
+          const novelId =
+            typeof data.novelId === "string"
+              ? data.novelId
+              : existing?.novelId ??
+                db.select({ id: novels.id }).from(novels).where(eq(novels.projectId, projectId)).get()?.id;
+          if (!novelId) return { error: "novel_memory requires novelId or an existing project novel" };
+          const values = {
+            novelId,
+            rollingSynopsis: String(
+              data.rollingSynopsis ?? (op === "replace" ? "" : (existing?.rollingSynopsis ?? "")),
+            ),
+            keyFacts:
+              data.keyFacts && typeof data.keyFacts === "object"
+                ? (data.keyFacts as Record<string, unknown>)
+                : op === "replace"
+                  ? {}
+                  : (existing?.keyFacts ?? {}),
+            lastChapterIndex: Number(data.lastChapterIndex ?? existing?.lastChapterIndex ?? -1),
+            tail: String(data.tail ?? (op === "replace" ? "" : (existing?.tail ?? ""))),
+            version: (existing?.version ?? 0) + 1,
+            updatedAt: timestamp,
+          };
+          if (existing) {
+            db.update(novelMemory).set(values).where(eq(novelMemory.id, existing.id)).run();
+          } else {
+            db.insert(novelMemory)
+              .values({ id: newId("nmem"), projectId, ...values })
+              .run();
+          }
+          return projectChangeResult([change("novel_memory", projectId)], { ok: true });
+        }
         case "script_workspace": {
+          if (op === "delete") {
+            const k = typeof data.kind === "string" ? data.kind : null;
+            db.delete(scriptWorkspaces)
+              .where(
+                k
+                  ? and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, k))
+                  : eq(scriptWorkspaces.projectId, projectId),
+              )
+              .run();
+            return projectChangeResult(
+              [change("script_workspace", projectId, k ? { workspaceKind: k } : {})],
+              { ok: true },
+            );
+          }
           const k = String(data.kind ?? "");
           if (!ScriptWorkspaceKind.safeParse(k).success) {
             return {
@@ -625,6 +923,34 @@ function stateAccess(projectId: string): ProjectStateAccess {
         }
         case "production_workspace":
         case "episode_production_workspace": {
+          if (op === "delete") {
+            const episode = resolveEpisode(db, projectId, data);
+            if (!episode) return { error: "Pass scriptEpisodeId or episode to delete production workspace" };
+            const k = typeof data.kind === "string" ? data.kind : null;
+            db.delete(episodeProductionWorkspaces)
+              .where(
+                k
+                  ? and(
+                      eq(episodeProductionWorkspaces.projectId, projectId),
+                      eq(episodeProductionWorkspaces.scriptEpisodeId, episode.id),
+                      eq(episodeProductionWorkspaces.kind, k),
+                    )
+                  : and(
+                      eq(episodeProductionWorkspaces.projectId, projectId),
+                      eq(episodeProductionWorkspaces.scriptEpisodeId, episode.id),
+                    ),
+              )
+              .run();
+            return projectChangeResult(
+              [
+                change("episode_workspace", projectId, {
+                  scriptEpisodeId: episode.id,
+                  ...(k ? { workspaceKind: k } : {}),
+                }),
+              ],
+              { ok: true },
+            );
+          }
           const k = String(data.kind ?? "");
           if (!ProductionWorkspaceKind.safeParse(k).success) {
             return { error: `Unknown production workspace kind: ${k}` };
@@ -648,6 +974,12 @@ function stateAccess(projectId: string): ProjectStateAccess {
           );
         }
         case "script_episode": {
+          if (op === "delete") {
+            const episode = resolveEpisode(db, projectId, data);
+            if (!episode) return { error: "Script episode not found" };
+            const count = deleteScriptEpisodeRows(db, projectId, [episode.id]);
+            return projectChangeResult([change("script_episodes", projectId)], { ok: true, count });
+          }
           const row = upsertScriptEpisode(db, projectId, data);
           return projectChangeResult(
             [projectChange("script_episodes", { projectId, scriptEpisodeId: row.id })],
@@ -655,6 +987,20 @@ function stateAccess(projectId: string): ProjectStateAccess {
           );
         }
         case "script_episodes": {
+          if (op === "delete") {
+            const ids = idsFromData(data, ["ids", "scriptEpisodeIds", "id", "scriptEpisodeId"]);
+            const count = deleteScriptEpisodeRows(db, projectId, ids);
+            return projectChangeResult([change("script_episodes", projectId)], { ok: true, count });
+          }
+          if (op === "replace") {
+            const existing = db
+              .select({ id: scriptEpisodes.id })
+              .from(scriptEpisodes)
+              .where(eq(scriptEpisodes.projectId, projectId))
+              .all()
+              .map((row) => row.id);
+            deleteScriptEpisodeRows(db, projectId, existing);
+          }
           const episodes = Array.isArray(data.episodes) ? data.episodes : [data];
           const saved = (episodes as Record<string, unknown>[]).map((ep) =>
             upsertScriptEpisode(db, projectId, ep),
@@ -676,6 +1022,33 @@ function stateAccess(projectId: string): ProjectStateAccess {
         case "script_episode_assets": {
           const episode = resolveEpisode(db, projectId, data);
           if (!episode) return { error: "Pass scriptEpisodeId to link assets to an episode" };
+          if (op === "delete" || op === "unlink") {
+            const refs = toAssetRefs(data.assetIds ?? data.assets, String(data.assetKind ?? "asset"));
+            if (refs.length === 0) {
+              db.delete(scriptEpisodeAssets)
+                .where(eq(scriptEpisodeAssets.scriptEpisodeId, episode.id))
+                .run();
+            } else {
+              for (const ref of refs) {
+                db.delete(scriptEpisodeAssets)
+                  .where(
+                    and(
+                      eq(scriptEpisodeAssets.scriptEpisodeId, episode.id),
+                      eq(scriptEpisodeAssets.assetId, ref.assetId),
+                      eq(scriptEpisodeAssets.assetKind, ref.assetKind),
+                    ),
+                  )
+                  .run();
+              }
+            }
+            return projectChangeResult(
+              [
+                change("assets", projectId, { scriptEpisodeId: episode.id }),
+                change("derived_assets", projectId, { scriptEpisodeId: episode.id }),
+              ],
+              { ok: true },
+            );
+          }
           const refs = toAssetRefs(data.assetIds ?? data.assets, String(data.assetKind ?? "asset"));
           if (data.replace === true) {
             db.delete(scriptEpisodeAssets)
@@ -710,6 +1083,22 @@ function stateAccess(projectId: string): ProjectStateAccess {
               error:
                 "Storyboard rows belong to a script episode — include scriptEpisodeId (or episode number) in the data.",
             };
+          }
+          if (op === "delete") {
+            const count = deleteStoryboardRows(db, projectId, idsFromData(data));
+            return projectChangeResult(
+              [change("storyboards", projectId, { scriptEpisodeId: episode.id })],
+              { ok: true, count },
+            );
+          }
+          if (op === "replace") {
+            const ids = db
+              .select({ id: storyboards.id })
+              .from(storyboards)
+              .where(and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, episode.id)))
+              .all()
+              .map((row) => row.id);
+            deleteStoryboardRows(db, projectId, ids);
           }
           const rows = Array.isArray(data.rows) ? (data.rows as Record<string, unknown>[]) : [];
           if (rows.length === 0) return { error: "Provide rows: [...] to write storyboards" };
@@ -757,6 +1146,33 @@ function stateAccess(projectId: string): ProjectStateAccess {
             ? db.select().from(storyboards).where(eq(storyboards.id, storyboardId)).get()
             : undefined;
           if (!row) return { error: `Storyboard not found: ${storyboardId}` };
+          if (op === "delete" || op === "unlink") {
+            const refs = toAssetRefs(data.assetIds ?? data.assets);
+            if (refs.length === 0) {
+              db.delete(storyboardAssets).where(eq(storyboardAssets.storyboardId, storyboardId)).run();
+            } else {
+              for (const ref of refs) {
+                db.delete(storyboardAssets)
+                  .where(
+                    and(
+                      eq(storyboardAssets.storyboardId, storyboardId),
+                      eq(storyboardAssets.assetId, ref.assetId),
+                      eq(storyboardAssets.assetKind, ref.assetKind),
+                    ),
+                  )
+                  .run();
+              }
+            }
+            return projectChangeResult(
+              [
+                projectChange("storyboards", {
+                  projectId,
+                  ...(row.scriptEpisodeId ? { scriptEpisodeId: row.scriptEpisodeId } : {}),
+                }),
+              ],
+              { ok: true },
+            );
+          }
           const catalog = assetMentionCatalog(db, projectId);
           const resolved = resolveStoryboardAssetRefs(data, catalog);
           const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
@@ -786,6 +1202,22 @@ function stateAccess(projectId: string): ProjectStateAccess {
               error:
                 "Video tracks belong to a script episode — include scriptEpisodeId (or episode number) in the data.",
             };
+          }
+          if (op === "delete") {
+            const count = deleteVideoTrackRows(db, projectId, idsFromData(data));
+            return projectChangeResult(
+              [change("video_tracks", projectId, { scriptEpisodeId: episode.id })],
+              { ok: true, count },
+            );
+          }
+          if (op === "replace") {
+            const ids = db
+              .select({ id: videoTracks.id })
+              .from(videoTracks)
+              .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.scriptEpisodeId, episode.id)))
+              .all()
+              .map((row) => row.id);
+            deleteVideoTrackRows(db, projectId, ids);
           }
           const tracks = Array.isArray(data.tracks)
             ? (data.tracks as Record<string, unknown>[])
@@ -848,6 +1280,36 @@ function stateAccess(projectId: string): ProjectStateAccess {
             ? db.select().from(videoTracks).where(eq(videoTracks.id, videoTrackId)).get()
             : undefined;
           if (!track) return { error: `Video track not found: ${videoTrackId}` };
+          if (op === "delete" || op === "unlink") {
+            const storyboardIds = Array.isArray(data.storyboardIds)
+              ? (data.storyboardIds as string[])
+              : [];
+            if (storyboardIds.length === 0) {
+              replaceTrackStoryboards(db, projectId, videoTrackId, []);
+            } else {
+              db.delete(videoTrackStoryboards)
+                .where(
+                  and(
+                    eq(videoTrackStoryboards.videoTrackId, videoTrackId),
+                    inArray(videoTrackStoryboards.storyboardId, storyboardIds),
+                  ),
+                )
+                .run();
+            }
+            db.update(videoTracks)
+              .set({ storyboardId: null, updatedAt: timestamp })
+              .where(eq(videoTracks.id, videoTrackId))
+              .run();
+            return projectChangeResult(
+              [
+                projectChange("video_tracks", {
+                  projectId,
+                  ...(track.scriptEpisodeId ? { scriptEpisodeId: track.scriptEpisodeId } : {}),
+                }),
+              ],
+              { ok: true },
+            );
+          }
           const storyboardIds = Array.isArray(data.storyboardIds)
             ? (data.storyboardIds as string[])
             : [];
@@ -872,6 +1334,36 @@ function stateAccess(projectId: string): ProjectStateAccess {
             ? db.select().from(videoTracks).where(eq(videoTracks.id, videoTrackId)).get()
             : undefined;
           if (!track) return { error: `Video track not found: ${videoTrackId}` };
+          if (op === "delete" || op === "unlink") {
+            const refs = Array.isArray(data.references)
+              ? (data.references as Record<string, unknown>[])
+              : [];
+            if (refs.length === 0) {
+              replaceTrackReferences(db, projectId, videoTrackId, []);
+            } else {
+              for (const ref of refs) {
+                if (typeof ref.sourceKind !== "string" || typeof ref.sourceId !== "string") continue;
+                db.delete(videoTrackReferences)
+                  .where(
+                    and(
+                      eq(videoTrackReferences.videoTrackId, videoTrackId),
+                      eq(videoTrackReferences.sourceKind, ref.sourceKind),
+                      eq(videoTrackReferences.sourceId, ref.sourceId),
+                    ),
+                  )
+                  .run();
+              }
+            }
+            return projectChangeResult(
+              [
+                projectChange("video_tracks", {
+                  projectId,
+                  ...(track.scriptEpisodeId ? { scriptEpisodeId: track.scriptEpisodeId } : {}),
+                }),
+              ],
+              { ok: true },
+            );
+          }
           const refs = Array.isArray(data.references)
             ? (data.references as Record<string, unknown>[])
                 .filter((r) => typeof r.sourceKind === "string" && typeof r.sourceId === "string")
@@ -893,6 +1385,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
           );
         }
         case "assets": {
+          if (op === "delete") {
+            const count = deleteAssetRows(db, projectId, idsFromData(data, ["ids", "assetIds", "id", "assetId"]));
+            return projectChangeResult([change("assets", projectId), change("derived_assets", projectId)], {
+              ok: true,
+              count,
+            });
+          }
           const rows = Array.isArray(data.assets)
             ? (data.assets as Record<string, unknown>[])
             : [data];
@@ -970,6 +1469,14 @@ function stateAccess(projectId: string): ProjectStateAccess {
           );
         }
         case "derived_assets": {
+          if (op === "delete") {
+            const count = deleteDerivedAssetRows(
+              db,
+              projectId,
+              idsFromData(data, ["ids", "derivedAssetIds", "id", "derivedAssetId"]),
+            );
+            return projectChangeResult([change("derived_assets", projectId)], { ok: true, count });
+          }
           const rows = Array.isArray(data.derivedAssets)
             ? (data.derivedAssets as Record<string, unknown>[])
             : [data];
@@ -1064,11 +1571,36 @@ function stateAccess(projectId: string): ProjectStateAccess {
           );
         }
         case "chapter_events": {
+          if (op === "delete") {
+            const ids = idsFromData(data);
+            if (ids.length > 0) {
+              db.delete(chapterEvents)
+                .where(and(eq(chapterEvents.projectId, projectId), inArray(chapterEvents.id, ids)))
+                .run();
+            } else if (typeof data.chapterId === "string") {
+              db.delete(chapterEvents)
+                .where(and(eq(chapterEvents.projectId, projectId), eq(chapterEvents.chapterId, data.chapterId)))
+                .run();
+            }
+            return projectChangeResult([change("chapter_events", projectId)], {
+              ok: true,
+              count: ids.length,
+            });
+          }
+          if (op === "replace") {
+            if (typeof data.chapterId === "string") {
+              db.delete(chapterEvents)
+                .where(and(eq(chapterEvents.projectId, projectId), eq(chapterEvents.chapterId, data.chapterId)))
+                .run();
+            } else {
+              db.delete(chapterEvents).where(eq(chapterEvents.projectId, projectId)).run();
+            }
+          }
           const events = Array.isArray(data.events) ? data.events : [data];
           for (const [i, ev] of (events as Record<string, unknown>[]).entries()) {
-            db.insert(chapterEvents)
-              .values({
-                id: newId("evt"),
+            const id = typeof ev.id === "string" ? ev.id : newId("evt");
+            const existing = db.select().from(chapterEvents).where(eq(chapterEvents.id, id)).get();
+            const values = {
                 projectId,
                 chapterId: String(ev.chapterId ?? ""),
                 order: Number(ev.order ?? i),
@@ -1081,12 +1613,221 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 emotionalIntensity: Number(ev.emotionalIntensity ?? 0),
                 adaptationValue: Number(ev.adaptationValue ?? 0),
                 notes: String(ev.notes ?? ""),
-              })
-              .run();
+            };
+            if (existing) {
+              db.update(chapterEvents).set(values).where(eq(chapterEvents.id, id)).run();
+            } else {
+              db.insert(chapterEvents).values({ id, ...values }).run();
+            }
           }
-          return { ok: true, count: events.length };
+          return projectChangeResult([change("chapter_events", projectId)], {
+            ok: true,
+            count: events.length,
+          });
+        }
+        case "chapters": {
+          if (op === "delete") {
+            const count = deleteChapterRows(db, projectId, idsFromData(data));
+            return projectChangeResult([change("chapters", projectId)], { ok: true, count });
+          }
+          if (op === "replace") {
+            const existing = db
+              .select({ id: chapters.id })
+              .from(chapters)
+              .where(eq(chapters.projectId, projectId))
+              .all()
+              .map((row) => row.id);
+            deleteChapterRows(db, projectId, existing);
+          }
+          const rows = rowsFromData(data, "chapters");
+          const ids: string[] = [];
+          for (const [i, row] of rows.entries()) {
+            const id = typeof row.id === "string" ? row.id : newId("chp");
+            const existing =
+              typeof row.id === "string"
+                ? db.select().from(chapters).where(eq(chapters.id, row.id)).get()
+                : typeof row.index === "number" && typeof row.novelId === "string"
+                  ? db
+                      .select()
+                      .from(chapters)
+                      .where(
+                        and(
+                          eq(chapters.projectId, projectId),
+                          eq(chapters.novelId, row.novelId),
+                          eq(chapters.index, row.index),
+                        ),
+                      )
+                      .get()
+                  : undefined;
+            const chapterId = existing?.id ?? id;
+            const content = String(row.content ?? existing?.content ?? "");
+            const values = {
+              novelId: String(row.novelId ?? existing?.novelId ?? ""),
+              projectId,
+              index: Number(row.index ?? existing?.index ?? i),
+              title: String(row.title ?? existing?.title ?? `Chapter ${i + 1}`),
+              content,
+              wordCount: Number(row.wordCount ?? wordCount(content)),
+              outline: String(row.outline ?? existing?.outline ?? ""),
+              summary: String(row.summary ?? existing?.summary ?? ""),
+              writeState: String(row.writeState ?? existing?.writeState ?? "idle"),
+              writeError:
+                row.writeError === null
+                  ? null
+                  : row.writeError !== undefined
+                    ? String(row.writeError)
+                    : (existing?.writeError ?? null),
+              eventState: String(row.eventState ?? existing?.eventState ?? "idle"),
+              eventError:
+                row.eventError === null
+                  ? null
+                  : row.eventError !== undefined
+                    ? String(row.eventError)
+                    : (existing?.eventError ?? null),
+            };
+            if (!values.novelId) return { error: "chapters require novelId" };
+            if (existing) db.update(chapters).set(values).where(eq(chapters.id, chapterId)).run();
+            else db.insert(chapters).values({ id: chapterId, ...values }).run();
+            ids.push(chapterId);
+          }
+          return projectChangeResult(
+            ids.map((id) => change("chapters", projectId, { objectId: id })),
+            { ok: true, chapterIds: ids },
+          );
+        }
+        case "character_bios": {
+          if (op === "delete") {
+            const ids = idsFromData(data);
+            if (ids.length > 0) {
+              db.delete(characterBios)
+                .where(and(eq(characterBios.projectId, projectId), inArray(characterBios.id, ids)))
+                .run();
+            }
+            return projectChangeResult([change("character_bios", projectId)], { ok: true, count: ids.length });
+          }
+          if (op === "replace") db.delete(characterBios).where(eq(characterBios.projectId, projectId)).run();
+          const rows = rowsFromData(data, "bios");
+          const ids: string[] = [];
+          for (const row of rows) {
+            const name = String(row.name ?? "").trim();
+            if (!name) continue;
+            const existing =
+              typeof row.id === "string"
+                ? db.select().from(characterBios).where(eq(characterBios.id, row.id)).get()
+                : db
+                    .select()
+                    .from(characterBios)
+                    .where(and(eq(characterBios.projectId, projectId), eq(characterBios.name, name)))
+                    .get();
+            const id = existing?.id ?? (typeof row.id === "string" ? row.id : newId("bio"));
+            const values = {
+              projectId,
+              name,
+              gender: String(row.gender ?? existing?.gender ?? ""),
+              age: String(row.age ?? existing?.age ?? ""),
+              identity: String(row.identity ?? existing?.identity ?? ""),
+              personality: String(row.personality ?? existing?.personality ?? ""),
+              appearance: String(row.appearance ?? existing?.appearance ?? ""),
+              arc: String(row.arc ?? existing?.arc ?? ""),
+              speechStyle: String(row.speechStyle ?? existing?.speechStyle ?? ""),
+              bio: String(row.bio ?? existing?.bio ?? ""),
+            };
+            if (existing) db.update(characterBios).set(values).where(eq(characterBios.id, id)).run();
+            else db.insert(characterBios).values({ id, ...values }).run();
+            ids.push(id);
+          }
+          return projectChangeResult([change("character_bios", projectId)], { ok: true, bioIds: ids });
+        }
+        case "worldbuilding": {
+          if (op === "delete") {
+            const ids = idsFromData(data);
+            if (ids.length > 0) {
+              db.delete(worldbuilding)
+                .where(and(eq(worldbuilding.projectId, projectId), inArray(worldbuilding.id, ids)))
+                .run();
+            }
+            return projectChangeResult([change("worldbuilding", projectId)], { ok: true, count: ids.length });
+          }
+          if (op === "replace") db.delete(worldbuilding).where(eq(worldbuilding.projectId, projectId)).run();
+          const rows = rowsFromData(data, "entries");
+          const ids: string[] = [];
+          for (const row of rows) {
+            const title = String(row.title ?? "").trim();
+            if (!title) continue;
+            const existing =
+              typeof row.id === "string"
+                ? db.select().from(worldbuilding).where(eq(worldbuilding.id, row.id)).get()
+                : db
+                    .select()
+                    .from(worldbuilding)
+                    .where(and(eq(worldbuilding.projectId, projectId), eq(worldbuilding.title, title)))
+                    .get();
+            const id = existing?.id ?? (typeof row.id === "string" ? row.id : newId("wld"));
+            const values = {
+              projectId,
+              title,
+              category: String(row.category ?? existing?.category ?? "general"),
+              content: String(row.content ?? existing?.content ?? ""),
+              updatedAt: timestamp,
+            };
+            if (existing) db.update(worldbuilding).set(values).where(eq(worldbuilding.id, id)).run();
+            else db.insert(worldbuilding).values({ id, ...values }).run();
+            ids.push(id);
+          }
+          return projectChangeResult([change("worldbuilding", projectId)], { ok: true, worldIds: ids });
+        }
+        case "episode_outlines": {
+          if (op === "delete") {
+            const ids = idsFromData(data);
+            if (ids.length > 0) {
+              db.delete(episodeOutlines)
+                .where(and(eq(episodeOutlines.projectId, projectId), inArray(episodeOutlines.id, ids)))
+                .run();
+            }
+            return projectChangeResult([change("episode_outlines", projectId)], { ok: true, count: ids.length });
+          }
+          if (op === "replace") db.delete(episodeOutlines).where(eq(episodeOutlines.projectId, projectId)).run();
+          const rows = rowsFromData(data, "outlines");
+          const ids: string[] = [];
+          for (const row of rows) {
+            const episode = Number(row.episode ?? 1);
+            const existing =
+              typeof row.id === "string"
+                ? db.select().from(episodeOutlines).where(eq(episodeOutlines.id, row.id)).get()
+                : db
+                    .select()
+                    .from(episodeOutlines)
+                    .where(and(eq(episodeOutlines.projectId, projectId), eq(episodeOutlines.episode, episode)))
+                    .get();
+            const id = existing?.id ?? (typeof row.id === "string" ? row.id : newId("eol"));
+            const values = {
+              projectId,
+              episode,
+              title: String(row.title ?? existing?.title ?? ""),
+              summary: String(row.summary ?? existing?.summary ?? ""),
+              hook: String(row.hook ?? existing?.hook ?? ""),
+              paywallPoint: Boolean(row.paywallPoint ?? existing?.paywallPoint ?? false),
+              coveredEventIds: Array.isArray(row.coveredEventIds)
+                ? (row.coveredEventIds as string[])
+                : (existing?.coveredEventIds ?? []),
+              durationSec: Number(row.durationSec ?? existing?.durationSec ?? 0),
+            };
+            if (existing) db.update(episodeOutlines).set(values).where(eq(episodeOutlines.id, id)).run();
+            else db.insert(episodeOutlines).values({ id, ...values }).run();
+            ids.push(id);
+          }
+          return projectChangeResult([change("episode_outlines", projectId)], { ok: true, outlineIds: ids });
         }
         case "creative_memory": {
+          if (op === "delete") {
+            const ids = idsFromData(data);
+            if (ids.length > 0) {
+              db.delete(creativeMemory)
+                .where(and(eq(creativeMemory.projectId, projectId), inArray(creativeMemory.id, ids)))
+                .run();
+            }
+            return projectChangeResult([change("creative_memory", projectId)], { ok: true, count: ids.length });
+          }
           db.insert(creativeMemory)
             .values({
               id: newId("mem"),
@@ -1098,7 +1839,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
               updatedAt: timestamp,
             })
             .run();
-          return { ok: true };
+          return projectChangeResult([change("creative_memory", projectId)], { ok: true });
         }
         default:
           return { error: `Write not supported for kind: ${kind}` };

@@ -31,4 +31,28 @@ describe("project change invalidation", () => {
     expect(invalidated).toContainEqual(["agent-history", "p1"]);
     expect(invalidated).toContainEqual(["overview", "p1"]);
   });
+
+  it("invalidates novel-page queries from sync changes", () => {
+    const invalidated: unknown[] = [];
+    const queryClient = {
+      invalidateQueries: vi.fn((input: { queryKey: unknown[] }) => {
+        invalidated.push(input.queryKey);
+      }),
+    };
+
+    invalidateProjectChanges(queryClient, "p1", [
+      { domain: "novels", projectId: "p1" },
+      { domain: "story_bible", projectId: "p1" },
+      { domain: "novel_memory", projectId: "p1" },
+      { domain: "chapters", projectId: "p1", objectId: "chp_1" },
+      { domain: "chapter_events", projectId: "p1" },
+    ]);
+
+    expect(invalidated).toContainEqual(["novels", "p1"]);
+    expect(invalidated).toContainEqual(["bible", "p1"]);
+    expect(invalidated).toContainEqual(["novelMemory", "p1"]);
+    expect(invalidated).toContainEqual(["chapters", "p1"]);
+    expect(invalidated).toContainEqual(["chapter", "p1", "chp_1"]);
+    expect(invalidated).toContainEqual(["events", "p1"]);
+  });
 });

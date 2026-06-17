@@ -56,6 +56,9 @@ function isRuntimeAbort(err: unknown): boolean {
 
 /** The state kinds readable/writable through project-state tools. */
 const StateKind = z.enum([
+  "novels",
+  "story_bible",
+  "novel_memory",
   "script_workspace",
   "script_episode",
   "script_episodes",
@@ -82,6 +85,17 @@ const StateKind = z.enum([
   "tasks",
 ]);
 
+const StateAction = z.enum([
+  "upsert",
+  "create",
+  "update",
+  "replace",
+  "delete",
+  "link",
+  "unlink",
+  "reorder",
+]);
+
 export function buildCoreTools(): ToolDef<any>[] {
   return [
     {
@@ -100,12 +114,13 @@ export function buildCoreTools(): ToolDef<any>[] {
     {
       name: "write_project_state",
       description:
-        "Create or update structured project state. Writes are versioned; previous versions remain available for rollback. Supports upserting script episodes (kind=script_episode, by episode/name), episode production workspaces (kind=episode_production_workspace, requires scriptEpisodeId + kind), storyboard rows, asset/storyboard/track join relations, and video tracks.",
+        "Create, update, replace, delete, link, unlink, or reorder structured project state. Omit action for legacy upsert behavior. Supports novels, chapters, script episodes, episode production workspaces, assets, derived assets, storyboards, video tracks, joins, memories, and production documents.",
       parameters: z.object({
         kind: StateKind,
+        action: StateAction.optional().default("upsert"),
         data: z.record(z.unknown()),
       }),
-      execute: (args, ctx) => ctx.state.write(args.kind, args.data),
+      execute: (args, ctx) => ctx.state.write(args.kind, args.data, args.action),
     },
     {
       name: "search_creative_memory",

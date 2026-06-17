@@ -18,6 +18,34 @@ export function invalidateProjectChanges(
   for (const change of changes) {
     if (change.projectId !== projectId) continue;
     switch (change.domain) {
+      case "novels":
+        queryClient.invalidateQueries({ queryKey: ["novels", projectId] });
+        break;
+      case "story_bible":
+        queryClient.invalidateQueries({ queryKey: ["bible", projectId] });
+        queryClient.invalidateQueries({ queryKey: ["novel-bible", projectId] });
+        break;
+      case "novel_memory":
+        queryClient.invalidateQueries({ queryKey: ["novelMemory", projectId] });
+        break;
+      case "chapters":
+        queryClient.invalidateQueries({ queryKey: ["chapters", projectId] });
+        if (change.objectId) {
+          queryClient.invalidateQueries({ queryKey: ["chapter", projectId, change.objectId] });
+        } else {
+          queryClient.invalidateQueries({ queryKey: ["chapter", projectId] });
+        }
+        break;
+      case "chapter_events":
+        queryClient.invalidateQueries({ queryKey: ["events", projectId] });
+        queryClient.invalidateQueries({ queryKey: ["chapters", projectId] });
+        break;
+      case "character_bios":
+      case "worldbuilding":
+      case "episode_outlines":
+      case "creative_memory":
+        queryClient.invalidateQueries({ queryKey: ["overview", projectId] });
+        break;
       case "script_workspace":
         queryClient.invalidateQueries({ queryKey: ["workspace", projectId] });
         if (change.workspaceKind) {

@@ -106,6 +106,28 @@ describe("FrozenPrompt", () => {
 });
 
 describe("core tools", () => {
+  it("passes structured state actions through write_project_state", async () => {
+    const calls: unknown[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      write: async (kind, data, action) => {
+        calls.push({ kind, data, action });
+        return { ok: true };
+      },
+    };
+    const registry = makeRegistry();
+
+    await expect(
+      registry.execute(
+        "write_project_state",
+        { kind: "assets", action: "delete", data: { ids: ["ast_1"] } },
+        toolContext(state),
+      ),
+    ).resolves.toEqual({ ok: true });
+
+    expect(calls).toEqual([{ kind: "assets", data: { ids: ["ast_1"] }, action: "delete" }]);
+  });
+
   it("lets the agent cancel one task or all unfinished tasks", async () => {
     const calls: string[] = [];
     const state: ProjectStateAccess = {

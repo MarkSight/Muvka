@@ -81,7 +81,7 @@ export interface ToolContext {
  */
 export interface ProjectStateAccess {
   read(kind: string, query?: Record<string, unknown>): Promise<unknown>;
-  write(kind: string, data: Record<string, unknown>): Promise<unknown>;
+  write(kind: string, data: Record<string, unknown>, action?: string): Promise<unknown>;
   searchMemory(query: string): Promise<unknown>;
   createTask(input: Record<string, unknown>): Promise<unknown>;
   cancelTask(taskId: string): Promise<unknown>;

@@ -51,4 +51,21 @@ describe("project change contract", () => {
 
     expect(collectProjectChanges({ changes: [change, change] })).toEqual([change]);
   });
+
+  it("accepts novel and planning domains used by agent state operations", () => {
+    expect(
+      collectProjectChanges({
+        changes: [
+          projectChange("novels", { projectId: "p1" }),
+          projectChange("story_bible", { projectId: "p1" }),
+          projectChange("chapters", { projectId: "p1", objectId: "chp_1" }),
+          projectChange("chapter_events", { projectId: "p1" }),
+          projectChange("character_bios", { projectId: "p1" }),
+          projectChange("worldbuilding", { projectId: "p1" }),
+          projectChange("episode_outlines", { projectId: "p1" }),
+          projectChange("creative_memory", { projectId: "p1" }),
+        ],
+      }),
+    ).toHaveLength(8);
+  });
 });
