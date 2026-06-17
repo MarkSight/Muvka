@@ -319,6 +319,52 @@ describe("TaskCenter — provider-pool scheduler", () => {
     expect(center.get(vid)?.state).toBe("running"); // independent vid pool
   });
 
+  it("serializes tasks with the same serial key even when the pool has free capacity", async () => {
+    const gates = new Map<string, () => void>();
+    const center = poolCenter(
+      basePolicy({
+        concurrency: () => 4,
+        serialKey: (t) =>
+          t.type === "chapter_writing" && t.relatedObject?.kind === "chapter"
+            ? `novel:${String(t.payload?.novelId ?? "unknown")}`
+            : null,
+      }),
+      gates,
+    );
+    center.registerWorker("chapter_writing", gatedWorker(gates));
+
+    const first = center.create({
+      projectId: "p1",
+      type: "chapter_writing",
+      relatedObject: { kind: "chapter", id: "chp_1" },
+      payload: { novelId: "nvl_1" },
+    }).id;
+    const second = center.create({
+      projectId: "p1",
+      type: "chapter_writing",
+      relatedObject: { kind: "chapter", id: "chp_2" },
+      payload: { novelId: "nvl_1" },
+    }).id;
+    const otherNovel = center.create({
+      projectId: "p1",
+      type: "chapter_writing",
+      relatedObject: { kind: "chapter", id: "chp_other" },
+      payload: { novelId: "nvl_2" },
+    }).id;
+
+    center.tick();
+    await flush();
+    expect(center.get(first)?.state).toBe("running");
+    expect(center.get(second)?.state).toBe("pending");
+    expect(center.get(otherNovel)?.state).toBe("running");
+
+    gates.get(first)?.();
+    await flush();
+    center.tick();
+    await flush();
+    expect(center.get(second)?.state).toBe("running");
+  });
+
   it("cooperatively cancels a running job and frees the slot", async () => {
     const aborted = new Map<string, () => void>();
     const center = new TaskCenter(makeDb(), {

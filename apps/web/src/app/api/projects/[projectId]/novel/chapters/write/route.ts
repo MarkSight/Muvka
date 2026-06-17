@@ -39,12 +39,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   }
 
   const enqueue = (id: string, title: string, index: number, chain: boolean) => {
+    const chapter = db.select({ novelId: chapters.novelId }).from(chapters).where(eq(chapters.id, id)).get();
     db.update(chapters)
       .set({ writeState: "queued", writeError: null })
       .where(eq(chapters.id, id))
       .run();
     return enqueueChapterWriting(db, taskCenter, projectId, {
       id,
+      novelId: chapter?.novelId,
       title,
       index,
       chain,

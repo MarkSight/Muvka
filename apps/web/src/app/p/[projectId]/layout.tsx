@@ -4,6 +4,7 @@ import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
+import { activitySnapshot, isActivityBusy, subscribeActivity } from "@/lib/client/activity";
 import { projectWarmupTargets } from "@/lib/client/projectWarmup";
 import { LOCALES } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
@@ -14,7 +15,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Home, Moon, Settings, Sun } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { busyKindsFromTasks, connectionEntries } from "./connectionIndicators";
 
 interface ConnectionStatus {
@@ -196,26 +197,34 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
 /** Small system connection indicators under the language setting. */
 function ConnectionDots({ projectId }: { projectId: string }) {
   const { t, locale } = useI18n();
+  const queryClient = useQueryClient();
+  const activity = useSyncExternalStore(subscribeActivity, activitySnapshot, activitySnapshot);
+  const hasLocalActivity = Object.values(activity).some((count) => count > 0);
   const status = useQuery({
     queryKey: ["connections"],
     queryFn: () =>
       api<{ connections: Record<string, ConnectionStatus | null> }>("/api/status/connections"),
-    refetchInterval: 12000,
+    refetchInterval: hasLocalActivity ? 12000 : 30000,
   });
   const tasks = useQuery({
     queryKey: ["tasks", projectId],
     queryFn: () =>
       api<{ tasks: { type: string; state: string }[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) =>
-      busyKindsFromTasks(query.state.data?.tasks ?? []).size > 0 ? 1500 : 5000,
+      busyKindsFromTasks(query.state.data?.tasks ?? []).size > 0 || hasLocalActivity
+        ? 1500
+        : 15000,
   });
+  useEffect(() => {
+    queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+  }, [activity, projectId, queryClient]);
   const busyKinds = busyKindsFromTasks(tasks.data?.tasks ?? []);
 
   return (
     <div className="mt-2 flex items-center gap-2 px-2">
       {connectionEntries(locale, t).map(({ key, label }) => {
         const conn = status.data?.connections[key] ?? null;
-        const busy = busyKinds.has(key);
+        const busy = busyKinds.has(key) || isActivityBusy(key);
         const color =
           conn?.state === "connected"
             ? "bg-emerald-500"

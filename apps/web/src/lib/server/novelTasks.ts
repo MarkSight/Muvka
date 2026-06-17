@@ -18,6 +18,7 @@ interface ChapterOutlineNovel {
 
 interface ChapterWritingTarget {
   id: string;
+  novelId?: string;
   title: string;
   index: number;
   chain: boolean;
@@ -70,6 +71,7 @@ export function enqueueChapterWriting(
     description: `Write chapter ${chapter.index + 1}: ${chapter.title}`,
     payload: {
       chain: chapter.chain,
+      ...(chapter.novelId ? { novelId: chapter.novelId } : {}),
       ...(chapter.instruction ? { instruction: chapter.instruction } : {}),
     },
   });

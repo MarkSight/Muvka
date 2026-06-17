@@ -64,7 +64,8 @@ import { polishProjectAssetPrompt } from "./assetPrompt";
 import { serverContext } from "./context";
 import { defaultModelRefForTaskType } from "./defaultModels";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
-import { selectChapterEventsInStoryOrder } from "./novelOrdering";
+import { assertChapterWritingAllowed, selectChapterEventsInStoryOrder } from "./novelOrdering";
+import { enqueueChapterWriting } from "./novelTasks";
 import { skillSource } from "./skills";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 
@@ -1859,14 +1860,44 @@ function stateAccess(projectId: string): ProjectStateAccess {
 
     async createTask(input) {
       const type = input.type as TaskType;
+      const relatedObject = (input.relatedObject as { kind: string; id: string } | null) ?? null;
+      const payload = (input.payload as Record<string, unknown>) ?? {};
+      if (type === "chapter_writing" && relatedObject?.kind === "chapter") {
+        const instruction =
+          typeof payload.instruction === "string" ? payload.instruction : undefined;
+        assertChapterWritingAllowed(db, projectId, [relatedObject.id], instruction);
+        const chapter = db
+          .select({
+            id: chapters.id,
+            novelId: chapters.novelId,
+            title: chapters.title,
+            index: chapters.index,
+          })
+          .from(chapters)
+          .where(and(eq(chapters.projectId, projectId), eq(chapters.id, relatedObject.id)))
+          .get();
+        if (!chapter) return { error: "chapter_not_found" };
+        const task = enqueueChapterWriting(db, taskCenter, projectId, {
+          id: chapter.id,
+          novelId: chapter.novelId,
+          title: chapter.title,
+          index: chapter.index,
+          chain: Boolean(payload.chain),
+          instruction,
+        });
+        return projectChangeResult([projectChange("tasks", { projectId })], {
+          taskId: task.id,
+          state: task.state,
+        });
+      }
       const explicitModel = (input.model as string | null) ?? null;
       const task = taskCenter.create({
         projectId,
         type,
-        relatedObject: (input.relatedObject as { kind: string; id: string } | null) ?? null,
+        relatedObject,
         model: defaultModelRefForTaskType(db, projectId, type, explicitModel),
         description: String(input.description ?? ""),
-        payload: (input.payload as Record<string, unknown>) ?? {},
+        payload,
       });
       return projectChangeResult([projectChange("tasks", { projectId })], {
         taskId: task.id,

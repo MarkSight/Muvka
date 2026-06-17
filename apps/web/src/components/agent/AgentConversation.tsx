@@ -3,6 +3,7 @@
 import { MarkdownView } from "@/components/MarkdownView";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import { beginActivity } from "@/lib/client/activity";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
 import type { ProjectChange } from "@markartland/shared";
@@ -138,6 +139,15 @@ function ChatSession({
   const [files, setFiles] = useState<FileList | undefined>(undefined);
   const [pendingQuestion, setPendingQuestion] = useState<UserQuestionData["question"] | null>(null);
   const [submissionError, setSubmissionError] = useState<Error | null>(null);
+  const endAgentActivityRef = useRef<(() => void) | null>(null);
+  const startAgentActivity = useCallback(() => {
+    endAgentActivityRef.current?.();
+    endAgentActivityRef.current = beginActivity("text");
+  }, []);
+  const endAgentActivity = useCallback(() => {
+    endAgentActivityRef.current?.();
+    endAgentActivityRef.current = null;
+  }, []);
 
   // Per-chat text-model override, persisted per project. Empty = the project's
   // default text model (resolved server-side). Changing it mid-chat applies to
@@ -171,13 +181,17 @@ function ChatSession({
       initialMessages,
       experimental_throttle: CHAT_STREAM_THROTTLE_MS,
       onFinish: () => {
+        endAgentActivity();
         setSubmissionError(null);
         invalidatePageData([
           { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
         ]);
         queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
       },
-      onError: (err) => setSubmissionError(coerceChatError(err)),
+      onError: (err) => {
+        endAgentActivity();
+        setSubmissionError(coerceChatError(err));
+      },
     });
 
   // Expose an imperative `ask` to hosts (the console's quick actions / roadmap).
@@ -189,6 +203,7 @@ function ChatSession({
   contextRef.current = context;
   const ask = useCallback((text: string) => {
     setSubmissionError(null);
+    startAgentActivity();
     appendRef
       .current(
         { role: "user", content: text },
@@ -201,9 +216,10 @@ function ChatSession({
         },
       )
       .catch((err: unknown) => {
+        endAgentActivity();
         setSubmissionError(coerceChatError(err));
       });
-  }, []);
+  }, [endAgentActivity, startAgentActivity]);
   useEffect(() => {
     onReady?.({ ask });
   }, [onReady, ask]);
@@ -226,7 +242,10 @@ function ChatSession({
   const cancelAgentTurn = useCallback(() => {
     api(`/api/projects/${projectId}/agent/stream`, { method: "DELETE" }).catch(() => {});
     stop();
-  }, [projectId, stop]);
+    endAgentActivity();
+  }, [endAgentActivity, projectId, stop]);
+
+  useEffect(() => () => endAgentActivity(), [endAgentActivity]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll whenever the transcript grows
   useEffect(() => {
@@ -237,6 +256,7 @@ function ChatSession({
     e.preventDefault();
     if (streaming || (!input.trim() && !files?.length)) return;
     setSubmissionError(null);
+    startAgentActivity();
     try {
       await handleSubmit(e, {
         experimental_attachments: files,
@@ -245,6 +265,7 @@ function ChatSession({
       setFiles(undefined);
       if (fileRef.current) fileRef.current.value = "";
     } catch (err) {
+      endAgentActivity();
       setSubmissionError(coerceChatError(err));
     }
   }

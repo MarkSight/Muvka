@@ -38,6 +38,8 @@ export interface PoolPolicy {
   healthy(poolKey: string): boolean;
   /** scheduling priority; lower dispatches sooner */
   priority(task: TaskRow): number;
+  /** tasks sharing a serial key cannot run at the same time; null = no serialization */
+  serialKey(task: TaskRow): string | null;
 }
 
 export interface TaskCenterOptions {
@@ -58,6 +60,7 @@ const RATE_WINDOW_MS = 60_000;
 interface InFlight {
   pool: string;
   project: string;
+  serialKey: string | null;
   controller: AbortController;
 }
 
@@ -92,6 +95,7 @@ export class TaskCenter {
       rateLimitPerMin: () => 0,
       healthy: () => true,
       priority: () => 0,
+      serialKey: () => null,
       ...options.policy,
     };
   }
@@ -226,10 +230,12 @@ export class TaskCenter {
     // Live active counts, per pool and per (pool, project).
     const active = new Map<string, number>();
     const activePP = new Map<string, number>();
+    const activeSerial = new Set<string>();
     for (const f of this.inFlight.values()) {
       active.set(f.pool, (active.get(f.pool) ?? 0) + 1);
       const k = `${f.pool} ${f.project}`;
       activePP.set(k, (activePP.get(k) ?? 0) + 1);
+      if (f.serialKey) activeSerial.add(f.serialKey);
     }
 
     const candidates = this.db
@@ -243,6 +249,7 @@ export class TaskCenter {
     // Projected counters include picks made earlier in THIS tick, so fairness
     // and limits hold within a single pass (not just across passes).
     const dispatchedThisTick = new Map<string, number>();
+    const serialThisTick = new Set<string>();
     const toRun: TaskRow[] = [];
     const remaining = new Set(candidates);
 
@@ -254,6 +261,8 @@ export class TaskCenter {
         const pool = this.poolOf(task);
         if (!this.healthyFor(pool)) continue;
         if ((active.get(pool) ?? 0) >= this.limitFor(pool)) continue;
+        const serialKey = this.policy.serialKey(task);
+        if (serialKey && (activeSerial.has(serialKey) || serialThisTick.has(serialKey))) continue;
         const rpm = this.rpmFor(pool);
         if (
           rpm > 0 &&
@@ -276,9 +285,11 @@ export class TaskCenter {
       if (!best) break; // nothing dispatchable right now (limits/health/rate)
       remaining.delete(best);
       const pool = this.poolOf(best);
+      const serialKey = this.policy.serialKey(best);
       active.set(pool, (active.get(pool) ?? 0) + 1);
       activePP.set(`${pool} ${best.projectId}`, fairnessNext(activePP, pool, best.projectId));
       dispatchedThisTick.set(pool, (dispatchedThisTick.get(pool) ?? 0) + 1);
+      if (serialKey) serialThisTick.add(serialKey);
       toRun.push(best);
       freeGlobal -= 1;
     }
@@ -297,8 +308,9 @@ export class TaskCenter {
     const worker = this.workers.get(task.type);
     if (!worker) return;
     const pool = this.poolOf(task);
+    const serialKey = this.policy.serialKey(task);
     const controller = new AbortController();
-    this.inFlight.set(task.id, { pool, project: task.projectId, controller });
+    this.inFlight.set(task.id, { pool, project: task.projectId, serialKey, controller });
     this.recordDispatch(pool);
     this.db
       .update(tasks)

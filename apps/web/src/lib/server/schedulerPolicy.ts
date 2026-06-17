@@ -1,4 +1,4 @@
-import { type MarkArtLandDb, modelBindings, providerConfigs } from "@markartland/db";
+import { type MarkArtLandDb, chapters, modelBindings, providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import type { PoolPolicy, TaskRow } from "@markartland/tasks";
 import { and, eq, isNull } from "drizzle-orm";
@@ -166,11 +166,27 @@ export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
     if (!kind) return null;
     return resolveProviderId(db, kind, task.model);
   };
+  const serialKey = (task: TaskRow): string | null => {
+    if (task.type !== "chapter_writing" || task.relatedObject?.kind !== "chapter") return null;
+    const payloadNovelId =
+      task.payload && typeof task.payload === "object" && "novelId" in task.payload
+        ? String(task.payload.novelId)
+        : "";
+    const novelId =
+      payloadNovelId ||
+      db
+        .select({ novelId: chapters.novelId })
+        .from(chapters)
+        .where(eq(chapters.id, task.relatedObject.id))
+        .get()?.novelId;
+    return novelId ? `chapter_writing:${novelId}` : `chapter_writing:${task.projectId}`;
+  };
   return {
     poolKey,
     concurrency: (providerId) => effectiveConcurrency(db, providerId),
     rateLimitPerMin: (providerId) => effectiveRateLimit(db, providerId),
     healthy: (providerId) => healthCache.get(providerId) ?? true,
     priority: (task) => TYPE_PRIORITY[task.type] ?? 2,
+    serialKey,
   };
 }
