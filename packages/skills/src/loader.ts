@@ -69,6 +69,11 @@ export interface LoadedSkill extends Skill {
   md5: string;
   rootDir: string;
   resources: SkillResources;
+  files: string[];
+  relativePath: string;
+  packagePath?: string;
+  isOverview: boolean;
+  hasChildSkills: boolean;
 }
 
 export interface SkillDiagnostic {
@@ -112,8 +117,8 @@ export class FileSkillSource implements SkillSource {
     this.loadDiagnostics = [];
     for (const root of this.roots) {
       if (!existsSync(root)) continue;
-      for (const file of findSkillFiles(root)) {
-        const parsed = parseSkillFileLenient(readFileSync(file, "utf8"), file);
+      for (const candidate of findSkillFiles(root)) {
+        const parsed = parseSkillFileLenient(readFileSync(candidate.file, "utf8"), candidate);
         this.loadDiagnostics.push(...parsed.diagnostics);
         if (parsed.skill) {
           const skill = parsed.skill;
@@ -147,7 +152,7 @@ export class FileSkillSource implements SkillSource {
 
   index(): { name: string; description: string }[] {
     return this.all()
-      .filter((s) => s.enabled && !s.disableModelInvocation)
+      .filter((s) => s.enabled && !s.disableModelInvocation && !s.isOverview)
       .map((s) => ({ name: s.name, description: skillCatalogDescription(s) }));
   }
 
@@ -173,10 +178,21 @@ export class FileSkillSource implements SkillSource {
   }
 }
 
+interface SkillFileCandidate {
+  file: string;
+  discoveryRoot: string;
+  relativePath: string;
+  packagePath?: string;
+  hasChildSkills: boolean;
+}
+
 function parseSkillFileLenient(
   raw: string,
-  path: string,
+  candidateOrPath: SkillFileCandidate | string,
 ): { skill?: LoadedSkill; diagnostics: SkillDiagnostic[] } {
+  const candidate =
+    typeof candidateOrPath === "string" ? candidateFromPath(candidateOrPath) : candidateOrPath;
+  const path = candidate.file;
   const diagnostics: SkillDiagnostic[] = [];
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
   if (!match) {
@@ -240,7 +256,7 @@ function parseSkillFileLenient(
   diagnostics.push(...lenientNameDiagnostics(parsed.name, parentName, path));
 
   return {
-    skill: loadedSkillFromParsed(parsed, body, raw, path),
+    skill: loadedSkillFromParsed(parsed, body, raw, candidate),
     diagnostics,
   };
 }
@@ -249,8 +265,11 @@ function loadedSkillFromParsed(
   parsed: z.infer<typeof LenientFrontmatterSchema>,
   body: string,
   raw: string,
-  path: string,
+  candidateOrPath: SkillFileCandidate | string,
 ): LoadedSkill {
+  const candidate =
+    typeof candidateOrPath === "string" ? candidateFromPath(candidateOrPath) : candidateOrPath;
+  const path = candidate.file;
   const rootDir = dirname(path);
   const execution = executionMode(parsed.execution, parsed.metadata, parsed.context);
   return {
@@ -280,6 +299,11 @@ function loadedSkillFromParsed(
     path,
     rootDir,
     resources: discoverResources(rootDir),
+    files: discoverPackageFiles(rootDir),
+    relativePath: candidate.relativePath,
+    packagePath: candidate.packagePath,
+    isOverview: candidate.hasChildSkills,
+    hasChildSkills: candidate.hasChildSkills,
     md5: createHash("md5").update(raw).digest("hex"),
   };
 }
@@ -325,27 +349,60 @@ function lenientNameDiagnostics(name: string, parentName: string, path: string):
   return diagnostics;
 }
 
-function findSkillFiles(root: string): string[] {
-  const files: string[] = [];
-  collectSkillFiles(root, files);
+function findSkillFiles(root: string): SkillFileCandidate[] {
+  const files: SkillFileCandidate[] = [];
+  collectSkillFiles(root, root, undefined, files);
   return files;
 }
 
-function collectSkillFiles(dir: string, out: string[]): void {
+function collectSkillFiles(
+  root: string,
+  dir: string,
+  packagePath: string | undefined,
+  out: SkillFileCandidate[],
+): boolean {
   const skillFile = join(dir, "SKILL.md");
-  if (existsSync(skillFile)) {
-    out.push(skillFile);
-    return;
-  }
+  const hasSkillFile = existsSync(skillFile);
+  const relativeDir = normalizeRelativePath(relative(root, dir)) || basename(dir);
+  const nextPackagePath = hasSkillFile ? relativeDir : packagePath;
+  let hasChildSkills = false;
 
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isDirectory() || shouldSkipDiscoveryDir(entry.name)) continue;
-    collectSkillFiles(join(dir, entry.name), out);
+    if (collectSkillFiles(root, join(dir, entry.name), nextPackagePath, out)) {
+      hasChildSkills = true;
+    }
   }
+
+  if (hasSkillFile) {
+    out.push({
+      file: skillFile,
+      discoveryRoot: root,
+      relativePath: relativeDir,
+      packagePath,
+      hasChildSkills,
+    });
+  }
+
+  return hasSkillFile || hasChildSkills;
 }
 
 function shouldSkipDiscoveryDir(name: string): boolean {
   return name === "node_modules" || name === ".git" || name === "dist" || name === ".next";
+}
+
+function candidateFromPath(path: string): SkillFileCandidate {
+  const rootDir = dirname(path);
+  return {
+    file: path,
+    discoveryRoot: rootDir,
+    relativePath: basename(rootDir),
+    hasChildSkills: false,
+  };
+}
+
+function normalizeRelativePath(path: string): string {
+  return path.replace(/\\/g, "/");
 }
 
 function parseFrontmatter(text: string): Record<string, unknown> {
@@ -511,6 +568,29 @@ function discoverResources(rootDir: string): SkillResources {
     references: listResourceFiles(rootDir, "references"),
     assets: listResourceFiles(rootDir, "assets"),
   };
+}
+
+function discoverPackageFiles(rootDir: string): string[] {
+  if (!existsSync(rootDir)) return [];
+  const files: string[] = [];
+  collectPackageFiles(rootDir, rootDir, files);
+  return files.sort();
+}
+
+function collectPackageFiles(rootDir: string, dir: string, out: string[]): void {
+  if (dir !== rootDir && existsSync(join(dir, "SKILL.md"))) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (shouldSkipDiscoveryDir(entry.name)) continue;
+      collectPackageFiles(rootDir, join(dir, entry.name), out);
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    const path = join(dir, entry.name);
+    const rel = relative(rootDir, path).replace(/\\/g, "/");
+    if (rel === "SKILL.md") continue;
+    out.push(rel);
+  }
 }
 
 function listResourceFiles(rootDir: string, dirName: "scripts" | "references" | "assets"): string[] {

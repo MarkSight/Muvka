@@ -37,6 +37,27 @@ export type SkillResourceEntry = {
   size: number;
 };
 
+export type SkillTreeNode = {
+  id: string;
+  label: string;
+  type: "directory" | "overview" | "skill" | "file";
+  path: string;
+  skillName?: string;
+  description?: string;
+  enabled?: boolean;
+  builtin?: boolean;
+  children: SkillTreeNode[];
+};
+
+type SkillTreeInput = LoadedSkill & {
+  builtin?: boolean;
+  files?: string[];
+  relativePath?: string;
+  packagePath?: string;
+  isOverview?: boolean;
+  hasChildSkills?: boolean;
+};
+
 export function userSkillsDir(): string {
   return join(dataRoot(), "skills");
 }
@@ -78,6 +99,80 @@ export function listSkills(): (LoadedSkill & { builtin: boolean })[] {
   return source.all().map((skill) => ({ ...skill, builtin: skill.path.startsWith(builtinDir) }));
 }
 
+export function buildSkillTree(skills: SkillTreeInput[]): SkillTreeNode[] {
+  const roots: SkillTreeNode[] = [];
+  const nodes = new Map<string, SkillTreeNode>();
+
+  function attachNode(id: string, label: string, type: SkillTreeNode["type"]): SkillTreeNode {
+    const existing = nodes.get(id);
+    if (existing) return existing;
+    const parentId = id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : "";
+    const parent = parentId ? nodes.get(parentId) : undefined;
+    const node: SkillTreeNode = { id, label, type, path: id, children: [] };
+    nodes.set(id, node);
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+    return node;
+  }
+
+  const ordered = [...skills].sort((a, b) =>
+    skillTreePath(a).localeCompare(skillTreePath(b)),
+  );
+  for (const skill of ordered) {
+    const parts = skillTreePath(skill).split("/").filter(Boolean);
+    let current = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      current = current ? `${current}/${parts[i]}` : parts[i] ?? "";
+      attachNode(current, parts[i] ?? current, "directory");
+    }
+
+    const id = parts.join("/") || skill.name;
+    const isOverview = !!skill.isOverview;
+    const node = attachNode(id, parts.at(-1) ?? skill.name, isOverview ? "overview" : "skill");
+    node.type = isOverview ? "overview" : "skill";
+    node.skillName = skill.name;
+    node.description = skill.description;
+    node.enabled = skill.enabled;
+    node.builtin = skill.builtin;
+
+    for (const file of skill.files ?? []) {
+      attachFileNode(node, file);
+    }
+  }
+
+  sortTree(roots);
+  return roots;
+}
+
+function skillTreePath(skill: SkillTreeInput): string {
+  return skill.relativePath ?? skill.name;
+}
+
+function attachFileNode(parent: SkillTreeNode, filePath: string): void {
+  const parts = filePath.split("/").filter(Boolean);
+  let currentParent = parent;
+  let currentId = parent.id;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] ?? "";
+    currentId = `${currentId}/${part}`;
+    const isFile = i === parts.length - 1;
+    let node = currentParent.children.find((child) => child.id === currentId);
+    if (!node) {
+      node = { id: currentId, label: part, type: isFile ? "file" : "directory", path: currentId, children: [] };
+      currentParent.children.push(node);
+    }
+    currentParent = node;
+  }
+}
+
+function sortTree(nodes: SkillTreeNode[]): void {
+  nodes.sort((a, b) => {
+    const typeRank = { overview: 0, skill: 1, directory: 2, file: 3 } as const;
+    return typeRank[a.type] - typeRank[b.type] || a.label.localeCompare(b.label);
+  });
+  for (const node of nodes) sortTree(node.children);
+}
+
 export function listSkillDiagnostics(): SkillDiagnostic[] {
   const source = new FileSkillSource(skillDiscoveryRoots());
   return source.diagnostics();
@@ -103,7 +198,7 @@ export function writeSkillResource(name: string, resourcePath: string, content: 
 
 export function listSkillResources(name: string): SkillResourceEntry[] {
   if (!SKILL_NAME_RE.test(name)) throw new Error(`Invalid skill name: ${name}`);
-  const skillDir = join(userSkillsDir(), name);
+  const skillDir = skillRootDirForName(name);
   const resources: SkillResourceEntry[] = [];
   for (const kind of SKILL_RESOURCE_DIRS) {
     const root = join(skillDir, kind);
@@ -162,7 +257,12 @@ function skillResourceFilePath(name: string, resourcePath: string): string {
     throw new Error(`Invalid skill resource path: ${resourcePath}`);
   }
 
-  return join(userSkillsDir(), name, ...parts);
+  return join(skillRootDirForName(name), ...parts);
+}
+
+function skillRootDirForName(name: string): string {
+  const source = new FileSkillSource(skillDiscoveryRoots());
+  return source.find(name)?.rootDir ?? join(userSkillsDir(), name);
 }
 
 export function setSkillEnabled(name: string, enabled: boolean): void {

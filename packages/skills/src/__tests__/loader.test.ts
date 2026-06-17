@@ -223,6 +223,25 @@ describe("FileSkillSource", () => {
     expect(source.find("test-skill")?.rootDir).toBe(nested);
   });
 
+  it("keeps scanning child skill packages when a parent directory has an overview SKILL.md", () => {
+    const root = mkdtempSync(join(tmpdir(), "mal-skills-"));
+    const library = join(root, "workspace-skills");
+    const child = join(library, "test-skill");
+    mkdirSync(child, { recursive: true });
+    writeFileSync(
+      join(library, "SKILL.md"),
+      "---\nname: workspace-skills\ndescription: Workspace skill library overview\n---\n\n# Overview",
+    );
+    writeFileSync(join(child, "SKILL.md"), SAMPLE);
+
+    const source = new FileSkillSource([root]);
+
+    expect(source.find("workspace-skills")?.isOverview).toBe(true);
+    expect(source.find("test-skill")?.isOverview).toBe(false);
+    expect(source.find("test-skill")?.packagePath).toBe("workspace-skills");
+    expect(source.index()).toEqual([{ name: "test-skill", description: "A test skill" }]);
+  });
+
   it("excludes skills that opt out of model-driven invocation from the catalog", () => {
     const root = mkdtempSync(join(tmpdir(), "mal-skills-"));
     mkdirSync(join(root, "yaml-skill"));

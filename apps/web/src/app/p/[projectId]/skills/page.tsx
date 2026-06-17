@@ -13,6 +13,11 @@ interface SkillMeta {
   enabled: boolean;
   builtin: boolean;
   searchText: string;
+  files?: string[];
+  relativePath?: string;
+  packagePath?: string;
+  isOverview?: boolean;
+  hasChildSkills?: boolean;
   allowedTools?: string[];
   disallowedTools?: string[];
   disableModelInvocation?: boolean;
@@ -42,6 +47,18 @@ interface SkillResourceEntry {
   size: number;
 }
 
+interface SkillTreeNode {
+  id: string;
+  label: string;
+  type: "directory" | "overview" | "skill" | "file";
+  path: string;
+  skillName?: string;
+  description?: string;
+  enabled?: boolean;
+  builtin?: boolean;
+  children: SkillTreeNode[];
+}
+
 /** System-level skill management: view, edit, create, enable/disable. */
 export default function SkillsPage() {
   const { t, locale } = useI18n();
@@ -53,10 +70,14 @@ export default function SkillsPage() {
   const [resourcePath, setResourcePath] = useState("references/notes.md");
   const [resourceContent, setResourceContent] = useState("");
   const [selectedResource, setSelectedResource] = useState<string | null>(null);
+  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
 
   const skills = useQuery({
     queryKey: ["skills"],
-    queryFn: () => api<{ skills: SkillMeta[]; diagnostics: SkillDiagnostic[] }>("/api/skills"),
+    queryFn: () =>
+      api<{ skills: SkillMeta[]; tree: SkillTreeNode[]; diagnostics: SkillDiagnostic[] }>(
+        "/api/skills",
+      ),
   });
 
   const toggle = useMutation({
@@ -112,6 +133,7 @@ export default function SkillsPage() {
     setEditing(name);
     setCreating(false);
     setSelectedResource(null);
+    setSelectedFilePath(null);
     setResourcePath("references/notes.md");
     setResourceContent("");
   }
@@ -123,8 +145,20 @@ export default function SkillsPage() {
     setEditing(null);
     setCreating(true);
     setSelectedResource(null);
+    setSelectedFilePath(null);
     setResourcePath("references/notes.md");
     setResourceContent("");
+  }
+
+  function selectTreeNode(node: SkillTreeNode) {
+    if (node.skillName) {
+      openEditor(node.skillName);
+      return;
+    }
+    if (node.type === "file") {
+      setSelectedFilePath(node.path);
+      return;
+    }
   }
 
   async function openResource(path: string) {
@@ -169,9 +203,14 @@ export default function SkillsPage() {
   }
 
   const normalizedFilter = filter.trim().toLowerCase();
-  const visible = (skills.data?.skills ?? []).filter(
-    (skill) => !normalizedFilter || skill.searchText.toLowerCase().includes(normalizedFilter),
+  const skillByName = new Map((skills.data?.skills ?? []).map((skill) => [skill.name, skill]));
+  const visibleTree = filterSkillTree(
+    skills.data?.tree ?? [],
+    normalizedFilter,
+    skillByName,
   );
+  const selectedSkill = editing ? skillByName.get(editing) : undefined;
+  const selectedDiagnostics = selectedSkill ? diagnosticsBySkill.get(selectedSkill.name) ?? [] : [];
 
   return (
     <div className="space-y-4">
@@ -237,113 +276,182 @@ export default function SkillsPage() {
         </div>
       )}
 
-      <div className="panel divide-y divide-edge">
-        {visible.map((skill) => {
-          const skillDiagnostics = diagnosticsBySkill.get(skill.name) ?? [];
-          const resourceCount =
-            (skill.resources?.scripts.length ?? 0) +
-            (skill.resources?.references.length ?? 0) +
-            (skill.resources?.assets.length ?? 0);
-          return (
-            <div key={skill.name}>
-              <div className="flex items-center gap-3 px-4 py-2">
-                <button
-                  type="button"
-                  className="text-sm font-medium text-white hover:text-accent"
-                  onClick={() => openEditor(skill.name)}
-                >
-                  {skill.name}
-                </button>
-                <span className="min-w-0 flex-1 truncate text-xs text-zinc-500">
-                  {skillDescription(skill.name, locale, skill.description)}
-                </span>
-                <span className="chip bg-zinc-800 text-zinc-400">
-                  {skillExecutionLabel(skill.execution, locale)}
-                </span>
-                <span className="chip bg-zinc-800 text-zinc-400">
-                  {skill.builtin ? t.builtin : t.custom}
-                </span>
-                {resourceCount > 0 && (
-                  <span className="chip bg-zinc-800 text-zinc-400">{resourceCount} resources</span>
-                )}
-                {skill.allowedTools?.length ? (
-                  <span className="chip bg-emerald-950/50 text-emerald-300">
-                    {skill.allowedTools.length} allowed
-                  </span>
-                ) : null}
-                {skill.disallowedTools?.length ? (
-                  <span className="chip bg-red-950/50 text-red-300">
-                    {skill.disallowedTools.length} blocked
-                  </span>
-                ) : null}
-                {skillDiagnostics.length > 0 && (
-                  <span className="chip bg-amber-950/50 text-amber-300">
-                    {skillDiagnostics.length} diagnostics
-                  </span>
-                )}
-                <label className="flex items-center gap-1.5 text-xs text-zinc-400">
-                  <input
-                    type="checkbox"
-                    checked={skill.enabled}
-                    onChange={(e) => toggle.mutate({ name: skill.name, enabled: e.target.checked })}
-                  />
-                  {t.enabled}
-                </label>
-              </div>
-              {editing === skill.name && (
-                <div className="space-y-2 border-t border-edge bg-zinc-950/30 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-medium text-white">{editing}</span>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={save.isPending}
-                        onClick={() => save.mutate()}
-                      >
-                        {t.save}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        onClick={() => {
-                          setEditing(null);
-                          setCreating(false);
-                        }}
-                      >
-                        {t.cancel}
-                      </button>
-                    </div>
+      <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+        <div className="panel p-2">
+          <div className="px-2 pb-2 text-xs font-medium text-zinc-400">Skill packages</div>
+          {visibleTree.length > 0 ? (
+            <SkillTree
+              nodes={visibleTree}
+              selectedSkill={editing}
+              selectedFilePath={selectedFilePath}
+              skillByName={skillByName}
+              onSelect={selectTreeNode}
+            />
+          ) : (
+            <p className="px-2 py-6 text-sm text-zinc-500">{t.empty}</p>
+          )}
+        </div>
+
+        <div className="panel min-w-0 p-3">
+          {selectedSkill ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-sm font-medium text-white">{selectedSkill.name}</span>
+                    <span className="chip bg-zinc-800 text-zinc-400">
+                      {selectedSkill.isOverview
+                        ? "overview"
+                        : skillExecutionLabel(selectedSkill.execution, locale)}
+                    </span>
+                    <span className="chip bg-zinc-800 text-zinc-400">
+                      {selectedSkill.builtin ? t.builtin : t.custom}
+                    </span>
                   </div>
-                  <SkillMetadata skill={skill} diagnostics={skillDiagnostics} />
-                  <SkillResourcesPanel
-                    resources={resources.data?.resources ?? []}
-                    selectedPath={selectedResource}
-                    resourcePath={resourcePath}
-                    resourceContent={resourceContent}
-                    loading={resources.isFetching}
-                    saving={saveResource.isPending}
-                    deleting={deleteResource.isPending}
-                    onOpen={openResource}
-                    onPathChange={setResourcePath}
-                    onContentChange={setResourceContent}
-                    onSave={() => saveResource.mutate()}
-                    onDelete={(path) => deleteResource.mutate(path)}
-                  />
-                  <textarea
-                    className="input h-[50vh] w-full font-mono text-xs leading-relaxed"
-                    value={raw}
-                    onChange={(e) => setRaw(e.target.value)}
-                  />
+                  <p className="mt-1 truncate text-xs text-zinc-500">
+                    {skillDescription(selectedSkill.name, locale, selectedSkill.description)}
+                  </p>
                 </div>
-              )}
+                <div className="flex shrink-0 items-center gap-2">
+                  {!selectedSkill.isOverview && (
+                    <label className="flex items-center gap-1.5 text-xs text-zinc-400">
+                      <input
+                        type="checkbox"
+                        checked={selectedSkill.enabled}
+                        onChange={(e) =>
+                          toggle.mutate({ name: selectedSkill.name, enabled: e.target.checked })
+                        }
+                      />
+                      {t.enabled}
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={save.isPending}
+                    onClick={() => save.mutate()}
+                  >
+                    {t.save}
+                  </button>
+                </div>
+              </div>
+              <SkillMetadata skill={selectedSkill} diagnostics={selectedDiagnostics} />
+              <SkillResourcesPanel
+                resources={resources.data?.resources ?? []}
+                selectedPath={selectedResource}
+                resourcePath={resourcePath}
+                resourceContent={resourceContent}
+                loading={resources.isFetching}
+                saving={saveResource.isPending}
+                deleting={deleteResource.isPending}
+                onOpen={openResource}
+                onPathChange={setResourcePath}
+                onContentChange={setResourceContent}
+                onSave={() => saveResource.mutate()}
+                onDelete={(path) => deleteResource.mutate(path)}
+              />
+              <textarea
+                className="input h-[50vh] w-full font-mono text-xs leading-relaxed"
+                value={raw}
+                onChange={(e) => setRaw(e.target.value)}
+              />
             </div>
-          );
-        })}
-        {visible.length === 0 && <p className="px-4 py-6 text-sm text-zinc-500">{t.empty}</p>}
+          ) : selectedFilePath ? (
+            <div className="space-y-2 text-sm">
+              <h2 className="font-medium text-white">{selectedFilePath}</h2>
+              <p className="text-xs text-zinc-500">
+                This file is part of the skill package tree. Select a SKILL.md node to edit skill
+                instructions and managed resources.
+              </p>
+            </div>
+          ) : (
+            <p className="px-2 py-6 text-sm text-zinc-500">Select a skill package or child skill.</p>
+          )}
+        </div>
       </div>
     </div>
   );
+}
+
+function filterSkillTree(
+  nodes: SkillTreeNode[],
+  filter: string,
+  skillByName: Map<string, SkillMeta>,
+): SkillTreeNode[] {
+  if (!filter) return nodes;
+  const out: SkillTreeNode[] = [];
+  for (const node of nodes) {
+    const skill = node.skillName ? skillByName.get(node.skillName) : undefined;
+    const children = filterSkillTree(node.children, filter, skillByName);
+    const text = [node.label, node.path, skill?.searchText, node.description]
+      .filter(Boolean)
+      .join("\n")
+      .toLowerCase();
+    if (text.includes(filter) || children.length > 0) out.push({ ...node, children });
+  }
+  return out;
+}
+
+function SkillTree({
+  nodes,
+  selectedSkill,
+  selectedFilePath,
+  skillByName,
+  onSelect,
+  depth = 0,
+}: {
+  nodes: SkillTreeNode[];
+  selectedSkill: string | null;
+  selectedFilePath: string | null;
+  skillByName: Map<string, SkillMeta>;
+  onSelect: (node: SkillTreeNode) => void;
+  depth?: number;
+}) {
+  return (
+    <div className="space-y-0.5">
+      {nodes.map((node) => {
+        const skill = node.skillName ? skillByName.get(node.skillName) : undefined;
+        const selected =
+          (node.skillName && node.skillName === selectedSkill) ||
+          (node.type === "file" && node.path === selectedFilePath);
+        return (
+          <div key={node.id}>
+            <button
+              type="button"
+              className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
+                selected ? "bg-accent/20 text-accent" : "text-zinc-400 hover:bg-zinc-900 hover:text-white"
+              }`}
+              style={{ paddingLeft: 8 + depth * 14 }}
+              onClick={() => onSelect(node)}
+            >
+              <span className="w-3 shrink-0 text-zinc-600">{treeSymbol(node.type)}</span>
+              <span className="min-w-0 flex-1 truncate">{node.label}</span>
+              {node.type === "skill" && skill && !skill.enabled && (
+                <span className="shrink-0 text-[10px] text-zinc-600">off</span>
+              )}
+            </button>
+            {node.children.length > 0 && (
+              <SkillTree
+                nodes={node.children}
+                selectedSkill={selectedSkill}
+                selectedFilePath={selectedFilePath}
+                skillByName={skillByName}
+                onSelect={onSelect}
+                depth={depth + 1}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function treeSymbol(type: SkillTreeNode["type"]): string {
+  if (type === "overview") return "#";
+  if (type === "skill") return "*";
+  if (type === "file") return "-";
+  return "/";
 }
 
 function encodeResourcePath(path: string): string {

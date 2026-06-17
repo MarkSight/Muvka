@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  buildSkillTree,
   deleteSkillResource,
   listSkillDiagnostics,
   listSkillResources,
@@ -49,6 +50,63 @@ describe("skills storage", () => {
     );
   });
 
+  it("builds an OpenClaw-style skill tree with overview, child skills, and package files", () => {
+    const tree = buildSkillTree([
+      {
+        name: "workspace-skills",
+        description: "Overview",
+        execution: "inject",
+        enabled: true,
+        version: 1,
+        instructions: "Overview",
+        path: join(root, "skills", "workspace-skills", "SKILL.md"),
+        rootDir: join(root, "skills", "workspace-skills"),
+        md5: "a",
+        resources: { scripts: [], references: [], assets: [] },
+        files: ["license.txt"],
+        relativePath: "workspace-skills",
+        isOverview: true,
+        hasChildSkills: true,
+      },
+      {
+        name: "child-skill",
+        description: "Child",
+        execution: "inject",
+        enabled: true,
+        version: 1,
+        instructions: "Child",
+        path: join(root, "skills", "workspace-skills", "child-skill", "SKILL.md"),
+        rootDir: join(root, "skills", "workspace-skills", "child-skill"),
+        md5: "b",
+        resources: { scripts: ["scripts/run.js"], references: [], assets: [] },
+        files: ["scripts/run.js", "notes.md"],
+        relativePath: "workspace-skills/child-skill",
+        packagePath: "workspace-skills",
+        isOverview: false,
+        hasChildSkills: false,
+      },
+    ]);
+
+    expect(tree).toEqual([
+      expect.objectContaining({
+        id: "workspace-skills",
+        type: "overview",
+        skillName: "workspace-skills",
+        children: expect.arrayContaining([
+          expect.objectContaining({
+            id: "workspace-skills/child-skill",
+            type: "skill",
+            skillName: "child-skill",
+          }),
+          expect.objectContaining({
+            id: "workspace-skills/license.txt",
+            type: "file",
+          }),
+        ]),
+      }),
+    ]);
+  });
+
   it("writes package resources under allowed skill resource directories", () => {
     const path = writeSkillResource("custom-skill", "references/schema.md", "# Schema");
 
@@ -71,6 +129,21 @@ describe("skills storage", () => {
       { kind: "assets", path: "assets/template.txt", size: 8 },
       { kind: "references", path: "references/schema.md", size: 8 },
       { kind: "scripts", path: "scripts/build.js", size: 10 },
+    ]);
+  });
+
+  it("lists resources for child skills inside an overview package directory", () => {
+    const skillDir = join(userSkillsDir(), "workspace-skills", "child-skill");
+    mkdirSync(join(skillDir, "scripts"), { recursive: true });
+    writeFileSync(
+      join(skillDir, "SKILL.md"),
+      "---\nname: child-skill\ndescription: Child skill\n---\n\nBody",
+      "utf8",
+    );
+    writeFileSync(join(skillDir, "scripts", "run.js"), "export {};");
+
+    expect(listSkillResources("child-skill")).toEqual([
+      { kind: "scripts", path: "scripts/run.js", size: 10 },
     ]);
   });
 

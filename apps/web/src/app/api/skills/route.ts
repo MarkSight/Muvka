@@ -1,16 +1,21 @@
 import { currentUserId } from "@/lib/server/auth";
-import { listSkillDiagnostics, listSkills, writeSkill } from "@/lib/server/skills";
+import { buildSkillTree, listSkillDiagnostics, listSkills, writeSkill } from "@/lib/server/skills";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
 export async function GET() {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const skills = listSkills().map(({ instructions, ...meta }) => ({
+  const loadedSkills = listSkills();
+  const skills = loadedSkills.map(({ instructions, ...meta }) => ({
     ...meta,
     searchText: [meta.name, meta.description, meta.execution, instructions].join("\n"),
   }));
-  return NextResponse.json({ skills, diagnostics: listSkillDiagnostics() });
+  return NextResponse.json({
+    skills,
+    tree: buildSkillTree(loadedSkills),
+    diagnostics: listSkillDiagnostics(),
+  });
 }
 
 const CreateBody = z.object({
