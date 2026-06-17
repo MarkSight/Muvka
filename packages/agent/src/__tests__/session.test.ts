@@ -9,6 +9,7 @@ import {
 } from "../compressor.js";
 import { AgentSession } from "../session.js";
 import type { Skill, SkillSource } from "../skills.js";
+import { renderSkillPackageInstructions, renderSkillPackageInstructionsAsync } from "../skills.js";
 import { FrozenPrompt } from "../systemPrompt.js";
 import { ToolRegistry, buildCoreTools } from "../toolRegistry.js";
 import type {
@@ -59,6 +60,21 @@ function fakeSkills(skills: Skill[]): SkillSource {
     find: (name) => skills.find((s) => s.name === name),
     index: () =>
       skills.filter((s) => s.enabled).map((s) => ({ name: s.name, description: s.description })),
+    readResource: async (name, resourcePath) => {
+      const skill = skills.find((s) => s.name === name);
+      if (!skill) return undefined;
+      const declared = [
+        ...(skill.resources?.scripts ?? []),
+        ...(skill.resources?.references ?? []),
+        ...(skill.resources?.assets ?? []),
+      ];
+      if (!declared.includes(resourcePath)) return undefined;
+      return {
+        skill: name,
+        path: resourcePath,
+        content: `resource:${name}:${resourcePath}`,
+      };
+    },
   };
 }
 
@@ -82,6 +98,8 @@ describe("FrozenPrompt", () => {
   it("is immutable and stable", () => {
     const p = makePrompt();
     expect(p.text).toContain("AVAILABLE SKILLS");
+    expect(p.text).toContain("invoke_skill");
+    expect(p.text).toContain("read_skill_resource");
     expect(Object.isFrozen(p)).toBe(true);
     expect(makePrompt().text).toBe(p.text); // deterministic build
   });
@@ -112,6 +130,86 @@ describe("core tools", () => {
       cancelled: 2,
     });
     expect(calls).toEqual(["one:tsk_1", "all"]);
+  });
+});
+
+describe("skill rendering", () => {
+  it("substitutes official skill arguments and skill directory variables", () => {
+    const skill: Skill = {
+      name: "fix-issue",
+      description: "Fix issues",
+      execution: "inject",
+      instructions:
+        "Fix $issue on $branch.\nFull: $ARGUMENTS\nFirst: $ARGUMENTS[0]\nShort: $1\nDir: ${CLAUDE_SKILL_DIR}\nPrice: \\$1.00",
+      arguments: ["issue", "branch"],
+      enabled: true,
+      version: 1,
+      rootDir: "/skills/fix-issue",
+    };
+
+    const rendered = renderSkillPackageInstructions(skill, "BUG-123 \"release branch\"");
+
+    expect(rendered).toContain("Fix BUG-123 on release branch.");
+    expect(rendered).toContain("Full: BUG-123 \"release branch\"");
+    expect(rendered).toContain("First: BUG-123");
+    expect(rendered).toContain("Short: release branch");
+    expect(rendered).toContain("Dir: /skills/fix-issue");
+    expect(rendered).toContain("Price: $1.00");
+  });
+
+  it("appends ARGUMENTS when an invoked skill receives arguments without a placeholder", () => {
+    const skill: Skill = {
+      name: "deploy",
+      description: "Deploy",
+      execution: "inject",
+      instructions: "Deploy the application.",
+      enabled: true,
+      version: 1,
+    };
+
+    expect(renderSkillPackageInstructions(skill, "staging")).toContain("ARGUMENTS: staging");
+  });
+
+  it("renders dynamic shell context before the skill reaches the model", async () => {
+    const commands: string[] = [];
+    const skill: Skill = {
+      name: "summarize-changes",
+      description: "Summarize changes",
+      execution: "inject",
+      instructions:
+        "## Current changes\n!`git diff HEAD`\nKEY=!`literal`\n```!\nnode --version\ngit status --short\n```\n",
+      enabled: true,
+      version: 1,
+      shell: "powershell",
+    };
+
+    const rendered = await renderSkillPackageInstructionsAsync(skill, undefined, async (command, context) => {
+      commands.push(`${context.shell}:${command}`);
+      return `output:${command.split(/\r?\n/)[0]}`;
+    });
+
+    expect(rendered).toContain("output:git diff HEAD");
+    expect(rendered).toContain("KEY=!`literal`");
+    expect(rendered).toContain("output:node --version");
+    expect(commands).toEqual([
+      "powershell:git diff HEAD",
+      "powershell:node --version\ngit status --short",
+    ]);
+  });
+
+  it("replaces dynamic shell context with a policy marker when no executor is provided", async () => {
+    const skill: Skill = {
+      name: "summarize-changes",
+      description: "Summarize changes",
+      execution: "inject",
+      instructions: "!`git diff HEAD`",
+      enabled: true,
+      version: 1,
+    };
+
+    await expect(renderSkillPackageInstructionsAsync(skill)).resolves.toContain(
+      "[shell command execution disabled by policy]",
+    );
   });
 });
 
@@ -177,6 +275,27 @@ describe("AgentSession", () => {
     expect(reply).toBe("hello!");
     // system prompt passed separately, identical on every call
     expect(llm.calls[0]?.system).toBe(makePrompt().text);
+  });
+
+  it("does not register skill tools when no model-invocable skills are available", () => {
+    const registry = makeRegistry();
+    new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: new FrozenPrompt({
+        rolePrompt: "You are the main creative agent.",
+        basePrompt: "Follow the rules.",
+        skillsIndex: [],
+      }),
+      llm: new FakeLlm([]),
+      tools: registry,
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    const toolNames = registry.serialize().map((tool) => tool.name);
+    expect(toolNames).not.toContain("invoke_skill");
+    expect(toolNames).not.toContain("read_skill_resource");
   });
 
   it("adds per-turn context to provider calls without storing it in visible history", async () => {
@@ -391,6 +510,97 @@ describe("AgentSession", () => {
     expect(toolIdx).toBeGreaterThan(-1);
     expect(injIdx).toBeGreaterThan(toolIdx); // ordering preserved for strict providers
     expect(history[injIdx]?.systemInjected).toBe(true);
+  });
+
+  it("injects skill package context for relative resource loading", async () => {
+    const skill: Skill = {
+      name: "pdf-processing",
+      description: "Extract PDFs",
+      execution: "inject",
+      instructions: "Use scripts/extract.py. Read references/forms.md only for forms.",
+      enabled: true,
+      version: 1,
+      rootDir: "/skills/pdf-processing",
+      resources: {
+        scripts: ["scripts/extract.py"],
+        references: ["references/forms.md"],
+        assets: ["assets/template.md"],
+      },
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "pdf-processing", task: "extract this PDF" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "pdf extracted", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+
+    await session.send("extract this PDF");
+
+    const injection = session.history.find(
+      (m) => m.systemInjected && m.content.includes("Use scripts/extract.py"),
+    );
+    expect(injection?.content).toContain("Skill root: /skills/pdf-processing");
+    expect(injection?.content).toContain("Resolve relative paths against the skill root");
+    expect(injection?.content).toContain("scripts/extract.py");
+    expect(injection?.content).toContain("references/forms.md");
+    expect(injection?.content).toContain("assets/template.md");
+  });
+
+  it("lets the agent read declared skill resources on demand", async () => {
+    const skill: Skill = {
+      name: "pdf-processing",
+      description: "Extract PDFs",
+      execution: "inject",
+      instructions: "Read references/forms.md only for form tasks.",
+      enabled: true,
+      version: 1,
+      resources: { scripts: [], references: ["references/forms.md"], assets: [] },
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "read_skill_resource",
+            arguments: { skill_name: "pdf-processing", path: "references/forms.md" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "read it", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+
+    await session.send("load the form reference");
+
+    const toolResult = session.history.find((m) => m.role === "tool" && m.toolName === "read_skill_resource");
+    expect(toolResult?.content).toContain("resource:pdf-processing:references/forms.md");
   });
 
   it("invoke_skill (subagent) isolates skill messages from the main history", async () => {

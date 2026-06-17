@@ -17,17 +17,49 @@ import type { ToolDef } from "./types.js";
 export interface Skill {
   name: string;
   description: string;
+  license?: string;
+  compatibility?: string;
+  metadata?: Record<string, unknown>;
+  allowedTools?: string[];
+  disallowedTools?: string[];
+  whenToUse?: string;
+  argumentHint?: string;
+  arguments?: string[];
+  userInvocable?: boolean;
+  context?: string;
+  agent?: string;
+  model?: string;
+  effort?: string;
+  paths?: string[];
+  shell?: "bash" | "powershell";
+  hooks?: unknown;
+  disableModelInvocation?: boolean;
   /** inject: expand into the main conversation; subagent: isolated run */
   execution: "inject" | "subagent";
   instructions: string;
   enabled: boolean;
   version: number;
+  rootDir?: string;
+  resources?: SkillResources;
+}
+
+export interface SkillResources {
+  scripts: string[];
+  references: string[];
+  assets: string[];
 }
 
 export interface SkillSource {
   find(name: string): Skill | undefined;
   /** enabled skills only — feeds the system prompt skills index */
   index(): { name: string; description: string }[];
+  readResource?(name: string, path: string): Promise<SkillResourceRead | undefined>;
+}
+
+export interface SkillResourceRead {
+  skill: string;
+  path: string;
+  content: string;
 }
 
 /**
@@ -51,21 +83,237 @@ export function buildInvokeSkillTool(skills: SkillSource): ToolDef<any> {
     parameters: z.object({
       skill_name: z.string().describe("Name of the skill, e.g. 'story-skeleton'"),
       task: z.string().describe("The concrete task to pass to the skill"),
+      arguments: z.string().optional().describe("Optional user-style arguments for skill placeholders"),
     }),
     execute: async (args, ctx) => {
       const skill = skills.find(args.skill_name);
       if (!skill) return { error: `Skill not found: ${args.skill_name}` };
       if (!skill.enabled) return { error: `Skill is disabled: ${args.skill_name}` };
 
+      const instructions = await renderSkillPackageInstructionsAsync(
+        skill,
+        args.arguments,
+        ctx.runSkillShellCommand,
+      );
+
       if (skill.execution === "subagent") {
-        const result = await ctx.runSubagent(skill.instructions, args.task);
+        const result = await ctx.runSubagent(instructions, args.task);
         return { skill: skill.name, mode: "subagent", result };
       }
 
-      ctx.enqueueInjection(skill.instructions, args.task);
+      ctx.enqueueInjection(instructions, args.task);
       return `Skill '${skill.name}' instructions expanded. Proceed to execute the task.`;
     },
   };
+}
+
+export function buildReadSkillResourceTool(skills: SkillSource): ToolDef<any> {
+  return {
+    name: "read_skill_resource",
+    description:
+      "Read a declared bundled resource from a skill package. Use only for relative paths listed in that skill's resources.",
+    parameters: z.object({
+      skill_name: z.string().describe("Name of the skill package"),
+      path: z.string().describe("Relative resource path, e.g. 'references/schema.md'"),
+    }),
+    execute: async (args) => {
+      if (!skills.readResource) {
+        return { error: "Skill resource reading is not supported by this source" };
+      }
+      const result = await skills.readResource(args.skill_name, args.path);
+      if (!result) {
+        return { error: `Skill resource not found or not declared: ${args.skill_name}/${args.path}` };
+      }
+      return result;
+    },
+  };
+}
+
+export function renderSkillPackageInstructions(skill: Skill, argumentsText?: string): string {
+  const instructions = renderSkillInstructions(skill, argumentsText);
+  const sections = [`# ${skill.name}`, instructions];
+  const packageContext = skillPackageContext(skill);
+  if (packageContext) sections.splice(1, 0, packageContext);
+  return sections.filter(Boolean).join("\n\n");
+}
+
+export async function renderSkillPackageInstructionsAsync(
+  skill: Skill,
+  argumentsText?: string,
+  runShellCommand?: SkillShellCommandRunner,
+): Promise<string> {
+  const rendered = renderSkillPackageInstructions(skill, argumentsText);
+  return expandDynamicShellContext(rendered, skill, runShellCommand);
+}
+
+export type SkillShellCommandRunner = (
+  command: string,
+  context: { skill: string; shell: "bash" | "powershell"; rootDir?: string },
+) => Promise<string>;
+
+function renderSkillInstructions(skill: Skill, argumentsText: string | undefined): string {
+  let instructions = skill.instructions.trim();
+  instructions = instructions.replace(/\$\{CLAUDE_SKILL_DIR\}/g, skill.rootDir ?? "");
+
+  if (!argumentsText) return unescapeDollarPlaceholders(instructions);
+
+  const args = tokenizeSkillArguments(argumentsText);
+  const hadArgumentsPlaceholder =
+    /(^|[^\\])\$ARGUMENTS(?:\[\d+\])?/.test(instructions) ||
+    /(^|[^\\])\$\d+/.test(instructions) ||
+    (skill.arguments ?? []).some((name) =>
+      new RegExp(`(^|[^\\\\])\\$${escapeRegExp(name)}\\b`).test(instructions),
+    );
+
+  instructions = replaceUnescaped(instructions, /\$ARGUMENTS\[(\d+)\]/g, (_match, index) => {
+    return args[Number(index)] ?? "";
+  });
+  instructions = replaceUnescaped(instructions, /\$ARGUMENTS/g, () => argumentsText);
+  instructions = replaceUnescaped(instructions, /\$(\d+)/g, (_match, index) => {
+    return args[Number(index)] ?? "";
+  });
+
+  for (const [index, name] of (skill.arguments ?? []).entries()) {
+    instructions = replaceUnescaped(
+      instructions,
+      new RegExp(`\\$${escapeRegExp(name)}\\b`, "g"),
+      () => args[index] ?? "",
+    );
+  }
+
+  instructions = unescapeDollarPlaceholders(instructions);
+  if (!hadArgumentsPlaceholder) instructions = `${instructions}\n\nARGUMENTS: ${argumentsText}`;
+  return instructions;
+}
+
+function replaceUnescaped(
+  text: string,
+  pattern: RegExp,
+  replacement: (...match: string[]) => string,
+): string {
+  return text.replace(pattern, (...args) => {
+    const match = args[0] as string;
+    const offset = args[args.length - 2] as number;
+    if (offset > 0 && text[offset - 1] === "\\") return match;
+    return replacement(...(args.slice(0, -2) as string[]));
+  });
+}
+
+function unescapeDollarPlaceholders(text: string): string {
+  return text.replace(/\\(\$(?:ARGUMENTS(?:\[\d+\])?|\d+|[A-Za-z_][A-Za-z0-9_]*))/g, "$1");
+}
+
+function tokenizeSkillArguments(text: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] ?? "";
+    if ((ch === '"' || ch === "'") && !quote) {
+      quote = ch;
+      continue;
+    }
+    if (ch === quote) {
+      quote = null;
+      continue;
+    }
+    if (/\s/.test(ch) && !quote) {
+      if (current) args.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current) args.push(current);
+  return args;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+async function expandDynamicShellContext(
+  text: string,
+  skill: Skill,
+  runShellCommand: SkillShellCommandRunner | undefined,
+): Promise<string> {
+  const shell = skill.shell ?? "bash";
+  const context = { skill: skill.name, shell, rootDir: skill.rootDir };
+  const lines = text.split(/\r?\n/);
+  const rendered: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    if (line.trim() === "```!") {
+      const commandLines: string[] = [];
+      i++;
+      while (i < lines.length && (lines[i] ?? "").trim() !== "```") {
+        commandLines.push(lines[i] ?? "");
+        i++;
+      }
+      rendered.push(await runSkillCommand(commandLines.join("\n"), context, runShellCommand));
+      continue;
+    }
+    rendered.push(await expandInlineShellContext(line, context, runShellCommand));
+  }
+
+  return rendered.join("\n");
+}
+
+async function expandInlineShellContext(
+  line: string,
+  context: { skill: string; shell: "bash" | "powershell"; rootDir?: string },
+  runShellCommand: SkillShellCommandRunner | undefined,
+): Promise<string> {
+  const matches = [...line.matchAll(/(^|\s)!`([^`]+)`/g)];
+  if (matches.length === 0) return line;
+
+  let out = "";
+  let cursor = 0;
+  for (const match of matches) {
+    const full = match[0] ?? "";
+    const prefix = match[1] ?? "";
+    const command = match[2] ?? "";
+    const index = match.index ?? 0;
+    out += line.slice(cursor, index) + prefix;
+    out += await runSkillCommand(command, context, runShellCommand);
+    cursor = index + full.length;
+  }
+  out += line.slice(cursor);
+  return out;
+}
+
+async function runSkillCommand(
+  command: string,
+  context: { skill: string; shell: "bash" | "powershell"; rootDir?: string },
+  runShellCommand: SkillShellCommandRunner | undefined,
+): Promise<string> {
+  if (!runShellCommand) return "[shell command execution disabled by policy]";
+  return runShellCommand(command, context);
+}
+
+function skillPackageContext(skill: Skill): string {
+  const lines: string[] = [];
+  if (skill.rootDir) {
+    lines.push(`Skill root: ${skill.rootDir}`);
+    lines.push("Resolve relative paths against the skill root when loading bundled resources.");
+  }
+
+  const resources = skill.resources;
+  if (resources) {
+    appendResourceList(lines, "scripts", resources.scripts);
+    appendResourceList(lines, "references", resources.references);
+    appendResourceList(lines, "assets", resources.assets);
+  }
+
+  if (lines.length === 0) return "";
+  return ["## Skill Package", ...lines].join("\n");
+}
+
+function appendResourceList(lines: string[], label: string, files: string[]): void {
+  if (files.length === 0) return;
+  lines.push(`${label}:`);
+  for (const file of files) lines.push(`- ${file}`);
 }
 
 /** Frame injected skill instructions so the model treats them as a scoped task. */

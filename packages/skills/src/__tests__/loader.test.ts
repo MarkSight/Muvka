@@ -14,14 +14,108 @@ execution: subagent
 
 Do the thing.`;
 
+const STANDARD_SAMPLE = `---
+name: standard-skill
+description: Extracts text and tables from PDFs. Use when the user mentions PDFs, forms, or document extraction.
+license: Apache-2.0
+compatibility: Requires Python 3.14+ and uv
+allowed-tools: Bash(python *) Read
+metadata:
+  author: example-org
+  version: "1.0"
+  markartland.execution: subagent
+---
+
+# Instructions
+
+Use scripts/extract.py for extraction.
+Read references/forms.md when filling forms.`;
+
+const YAML_SAMPLE = `---
+name: yaml-skill
+description: "Review PRs: summarize changes, risks, and tests"
+when_to_use: Use when the user asks for a PR summary or risk review.
+argument-hint: "[pr-number]"
+context: fork
+agent: Explore
+arguments: [issue, branch]
+user-invocable: false
+allowed-tools: [Read, "Bash(gh *)"]
+disallowed-tools: AskUserQuestion
+model: opus
+effort: high
+paths: "apps/web/**, packages/agent/**"
+shell: powershell
+compatibility: |
+  Requires git.
+  Requires gh for pull request metadata.
+metadata:
+  author: example-org
+  markartland:
+    execution: subagent
+disable-model-invocation: true
+---
+
+# Instructions
+
+Review the pull request.`;
+
 describe("parseSkillFile", () => {
   it("parses frontmatter and body", () => {
-    const skill = parseSkillFile(SAMPLE, "/x/SKILL.md");
+    const skill = parseSkillFile(SAMPLE, "/x/test-skill/SKILL.md");
     expect(skill.name).toBe("test-skill");
     expect(skill.execution).toBe("subagent");
     expect(skill.enabled).toBe(true);
     expect(skill.instructions).toContain("Do the thing.");
     expect(skill.md5).toHaveLength(32);
+  });
+
+  it("parses official Agent Skills frontmatter fields", () => {
+    const skill = parseSkillFile(STANDARD_SAMPLE, "/x/standard-skill/SKILL.md");
+    expect(skill.name).toBe("standard-skill");
+    expect(skill.description).toContain("PDFs");
+    expect(skill.license).toBe("Apache-2.0");
+    expect(skill.compatibility).toBe("Requires Python 3.14+ and uv");
+    expect(skill.allowedTools).toEqual(["Bash(python *)", "Read"]);
+    expect(skill.metadata).toEqual({
+      author: "example-org",
+      version: "1.0",
+      "markartland.execution": "subagent",
+    });
+    expect(skill.execution).toBe("subagent");
+  });
+
+  it("parses YAML frontmatter with quoted colons, block scalars, and nested maps", () => {
+    const skill = parseSkillFile(YAML_SAMPLE, "/x/yaml-skill/SKILL.md");
+    expect(skill.description).toBe("Review PRs: summarize changes, risks, and tests");
+    expect(skill.whenToUse).toBe("Use when the user asks for a PR summary or risk review.");
+    expect(skill.argumentHint).toBe("[pr-number]");
+    expect(skill.context).toBe("fork");
+    expect(skill.agent).toBe("Explore");
+    expect(skill.arguments).toEqual(["issue", "branch"]);
+    expect(skill.userInvocable).toBe(false);
+    expect(skill.allowedTools).toEqual(["Read", "Bash(gh *)"]);
+    expect(skill.disallowedTools).toEqual(["AskUserQuestion"]);
+    expect(skill.model).toBe("opus");
+    expect(skill.effort).toBe("high");
+    expect(skill.paths).toEqual(["apps/web/**", "packages/agent/**"]);
+    expect(skill.shell).toBe("powershell");
+    expect(skill.compatibility).toBe("Requires git.\nRequires gh for pull request metadata.\n");
+    expect(skill.metadata).toEqual({
+      author: "example-org",
+      markartland: { execution: "subagent" },
+    });
+    expect(skill.execution).toBe("subagent");
+    expect(skill.disableModelInvocation).toBe(true);
+  });
+
+  it("rejects names that do not match the parent directory", () => {
+    expect(() => parseSkillFile(SAMPLE, "/x/other-name/SKILL.md")).toThrow(/parent directory/i);
+  });
+
+  it("rejects names that violate the Agent Skills naming rules", () => {
+    const raw = SAMPLE.replace("test-skill", "bad--skill");
+    expect(() => parseSkillFile(raw, "/x/bad--skill/SKILL.md")).toThrow(/name/i);
   });
 
   it("rejects files without frontmatter", () => {
@@ -44,11 +138,153 @@ describe("FileSkillSource", () => {
     expect(source.index()).toEqual([]);
   });
 
+  it("discovers bundled resources for progressive disclosure", () => {
+    const root = mkdtempSync(join(tmpdir(), "mal-skills-"));
+    const skillDir = join(root, "standard-skill");
+    mkdirSync(join(skillDir, "scripts"), { recursive: true });
+    mkdirSync(join(skillDir, "references"), { recursive: true });
+    mkdirSync(join(skillDir, "assets"), { recursive: true });
+    writeFileSync(join(skillDir, "SKILL.md"), STANDARD_SAMPLE);
+    writeFileSync(join(skillDir, "scripts", "extract.py"), "print('ok')");
+    writeFileSync(join(skillDir, "references", "forms.md"), "# Forms");
+    writeFileSync(join(skillDir, "assets", "template.md"), "# Template");
+
+    const source = new FileSkillSource([root]);
+    const skill = source.find("standard-skill");
+
+    expect(skill?.rootDir).toBe(skillDir);
+    expect(skill?.resources.scripts).toEqual(["scripts/extract.py"]);
+    expect(skill?.resources.references).toEqual(["references/forms.md"]);
+    expect(skill?.resources.assets).toEqual(["assets/template.md"]);
+  });
+
+  it("reads only declared resources and rejects path traversal", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mal-skills-"));
+    const skillDir = join(root, "standard-skill");
+    mkdirSync(join(skillDir, "references"), { recursive: true });
+    writeFileSync(join(skillDir, "SKILL.md"), STANDARD_SAMPLE);
+    writeFileSync(join(skillDir, "references", "forms.md"), "# Forms");
+    writeFileSync(join(skillDir, "hidden.md"), "# Hidden");
+
+    const source = new FileSkillSource([root]);
+
+    await expect(source.readResource("standard-skill", "references/forms.md")).resolves.toEqual({
+      skill: "standard-skill",
+      path: "references/forms.md",
+      content: "# Forms",
+    });
+    await expect(source.readResource("standard-skill", "hidden.md")).resolves.toBeUndefined();
+    await expect(source.readResource("standard-skill", "../standard-skill/hidden.md")).resolves.toBeUndefined();
+  });
+
+  it("lets later roots shadow earlier roots by skill name", () => {
+    const builtin = mkdtempSync(join(tmpdir(), "mal-builtin-skills-"));
+    const user = mkdtempSync(join(tmpdir(), "mal-user-skills-"));
+    mkdirSync(join(builtin, "test-skill"));
+    mkdirSync(join(user, "test-skill"));
+    writeFileSync(join(builtin, "test-skill", "SKILL.md"), SAMPLE);
+    writeFileSync(
+      join(user, "test-skill", "SKILL.md"),
+      SAMPLE.replace("A test skill", "User shadow skill"),
+    );
+
+    const source = new FileSkillSource([builtin, user]);
+
+    expect(source.find("test-skill")?.description).toBe("User shadow skill");
+  });
+
+  it("discovers nested skill packages under a root", () => {
+    const root = mkdtempSync(join(tmpdir(), "mal-skills-"));
+    const nested = join(root, "packages", "web", ".claude", "skills", "test-skill");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, "SKILL.md"), SAMPLE);
+
+    const source = new FileSkillSource([root]);
+
+    expect(source.find("test-skill")?.rootDir).toBe(nested);
+  });
+
+  it("excludes skills that opt out of model-driven invocation from the catalog", () => {
+    const root = mkdtempSync(join(tmpdir(), "mal-skills-"));
+    mkdirSync(join(root, "yaml-skill"));
+    writeFileSync(join(root, "yaml-skill", "SKILL.md"), YAML_SAMPLE);
+
+    const source = new FileSkillSource([root]);
+
+    expect(source.find("yaml-skill")?.enabled).toBe(true);
+    expect(source.index()).toEqual([]);
+  });
+
+  it("appends when_to_use to the model-facing catalog entry", () => {
+    const root = mkdtempSync(join(tmpdir(), "mal-skills-"));
+    mkdirSync(join(root, "yaml-skill"));
+    writeFileSync(
+      join(root, "yaml-skill", "SKILL.md"),
+      YAML_SAMPLE.replace("disable-model-invocation: true\n", ""),
+    );
+
+    const source = new FileSkillSource([root]);
+
+    expect(source.index()).toEqual([
+      {
+        name: "yaml-skill",
+        description:
+          "Review PRs: summarize changes, risks, and tests\nUse when the user asks for a PR summary or risk review.",
+      },
+    ]);
+  });
+
   it("loads the builtin library", () => {
     const source = new FileSkillSource([join(__dirname, "..", "..", "library")]);
     const names = source.all().map((s) => s.name);
     expect(names).toContain("story-skeleton");
     expect(names).toContain("video-prompt");
     expect(names.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it("loads cosmetically invalid skills leniently and records diagnostics", () => {
+    const root = mkdtempSync(join(tmpdir(), "mal-skills-"));
+    const mismatchDir = join(root, "directory-name");
+    const longName =
+      "this-skill-name-is-longer-than-sixty-four-characters-but-still-loads";
+    mkdirSync(mismatchDir, { recursive: true });
+    mkdirSync(join(root, longName), { recursive: true });
+    writeFileSync(
+      join(mismatchDir, "SKILL.md"),
+      SAMPLE.replace("test-skill", "frontmatter-name"),
+    );
+    writeFileSync(join(root, longName, "SKILL.md"), SAMPLE.replace("test-skill", longName));
+
+    const source = new FileSkillSource([root]);
+
+    expect(source.find("frontmatter-name")?.rootDir).toBe(mismatchDir);
+    expect(source.find(longName)?.description).toBe("A test skill");
+    expect(source.diagnostics()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "name_directory_mismatch", severity: "warning" }),
+        expect.objectContaining({ code: "name_too_long", severity: "warning" }),
+      ]),
+    );
+  });
+
+  it("skips undisclosable skills and records diagnostics instead of failing reload", () => {
+    const root = mkdtempSync(join(tmpdir(), "mal-skills-"));
+    const skillDir = join(root, "missing-description");
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(
+      join(skillDir, "SKILL.md"),
+      "---\nname: missing-description\n---\n\nNo description.",
+    );
+
+    const source = new FileSkillSource([root]);
+
+    expect(source.find("missing-description")).toBeUndefined();
+    expect(source.diagnostics()).toEqual([
+      expect.objectContaining({
+        code: "missing_description",
+        severity: "error",
+        path: join(skillDir, "SKILL.md"),
+      }),
+    ]);
   });
 });

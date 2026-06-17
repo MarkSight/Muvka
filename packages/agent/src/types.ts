@@ -67,6 +67,11 @@ export interface ToolContext {
   enqueueInjection: (instructions: string, task: string) => void;
   /** run a task in an isolated subagent and return its final text */
   runSubagent: (systemPrompt: string, task: string) => Promise<string>;
+  /** optional host-provided executor for skill dynamic context placeholders */
+  runSkillShellCommand?: (
+    command: string,
+    context: { skill: string; shell: "bash" | "powershell"; rootDir?: string },
+  ) => Promise<string>;
 }
 
 /**

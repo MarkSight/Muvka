@@ -9,7 +9,7 @@ import {
   recentTail,
 } from "./compressor.js";
 import type { SkillSource } from "./skills.js";
-import { buildInvokeSkillTool, frameInjection } from "./skills.js";
+import { buildInvokeSkillTool, buildReadSkillResourceTool, frameInjection } from "./skills.js";
 import type { FrozenPrompt } from "./systemPrompt.js";
 import type { ToolRegistry } from "./toolRegistry.js";
 import type {
@@ -113,7 +113,10 @@ export class AgentSession {
     this.llmTimeoutMs = opts.llmTimeoutMs ?? 180_000;
     this.onEvent = opts.onEvent;
 
-    this.tools.register(buildInvokeSkillTool(this.skills));
+    if (this.skills.index().length > 0) {
+      this.tools.register(buildInvokeSkillTool(this.skills));
+      this.tools.register(buildReadSkillResourceTool(this.skills));
+    }
     this.messages = [{ role: "system", content: this.prompt.text }];
   }
 

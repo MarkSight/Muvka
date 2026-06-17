@@ -1,8 +1,21 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 import { dataRoot, normalizeStoredRef, skillRegistry } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
-import { FileSkillSource, type LoadedSkill, builtinLibraryDir } from "@markartland/skills";
+import {
+  FileSkillSource,
+  type LoadedSkill,
+  builtinLibraryDir,
+  parseSkillFile,
+} from "@markartland/skills";
 import { eq } from "drizzle-orm";
 import { serverContext } from "./context";
 
@@ -14,6 +27,14 @@ import { serverContext } from "./context";
  */
 
 const globalRef = globalThis as unknown as { __malSkills?: FileSkillSource };
+const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SKILL_RESOURCE_DIRS = new Set(["scripts", "references", "assets"]);
+
+export type SkillResourceEntry = {
+  kind: "scripts" | "references" | "assets";
+  path: string;
+  size: number;
+};
 
 export function userSkillsDir(): string {
   return join(dataRoot(), "skills");
@@ -51,10 +72,83 @@ export function listSkills(): (LoadedSkill & { builtin: boolean })[] {
 /** Write (create or shadow-edit) a skill into the user skills dir. */
 export function writeSkill(name: string, raw: string): void {
   const dir = join(userSkillsDir(), name);
+  parseSkillFile(raw, join(dir, "SKILL.md"));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "SKILL.md"), raw, "utf8");
   skillSource().reload();
   applyPersistedEnablement(skillSource());
+}
+
+export function writeSkillResource(name: string, resourcePath: string, content: string): string {
+  const path = skillResourceFilePath(name, resourcePath);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content, "utf8");
+  globalRef.__malSkills?.reload();
+  return path;
+}
+
+export function listSkillResources(name: string): SkillResourceEntry[] {
+  if (!SKILL_NAME_RE.test(name)) throw new Error(`Invalid skill name: ${name}`);
+  const skillDir = join(userSkillsDir(), name);
+  const resources: SkillResourceEntry[] = [];
+  for (const kind of SKILL_RESOURCE_DIRS) {
+    const root = join(skillDir, kind);
+    if (!existsSync(root)) continue;
+    collectResourceEntries(root, kind as SkillResourceEntry["kind"], kind, resources);
+  }
+  return resources.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+export function readSkillResource(name: string, resourcePath: string): string | null {
+  const path = skillResourceFilePath(name, resourcePath);
+  if (!existsSync(path) || !statSync(path).isFile()) return null;
+  return readFileSync(path, "utf8");
+}
+
+export function deleteSkillResource(name: string, resourcePath: string): boolean {
+  const path = skillResourceFilePath(name, resourcePath);
+  if (!existsSync(path) || !statSync(path).isFile()) return false;
+  rmSync(path);
+  globalRef.__malSkills?.reload();
+  return true;
+}
+
+function collectResourceEntries(
+  dir: string,
+  kind: SkillResourceEntry["kind"],
+  prefix: string,
+  resources: SkillResourceEntry[],
+): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const absolute = join(dir, entry.name);
+    const resourcePath = `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      collectResourceEntries(absolute, kind, resourcePath, resources);
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    resources.push({ kind, path: resourcePath.replace(/\\/g, "/"), size: statSync(absolute).size });
+  }
+}
+
+function skillResourceFilePath(name: string, resourcePath: string): string {
+  if (!SKILL_NAME_RE.test(name)) throw new Error(`Invalid skill name: ${name}`);
+  if (!resourcePath || isAbsolute(resourcePath)) {
+    throw new Error(`Invalid skill resource path: ${resourcePath}`);
+  }
+
+  const normalized = normalize(resourcePath).replace(/\\/g, "/");
+  const parts = normalized.split("/").filter(Boolean);
+  if (
+    parts.length < 2 ||
+    normalized.startsWith("../") ||
+    normalized.includes("/../") ||
+    !SKILL_RESOURCE_DIRS.has(parts[0] ?? "")
+  ) {
+    throw new Error(`Invalid skill resource path: ${resourcePath}`);
+  }
+
+  return join(userSkillsDir(), name, ...parts);
 }
 
 export function setSkillEnabled(name: string, enabled: boolean): void {

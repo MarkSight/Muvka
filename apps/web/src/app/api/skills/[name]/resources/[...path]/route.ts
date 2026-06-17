@@ -1,0 +1,66 @@
+import { currentUserId } from "@/lib/server/auth";
+import {
+  deleteSkillResource,
+  readSkillResource,
+  writeSkillResource,
+} from "@/lib/server/skills";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+type Params = { params: Promise<{ name: string; path: string[] }> };
+
+const PutBody = z.object({ content: z.string() });
+
+function resourcePath(parts: string[]): string {
+  return parts.join("/");
+}
+
+export async function GET(_req: Request, ctx: Params) {
+  const userId = await currentUserId();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const { name, path } = await ctx.params;
+  try {
+    const content = readSkillResource(name, resourcePath(path));
+    if (content === null) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    return NextResponse.json({ content });
+  } catch (err) {
+    return NextResponse.json(
+      { error: "invalid_resource", message: err instanceof Error ? err.message : "Invalid resource" },
+      { status: 400 },
+    );
+  }
+}
+
+export async function PUT(req: Request, ctx: Params) {
+  const userId = await currentUserId();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const { name, path } = await ctx.params;
+  const parsed = PutBody.safeParse(await req.json());
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  try {
+    writeSkillResource(name, resourcePath(path), parsed.data.content);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { error: "invalid_resource", message: err instanceof Error ? err.message : "Invalid resource" },
+      { status: 400 },
+    );
+  }
+}
+
+export async function DELETE(_req: Request, ctx: Params) {
+  const userId = await currentUserId();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const { name, path } = await ctx.params;
+  try {
+    if (!deleteSkillResource(name, resourcePath(path))) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { error: "invalid_resource", message: err instanceof Error ? err.message : "Invalid resource" },
+      { status: 400 },
+    );
+  }
+}

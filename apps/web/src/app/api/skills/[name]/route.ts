@@ -28,7 +28,14 @@ export async function PUT(req: Request, ctx: Params) {
   if (!/^---\n[\s\S]*?\n---/.test(parsed.data.raw)) {
     return NextResponse.json({ error: "missing_frontmatter" }, { status: 400 });
   }
-  writeSkill(name, parsed.data.raw);
+  try {
+    writeSkill(name, parsed.data.raw);
+  } catch (err) {
+    return NextResponse.json(
+      { error: "invalid_skill", message: err instanceof Error ? err.message : "Invalid skill" },
+      { status: 400 },
+    );
+  }
   return NextResponse.json({ ok: true });
 }
 

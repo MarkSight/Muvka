@@ -27,6 +27,13 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { name, description, execution, instructions } = parsed.data;
   const raw = `---\nname: ${name}\ndescription: ${description}\nexecution: ${execution}\n---\n\n${instructions}\n`;
-  writeSkill(name, raw);
+  try {
+    writeSkill(name, raw);
+  } catch (err) {
+    return NextResponse.json(
+      { error: "invalid_skill", message: err instanceof Error ? err.message : "Invalid skill" },
+      { status: 400 },
+    );
+  }
   return NextResponse.json({ ok: true, name });
 }
