@@ -14,6 +14,7 @@ import {
   novelMemory,
   novels,
   providerConfigs,
+  projects,
   scriptEpisodeAssets,
   scriptEpisodes,
   storyBible,
@@ -41,6 +42,9 @@ import {
   type AssetMentionCatalogItem,
   type GenerationIntent,
   GenerationIntentSchema,
+  ChapterEventSchema,
+  ChapterOutlineSchema,
+  StoryBibleSchema,
   type ModelDef,
   type StoryboardAssetRef,
   VideoDescSchema,
@@ -61,6 +65,14 @@ import { runComfyJob } from "./comfyClient";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { defaultModelRefForKind } from "./defaultModels";
 import { recordMediaCandidate } from "./mediaCandidates";
+import {
+  buildChapterLengthInstruction,
+  buildChapterRewriteInstruction,
+  isChapterLengthOutsideTarget,
+  parseJsonArrayWithSchema,
+  parseJsonObjectWithSchema,
+} from "./novelGeneration";
+import { selectChapterEventsInStoryOrder } from "./novelOrdering";
 import {
   type NovelMemoryState,
   emptyMemory,
@@ -173,7 +185,33 @@ async function runChapterEventExtraction(db: MarkArtLandDb, task: TaskRow): Prom
       model: model ?? undefined,
     });
 
-    const events = parseJsonArray(response.text);
+    let events;
+    try {
+      events = parseJsonArrayWithSchema(
+        response.text,
+        ChapterEventSchema.array(),
+        "chapter events",
+      );
+    } catch (err) {
+      const repaired = await llm.call({
+        system: EXTRACTION_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: [
+              "The previous response was not valid chapter-events JSON.",
+              `Error: ${err instanceof Error ? err.message : String(err)}`,
+              "Return ONLY a valid JSON array matching the requested schema.",
+              "Previous response:",
+              response.text,
+            ].join("\n\n"),
+          },
+        ],
+        tools: [],
+        model: model ?? undefined,
+      });
+      events = parseJsonArrayWithSchema(repaired.text, ChapterEventSchema.array(), "chapter events");
+    }
     if (events.length === 0) throw new Error("Model returned no extractable events");
 
     // Replace, don't append — retries and re-runs must not duplicate events.
@@ -244,7 +282,11 @@ async function runStoryBibleGeneration(db: MarkArtLandDb, task: TaskRow): Promis
   try {
     const model = task.model ?? defaultTextModelName(db, task.projectId);
     const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
-    const system = composeSystem("novel-story-bible", BIBLE_FALLBACK_SYSTEM, novel.styleId);
+    const system = composeSystem(
+      "novel-story-bible",
+      BIBLE_FALLBACK_SYSTEM,
+      novelPromptStyleIds(db, novel.projectId, novel.styleId),
+    );
     const setup = (novel.setup ?? {}) as Record<string, unknown>;
     // Authored novels seed from the idea; imported (or idea-less) novels seed
     // by reverse-engineering the bible from the existing manuscript.
@@ -259,6 +301,7 @@ async function runStoryBibleGeneration(db: MarkArtLandDb, task: TaskRow): Promis
           content: `${source}\n\n参数：${JSON.stringify({
             targetChapters: setup.targetChapters,
             chapterTargetWords: setup.chapterTargetWords,
+            ...projectNovelParameters(db, novel.projectId),
             tone: setup.tone,
             extra: setup.extra,
           })}\n\n请产出故事设定圣经 JSON。`,
@@ -268,13 +311,35 @@ async function runStoryBibleGeneration(db: MarkArtLandDb, task: TaskRow): Promis
       model: model ?? undefined,
     });
 
-    const structured = parseJsonObject(response.text);
+    let structured;
+    try {
+      structured = parseJsonObjectWithSchema(response.text, StoryBibleSchema, "story bible");
+    } catch (err) {
+      const repaired = await llm.call({
+        system,
+        messages: [
+          {
+            role: "user",
+            content: [
+              "上一版故事设定圣经不是合法 JSON 或字段不完整。",
+              `错误：${err instanceof Error ? err.message : String(err)}`,
+              "请只返回符合原 schema 的合法 JSON 对象，不要解释、不要 markdown。",
+              "上一版输出：",
+              response.text,
+            ].join("\n\n"),
+          },
+        ],
+        tools: [],
+        model: model ?? undefined,
+      });
+      structured = parseJsonObjectWithSchema(repaired.text, StoryBibleSchema, "story bible");
+    }
     if (Object.keys(structured).length === 0) {
       throw new Error("Model returned no story bible");
     }
     upsertBible(db, novel.projectId, novelId, {
-      structured,
-      content: bibleToMarkdown(structured),
+      structured: structured as unknown as Record<string, unknown>,
+      content: bibleToMarkdown(structured as unknown as Record<string, unknown>),
       state: "succeeded",
       errorReason: null,
     });
@@ -322,7 +387,11 @@ async function runChapterOutlineGeneration(db: MarkArtLandDb, task: TaskRow): Pr
 
   const model = task.model ?? defaultTextModelName(db, task.projectId);
   const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
-  const system = composeSystem("novel-chapter-outline", OUTLINE_FALLBACK_SYSTEM, novel.styleId);
+  const system = composeSystem(
+    "novel-chapter-outline",
+    OUTLINE_FALLBACK_SYSTEM,
+    novelPromptStyleIds(db, novel.projectId, novel.styleId),
+  );
   const continuation = append
     ? `\n\n已写到的章节（请在其之后继续，不要重复）：\n${chapterContextSoFar(db, novelId)}\n\n请从第 ${
         baseIndex + 1
@@ -340,7 +409,29 @@ async function runChapterOutlineGeneration(db: MarkArtLandDb, task: TaskRow): Pr
     model: model ?? undefined,
   });
 
-  const outlines = parseJsonArray(response.text);
+  let outlines: ReturnType<typeof ChapterOutlineSchema.parse>;
+  try {
+    outlines = parseJsonArrayWithSchema(response.text, ChapterOutlineSchema, "chapter outline");
+  } catch (err) {
+    const repaired = await llm.call({
+      system,
+      messages: [
+        {
+          role: "user",
+          content: [
+            "上一版分章大纲不是合法 JSON 数组或字段不完整。",
+            `错误：${err instanceof Error ? err.message : String(err)}`,
+            "请只返回符合原 schema 的合法 JSON 数组，不要解释、不要 markdown。",
+            "上一版输出：",
+            response.text,
+          ].join("\n\n"),
+        },
+      ],
+      tools: [],
+      model: model ?? undefined,
+    });
+    outlines = parseJsonArrayWithSchema(repaired.text, ChapterOutlineSchema, "chapter outline");
+  }
   if (outlines.length === 0) throw new Error("Model returned no chapter outline");
 
   if (!append) {
@@ -445,28 +536,47 @@ async function runChapterWriting(
     const writerSystem = composeSystem(
       "novel-chapter-writing",
       WRITER_FALLBACK_SYSTEM,
-      novel.styleId,
+      novelPromptStyleIds(db, novel.projectId, novel.styleId),
     );
+    const chapterPrompt = [
+      bibleBlock,
+      memoryBlock,
+      `## 本章任务\n第${chapter.index + 1}章《${chapter.title}》\n大纲：${chapter.outline}`,
+      reworkBlock,
+      buildChapterLengthInstruction(targetWords),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     const writeResp = await llm.call({
       system: writerSystem,
       messages: [
         {
           role: "user",
-          content: [
-            bibleBlock,
-            memoryBlock,
-            `## 本章任务\n第${chapter.index + 1}章《${chapter.title}》\n大纲：${chapter.outline}`,
-            reworkBlock,
-            `请写出本章正文，约 ${targetWords} 字。`,
-          ]
-            .filter(Boolean)
-            .join("\n\n"),
+          content: chapterPrompt,
         },
       ],
       tools: [],
       model: model ?? undefined,
     });
-    const content = writeResp.text.trim();
+    let content = writeResp.text.trim();
+    if (content && isChapterLengthOutsideTarget(content, targetWords)) {
+      const rewriteResp = await llm.call({
+        system: writerSystem,
+        messages: [
+          {
+            role: "user",
+            content: [
+              chapterPrompt,
+              `## 长度返修\n${buildChapterRewriteInstruction(content, targetWords)}`,
+              `## 上一版正文\n${content}`,
+            ].join("\n\n"),
+          },
+        ],
+        tools: [],
+        model: model ?? undefined,
+      });
+      content = rewriteResp.text.trim();
+    }
     if (!content) throw new Error("Model returned empty chapter content");
 
     // Structured memory delta — only for a forward (new) chapter.
@@ -583,8 +693,8 @@ async function compressSynopsis(
 
 /* ── novel authoring helpers ──────────────────────────────────────────── */
 
-/** Skill instructions + optional genre/style pack, falling back to inline text. */
-function composeSystem(skillName: string, fallback: string, styleId: string): string {
+/** Skill instructions + optional genre/style packs, falling back to inline text. */
+function composeSystem(skillName: string, fallback: string, styleIds: string | string[]): string {
   let base = fallback;
   try {
     const skill = skillSource().find(skillName);
@@ -592,7 +702,8 @@ function composeSystem(skillName: string, fallback: string, styleId: string): st
   } catch {
     /* skill source unavailable — keep fallback */
   }
-  if (styleId) {
+  for (const styleId of Array.isArray(styleIds) ? styleIds : [styleIds]) {
+    if (!styleId) continue;
     try {
       const pack = skillSource().find(styleId);
       if (pack?.instructions) base = `${base}\n\n## 题材/文风风格包\n${pack.instructions}`;
@@ -601,6 +712,49 @@ function composeSystem(skillName: string, fallback: string, styleId: string): st
     }
   }
   return base;
+}
+
+function novelPromptStyleIds(db: MarkArtLandDb, projectId: string, legacyNovelStyleId = ""): string[] {
+  const project = db
+    .select({ genre: projects.genre, artStyle: projects.artStyle })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get();
+  return [
+    project?.genre ? `genre-${project.genre.replaceAll("_", "-")}` : "",
+    ...artStyleSkillCandidates(project?.artStyle ?? ""),
+    legacyNovelStyleId,
+  ].filter(Boolean);
+}
+
+function projectNovelParameters(db: MarkArtLandDb, projectId: string): Record<string, string> {
+  const project = db
+    .select({
+      projectName: projects.name,
+      projectIntro: projects.intro,
+      projectGenre: projects.genre,
+      projectArtStyle: projects.artStyle,
+      directorStyleId: projects.directorStyleId,
+    })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get();
+  return project
+    ? {
+        projectName: project.projectName,
+        projectIntro: project.projectIntro,
+        projectGenre: project.projectGenre,
+        projectArtStyle: project.projectArtStyle,
+        directorStyleId: project.directorStyleId ?? "",
+      }
+    : {};
+}
+
+function artStyleSkillCandidates(artStyle: string): string[] {
+  if (!artStyle) return [];
+  const normalized = artStyle.replaceAll("_", "-");
+  const spacedFamily = normalized.replace(/^2d-/, "2-d-").replace(/^3d-/, "3-d-");
+  return [...new Set([`style-${spacedFamily}`, `style-${normalized}`])];
 }
 
 function upsertBible(
@@ -803,11 +957,7 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
       )
       .join("\n\n---\n\n");
   } else {
-    const events = db
-      .select()
-      .from(chapterEvents)
-      .where(eq(chapterEvents.projectId, task.projectId))
-      .all();
+    const events = selectChapterEventsInStoryOrder(db, task.projectId);
     if (events.length === 0) {
       throw new Error(
         "Nothing to extract assets from — write episode scripts or run event extraction first",

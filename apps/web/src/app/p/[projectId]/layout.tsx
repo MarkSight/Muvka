@@ -30,8 +30,8 @@ const STAGE_PREFETCH: Record<string, (projectId: string) => { queryKey: unknown[
   {
     canvas: (p) => ({ queryKey: ["episodes", p], url: `/api/projects/${p}/episodes` }),
     production: (p) => ({ queryKey: ["episodes", p], url: `/api/projects/${p}/episodes` }),
-    assets: (p) => ({ queryKey: ["assets", p], url: `/api/projects/${p}/assets` }),
-    novel: (p) => ({ queryKey: ["chapters", p], url: `/api/projects/${p}/chapters` }),
+    assets: (p) => ({ queryKey: ["assets-summary", p], url: `/api/projects/${p}/assets?view=summary` }),
+    novel: (p) => ({ queryKey: ["chapters", p], url: `/api/projects/${p}/chapters?view=summary` }),
     tasks: (p) => ({ queryKey: ["tasks", p], url: `/api/projects/${p}/tasks` }),
     agent: (p) => ({ queryKey: ["overview", p], url: `/api/projects/${p}/overview` }),
     skills: () => ({ queryKey: ["skills"], url: "/api/skills" }),

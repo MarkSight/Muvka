@@ -1,8 +1,9 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { selectChaptersForExtractionInStoryOrder } from "@/lib/server/novelOrdering";
 import { chapters } from "@markartland/db";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -19,11 +20,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db, taskCenter } = serverContext();
   const model = defaultModelRefForKind(db, projectId, "text");
-  const rows = db
-    .select({ id: chapters.id, title: chapters.title })
-    .from(chapters)
-    .where(and(eq(chapters.projectId, projectId), inArray(chapters.id, parsed.data.chapterIds)))
-    .all();
+  const rows = selectChaptersForExtractionInStoryOrder(db, projectId, parsed.data.chapterIds);
 
   const taskIds: string[] = [];
   for (const chapter of rows) {

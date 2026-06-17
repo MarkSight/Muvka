@@ -17,7 +17,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  const scriptEpisodeId = new URL(req.url).searchParams.get("scriptEpisodeId");
+  const url = new URL(req.url);
+  const scriptEpisodeId = url.searchParams.get("scriptEpisodeId");
+  const summary = url.searchParams.get("view") === "summary";
 
   const { db } = serverContext();
   scheduleMaintenance("storyboard-row-repair", () => ensureStoryboardRowsRepaired(db), {
@@ -40,8 +42,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
     .orderBy(asc(storyboards.episode), asc(storyboards.sceneNo), asc(storyboards.order))
     .all();
 
-  const assetLinks =
-    rows.length > 0
+  const assetLinks = summary
+    ? []
+    : rows.length > 0
       ? db
           .select()
           .from(storyboardAssets)
@@ -54,8 +57,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
           .orderBy(asc(storyboardAssets.order))
           .all()
       : [];
-  const candidates =
-    rows.length > 0
+  const candidates = summary
+    ? []
+    : rows.length > 0
       ? db
           .select()
           .from(mediaCandidates)

@@ -1,7 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { enqueueChapterOutlineGeneration } from "@/lib/server/novelTasks";
-import { novels } from "@markartland/db";
+import { novels, storyBible } from "@markartland/db";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -31,6 +31,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const { db, taskCenter } = serverContext();
   const novel = db.select().from(novels).where(eq(novels.projectId, projectId)).get();
   if (!novel) return NextResponse.json({ error: "no_novel" }, { status: 404 });
+  const bible = db.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
+  if (!bible || bible.state !== "succeeded" || Object.keys(bible.structured ?? {}).length === 0) {
+    return NextResponse.json({ error: "story_bible_not_ready" }, { status: 409 });
+  }
 
   const task = enqueueChapterOutlineGeneration(db, taskCenter, projectId, {
     id: novel.id,

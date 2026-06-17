@@ -10,11 +10,12 @@ import {
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Eye, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 interface Asset {
   id: string;
@@ -76,7 +77,7 @@ export default function AssetsPage() {
       api<{ assets: Asset[]; derivedAssets: DerivedAsset[]; mediaCandidates: MediaCandidate[] }>(
         `/api/projects/${projectId}/assets`,
       ),
-    refetchInterval: 4000,
+    refetchInterval: activeOnlyQueryRefetchInterval(4000),
   });
 
   const create = useMutation({
@@ -128,12 +129,21 @@ export default function AssetsPage() {
     audio: t.audio,
   };
 
-  const filtered = data.data?.assets.filter((a) => a.type === typeFilter) ?? [];
-  const derivedByBase = new Map<string, DerivedAsset[]>();
-  for (const d of data.data?.derivedAssets ?? []) {
-    derivedByBase.set(d.baseAssetId, [...(derivedByBase.get(d.baseAssetId) ?? []), d]);
-  }
-  const candidatesByTarget = groupMediaCandidates(data.data?.mediaCandidates ?? []);
+  const filtered = useMemo(
+    () => data.data?.assets.filter((a) => a.type === typeFilter) ?? [],
+    [data.data?.assets, typeFilter],
+  );
+  const derivedByBase = useMemo(() => {
+    const map = new Map<string, DerivedAsset[]>();
+    for (const d of data.data?.derivedAssets ?? []) {
+      map.set(d.baseAssetId, [...(map.get(d.baseAssetId) ?? []), d]);
+    }
+    return map;
+  }, [data.data?.derivedAssets]);
+  const candidatesByTarget = useMemo(
+    () => groupMediaCandidates(data.data?.mediaCandidates ?? []),
+    [data.data?.mediaCandidates],
+  );
 
   function toggle(id: string) {
     setSelected((prev) => {

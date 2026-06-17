@@ -5,6 +5,7 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { InfiniteCanvas } from "@/components/canvas/InfiniteCanvas";
 import { useProjectRatio } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
+import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
@@ -23,7 +24,10 @@ export default function CanvasPage() {
   const episodes = useQuery({
     queryKey: ["episodes", projectId],
     queryFn: () => api<{ episodes: EpisodeSummary[] }>(`/api/projects/${projectId}/episodes`),
-    refetchInterval: 8000,
+    refetchInterval: activeOnlyQueryRefetchInterval<{ episodes: EpisodeSummary[] }>(
+      8000,
+      (data) => data?.episodes,
+    ),
   });
   const rows = episodes.data?.episodes ?? [];
 

@@ -24,6 +24,18 @@ const agentConversationSource = readFileSync(
   fileURLToPath(new URL("../../../components/agent/AgentConversation.tsx", import.meta.url)),
   "utf8",
 );
+const novelPageSource = readFileSync(
+  fileURLToPath(new URL("./novel/page.tsx", import.meta.url)),
+  "utf8",
+);
+const assetsPageSource = readFileSync(
+  fileURLToPath(new URL("./assets/page.tsx", import.meta.url)),
+  "utf8",
+);
+const canvasSource = readFileSync(
+  fileURLToPath(new URL("../../../components/canvas/InfiniteCanvas.tsx", import.meta.url)),
+  "utf8",
+);
 
 describe("project stage progressive loading", () => {
   it("does not use one project-level fallback for every stage transition", () => {
@@ -67,5 +79,13 @@ describe("project stage progressive loading", () => {
     expect(projectLayoutSource).toContain("const apiTargets");
     expect(projectLayoutSource).toContain("const routeTargets");
     expect(projectLayoutSource).toContain("6_000");
+  });
+
+  it("uses lightweight warmup and active-only polling for generated content", () => {
+    expect(projectLayoutSource).toContain("view=summary");
+    expect(assetsPageSource).toContain("activeOnlyQueryRefetchInterval");
+    expect(canvasSource).toContain("activeOnlyQueryRefetchInterval");
+    expect(novelPageSource).toContain("/chapters?view=summary");
+    expect(novelPageSource).toContain("ChapterContent");
   });
 });

@@ -1,7 +1,8 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { assertChapterWritingAllowed } from "@/lib/server/novelOrdering";
 import { enqueueChapterWriting } from "@/lib/server/novelTasks";
-import { chapters } from "@markartland/db";
+import { chapters, storyBible } from "@markartland/db";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -32,6 +33,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const { instruction } = parsed.data;
 
   const { db, taskCenter } = serverContext();
+  const bible = db.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
+  if (!bible || bible.state !== "succeeded" || Object.keys(bible.structured ?? {}).length === 0) {
+    return NextResponse.json({ error: "story_bible_not_ready" }, { status: 409 });
+  }
 
   const enqueue = (id: string, title: string, index: number, chain: boolean) => {
     db.update(chapters)
@@ -65,6 +70,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const ids = parsed.data.chapterIds ?? [];
   if (ids.length === 0) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  try {
+    assertChapterWritingAllowed(db, projectId, ids, instruction);
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    const status = error === "chapter_sequence_blocked" ? 409 : 400;
+    return NextResponse.json({ error }, { status });
+  }
   const rows = db
     .select({ id: chapters.id, title: chapters.title, index: chapters.index })
     .from(chapters)

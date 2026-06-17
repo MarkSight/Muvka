@@ -1,3 +1,5 @@
+import { ChapterMemoryDeltaSchema } from "@markartland/shared";
+
 /**
  * Running authoring memory — the managed context that keeps an authored novel
  * coherent across chapters without re-sending the whole book to the model.
@@ -211,7 +213,7 @@ export function parseMemoryDelta(text: string): ChapterMemoryDelta {
       if (k.trim()) characters[k.trim()] = String(v ?? "");
     }
   }
-  return {
+  const normalized = {
     summary: typeof o.summary === "string" ? o.summary : "",
     characters,
     openThreads: toStringList(o.openThreads),
@@ -221,6 +223,8 @@ export function parseMemoryDelta(text: string): ChapterMemoryDelta {
     timeline: toStringList(o.timeline),
     canon: toStringList(o.canon),
   };
+  const validated = ChapterMemoryDeltaSchema.safeParse(normalized);
+  return validated.success ? validated.data : {};
 }
 
 /* ── small helpers ─────────────────────────────────────────────────────── */

@@ -1,10 +1,10 @@
-"use client";
+﻿"use client";
 
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { estimateTextareaRows } from "@/lib/client/textareaRows";
 import { useI18n } from "@/lib/i18n/provider";
-import { PROJECT_GENRE_OPTIONS } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -31,7 +31,7 @@ interface ChapterRow {
   id: string;
   index: number;
   title: string;
-  content: string;
+  content?: string;
   outline: string;
   summary: string;
   wordCount: number;
@@ -44,6 +44,8 @@ interface ChapterRow {
 interface EventRow {
   id: string;
   chapterTitle: string;
+  chapterIndex?: number;
+  eventIndex?: number;
   characters: string[];
   coreEvent: string;
   mainPlotRelevance: number;
@@ -64,8 +66,6 @@ type Tab = "setup" | "bible" | "chapters" | "events";
 
 const isActive = (s: string) => s === "queued" || s === "generating";
 
-const styleIdFor = (genre: string) => `genre-${genre.replaceAll("_", "-")}`;
-
 export default function NovelPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
@@ -81,11 +81,12 @@ export default function NovelPage() {
 
   const chapters = useQuery({
     queryKey: ["chapters", projectId],
-    queryFn: () => api<{ chapters: ChapterRow[] }>(`/api/projects/${projectId}/chapters`),
-    refetchInterval: (q) =>
-      q.state.data?.chapters.some((c) => isActive(c.writeState) || isActive(c.eventState))
-        ? 2000
-        : 8000,
+    queryFn: () =>
+      api<{ chapters: ChapterRow[] }>(`/api/projects/${projectId}/chapters?view=summary`),
+    refetchInterval: activeOnlyQueryRefetchInterval<{ chapters: ChapterRow[] }>(
+      2000,
+      (data) => data?.chapters,
+    ),
   });
 
   const bible = useQuery({
@@ -99,13 +100,12 @@ export default function NovelPage() {
     queryKey: ["events", projectId],
     queryFn: () => api<{ events: EventRow[] }>(`/api/projects/${projectId}/events`),
     enabled: tab === "events",
-    refetchInterval: 5000,
   });
 
   const hasNovel = !!novel;
   const hasChapters = (chapters.data?.chapters.length ?? 0) > 0;
   const hasBible = !!bible.data?.bible;
-  // Writing/extending is available once a novel can be guided by a bible —
+  // Writing/extending is available once a novel can be guided by a bible 鈥?
   // authored novels always, imported novels once a bible has been generated.
   const canWrite = novel?.mode === "authored" || hasBible;
 
@@ -184,7 +184,7 @@ export default function NovelPage() {
   );
 }
 
-/* ── Setup sheet ──────────────────────────────────────────────────────── */
+/* 鈹€鈹€ Setup sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 
 function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: () => void }) {
   const { t } = useI18n();
@@ -194,9 +194,6 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
   // Authoring fields
   const [title, setTitle] = useState("");
   const [idea, setIdea] = useState("");
-  const [genre, setGenre] = useState<(typeof PROJECT_GENRE_OPTIONS)[number]>(
-    PROJECT_GENRE_OPTIONS[0],
-  );
   const [words, setWords] = useState(2000);
   const [total, setTotal] = useState(12);
   const [tone, setTone] = useState("");
@@ -212,7 +209,6 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
           mode: "authored",
           title,
           idea,
-          styleId: styleIdFor(genre),
           setup: { chapterTargetWords: words, targetChapters: total, tone },
         },
       }),
@@ -236,9 +232,8 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
         {novel.mode === "authored" && (
           <>
             <Row label={t.novelIdea}>{novel.idea}</Row>
-            <Row label={t.novelStyle}>{novel.styleId}</Row>
-            <Row label={t.wordsPerChapter}>{String(setup.chapterTargetWords ?? "—")}</Row>
-            <Row label={t.totalChapters}>{String(setup.targetChapters ?? "—")}</Row>
+            <Row label={t.wordsPerChapter}>{String(setup.chapterTargetWords ?? "-")}</Row>
+            <Row label={t.totalChapters}>{String(setup.targetChapters ?? "-")}</Row>
           </>
         )}
         <Row label={t.status}>{novel.status}</Row>
@@ -280,20 +275,6 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
             onChange={(e) => setIdea(e.target.value)}
           />
           <div className="grid grid-cols-2 gap-3">
-            <label className="text-xs text-zinc-400">
-              {t.novelStyle}
-              <select
-                className="input mt-1"
-                value={genre}
-                onChange={(e) => setGenre(e.target.value as typeof genre)}
-              >
-                {PROJECT_GENRE_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {t[`genre_${option}` as keyof typeof t]}
-                  </option>
-                ))}
-              </select>
-            </label>
             <label className="text-xs text-zinc-400">
               {t.novelTone}
               <input
@@ -358,9 +339,9 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
   );
 }
 
-/* ── Settings (Bible) sheet ───────────────────────────────────────────── */
+/* 鈹€鈹€ Settings (Bible) sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 
-// [structuredKey, i18nKey, wide] — short fields share a 2-col row; wide ones
+// [structuredKey, i18nKey, wide] 鈥?short fields share a 2-col row; wide ones
 // (world/lore/plot/synopsis) span the full width with a taller box.
 const STRING_SECTIONS: [string, string, boolean][] = [
   ["genre", "bibleGenre", false],
@@ -443,7 +424,7 @@ function BibleSheet({
   if (!hasNovel) {
     return <div className="panel p-6 text-center text-sm text-zinc-500">{t.empty}</div>;
   }
-  // No bible yet (e.g. an imported novel, or before first generation) — offer
+  // No bible yet (e.g. an imported novel, or before first generation) 鈥?offer
   // to generate one. For imported novels it is derived from the manuscript.
   if (!bible) {
     return (
@@ -553,7 +534,7 @@ function BibleSheet({
             </button>
           </div>
           <div className="space-y-2">
-            {characters.length === 0 && <p className="text-zinc-600">—</p>}
+            {characters.length === 0 && <p className="text-zinc-600">-</p>}
             {characters.map((c, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: in-place editor, rows only added/removed at the end
               <div key={i} className="space-y-2 rounded border border-edge p-2">
@@ -599,7 +580,7 @@ function BibleSheet({
   );
 }
 
-/* ── Chapters sheet ───────────────────────────────────────────────────── */
+/* 鈹€鈹€ Chapters sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 
 function ChaptersSheet({
   projectId,
@@ -633,6 +614,7 @@ function ChaptersSheet({
       setReworkId(null);
       setReworkText("");
       onChanged();
+      queryClient.invalidateQueries({ queryKey: ["chapter", projectId] });
     },
   });
   const extend = useMutation({
@@ -643,7 +625,7 @@ function ChaptersSheet({
       }),
     onSuccess: onChanged,
   });
-  // Fresh outline — the first step before any chapter can be written.
+  // Fresh outline 鈥?the first step before any chapter can be written.
   const outline = useMutation({
     mutationFn: () =>
       api(`/api/projects/${projectId}/novel/outline`, {
@@ -664,9 +646,12 @@ function ChaptersSheet({
       queryClient.invalidateQueries({ queryKey: ["events", projectId] });
     },
   });
+  const nextWritableId =
+    chapters.find((chapter) => chapter.writeState === "idle" || chapter.writeState === "failed")
+      ?.id ?? null;
 
   // No chapters yet: writing has nothing to act on, so surface the actual
-  // first step — generate the chapter outline — right here instead of a dead end.
+  // first step 鈥?generate the chapter outline 鈥?right here instead of a dead end.
   if (chapters.length === 0) {
     return (
       <div className="panel space-y-3 p-6 text-center text-sm text-zinc-500">
@@ -785,7 +770,7 @@ function ChaptersSheet({
                   <button
                     type="button"
                     className="btn"
-                    disabled={write.isPending || isActive(c.writeState)}
+                    disabled={write.isPending || isActive(c.writeState) || c.id !== nextWritableId}
                     onClick={() => write.mutate({ chapterIds: [c.id] })}
                   >
                     {t.writeChapter}
@@ -803,9 +788,9 @@ function ChaptersSheet({
                 <button
                   type="button"
                   className="btn"
-                  disabled={write.isPending}
+                  disabled={write.isPending || !reworkText.trim()}
                   onClick={() =>
-                    write.mutate({ chapterIds: [c.id], instruction: reworkText || undefined })
+                    write.mutate({ chapterIds: [c.id], instruction: reworkText.trim() })
                   }
                 >
                   {t.reworkChapter}
@@ -823,9 +808,7 @@ function ChaptersSheet({
                     {c.outline}
                   </p>
                 )}
-                <p className="whitespace-pre-wrap text-sm text-zinc-200">
-                  {c.content || <span className="text-zinc-600">—</span>}
-                </p>
+                <ChapterContent projectId={projectId} chapterId={c.id} fallback={c.content} />
               </div>
             )}
           </div>
@@ -835,15 +818,41 @@ function ChaptersSheet({
   );
 }
 
+function ChapterContent({
+  projectId,
+  chapterId,
+  fallback,
+}: {
+  projectId: string;
+  chapterId: string;
+  fallback?: string;
+}) {
+  const { t } = useI18n();
+  const chapter = useQuery({
+    queryKey: ["chapter", projectId, chapterId],
+    queryFn: () =>
+      api<{ chapter: ChapterRow }>(`/api/projects/${projectId}/chapters/${chapterId}`),
+    staleTime: 5 * 60_000,
+  });
+  const content = chapter.data?.chapter.content ?? fallback ?? "";
+  if (chapter.isLoading && !content) {
+    return <LoadingPanel label={t.loading} className="min-h-24" />;
+  }
+  return (
+    <p className="whitespace-pre-wrap text-sm text-zinc-200">
+      {content || <span className="text-zinc-600">-</span>}
+    </p>
+  );
+}
+
 function MemoryPanel({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const memory = useQuery({
     queryKey: ["novelMemory", projectId],
     queryFn: () => api<{ memory: MemoryRow | null }>(`/api/projects/${projectId}/novel/memory`),
-    refetchInterval: 4000,
   });
   const m = memory.data?.memory;
-  if (!m) return <div className="panel p-3 text-xs text-zinc-500">—</div>;
+  if (!m) return <div className="panel p-3 text-xs text-zinc-500">-</div>;
   const kf = (m.keyFacts ?? {}) as {
     characters?: Record<string, string>;
     openThreads?: string[];
@@ -862,7 +871,7 @@ function MemoryPanel({ projectId }: { projectId: string }) {
     <div className="panel space-y-3 p-3 text-xs">
       <div>
         <div className="mb-1 text-zinc-500">{t.memorySynopsis}</div>
-        <p className="whitespace-pre-wrap break-words text-zinc-300">{m.rollingSynopsis || "—"}</p>
+        <p className="whitespace-pre-wrap break-words text-zinc-300">{m.rollingSynopsis || "-"}</p>
       </div>
       {charLines.length > 0 && (
         <div>
@@ -870,7 +879,7 @@ function MemoryPanel({ projectId }: { projectId: string }) {
           <ul className="space-y-0.5 text-zinc-300">
             {charLines.map(([name, state]) => (
               <li key={name} className="break-words">
-                <span className="text-zinc-400">{name}：</span>
+                <span className="text-zinc-400">{name}: </span>
                 {String(state)}
               </li>
             ))}
@@ -896,7 +905,7 @@ function MemoryPanel({ projectId }: { projectId: string }) {
   );
 }
 
-/* ── Events sheet ─────────────────────────────────────────────────────── */
+/* 鈹€鈹€ Events sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 
 function EventsSheet({ projectId, events }: { projectId: string; events: EventRow[] }) {
   const { t } = useI18n();
@@ -932,7 +941,12 @@ function EventsSheet({ projectId, events }: { projectId: string; events: EventRo
             {events.map((event, i) => (
               <tr key={event.id}>
                 <td className="px-3 py-2 text-zinc-500">{i + 1}</td>
-                <td className="px-3 py-2">{event.chapterTitle}</td>
+                <td className="px-3 py-2">
+                  {event.chapterIndex !== undefined && event.eventIndex !== undefined
+                    ? `#${event.chapterIndex + 1}.${event.eventIndex + 1} `
+                    : ""}
+                  {event.chapterTitle}
+                </td>
                 <td className="px-3 py-2">{event.characters.join(", ")}</td>
                 <td className="px-3 py-2 text-zinc-200">{event.coreEvent}</td>
                 <td className="px-3 py-2">{event.mainPlotRelevance}</td>
@@ -956,7 +970,7 @@ function EventsSheet({ projectId, events }: { projectId: string; events: EventRo
   );
 }
 
-/* ── shared bits ──────────────────────────────────────────────────────── */
+/* 鈹€鈹€ shared bits 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (

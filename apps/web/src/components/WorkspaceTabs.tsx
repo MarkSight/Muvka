@@ -45,7 +45,6 @@ export function WorkspaceTabs({
     queryFn: () =>
       api<{ workspace: Workspace | null }>(`/api/projects/${projectId}/workspaces/${active}`),
     enabled: isWorkspaceTab,
-    refetchInterval: 5000,
   });
 
   const save = useMutation({

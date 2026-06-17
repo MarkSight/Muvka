@@ -21,7 +21,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  const scriptEpisodeId = new URL(req.url).searchParams.get("scriptEpisodeId");
+  const url = new URL(req.url);
+  const scriptEpisodeId = url.searchParams.get("scriptEpisodeId");
+  const summary = url.searchParams.get("view") === "summary";
 
   const { db } = serverContext();
   const tracks = db
@@ -39,12 +41,14 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
     .all();
   const trackIds = tracks.map((t) => t.id);
 
-  const candidates =
-    trackIds.length > 0
+  const candidates = summary
+    ? []
+    : trackIds.length > 0
       ? db.select().from(videoCandidates).where(inArray(videoCandidates.trackId, trackIds)).all()
       : [];
-  const trackStoryboards =
-    trackIds.length > 0
+  const trackStoryboards = summary
+    ? []
+    : trackIds.length > 0
       ? db
           .select()
           .from(videoTrackStoryboards)
@@ -52,8 +56,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
           .orderBy(asc(videoTrackStoryboards.order))
           .all()
       : [];
-  const trackReferences =
-    trackIds.length > 0
+  const trackReferences = summary
+    ? []
+    : trackIds.length > 0
       ? db
           .select()
           .from(videoTrackReferences)

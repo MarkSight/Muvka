@@ -4,6 +4,7 @@ import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCand
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { api } from "@/lib/api";
+import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -169,7 +170,7 @@ export function InfiniteCanvas({
         storyboardAssets: StoryboardAssetLink[];
         mediaCandidates: MediaCandidate[];
       }>(`/api/projects/${projectId}/storyboards?${ep}`),
-    refetchInterval: 4000,
+    refetchInterval: activeOnlyQueryRefetchInterval(4000),
   });
   const assetsQ = useQuery({
     queryKey: ["canvas-assets", projectId, episodeId],
@@ -177,7 +178,7 @@ export function InfiniteCanvas({
       api<{ assets: AssetRow[]; derivedAssets: DerivedRow[]; mediaCandidates: MediaCandidate[] }>(
         `/api/projects/${projectId}/assets?${ep}`,
       ),
-    refetchInterval: 4000,
+    refetchInterval: activeOnlyQueryRefetchInterval(4000),
   });
   const tracksQ = useQuery({
     queryKey: ["canvas-tracks", projectId, episodeId],
@@ -187,7 +188,7 @@ export function InfiniteCanvas({
         candidates: CandidateRow[];
         trackStoryboards: TrackStoryboardLink[];
       }>(`/api/projects/${projectId}/tracks?${ep}`),
-    refetchInterval: 4000,
+    refetchInterval: activeOnlyQueryRefetchInterval(4000),
   });
   const layoutQ = useQuery({
     queryKey: ["canvas-layout", projectId, episodeId],

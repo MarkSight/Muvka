@@ -25,6 +25,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
   const scriptEpisodeId = new URL(req.url).searchParams.get("scriptEpisodeId");
+  const summary = new URL(req.url).searchParams.get("view") === "summary";
 
   const { db } = serverContext();
   // Self-heal and legacy candidate backfill are maintenance work. Keep the GET
@@ -40,11 +41,13 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
       .from(derivedAssets)
       .where(eq(derivedAssets.projectId, projectId))
       .all();
-    const candidates = db
-      .select()
-      .from(mediaCandidates)
-      .where(eq(mediaCandidates.projectId, projectId))
-      .all();
+    const candidates = summary
+      ? []
+      : db
+          .select()
+          .from(mediaCandidates)
+          .where(eq(mediaCandidates.projectId, projectId))
+          .all();
     return NextResponse.json({
       assets: baseAssets,
       derivedAssets: derived,

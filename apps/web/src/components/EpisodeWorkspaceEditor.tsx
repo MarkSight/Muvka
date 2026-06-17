@@ -54,7 +54,6 @@ export function EpisodeWorkspaceEditor({
       api<{ workspace: Workspace | null }>(
         `/api/projects/${projectId}/episodes/${episodeId}/workspaces/${kind}`,
       ),
-    refetchInterval: 5000,
   });
 
   const save = useMutation({

@@ -7,12 +7,12 @@ describe("project warmup targets", () => {
       projectWarmupTargets("p1", ["novel", "canvas", "novel"]).map((target) => target.url),
     ).toEqual([
       "/p/p1/novel",
-      "/api/projects/p1/chapters",
+      "/api/projects/p1/chapters?view=summary",
       "/api/projects/p1/novel/bible",
       "/p/p1/canvas",
       "/api/projects/p1/episodes",
-      "/api/projects/p1/assets",
-      "/api/projects/p1/tracks",
+      "/api/projects/p1/assets?view=summary",
+      "/api/projects/p1/tracks?view=summary",
       "/api/status/connections",
     ]);
   });

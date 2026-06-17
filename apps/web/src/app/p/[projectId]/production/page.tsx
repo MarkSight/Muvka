@@ -6,6 +6,7 @@ import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCand
 import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -35,7 +36,10 @@ export default function ProductionPage() {
   const episodes = useQuery({
     queryKey: ["episodes", projectId],
     queryFn: () => api<{ episodes: EpisodeSummary[] }>(`/api/projects/${projectId}/episodes`),
-    refetchInterval: 8000,
+    refetchInterval: activeOnlyQueryRefetchInterval<{ episodes: EpisodeSummary[] }>(
+      8000,
+      (data) => data?.episodes,
+    ),
   });
   const rows = episodes.data?.episodes ?? [];
 
@@ -158,7 +162,7 @@ function EpisodeAssetsPanel({ projectId, episodeId }: { projectId: string; episo
       api<{ assets: Asset[]; derivedAssets: DerivedAsset[]; mediaCandidates: MediaCandidate[] }>(
         `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeId}`,
       ),
-    refetchInterval: 5000,
+    refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
@@ -332,7 +336,7 @@ function EpisodeStoryboardTable({
       api<{ storyboards: StoryboardRow[]; storyboardAssets: StoryboardAssetLink[] }>(
         `/api/projects/${projectId}/storyboards?scriptEpisodeId=${episodeId}`,
       ),
-    refetchInterval: 5000,
+    refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
   const assetsQ = useQuery({
     queryKey: ["episode-assets", projectId, episodeId],
@@ -340,7 +344,7 @@ function EpisodeStoryboardTable({
       api<{ assets: Asset[]; derivedAssets: DerivedAsset[] }>(
         `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeId}`,
       ),
-    refetchInterval: 5000,
+    refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
 
   const rows = data.data?.storyboards ?? [];
@@ -494,7 +498,7 @@ function EpisodeStoryboardsPanel({
         storyboardAssets: StoryboardAssetLink[];
         mediaCandidates: MediaCandidate[];
       }>(`/api/projects/${projectId}/storyboards?scriptEpisodeId=${episodeId}`),
-    refetchInterval: 5000,
+    refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ["episode-storyboards", projectId, episodeId] });
@@ -529,7 +533,7 @@ function EpisodeStoryboardsPanel({
       api<{ assets: Asset[]; derivedAssets: DerivedAsset[] }>(
         `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeId}`,
       ),
-    refetchInterval: 5000,
+    refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
   const assetLabels = buildAssetLabelMap(
     assetsQ.data?.assets ?? [],
@@ -727,7 +731,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
       api<{ tracks: Track[]; candidates: Candidate[]; trackStoryboards: TrackStoryboardLink[] }>(
         `/api/projects/${projectId}/tracks?scriptEpisodeId=${episodeId}`,
       ),
-    refetchInterval: 5000,
+    refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
 
   const invalidate = () =>

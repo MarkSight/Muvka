@@ -4,17 +4,18 @@ import { chapters } from "@markartland/db";
 import { asc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
-export async function GET(_req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  const includeContent = new URL(req.url).searchParams.get("view") !== "summary";
   const { db } = serverContext();
   const rows = db
     .select({
       id: chapters.id,
       index: chapters.index,
       title: chapters.title,
-      content: chapters.content,
+      ...(includeContent ? { content: chapters.content } : {}),
       outline: chapters.outline,
       summary: chapters.summary,
       wordCount: chapters.wordCount,

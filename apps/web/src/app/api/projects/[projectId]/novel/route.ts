@@ -3,7 +3,7 @@ import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { enqueueStoryBibleGeneration } from "@/lib/server/novelTasks";
 import { chapters as chaptersTable, novels } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { NovelSetupSchema, newId, now } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -26,14 +26,7 @@ const Body = z.discriminatedUnion("mode", [
     title: z.string().min(1),
     idea: z.string().min(1),
     styleId: z.string().default(""),
-    setup: z
-      .object({
-        chapterTargetWords: z.number().int().positive().optional(),
-        targetChapters: z.number().int().positive().optional(),
-        tone: z.string().optional(),
-        extra: z.string().optional(),
-      })
-      .default({}),
+    setup: NovelSetupSchema,
   }),
 ]);
 
@@ -56,7 +49,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       sourcePath: null,
       mode: "authored",
       idea: parsed.data.idea,
-      styleId: parsed.data.styleId,
+      styleId: "",
       setup: parsed.data.setup,
       status: "draft",
       createdAt: now(),

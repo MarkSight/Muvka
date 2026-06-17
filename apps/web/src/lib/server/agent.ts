@@ -57,6 +57,7 @@ import { polishProjectAssetPrompt } from "./assetPrompt";
 import { serverContext } from "./context";
 import { defaultModelRefForTaskType } from "./defaultModels";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
+import { selectChapterEventsInStoryOrder } from "./novelOrdering";
 import { skillSource } from "./skills";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 
@@ -480,11 +481,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
             .where(eq(chapters.projectId, projectId))
             .all();
         case "chapter_events":
-          return db
-            .select()
-            .from(chapterEvents)
-            .where(eq(chapterEvents.projectId, projectId))
-            .all();
+          return selectChapterEventsInStoryOrder(db, projectId);
         case "character_bios":
           return db
             .select()

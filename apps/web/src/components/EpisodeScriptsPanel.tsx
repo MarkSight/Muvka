@@ -3,6 +3,7 @@
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -35,7 +36,10 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
   const episodes = useQuery({
     queryKey: ["episodes", projectId],
     queryFn: () => api<{ episodes: EpisodeSummary[] }>(`/api/projects/${projectId}/episodes`),
-    refetchInterval: 5000,
+    refetchInterval: activeOnlyQueryRefetchInterval<{ episodes: EpisodeSummary[] }>(
+      5000,
+      (data) => data?.episodes,
+    ),
   });
 
   const selected = useQuery({
@@ -43,7 +47,6 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
     queryFn: () =>
       api<{ episode: EpisodeFull }>(`/api/projects/${projectId}/episodes/${selectedId}`),
     enabled: !!selectedId,
-    refetchInterval: 5000,
   });
 
   const invalidate = () => {
