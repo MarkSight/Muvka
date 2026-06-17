@@ -51,12 +51,14 @@ description: >-
 | 操作 | 调用 |
 |------|------|
 | 读取资产列表 | `get_flowData("assets")` |
-| 生成资产图片 | `generate_assets_images({ ids: [资产id列表] })` |
+| 生成资产图片 | 对每个资产调用 `create_generation_task({ type: "asset_image_generation", relatedObject: { kind: "asset", id } })` |
 
 ### 执行流程
 
 1. 获取 `assets`，收集所有需要生成图片的资产 id
-2. 调用 `generate_assets_images({ ids: [资产id列表] })` 生成图片（异步，发起即返回）
+2. 对每个需要生成的基础资产调用 `create_generation_task({ type: "asset_image_generation", relatedObject: { kind: "asset", id } })`
+3. 对每个需要生成的衍生资产调用 `create_generation_task({ type: "derived_asset_generation", relatedObject: { kind: "derived_asset", id } })`
+4. 任务异步执行，发起即返回
 
 ### 约束
 

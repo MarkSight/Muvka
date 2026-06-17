@@ -1,5 +1,7 @@
 import { getAgentSession, saveAgentSession } from "@/lib/server/agent";
 import { requireProject } from "@/lib/server/guard";
+import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
+import { serverContext } from "@/lib/server/context";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -25,8 +27,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   try {
+    const { db } = serverContext();
     const { session, idle } = getAgentSession(projectId);
-    const reply = await session.send(parsed.data.message);
+    const reply = await session.send(parsed.data.message, {
+      context: buildProjectAgentTurnContext(db, projectId),
+    });
     saveAgentSession(projectId, session.sessionId, {
       makeActive: true,
       firstUserText: parsed.data.message,

@@ -1,0 +1,262 @@
+import {
+  assets,
+  derivedAssets,
+  imageFlows,
+  projects,
+  storyboards,
+  storyboardAssets,
+  type MarkArtLandDb,
+} from "@markartland/db";
+import {
+  type AssetMentionCatalogItem,
+  assetSheetAspectForType,
+  compileStoryboardImagePrompt,
+  GenerationIntentSchema,
+  type GenerationIntent,
+  normalizeResolution,
+  type StoryboardAssetRef,
+} from "@markartland/shared";
+import { asc, eq } from "drizzle-orm";
+import { buildProjectTurnContext } from "./projectContext";
+import { artStyleAnchors, projectVideoRatio } from "./styleManual";
+
+export type GenerationTargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow";
+
+export type ProjectSurfaceContext = {
+  stage: string;
+  route?: string;
+  activeTab?: string;
+  scriptEpisodeId?: string;
+};
+
+export type GenerationEnvelope = {
+  positiveStyle: string | null;
+  negativeStyle: string | null;
+  aspect: string | null;
+  resolution: string | null;
+  injectPositiveStyle: boolean;
+};
+
+export function buildProjectAgentTurnContext(
+  db: MarkArtLandDb,
+  projectId: string,
+  surface?: ProjectSurfaceContext,
+): string {
+  const projectContext = buildProjectTurnContext(db, projectId);
+  if (!surface) return projectContext;
+  const lines = [
+    "",
+    "[SYSTEM SURFACE CONTEXT]",
+    `- stage: ${surface.stage}`,
+    surface.route ? `- route: ${surface.route}` : null,
+    surface.activeTab ? `- active tab: ${surface.activeTab}` : null,
+    surface.scriptEpisodeId ? `- selected scriptEpisodeId: ${surface.scriptEpisodeId}` : null,
+  ].filter((line): line is string => typeof line === "string");
+  return `${projectContext}\n${lines.join("\n")}`;
+}
+
+export function buildGenerationEnvelope(
+  db: MarkArtLandDb,
+  projectId: string,
+  targetKind: GenerationTargetKind | "video",
+  target?: { aspect?: string | null; resolution?: string | null },
+): GenerationEnvelope {
+  const anchors = artStyleAnchors(db, projectId);
+  return {
+    positiveStyle: anchors.positive,
+    negativeStyle: anchors.negative,
+    aspect: target?.aspect ?? (targetKind === "asset" || targetKind === "derived_asset" ? null : projectVideoRatio(db, projectId)),
+    resolution: normalizeResolution(target?.resolution ?? projectImageQuality(db, projectId)),
+    injectPositiveStyle: targetKind === "storyboard" || targetKind === "image_flow",
+  };
+}
+
+export function compileImageGenerationIntent(
+  db: MarkArtLandDb,
+  input: {
+    projectId: string;
+    targetKind: GenerationTargetKind;
+    targetId: string;
+    instruction?: string;
+  },
+): GenerationIntent {
+  const target = imageIntentTarget(db, input.targetKind, input.targetId);
+  const envelope = buildGenerationEnvelope(db, input.projectId, input.targetKind, {
+    aspect: target.aspect,
+    resolution: target.resolution,
+  });
+  const basePrompt = envelope.injectPositiveStyle
+    ? appendPhraseOnce(target.prompt, envelope.positiveStyle)
+    : target.prompt;
+  const instruction = input.instruction?.trim() ?? "";
+  const text = instruction ? [basePrompt, instruction].filter(Boolean).join("\n\n") : basePrompt;
+  const material = instruction && target.currentImage
+    ? [{ value: target.currentImage }, ...target.material.filter((ref) => ref.value !== target.currentImage)]
+    : target.material;
+
+  return GenerationIntentSchema.parse({
+    modality: "image",
+    content: { text, negative: envelope.negativeStyle ?? "" },
+    aspect: envelope.aspect,
+    resolution: envelope.resolution,
+    material: material.map((ref) => ({
+      role: "identity_ref",
+      value: ref.value,
+      ...(ref.label ? { label: ref.label } : {}),
+    })),
+  });
+}
+
+function projectImageQuality(db: MarkArtLandDb, projectId: string): string | null {
+  return (
+    db
+      .select({ imageQuality: projects.imageQuality })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .get()?.imageQuality ?? null
+  );
+}
+
+function appendPhraseOnce(prompt: string, phrase: string | null): string {
+  const cleanPrompt = prompt.trim();
+  const cleanPhrase = phrase?.trim();
+  if (!cleanPhrase) return cleanPrompt;
+  if (cleanPrompt.includes(cleanPhrase)) return cleanPrompt;
+  return cleanPrompt ? `${cleanPrompt}, ${cleanPhrase}` : cleanPhrase;
+}
+
+function imageIntentTarget(
+  db: MarkArtLandDb,
+  kind: GenerationTargetKind,
+  id: string,
+): {
+  prompt: string;
+  aspect: string | null;
+  resolution: string | null;
+  material: { value: string; label?: string }[];
+  currentImage: string | null;
+} {
+  switch (kind) {
+    case "asset": {
+      const row = db.select().from(assets).where(eq(assets.id, id)).get();
+      if (!row) throw new Error(`Asset not found: ${id}`);
+      return {
+        prompt: row.prompt || row.description,
+        aspect: assetSheetAspectForType(row.type),
+        resolution: null,
+        material: [],
+        currentImage: row.generatedImagePath ?? row.referenceImagePath,
+      };
+    }
+    case "derived_asset": {
+      const row = db.select().from(derivedAssets).where(eq(derivedAssets.id, id)).get();
+      if (!row) throw new Error(`Derived asset not found: ${id}`);
+      const baseType =
+        db.select({ type: assets.type }).from(assets).where(eq(assets.id, row.baseAssetId)).get()
+          ?.type ?? "character";
+      return {
+        prompt: row.prompt,
+        aspect: assetSheetAspectForType(baseType),
+        resolution: null,
+        material: [],
+        currentImage: row.generatedImagePath ?? row.referenceImagePath,
+      };
+    }
+    case "storyboard": {
+      const row = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
+      if (!row) throw new Error(`Storyboard not found: ${id}`);
+      const refs = storyboardReferenceMaterial(db, id);
+      return {
+        prompt: compileStoryboardImagePrompt({
+          prompt: row.visualPrompt,
+          refs: refs.refs,
+          catalog: assetMentionCatalog(db, row.projectId),
+        }).prompt,
+        aspect: projectVideoRatio(db, row.projectId),
+        resolution: null,
+        material: refs.material,
+        currentImage: row.imagePath,
+      };
+    }
+    case "image_flow": {
+      const row = db.select().from(imageFlows).where(eq(imageFlows.id, id)).get();
+      if (!row) throw new Error(`Image flow not found: ${id}`);
+      const references = Array.isArray(row.referenceImagePaths) ? row.referenceImagePaths : [];
+      return {
+        prompt: row.prompt,
+        aspect: row.aspectRatio,
+        resolution: row.quality,
+        material: references.map((value) => ({ value })),
+        currentImage: row.resultImagePath,
+      };
+    }
+  }
+}
+
+function assetMentionCatalog(db: MarkArtLandDb, projectId: string) {
+  const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
+  const baseById = new Map(base.map((row) => [row.id, row]));
+  const derived = db
+    .select()
+    .from(derivedAssets)
+    .where(eq(derivedAssets.projectId, projectId))
+    .all();
+  return [
+    ...base.map((row) => ({
+      assetId: row.id,
+      assetKind: "asset" as const,
+      name: row.name,
+      type: row.type,
+    })),
+    ...derived.map((row) => ({
+      assetId: row.id,
+      assetKind: "derived_asset" as const,
+      name: row.name,
+      type: baseById.get(row.baseAssetId)?.type ?? "character",
+    })),
+  ];
+}
+
+function storyboardReferenceMaterial(
+  db: MarkArtLandDb,
+  storyboardId: string,
+): { refs: StoryboardAssetRef[]; material: { value: string; label?: string }[] } {
+  const links = db
+    .select()
+    .from(storyboardAssets)
+    .where(eq(storyboardAssets.storyboardId, storyboardId))
+    .orderBy(asc(storyboardAssets.order))
+    .all();
+  const refs: StoryboardAssetRef[] = [];
+  const material: { value: string; label?: string }[] = [];
+  for (const link of links) {
+    if (link.assetKind === "derived_asset") {
+      const row = db
+        .select({
+          generated: derivedAssets.generatedImagePath,
+          reference: derivedAssets.referenceImagePath,
+          name: derivedAssets.name,
+        })
+        .from(derivedAssets)
+        .where(eq(derivedAssets.id, link.assetId))
+        .get();
+      const path = row?.generated ?? row?.reference;
+      refs.push({ assetId: link.assetId, assetKind: "derived_asset", order: link.order });
+      if (path) material.push({ value: path, label: row?.name });
+    } else {
+      const row = db
+        .select({
+          generated: assets.generatedImagePath,
+          reference: assets.referenceImagePath,
+          name: assets.name,
+        })
+        .from(assets)
+        .where(eq(assets.id, link.assetId))
+        .get();
+      const path = row?.generated ?? row?.reference;
+      refs.push({ assetId: link.assetId, assetKind: "asset", order: link.order });
+      if (path) material.push({ value: path, label: row?.name });
+    }
+  }
+  return { refs, material };
+}

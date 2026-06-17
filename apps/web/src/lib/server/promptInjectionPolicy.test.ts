@@ -1,0 +1,184 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  assets,
+  createDb,
+  derivedAssets,
+  imageFlows,
+  projects,
+  runMigrations,
+  storyboards,
+  users,
+  type MarkArtLandDb,
+} from "@markartland/db";
+import { describe, expect, it } from "vitest";
+import {
+  buildGenerationEnvelope,
+  buildProjectAgentTurnContext,
+  compileImageGenerationIntent,
+} from "./promptInjectionPolicy";
+
+function makeDb(): MarkArtLandDb {
+  const db = createDb(":memory:");
+  runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
+  db.insert(users)
+    .values({ id: "usr_1", name: "User", passwordHash: "h", locale: "en", createdAt: 1 })
+    .run();
+  db.insert(projects)
+    .values({
+      id: "prj_1",
+      userId: "usr_1",
+      name: "Prompt Policy",
+      intro: "A city romance mini drama",
+      projectType: "comic_drama",
+      artStyle: "realpeople_modern_city",
+      genre: "urban_workplace_drama",
+      episodeCount: 12,
+      episodeDurationSec: 75,
+      videoRatio: "16:9",
+      imageQuality: "1080p",
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  return db;
+}
+
+describe("prompt injection policy", () => {
+  it("builds the same project turn context for all agent HTTP routes", () => {
+    const route = readFileSync(
+      join(process.cwd(), "src/app/api/projects/[projectId]/agent/route.ts"),
+      "utf8",
+    );
+
+    expect(route).toContain("buildProjectAgentTurnContext");
+    expect(route).toContain("session.send(parsed.data.message, {");
+  });
+
+  it("keeps the generate-assets skill aligned with the current task tool contract", () => {
+    const skill = readFileSync(
+      join(process.cwd(), "../../packages/skills/library/generate-assets/SKILL.md"),
+      "utf8",
+    );
+
+    expect(skill).toContain("create_generation_task");
+    expect(skill).not.toContain("generate_assets_images");
+  });
+
+  it("normalizes project context through one policy entrypoint", () => {
+    const db = makeDb();
+
+    const context = buildProjectAgentTurnContext(db, "prj_1", {
+      stage: "production",
+      route: "/p/prj_1/production",
+      activeTab: "storyboards",
+    });
+
+    expect(context).toContain("[SYSTEM PROJECT CONTEXT]");
+    expect(context).toContain("- art style: realpeople_modern_city");
+    expect(context).toContain("- video ratio: 16:9");
+    expect(context).toContain("- image quality: 1080p");
+    expect(context).toContain("[SYSTEM SURFACE CONTEXT]");
+    expect(context).toContain("- active tab: storyboards");
+  });
+
+  it("adds project style, negative prompt, aspect, and resolution once for storyboard frames", () => {
+    const db = makeDb();
+    const anchor = buildGenerationEnvelope(db, "prj_1", "storyboard").positiveStyle!;
+    db.insert(storyboards)
+      .values({
+        id: "sb_1",
+        projectId: "prj_1",
+        episode: 1,
+        sceneNo: 1,
+        order: 1,
+        durationSec: 4,
+        visualPrompt: `Wide shot of two leads entering an office lobby, ${anchor}`,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+
+    const intent = compileImageGenerationIntent(db, {
+      projectId: "prj_1",
+      targetKind: "storyboard",
+      targetId: "sb_1",
+    });
+
+    expect(intent.content.text.split(anchor).length - 1).toBe(1);
+    expect(intent.content.negative).toContain("no 3D render");
+    expect(intent.aspect).toBe("16:9");
+    expect(intent.resolution).toBe("1080p");
+  });
+
+  it("keeps object design-sheet aspects while applying shared project envelope", () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "Lead",
+        description: "Female lead, concise design notes",
+        prompt: "character design sheet, front side back views",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(derivedAssets)
+      .values({
+        id: "drv_1",
+        projectId: "prj_1",
+        baseAssetId: "ast_1",
+        kind: "costume",
+        name: "Lead - rain coat",
+        prompt: "same character wearing a yellow rain coat",
+        createdAt: 1,
+      })
+      .run();
+
+    const assetIntent = compileImageGenerationIntent(db, {
+      projectId: "prj_1",
+      targetKind: "asset",
+      targetId: "ast_1",
+    });
+    const derivedIntent = compileImageGenerationIntent(db, {
+      projectId: "prj_1",
+      targetKind: "derived_asset",
+      targetId: "drv_1",
+    });
+
+    expect(assetIntent.aspect).toBe("4:1");
+    expect(derivedIntent.aspect).toBe("4:1");
+    expect(assetIntent.resolution).toBe("1080p");
+    expect(derivedIntent.content.negative).toContain("no 3D render");
+  });
+
+  it("applies project style policy to image-flow generations without overriding explicit aspect", () => {
+    const db = makeDb();
+    db.insert(imageFlows)
+      .values({
+        id: "flow_1",
+        projectId: "prj_1",
+        name: "Free composition",
+        prompt: "A polished key visual for the main couple",
+        model: "image-model",
+        aspectRatio: "1:1",
+        quality: "480p",
+        createdAt: 1,
+      })
+      .run();
+
+    const intent = compileImageGenerationIntent(db, {
+      projectId: "prj_1",
+      targetKind: "image_flow",
+      targetId: "flow_1",
+    });
+
+    expect(intent.content.text).toContain("A polished key visual");
+    expect(intent.content.text).toContain("live-action cinematic photography");
+    expect(intent.content.negative).toContain("no 2D cartoon");
+    expect(intent.aspect).toBe("1:1");
+    expect(intent.resolution).toBe("480p");
+  });
+});

@@ -51,8 +51,6 @@ import {
   type VideoPromptFormat,
   DEFAULT_RESOLUTION,
   DEFAULT_VIDEO_RATIO,
-  assetSheetAspectForType,
-  compileStoryboardImagePrompt,
   newId,
   now,
 } from "@markartland/shared";
@@ -89,11 +87,14 @@ import { skillSource } from "./skills";
 import { storeBytes, storeRemoteAsset } from "./storage";
 import {
   artManualForProject,
-  artStyleAnchors,
   artStyleVideoTags,
   directorStyleFragment,
-  projectVideoRatio,
 } from "./styleManual";
+import {
+  buildGenerationEnvelope,
+  compileImageGenerationIntent,
+  type GenerationTargetKind,
+} from "./promptInjectionPolicy";
 import { recordUnitUsage } from "./usage";
 
 /**
@@ -1349,7 +1350,7 @@ function materializeIntentForProvider(intent: GenerationIntent): GenerationInten
   };
 }
 
-type ImageTargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow";
+type ImageTargetKind = GenerationTargetKind;
 
 /** One worker drives all four image targets — same job, different state rows. */
 async function runImageGeneration(
@@ -1376,31 +1377,18 @@ async function runImageGeneration(
   // into the prompt, leaving the stored prompt untouched.
   const instruction =
     typeof task.payload.instruction === "string" ? task.payload.instruction.trim() : "";
-  const basePrompt = target.prompt();
-  const prompt = instruction
-    ? [basePrompt, instruction].filter((s) => s.trim()).join("\n\n")
-    : basePrompt;
+  const intent = compileImageGenerationIntent(db, {
+    projectId: task.projectId,
+    targetKind,
+    targetId: id,
+    instruction,
+  });
+  const prompt = intent.content.text;
   if (!prompt.trim()) throw new Error("Target has no image prompt yet");
-  let referenceImages = target.referenceImages?.() ?? [];
-  if (instruction) {
-    const current = target.currentImage?.();
-    if (current)
-      referenceImages = [{ value: current }, ...referenceImages.filter((r) => r.value !== current)];
-  }
 
   target.setState("generating", null);
   try {
     const resolved = resolveJobProvider(db, "image", task.model);
-    const intent = GenerationIntentSchema.parse({
-      modality: "image",
-      content: { text: prompt, negative: target.negative?.() ?? "" },
-      aspect: target.aspect?.() ?? null,
-      material: referenceImages.map((ref) => ({
-        role: "identity_ref",
-        value: ref.value,
-        ...(ref.label ? { label: ref.label } : {}),
-      })),
-    });
     const resultUrl = await dispatchJob(db, resolved, "image", intent, signal);
     target.finish(resultUrl);
     recordMediaCandidate(db, {
@@ -1440,11 +1428,101 @@ async function runImageGeneration(
   }
 }
 
-/**
- * Resolve a storyboard row's ordered reference images: the images of the
- * assets/derived assets linked through the storyboard_assets join, in join
- * order (the order is meaningful for identity-preserving generation).
- */
+interface ImageTargetHandle {
+  setState: (state: string, error: string | null) => unknown;
+  finish: (url: string) => unknown;
+}
+
+/** Uniform access to the four image-bearing tables' state/result columns. */
+function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): ImageTargetHandle {
+  switch (kind) {
+    case "asset": {
+      const row = db.select().from(assets).where(eq(assets.id, id)).get();
+      if (!row) throw new Error(`Asset not found: ${id}`);
+      return {
+        setState: (state: string, error: string | null) =>
+          db
+            .update(assets)
+            .set({ generationState: state, errorReason: error, updatedAt: now() })
+            .where(eq(assets.id, id))
+            .run(),
+        finish: (url: string) =>
+          db
+            .update(assets)
+            .set({
+              generationState: "succeeded",
+              errorReason: null,
+              generatedImagePath: url,
+              updatedAt: now(),
+            })
+            .where(eq(assets.id, id))
+            .run(),
+      };
+    }
+    case "derived_asset": {
+      const row = db.select().from(derivedAssets).where(eq(derivedAssets.id, id)).get();
+      if (!row) throw new Error(`Derived asset not found: ${id}`);
+      return {
+        setState: (state: string, error: string | null) =>
+          db
+            .update(derivedAssets)
+            .set({ generationState: state, errorReason: error })
+            .where(eq(derivedAssets.id, id))
+            .run(),
+        finish: (url: string) =>
+          db
+            .update(derivedAssets)
+            .set({ generationState: "succeeded", errorReason: null, generatedImagePath: url })
+            .where(eq(derivedAssets.id, id))
+            .run(),
+      };
+    }
+    case "storyboard": {
+      const row = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
+      if (!row) throw new Error(`Storyboard not found: ${id}`);
+      return {
+        setState: (state: string, error: string | null) =>
+          db
+            .update(storyboards)
+            .set({ generationState: state, failureReason: error, updatedAt: now() })
+            .where(eq(storyboards.id, id))
+            .run(),
+        finish: (url: string) =>
+          db
+            .update(storyboards)
+            .set({
+              generationState: "succeeded",
+              failureReason: null,
+              imagePath: url,
+              needsImageGeneration: false,
+              updatedAt: now(),
+            })
+            .where(eq(storyboards.id, id))
+            .run(),
+      };
+    }
+    case "image_flow": {
+      const row = db.select().from(imageFlows).where(eq(imageFlows.id, id)).get();
+      if (!row) throw new Error(`Image flow not found: ${id}`);
+      return {
+        setState: (state: string, error: string | null) =>
+          db
+            .update(imageFlows)
+            .set({ state, errorReason: error })
+            .where(eq(imageFlows.id, id))
+            .run(),
+        finish: (url: string) =>
+          db
+            .update(imageFlows)
+            .set({ state: "succeeded", errorReason: null, resultImagePath: url })
+            .where(eq(imageFlows.id, id))
+            .run(),
+      };
+    }
+  }
+}
+
+/** Shared storyboard asset catalog used by video prompts and reference material. */
 function assetMentionCatalog(db: MarkArtLandDb, projectId: string): AssetMentionCatalogItem[] {
   const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
   const baseById = new Map(base.map((row) => [row.id, row]));
@@ -1513,155 +1591,6 @@ function storyboardReferenceMaterial(
   return { refs, material };
 }
 
-/**
- * Reference design-sheet canvas per asset type, matching standard's per-manual
- * 画面比例 recommendation: a 4-view character turnaround needs an ultra-wide
- * 4:1 (providers that cap snap it to 16:9); a prop still-life is square 1:1; a
- * scene key visual is 16:9. ComfyUI ignores aspect (uses the workflow's latent
- * size). Derived sheets follow their base asset's type.
- */
-interface ImageTargetHandle {
-  prompt: () => string;
-  /** suppression prompt (visual-bible negative template), for providers that accept one */
-  negative?: () => string | null;
-  /** preferred aspect ratio for this target, or null to use the provider default */
-  aspect?: () => string | null;
-  /** ordered identity reference images fed to the image model */
-  referenceImages?: () => { value: string; label?: string }[];
-  /** the current generated result, used as the base for instruction edits */
-  currentImage?: () => string | null;
-  setState: (state: string, error: string | null) => unknown;
-  finish: (url: string) => unknown;
-}
-
-/** Uniform access to the four image-bearing tables' prompt/state/result columns. */
-function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): ImageTargetHandle {
-  switch (kind) {
-    case "asset": {
-      const row = db.select().from(assets).where(eq(assets.id, id)).get();
-      if (!row) throw new Error(`Asset not found: ${id}`);
-      return {
-        // The stored prompt is already polished through the style manual at
-        // extraction time (or carries the fallback framing); use it verbatim.
-        prompt: () => row.prompt || row.description,
-        negative: () => artStyleAnchors(db, row.projectId).negative,
-        aspect: () => assetSheetAspectForType(row.type),
-        currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
-        setState: (state: string, error: string | null) =>
-          db
-            .update(assets)
-            .set({ generationState: state, errorReason: error, updatedAt: now() })
-            .where(eq(assets.id, id))
-            .run(),
-        finish: (url: string) =>
-          db
-            .update(assets)
-            .set({
-              generationState: "succeeded",
-              errorReason: null,
-              generatedImagePath: url,
-              updatedAt: now(),
-            })
-            .where(eq(assets.id, id))
-            .run(),
-      };
-    }
-    case "derived_asset": {
-      const row = db.select().from(derivedAssets).where(eq(derivedAssets.id, id)).get();
-      if (!row) throw new Error(`Derived asset not found: ${id}`);
-      const baseType =
-        db.select({ type: assets.type }).from(assets).where(eq(assets.id, row.baseAssetId)).get()
-          ?.type ?? "character";
-      return {
-        prompt: () => row.prompt,
-        negative: () => artStyleAnchors(db, row.projectId).negative,
-        // Derived sheets share their base asset's canvas (costume turnaround
-        // 4:1, prop state 1:1, scene variant 16:9).
-        aspect: () => assetSheetAspectForType(baseType),
-        currentImage: () => row.generatedImagePath ?? row.referenceImagePath,
-        setState: (state: string, error: string | null) =>
-          db
-            .update(derivedAssets)
-            .set({ generationState: state, errorReason: error })
-            .where(eq(derivedAssets.id, id))
-            .run(),
-        finish: (url: string) =>
-          db
-            .update(derivedAssets)
-            .set({ generationState: "succeeded", errorReason: null, generatedImagePath: url })
-            .where(eq(derivedAssets.id, id))
-            .run(),
-      };
-    }
-    case "storyboard": {
-      const row = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
-      if (!row) throw new Error(`Storyboard not found: ${id}`);
-      return {
-        prompt: () => {
-          const refs = storyboardReferenceMaterial(db, id).refs;
-          const compiled = compileStoryboardImagePrompt({
-            prompt: row.visualPrompt,
-            refs,
-            catalog: assetMentionCatalog(db, row.projectId),
-          }).prompt;
-          // Append the project art style's quality-lock anchor (standard places
-          // it at the prompt tail) so the frame does not drift to the image
-          // model's default look (cartoon).
-          const anchor = artStyleAnchors(db, row.projectId).positive;
-          return anchor ? `${compiled}, ${anchor}` : compiled;
-        },
-        // The negative template actively suppresses the wrong medium (3D/CG/
-        // cartoon); reaches ComfyUI today, ignored by apis without a negative.
-        negative: () => artStyleAnchors(db, row.projectId).negative,
-        // Storyboard frames are the delivered shots — they follow the project
-        // ratio (default 9:16), unlike the wide reference design sheets.
-        aspect: () => projectVideoRatio(db, row.projectId),
-        referenceImages: () => storyboardReferenceMaterial(db, id).material,
-        currentImage: () => row.imagePath,
-        setState: (state: string, error: string | null) =>
-          db
-            .update(storyboards)
-            .set({ generationState: state, failureReason: error, updatedAt: now() })
-            .where(eq(storyboards.id, id))
-            .run(),
-        finish: (url: string) =>
-          db
-            .update(storyboards)
-            .set({
-              generationState: "succeeded",
-              failureReason: null,
-              imagePath: url,
-              needsImageGeneration: false,
-              updatedAt: now(),
-            })
-            .where(eq(storyboards.id, id))
-            .run(),
-      };
-    }
-    case "image_flow": {
-      const row = db.select().from(imageFlows).where(eq(imageFlows.id, id)).get();
-      if (!row) throw new Error(`Image flow not found: ${id}`);
-      return {
-        prompt: () => row.prompt,
-        aspect: () => row.aspectRatio,
-        currentImage: () => row.resultImagePath,
-        setState: (state: string, error: string | null) =>
-          db
-            .update(imageFlows)
-            .set({ state, errorReason: error })
-            .where(eq(imageFlows.id, id))
-            .run(),
-        finish: (url: string) =>
-          db
-            .update(imageFlows)
-            .set({ state: "succeeded", errorReason: null, resultImagePath: url })
-            .where(eq(imageFlows.id, id))
-            .run(),
-      };
-    }
-  }
-}
-
 /* ── video generation ─────────────────────────────────────────────────── */
 
 async function runVideoGeneration(
@@ -1703,14 +1632,14 @@ async function runVideoGeneration(
         (p): p is string => !!p,
       );
     }
+    const envelope = buildGenerationEnvelope(db, task.projectId, "video");
     const intent = GenerationIntentSchema.parse({
       modality: "video",
-      content: { text: track.prompt, negative: artStyleAnchors(db, task.projectId).negative ?? "" },
+      content: { text: track.prompt, negative: envelope.negativeStyle ?? "" },
       material: images.map((value) => ({ role: "identity_ref", value })),
       durationSec: track.durationSec > 0 ? track.durationSec : null,
-      // Final videos follow the project's delivery ratio (default 9:16), not the
-      // provider's 16:9 fallback.
-      aspect: projectVideoRatio(db, task.projectId),
+      aspect: envelope.aspect,
+      resolution: envelope.resolution,
     });
     const resultUrl = await dispatchJob(db, resolved, "video", intent, signal);
 

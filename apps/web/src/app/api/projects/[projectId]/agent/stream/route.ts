@@ -4,7 +4,7 @@ import { getAgentSession, saveAgentSession } from "@/lib/server/agent";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { defaultTextModelName } from "@/lib/server/llm";
-import { buildProjectTurnContext } from "@/lib/server/projectContext";
+import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
 import {
   assets,
   chapters,
@@ -86,10 +86,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db } = serverContext();
   const text = buildAgentMessage(db, projectId, last.content, last.experimental_attachments ?? []);
-  const projectContext = appendSurfaceContext(
-    buildProjectTurnContext(db, projectId),
-    parsed.data.context,
-  );
+  const projectContext = buildProjectAgentTurnContext(db, projectId, parsed.data.context);
 
   const { session, idle } = getAgentSession(projectId, parsed.data.sessionId);
   const totals = { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
@@ -241,22 +238,6 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ projectId: 
 
   activeTurns.get(projectId)?.controller.abort();
   return NextResponse.json({ ok: true });
-}
-
-function appendSurfaceContext(
-  projectContext: string,
-  context: z.infer<typeof Body>["context"],
-): string {
-  if (!context) return projectContext;
-  const lines = [
-    "",
-    "[SYSTEM SURFACE CONTEXT]",
-    `- stage: ${context.stage}`,
-    context.route ? `- route: ${context.route}` : null,
-    context.activeTab ? `- active tab: ${context.activeTab}` : null,
-    context.scriptEpisodeId ? `- selected scriptEpisodeId: ${context.scriptEpisodeId}` : null,
-  ].filter((line): line is string => typeof line === "string");
-  return `${projectContext}\n${lines.join("\n")}`;
 }
 
 function isAbortError(err: unknown): boolean {
