@@ -4,8 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { shouldSuppressElectronStderrLine } from "./run-electron.mjs";
 import { electronInstallEnv, electronInstallState, resolvePnpmCommand } from "./markartland.mjs";
+import {
+  electronBin,
+  electronSpawnOptions,
+  shouldSuppressElectronStderrLine,
+} from "./run-electron.mjs";
 
 test("uses pnpm.cmd on Windows when only the command shim is available", () => {
   const result = resolvePnpmCommand(["test"], {
@@ -71,6 +75,24 @@ test("suppresses the known macOS Electron IMK wakeup warning only on darwin", ()
   assert.equal(shouldSuppressElectronStderrLine(line, "darwin"), true);
   assert.equal(shouldSuppressElectronStderrLine(line, "win32"), false);
   assert.equal(shouldSuppressElectronStderrLine("real electron failure", "darwin"), false);
+});
+
+test("resolves Electron from the invoking package directory", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-run-electron-"));
+  const desktopDir = join(rootDir, "apps", "desktop");
+  const electronDir = join(desktopDir, "node_modules", "electron");
+  await mkdir(electronDir, { recursive: true });
+  await writeFile(join(electronDir, "index.js"), "module.exports = '/fake/electron';\n");
+
+  assert.equal(electronBin(desktopDir), "/fake/electron");
+});
+
+test("runs Electron from the invoking package directory", () => {
+  assert.deepEqual(electronSpawnOptions("/repo/apps/desktop", { MARKARTLAND: "1" }), {
+    cwd: "/repo/apps/desktop",
+    env: { MARKARTLAND: "1" },
+    stdio: ["inherit", "inherit", "pipe"],
+  });
 });
 
 test("adds system CA support when repairing Electron on Windows", () => {

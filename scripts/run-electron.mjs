@@ -4,8 +4,6 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const require = createRequire(import.meta.url);
-
 export function shouldSuppressElectronStderrLine(line, platform = process.platform) {
   return (
     platform === "darwin" &&
@@ -13,8 +11,16 @@ export function shouldSuppressElectronStderrLine(line, platform = process.platfo
   );
 }
 
-function electronBin() {
-  return require("electron");
+export function electronBin(cwd = process.cwd()) {
+  return createRequire(resolve(cwd, "package.json"))("electron");
+}
+
+export function electronSpawnOptions(cwd = process.cwd(), env = process.env) {
+  return {
+    cwd,
+    env,
+    stdio: ["inherit", "inherit", "pipe"],
+  };
 }
 
 function run() {
@@ -25,11 +31,7 @@ function run() {
     return;
   }
 
-  const child = spawn(electronBin(), args, {
-    cwd: resolve(fileURLToPath(new URL("..", import.meta.url))),
-    env: process.env,
-    stdio: ["inherit", "inherit", "pipe"],
-  });
+  const child = spawn(electronBin(), args, electronSpawnOptions());
 
   let pending = "";
   child.stderr.setEncoding("utf8");
