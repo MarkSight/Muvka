@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "dev": "electron dist/main.js",
+    "dev": "node ../../scripts/run-electron.mjs dist/main.js",
     "package": "pnpm build && electron-builder --dir",
     "package:mac": "pnpm build && electron-builder --mac",
     "package:win": "pnpm build && electron-builder --win"

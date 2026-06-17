@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { electronInstallState, resolvePnpmCommand } from "./markartland.mjs";
+import { shouldSuppressElectronStderrLine } from "./run-electron.mjs";
+import { electronInstallEnv, electronInstallState, resolvePnpmCommand } from "./markartland.mjs";
 
 test("uses pnpm.cmd on Windows when only the command shim is available", () => {
   const result = resolvePnpmCommand(["test"], {
@@ -43,6 +44,44 @@ test("detects missing Electron install marker", async () => {
 
   assert.deepEqual(electronInstallState(rootDir), {
     installed: false,
+    executable: null,
     installScript: join(electronDir, "install.js"),
   });
+});
+
+test("treats extracted Electron executable as installed even when path.txt is missing", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-electron-exe-"));
+  const electronDir = join(rootDir, "apps", "desktop", "node_modules", "electron");
+  const executable = join(electronDir, "dist", "electron.exe");
+  await mkdir(join(electronDir, "dist"), { recursive: true });
+  await writeFile(join(electronDir, "install.js"), "");
+  await writeFile(executable, "");
+
+  assert.deepEqual(electronInstallState(rootDir, "win32"), {
+    installed: true,
+    executable,
+    installScript: join(electronDir, "install.js"),
+  });
+});
+
+test("suppresses the known macOS Electron IMK wakeup warning only on darwin", () => {
+  const line =
+    "2026-06-16 18:55:05.076 Electron[41210:24048142] error messaging the mach port for IMKCFRunLoopWakeUpReliable";
+
+  assert.equal(shouldSuppressElectronStderrLine(line, "darwin"), true);
+  assert.equal(shouldSuppressElectronStderrLine(line, "win32"), false);
+  assert.equal(shouldSuppressElectronStderrLine("real electron failure", "darwin"), false);
+});
+
+test("adds system CA support when repairing Electron on Windows", () => {
+  const env = electronInstallEnv({ NODE_OPTIONS: "--max-old-space-size=4096" }, "win32");
+
+  assert.match(env.NODE_OPTIONS, /--max-old-space-size=4096/);
+  assert.match(env.NODE_OPTIONS, /--use-system-ca/);
+});
+
+test("does not duplicate the system CA flag for Electron repair", () => {
+  const env = electronInstallEnv({ NODE_OPTIONS: "--use-system-ca" }, "win32");
+
+  assert.equal(env.NODE_OPTIONS, "--use-system-ca");
 });

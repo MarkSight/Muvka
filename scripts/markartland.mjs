@@ -52,7 +52,7 @@ Options:
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? ROOT_DIR,
-    env: process.env,
+    env: options.env ?? process.env,
     stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
     shell: options.shell ?? false,
     encoding: "utf8",
@@ -142,12 +142,37 @@ function ensureDependencies() {
   }
 }
 
-export function electronInstallState(rootDir = ROOT_DIR) {
+function electronExecutablePath(electronDir, platform = process.platform) {
+  if (platform === "win32") {
+    const exe = join(electronDir, "dist", "electron.exe");
+    return existsSync(exe) ? exe : null;
+  }
+  if (platform === "darwin") {
+    const exe = join(electronDir, "dist", "Electron.app", "Contents", "MacOS", "Electron");
+    return existsSync(exe) ? exe : null;
+  }
+  const exe = join(electronDir, "dist", "electron");
+  return existsSync(exe) ? exe : null;
+}
+
+export function electronInstallState(rootDir = ROOT_DIR, platform = process.platform) {
   const electronDir = resolve(rootDir, "apps", "desktop", "node_modules", "electron");
   const installScript = join(electronDir, "install.js");
+  const executable = electronExecutablePath(electronDir, platform);
   return {
-    installed: existsSync(join(electronDir, "path.txt")),
+    installed: existsSync(join(electronDir, "path.txt")) || !!executable,
+    executable,
     installScript,
+  };
+}
+
+export function electronInstallEnv(baseEnv = process.env, platform = process.platform) {
+  if (platform !== "win32") return baseEnv;
+  const existing = baseEnv.NODE_OPTIONS ?? "";
+  if (existing.split(/\s+/).includes("--use-system-ca")) return baseEnv;
+  return {
+    ...baseEnv,
+    NODE_OPTIONS: [existing, "--use-system-ca"].filter(Boolean).join(" "),
   };
 }
 
@@ -158,7 +183,10 @@ function ensureElectronInstalled() {
     throw new Error("Electron is missing. Choose option 1 to install dependencies first.");
   }
   console.log("Repairing Electron install...");
-  run(process.execPath, [state.installScript], { cwd: dirname(state.installScript) });
+  run(process.execPath, [state.installScript], {
+    cwd: dirname(state.installScript),
+    env: electronInstallEnv(),
+  });
   if (!electronInstallState().installed) {
     throw new Error("Electron failed to install correctly. Re-run option 1 to reinstall dependencies.");
   }
