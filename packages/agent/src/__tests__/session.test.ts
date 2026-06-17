@@ -236,7 +236,7 @@ describe("skill rendering", () => {
 });
 
 describe("applyCacheMarkers", () => {
-  it("marks the second-to-last message and clears stale markers", () => {
+  it("marks the last two durable conversation messages and clears stale markers", () => {
     const messages: AgentMessage[] = [
       { role: "user", content: "a", cacheMarker: true },
       { role: "assistant", content: "b" },
@@ -245,7 +245,35 @@ describe("applyCacheMarkers", () => {
     const marked = applyCacheMarkers(messages);
     expect(marked[0]?.cacheMarker).toBeUndefined();
     expect(marked[1]?.cacheMarker).toBe(true);
-    expect(marked[2]?.cacheMarker).toBeUndefined();
+    expect(marked[2]?.cacheMarker).toBe(true);
+  });
+
+  it("skips system-injected context and compression messages when choosing cache breakpoints", () => {
+    const messages: AgentMessage[] = [
+      { role: "user", content: "project context", systemInjected: true, cacheMarker: true },
+      { role: "user", content: "write episode one" },
+      { role: "assistant", content: "drafted episode one" },
+      { role: "user", content: "MEMORY COMPRESSION MODE", systemInjected: true },
+    ];
+
+    const marked = applyCacheMarkers(messages);
+
+    expect(marked.map((message) => message.cacheMarker ?? false)).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it("marks a single durable message when the prompt has not accumulated two yet", () => {
+    const marked = applyCacheMarkers([
+      { role: "user", content: "session context", systemInjected: true },
+      { role: "user", content: "hello" },
+    ]);
+
+    expect(marked[0]?.cacheMarker).toBeUndefined();
+    expect(marked[1]?.cacheMarker).toBe(true);
   });
 });
 

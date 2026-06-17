@@ -135,6 +135,7 @@ export function extractCacheUsageFromMetadata(metadata: unknown): {
       "cachedPromptTokens",
       "cachedInputTokens",
       "cached_input_tokens",
+      "cached_tokens",
       "promptCacheHitTokens",
       "prompt_cache_hit_tokens",
     ]),
@@ -148,14 +149,26 @@ export function extractCacheUsageFromMetadata(metadata: unknown): {
 }
 
 function flattenMetadataObjects(value: unknown): Record<string, unknown>[] {
-  if (!value || typeof value !== "object") return [];
-  const root = value as Record<string, unknown>;
-  return [
-    root,
-    ...Object.values(root).filter(
-      (item): item is Record<string, unknown> => !!item && typeof item === "object",
-    ),
-  ];
+  const out: Record<string, unknown>[] = [];
+  const seen = new Set<object>();
+  collectMetadataObjects(value, out, seen);
+  return out;
+}
+
+function collectMetadataObjects(
+  value: unknown,
+  out: Record<string, unknown>[],
+  seen: Set<object>,
+): void {
+  if (!value || typeof value !== "object" || seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) collectMetadataObjects(item, out, seen);
+    return;
+  }
+  const object = value as Record<string, unknown>;
+  out.push(object);
+  for (const item of Object.values(object)) collectMetadataObjects(item, out, seen);
 }
 
 function firstNumber(objects: Record<string, unknown>[], keys: string[]): number | undefined {

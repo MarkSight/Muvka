@@ -3,13 +3,10 @@ import type { AgentMessage } from "./types.js";
 /**
  * Double cache marker strategy.
  *
- * Marker A sits on the stable prefix (system prompt + tool definitions) and
- * never moves, so the per-session fixed cost is cached once.
- * Marker B sits on the SECOND-TO-LAST message. On the next turn the provider
- * finds the longest cached prefix ending at marker B's previous position, so
- * a normal turn re-reads the entire history from cache and only pays for the
- * newest exchange. Keeping B off the very last message means the marker
- * position itself is part of the cached prefix of the following call.
+ * The provider sees a rolling double buffer at the tail: the previous tail
+ * marker is read on the next request, while the new tail marker writes the
+ * breakpoint for the following request. Runtime-injected messages are skipped
+ * because they are ephemeral and often disappear or change on the next turn.
  */
 export function applyCacheMarkers(messages: AgentMessage[]): AgentMessage[] {
   const out = messages.map((m) => {
@@ -18,13 +15,16 @@ export function applyCacheMarkers(messages: AgentMessage[]): AgentMessage[] {
     return rest as AgentMessage;
   });
 
-  // Marker B: second-to-last non-system message.
-  const idx = out.length >= 2 ? out.length - 2 : out.length - 1;
-  if (idx >= 0) {
+  const indices: number[] = [];
+  for (let idx = out.length - 1; idx >= 0 && indices.length < 2; idx--) {
+    const message = out[idx];
+    if (!message || message.role === "system" || message.systemInjected) continue;
+    indices.push(idx);
+  }
+
+  for (const idx of indices) {
     const target = out[idx];
-    if (target && target.role !== "system") {
-      out[idx] = { ...target, cacheMarker: true };
-    }
+    if (target) out[idx] = { ...target, cacheMarker: true };
   }
   return out;
 }
