@@ -67,7 +67,7 @@ export async function polishAssetImagePrompt(opts: {
   const fallback = fallbackAssetPrompt(opts.type, opts.description || opts.concise);
 
   // Assets must become reusable object-level visuals. The manual is the
-  // system prompt, matching standard's art_skills + specific visual manual
+  // system prompt, matching the imported art skill plus specific visual manual
   // flow; the original short scene prose is only source material.
   const manual = opts.manual ?? fallbackAssetSystem(opts.type);
   if (!manual) return fallback;

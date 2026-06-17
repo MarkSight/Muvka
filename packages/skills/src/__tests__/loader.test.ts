@@ -275,9 +275,17 @@ describe("FileSkillSource", () => {
   it("loads the builtin library", () => {
     const source = new FileSkillSource([join(__dirname, "..", "..", "library")]);
     const names = source.all().map((s) => s.name);
+    expect(names).toContain("novel-skills");
+    expect(names).toContain("reference-skills");
+    expect(names).toContain("novel-story-bible");
     expect(names).toContain("story-skeleton");
-    expect(names).toContain("video-prompt");
-    expect(names.length).toBeGreaterThanOrEqual(10);
+    expect(source.find("story-skeleton")?.packagePath).toBe("reference-skills");
+    expect(source.find("story-skeleton")?.relativePath).toBe(
+      "reference-skills/execution/story-skeleton",
+    );
+    expect(source.find("novel-story-bible")?.packagePath).toBe("novel-skills");
+    expect(source.index().map((s) => s.name)).not.toContain("reference-skills");
+    expect(names.length).toBeGreaterThanOrEqual(40);
   });
 
   it("loads cosmetically invalid skills leniently and records diagnostics", () => {

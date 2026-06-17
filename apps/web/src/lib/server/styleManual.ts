@@ -37,7 +37,7 @@ function headingLine(line: string): string | null {
  * Drop the agent-facing scaffolding the bundled SKILL.md carries for the
  * orchestration agent — the `## Tool Mapping` table (legacy → core tool names)
  * and the workspace-state notes that follow it. The image-prompt model only
- * needs the visual bible (standard's `prefix.md` never includes this), so it is
+ * needs the visual bible (the imported `prefix.md` never includes this), so it is
  * removed before the manual becomes a system prompt. Idempotent: a pack without
  * the block is returned unchanged.
  */
@@ -56,9 +56,9 @@ export function stripAgentScaffolding(pack: string): string {
 }
 
 /**
- * Extract the standard-style per-object visual manual from a bundled style
+ * Extract the imported per-object visual manual from a bundled style
  * skill. The imported skills concatenate global style rules, asset manuals,
- * and director/storyboard manuals into one file, while standard passes only
+ * and director/storyboard manuals into one file, while the reference flow passes only
  * `art_character` / `art_scene` / `art_prop` to the LLM. Keeping the global
  * prelude and one matching section avoids cross-contamination between
  * character sheets, prop sheets, scene images, and storyboard rules.
@@ -159,7 +159,7 @@ export function projectVideoRatio(db: MarkArtLandDb, projectId: string): string 
 
 /**
  * The project art style's MANDATORY video visual-style tags — the visual-bible
- * layer standard injects into every storyboard-frame and video prompt to anchor
+ * layer the imported reference injects into every storyboard-frame and video prompt to anchor
  * the look (e.g. live-action "real human actors photography … non-CGI
  * non-rendered" vs "90s Japanese anime, hand-drawn cel animation …"). Without
  * these the image/video model drifts to its default (cartoon) even on a
@@ -217,7 +217,7 @@ export function artStyleVideoTags(
 
 /**
  * The project art style's storyboard-frame anchors — the richer visual-bible
- * layer standard's `director_storyboard` skill injects into every final frame
+ * layer the imported `director_storyboard` skill injects into every final frame
  * (beyond the thin `art_storyboard_video` tag line):
  *
  * - `positive`: the English mode-B "quality lock" anchor (e.g. live-action:

@@ -11,6 +11,7 @@ import {
   users,
   type MarkArtLandDb,
 } from "@markartland/db";
+import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
 import { describe, expect, it } from "vitest";
 import {
   buildGenerationEnvelope,
@@ -56,10 +57,8 @@ describe("prompt injection policy", () => {
   });
 
   it("keeps the generate-assets skill aligned with the current task tool contract", () => {
-    const skill = readFileSync(
-      join(process.cwd(), "../../packages/skills/library/generate-assets/SKILL.md"),
-      "utf8",
-    );
+    const source = new FileSkillSource([builtinLibraryDir()]);
+    const skill = source.find("generate-assets")?.instructions ?? "";
 
     expect(skill).toContain("create_generation_task");
     expect(skill).not.toContain("generate_assets_images");

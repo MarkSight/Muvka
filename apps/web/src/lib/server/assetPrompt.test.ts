@@ -34,7 +34,7 @@ describe("asset prompt polishing", () => {
     const prompt = await polishAssetImagePrompt({
       llm,
       model: "test/model",
-      manual: "standard_CHARACTER_MANUAL",
+      manual: "REFERENCE_CHARACTER_MANUAL",
       type: "character",
       name: "AI系统T-01",
       description: "冷淡疏离的女性AI系统，未来都市制服，透明护目镜。",
@@ -43,7 +43,7 @@ describe("asset prompt polishing", () => {
 
     expect(prompt).toContain("character design sheet");
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.system).toBe("standard_CHARACTER_MANUAL");
+    expect(calls[0]?.system).toBe("REFERENCE_CHARACTER_MANUAL");
     expect(calls[0]?.messages[0]?.content).toContain("AI系统T-01");
     expect(calls[0]?.messages[0]?.content).toContain("Output ONLY the prompt text");
     // Character calls restate the proportion mandate so it is never dropped.
@@ -80,7 +80,7 @@ describe("asset prompt polishing", () => {
     const prompt = await polishAssetImagePrompt({
       llm,
       model: undefined,
-      manual: "standard_CHARACTER_MANUAL",
+      manual: "REFERENCE_CHARACTER_MANUAL",
       type: "character",
       name: "AI系统T-01",
       description: "冷淡疏离的女性AI系统，未来都市制服，透明护目镜。",
