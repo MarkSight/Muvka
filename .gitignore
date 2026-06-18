@@ -15,6 +15,7 @@ apps/desktop/release/
 .claude/
 .codex/
 .codex-bin/
+.codex-manual-cache/
 
 # Local data
 .markartland/
