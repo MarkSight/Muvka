@@ -15,7 +15,7 @@ import {
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { type ReactElement, cloneElement, useEffect, useId, useState } from "react";
 
 interface Project {
   id: string;
@@ -38,10 +38,12 @@ export default function ProjectsPage() {
   const [projectType, setProjectType] = useState(DEFAULT_SCENARIO_ID);
   const [name, setName] = useState("");
   const [intro, setIntro] = useState("");
-  const [genre, setGenre] =
-    useState<(typeof PROJECT_GENRE_OPTIONS)[number]>(PROJECT_GENRE_OPTIONS[0]);
-  const [artStyle, setArtStyle] =
-    useState<(typeof PROJECT_ART_STYLE_OPTIONS)[number]>(PROJECT_ART_STYLE_OPTIONS[0]);
+  const [genre, setGenre] = useState<(typeof PROJECT_GENRE_OPTIONS)[number]>(
+    PROJECT_GENRE_OPTIONS[0],
+  );
+  const [artStyle, setArtStyle] = useState<(typeof PROJECT_ART_STYLE_OPTIONS)[number]>(
+    PROJECT_ART_STYLE_OPTIONS[0],
+  );
   const [episodeCount, setEpisodeCount] = useState(60);
   const [episodeDurationSec, setEpisodeDurationSec] = useState(90);
   const [videoRatio, setVideoRatio] = useState(DEFAULT_VIDEO_RATIO);
@@ -136,7 +138,9 @@ export default function ProjectsPage() {
                       {t[scenario.nameKey as keyof typeof t]}
                     </span>
                     <span className="mt-0.5 block text-[11px] text-zinc-500">
-                      {scenario.available ? t[scenario.descriptionKey as keyof typeof t] : t.comingSoon}
+                      {scenario.available
+                        ? t[scenario.descriptionKey as keyof typeof t]
+                        : t.comingSoon}
                     </span>
                   </button>
                 );
@@ -269,11 +273,13 @@ export default function ProjectsPage() {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, children }: { label: string; children: ReactElement<{ id?: string }> }) {
+  const generatedId = useId();
+  const controlId = children.props.id ?? generatedId;
   return (
-    <label className="block flex-1 space-y-1">
+    <label className="block flex-1 space-y-1" htmlFor={controlId}>
       <span className="text-xs text-zinc-400">{label}</span>
-      {children}
+      {cloneElement(children, { id: controlId })}
     </label>
   );
 }

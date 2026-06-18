@@ -12,7 +12,9 @@ describe("AgentConversation layout", () => {
     const chatInput = source.slice(source.indexOf("function ChatInput"));
 
     expect(source).not.toContain("data-agent-model-bar");
-    expect(source).not.toContain("\n\n      <UsageStrip projectId={projectId} messages={messages} />");
+    expect(source).not.toContain(
+      "\n\n      <UsageStrip projectId={projectId} messages={messages} />",
+    );
     expect(chatInputCall).toContain("usageStrip=");
     expect(chatInputCall).toContain("modelPicker=");
     expect(chatInput).not.toContain("flex-nowrap items-center gap-2 overflow-hidden");

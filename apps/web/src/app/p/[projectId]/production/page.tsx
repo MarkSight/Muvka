@@ -551,8 +551,7 @@ function EpisodeStoryboardsPanel({
   const tasks = useQuery({
     queryKey: ["tasks", projectId],
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
-    refetchInterval: (query) =>
-      (query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false,
+    refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ["episode-storyboards", projectId, episodeId] });
@@ -643,127 +642,130 @@ function EpisodeStoryboardsPanel({
       {data.isLoading && <LoadingPanel label={t.loading} />}
       {!data.isLoading && rows.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
       {!data.isLoading && (
-      <div className="panel divide-y divide-edge">
-        {rows.map((row) => {
-          const imageActive =
-            isActiveGenerationState(row.generationState) ||
-            isStoryboardImageTaskActive(taskRows, row.id);
-          const audioActive =
-            isActiveGenerationState(row.audioState) || isTtsTaskActive(taskRows, row.id);
-          const imageState = taskButtonState({
-            label: row.imagePath ? t.repaint : t.generateImage,
-            activeLabel: t.generating,
-            submittingLabel: t.generating,
-            active: imageActive,
-            submitting: generateImages.isPending,
-          });
-          const audioState = taskButtonState({
-            label: t.generateAudio,
-            activeLabel: t.generating,
-            submittingLabel: t.generating,
-            disabled: !row.subtitle?.trim(),
-            active: audioActive,
-            submitting: generateAudio.isPending,
-          });
-          return (
-            <div key={row.id} className="grid grid-cols-[auto_3.5rem_1fr] gap-3 px-3 py-3 text-sm">
-              <input
-                type="checkbox"
-                className="mt-1 h-4 w-4 shrink-0 accent-accent"
-                checked={selected.has(row.id)}
-                onChange={() => toggle(row.id)}
-                aria-label={`${row.sceneNo}-${row.order + 1}`}
-              />
-              <MediaPreview
-                projectId={projectId}
-                src={row.imagePath}
-                kind="image"
-                ratio={ratio}
-                state={row.generationState}
-                className="w-14"
-                onClick={
-                  row.imagePath
-                    ? () =>
+        <div className="panel divide-y divide-edge">
+          {rows.map((row) => {
+            const imageActive =
+              isActiveGenerationState(row.generationState) ||
+              isStoryboardImageTaskActive(taskRows, row.id);
+            const audioActive =
+              isActiveGenerationState(row.audioState) || isTtsTaskActive(taskRows, row.id);
+            const imageState = taskButtonState({
+              label: row.imagePath ? t.repaint : t.generateImage,
+              activeLabel: t.generating,
+              submittingLabel: t.generating,
+              active: imageActive,
+              submitting: generateImages.isPending,
+            });
+            const audioState = taskButtonState({
+              label: t.generateAudio,
+              activeLabel: t.generating,
+              submittingLabel: t.generating,
+              disabled: !row.subtitle?.trim(),
+              active: audioActive,
+              submitting: generateAudio.isPending,
+            });
+            return (
+              <div
+                key={row.id}
+                className="grid grid-cols-[auto_3.5rem_1fr] gap-3 px-3 py-3 text-sm"
+              >
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 shrink-0 accent-accent"
+                  checked={selected.has(row.id)}
+                  onChange={() => toggle(row.id)}
+                  aria-label={`${row.sceneNo}-${row.order + 1}`}
+                />
+                <MediaPreview
+                  projectId={projectId}
+                  src={row.imagePath}
+                  kind="image"
+                  ratio={ratio}
+                  state={row.generationState}
+                  className="w-14"
+                  onClick={
+                    row.imagePath
+                      ? () =>
+                          setPreview({
+                            kind: "image",
+                            src: row.imagePath as string,
+                            title: `${row.sceneNo}-${row.order + 1}`,
+                            prompt: row.visualPrompt,
+                          })
+                      : undefined
+                  }
+                />
+                <div className="min-w-0 space-y-2">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="chip bg-zinc-800 text-zinc-400">
+                      {row.sceneNo}-{row.order + 1}
+                    </span>
+                    <span className="flex-1 truncate text-zinc-300" title={row.visualPrompt}>
+                      {row.visualPrompt || row.subtitle || t.empty}
+                    </span>
+                    <AssetRefChips
+                      links={linksByStoryboard.get(row.id) ?? []}
+                      assetLabels={assetLabels}
+                    />
+                    <span className="text-xs text-zinc-500">
+                      {t.duration}: {row.durationSec}s
+                    </span>
+                    <StateChip state={row.generationState} />
+                    <div className="ml-auto flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        className="btn-ghost bg-surface px-2 py-1 text-xs"
+                        disabled={imageState.disabled}
+                        onClick={() => generateImages.mutate([row.id])}
+                      >
+                        {imageState.busy && <Loader2 size={12} className="animate-spin" />}
+                        {imageState.label}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost bg-surface px-2 py-1 text-xs"
+                        disabled={audioState.disabled}
+                        title={row.subtitle?.trim() ? undefined : t.empty}
+                        onClick={() => generateAudio.mutate([row.id])}
+                      >
+                        {audioState.busy && <Loader2 size={12} className="animate-spin" />}
+                        {audioState.label}
+                      </button>
+                    </div>
+                  </div>
+                  {(candidatesByTarget.get(`storyboard:${row.id}:image`) ?? []).length > 0 && (
+                    <MediaCandidateStrip
+                      projectId={projectId}
+                      candidates={candidatesByTarget.get(`storyboard:${row.id}:image`) ?? []}
+                      kind="image"
+                      ratio={ratio}
+                      size="sm"
+                      onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
+                      onPreview={(candidate) =>
                         setPreview({
                           kind: "image",
-                          src: row.imagePath as string,
+                          src: candidate.filePath as string,
                           title: `${row.sceneNo}-${row.order + 1}`,
                           prompt: row.visualPrompt,
                         })
-                    : undefined
-                }
-              />
-              <div className="min-w-0 space-y-2">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="chip bg-zinc-800 text-zinc-400">
-                    {row.sceneNo}-{row.order + 1}
-                  </span>
-                  <span className="flex-1 truncate text-zinc-300" title={row.visualPrompt}>
-                    {row.visualPrompt || row.subtitle || t.empty}
-                  </span>
-                  <AssetRefChips
-                    links={linksByStoryboard.get(row.id) ?? []}
-                    assetLabels={assetLabels}
-                  />
-                  <span className="text-xs text-zinc-500">
-                    {t.duration}: {row.durationSec}s
-                  </span>
-                  <StateChip state={row.generationState} />
-                  <div className="ml-auto flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      className="btn-ghost bg-surface px-2 py-1 text-xs"
-                      disabled={imageState.disabled}
-                      onClick={() => generateImages.mutate([row.id])}
-                    >
-                      {imageState.busy && <Loader2 size={12} className="animate-spin" />}
-                      {imageState.label}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost bg-surface px-2 py-1 text-xs"
-                      disabled={audioState.disabled}
-                      title={row.subtitle?.trim() ? undefined : t.empty}
-                      onClick={() => generateAudio.mutate([row.id])}
-                    >
-                      {audioState.busy && <Loader2 size={12} className="animate-spin" />}
-                      {audioState.label}
-                    </button>
-                  </div>
+                      }
+                    />
+                  )}
+                  {((candidatesByTarget.get(`storyboard:${row.id}:audio`) ?? []).length > 0 ||
+                    row.audioPath) && (
+                    <MediaCandidateStrip
+                      projectId={projectId}
+                      candidates={candidatesByTarget.get(`storyboard:${row.id}:audio`) ?? []}
+                      kind="audio"
+                      ratio={ratio}
+                      onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
+                    />
+                  )}
                 </div>
-                {(candidatesByTarget.get(`storyboard:${row.id}:image`) ?? []).length > 0 && (
-                  <MediaCandidateStrip
-                    projectId={projectId}
-                    candidates={candidatesByTarget.get(`storyboard:${row.id}:image`) ?? []}
-                    kind="image"
-                    ratio={ratio}
-                    size="sm"
-                    onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
-                    onPreview={(candidate) =>
-                      setPreview({
-                        kind: "image",
-                        src: candidate.filePath as string,
-                        title: `${row.sceneNo}-${row.order + 1}`,
-                        prompt: row.visualPrompt,
-                      })
-                    }
-                  />
-                )}
-                {((candidatesByTarget.get(`storyboard:${row.id}:audio`) ?? []).length > 0 ||
-                  row.audioPath) && (
-                  <MediaCandidateStrip
-                    projectId={projectId}
-                    candidates={candidatesByTarget.get(`storyboard:${row.id}:audio`) ?? []}
-                    kind="audio"
-                    ratio={ratio}
-                    onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
-                  />
-                )}
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
       )}
       {preview && (
         <MediaLightbox
@@ -820,8 +822,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const tasks = useQuery({
     queryKey: ["tasks", projectId],
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
-    refetchInterval: (query) =>
-      (query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false,
+    refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
 
   const invalidate = () =>
@@ -878,7 +879,9 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const taskRows = tasks.data?.tasks ?? [];
   const busy = (state: string) => state === "queued" || state === "generating";
   const trackBusy = (tr: Track) =>
-    busy(tr.state) || isVideoPromptTaskActive(taskRows, tr.id) || isVideoTaskActive(taskRows, tr.id);
+    busy(tr.state) ||
+    isVideoPromptTaskActive(taskRows, tr.id) ||
+    isVideoTaskActive(taskRows, tr.id);
   const promptUngenerated = tracks.filter((tr) => !tr.prompt && !trackBusy(tr)).map((tr) => tr.id);
   const videoUngenerated = tracks
     .filter((tr) => tr.prompt && !tr.selectedCandidateId && !trackBusy(tr))
@@ -927,128 +930,133 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
       )}
       {data.isLoading && <LoadingPanel label={t.loading} />}
       {!data.isLoading && tracks.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
-      {!data.isLoading && tracks.map((track) => {
-        const trackCands = candidatesByTrack.get(track.id) ?? [];
-        // The chosen take (or a sole finished one) is the track's real result;
-        // show it inline as the main preview so it stays visible even when the
-        // single-candidate strip is hidden.
-        const resultVideo =
-          trackCands.find((c) => c.id === track.selectedCandidateId) ??
-          (trackCands.length === 1 && trackCands[0]?.state === "succeeded"
-            ? trackCands[0]
-            : undefined);
-        const promptActive = isActiveGenerationState(track.state) || isVideoPromptTaskActive(taskRows, track.id);
-        const videoActive = isActiveGenerationState(track.state) || isVideoTaskActive(taskRows, track.id);
-        const promptState = taskButtonState({
-          label: t.generatePrompt,
-          activeLabel: t.generating,
-          submittingLabel: t.generating,
-          active: promptActive,
-          submitting: generatePrompt.isPending,
-        });
-        const videoState = taskButtonState({
-          label: track.selectedCandidateId ? t.regenerate : t.generateVideo,
-          activeLabel: t.generating,
-          submittingLabel: t.generating,
-          disabled: !track.prompt,
-          active: videoActive,
-          submitting: generate.isPending,
-        });
-        return (
-          <div key={track.id} className="panel flex gap-3 p-3">
-            <input
-              type="checkbox"
-              className="mt-1 h-4 w-4 shrink-0 accent-accent"
-              checked={selected.has(track.id)}
-              onChange={() => toggle(track.id)}
-              aria-label={`#${track.order + 1}`}
-            />
-            <MediaPreview
-              projectId={projectId}
-              src={resultVideo?.filePath ?? track.storyboardImagePath}
-              kind={resultVideo?.filePath ? "video" : "image"}
-              ratio={ratio}
-              state={track.state}
-              className="w-20 shrink-0"
-              onClick={
-                resultVideo?.filePath || track.storyboardImagePath
-                  ? () =>
-                      setPreview({
-                        kind: resultVideo?.filePath ? "video" : "image",
-                        src: (resultVideo?.filePath ?? track.storyboardImagePath) as string,
-                        title: `#${track.order + 1}`,
-                        prompt: track.prompt,
-                      })
-                  : undefined
-              }
-            />
-            <div className="min-w-0 flex-1 space-y-2">
-              <div className="flex items-center gap-3">
-                <span className="chip bg-zinc-800 text-zinc-400">#{track.order + 1}</span>
-                <span className="text-xs text-zinc-500">
-                  {t.storyboardPanel}: {memberCount.get(track.id) ?? 0}
-                </span>
-                <span className="text-xs text-zinc-500">
-                  {t.duration}: {track.durationSec}s
-                </span>
-                <span className="ml-auto">
-                  <StateChip state={track.state} />
-                </span>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  disabled={promptState.disabled}
-                  onClick={() => generatePrompt.mutate([track.id])}
-                >
-                  {promptState.busy && <Loader2 size={12} className="animate-spin" />}
-                  {promptState.label}
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={videoState.disabled}
-                  onClick={() => generate.mutate([track.id])}
-                >
-                  {videoState.busy && <Loader2 size={12} className="animate-spin" />}
-                  {videoState.label}
-                </button>
-              </div>
-              {track.prompt && (
-                <p
-                  className="line-clamp-2 font-mono text-[11px] text-zinc-500"
-                  title={track.prompt}
-                >
-                  {track.prompt}
-                </p>
-              )}
-              {track.failureReason && <p className="text-xs text-red-400">{track.failureReason}</p>}
-              {trackCands.length > 1 && (
-                <div className="border-t border-edge pt-2">
-                  <MediaCandidateStrip
-                    projectId={projectId}
-                    candidates={trackCands.map((candidate) => ({
-                      ...candidate,
-                      selected: track.selectedCandidateId === candidate.id,
-                    }))}
-                    kind="video"
-                    ratio={ratio}
-                    size="sm"
-                    onSelect={(candidateId) => select.mutate({ trackId: track.id, candidateId })}
-                    onPreview={(candidate) =>
-                      setPreview({
-                        kind: "video",
-                        src: candidate.filePath as string,
-                        title: `#${track.order + 1}`,
-                        prompt: track.prompt,
-                      })
-                    }
-                  />
+      {!data.isLoading &&
+        tracks.map((track) => {
+          const trackCands = candidatesByTrack.get(track.id) ?? [];
+          // The chosen take (or a sole finished one) is the track's real result;
+          // show it inline as the main preview so it stays visible even when the
+          // single-candidate strip is hidden.
+          const resultVideo =
+            trackCands.find((c) => c.id === track.selectedCandidateId) ??
+            (trackCands.length === 1 && trackCands[0]?.state === "succeeded"
+              ? trackCands[0]
+              : undefined);
+          const promptActive =
+            isActiveGenerationState(track.state) || isVideoPromptTaskActive(taskRows, track.id);
+          const videoActive =
+            isActiveGenerationState(track.state) || isVideoTaskActive(taskRows, track.id);
+          const promptState = taskButtonState({
+            label: t.generatePrompt,
+            activeLabel: t.generating,
+            submittingLabel: t.generating,
+            active: promptActive,
+            submitting: generatePrompt.isPending,
+          });
+          const videoState = taskButtonState({
+            label: track.selectedCandidateId ? t.regenerate : t.generateVideo,
+            activeLabel: t.generating,
+            submittingLabel: t.generating,
+            disabled: !track.prompt,
+            active: videoActive,
+            submitting: generate.isPending,
+          });
+          return (
+            <div key={track.id} className="panel flex gap-3 p-3">
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 shrink-0 accent-accent"
+                checked={selected.has(track.id)}
+                onChange={() => toggle(track.id)}
+                aria-label={`#${track.order + 1}`}
+              />
+              <MediaPreview
+                projectId={projectId}
+                src={resultVideo?.filePath ?? track.storyboardImagePath}
+                kind={resultVideo?.filePath ? "video" : "image"}
+                ratio={ratio}
+                state={track.state}
+                className="w-20 shrink-0"
+                onClick={
+                  resultVideo?.filePath || track.storyboardImagePath
+                    ? () =>
+                        setPreview({
+                          kind: resultVideo?.filePath ? "video" : "image",
+                          src: (resultVideo?.filePath ?? track.storyboardImagePath) as string,
+                          title: `#${track.order + 1}`,
+                          prompt: track.prompt,
+                        })
+                    : undefined
+                }
+              />
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="flex items-center gap-3">
+                  <span className="chip bg-zinc-800 text-zinc-400">#{track.order + 1}</span>
+                  <span className="text-xs text-zinc-500">
+                    {t.storyboardPanel}: {memberCount.get(track.id) ?? 0}
+                  </span>
+                  <span className="text-xs text-zinc-500">
+                    {t.duration}: {track.durationSec}s
+                  </span>
+                  <span className="ml-auto">
+                    <StateChip state={track.state} />
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={promptState.disabled}
+                    onClick={() => generatePrompt.mutate([track.id])}
+                  >
+                    {promptState.busy && <Loader2 size={12} className="animate-spin" />}
+                    {promptState.label}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={videoState.disabled}
+                    onClick={() => generate.mutate([track.id])}
+                  >
+                    {videoState.busy && <Loader2 size={12} className="animate-spin" />}
+                    {videoState.label}
+                  </button>
                 </div>
-              )}
+                {track.prompt && (
+                  <p
+                    className="line-clamp-2 font-mono text-[11px] text-zinc-500"
+                    title={track.prompt}
+                  >
+                    {track.prompt}
+                  </p>
+                )}
+                {track.failureReason && (
+                  <p className="text-xs text-red-400">{track.failureReason}</p>
+                )}
+                {trackCands.length > 1 && (
+                  <div className="border-t border-edge pt-2">
+                    <MediaCandidateStrip
+                      projectId={projectId}
+                      candidates={trackCands.map((candidate) => ({
+                        ...candidate,
+                        selected: track.selectedCandidateId === candidate.id,
+                      }))}
+                      kind="video"
+                      ratio={ratio}
+                      size="sm"
+                      onSelect={(candidateId) => select.mutate({ trackId: track.id, candidateId })}
+                      onPreview={(candidate) =>
+                        setPreview({
+                          kind: "video",
+                          src: candidate.filePath as string,
+                          title: `#${track.order + 1}`,
+                          prompt: track.prompt,
+                        })
+                      }
+                    />
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
       {preview && (
         <MediaLightbox
           projectId={projectId}
@@ -1352,8 +1360,7 @@ function ExtractAssetsButton({
   const tasks = useQuery({
     queryKey: ["tasks", projectId],
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
-    refetchInterval: (query) =>
-      (query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false,
+    refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
   const extract = useMutation({
     mutationFn: () =>

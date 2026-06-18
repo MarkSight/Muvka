@@ -26,15 +26,15 @@ describe("novel generation schemas", () => {
     };
 
     expect(StoryBibleSchema.parse(valid).characters[0]?.name).toBe("Wang");
-    expect(
-      StoryBibleSchema.safeParse({ ...valid, characters: [{ name: "Wang" }] }).success,
-    ).toBe(false);
+    expect(StoryBibleSchema.safeParse({ ...valid, characters: [{ name: "Wang" }] }).success).toBe(
+      false,
+    );
   });
 
   it("requires chapter outlines and chapter events to carry usable fields", () => {
-    expect(ChapterOutlineSchema.parse([{ title: "Start", outline: "The lead wakes." }])).toHaveLength(
-      1,
-    );
+    expect(
+      ChapterOutlineSchema.parse([{ title: "Start", outline: "The lead wakes." }]),
+    ).toHaveLength(1);
     expect(ChapterOutlineSchema.safeParse([{ title: "Start" }]).success).toBe(false);
 
     expect(
@@ -53,8 +53,8 @@ describe("novel generation schemas", () => {
 
   it("normalizes loose setup and memory delta values", () => {
     expect(NovelSetupSchema.parse({ chapterTargetWords: 2500 }).chapterTargetWords).toBe(2500);
-    expect(ChapterMemoryDeltaSchema.parse({ summary: "A", openThreads: ["B"] }).openThreads).toEqual([
-      "B",
-    ]);
+    expect(
+      ChapterMemoryDeltaSchema.parse({ summary: "A", openThreads: ["B"] }).openThreads,
+    ).toEqual(["B"]);
   });
 });

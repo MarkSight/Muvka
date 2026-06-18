@@ -93,8 +93,7 @@ export default function AssetsPage() {
   const tasks = useQuery({
     queryKey: ["tasks", projectId],
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
-    refetchInterval: (query) =>
-      (query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false,
+    refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
 
   const create = useMutation({
@@ -181,7 +180,9 @@ export default function AssetsPage() {
     });
   }
   function generateSelected() {
-    const readyIds = [...selected].filter((id) => !isAssetImageTaskActive(tasks.data?.tasks ?? [], id));
+    const readyIds = [...selected].filter(
+      (id) => !isAssetImageTaskActive(tasks.data?.tasks ?? [], id),
+    );
     if (readyIds.length === 0) return;
     generate.mutate(readyIds);
     setSelected(new Set());

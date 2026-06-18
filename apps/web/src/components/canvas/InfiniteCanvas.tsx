@@ -1650,11 +1650,7 @@ function Inspector({
               setInstruction("");
             }}
           >
-            {editState.busy ? (
-              <Loader2 size={12} className="animate-spin" />
-            ) : (
-              <Wand2 size={12} />
-            )}
+            {editState.busy ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
             {editState.label}
           </button>
         </label>

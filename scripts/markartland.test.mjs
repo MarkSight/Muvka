@@ -5,10 +5,10 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
-  shouldSkipWebStart,
   electronInstallEnv,
   electronInstallState,
   resolvePnpmCommand,
+  shouldSkipWebStart,
   terminateProcessTree,
 } from "./markartland.mjs";
 import {
@@ -167,9 +167,7 @@ test("terminates the spawned web process tree on Windows", () => {
     },
   });
 
-  assert.deepEqual(calls, [
-    ["taskkill", ["/PID", "1234", "/T", "/F"], { allowFailure: true }],
-  ]);
+  assert.deepEqual(calls, [["taskkill", ["/PID", "1234", "/T", "/F"], { allowFailure: true }]]);
 });
 
 test("terminates spawned process directly outside Windows", () => {

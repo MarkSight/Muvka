@@ -767,7 +767,8 @@ function ChaptersSheet({
     chapters.find((chapter) => chapter.writeState === "idle" || chapter.writeState === "failed")
       ?.id ?? null;
   const writingActive =
-    isAnyChapterWritingTaskActive(tasks) || chapters.some((chapter) => isActive(chapter.writeState));
+    isAnyChapterWritingTaskActive(tasks) ||
+    chapters.some((chapter) => isActive(chapter.writeState));
   const selectedReadyForExtraction = selected.filter(
     (id) => !isChapterEventExtractionTaskActive(tasks, id),
   );
@@ -898,7 +899,8 @@ function ChaptersSheet({
 
       <div className="panel divide-y divide-edge">
         {chapters.map((c) => {
-          const chapterWriteActive = isActive(c.writeState) || isChapterWritingTaskActive(tasks, c.id);
+          const chapterWriteActive =
+            isActive(c.writeState) || isChapterWritingTaskActive(tasks, c.id);
           const chapterExtractionActive =
             isActive(c.eventState) || isChapterEventExtractionTaskActive(tasks, c.id);
           const writeChapterState = taskButtonState({
@@ -916,90 +918,90 @@ function ChaptersSheet({
             disabled: !reworkText.trim(),
           });
           return (
-          <div key={c.id} className="px-4 py-2 text-sm">
-            <div className="flex items-center gap-3">
-              <input
-                type="checkbox"
-                checked={selected.includes(c.id)}
-                disabled={chapterExtractionActive}
-                onChange={(e) =>
-                  setSelected((prev) =>
-                    e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id),
-                  )
-                }
-              />
-              <span className="w-10 text-zinc-500">#{c.index + 1}</span>
-              <button
-                type="button"
-                className="flex-1 truncate text-left text-zinc-200 hover:text-white"
-                onClick={() => setOpen(open === c.id ? null : c.id)}
-              >
-                {c.title}
-              </button>
-              <span className="text-xs text-zinc-500">{c.wordCount || ""}</span>
-              {canWrite && <StateChip state={c.writeState} error={c.writeError} />}
-              <StateChip state={c.eventState} error={c.eventError} />
-              {canWrite &&
-                (c.writeState === "succeeded" ? (
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    disabled={write.isPending || chapterWriteActive}
-                    onClick={() => {
-                      setReworkText("");
-                      setReworkId(reworkId === c.id ? null : c.id);
-                    }}
-                  >
-                    {t.reworkChapter}
-                  </button>
-                ) : (
+            <div key={c.id} className="px-4 py-2 text-sm">
+              <div className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(c.id)}
+                  disabled={chapterExtractionActive}
+                  onChange={(e) =>
+                    setSelected((prev) =>
+                      e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id),
+                    )
+                  }
+                />
+                <span className="w-10 text-zinc-500">#{c.index + 1}</span>
+                <button
+                  type="button"
+                  className="flex-1 truncate text-left text-zinc-200 hover:text-white"
+                  onClick={() => setOpen(open === c.id ? null : c.id)}
+                >
+                  {c.title}
+                </button>
+                <span className="text-xs text-zinc-500">{c.wordCount || ""}</span>
+                {canWrite && <StateChip state={c.writeState} error={c.writeError} />}
+                <StateChip state={c.eventState} error={c.eventError} />
+                {canWrite &&
+                  (c.writeState === "succeeded" ? (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={write.isPending || chapterWriteActive}
+                      onClick={() => {
+                        setReworkText("");
+                        setReworkId(reworkId === c.id ? null : c.id);
+                      }}
+                    >
+                      {t.reworkChapter}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={writeChapterState.disabled}
+                      onClick={() => write.mutate({ chapterIds: [c.id] })}
+                    >
+                      {writeChapterState.busy && <Loader2 size={12} className="animate-spin" />}
+                      {writeChapterState.label}
+                    </button>
+                  ))}
+              </div>
+              {reworkId === c.id && (
+                <div className="mt-2 flex gap-2">
+                  <input
+                    className="input flex-1"
+                    placeholder={t.reworkPlaceholder}
+                    value={reworkText}
+                    onChange={(e) => setReworkText(e.target.value)}
+                  />
                   <button
                     type="button"
                     className="btn"
-                    disabled={writeChapterState.disabled}
-                    onClick={() => write.mutate({ chapterIds: [c.id] })}
+                    disabled={reworkSubmitState.disabled}
+                    onClick={() =>
+                      write.mutate({ chapterIds: [c.id], instruction: reworkText.trim() })
+                    }
                   >
-                    {writeChapterState.busy && <Loader2 size={12} className="animate-spin" />}
-                    {writeChapterState.label}
+                    {reworkSubmitState.busy && <Loader2 size={12} className="animate-spin" />}
+                    {reworkSubmitState.label}
                   </button>
-                ))}
+                  <button type="button" className="btn-ghost" onClick={() => setReworkId(null)}>
+                    {t.cancel}
+                  </button>
+                </div>
+              )}
+              {open === c.id && (
+                <div className="mt-2 space-y-2 rounded bg-black/20 p-3">
+                  {c.outline && (
+                    <p className="text-xs text-zinc-400">
+                      <span className="text-zinc-500">{t.chapterOutline}: </span>
+                      {c.outline}
+                    </p>
+                  )}
+                  <ChapterContent projectId={projectId} chapterId={c.id} fallback={c.content} />
+                </div>
+              )}
             </div>
-            {reworkId === c.id && (
-              <div className="mt-2 flex gap-2">
-                <input
-                  className="input flex-1"
-                  placeholder={t.reworkPlaceholder}
-                  value={reworkText}
-                  onChange={(e) => setReworkText(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={reworkSubmitState.disabled}
-                  onClick={() =>
-                    write.mutate({ chapterIds: [c.id], instruction: reworkText.trim() })
-                  }
-                >
-                  {reworkSubmitState.busy && <Loader2 size={12} className="animate-spin" />}
-                  {reworkSubmitState.label}
-                </button>
-                <button type="button" className="btn-ghost" onClick={() => setReworkId(null)}>
-                  {t.cancel}
-                </button>
-              </div>
-            )}
-            {open === c.id && (
-              <div className="mt-2 space-y-2 rounded bg-black/20 p-3">
-                {c.outline && (
-                  <p className="text-xs text-zinc-400">
-                    <span className="text-zinc-500">{t.chapterOutline}: </span>
-                    {c.outline}
-                  </p>
-                )}
-                <ChapterContent projectId={projectId} chapterId={c.id} fallback={c.content} />
-              </div>
-            )}
-          </div>
           );
         })}
       </div>
@@ -1019,8 +1021,7 @@ function ChapterContent({
   const { t } = useI18n();
   const chapter = useQuery({
     queryKey: ["chapter", projectId, chapterId],
-    queryFn: () =>
-      api<{ chapter: ChapterRow }>(`/api/projects/${projectId}/chapters/${chapterId}`),
+    queryFn: () => api<{ chapter: ChapterRow }>(`/api/projects/${projectId}/chapters/${chapterId}`),
     staleTime: 5 * 60_000,
   });
   const content = chapter.data?.chapter.content ?? fallback ?? "";

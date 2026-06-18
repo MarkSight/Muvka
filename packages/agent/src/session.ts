@@ -1,4 +1,4 @@
-import { collectProjectChanges, type ProjectChange } from "@markartland/shared";
+import { type ProjectChange, collectProjectChanges } from "@markartland/shared";
 import { applyCacheMarkers } from "./cacheMarkers.js";
 import {
   type ChunkRef,

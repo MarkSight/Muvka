@@ -90,11 +90,7 @@ import {
 } from "./promptInjectionPolicy";
 import { skillSource } from "./skills";
 import { storeBytes, storeRemoteAsset } from "./storage";
-import {
-  artManualForProject,
-  artStyleVideoTags,
-  directorStyleFragment,
-} from "./styleManual";
+import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
 import { recordUnitUsage } from "./usage";
 
 /**
@@ -214,7 +210,11 @@ async function runChapterEventExtraction(db: MarkArtLandDb, task: TaskRow): Prom
         tools: [],
         model: model ?? undefined,
       });
-      events = parseJsonArrayWithSchema(repaired.text, ChapterEventSchema.array(), "chapter events");
+      events = parseJsonArrayWithSchema(
+        repaired.text,
+        ChapterEventSchema.array(),
+        "chapter events",
+      );
     }
     if (events.length === 0) throw new Error("Model returned no extractable events");
 
@@ -718,7 +718,11 @@ function composeSystem(skillName: string, fallback: string, styleIds: string | s
   return base;
 }
 
-function novelPromptStyleIds(db: MarkArtLandDb, projectId: string, legacyNovelStyleId = ""): string[] {
+function novelPromptStyleIds(
+  db: MarkArtLandDb,
+  projectId: string,
+  legacyNovelStyleId = "",
+): string[] {
   const project = db
     .select({ genre: projects.genre, artStyle: projects.artStyle })
     .from(projects)

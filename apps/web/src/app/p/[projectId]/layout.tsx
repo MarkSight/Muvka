@@ -32,7 +32,10 @@ const STAGE_PREFETCH: Record<string, (projectId: string) => { queryKey: unknown[
   {
     canvas: (p) => ({ queryKey: ["episodes", p], url: `/api/projects/${p}/episodes` }),
     production: (p) => ({ queryKey: ["episodes", p], url: `/api/projects/${p}/episodes` }),
-    assets: (p) => ({ queryKey: ["assets-summary", p], url: `/api/projects/${p}/assets?view=summary` }),
+    assets: (p) => ({
+      queryKey: ["assets-summary", p],
+      url: `/api/projects/${p}/assets?view=summary`,
+    }),
     novel: (p) => ({ queryKey: ["chapters", p], url: `/api/projects/${p}/chapters?view=summary` }),
     tasks: (p) => ({ queryKey: ["tasks", p], url: `/api/projects/${p}/tasks` }),
     agent: (p) => ({ queryKey: ["overview", p], url: `/api/projects/${p}/overview` }),
@@ -115,80 +118,80 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   return (
     <AgentSurfaceProvider projectId={params.projectId}>
       <div className="flex h-screen overflow-hidden">
-      <aside className="flex h-screen w-52 shrink-0 flex-col overflow-y-auto border-r border-edge bg-panel p-3">
-        <Link href="/" className="mb-4 flex items-center gap-2 px-2 text-white">
-          <Home size={16} />
-          <span className="font-semibold">{t.appName}</span>
-        </Link>
-        <nav className="flex-1 space-y-1">
-          {nav.map(({ id, href, label, icon: Icon }) => (
-            <Link
-              key={href}
-              href={href}
-              onMouseEnter={() => prefetchStage(id)}
-              onFocus={() => prefetchStage(id)}
-              className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
-                pathname.startsWith(href)
-                  ? "bg-accent/20 text-white"
-                  : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              <Icon size={15} />
-              <span className="whitespace-nowrap">{label}</span>
-            </Link>
-          ))}
-        </nav>
+        <aside className="flex h-screen w-52 shrink-0 flex-col overflow-y-auto border-r border-edge bg-panel p-3">
+          <Link href="/" className="mb-4 flex items-center gap-2 px-2 text-white">
+            <Home size={16} />
+            <span className="font-semibold">{t.appName}</span>
+          </Link>
+          <nav className="flex-1 space-y-1">
+            {nav.map(({ id, href, label, icon: Icon }) => (
+              <Link
+                key={href}
+                href={href}
+                onMouseEnter={() => prefetchStage(id)}
+                onFocus={() => prefetchStage(id)}
+                className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
+                  pathname.startsWith(href)
+                    ? "bg-accent/20 text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <Icon size={15} />
+                <span className="whitespace-nowrap">{label}</span>
+              </Link>
+            ))}
+          </nav>
 
-        <button
-          type="button"
-          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
-          onClick={() => setSettingsOpen(true)}
-        >
-          <Settings size={15} />
-          {t.settings}
-        </button>
+          <button
+            type="button"
+            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings size={15} />
+            {t.settings}
+          </button>
 
-        <button
-          type="button"
-          className="mt-1 flex items-center justify-between rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
-          onClick={toggleTheme}
-          aria-label={t.theme}
-          title={t.theme}
-        >
-          <span className="flex items-center gap-2">
-            {theme === "dark" ? <Moon size={15} /> : <Sun size={15} />}
-            {t.theme}
-          </span>
-          <span className="text-xs text-zinc-500">
-            {theme === "dark" ? t.themeDark : t.themeLight}
-          </span>
-        </button>
+          <button
+            type="button"
+            className="mt-1 flex items-center justify-between rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
+            onClick={toggleTheme}
+            aria-label={t.theme}
+            title={t.theme}
+          >
+            <span className="flex items-center gap-2">
+              {theme === "dark" ? <Moon size={15} /> : <Sun size={15} />}
+              {t.theme}
+            </span>
+            <span className="text-xs text-zinc-500">
+              {theme === "dark" ? t.themeDark : t.themeLight}
+            </span>
+          </button>
 
-        <select
-          className="input mt-2 py-1 text-xs"
-          value={locale}
-          onChange={(e) => setLocale(e.target.value as never)}
-        >
-          {LOCALES.map((l) => (
-            <option key={l.value} value={l.value}>
-              {l.label}
-            </option>
-          ))}
-        </select>
+          <select
+            className="input mt-2 py-1 text-xs"
+            value={locale}
+            onChange={(e) => setLocale(e.target.value as never)}
+          >
+            {LOCALES.map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </select>
 
-        <ConnectionDots projectId={params.projectId} />
-      </aside>
-      <main className="min-w-0 flex-1 overflow-y-auto p-6">{children}</main>
-      {scenario.stages
-        .filter((stage) => stage.panel)
-        .some((stage) => pathname.startsWith(`${base}/${stage.id}`)) && (
-        <AgentChatPanel projectId={params.projectId} />
-      )}
-      <SettingsModal
-        projectId={params.projectId}
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-      />
+          <ConnectionDots projectId={params.projectId} />
+        </aside>
+        <main className="min-w-0 flex-1 overflow-y-auto p-6">{children}</main>
+        {scenario.stages
+          .filter((stage) => stage.panel)
+          .some((stage) => pathname.startsWith(`${base}/${stage.id}`)) && (
+          <AgentChatPanel projectId={params.projectId} />
+        )}
+        <SettingsModal
+          projectId={params.projectId}
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+        />
       </div>
     </AgentSurfaceProvider>
   );
@@ -211,10 +214,10 @@ function ConnectionDots({ projectId }: { projectId: string }) {
     queryFn: () =>
       api<{ tasks: { type: string; state: string }[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) =>
-      busyKindsFromTasks(query.state.data?.tasks ?? []).size > 0 || hasLocalActivity
-        ? 1500
-        : 15000,
+      busyKindsFromTasks(query.state.data?.tasks ?? []).size > 0 || hasLocalActivity ? 1500 : 15000,
   });
+  // `activity` is an event signal: each change must trigger a task refresh.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: activity intentionally triggers the effect without being read.
   useEffect(() => {
     queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
   }, [activity, projectId, queryClient]);

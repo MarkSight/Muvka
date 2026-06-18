@@ -12,7 +12,9 @@ const STAGE_API_TARGETS: Record<string, (projectId: string) => ProjectWarmupTarg
     { type: "api", queryKey: ["episodes", p], url: `/api/projects/${p}/episodes` },
     { type: "api", queryKey: ["assets-summary", p], url: `/api/projects/${p}/assets?view=summary` },
   ],
-  assets: (p) => [{ type: "api", queryKey: ["assets-summary", p], url: `/api/projects/${p}/assets?view=summary` }],
+  assets: (p) => [
+    { type: "api", queryKey: ["assets-summary", p], url: `/api/projects/${p}/assets?view=summary` },
+  ],
   novel: (p) => [
     { type: "api", queryKey: ["chapters", p], url: `/api/projects/${p}/chapters?view=summary` },
     { type: "api", queryKey: ["novel-bible", p], url: `/api/projects/${p}/novel/bible` },

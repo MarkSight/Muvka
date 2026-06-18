@@ -31,7 +31,10 @@ export function encodeModelRef(providerId: string, modelName: string): string {
   return `${providerId}${MODEL_REF_SEPARATOR}${modelName}`;
 }
 
-function parseModelRef(modelRef?: string | null): { providerId: string | null; modelName: string | null } {
+function parseModelRef(modelRef?: string | null): {
+  providerId: string | null;
+  modelName: string | null;
+} {
   if (!modelRef) return { providerId: null, modelName: null };
   const index = modelRef.indexOf(MODEL_REF_SEPARATOR);
   if (index === -1) return { providerId: null, modelName: modelRef };
@@ -90,7 +93,8 @@ export function resolveTextModelCandidate(
     }
 
     if (enabled.length === 1) {
-      const entry = enabled[0]!;
+      const [entry] = enabled;
+      if (!entry) return null;
       return {
         def: entry.def,
         config: entry.config,
@@ -159,9 +163,7 @@ export function defaultTextModelName(db: MarkArtLandDb, projectId: string): stri
 
   const row = db.select().from(settings).where(eq(settings.key, "agent_settings")).get();
   const parsed = AgentSettingsSchema.safeParse(row ? JSON.parse(row.value) : {});
-  const agentDefault = resolveEnabledRef(
-    parsed.success ? parsed.data.defaultTextModel : undefined,
-  );
+  const agentDefault = resolveEnabledRef(parsed.success ? parsed.data.defaultTextModel : undefined);
   if (agentDefault) return agentDefault;
 
   const binding = db

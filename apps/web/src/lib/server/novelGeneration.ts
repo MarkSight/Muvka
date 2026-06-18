@@ -2,20 +2,12 @@ import type { z } from "zod";
 
 const JSON_FENCE_RE = /```(?:json)?/g;
 
-export function parseJsonArrayWithSchema<T>(
-  text: string,
-  schema: z.ZodType<T>,
-  label: string,
-): T {
+export function parseJsonArrayWithSchema<T>(text: string, schema: z.ZodType<T>, label: string): T {
   const parsed = parseJsonSlice(text, "[", "]", label);
   return parseWithSchema(parsed, schema, label);
 }
 
-export function parseJsonObjectWithSchema<T>(
-  text: string,
-  schema: z.ZodType<T>,
-  label: string,
-): T {
+export function parseJsonObjectWithSchema<T>(text: string, schema: z.ZodType<T>, label: string): T {
   const parsed = parseJsonSlice(text, "{", "}", label);
   return parseWithSchema(parsed, schema, label);
 }

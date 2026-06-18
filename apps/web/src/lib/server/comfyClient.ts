@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
+import { materializeForProvider } from "@markartland/db";
 import {
   type ComfyGraph,
   type ComfyOutputRef,
@@ -10,7 +11,6 @@ import {
   inputContractFromComfy,
   project,
 } from "@markartland/providers";
-import { materializeForProvider } from "@markartland/db";
 import type { GenerationIntent } from "@markartland/shared";
 
 /**

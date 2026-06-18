@@ -48,7 +48,12 @@ function makeDb() {
   return db;
 }
 
-function seedChapter(db: ReturnType<typeof makeDb>, id: string, index: number, writeState = "idle") {
+function seedChapter(
+  db: ReturnType<typeof makeDb>,
+  id: string,
+  index: number,
+  writeState = "idle",
+) {
   db.insert(chapters)
     .values({
       id,

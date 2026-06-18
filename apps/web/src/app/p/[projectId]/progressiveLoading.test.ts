@@ -15,7 +15,10 @@ const appProvidersSource = readFileSync(
   fileURLToPath(new URL("../../../components/AppProviders.tsx", import.meta.url)),
   "utf8",
 );
-const projectLayoutSource = readFileSync(fileURLToPath(new URL("./layout.tsx", import.meta.url)), "utf8");
+const projectLayoutSource = readFileSync(
+  fileURLToPath(new URL("./layout.tsx", import.meta.url)),
+  "utf8",
+);
 const tasksPageSource = readFileSync(
   fileURLToPath(new URL("./tasks/page.tsx", import.meta.url)),
   "utf8",
@@ -62,7 +65,9 @@ describe("project stage progressive loading", () => {
   });
 
   it("keeps the tasks table shell visible while task rows load", () => {
-    expect(tasksPageSource).toContain('import { LoadingPanel } from "@/components/StageLoadingShell"');
+    expect(tasksPageSource).toContain(
+      'import { LoadingPanel } from "@/components/StageLoadingShell"',
+    );
     expect(tasksPageSource).toContain("<LoadingPanel label={t.loading}");
     expect(tasksPageSource).toContain("colSpan={6}");
   });

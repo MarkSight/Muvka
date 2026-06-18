@@ -43,11 +43,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
       .all();
     const candidates = summary
       ? []
-      : db
-          .select()
-          .from(mediaCandidates)
-          .where(eq(mediaCandidates.projectId, projectId))
-          .all();
+      : db.select().from(mediaCandidates).where(eq(mediaCandidates.projectId, projectId)).all();
     return NextResponse.json({
       assets: baseAssets,
       derivedAssets: derived,

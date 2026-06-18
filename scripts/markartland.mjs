@@ -103,12 +103,16 @@ export function resolvePnpmCommand(
   { platform = process.platform, env = process.env, commandWorks: works = commandWorks } = {},
 ) {
   for (const candidate of commandCandidates("pnpm", platform, env)) {
-    if (works(candidate.command, [...candidate.argsPrefix, "--version"], { shell: candidate.shell })) {
+    if (
+      works(candidate.command, [...candidate.argsPrefix, "--version"], { shell: candidate.shell })
+    ) {
       return [candidate.command, [...candidate.argsPrefix, ...args], { shell: candidate.shell }];
     }
   }
   for (const candidate of commandCandidates("corepack", platform, env)) {
-    if (works(candidate.command, [...candidate.argsPrefix, "--version"], { shell: candidate.shell })) {
+    if (
+      works(candidate.command, [...candidate.argsPrefix, "--version"], { shell: candidate.shell })
+    ) {
       return [
         candidate.command,
         [...candidate.argsPrefix, "pnpm", ...args],
@@ -227,7 +231,9 @@ function ensureElectronInstalled() {
     env: electronInstallEnv(),
   });
   if (!electronInstallState().installed) {
-    throw new Error("Electron failed to install correctly. Re-run option 1 to reinstall dependencies.");
+    throw new Error(
+      "Electron failed to install correctly. Re-run option 1 to reinstall dependencies.",
+    );
   }
 }
 

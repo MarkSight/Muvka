@@ -52,8 +52,6 @@ describe("withDisplayTaskModels", () => {
       createdAt: 1,
     } satisfies TaskRow;
 
-    expect(withDisplayTaskModels(db, "prj_1", [task])[0]?.model).toBe(
-      "deepseek::deepseek-chat",
-    );
+    expect(withDisplayTaskModels(db, "prj_1", [task])[0]?.model).toBe("deepseek::deepseek-chat");
   });
 });

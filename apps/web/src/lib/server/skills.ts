@@ -115,14 +115,12 @@ export function buildSkillTree(skills: SkillTreeInput[]): SkillTreeNode[] {
     return node;
   }
 
-  const ordered = [...skills].sort((a, b) =>
-    skillTreePath(a).localeCompare(skillTreePath(b)),
-  );
+  const ordered = [...skills].sort((a, b) => skillTreePath(a).localeCompare(skillTreePath(b)));
   for (const skill of ordered) {
     const parts = skillTreePath(skill).split("/").filter(Boolean);
     let current = "";
     for (let i = 0; i < parts.length - 1; i++) {
-      current = current ? `${current}/${parts[i]}` : parts[i] ?? "";
+      current = current ? `${current}/${parts[i]}` : (parts[i] ?? "");
       attachNode(current, parts[i] ?? current, "directory");
     }
 
@@ -158,7 +156,13 @@ function attachFileNode(parent: SkillTreeNode, filePath: string): void {
     const isFile = i === parts.length - 1;
     let node = currentParent.children.find((child) => child.id === currentId);
     if (!node) {
-      node = { id: currentId, label: part, type: isFile ? "file" : "directory", path: currentId, children: [] };
+      node = {
+        id: currentId,
+        label: part,
+        type: isFile ? "file" : "directory",
+        path: currentId,
+        children: [],
+      };
       currentParent.children.push(node);
     }
     currentParent = node;

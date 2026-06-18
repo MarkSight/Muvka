@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDb } from "@markartland/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { storeBytes, storageStats } from "./storage";
+import { storageStats, storeBytes } from "./storage";
 
 describe("local object storage", () => {
   let root: string;

@@ -59,12 +59,10 @@ describe("taskButtons", () => {
   });
 
   it("keeps unmet prerequisites disabled without showing a spinner", () => {
-    expect(taskButtonState({ disabled: true, label: "Generate", activeLabel: "Running" })).toEqual(
-      {
-        busy: false,
-        disabled: true,
-        label: "Generate",
-      },
-    );
+    expect(taskButtonState({ disabled: true, label: "Generate", activeLabel: "Running" })).toEqual({
+      busy: false,
+      disabled: true,
+      label: "Generate",
+    });
   });
 });

@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  collectProjectChanges,
-  projectChange,
-  projectChangeResult,
-} from "./projectChanges.js";
+import { collectProjectChanges, projectChange, projectChangeResult } from "./projectChanges.js";
 
 describe("project change contract", () => {
   it("collects nested changes from tool and capture results", () => {

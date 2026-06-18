@@ -67,12 +67,7 @@ describe("toCoreMessages", () => {
 
     const core = toCoreMessages(applyCacheMarkers(messages));
 
-    expect(core.map((message) => "providerOptions" in message)).toEqual([
-      false,
-      true,
-      true,
-      false,
-    ]);
+    expect(core.map((message) => "providerOptions" in message)).toEqual([false, true, true, false]);
     expect((core[1] as any).providerOptions).toEqual({
       anthropic: { cacheControl: { type: "ephemeral" } },
     });

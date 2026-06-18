@@ -68,7 +68,9 @@ describe("enqueueStoryBibleGeneration", () => {
 
     expect(task.model).toBe("deepseek::deepseek-chat");
     expect(task.description).toBe("Generate story bible: Cyber Duck Shop 2077");
-    expect(db.select().from(storyBible).where(eq(storyBible.projectId, "prj_1")).get()).toMatchObject({
+    expect(
+      db.select().from(storyBible).where(eq(storyBible.projectId, "prj_1")).get(),
+    ).toMatchObject({
       novelId: "nvl_1",
       state: "queued",
       errorReason: null,

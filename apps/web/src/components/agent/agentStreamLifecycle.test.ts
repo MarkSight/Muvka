@@ -20,7 +20,7 @@ describe("agent stream lifecycle", () => {
     const component = source("src/components/agent/AgentConversation.tsx");
 
     expect(component).toContain("cancelAgentTurn");
-    expect(component).toContain("method: \"DELETE\"");
+    expect(component).toContain('method: "DELETE"');
     expect(component).toContain("onStop={cancelAgentTurn}");
   });
 });

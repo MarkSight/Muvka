@@ -12,7 +12,10 @@ export async function GET(_req: Request, ctx: Params) {
     return NextResponse.json({ resources: listSkillResources(name) });
   } catch (err) {
     return NextResponse.json(
-      { error: "invalid_resource", message: err instanceof Error ? err.message : "Invalid resource" },
+      {
+        error: "invalid_resource",
+        message: err instanceof Error ? err.message : "Invalid resource",
+      },
       { status: 400 },
     );
   }

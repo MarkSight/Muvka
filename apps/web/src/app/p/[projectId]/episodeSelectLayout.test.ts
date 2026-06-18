@@ -8,7 +8,10 @@ describe("episode selectors", () => {
       fileURLToPath(new URL("./production/page.tsx", import.meta.url)),
       "utf8",
     );
-    const canvas = readFileSync(fileURLToPath(new URL("./canvas/page.tsx", import.meta.url)), "utf8");
+    const canvas = readFileSync(
+      fileURLToPath(new URL("./canvas/page.tsx", import.meta.url)),
+      "utf8",
+    );
 
     expect(production).not.toContain("max-w-44");
     expect(canvas).not.toContain("max-w-56");

@@ -1,9 +1,4 @@
-import {
-  type MarkArtLandDb,
-  modelBindings,
-  projects,
-  providerConfigs,
-} from "@markartland/db";
+import { type MarkArtLandDb, modelBindings, projects, providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { and, eq, isNull } from "drizzle-orm";
@@ -106,8 +101,7 @@ export function repairInvalidDefaultModelBindings(db: MarkArtLandDb): void {
     const kind = binding.kind as TaskModelKind;
     const provider = BUILTIN_PROVIDERS.find((def) => def.id === binding.providerId);
     const valid =
-      enabled.has(binding.providerId) &&
-      !!provider?.models.some((model) => model.kind === kind);
+      enabled.has(binding.providerId) && !!provider?.models.some((model) => model.kind === kind);
     if (valid) continue;
 
     const replacement = firstEnabledModelForKind(kind, configs, BUILTIN_PROVIDERS);

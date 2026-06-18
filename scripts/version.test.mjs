@@ -7,10 +7,7 @@ import test from "node:test";
 import { bumpPackageVersions } from "./version.mjs";
 
 async function writePackage(path, version) {
-  await writeFile(
-    path,
-    `${JSON.stringify({ name: path, version, private: true }, null, 2)}\n`,
-  );
+  await writeFile(path, `${JSON.stringify({ name: path, version, private: true }, null, 2)}\n`);
 }
 
 async function readVersion(path) {

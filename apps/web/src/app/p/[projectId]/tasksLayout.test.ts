@@ -4,7 +4,10 @@ import { describe, expect, it } from "vitest";
 
 describe("tasks page layout", () => {
   it("keeps task action buttons on one line with enough action-column width", () => {
-    const source = readFileSync(fileURLToPath(new URL("./tasks/page.tsx", import.meta.url)), "utf8");
+    const source = readFileSync(
+      fileURLToPath(new URL("./tasks/page.tsx", import.meta.url)),
+      "utf8",
+    );
 
     expect(source).toContain('className="w-28 px-3 py-2 font-medium"');
     expect(source).toContain('className="w-28 px-3 py-2 text-right"');

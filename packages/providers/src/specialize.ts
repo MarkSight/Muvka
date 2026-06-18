@@ -11,10 +11,10 @@ import type { ProviderDef } from "@markartland/shared";
  */
 export function specializeDefForModel(def: ProviderDef, modelName: string): ProviderDef {
   const model = def.models.find((m) => m.modelName === modelName) as
-    | (typeof def.models)[number] & {
+    | ((typeof def.models)[number] & {
         transport?: ProviderDef["transport"];
         endpoints?: ProviderDef["endpoints"];
-      }
+      })
     | undefined;
   if (!model) return def;
   const transport = model.transport ?? def.transport;

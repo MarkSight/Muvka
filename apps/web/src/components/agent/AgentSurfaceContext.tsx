@@ -2,8 +2,8 @@
 
 import { usePathname } from "next/navigation";
 import {
-  createContext,
   type ReactNode,
+  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -37,6 +37,8 @@ export function AgentSurfaceProvider({
     [pathname, stage],
   );
 
+  // Reset page-specific overrides whenever navigation changes the route.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: pathname intentionally triggers the reset without being read.
   useEffect(() => {
     setRawOverrides({});
   }, [pathname]);

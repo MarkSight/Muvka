@@ -1,9 +1,9 @@
 "use client";
 
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
+import { useProjectRatio } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { InfiniteCanvas } from "@/components/canvas/InfiniteCanvas";
-import { useProjectRatio } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { useI18n } from "@/lib/i18n/provider";
@@ -61,7 +61,12 @@ export default function CanvasPage() {
         <div className="panel p-4 text-sm text-zinc-500">{t.noEpisodes}</div>
       ) : !episodeId ? null : (
         <div className="min-h-0 flex-1">
-          <InfiniteCanvas key={episodeId} projectId={projectId} episodeId={episodeId} ratio={ratio} />
+          <InfiniteCanvas
+            key={episodeId}
+            projectId={projectId}
+            episodeId={episodeId}
+            ratio={ratio}
+          />
         </div>
       )}
     </div>

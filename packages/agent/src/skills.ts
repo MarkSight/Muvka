@@ -83,7 +83,10 @@ export function buildInvokeSkillTool(skills: SkillSource): ToolDef<any> {
     parameters: z.object({
       skill_name: z.string().describe("Name of the skill, e.g. 'story-skeleton'"),
       task: z.string().describe("The concrete task to pass to the skill"),
-      arguments: z.string().optional().describe("Optional user-style arguments for skill placeholders"),
+      arguments: z
+        .string()
+        .optional()
+        .describe("Optional user-style arguments for skill placeholders"),
     }),
     execute: async (args, ctx) => {
       const skill = skills.find(args.skill_name);
@@ -146,7 +149,9 @@ export function buildReadSkillResourceTool(skills: SkillSource): ToolDef<any> {
       }
       const result = await skills.readResource(args.skill_name, args.path);
       if (!result) {
-        return { error: `Skill resource not found or not declared: ${args.skill_name}/${args.path}` };
+        return {
+          error: `Skill resource not found or not declared: ${args.skill_name}/${args.path}`,
+        };
       }
       return result;
     },

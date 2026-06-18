@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  type MarkArtLandDb,
   assets,
   createDb,
   derivedAssets,
@@ -9,7 +10,6 @@ import {
   runMigrations,
   storyboards,
   users,
-  type MarkArtLandDb,
 } from "@markartland/db";
 import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
 import { describe, expect, it } from "vitest";

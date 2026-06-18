@@ -54,7 +54,8 @@ function authHeaders(
   const apiKey = config?.inputValues.apiKey?.trim();
   if (!apiKey) return {};
   return {
-    [def.endpoints.authHeader || "Authorization"]: `${def.endpoints.authPrefix ?? "Bearer "}${apiKey}`,
+    [def.endpoints.authHeader || "Authorization"]:
+      `${def.endpoints.authPrefix ?? "Bearer "}${apiKey}`,
   };
 }
 

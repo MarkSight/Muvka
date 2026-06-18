@@ -1,9 +1,5 @@
 import { currentUserId } from "@/lib/server/auth";
-import {
-  deleteSkillResource,
-  readSkillResource,
-  writeSkillResource,
-} from "@/lib/server/skills";
+import { deleteSkillResource, readSkillResource, writeSkillResource } from "@/lib/server/skills";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -25,7 +21,10 @@ export async function GET(_req: Request, ctx: Params) {
     return NextResponse.json({ content });
   } catch (err) {
     return NextResponse.json(
-      { error: "invalid_resource", message: err instanceof Error ? err.message : "Invalid resource" },
+      {
+        error: "invalid_resource",
+        message: err instanceof Error ? err.message : "Invalid resource",
+      },
       { status: 400 },
     );
   }
@@ -42,7 +41,10 @@ export async function PUT(req: Request, ctx: Params) {
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json(
-      { error: "invalid_resource", message: err instanceof Error ? err.message : "Invalid resource" },
+      {
+        error: "invalid_resource",
+        message: err instanceof Error ? err.message : "Invalid resource",
+      },
       { status: 400 },
     );
   }
@@ -59,7 +61,10 @@ export async function DELETE(_req: Request, ctx: Params) {
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json(
-      { error: "invalid_resource", message: err instanceof Error ? err.message : "Invalid resource" },
+      {
+        error: "invalid_resource",
+        message: err instanceof Error ? err.message : "Invalid resource",
+      },
       { status: 400 },
     );
   }

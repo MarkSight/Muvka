@@ -201,25 +201,28 @@ function ChatSession({
   appendRef.current = append;
   const contextRef = useRef(context);
   contextRef.current = context;
-  const ask = useCallback((text: string) => {
-    setSubmissionError(null);
-    startAgentActivity();
-    appendRef
-      .current(
-        { role: "user", content: text },
-        {
-          body: {
-            model: modelRef.current || undefined,
-            context: contextRef.current,
-            sessionId,
+  const ask = useCallback(
+    (text: string) => {
+      setSubmissionError(null);
+      startAgentActivity();
+      appendRef
+        .current(
+          { role: "user", content: text },
+          {
+            body: {
+              model: modelRef.current || undefined,
+              context: contextRef.current,
+              sessionId,
+            },
           },
-        },
-      )
-      .catch((err: unknown) => {
-        endAgentActivity();
-        setSubmissionError(coerceChatError(err));
-      });
-  }, [endAgentActivity, startAgentActivity]);
+        )
+        .catch((err: unknown) => {
+          endAgentActivity();
+          setSubmissionError(coerceChatError(err));
+        });
+    },
+    [endAgentActivity, sessionId, startAgentActivity],
+  );
   useEffect(() => {
     onReady?.({ ask });
   }, [onReady, ask]);

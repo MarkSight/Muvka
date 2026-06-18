@@ -97,8 +97,7 @@ export default function SkillsPage() {
   const resources = useQuery({
     queryKey: ["skillResources", editing],
     enabled: !!editing,
-    queryFn: () =>
-      api<{ resources: SkillResourceEntry[] }>(`/api/skills/${editing}/resources`),
+    queryFn: () => api<{ resources: SkillResourceEntry[] }>(`/api/skills/${editing}/resources`),
   });
 
   const saveResource = useMutation({
@@ -204,13 +203,11 @@ export default function SkillsPage() {
 
   const normalizedFilter = filter.trim().toLowerCase();
   const skillByName = new Map((skills.data?.skills ?? []).map((skill) => [skill.name, skill]));
-  const visibleTree = filterSkillTree(
-    skills.data?.tree ?? [],
-    normalizedFilter,
-    skillByName,
-  );
+  const visibleTree = filterSkillTree(skills.data?.tree ?? [], normalizedFilter, skillByName);
   const selectedSkill = editing ? skillByName.get(editing) : undefined;
-  const selectedDiagnostics = selectedSkill ? diagnosticsBySkill.get(selectedSkill.name) ?? [] : [];
+  const selectedDiagnostics = selectedSkill
+    ? (diagnosticsBySkill.get(selectedSkill.name) ?? [])
+    : [];
 
   return (
     <div className="space-y-4">
@@ -234,7 +231,8 @@ export default function SkillsPage() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-white">Skill diagnostics</span>
             <span className="chip bg-amber-950/50 text-amber-300">
-              {diagnostics.filter((diagnostic) => diagnostic.severity === "warning").length} warnings
+              {diagnostics.filter((diagnostic) => diagnostic.severity === "warning").length}{" "}
+              warnings
             </span>
             <span className="chip bg-red-950/50 text-red-300">
               {diagnostics.filter((diagnostic) => diagnostic.severity === "error").length} errors
@@ -298,7 +296,9 @@ export default function SkillsPage() {
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-sm font-medium text-white">{selectedSkill.name}</span>
+                    <span className="truncate text-sm font-medium text-white">
+                      {selectedSkill.name}
+                    </span>
                     <span className="chip bg-zinc-800 text-zinc-400">
                       {selectedSkill.isOverview
                         ? "overview"
@@ -365,7 +365,9 @@ export default function SkillsPage() {
               </p>
             </div>
           ) : (
-            <p className="px-2 py-6 text-sm text-zinc-500">Select a skill package or child skill.</p>
+            <p className="px-2 py-6 text-sm text-zinc-500">
+              Select a skill package or child skill.
+            </p>
           )}
         </div>
       </div>
@@ -419,7 +421,9 @@ function SkillTree({
             <button
               type="button"
               className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
-                selected ? "bg-accent/20 text-accent" : "text-zinc-400 hover:bg-zinc-900 hover:text-white"
+                selected
+                  ? "bg-accent/20 text-accent"
+                  : "text-zinc-400 hover:bg-zinc-900 hover:text-white"
               }`}
               style={{ paddingLeft: 8 + depth * 14 }}
               onClick={() => onSelect(node)}
@@ -479,7 +483,9 @@ function SkillMetadata({
           <span className="chip bg-zinc-800 text-zinc-400">not user invocable</span>
         )}
         {skill.model && <span className="chip bg-zinc-800 text-zinc-400">model {skill.model}</span>}
-        {skill.effort && <span className="chip bg-zinc-800 text-zinc-400">effort {skill.effort}</span>}
+        {skill.effort && (
+          <span className="chip bg-zinc-800 text-zinc-400">effort {skill.effort}</span>
+        )}
         {skill.shell && <span className="chip bg-zinc-800 text-zinc-400">shell {skill.shell}</span>}
         {skill.paths?.map((path) => (
           <span key={path} className="chip bg-zinc-800 text-zinc-400">
@@ -491,9 +497,7 @@ function SkillMetadata({
         <div className="space-y-1 rounded border border-edge bg-zinc-950/50 p-2 text-xs">
           {diagnostics.map((diagnostic) => (
             <div key={`${diagnostic.code}:${diagnostic.path}`} className="text-zinc-300">
-              <span
-                className={diagnostic.severity === "error" ? "text-red-300" : "text-amber-300"}
-              >
+              <span className={diagnostic.severity === "error" ? "text-red-300" : "text-amber-300"}>
                 {diagnostic.severity}
               </span>{" "}
               <span className="text-zinc-500">{diagnostic.code}</span> {diagnostic.message}

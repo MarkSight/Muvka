@@ -1,8 +1,8 @@
 import { type MarkArtLandDb, createDb, runMigrations } from "@markartland/db";
 import { TaskCenter } from "@markartland/tasks";
 import { startBackgroundWarmup } from "./backgroundWarmup";
-import { measured } from "./perf";
 import { repairInvalidDefaultModelBindings } from "./defaultModels";
+import { measured } from "./perf";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
 import { registerWorkers } from "./workers";
 

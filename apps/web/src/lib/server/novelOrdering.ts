@@ -79,9 +79,7 @@ export function assertChapterWritingAllowed(
   const firstUnfinished = db
     .select({ id: chapters.id, index: chapters.index })
     .from(chapters)
-    .where(
-      and(eq(chapters.projectId, projectId), inArray(chapters.writeState, ["idle", "failed"])),
-    )
+    .where(and(eq(chapters.projectId, projectId), inArray(chapters.writeState, ["idle", "failed"])))
     .orderBy(asc(chapters.index))
     .get();
   if (!firstUnfinished) throw new Error("no_writable_chapter");

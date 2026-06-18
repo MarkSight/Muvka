@@ -30,7 +30,11 @@ describe("vendor video body builders", () => {
 
   it("Hailuo sends a flat body with first/last frame images", () => {
     const body = buildHailuoBody({ ...base, firstFrame: "data:img1" });
-    expect(body).toMatchObject({ model: "m", prompt: "a hero turns", first_frame_image: "data:img1" });
+    expect(body).toMatchObject({
+      model: "m",
+      prompt: "a hero turns",
+      first_frame_image: "data:img1",
+    });
     expect(body.last_frame_image).toBeUndefined();
   });
 
@@ -44,7 +48,10 @@ describe("vendor video body builders", () => {
 
   it("Wan nests input/parameters and maps single vs first-last frame", () => {
     expect(buildWanBody({ ...base, firstFrame: "u1" }).input).toMatchObject({ img_url: "u1" });
-    const fl = buildWanBody({ ...base, firstFrame: "u1", lastFrame: "u2" }).input as Record<string, unknown>;
+    const fl = buildWanBody({ ...base, firstFrame: "u1", lastFrame: "u2" }).input as Record<
+      string,
+      unknown
+    >;
     expect(fl).toMatchObject({ first_frame_url: "u1", last_frame_url: "u2" });
     expect(buildWanBody({ ...base, firstFrame: "u1" }).parameters).toMatchObject({
       resolution: "720p",

@@ -181,10 +181,10 @@ describe("skill rendering", () => {
       rootDir: "/skills/fix-issue",
     };
 
-    const rendered = renderSkillPackageInstructions(skill, "BUG-123 \"release branch\"");
+    const rendered = renderSkillPackageInstructions(skill, 'BUG-123 "release branch"');
 
     expect(rendered).toContain("Fix BUG-123 on release branch.");
-    expect(rendered).toContain("Full: BUG-123 \"release branch\"");
+    expect(rendered).toContain('Full: BUG-123 "release branch"');
     expect(rendered).toContain("First: BUG-123");
     expect(rendered).toContain("Short: release branch");
     expect(rendered).toContain("Dir: /skills/fix-issue");
@@ -217,10 +217,14 @@ describe("skill rendering", () => {
       shell: "powershell",
     };
 
-    const rendered = await renderSkillPackageInstructionsAsync(skill, undefined, async (command, context) => {
-      commands.push(`${context.shell}:${command}`);
-      return `output:${command.split(/\r?\n/)[0]}`;
-    });
+    const rendered = await renderSkillPackageInstructionsAsync(
+      skill,
+      undefined,
+      async (command, context) => {
+        commands.push(`${context.shell}:${command}`);
+        return `output:${command.split(/\r?\n/)[0]}`;
+      },
+    );
 
     expect(rendered).toContain("output:git diff HEAD");
     expect(rendered).toContain("KEY=!`literal`");
@@ -661,7 +665,9 @@ describe("AgentSession", () => {
 
     await session.send("load the form reference");
 
-    const toolResult = session.history.find((m) => m.role === "tool" && m.toolName === "read_skill_resource");
+    const toolResult = session.history.find(
+      (m) => m.role === "tool" && m.toolName === "read_skill_resource",
+    );
     expect(toolResult?.content).toContain("resource:pdf-processing:references/forms.md");
   });
 
@@ -778,9 +784,9 @@ describe("AgentSession", () => {
     await session.send("/direct-skill build this");
 
     expect(llm.calls[0]?.model).toBe("skill-model");
-    expect(llm.calls[0]?.messages.some((m) => m.content.includes("Direct instructions for build this"))).toBe(
-      true,
-    );
+    expect(
+      llm.calls[0]?.messages.some((m) => m.content.includes("Direct instructions for build this")),
+    ).toBe(true);
   });
 
   it("does not directly invoke skills that opt out of user invocation", async () => {

@@ -3,9 +3,9 @@
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import {
+  DEFAULT_VIDEO_RATIO,
   PROJECT_ART_STYLE_OPTIONS,
   PROJECT_GENRE_OPTIONS,
-  DEFAULT_VIDEO_RATIO,
   RESOLUTION_OPTIONS,
   VIDEO_RATIO_OPTIONS,
   calculateVideoDimensions,

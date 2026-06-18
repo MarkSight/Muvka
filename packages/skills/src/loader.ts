@@ -531,13 +531,19 @@ function normalizeToolList(value: string | string[] | undefined): string[] | und
 function normalizePlainList(value: string | string[] | undefined): string[] | undefined {
   if (!value) return undefined;
   if (Array.isArray(value)) return value;
-  return value.split(/\s+/).map((item) => item.trim()).filter(Boolean);
+  return value
+    .split(/\s+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 function normalizeCommaList(value: string | string[] | undefined): string[] | undefined {
   if (!value) return undefined;
   if (Array.isArray(value)) return value;
-  return value.split(",").map((item) => item.trim()).filter(Boolean);
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 function executionMode(
@@ -593,7 +599,10 @@ function collectPackageFiles(rootDir: string, dir: string, out: string[]): void 
   }
 }
 
-function listResourceFiles(rootDir: string, dirName: "scripts" | "references" | "assets"): string[] {
+function listResourceFiles(
+  rootDir: string,
+  dirName: "scripts" | "references" | "assets",
+): string[] {
   const dir = join(rootDir, dirName);
   if (!existsSync(dir)) return [];
   const files: string[] = [];

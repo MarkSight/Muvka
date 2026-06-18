@@ -49,7 +49,9 @@ export function invalidateProjectChanges(
       case "script_workspace":
         queryClient.invalidateQueries({ queryKey: ["workspace", projectId] });
         if (change.workspaceKind) {
-          queryClient.invalidateQueries({ queryKey: ["workspace", projectId, change.workspaceKind] });
+          queryClient.invalidateQueries({
+            queryKey: ["workspace", projectId, change.workspaceKind],
+          });
         }
         break;
       case "script_episodes":

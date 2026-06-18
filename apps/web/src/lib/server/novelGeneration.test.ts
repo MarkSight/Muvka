@@ -14,7 +14,7 @@ const ChapterOutlineSchema = z.array(
 describe("novel generation helpers", () => {
   it("parses fenced JSON arrays through a zod schema", () => {
     const rows = parseJsonArrayWithSchema(
-      "```json\n[{\"title\":\"Start\",\"outline\":\"Wake up.\"}]\n```",
+      '```json\n[{"title":"Start","outline":"Wake up."}]\n```',
       ChapterOutlineSchema,
       "chapter outline",
     );
@@ -25,7 +25,7 @@ describe("novel generation helpers", () => {
   it("reports schema paths when JSON shape is invalid", () => {
     expect(() =>
       parseJsonObjectWithSchema(
-        "{\"genre\":\"urban\",\"characters\":[{\"name\":\"Wang\"}]}",
+        '{"genre":"urban","characters":[{"name":"Wang"}]}',
         ChapterOutlineSchema,
         "chapter outline",
       ),

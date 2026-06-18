@@ -25,14 +25,16 @@ export class ToolRegistry {
 
   /** Stable serialization — same input always yields the same JSON (cache!). */
   serialize(policy?: ToolVisibilityPolicy): SerializedTool[] {
-    return this.list().filter((tool) => isToolVisible(tool.name, policy)).map((t) => ({
-      name: t.name,
-      description: t.description,
-      parameters: zodToJsonSchema(t.parameters, { $refStrategy: "none" }) as Record<
-        string,
-        unknown
-      >,
-    }));
+    return this.list()
+      .filter((tool) => isToolVisible(tool.name, policy))
+      .map((t) => ({
+        name: t.name,
+        description: t.description,
+        parameters: zodToJsonSchema(t.parameters, { $refStrategy: "none" }) as Record<
+          string,
+          unknown
+        >,
+      }));
   }
 
   async execute(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {

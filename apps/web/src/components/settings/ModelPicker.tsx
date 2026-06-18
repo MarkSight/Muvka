@@ -77,8 +77,8 @@ export function ModelPicker({
   );
   const staleProvider =
     value?.providerId && !level1.some((provider) => provider.id === value.providerId)
-      ? (providers.data?.providers ?? []).find((provider) => provider.id === value.providerId) ??
-        null
+      ? ((providers.data?.providers ?? []).find((provider) => provider.id === value.providerId) ??
+        null)
       : null;
   const pickerIdentity = `${kind}:${value?.providerId ?? ""}:${value?.modelName ?? ""}`;
 

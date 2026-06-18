@@ -1,20 +1,20 @@
 import {
+  type MarkArtLandDb,
   assets,
   derivedAssets,
   imageFlows,
   projects,
-  storyboards,
   storyboardAssets,
-  type MarkArtLandDb,
+  storyboards,
 } from "@markartland/db";
 import {
   type AssetMentionCatalogItem,
+  type GenerationIntent,
+  GenerationIntentSchema,
+  type StoryboardAssetRef,
   assetSheetAspectForType,
   compileStoryboardImagePrompt,
-  GenerationIntentSchema,
-  type GenerationIntent,
   normalizeResolution,
-  type StoryboardAssetRef,
 } from "@markartland/shared";
 import { asc, eq } from "drizzle-orm";
 import { buildProjectTurnContext } from "./projectContext";
@@ -65,7 +65,11 @@ export function buildGenerationEnvelope(
   return {
     positiveStyle: anchors.positive,
     negativeStyle: anchors.negative,
-    aspect: target?.aspect ?? (targetKind === "asset" || targetKind === "derived_asset" ? null : projectVideoRatio(db, projectId)),
+    aspect:
+      target?.aspect ??
+      (targetKind === "asset" || targetKind === "derived_asset"
+        ? null
+        : projectVideoRatio(db, projectId)),
     resolution: normalizeResolution(target?.resolution ?? projectImageQuality(db, projectId)),
     injectPositiveStyle: targetKind === "storyboard" || targetKind === "image_flow",
   };
@@ -90,9 +94,13 @@ export function compileImageGenerationIntent(
     : target.prompt;
   const instruction = input.instruction?.trim() ?? "";
   const text = instruction ? [basePrompt, instruction].filter(Boolean).join("\n\n") : basePrompt;
-  const material = instruction && target.currentImage
-    ? [{ value: target.currentImage }, ...target.material.filter((ref) => ref.value !== target.currentImage)]
-    : target.material;
+  const material =
+    instruction && target.currentImage
+      ? [
+          { value: target.currentImage },
+          ...target.material.filter((ref) => ref.value !== target.currentImage),
+        ]
+      : target.material;
 
   return GenerationIntentSchema.parse({
     modality: "image",

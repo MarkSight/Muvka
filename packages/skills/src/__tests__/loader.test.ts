@@ -193,7 +193,9 @@ describe("FileSkillSource", () => {
       content: "# Forms",
     });
     await expect(source.readResource("standard-skill", "hidden.md")).resolves.toBeUndefined();
-    await expect(source.readResource("standard-skill", "../standard-skill/hidden.md")).resolves.toBeUndefined();
+    await expect(
+      source.readResource("standard-skill", "../standard-skill/hidden.md"),
+    ).resolves.toBeUndefined();
   });
 
   it("lets later roots shadow earlier roots by skill name", () => {
@@ -291,14 +293,10 @@ describe("FileSkillSource", () => {
   it("loads cosmetically invalid skills leniently and records diagnostics", () => {
     const root = mkdtempSync(join(tmpdir(), "mal-skills-"));
     const mismatchDir = join(root, "directory-name");
-    const longName =
-      "this-skill-name-is-longer-than-sixty-four-characters-but-still-loads";
+    const longName = "this-skill-name-is-longer-than-sixty-four-characters-but-still-loads";
     mkdirSync(mismatchDir, { recursive: true });
     mkdirSync(join(root, longName), { recursive: true });
-    writeFileSync(
-      join(mismatchDir, "SKILL.md"),
-      SAMPLE.replace("test-skill", "frontmatter-name"),
-    );
+    writeFileSync(join(mismatchDir, "SKILL.md"), SAMPLE.replace("test-skill", "frontmatter-name"));
     writeFileSync(join(root, longName, "SKILL.md"), SAMPLE.replace("test-skill", longName));
 
     const source = new FileSkillSource([root]);

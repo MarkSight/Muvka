@@ -202,9 +202,9 @@ describe("storyboard row maintenance", () => {
     expect(rows[0]).toMatchObject({ id: "sb_new", visualPrompt: "新提示词" });
     // The legacy video_tracks.storyboardId pointer must be repointed onto the
     // surviving row, never left dangling at the deleted duplicate.
-    expect(
-      db.select({ storyboardId: videoTracks.storyboardId }).from(videoTracks).all(),
-    ).toEqual([{ storyboardId: "sb_new" }]);
+    expect(db.select({ storyboardId: videoTracks.storyboardId }).from(videoTracks).all()).toEqual([
+      { storyboardId: "sb_new" },
+    ]);
     expect(
       db.select().from(storyboardAssets).where(eq(storyboardAssets.storyboardId, "sb_old")).all(),
     ).toEqual([]);

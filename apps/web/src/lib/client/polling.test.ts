@@ -10,10 +10,9 @@ describe("active-only polling", () => {
       ),
     ).toBe(false);
     expect(
-      activeOnlyRefetchInterval(
-        [{ state: "succeeded" }, { writeState: "generating" }],
-        { intervalMs: 2000 },
-      ),
+      activeOnlyRefetchInterval([{ state: "succeeded" }, { writeState: "generating" }], {
+        intervalMs: 2000,
+      }),
     ).toBe(2000);
   });
 

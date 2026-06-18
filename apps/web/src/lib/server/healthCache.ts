@@ -116,7 +116,10 @@ export function cachedCheckConnection(
   );
 }
 
-export function cachedConnectionSnapshot(def: ProviderDef, config: ProviderConfig): ConnectionStatus {
+export function cachedConnectionSnapshot(
+  def: ProviderDef,
+  config: ProviderConfig,
+): ConnectionStatus {
   return sharedHealthCache.getStaleWhileRefresh(
     cacheKey(def, config),
     {
