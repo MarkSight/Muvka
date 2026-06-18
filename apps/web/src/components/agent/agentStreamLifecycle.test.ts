@@ -64,4 +64,11 @@ describe("agent stream lifecycle", () => {
     expect(textCase).toContain("sawAssistantDelta");
     expect(textCase).toContain("if (!sawAssistantDelta)");
   });
+
+  it("synchronizes initialMessages with setMessages when not localStreaming", () => {
+    const component = source("src/components/agent/AgentConversation.tsx");
+
+    expect(component).toContain("setMessages(initialMessages as Message[])");
+    expect(component).toContain('if (status !== "submitted" && status !== "streaming")');
+  });
 });

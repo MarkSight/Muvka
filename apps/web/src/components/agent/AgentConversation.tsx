@@ -216,7 +216,18 @@ function ChatSession({
     [queryClient, projectId],
   );
 
-  const { messages, input, setInput, handleSubmit, append, status, stop, error, data } = useChat({
+  const {
+    messages,
+    input,
+    setInput,
+    handleSubmit,
+    append,
+    status,
+    stop,
+    error,
+    data,
+    setMessages,
+  } = useChat({
     api: `/api/projects/${projectId}/agent/stream`,
     initialMessages: initialMessages as Message[],
     experimental_throttle: CHAT_STREAM_THROTTLE_MS,
@@ -237,6 +248,14 @@ function ChatSession({
       queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
     },
   });
+
+  // Synchronize initialMessages to useChat's messages when NOT streaming locally.
+  // This ensures that updates from history polling are displayed.
+  useEffect(() => {
+    if (status !== "submitted" && status !== "streaming") {
+      setMessages(initialMessages as Message[]);
+    }
+  }, [initialMessages, status, setMessages]);
 
   // Expose an imperative `ask` to hosts (the console's quick actions / roadmap).
   // `append` isn't guaranteed stable, so read it through a ref and keep `ask`
