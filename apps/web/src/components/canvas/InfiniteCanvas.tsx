@@ -1336,21 +1336,24 @@ export function InfiniteCanvas({
 
       {/* media lightbox */}
       {lightbox && (
-        <button
-          type="button"
-          className="absolute inset-0 z-40 flex items-center justify-center bg-black/80 p-8"
-          onClick={() => setLightbox(null)}
-          aria-label={t.close}
-        >
-          <MediaPreview
-            projectId={projectId}
-            src={lightbox.src}
-            kind={lightbox.kind}
-            ratio={ratio}
-            state="succeeded"
-            className="max-h-full max-w-2xl"
+        <div className="absolute inset-0 z-40 flex items-center justify-center p-8">
+          <button
+            type="button"
+            className="absolute inset-0 h-full w-full bg-black/80"
+            onClick={() => setLightbox(null)}
+            aria-label={t.close}
           />
-        </button>
+          <div className="relative z-10 max-h-full max-w-2xl">
+            <MediaPreview
+              projectId={projectId}
+              src={lightbox.src}
+              kind={lightbox.kind}
+              ratio={ratio}
+              state="succeeded"
+              className="max-h-full max-w-2xl"
+            />
+          </div>
+        </div>
       )}
     </div>
   );

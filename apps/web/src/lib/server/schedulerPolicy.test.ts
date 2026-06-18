@@ -122,4 +122,28 @@ describe("buildPoolPolicy", () => {
 
     expect(policy.serialKey?.(row)).toBe("chapter_writing:nvl_1");
   });
+
+  it("serializes mutations that target the same image, video, or audio output", () => {
+    const db = makeDb();
+    const policy = buildPoolPolicy(db);
+
+    const mediaTask = (type: string, kind: string, id: string) =>
+      ({ ...task(type), relatedObject: { kind, id } }) as TaskRow;
+
+    expect(policy.serialKey?.(mediaTask("asset_image_generation", "asset", "ast_1"))).toBe(
+      "media:image:prj_1:asset:ast_1",
+    );
+    expect(policy.serialKey?.(mediaTask("storyboard_image_generation", "storyboard", "sb_1"))).toBe(
+      "media:image:prj_1:storyboard:sb_1",
+    );
+    expect(policy.serialKey?.(mediaTask("tts_generation", "storyboard", "sb_1"))).toBe(
+      "media:audio:prj_1:storyboard:sb_1",
+    );
+    expect(policy.serialKey?.(mediaTask("video_prompt_generation", "video_track", "trk_1"))).toBe(
+      "media:video:prj_1:video_track:trk_1",
+    );
+    expect(policy.serialKey?.(mediaTask("video_generation", "video_track", "trk_1"))).toBe(
+      "media:video:prj_1:video_track:trk_1",
+    );
+  });
 });

@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { assets, derivedAssets, normalizeStoredRef } from "@markartland/db";
+import { deleteAssetRows, hasPatchChanges } from "@/lib/server/mediaMutations";
+import { assets, normalizeStoredRef } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -29,11 +30,22 @@ export async function PATCH(req: Request, ctx: Params) {
   if ("referenceImagePath" in patch) {
     patch.referenceImagePath = normalizeStoredRef(patch.referenceImagePath);
   }
-  db.update(assets)
-    .set({ ...patch, updatedAt: now() })
+  const current = db
+    .select()
+    .from(assets)
     .where(and(eq(assets.id, assetId), eq(assets.projectId, projectId)))
-    .run();
-  const updated = db.select().from(assets).where(eq(assets.id, assetId)).get();
+    .get();
+  if (current && hasPatchChanges(current, patch)) {
+    db.update(assets)
+      .set({ ...patch, updatedAt: now() })
+      .where(and(eq(assets.id, assetId), eq(assets.projectId, projectId)))
+      .run();
+  }
+  const updated = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.id, assetId), eq(assets.projectId, projectId)))
+    .get();
   return NextResponse.json({ asset: updated ?? null });
 }
 
@@ -41,12 +53,7 @@ export async function DELETE(_req: Request, ctx: Params) {
   const { projectId, assetId } = await ctx.params;
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  const { db } = serverContext();
-  db.delete(derivedAssets)
-    .where(and(eq(derivedAssets.baseAssetId, assetId), eq(derivedAssets.projectId, projectId)))
-    .run();
-  db.delete(assets)
-    .where(and(eq(assets.id, assetId), eq(assets.projectId, projectId)))
-    .run();
-  return NextResponse.json({ ok: true });
+  const { db, taskCenter } = serverContext();
+  const count = deleteAssetRows(db, projectId, [assetId], taskCenter);
+  return NextResponse.json({ ok: true, count });
 }

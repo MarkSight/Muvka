@@ -1,5 +1,6 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { deleteVideoTrackRows, hasPatchChanges } from "@/lib/server/mediaMutations";
 import { videoCandidates, videoTracks } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
@@ -25,11 +26,37 @@ export async function PATCH(req: Request, ctx: Params) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
-  db.update(videoTracks)
-    .set({ ...parsed.data, updatedAt: now() })
+  const current = db
+    .select()
+    .from(videoTracks)
     .where(and(eq(videoTracks.id, trackId), eq(videoTracks.projectId, projectId)))
-    .run();
-  const updated = db.select().from(videoTracks).where(eq(videoTracks.id, trackId)).get();
+    .get();
+  if (!current) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (parsed.data.selectedCandidateId) {
+    const candidate = db
+      .select({ id: videoCandidates.id })
+      .from(videoCandidates)
+      .where(
+        and(
+          eq(videoCandidates.id, parsed.data.selectedCandidateId),
+          eq(videoCandidates.trackId, trackId),
+          eq(videoCandidates.projectId, projectId),
+        ),
+      )
+      .get();
+    if (!candidate) return NextResponse.json({ error: "candidate_not_found" }, { status: 404 });
+  }
+  if (hasPatchChanges(current, parsed.data)) {
+    db.update(videoTracks)
+      .set({ ...parsed.data, updatedAt: now() })
+      .where(and(eq(videoTracks.id, trackId), eq(videoTracks.projectId, projectId)))
+      .run();
+  }
+  const updated = db
+    .select()
+    .from(videoTracks)
+    .where(and(eq(videoTracks.id, trackId), eq(videoTracks.projectId, projectId)))
+    .get();
   return NextResponse.json({ track: updated ?? null });
 }
 
@@ -37,12 +64,7 @@ export async function DELETE(_req: Request, ctx: Params) {
   const { projectId, trackId } = await ctx.params;
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  const { db } = serverContext();
-  db.delete(videoCandidates)
-    .where(and(eq(videoCandidates.trackId, trackId), eq(videoCandidates.projectId, projectId)))
-    .run();
-  db.delete(videoTracks)
-    .where(and(eq(videoTracks.id, trackId), eq(videoTracks.projectId, projectId)))
-    .run();
-  return NextResponse.json({ ok: true });
+  const { db, taskCenter } = serverContext();
+  const count = deleteVideoTrackRows(db, projectId, [trackId], taskCenter);
+  return NextResponse.json({ ok: true, count });
 }

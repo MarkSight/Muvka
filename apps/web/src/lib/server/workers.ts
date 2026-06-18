@@ -1412,6 +1412,10 @@ async function runImageGeneration(
       units: 1,
     });
   } catch (err) {
+    if (signal?.aborted) {
+      target.setState("idle", null);
+      throw err;
+    }
     const reason = err instanceof Error ? err.message : String(err);
     target.setState("failed", reason);
     recordMediaCandidate(db, {
@@ -1666,6 +1670,14 @@ async function runVideoGeneration(
       units: track.durationSec,
     });
   } catch (err) {
+    if (signal?.aborted) {
+      db.delete(videoCandidates).where(eq(videoCandidates.id, candidateId)).run();
+      db.update(videoTracks)
+        .set({ state: "idle", failureReason: null, updatedAt: now() })
+        .where(eq(videoTracks.id, trackId))
+        .run();
+      throw err;
+    }
     const reason = err instanceof Error ? err.message : String(err);
     db.update(videoCandidates)
       .set({ state: "failed", errorReason: reason })
@@ -2053,6 +2065,13 @@ async function runTtsGeneration(
       units: text.length,
     });
   } catch (err) {
+    if (signal?.aborted) {
+      db.update(storyboards)
+        .set({ audioState: "idle", audioError: null, updatedAt: now() })
+        .where(eq(storyboards.id, storyboardId))
+        .run();
+      throw err;
+    }
     const reason = err instanceof Error ? err.message : String(err);
     db.update(storyboards)
       .set({

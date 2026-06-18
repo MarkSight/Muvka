@@ -65,6 +65,12 @@ import { serverContext } from "./context";
 import { defaultModelRefForTaskType } from "./defaultModels";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import {
+  deleteAssetRows,
+  deleteDerivedAssetRows,
+  deleteStoryboardRows,
+  deleteVideoTrackRows,
+} from "./mediaMutations";
+import {
   assertChapterWritingAllowed,
   deleteChapterEventsAndResequence,
   replaceChapterEventsForChapter,
@@ -444,98 +450,6 @@ function wordCount(content: string): number {
 
 function change(domain: Parameters<typeof projectChange>[0], projectId: string, extra = {}) {
   return projectChange(domain, { projectId, ...extra });
-}
-
-function deleteDerivedAssetRows(db: Db, projectId: string, ids: string[]): number {
-  if (ids.length === 0) return 0;
-  for (const id of ids) {
-    db.delete(storyboardAssets)
-      .where(and(eq(storyboardAssets.projectId, projectId), eq(storyboardAssets.assetId, id)))
-      .run();
-    db.delete(scriptEpisodeAssets)
-      .where(and(eq(scriptEpisodeAssets.projectId, projectId), eq(scriptEpisodeAssets.assetId, id)))
-      .run();
-    db.delete(videoTrackReferences)
-      .where(
-        and(eq(videoTrackReferences.projectId, projectId), eq(videoTrackReferences.sourceId, id)),
-      )
-      .run();
-  }
-  db.delete(derivedAssets)
-    .where(and(eq(derivedAssets.projectId, projectId), inArray(derivedAssets.id, ids)))
-    .run();
-  return ids.length;
-}
-
-function deleteAssetRows(db: Db, projectId: string, ids: string[]): number {
-  if (ids.length === 0) return 0;
-  const derived = db
-    .select({ id: derivedAssets.id })
-    .from(derivedAssets)
-    .where(and(eq(derivedAssets.projectId, projectId), inArray(derivedAssets.baseAssetId, ids)))
-    .all()
-    .map((row) => row.id);
-  deleteDerivedAssetRows(db, projectId, [...ids, ...derived]);
-  db.delete(assets)
-    .where(and(eq(assets.projectId, projectId), inArray(assets.id, ids)))
-    .run();
-  return ids.length;
-}
-
-function deleteStoryboardRows(db: Db, projectId: string, ids: string[]): number {
-  if (ids.length === 0) return 0;
-  db.delete(storyboardAssets)
-    .where(
-      and(eq(storyboardAssets.projectId, projectId), inArray(storyboardAssets.storyboardId, ids)),
-    )
-    .run();
-  db.delete(videoTrackStoryboards)
-    .where(
-      and(
-        eq(videoTrackStoryboards.projectId, projectId),
-        inArray(videoTrackStoryboards.storyboardId, ids),
-      ),
-    )
-    .run();
-  db.delete(videoTrackReferences)
-    .where(
-      and(
-        eq(videoTrackReferences.projectId, projectId),
-        inArray(videoTrackReferences.sourceId, ids),
-      ),
-    )
-    .run();
-  db.delete(storyboards)
-    .where(and(eq(storyboards.projectId, projectId), inArray(storyboards.id, ids)))
-    .run();
-  return ids.length;
-}
-
-function deleteVideoTrackRows(db: Db, projectId: string, ids: string[]): number {
-  if (ids.length === 0) return 0;
-  db.delete(videoCandidates)
-    .where(and(eq(videoCandidates.projectId, projectId), inArray(videoCandidates.trackId, ids)))
-    .run();
-  db.delete(videoTrackStoryboards)
-    .where(
-      and(
-        eq(videoTrackStoryboards.projectId, projectId),
-        inArray(videoTrackStoryboards.videoTrackId, ids),
-      ),
-    )
-    .run();
-  db.delete(videoTrackReferences)
-    .where(
-      and(
-        eq(videoTrackReferences.projectId, projectId),
-        inArray(videoTrackReferences.videoTrackId, ids),
-      ),
-    )
-    .run();
-  db.delete(videoTracks)
-    .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.id, ids)))
-    .run();
-  return ids.length;
 }
 
 function deleteScriptEpisodeRows(db: Db, projectId: string, ids: string[]): number {
@@ -1142,7 +1056,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
             };
           }
           if (op === "delete") {
-            const count = deleteStoryboardRows(db, projectId, idsFromData(data));
+            const count = deleteStoryboardRows(db, projectId, idsFromData(data), taskCenter);
             return projectChangeResult(
               [change("storyboards", projectId, { scriptEpisodeId: episode.id })],
               { ok: true, count },
@@ -1160,7 +1074,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
               )
               .all()
               .map((row) => row.id);
-            deleteStoryboardRows(db, projectId, ids);
+            deleteStoryboardRows(db, projectId, ids, taskCenter);
           }
           const rows = Array.isArray(data.rows) ? (data.rows as Record<string, unknown>[]) : [];
           if (rows.length === 0) return { error: "Provide rows: [...] to write storyboards" };
@@ -1268,7 +1182,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
             };
           }
           if (op === "delete") {
-            const count = deleteVideoTrackRows(db, projectId, idsFromData(data));
+            const count = deleteVideoTrackRows(db, projectId, idsFromData(data), taskCenter);
             return projectChangeResult(
               [change("video_tracks", projectId, { scriptEpisodeId: episode.id })],
               { ok: true, count },
@@ -1286,7 +1200,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
               )
               .all()
               .map((row) => row.id);
-            deleteVideoTrackRows(db, projectId, ids);
+            deleteVideoTrackRows(db, projectId, ids, taskCenter);
           }
           const tracks = Array.isArray(data.tracks)
             ? (data.tracks as Record<string, unknown>[])
@@ -1460,6 +1374,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
               db,
               projectId,
               idsFromData(data, ["ids", "assetIds", "id", "assetId"]),
+              taskCenter,
             );
             return projectChangeResult(
               [change("assets", projectId), change("derived_assets", projectId)],
@@ -1551,6 +1466,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
               db,
               projectId,
               idsFromData(data, ["ids", "derivedAssetIds", "id", "derivedAssetId"]),
+              taskCenter,
             );
             return projectChangeResult([change("derived_assets", projectId)], { ok: true, count });
           }
@@ -2123,7 +2039,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
               )
               .all()
               .map((row) => row.id);
-            deleteStoryboardRows(db, projectId, existingIds);
+            deleteStoryboardRows(db, projectId, existingIds, taskCenter);
 
             const catalog = assetMentionCatalog(db, projectId);
             const timestamp = now();

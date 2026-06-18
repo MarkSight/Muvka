@@ -1,5 +1,6 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { hasPatchChanges } from "@/lib/server/mediaMutations";
 import { assets, derivedAssets } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
@@ -28,15 +29,22 @@ export async function POST(_req: Request, ctx: Params) {
     return NextResponse.json({ error: "variation_not_generated" }, { status: 400 });
   }
 
-  db.update(assets)
-    .set({
-      generatedImagePath: variation.generatedImagePath,
-      generationState: "succeeded",
-      errorReason: null,
-      updatedAt: now(),
-    })
+  const base = db
+    .select()
+    .from(assets)
     .where(and(eq(assets.id, variation.baseAssetId), eq(assets.projectId, projectId)))
-    .run();
+    .get();
+  const patch = {
+    generatedImagePath: variation.generatedImagePath,
+    generationState: "succeeded",
+    errorReason: null,
+  };
+  if (base && hasPatchChanges(base, patch)) {
+    db.update(assets)
+      .set({ ...patch, updatedAt: now() })
+      .where(and(eq(assets.id, variation.baseAssetId), eq(assets.projectId, projectId)))
+      .run();
+  }
 
   return NextResponse.json({ ok: true, baseAssetId: variation.baseAssetId });
 }

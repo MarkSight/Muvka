@@ -70,6 +70,7 @@ export function selectMediaCandidate(db: MarkArtLandDb, input: SelectMediaCandid
   if (candidate.state !== "succeeded" || !candidate.filePath) {
     return { error: "candidate_not_selectable" as const };
   }
+  if (candidate.selected) return { candidate };
   const selectedAt = input.selectedAt ?? now();
   deselectTargetCandidates(db, candidate);
   db.update(mediaCandidates)
@@ -223,6 +224,7 @@ function deselectTargetCandidates(
 function applySelectedMediaPath(
   db: MarkArtLandDb,
   candidate: {
+    projectId: string;
     targetKind: string;
     targetId: string;
     mediaKind: string;
@@ -236,27 +238,38 @@ function applySelectedMediaPath(
   if (candidate.targetKind === "asset" && candidate.mediaKind === "image") {
     db.update(assets)
       .set({ generatedImagePath: filePath, updatedAt: now() })
-      .where(eq(assets.id, candidate.targetId))
+      .where(and(eq(assets.id, candidate.targetId), eq(assets.projectId, candidate.projectId)))
       .run();
   } else if (candidate.targetKind === "derived_asset" && candidate.mediaKind === "image") {
     db.update(derivedAssets)
       .set({ generatedImagePath: filePath })
-      .where(eq(derivedAssets.id, candidate.targetId))
+      .where(
+        and(
+          eq(derivedAssets.id, candidate.targetId),
+          eq(derivedAssets.projectId, candidate.projectId),
+        ),
+      )
       .run();
   } else if (candidate.targetKind === "storyboard" && candidate.mediaKind === "image") {
     db.update(storyboards)
       .set({ imagePath: filePath, needsImageGeneration: false, updatedAt: now() })
-      .where(eq(storyboards.id, candidate.targetId))
+      .where(
+        and(eq(storyboards.id, candidate.targetId), eq(storyboards.projectId, candidate.projectId)),
+      )
       .run();
   } else if (candidate.targetKind === "storyboard" && candidate.mediaKind === "audio") {
     db.update(storyboards)
       .set({ audioPath: filePath, updatedAt: now() })
-      .where(eq(storyboards.id, candidate.targetId))
+      .where(
+        and(eq(storyboards.id, candidate.targetId), eq(storyboards.projectId, candidate.projectId)),
+      )
       .run();
   } else if (candidate.targetKind === "image_flow" && candidate.mediaKind === "image") {
     db.update(imageFlows)
       .set({ resultImagePath: filePath })
-      .where(eq(imageFlows.id, candidate.targetId))
+      .where(
+        and(eq(imageFlows.id, candidate.targetId), eq(imageFlows.projectId, candidate.projectId)),
+      )
       .run();
   }
 }

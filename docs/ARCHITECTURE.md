@@ -204,6 +204,19 @@ payload against pending/running rows. Equivalent active work returns the existin
 `reusedTaskIds`/`deduped` response metadata instead of inserting another row; finished, failed, or
 cancelled work can be submitted again.
 
+Media work adds a second, target-level concurrency boundary. Image, video, and audio tasks use a
+shared serial key derived from project, media kind, and related object, so different operations
+that can write the same target do not race even when their task types or payloads differ. Deleting
+a media owner cancels its active tasks before the database mutation; cooperative worker
+cancellation restores the owner to an idle state and does not append a failed candidate.
+
+All asset, derived-asset, storyboard, and video-track deletion entry points delegate to
+`apps/web/src/lib/server/mediaMutations.ts`. The boundary scopes every mutation to the project and
+removes candidates, joins, references, bindings, and legacy mirror fields in one transaction.
+Repeated deletes return a zero count without changing state. Candidate selection treats selecting
+the already-selected candidate as a no-op, and media PATCH routes do not advance timestamps when
+the requested values are already stored.
+
 Workers live in the web host (`apps/web/src/lib/server/workers.ts`) and are registered into the
 center at server boot, before the polling loop starts. Each worker owns the related object's
 state machine (queued → generating → succeeded/failed + error reason). Text workers (event/asset
@@ -277,6 +290,11 @@ pending/running, and it must be disabled when prerequisites are missing or equiv
 already active. This applies across pages: asset, storyboard, audio, prompt, video, novel bible,
 chapter outline, chapter writing, event extraction, and canvas node generation/editing surfaces all
 reflect the same task-center state instead of relying only on the current page.
+
+Media preview open/close state is local UI state and never writes project data. Lightboxes keep the
+backdrop close control separate from the interactive preview layer, so image, video, and audio
+controls cannot accidentally trigger close through event bubbling. Media reads remain read-only;
+selection and deletion go through their explicit project-scoped mutation boundaries.
 
 ### System-generated result visual system
 

@@ -2,6 +2,13 @@
 
 ## 2026-06-19
 
+- Unified image, video, and audio lifecycle idempotency across UI, task, worker, and database
+  boundaries. Equivalent generation remains deduplicated while different writes to the same media
+  target now serialize; deletion cancels active work and transactionally removes candidates,
+  joins, references, bindings, and legacy mirrors through one shared project-scoped mutation
+  boundary. Repeated selection, unchanged updates, and repeated deletes are no-ops, cancelled
+  workers no longer recreate failed media state, and canvas preview controls no longer bubble into
+  the close layer.
 - Fixed launcher main synchronization when local and remote histories diverge: local-only commits
   are now preserved on a recovery work branch before local `main` is aligned with `origin/main`,
   and the same safe policy is shared by pull, branch creation, post-submit cleanup, and release

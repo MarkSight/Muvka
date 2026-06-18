@@ -1,5 +1,6 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { hasPatchChanges } from "@/lib/server/mediaMutations";
 import { assets, derivedAssets } from "@markartland/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -45,10 +46,21 @@ export async function PATCH(req: Request, ctx: Params) {
     patch.referenceImagePath = base?.generated ?? base?.reference ?? null;
   }
 
-  db.update(derivedAssets)
-    .set(patch)
+  const current = db
+    .select()
+    .from(derivedAssets)
     .where(and(eq(derivedAssets.id, derivedId), eq(derivedAssets.projectId, projectId)))
-    .run();
-  const updated = db.select().from(derivedAssets).where(eq(derivedAssets.id, derivedId)).get();
+    .get();
+  if (current && hasPatchChanges(current, patch)) {
+    db.update(derivedAssets)
+      .set(patch)
+      .where(and(eq(derivedAssets.id, derivedId), eq(derivedAssets.projectId, projectId)))
+      .run();
+  }
+  const updated = db
+    .select()
+    .from(derivedAssets)
+    .where(and(eq(derivedAssets.id, derivedId), eq(derivedAssets.projectId, projectId)))
+    .get();
   return NextResponse.json({ derivedAsset: updated ?? null });
 }

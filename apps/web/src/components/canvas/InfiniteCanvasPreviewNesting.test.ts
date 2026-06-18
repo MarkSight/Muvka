@@ -11,4 +11,21 @@ describe("InfiniteCanvas media previews", () => {
 
     expect(source).not.toContain('<button type="button" className="block w-full"');
   });
+
+  it("keeps the lightbox close layer separate from interactive media", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
+      "utf8",
+    );
+    const lightbox = source.slice(
+      source.indexOf("{/* media lightbox */}"),
+      source.indexOf("function StoryboardAssetLinks"),
+    );
+
+    expect(lightbox).toContain('className="absolute inset-0 h-full w-full bg-black/80"');
+    expect(lightbox).toContain('className="relative z-10 max-h-full max-w-2xl"');
+    expect(lightbox).not.toContain(
+      '<button\n          type="button"\n          className="absolute inset-0 z-40 flex items-center',
+    );
+  });
 });

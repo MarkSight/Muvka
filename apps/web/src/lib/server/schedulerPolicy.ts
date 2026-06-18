@@ -48,6 +48,17 @@ const TYPE_PRIORITY: Record<string, number> = {
   export: 5,
 };
 
+const MEDIA_SERIAL_KIND: Record<string, "image" | "video" | "audio" | undefined> = {
+  asset_image_generation: "image",
+  derived_asset_generation: "image",
+  storyboard_image_generation: "image",
+  image_flow_generation: "image",
+  video_prompt_generation: "video",
+  video_generation: "video",
+  voice_binding: "audio",
+  tts_generation: "audio",
+};
+
 function parseProviderRef(raw?: string | null): { providerId?: string; modelName?: string } {
   if (!raw) return {};
   let providerId: string | undefined;
@@ -167,6 +178,10 @@ export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
     return resolveProviderId(db, kind, task.model);
   };
   const serialKey = (task: TaskRow): string | null => {
+    const mediaKind = MEDIA_SERIAL_KIND[task.type];
+    if (mediaKind && task.relatedObject) {
+      return `media:${mediaKind}:${task.projectId}:${task.relatedObject.kind}:${task.relatedObject.id}`;
+    }
     if (task.type !== "chapter_writing" || task.relatedObject?.kind !== "chapter") return null;
     const payloadNovelId =
       task.payload && typeof task.payload === "object" && "novelId" in task.payload

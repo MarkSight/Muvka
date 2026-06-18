@@ -1,5 +1,6 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { hasPatchChanges } from "@/lib/server/mediaMutations";
 import { storyboards } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
@@ -25,10 +26,21 @@ export async function PATCH(req: Request, ctx: Params) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
-  db.update(storyboards)
-    .set({ ...parsed.data, updatedAt: now() })
+  const current = db
+    .select()
+    .from(storyboards)
     .where(and(eq(storyboards.id, storyboardId), eq(storyboards.projectId, projectId)))
-    .run();
-  const updated = db.select().from(storyboards).where(eq(storyboards.id, storyboardId)).get();
+    .get();
+  if (current && hasPatchChanges(current, parsed.data)) {
+    db.update(storyboards)
+      .set({ ...parsed.data, updatedAt: now() })
+      .where(and(eq(storyboards.id, storyboardId), eq(storyboards.projectId, projectId)))
+      .run();
+  }
+  const updated = db
+    .select()
+    .from(storyboards)
+    .where(and(eq(storyboards.id, storyboardId), eq(storyboards.projectId, projectId)))
+    .get();
   return NextResponse.json({ storyboard: updated ?? null });
 }
