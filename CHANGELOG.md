@@ -11,7 +11,8 @@
   worktrees so validation is scoped to the active checkout.
 - Separated remote PR merging from local branch cleanup: the merge command no longer asks its CLI
   to delete the branch and implicitly fast-forward local `main`; the launcher now deletes the remote
-  branch explicitly, safely aligns local `main`, and only then removes the local work branch.
+  branch when it still exists, safely aligns local `main`, and only then removes the local work
+  branch. Remote cleanup is idempotent when repository automation already deleted the PR branch.
 
 ## 2026-06-18
 

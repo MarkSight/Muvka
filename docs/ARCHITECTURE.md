@@ -61,10 +61,12 @@ the former local-main tip onto `origin/main`. Historical local-main commits rema
 `main` but are not replayed as duplicate submission work.
 
 Post-submit cleanup keeps remote merge and local Git state transitions separate. The repository
-hosting command performs only the squash merge. The launcher then deletes the remote work branch,
-fetches, switches to local `main`, applies the same safe alignment policy, and finally deletes the
-local work branch. This prevents an external CLI from attempting its own fast-forward pull before
-the recovery policy can inspect a divergent local `main`.
+hosting command performs only the squash merge. The launcher checks whether the remote work branch
+remains and deletes it silently when necessary, then fetches, switches to local `main`, applies the
+same safe alignment policy, and finally deletes the local work branch. This idempotent cleanup
+supports repositories that automatically delete merged PR branches and prevents an external CLI
+from attempting its own fast-forward pull before the recovery policy can inspect a divergent local
+`main`.
 
 Local isolated checkouts under `.worktrees/` are outside the repository validation boundary. They
 are ignored by both version control and formatter/linter discovery so one checkout cannot make

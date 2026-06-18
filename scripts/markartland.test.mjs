@@ -228,12 +228,13 @@ test("registers SIGHUP cleanup on macOS without killing the menu process", () =>
   assert.deepEqual(calls, [["cleanup"]]);
 });
 
-test("merges a PR before handing branch cleanup to the safe main synchronizer", () => {
+test("skips remote branch deletion when the merge already removed it", () => {
   const events = [];
 
   pushPrAndMerge("work/test", {
     gitCommand: (args, options) => {
       events.push(["git", args, options]);
+      if (args[0] === "ls-remote") return { status: 2, stdout: "", stderr: "" };
       return { status: 0, stdout: "" };
     },
     ghCommand: (args, options) => {
@@ -254,12 +255,43 @@ test("merges a PR before handing branch cleanup to the safe main synchronizer", 
     ],
     ["log", "PR already exists: https://example.invalid/pr/1"],
     ["gh", ["pr", "merge", "work/test", "--squash"], undefined],
-    ["git", ["push", "origin", "--delete", "work/test"], { allowFailure: true }],
+    [
+      "git",
+      ["ls-remote", "--exit-code", "--heads", "origin", "refs/heads/work/test"],
+      { capture: true, allowFailure: true },
+    ],
     ["git", ["fetch", "--prune", "origin"], undefined],
     ["git", ["switch", "main"], undefined],
     ["align-main"],
     ["git", ["branch", "-D", "work/test"], undefined],
     ["log", "Merged into origin/main and cleaned up the work branch."],
+  ]);
+});
+
+test("silently deletes a remote work branch that remains after merge", () => {
+  const events = [];
+
+  pushPrAndMerge("work/test", {
+    gitCommand: (args, options) => {
+      events.push(["git", args, options]);
+      return { status: 0, stdout: "", stderr: "" };
+    },
+    ghCommand: (args, options) => {
+      events.push(["gh", args, options]);
+      if (args[1] === "view") return { status: 0, stdout: "https://example.invalid/pr/1\n" };
+      return { status: 0, stdout: "" };
+    },
+    alignMain: () => events.push(["align-main"]),
+    log: (message) => events.push(["log", message]),
+  });
+
+  assert.deepEqual(events.slice(4, 6), [
+    [
+      "git",
+      ["ls-remote", "--exit-code", "--heads", "origin", "refs/heads/work/test"],
+      { capture: true, allowFailure: true },
+    ],
+    ["git", ["push", "origin", "--delete", "work/test"], { capture: true, allowFailure: true }],
   ]);
 });
 

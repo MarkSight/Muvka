@@ -642,7 +642,16 @@ export function pushPrAndMerge(
   }
 
   ghCommand(["pr", "merge", branch, "--squash"]);
-  gitCommand(["push", "origin", "--delete", branch], { allowFailure: true });
+  const remoteBranch = gitCommand(
+    ["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`],
+    { capture: true, allowFailure: true },
+  );
+  if (remoteBranch.status === 0) {
+    gitCommand(["push", "origin", "--delete", branch], {
+      capture: true,
+      allowFailure: true,
+    });
+  }
   gitCommand(["fetch", "--prune", "origin"]);
   gitCommand(["switch", "main"]);
   alignMain();
