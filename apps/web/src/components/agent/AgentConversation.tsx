@@ -26,7 +26,11 @@ import {
 } from "../settings/modelPickerState";
 import { coerceChatError } from "./error";
 import { invalidateProjectChanges } from "./projectChangeInvalidation";
-import { CHAT_STREAM_THROTTLE_MS, shouldRenderMarkdownForTextPart } from "./streamRendering";
+import {
+  CHAT_STREAM_THROTTLE_MS,
+  shouldRenderMarkdownForTextPart,
+  shouldShowThinkingStatus,
+} from "./streamRendering";
 
 /**
  * The shared agent conversation: history load → streaming session turn in the
@@ -246,6 +250,10 @@ function ChatSession({
   }, [data, invalidatePageData, setData]);
 
   const streaming = status === "submitted" || status === "streaming";
+  const thinking = shouldShowThinkingStatus({
+    streaming,
+    lastRole: messages.at(-1)?.role,
+  });
   const cancelAgentTurn = useCallback(() => {
     api(`/api/projects/${projectId}/agent/stream`, { method: "DELETE" }).catch(() => {});
     stop();
@@ -291,7 +299,7 @@ function ChatSession({
             streaming={streaming}
           />
         ))}
-        {status === "submitted" && (
+        {thinking && (
           <div className="flex items-center gap-2 text-xs text-zinc-500">
             <Loader2 size={14} className="animate-spin text-accent" />
             {t.thinking}

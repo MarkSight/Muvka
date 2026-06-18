@@ -2278,6 +2278,7 @@ export function createAgentConversation(projectId: string): string {
       updatedAt: timestamp,
     })
     .run();
+  setActiveAgentSessionId(projectId, id);
   return id;
 }
 

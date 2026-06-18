@@ -54,6 +54,7 @@ export interface SessionOptions {
 }
 
 export type SessionEvent =
+  | { type: "turn_started" }
   | { type: "assistant_text"; text: string }
   | { type: "assistant_delta"; text: string }
   | { type: "reasoning_delta"; text: string }
@@ -207,6 +208,7 @@ export class AgentSession {
     this.turnUserText = userText;
     this.turnSignal = opts.signal;
     this.messages.push({ role: "user", content: userText });
+    this.onEvent?.({ type: "turn_started" });
 
     const failedAssistantTexts: string[] = [];
     let activeAssistantText = "";

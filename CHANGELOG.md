@@ -8,6 +8,8 @@
 - Made agent chat turns durable across partial replies and provider failures: streamed assistant
   text and the submitted user message are retained on timeout, abort, or error while incomplete
   internal tool-call protocol is removed before saving.
+- Activated and named agent conversations as soon as a turn starts, so switching routes or windows
+  during an in-progress response returns to the same active conversation.
 - Aligned macOS launcher cleanup with Windows: desktop startup now runs the spawned web server in
   its own process group and clears that group on shell exit while keeping the launcher/menu
   process alive, without changing the web build/start flow.

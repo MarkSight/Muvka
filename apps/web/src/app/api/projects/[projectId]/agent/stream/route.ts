@@ -133,6 +133,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       };
       const handler = (event: Parameters<NonNullable<typeof session.onEvent>>[0]) => {
         switch (event.type) {
+          case "turn_started":
+            persistTurn();
+            safeWrite(() =>
+              writer.writeData({
+                type: "sync",
+                changes: [{ domain: "agent_history", projectId, objectId: session.sessionId }],
+              } as any),
+            );
+            break;
           case "assistant_delta":
             safeWrite(() => writer.write(formatDataStreamPart("text", event.text)));
             break;

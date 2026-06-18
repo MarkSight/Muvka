@@ -38,6 +38,19 @@ describe("agent history persistence contract", () => {
     expect(catchBlock).toContain("throw err");
   });
 
+  it("activates and names a stream conversation as soon as the turn starts", () => {
+    const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
+    const handlerBlock = route.slice(
+      route.indexOf("const handler ="),
+      route.indexOf("session.onEvent = handler"),
+    );
+
+    expect(handlerBlock).toContain('case "turn_started"');
+    expect(handlerBlock).toContain("persistTurn()");
+    expect(handlerBlock).toContain('type: "sync"');
+    expect(handlerBlock).toContain('domain: "agent_history"');
+  });
+
   it("loads all visible project history from the shared server session", () => {
     const route = source("src/app/api/projects/[projectId]/agent/route.ts");
 
@@ -52,6 +65,16 @@ describe("agent history persistence contract", () => {
     expect(agent).toContain("createAgentConversation");
     expect(agent).toContain("deleteAgentConversation");
     expect(agent).toContain("getActiveAgentSessionId");
+  });
+
+  it("marks newly created conversations active immediately", () => {
+    const agent = source("src/lib/server/agent.ts");
+    const createBlock = agent.slice(
+      agent.indexOf("export function createAgentConversation"),
+      agent.indexOf("export function deleteAgentConversation"),
+    );
+
+    expect(createBlock).toContain("setActiveAgentSessionId(projectId, id)");
   });
 
   it("titles conversations from summary first, then the first user question", () => {

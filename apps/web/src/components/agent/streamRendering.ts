@@ -14,3 +14,13 @@ export function shouldRenderMarkdownForTextPart({
 }): boolean {
   return !(live && lastGroup);
 }
+
+export function shouldShowThinkingStatus({
+  streaming,
+  lastRole,
+}: {
+  streaming: boolean;
+  lastRole?: string;
+}): boolean {
+  return streaming && lastRole !== "assistant";
+}

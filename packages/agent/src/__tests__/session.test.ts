@@ -359,6 +359,43 @@ describe("AgentSession", () => {
     expect(llm.calls[0]?.system).toBe(makePrompt().text);
   });
 
+  it("emits turn_started as soon as the submitted user message is durable in memory", async () => {
+    let release!: () => void;
+    const providerBlocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const events: string[] = [];
+    const llm: LlmClient = {
+      call: async () => {
+        await providerBlocked;
+        return { text: "done", toolCalls: [], usage: noUsage };
+      },
+    };
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      onEvent: (event) => {
+        if (event.type === "turn_started") {
+          events.push(event.type);
+          expect(session.visibleHistory()).toEqual([
+            { id: "history-1", role: "user", content: "start now" },
+          ]);
+        }
+      },
+    });
+
+    const turn = session.send("start now");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(events).toEqual(["turn_started"]);
+    release();
+    await expect(turn).resolves.toBe("done");
+  });
+
   it("does not register skill tools when no model-invocable skills are available", () => {
     const registry = makeRegistry();
     new AgentSession({
