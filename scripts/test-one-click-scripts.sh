@@ -50,6 +50,9 @@ assert_contains "$ROOT_DIR/markartland.cmd" "scripts\\markartland.mjs"
 assert_contains "$ROOT_DIR/scripts/markartland.mjs" "main has local changes and is behind origin/main"
 assert_contains "$ROOT_DIR/scripts/markartland.mjs" "git rebase --continue"
 assert_contains "$ROOT_DIR/scripts/markartland.mjs" "rebase in progress"
+assert_contains "$ROOT_DIR/.gitattributes" "/CHANGELOG.md merge=markartland-document"
+assert_contains "$ROOT_DIR/.gitattributes" "/docs/**/*.md merge=markartland-document"
+assert_contains "$ROOT_DIR/scripts/markartland.mjs" "documentMergeGitConfig"
 
 for entry in \
   install.sh install.command install.cmd \

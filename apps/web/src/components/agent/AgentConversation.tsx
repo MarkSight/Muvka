@@ -466,13 +466,13 @@ function MessageView({
         return (
           <div
             key={`text-${message.id}-${i}`}
-            className="rounded-lg bg-zinc-800 px-3 py-2 text-sm text-zinc-200"
+            className="result-surface rounded-lg px-3 py-2 text-sm"
           >
             {group.part.type === "text" &&
               (shouldRenderMarkdownForTextPart({ live, lastGroup }) ? (
                 <MarkdownView content={group.part.text} />
               ) : (
-                <pre className="whitespace-pre-wrap font-sans leading-relaxed text-zinc-200">
+                <pre className="result-content whitespace-pre-wrap leading-relaxed">
                   {group.part.text}
                 </pre>
               ))}

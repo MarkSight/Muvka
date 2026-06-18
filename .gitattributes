@@ -12,3 +12,6 @@
 *.webp binary
 *.woff binary
 *.woff2 binary
+
+/CHANGELOG.md merge=markartland-document
+/docs/**/*.md merge=markartland-document

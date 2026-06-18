@@ -603,7 +603,7 @@ function BibleSheet({
         </button>
       </div>
 
-      <div className="panel grid grid-cols-1 gap-x-4 gap-y-3 p-4 sm:grid-cols-2">
+      <div className="panel result-surface grid grid-cols-1 gap-x-4 gap-y-3 p-4 sm:grid-cols-2">
         {STRING_SECTIONS.map(([key, labelKey, wide]) => (
           <label
             key={key}
@@ -991,9 +991,9 @@ function ChaptersSheet({
                 </div>
               )}
               {open === c.id && (
-                <div className="mt-2 space-y-2 rounded bg-black/20 p-3">
+                <div className="result-surface mt-2 space-y-2 rounded p-3">
                   {c.outline && (
-                    <p className="text-xs text-zinc-400">
+                    <p className="result-content text-xs">
                       <span className="text-zinc-500">{t.chapterOutline}: </span>
                       {c.outline}
                     </p>
@@ -1029,7 +1029,7 @@ function ChapterContent({
     return <LoadingPanel label={t.loading} className="min-h-24" />;
   }
   return (
-    <p className="whitespace-pre-wrap text-sm text-zinc-200">
+    <p className="result-content whitespace-pre-wrap text-sm">
       {content || <span className="text-zinc-600">-</span>}
     </p>
   );
@@ -1058,7 +1058,7 @@ function MemoryPanel({ projectId }: { projectId: string }) {
     [t.memoryCanon, kf.canon ?? []],
   ];
   return (
-    <div className="panel space-y-3 p-3 text-xs">
+    <div className="panel result-surface result-content space-y-3 p-3 text-xs">
       <div>
         <div className="mb-1 text-zinc-500">{t.memorySynopsis}</div>
         <p className="whitespace-pre-wrap break-words text-zinc-300">{m.rollingSynopsis || "-"}</p>
@@ -1106,7 +1106,7 @@ function EventsSheet({ projectId, events }: { projectId: string; events: EventRo
           {t.sendToScript}
         </Link>
       </div>
-      <div className="panel overflow-x-auto">
+      <div className="panel result-surface result-structured overflow-x-auto">
         <table className="compact-table w-full text-left text-xs">
           <thead className="text-zinc-500">
             <tr>

@@ -63,6 +63,12 @@
     "Songti SC", "STSong", serif;
   --font-mono: "MAL JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     "Liberation Mono", monospace;
+  --result-accent-opacity: 0.09;
+  --result-panel-opacity: 0.98;
+  --result-text: var(--color-zinc-200);
+  --result-heading: var(--color-white);
+  --result-muted: var(--color-zinc-400);
+  --result-edge: var(--color-edge);
   --control-padding-x: 0.75rem;
   --control-padding-y: 0.45rem;
   --table-cell-padding-x: 0.75rem;
@@ -89,6 +95,8 @@
 
 .light {
   color-scheme: light;
+  --result-accent-opacity: 0.055;
+  --result-panel-opacity: 1;
   --color-surface: 246 246 248;
   --color-panel: 255 255 255;
   --color-edge: 216 216 224;
@@ -210,4 +218,31 @@ table.compact-table td {
 
 table.compact-table th {
   font-weight: 500;
+}
+
+.result-surface {
+  border-color: rgb(var(--result-edge));
+  background: linear-gradient(
+    180deg,
+    rgb(var(--color-accent) / var(--result-accent-opacity)),
+    rgb(var(--color-panel) / var(--result-panel-opacity)) 34%
+  );
+}
+
+.result-content {
+  color: rgb(var(--result-text));
+  font-family: var(--font-content);
+}
+
+.result-content :is(h1, h2, h3, h4, strong) {
+  color: rgb(var(--result-heading));
+}
+
+.result-content :is(blockquote, figcaption) {
+  color: rgb(var(--result-muted));
+}
+
+.result-structured {
+  color: rgb(var(--result-text));
+  font-family: var(--font-ui);
 }

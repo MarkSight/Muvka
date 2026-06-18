@@ -412,7 +412,7 @@ function AssetLightbox({
         onClick={onClose}
         aria-label={t.close}
       />
-      <div className="panel relative z-10 flex max-h-[90vh] w-auto max-w-3xl flex-col gap-3 p-4">
+      <div className="panel result-surface result-structured relative z-10 flex max-h-[90vh] w-auto max-w-3xl flex-col gap-3 p-4">
         <button
           type="button"
           className="absolute right-3 top-3 text-zinc-400 hover:text-white"
@@ -603,7 +603,7 @@ function AssetCard({
   });
 
   return (
-    <div className="panel flex items-start gap-3 p-3">
+    <div className="panel result-surface result-structured flex items-start gap-3 p-3">
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -650,7 +650,7 @@ function AssetCard({
             </button>
           </div>
         </div>
-        {asset.description && <p className="text-xs text-zinc-400">{asset.description}</p>}
+        {asset.description && <p className="result-content text-xs">{asset.description}</p>}
 
         {editing ? (
           <div className="space-y-1">
