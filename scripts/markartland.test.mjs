@@ -208,7 +208,7 @@ test("keeps pnpm spawn attached on Windows because taskkill owns tree cleanup", 
   });
 });
 
-test("registers SIGHUP cleanup on macOS shell exit", () => {
+test("registers SIGHUP cleanup on macOS without killing the menu process", () => {
   const calls = [];
   const handlers = new Map();
   const processLike = {
@@ -223,8 +223,5 @@ test("registers SIGHUP cleanup on macOS shell exit", () => {
   });
   handlers.get("SIGHUP")();
 
-  assert.deepEqual(calls, [
-    ["cleanup"],
-    ["kill", 4321, "SIGHUP"],
-  ]);
+  assert.deepEqual(calls, [["cleanup"]]);
 });

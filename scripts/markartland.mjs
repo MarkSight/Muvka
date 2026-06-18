@@ -174,10 +174,7 @@ export function installShellExitCleanup(
   processLike.once("SIGINT", cleanup);
   processLike.once("SIGTERM", cleanup);
   if (platform !== "win32") {
-    processLike.once("SIGHUP", () => {
-      cleanup();
-      processLike.kill(processLike.pid, "SIGHUP");
-    });
+    processLike.once("SIGHUP", cleanup);
   }
 }
 

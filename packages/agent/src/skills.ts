@@ -123,10 +123,12 @@ export function skillActivationOptions(skill: Skill) {
 }
 
 function skillToolPolicy(skill: Skill) {
-  const always = skill.resources ? ["read_skill_resource"] : undefined;
-  if (!skill.allowedTools?.length && !skill.disallowedTools?.length && !always?.length) {
+  const hasToolPolicy =
+    !!skill.allowedTools?.length || !!skill.disallowedTools?.length || !!skill.resources;
+  if (!hasToolPolicy) {
     return undefined;
   }
+  const always = ["invoke_skill", ...(skill.resources ? ["read_skill_resource"] : [])];
   return {
     allowed: skill.allowedTools,
     disallowed: skill.disallowedTools,

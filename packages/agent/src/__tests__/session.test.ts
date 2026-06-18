@@ -711,6 +711,49 @@ describe("AgentSession", () => {
 
     expect(llm.calls[1]?.tools.map((tool) => tool.name)).toEqual([
       "read_project_state",
+      "invoke_skill",
+      "read_skill_resource",
+    ]);
+  });
+
+  it("keeps invoke_skill available after activating a resource-only skill", async () => {
+    const skill: Skill = {
+      name: "category-overview",
+      description: "Route to a narrower skill",
+      execution: "inject",
+      instructions: "Choose the leaf skill and invoke it before doing the task.",
+      enabled: true,
+      version: 1,
+      resources: { scripts: [], references: ["references/router.md"], assets: [] },
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "category-overview", task: "route this" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "ready", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+
+    await session.send("use the overview");
+
+    expect(llm.calls[1]?.tools.map((tool) => tool.name)).toEqual([
+      "invoke_skill",
       "read_skill_resource",
     ]);
   });
