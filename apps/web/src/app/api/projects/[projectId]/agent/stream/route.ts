@@ -122,6 +122,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         }
       };
       const callNames = new Map<string, string>();
+      let persisted = false;
+      const persistTurn = () => {
+        if (persisted) return;
+        saveAgentSession(projectId, session.sessionId, {
+          makeActive: true,
+          firstUserText: last.content,
+        });
+        persisted = true;
+      };
       const handler = (event: Parameters<NonNullable<typeof session.onEvent>>[0]) => {
         switch (event.type) {
           case "assistant_delta":
@@ -187,10 +196,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           context: projectContext,
           model: parsed.data.model ?? undefined,
         });
-        saveAgentSession(projectId, session.sessionId, {
-          makeActive: true,
-          firstUserText: last.content,
-        });
+        persistTurn();
         const model = parsed.data.model || defaultTextModelName(db, projectId) || "";
         const { costUsd } = estimateTextCost(model, totals);
         safeWrite(() =>
@@ -214,8 +220,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           ),
         );
       } catch (err) {
-        // An aborted turn is a user action, not an error — the session has
-        // already rolled the turn back; end the stream quietly.
+        // Partial turns are durable: the session removes incomplete internal
+        // protocol details while retaining visible user/assistant content.
+        persistTurn();
         if (!isAbortError(err)) throw err;
       } finally {
         release();

@@ -23,8 +23,19 @@ describe("agent history persistence contract", () => {
     expect(route).toContain("const last = [...parsed.data.messages].reverse().find");
     expect(route).toContain("getAgentSession(projectId, parsed.data.sessionId)");
     expect(route).toContain("await session.send(text, {");
+    expect(route).toContain("persistTurn()");
+    expect(route).toContain("catch (err)");
     expect(route).not.toContain("session.restore(parsed.data.messages");
     expect(route).not.toContain("session.send(parsed.data.messages");
+  });
+
+  it("persists failed or partial stream turns before surfacing the error", () => {
+    const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
+    const catchBlock = route.slice(route.indexOf("} catch (err) {"), route.indexOf("} finally {"));
+
+    expect(route).toContain("const persistTurn = () =>");
+    expect(catchBlock).toContain("persistTurn()");
+    expect(catchBlock).toContain("throw err");
   });
 
   it("loads all visible project history from the shared server session", () => {

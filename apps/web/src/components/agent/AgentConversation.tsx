@@ -191,6 +191,10 @@ function ChatSession({
       onError: (err) => {
         endAgentActivity();
         setSubmissionError(coerceChatError(err));
+        invalidatePageData([
+          { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
+        ]);
+        queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
       },
     });
 

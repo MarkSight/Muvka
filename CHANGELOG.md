@@ -5,6 +5,9 @@
 - Added a project-change event stream for background task results: task lifecycle changes now
   map to shared refresh domains and the project shell subscribes once to invalidate affected UI
   queries immediately when worker-generated text, assets, images, videos, or audio are persisted.
+- Made agent chat turns durable across partial replies and provider failures: streamed assistant
+  text and the submitted user message are retained on timeout, abort, or error while incomplete
+  internal tool-call protocol is removed before saving.
 - Aligned macOS launcher cleanup with Windows: desktop startup now runs the spawned web server in
   its own process group and clears that group on shell exit while keeping the launcher/menu
   process alive, without changing the web build/start flow.

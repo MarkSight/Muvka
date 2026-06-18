@@ -54,6 +54,22 @@ class FakeLlm implements LlmClient {
   }
 }
 
+class FailingStreamLlm implements LlmClient {
+  calls: LlmCallInput[] = [];
+  async call(): Promise<LlmResponse> {
+    throw new Error("call should not be used");
+  }
+  async stream(
+    input: LlmCallInput,
+    handlers: { onTextDelta?: (delta: string) => void },
+  ): Promise<LlmResponse> {
+    this.calls.push(input);
+    handlers.onTextDelta?.("partial ");
+    handlers.onTextDelta?.("answer");
+    throw new Error("provider failed");
+  }
+}
+
 const noUsage = { promptTokens: 0, completionTokens: 0 };
 
 function fakeState(): ProjectStateAccess {
@@ -1089,7 +1105,27 @@ describe("AgentSession", () => {
     expect(big).toBeGreaterThan(small);
   });
 
-  it("rolls history back when a turn fails mid-tool-round", async () => {
+  it("preserves streamed assistant text when a provider fails mid-response", async () => {
+    const llm = new FailingStreamLlm();
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("draft it")).rejects.toThrow("provider failed");
+
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "draft it" },
+      { id: "history-2", role: "assistant", content: "partial answer" },
+    ]);
+  });
+
+  it("drops incomplete tool protocol but preserves the failed user turn", async () => {
     // Round 1 issues a tool call, round 2 explodes (script exhausted) —
     // without rollback the history would end on tool results with no
     // assistant reply, an ordering providers reject on every later call.
@@ -1110,9 +1146,10 @@ describe("AgentSession", () => {
       state: fakeState(),
     });
     await expect(session.send("list assets")).rejects.toThrow("FakeLlm script exhausted");
-    // Turn fully rolled back: just the frozen system prompt remains.
-    expect(session.history).toHaveLength(1);
-    expect(session.history[0]?.role).toBe("system");
+    // Internal tool-call protocol is removed, but the visible user turn remains durable.
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "list assets" },
+    ]);
 
     // The session is still usable for the next turn.
     (session as unknown as { llm: LlmClient }).llm = new FakeLlm([
@@ -1122,7 +1159,7 @@ describe("AgentSession", () => {
     expect(session.history.at(-1)?.content).toBe("recovered");
   });
 
-  it("aborts a turn via signal and rolls back without calling the provider", async () => {
+  it("aborts a turn via signal and keeps the submitted user message", async () => {
     const llm = new FakeLlm([{ text: "never used", toolCalls: [], usage: noUsage }]);
     const session = new AgentSession({
       sessionId: "s1",
@@ -1136,11 +1173,11 @@ describe("AgentSession", () => {
     const controller = new AbortController();
     controller.abort();
     await expect(session.send("hello", { signal: controller.signal })).rejects.toThrow(/abort/i);
-    expect(session.history).toHaveLength(1); // rolled back, system prompt only
+    expect(session.visibleHistory()).toEqual([{ id: "history-1", role: "user", content: "hello" }]);
     expect(llm.calls).toHaveLength(0); // aborted before the provider call
   });
 
-  it("times out a hung provider call and rolls back the turn", async () => {
+  it("times out a hung provider call and keeps the submitted user message", async () => {
     class HangingLlm implements LlmClient {
       calls = 0;
       async call(): Promise<LlmResponse> {
@@ -1165,8 +1202,7 @@ describe("AgentSession", () => {
     await expect(session.send("hello")).rejects.toThrow(/timed out/i);
 
     expect(llm.calls).toBe(1);
-    expect(session.history).toHaveLength(1);
-    expect(session.history[0]?.role).toBe("system");
+    expect(session.visibleHistory()).toEqual([{ id: "history-1", role: "user", content: "hello" }]);
   });
 
   it("times out a hung subagent provider call and rolls back the turn", async () => {
@@ -1215,8 +1251,9 @@ describe("AgentSession", () => {
     await expect(session.send("run the skill")).rejects.toThrow(/timed out/i);
 
     expect(llm.calls).toBe(2);
-    expect(session.history).toHaveLength(1);
-    expect(session.history[0]?.role).toBe("system");
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "run the skill" },
+    ]);
   });
 
   it("releases a hung provider call immediately when the turn is aborted", async () => {
@@ -1247,8 +1284,7 @@ describe("AgentSession", () => {
 
     await expect(turn).rejects.toThrow(/abort/i);
     expect(llm.calls).toBe(1);
-    expect(session.history).toHaveLength(1);
-    expect(session.history[0]?.role).toBe("system");
+    expect(session.visibleHistory()).toEqual([{ id: "history-1", role: "user", content: "hello" }]);
   });
 
   it("aborts idle prewarm before starting a user turn", async () => {

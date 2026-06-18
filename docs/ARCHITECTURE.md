@@ -164,13 +164,15 @@ strip above the input.
 
 ## Agent chat panel (apps/web)
 
-`/api/projects/:id/agent/stream` runs one `AgentSession` turn and emits the Vercel AI SDK
-data-stream protocol: reasoning deltas (`g:`), text deltas (`0:`), tool call/result parts, a
-usage annotation, and `sync` data items whenever a state-writing tool finishes so the host page
-re-pulls structured content mid-stream. The panel (`components/agent/AgentChatPanel.tsx`) is a
-collapsible right-side column on Novel / Script / Production with attachments (persisted under
-the project's `uploads/` dir) and `@[kind:name]` mentions resolved server-side into referenced
-context blocks.
+`/api/projects/:id/agent/stream` runs one `AgentSession` turn and emits the data-stream protocol:
+reasoning deltas (`g:`), text deltas (`0:`), tool call/result parts, a usage annotation, and
+`sync` data items whenever a state-writing tool finishes so the host page re-pulls structured
+content mid-stream. The server session is the durable source of truth: failed, timed-out, aborted,
+or partially streamed turns keep the submitted user message and any assistant text already
+received, while incomplete internal tool-call protocol is discarded before persistence. The panel
+(`components/agent/AgentChatPanel.tsx`) is a collapsible right-side column on Novel / Script /
+Production with attachments (persisted under the project's `uploads/` dir) and `@[kind:name]`
+mentions resolved server-side into referenced context blocks.
 
 ## UI (apps/web + apps/desktop)
 

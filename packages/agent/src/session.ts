@@ -208,12 +208,18 @@ export class AgentSession {
     this.turnSignal = opts.signal;
     this.messages.push({ role: "user", content: userText });
 
+    const failedAssistantTexts: string[] = [];
+    let activeAssistantText = "";
     try {
       await this.activateUserInvokedSkill(userText);
       let finalText = "";
       for (let round = 0; round < this.maxToolRounds; round++) {
         throwIfAborted(opts.signal);
-        const response = await this.callLlm(true, opts.signal);
+        activeAssistantText = "";
+        const response = await this.callLlm(true, opts.signal, (text) => {
+          activeAssistantText += text;
+        });
+        activeAssistantText = "";
 
         if (response.toolCalls.length === 0) {
           finalText = response.text;
@@ -228,6 +234,7 @@ export class AgentSession {
           content: response.text,
           toolCalls: response.toolCalls,
         });
+        if (response.text) failedAssistantTexts.push(response.text);
         await this.captureAssistantText(response.text);
 
         for (const call of response.toolCalls) {
@@ -256,7 +263,10 @@ export class AgentSession {
       }
       return finalText;
     } catch (err) {
-      this.messages = snapshot;
+      this.messages = failedTurnHistory(snapshot, userText, [
+        ...failedAssistantTexts,
+        activeAssistantText,
+      ]);
       this.pendingInjections = [];
       throw err;
     } finally {
@@ -390,7 +400,11 @@ export class AgentSession {
    * reasoning deltas are forwarded as session events (used for live chat
    * turns; compression and pre-warm calls stay silent).
    */
-  private async callLlm(emitDeltas = false, signal?: AbortSignal) {
+  private async callLlm(
+    emitDeltas = false,
+    signal?: AbortSignal,
+    onTextDelta?: (text: string) => void,
+  ) {
     const nonSystem = this.messages.filter((m) => m.role !== "system");
     const messages = this.turnContext ? [this.turnContext, ...nonSystem] : nonSystem;
     const timeout = createTurnTimeout(this.llmTimeoutMs, signal);
@@ -408,7 +422,10 @@ export class AgentSession {
         emitDeltas && this.llm.stream
           ? this.llm.stream(input, {
               onTextDelta: (text) => {
-                if (active) this.onEvent?.({ type: "assistant_delta", text });
+                if (active) {
+                  onTextDelta?.(text);
+                  this.onEvent?.({ type: "assistant_delta", text });
+                }
               },
               onReasoningDelta: (text) => {
                 if (active) this.onEvent?.({ type: "reasoning_delta", text });
@@ -516,6 +533,19 @@ function parseUserSkillInvocation(
 
 function normalizeToolResult(result: unknown): unknown {
   return result === undefined ? null : result;
+}
+
+function failedTurnHistory(
+  snapshot: AgentMessage[],
+  userText: string,
+  assistantTexts: string[],
+): AgentMessage[] {
+  const assistantText = assistantTexts.join("").trim();
+  return [
+    ...snapshot,
+    { role: "user", content: userText },
+    ...(assistantText ? [{ role: "assistant" as const, content: assistantText }] : []),
+  ];
 }
 
 function pendingQuestionFromResult(result: unknown, callId: string): UserQuestion | null {
