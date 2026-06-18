@@ -19,6 +19,7 @@ export const CAPTURED_TAGS = [
   "scriptItem",
   "scriptPlan",
   "storyboardTable",
+  "storyboardItem",
 ] as const;
 export type CapturedTag = (typeof CAPTURED_TAGS)[number];
 
@@ -62,9 +63,12 @@ function isBoundaryNoiseLine(line: string): boolean {
 
 function parseAttrs(raw: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  for (const match of raw.matchAll(/([a-zA-Z][\w-]*)\s*=\s*"([^"]*)"/g)) {
+  for (const match of raw.matchAll(/([a-zA-Z][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
     const key = match[1];
-    if (key) attrs[key] = match[2] ?? "";
+    if (key) {
+      attrs[key] =
+        (match[2] !== undefined ? match[2] : match[3] !== undefined ? match[3] : match[4]) ?? "";
+    }
   }
   return attrs;
 }
@@ -109,6 +113,7 @@ export interface TaggedOutputs {
   /** episode-scoped: target EP comes from the tag's episode/name attrs if present */
   scriptPlan: TaggedBlock | null;
   storyboardTable: TaggedBlock | null;
+  storyboardItems: TaggedBlock[];
 }
 
 /** One-pass extraction of every captured tag from one assistant message. */
@@ -119,6 +124,7 @@ export function parseTaggedOutputs(text: string): TaggedOutputs {
     scriptItems: parseScriptItems(text),
     scriptPlan: extractTaggedBlocks(text, "scriptPlan").at(-1) ?? null,
     storyboardTable: extractTaggedBlocks(text, "storyboardTable").at(-1) ?? null,
+    storyboardItems: extractTaggedBlocks(text, "storyboardItem"),
   };
   const markdown = parseMarkdownPlanningDocuments(text);
   if (
@@ -127,6 +133,7 @@ export function parseTaggedOutputs(text: string): TaggedOutputs {
     tagged.scriptItems.length === 0 &&
     !tagged.scriptPlan &&
     !tagged.storyboardTable &&
+    tagged.storyboardItems.length === 0 &&
     !markdown.storySkeleton &&
     !markdown.adaptationStrategy
   ) {
@@ -136,6 +143,7 @@ export function parseTaggedOutputs(text: string): TaggedOutputs {
       scriptItems: [],
       scriptPlan: null,
       storyboardTable: null,
+      storyboardItems: [],
     };
   }
   return {
@@ -144,6 +152,7 @@ export function parseTaggedOutputs(text: string): TaggedOutputs {
     scriptItems: tagged.scriptItems,
     scriptPlan: tagged.scriptPlan,
     storyboardTable: tagged.storyboardTable,
+    storyboardItems: tagged.storyboardItems,
   };
 }
 

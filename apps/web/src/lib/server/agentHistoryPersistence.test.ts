@@ -103,4 +103,13 @@ describe("agent history persistence contract", () => {
     expect(agent).toContain("deleteVideoTrackRows");
     expect(agent).toContain("deleteScriptEpisodeRows");
   });
+
+  it("captures storyboardItems automatically in captureStructured", () => {
+    const agent = source("src/lib/server/agent.ts");
+
+    expect(agent).toContain("parsed.storyboardItems");
+    expect(agent).toContain("deleteStoryboardRows(db, projectId, existingIds)");
+    expect(agent).toContain("upsertStoryboardRowBySlot(db,");
+    expect(agent).toContain("replaceStoryboardAssets(db, projectId, id, refs)");
+  });
 });

@@ -159,4 +159,26 @@ describe("parseTaggedOutputs", () => {
     expect(parsed.storySkeleton).toBe("# 烤鸭穿越2050 - 故事骨架\n\n骨架正文");
     expect(parsed.adaptationStrategy).toBe("# 烤鸭穿越2050 - 改编策略\n\n策略正文");
   });
+
+  it("extracts storyboardItem blocks and handles single/double/unquoted attributes", () => {
+    const text = `<storyboardItem videoDesc='视频描述' prompt="提示词" track='1' duration=3></storyboardItem>`;
+    const blocks = extractTaggedBlocks(text, "storyboardItem");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]?.attrs.videoDesc).toBe("视频描述");
+    expect(blocks[0]?.attrs.prompt).toBe("提示词");
+    expect(blocks[0]?.attrs.track).toBe("1");
+    expect(blocks[0]?.attrs.duration).toBe("3");
+  });
+
+  it("parses storyboardItems in parseTaggedOutputs", () => {
+    const text = `
+      Some text
+      <storyboardItem sceneNo="1" order="0" durationSec="3" trackId="1" visualPrompt="提示词" subtitle="台词" videoDesc='{"visual":"描述"}'></storyboardItem>
+      More text
+    `;
+    const parsed = parseTaggedOutputs(text);
+    expect(parsed.storyboardItems).toHaveLength(1);
+    expect(parsed.storyboardItems[0]?.attrs.sceneNo).toBe("1");
+    expect(parsed.storyboardItems[0]?.attrs.videoDesc).toBe('{"visual":"描述"}');
+  });
 });

@@ -2098,6 +2098,113 @@ function stateAccess(projectId: string): ProjectStateAccess {
           captured[kind] = upsertEpisodeWorkspace(db, projectId, target.id, kind, block.content);
         }
       }
+
+      if (parsed.storyboardItems && parsed.storyboardItems.length > 0) {
+        const firstBlock = parsed.storyboardItems[0];
+        if (firstBlock) {
+          const inferredRef = inferEpisodeCaptureRef(firstBlock.attrs, context?.userText);
+          const target =
+            resolveEpisode(db, projectId, inferredRef) ??
+            db
+              .select()
+              .from(scriptEpisodes)
+              .where(eq(scriptEpisodes.projectId, projectId))
+              .orderBy(desc(scriptEpisodes.updatedAt))
+              .get();
+          if (target) {
+            const existingIds = db
+              .select({ id: storyboards.id })
+              .from(storyboards)
+              .where(
+                and(
+                  eq(storyboards.projectId, projectId),
+                  eq(storyboards.scriptEpisodeId, target.id),
+                ),
+              )
+              .all()
+              .map((row) => row.id);
+            deleteStoryboardRows(db, projectId, existingIds);
+
+            const catalog = assetMentionCatalog(db, projectId);
+            const timestamp = now();
+            const savedIds: string[] = [];
+
+            for (const [i, item] of parsed.storyboardItems.entries()) {
+              const attrs = item.attrs;
+
+              let parsedVideoDesc: Record<string, unknown> = {};
+              if (attrs.videoDesc) {
+                try {
+                  parsedVideoDesc = JSON.parse(attrs.videoDesc);
+                } catch (e) {
+                  parsedVideoDesc = { visual: attrs.videoDesc };
+                }
+              }
+
+              let associateAssetsIds: string[] = [];
+              if (attrs.associateAssetsIds) {
+                try {
+                  associateAssetsIds = JSON.parse(attrs.associateAssetsIds);
+                } catch (e) {
+                  // Ignore parse errors
+                }
+              }
+
+              const rowData = {
+                sceneNo: attrs.sceneNo ? Number(attrs.sceneNo) : undefined,
+                order: attrs.order ? Number(attrs.order) : undefined,
+                durationSec: attrs.durationSec
+                  ? Number(attrs.durationSec)
+                  : attrs.duration
+                    ? Number(attrs.duration)
+                    : undefined,
+                trackId: attrs.trackId ?? attrs.track ?? null,
+                visualPrompt: attrs.visualPrompt ?? attrs.prompt ?? "",
+                subtitle: attrs.subtitle ?? attrs.dialogue ?? "",
+                videoDesc: parsedVideoDesc,
+                associateAssetsIds,
+              };
+
+              const normalized = normalizeStoryboardInput(rowData, i);
+              const shouldReplaceRefs = rowCarriesAssetRefs(rowData);
+              const resolved = shouldReplaceRefs
+                ? resolveStoryboardAssetRefs(rowData, catalog)
+                : { refs: [], unresolved: [] };
+              const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
+
+              const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
+              if (invalid.length > 0) {
+                console.warn(
+                  `[captureStructured] Invalid storyboard asset reference(s): ${invalid.join(", ")}`,
+                );
+              }
+
+              const { id } = upsertStoryboardRowBySlot(db, {
+                id: attrs.id,
+                projectId,
+                scriptEpisodeId: target.id,
+                episode: target.episode,
+                sceneNo: normalized.sceneNo,
+                order: normalized.order,
+                durationSec: normalized.durationSec,
+                trackId: normalized.trackId,
+                visualPrompt: normalized.visualPrompt,
+                videoDesc: normalized.videoDesc,
+                relatedAssetIds: shouldReplaceRefs ? refs.map((r) => r.assetId) : undefined,
+                subtitle: normalized.subtitle,
+                timestamp,
+              });
+              if (shouldReplaceRefs) replaceStoryboardAssets(db, projectId, id, refs);
+              savedIds.push(id);
+            }
+
+            captured.storyboards = projectChangeResult(
+              [projectChange("storyboards", { projectId, scriptEpisodeId: target.id })],
+              { ok: true, scriptEpisodeId: target.id, storyboardIds: savedIds },
+            );
+          }
+        }
+      }
       return captured;
     },
   };
