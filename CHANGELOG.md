@@ -10,6 +10,8 @@
   moves/deletes compact affected chapters, and script/production event consumers share the same
   chapter-plus-event ordering. The migration normalizes legacy rows before adding uniqueness
   constraints.
+- Flattened built-in skill categories by removing the intermediate `reference-skills` package, preserving all leaf skills under their functional category so future skill discovery and category-level changes operate on the real hierarchy.
+- Reworked the skill manager tree to start collapsed, expand per node, and keep enablement beside executable skills as compact checkboxes; category overviews remain structural, search reveals matching paths, and the detail panel no longer owns enablement.
 
 ## 2026-06-17
 

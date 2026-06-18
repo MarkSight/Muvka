@@ -5,6 +5,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { skillDescription, skillExecutionLabel } from "./skillDisplay";
+import { isSkillToggleVisible, visibleSkillTreeChildren } from "./skillTree";
 
 interface SkillMeta {
   name: string;
@@ -71,6 +72,7 @@ export default function SkillsPage() {
   const [resourceContent, setResourceContent] = useState("");
   const [selectedResource, setSelectedResource] = useState<string | null>(null);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
+  const [expandedNodes, setExpandedNodes] = useState<Set<string>>(() => new Set());
 
   const skills = useQuery({
     queryKey: ["skills"],
@@ -283,7 +285,19 @@ export default function SkillsPage() {
               selectedSkill={editing}
               selectedFilePath={selectedFilePath}
               skillByName={skillByName}
+              expandedNodes={expandedNodes}
+              filtering={normalizedFilter.length > 0}
               onSelect={selectTreeNode}
+              onToggleExpanded={(nodeId) =>
+                setExpandedNodes((current) => {
+                  const next = new Set(current);
+                  if (next.has(nodeId)) next.delete(nodeId);
+                  else next.add(nodeId);
+                  return next;
+                })
+              }
+              onToggleEnabled={(name, enabled) => toggle.mutate({ name, enabled })}
+              togglePending={toggle.isPending}
             />
           ) : (
             <p className="px-2 py-6 text-sm text-zinc-500">{t.empty}</p>
@@ -313,18 +327,6 @@ export default function SkillsPage() {
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  {!selectedSkill.isOverview && (
-                    <label className="flex items-center gap-1.5 text-xs text-zinc-400">
-                      <input
-                        type="checkbox"
-                        checked={selectedSkill.enabled}
-                        onChange={(e) =>
-                          toggle.mutate({ name: selectedSkill.name, enabled: e.target.checked })
-                        }
-                      />
-                      {t.enabled}
-                    </label>
-                  )}
                   <button
                     type="button"
                     className="btn"
@@ -399,14 +401,24 @@ function SkillTree({
   selectedSkill,
   selectedFilePath,
   skillByName,
+  expandedNodes,
+  filtering,
   onSelect,
+  onToggleExpanded,
+  onToggleEnabled,
+  togglePending,
   depth = 0,
 }: {
   nodes: SkillTreeNode[];
   selectedSkill: string | null;
   selectedFilePath: string | null;
   skillByName: Map<string, SkillMeta>;
+  expandedNodes: ReadonlySet<string>;
+  filtering: boolean;
   onSelect: (node: SkillTreeNode) => void;
+  onToggleExpanded: (nodeId: string) => void;
+  onToggleEnabled: (name: string, enabled: boolean) => void;
+  togglePending: boolean;
   depth?: number;
 }) {
   return (
@@ -416,31 +428,66 @@ function SkillTree({
         const selected =
           (node.skillName && node.skillName === selectedSkill) ||
           (node.type === "file" && node.path === selectedFilePath);
+        const hasChildren = node.children.length > 0;
+        const expanded = visibleSkillTreeChildren(node.id, expandedNodes, filtering);
+        const showToggle =
+          !!skill && isSkillToggleVisible({ type: node.type, isOverview: node.type === "overview" });
         return (
           <div key={node.id}>
-            <button
-              type="button"
+            <div
+              data-skill-tree-row="true"
               className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
                 selected
                   ? "bg-accent/20 text-accent"
                   : "text-zinc-400 hover:bg-zinc-900 hover:text-white"
               }`}
               style={{ paddingLeft: 8 + depth * 14 }}
-              onClick={() => onSelect(node)}
             >
-              <span className="w-3 shrink-0 text-zinc-600">{treeSymbol(node.type)}</span>
-              <span className="min-w-0 flex-1 truncate">{node.label}</span>
-              {node.type === "skill" && skill && !skill.enabled && (
-                <span className="shrink-0 text-[10px] text-zinc-600">off</span>
+              {hasChildren ? (
+                <button
+                  type="button"
+                  className="flex h-3 w-3 shrink-0 items-center justify-center p-0 text-zinc-600 hover:text-white"
+                  aria-label={expanded ? `Collapse ${node.label}` : `Expand ${node.label}`}
+                  aria-expanded={expanded}
+                  onClick={() => onToggleExpanded(node.id)}
+                >
+                  {expanded ? "⌄" : "›"}
+                </button>
+              ) : (
+                <span className="h-3 w-3 shrink-0" aria-hidden="true" />
               )}
-            </button>
-            {node.children.length > 0 && (
+              <button
+                type="button"
+                className="min-w-0 flex-1 truncate p-0 text-left"
+                onClick={() => onSelect(node)}
+              >
+                {node.label}
+              </button>
+              {showToggle && (
+                <input
+                  type="checkbox"
+                  data-skill-toggle="true"
+                  className="m-0 h-3 w-3 shrink-0"
+                  aria-label={`Enable ${skill.name}`}
+                  checked={skill.enabled}
+                  disabled={togglePending}
+                  onClick={(event) => event.stopPropagation()}
+                  onChange={(event) => onToggleEnabled(skill.name, event.target.checked)}
+                />
+              )}
+            </div>
+            {hasChildren && expanded && (
               <SkillTree
                 nodes={node.children}
                 selectedSkill={selectedSkill}
                 selectedFilePath={selectedFilePath}
                 skillByName={skillByName}
+                expandedNodes={expandedNodes}
+                filtering={filtering}
                 onSelect={onSelect}
+                onToggleExpanded={onToggleExpanded}
+                onToggleEnabled={onToggleEnabled}
+                togglePending={togglePending}
                 depth={depth + 1}
               />
             )}
@@ -449,13 +496,6 @@ function SkillTree({
       })}
     </div>
   );
-}
-
-function treeSymbol(type: SkillTreeNode["type"]): string {
-  if (type === "overview") return "#";
-  if (type === "skill") return "*";
-  if (type === "file") return "-";
-  return "/";
 }
 
 function encodeResourcePath(path: string): string {

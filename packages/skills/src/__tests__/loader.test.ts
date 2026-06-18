@@ -278,16 +278,29 @@ describe("FileSkillSource", () => {
     const source = new FileSkillSource([join(__dirname, "..", "..", "library")]);
     const names = source.all().map((s) => s.name);
     expect(names).toContain("novel-skills");
-    expect(names).toContain("reference-skills");
+    expect(names).toContain("execution");
+    expect(names).toContain("story-skills");
+    expect(names).toContain("art-skills");
+    expect(names).toContain("production-skills");
+    expect(names).not.toContain("reference-skills");
     expect(names).toContain("novel-story-bible");
     expect(names).toContain("story-skeleton");
-    expect(source.find("story-skeleton")?.packagePath).toBe("reference-skills");
-    expect(source.find("story-skeleton")?.relativePath).toBe(
-      "reference-skills/execution/story-skeleton",
-    );
+    expect(source.find("story-skeleton")?.packagePath).toBe("execution");
+    expect(source.find("story-skeleton")?.relativePath).toBe("execution/story-skeleton");
     expect(source.find("novel-story-bible")?.packagePath).toBe("novel-skills");
-    expect(source.index().map((s) => s.name)).not.toContain("reference-skills");
-    expect(names.length).toBeGreaterThanOrEqual(40);
+    expect(source.index().map((s) => s.name)).not.toEqual(
+      expect.arrayContaining([
+        "reference-skills",
+        "execution",
+        "story-skills",
+        "art-skills",
+        "production-skills",
+      ]),
+    );
+    expect(names).toHaveLength(48);
+    expect(new Set(names).size).toBe(48);
+    expect(source.index()).toHaveLength(43);
+    expect(source.diagnostics().filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
   });
 
   it("loads cosmetically invalid skills leniently and records diagnostics", () => {
