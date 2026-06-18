@@ -546,6 +546,11 @@ export function rebaseOntoOriginMain(branch, { rootDir = ROOT_DIR, log = console
 
 async function commitPendingChanges(messageArg) {
   git(["add", "-A"]);
+  const normalized = normalizeTrackedTextFileLineEndings({ rootDir: ROOT_DIR });
+  if (normalized.length) {
+    console.log(`Normalized repository line endings: ${normalized.length} file(s)`);
+    git(["add", "-A"]);
+  }
   if (run("git", ["diff", "--cached", "--quiet"], { allowFailure: true }).status === 0) {
     git(["fetch", "origin"]);
     const ahead = run("git", ["rev-list", "origin/main..HEAD"], {
@@ -569,6 +574,11 @@ function validateAgainstMovingMain(branch) {
     const baseBeforeValidation = originMainSha();
     rebaseOntoOriginMain(branch);
     validateWorkspace();
+    if (hasWorkingTreeChanges()) {
+      console.log("Committing automatic line ending normalization changes...");
+      git(["add", "-A"]);
+      git(["commit", "-m", "chore: normalize line endings"]);
+    }
     git(["fetch", "--prune", "origin"]);
     const baseAfterValidation = originMainSha();
     if (baseBeforeValidation === baseAfterValidation) return;

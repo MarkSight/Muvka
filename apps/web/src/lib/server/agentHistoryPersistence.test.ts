@@ -34,6 +34,7 @@ describe("agent history persistence contract", () => {
     const catchBlock = route.slice(route.indexOf("} catch (err) {"), route.indexOf("} finally {"));
 
     expect(route).toContain("const persistTurn = () =>");
+    expect(route).not.toContain("if (persisted) return");
     expect(catchBlock).toContain("persistTurn()");
     expect(catchBlock).toContain("throw err");
   });

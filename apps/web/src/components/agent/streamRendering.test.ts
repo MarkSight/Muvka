@@ -16,9 +16,14 @@ describe("agent stream rendering", () => {
     expect(shouldRenderMarkdownForTextPart({ live: true, lastGroup: false })).toBe(true);
   });
 
-  it("keeps the thinking indicator visible after early stream data but before assistant text", () => {
+  it("hides the thinking indicator once the assistant has started responding", () => {
+    // Still thinking: stream is open but no assistant message yet
     expect(shouldShowThinkingStatus({ streaming: true, lastRole: "user" })).toBe(true);
-    expect(shouldShowThinkingStatus({ streaming: true, lastRole: "assistant" })).toBe(true);
+    expect(shouldShowThinkingStatus({ streaming: true, lastRole: undefined })).toBe(true);
+    // Already responding: suppress the spinner so it doesn't overlap text
+    expect(shouldShowThinkingStatus({ streaming: true, lastRole: "assistant" })).toBe(false);
+    // Not streaming at all
     expect(shouldShowThinkingStatus({ streaming: false, lastRole: "user" })).toBe(false);
+    expect(shouldShowThinkingStatus({ streaming: false, lastRole: "assistant" })).toBe(false);
   });
 });

@@ -5,7 +5,7 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { beginActivity } from "@/lib/client/activity";
 import { useI18n } from "@/lib/i18n/provider";
-import { useChat } from "@ai-sdk/react";
+import { type Message, useChat } from "@ai-sdk/react";
 import type { ProjectChange } from "@markartland/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -63,7 +63,22 @@ interface HistoryMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  parts?: UIPartLike[];
 }
+
+type UIPartLike =
+  | { type: "text"; text: string }
+  | { type: "reasoning"; reasoning: string }
+  | {
+      type: "tool-invocation";
+      toolInvocation: {
+        toolCallId: string;
+        toolName: string;
+        args: unknown;
+        state: "call" | "result";
+        result?: unknown;
+      };
+    };
 
 interface UserQuestionData {
   type: "user_question";
@@ -99,24 +114,41 @@ export function AgentConversation({
   onReady?: (api: AgentConversationApi) => void;
 }) {
   const { t } = useI18n();
+  // `localStreaming` is lifted up here so the outer query doesn't poll
+  // unnecessarily while the browser already has an open stream.
+  const [localStreaming, setLocalStreaming] = useState(false);
+
   const history = useQuery({
     queryKey: ["agent-history", projectId, sessionId ?? "active"],
     queryFn: () =>
-      api<{ sessionId: string; messages: HistoryMessage[] }>(
-        `/api/projects/${projectId}/agent${sessionId ? `?sessionId=${sessionId}` : ""}`,
-      ),
+      api<{
+        sessionId: string;
+        activeTurn: { sessionId: string; startedAt: number } | null;
+        messages: HistoryMessage[];
+      }>(`/api/projects/${projectId}/agent${sessionId ? `?sessionId=${sessionId}` : ""}`),
+    // Only poll when the server reports an active turn AND the browser is not
+    // already connected via its own stream (recovery / reconnect path).
+    refetchInterval: (query) => (query.state.data?.activeTurn && !localStreaming ? 5000 : false),
   });
 
   if (history.isLoading) {
     return <LoadingPanel label={t.loading} className="min-h-full flex-1 border-0" />;
   }
 
+  const resolvedSessionId = history.data?.sessionId ?? sessionId ?? null;
+
   return (
     <ChatSession
       projectId={projectId}
-      key={`${projectId}:${history.dataUpdatedAt}`}
-      sessionId={history.data?.sessionId ?? sessionId ?? null}
+      // Key on the stable sessionId only — never on dataUpdatedAt.
+      // Keying on a timestamp caused ChatSession to remount every second
+      // while history polled, resetting useChat and duplicating stream
+      // content because deltas arrived on top of a fresh history snapshot.
+      key={`${projectId}:${resolvedSessionId ?? "active"}`}
+      sessionId={resolvedSessionId}
       initialMessages={history.data?.messages ?? []}
+      remoteActive={!!history.data?.activeTurn}
+      onLocalStreamingChange={setLocalStreaming}
       context={context}
       onReady={onReady}
     />
@@ -127,12 +159,17 @@ function ChatSession({
   projectId,
   sessionId,
   initialMessages,
+  remoteActive,
+  onLocalStreamingChange,
   context,
   onReady,
 }: {
   projectId: string;
   sessionId: string | null;
   initialMessages: HistoryMessage[];
+  remoteActive: boolean;
+  /** Notifies the parent whether a local stream is currently open. */
+  onLocalStreamingChange?: (streaming: boolean) => void;
   context?: AgentSurfaceContext;
   onReady?: (api: AgentConversationApi) => void;
 }) {
@@ -179,28 +216,27 @@ function ChatSession({
     [queryClient, projectId],
   );
 
-  const { messages, input, setInput, handleSubmit, append, status, stop, error, data, setData } =
-    useChat({
-      api: `/api/projects/${projectId}/agent/stream`,
-      initialMessages,
-      experimental_throttle: CHAT_STREAM_THROTTLE_MS,
-      onFinish: () => {
-        endAgentActivity();
-        setSubmissionError(null);
-        invalidatePageData([
-          { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
-        ]);
-        queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
-      },
-      onError: (err) => {
-        endAgentActivity();
-        setSubmissionError(coerceChatError(err));
-        invalidatePageData([
-          { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
-        ]);
-        queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
-      },
-    });
+  const { messages, input, setInput, handleSubmit, append, status, stop, error, data } = useChat({
+    api: `/api/projects/${projectId}/agent/stream`,
+    initialMessages: initialMessages as Message[],
+    experimental_throttle: CHAT_STREAM_THROTTLE_MS,
+    onFinish: () => {
+      endAgentActivity();
+      setSubmissionError(null);
+      invalidatePageData([
+        { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
+      ]);
+      queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
+    },
+    onError: (err) => {
+      endAgentActivity();
+      setSubmissionError(coerceChatError(err));
+      invalidatePageData([
+        { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
+      ]);
+      queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
+    },
+  });
 
   // Expose an imperative `ask` to hosts (the console's quick actions / roadmap).
   // `append` isn't guaranteed stable, so read it through a ref and keep `ask`
@@ -212,6 +248,8 @@ function ChatSession({
   const ask = useCallback(
     (text: string) => {
       setSubmissionError(null);
+      setPendingQuestion(null);
+      setInput("");
       startAgentActivity();
       appendRef
         .current(
@@ -229,60 +267,104 @@ function ChatSession({
           setSubmissionError(coerceChatError(err));
         });
     },
-    [endAgentActivity, sessionId, startAgentActivity],
+    [endAgentActivity, sessionId, setInput, startAgentActivity],
   );
   useEffect(() => {
     onReady?.({ ask });
   }, [onReady, ask]);
 
+  // Track how many data items we have already processed so we can slice off
+  // only the new ones each render — avoiding the need for setData(undefined)
+  // which wipes the entire array and can race with concurrent deliveries.
+  const processedDataCount = useRef(0);
+
   // Structured outputs land via `sync` data items — refresh the page live,
   // mid-stream, not only when the turn completes.
   useEffect(() => {
     if (!data?.length) return;
-    const syncItems = data.map(asSyncData).filter((d): d is SyncData => !!d);
-    const question = data.map(asUserQuestionData).find((d): d is UserQuestionData => !!d)?.question;
+    const newItems = data.slice(processedDataCount.current);
+    if (!newItems.length) return;
+    processedDataCount.current = data.length;
+
+    const syncItems = newItems.map(asSyncData).filter((d): d is SyncData => !!d);
+    const question = newItems
+      .map(asUserQuestionData)
+      .find((d): d is UserQuestionData => !!d)?.question;
     if (question) setPendingQuestion(question);
     if (syncItems.length > 0) {
       const changes = syncItems.flatMap((item) => item.changes ?? []);
       invalidatePageData(changes.length > 0 ? changes : undefined);
     }
-    if (syncItems.length > 0 || question) setData(undefined);
-  }, [data, invalidatePageData, setData]);
+  }, [data, invalidatePageData]);
 
-  const streaming = status === "submitted" || status === "streaming";
+  // Advance the processed-count cursor whenever a new turn starts (status
+  // goes from idle → submitted). We set it to the CURRENT data.length so
+  // items already processed in previous turns are NOT re-scanned in this
+  // turn. Resetting to 0 would cause the user_question from the previous
+  // turn to be re-processed, firing setPendingQuestion again and making
+  // the card reappear even after it was dismissed.
+  const prevStatus = useRef(status);
+  const dataLengthRef = useRef(data?.length ?? 0);
+  dataLengthRef.current = data?.length ?? 0;
+  if (prevStatus.current !== status) {
+    if (status === "submitted") {
+      // Anchor the cursor at the current tail: new stream items start here.
+      processedDataCount.current = dataLengthRef.current;
+    }
+    prevStatus.current = status;
+  }
+
+  const localStreaming = status === "submitted" || status === "streaming";
+  const streaming = localStreaming || remoteActive;
+
+  // Notify the parent so the history query can skip its polling interval
+  // while we already have a live stream open.
+  useEffect(() => {
+    onLocalStreamingChange?.(localStreaming);
+  }, [localStreaming, onLocalStreamingChange]);
   const thinking = shouldShowThinkingStatus({
     streaming,
     lastRole: messages.at(-1)?.role,
   });
   const cancelAgentTurn = useCallback(() => {
-    api(`/api/projects/${projectId}/agent/stream`, { method: "DELETE" }).catch(() => {});
+    const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+    api(`/api/projects/${projectId}/agent/stream${query}`, { method: "DELETE" }).catch(() => {});
     stop();
     endAgentActivity();
-  }, [endAgentActivity, projectId, stop]);
+  }, [endAgentActivity, projectId, sessionId, stop]);
 
   useEffect(() => () => endAgentActivity(), [endAgentActivity]);
 
+  // Auto-scroll to the bottom only when the user is already near the bottom
+  // (within 80px). If they've scrolled up to read earlier messages we must
+  // NOT hijack their scroll position on every streaming delta.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll whenever the transcript grows
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom <= 80) {
+      el.scrollTo({ top: el.scrollHeight });
+    }
   }, [messages]);
 
-  async function submit(e: React.FormEvent<HTMLFormElement>) {
+  function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (streaming || (!input.trim() && !files?.length)) return;
     setSubmissionError(null);
     startAgentActivity();
-    try {
-      await handleSubmit(e, {
-        experimental_attachments: files,
-        body: { model: model || undefined, context, sessionId },
-      });
-      setFiles(undefined);
-      if (fileRef.current) fileRef.current.value = "";
-    } catch (err) {
-      endAgentActivity();
-      setSubmissionError(coerceChatError(err));
-    }
+    // Clear attachments immediately — regardless of success/failure the file
+    // input is consumed and the agent turn will include them in its body.
+    const pendingFiles = files;
+    setFiles(undefined);
+    if (fileRef.current) fileRef.current.value = "";
+    // handleSubmit is fire-and-forget from our perspective: errors land in
+    // useChat's onError callback, which calls endAgentActivity() and
+    // setSubmissionError(). We must not duplicate that handling here.
+    handleSubmit(e, {
+      experimental_attachments: pendingFiles,
+      body: { model: model || undefined, context, sessionId },
+    });
   }
 
   const visibleError = error ? coerceChatError(error) : submissionError;
@@ -321,6 +403,7 @@ function ChatSession({
                 form?.requestSubmit();
               }, 0);
             }}
+            onDismiss={() => setPendingQuestion(null)}
           />
         )}
       </div>
@@ -496,7 +579,7 @@ function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
       <button
         type="button"
         className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs text-zinc-400 hover:text-zinc-200"
-        onClick={() => setUserOpen(!open)}
+        onClick={() => setUserOpen((prev) => !(prev ?? live))}
       >
         {live ? (
           <Loader2 size={12} className="animate-spin text-accent" />
@@ -569,9 +652,12 @@ function StepsBlock({ parts, live }: { parts: UIPart[]; live: boolean }) {
 function UserQuestionCard({
   question,
   onAnswer,
+  onDismiss,
 }: {
   question: UserQuestionData["question"];
   onAnswer: (answer: string) => void;
+  /** Called when the user prefers to type a free-form reply instead. */
+  onDismiss: () => void;
 }) {
   return (
     <div className="rounded-md border border-accent/40 bg-accent/10 px-3 py-2">
@@ -589,12 +675,14 @@ function UserQuestionCard({
             </button>
           ))
         ) : (
+          // No pre-set choices: let the user type their own answer.
+          // Dismissing the card focuses the textarea so they can reply freely.
           <button
             type="button"
             className="rounded-md border border-accent/40 bg-accent/20 px-2 py-1 text-xs text-white hover:bg-accent/30"
-            onClick={() => onAnswer(question.question)}
+            onClick={onDismiss}
           >
-            Answer in chat
+            Type a reply…
           </button>
         )}
       </div>

@@ -70,6 +70,20 @@ class FailingStreamLlm implements LlmClient {
   }
 }
 
+class StreamingLlm implements LlmClient {
+  async call(): Promise<LlmResponse> {
+    throw new Error("call should not be used");
+  }
+  async stream(
+    _input: LlmCallInput,
+    handlers: { onTextDelta?: (delta: string) => void; onReasoningDelta?: (delta: string) => void },
+  ): Promise<LlmResponse> {
+    handlers.onReasoningDelta?.("considering ");
+    handlers.onTextDelta?.("hello");
+    return { text: "hello", toolCalls: [], usage: noUsage };
+  }
+}
+
 const noUsage = { promptTokens: 0, completionTokens: 0 };
 
 function fakeState(): ProjectStateAccess {
@@ -180,6 +194,49 @@ describe("core tools", () => {
       cancelled: 2,
     });
     expect(calls).toEqual(["one:tsk_1", "all"]);
+  });
+});
+
+describe("agent session event subscriptions", () => {
+  it("fans one turn's stream events out to multiple subscribers without replacing them", async () => {
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm: new StreamingLlm(),
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+    const first: string[] = [];
+    const second: string[] = [];
+
+    const unsubscribeFirst = session.subscribe((event) => first.push(event.type));
+    session.subscribe((event) => second.push(event.type));
+
+    await session.send("hello");
+    unsubscribeFirst();
+    await session.send("again");
+
+    expect(first).toEqual([
+      "turn_started",
+      "reasoning_delta",
+      "assistant_delta",
+      "usage",
+      "assistant_text",
+    ]);
+    expect(second).toEqual([
+      "turn_started",
+      "reasoning_delta",
+      "assistant_delta",
+      "usage",
+      "assistant_text",
+      "turn_started",
+      "reasoning_delta",
+      "assistant_delta",
+      "usage",
+      "assistant_text",
+    ]);
   });
 });
 

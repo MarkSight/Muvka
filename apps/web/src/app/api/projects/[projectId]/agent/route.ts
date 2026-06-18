@@ -1,4 +1,8 @@
 import { getAgentSession, saveAgentSession } from "@/lib/server/agent";
+import {
+  agentTurnRegistry,
+  transcriptFromActiveEvents,
+} from "@/lib/server/agentConversationRuntime";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
@@ -15,7 +19,16 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
   const url = new URL(_req.url);
   const sessionId = url.searchParams.get("sessionId");
   const { session } = getAgentSession(projectId, sessionId);
-  return NextResponse.json({ sessionId: session.sessionId, messages: session.visibleHistory() });
+  const activeTurn = agentTurnRegistry.snapshot(projectId, session.sessionId);
+  return NextResponse.json({
+    sessionId: session.sessionId,
+    activeTurn: activeTurn
+      ? { sessionId: session.sessionId, startedAt: activeTurn.startedAt }
+      : null,
+    messages: activeTurn
+      ? transcriptFromActiveEvents(session.visibleHistory(), activeTurn.events)
+      : session.visibleHistory(),
+  });
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {

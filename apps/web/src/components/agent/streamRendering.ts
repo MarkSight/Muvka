@@ -17,10 +17,13 @@ export function shouldRenderMarkdownForTextPart({
 
 export function shouldShowThinkingStatus({
   streaming,
-  lastRole: _lastRole,
+  lastRole,
 }: {
   streaming: boolean;
   lastRole?: string;
 }): boolean {
-  return streaming;
+  // Only show "thinking" spinner while streaming AND before the model has
+  // emitted any content for the current turn (i.e. the last visible message
+  // is still the user's prompt, not an assistant reply).
+  return streaming && lastRole !== "assistant";
 }

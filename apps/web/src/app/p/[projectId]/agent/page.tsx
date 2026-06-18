@@ -73,7 +73,10 @@ function ConsoleRail({
     queryFn: () => api<{ counts: OverviewCounts }>(`/api/projects/${projectId}/overview`),
   });
   const conversations = useQuery({
-    queryKey: ["agent-conversations", projectId, conversationLimit],
+    // Do NOT include conversationLimit in the key: invalidateQueries uses
+    // prefix matching, so a limit-keyed entry would be missed by the
+    // invalidation calls in onSuccess below.
+    queryKey: ["agent-conversations", projectId],
     queryFn: () =>
       api<{
         activeSessionId: string | null;
@@ -94,9 +97,12 @@ function ConsoleRail({
   const deleteConversation = useMutation({
     mutationFn: (sessionId: string) =>
       api(`/api/projects/${projectId}/agent/conversations/${sessionId}`, { method: "DELETE" }),
-    onSuccess: (_data, sessionId) => {
-      if (selectedSessionId === sessionId) onSelectSession(null);
+    onSuccess: (_data, deletedSessionId) => {
+      if (selectedSessionId === deletedSessionId) onSelectSession(null);
       queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
+      // Invalidate both the deleted session's history and the active session
+      // key so neither the panel nor any history view shows stale data.
+      queryClient.invalidateQueries({ queryKey: ["agent-history", projectId, deletedSessionId] });
       queryClient.invalidateQueries({ queryKey: ["agent-history", projectId, "active"] });
     },
   });

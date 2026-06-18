@@ -100,6 +100,7 @@ export class AgentSession {
    * to stream one turn (deltas, tool steps, usage) and detaches afterwards.
    */
   onEvent?: (event: SessionEvent) => void;
+  private readonly eventSubscribers = new Set<(event: SessionEvent) => void>();
 
   private messages: AgentMessage[] = [];
   private chunks: ChunkRef[] = [];
@@ -142,6 +143,13 @@ export class AgentSession {
 
   get archivedChunks(): readonly ChunkRef[] {
     return this.chunks;
+  }
+
+  subscribe(listener: (event: SessionEvent) => void): () => void {
+    this.eventSubscribers.add(listener);
+    return () => {
+      this.eventSubscribers.delete(listener);
+    };
   }
 
   /** Restore a previously serialized session. */
@@ -212,7 +220,7 @@ export class AgentSession {
     this.turnUserText = userText;
     this.turnSignal = opts.signal;
     this.messages.push({ role: "user", content: userText });
-    this.onEvent?.({ type: "turn_started" });
+    this.emit({ type: "turn_started" });
 
     const failedAssistantTexts: string[] = [];
     let activeAssistantText = "";
@@ -230,7 +238,7 @@ export class AgentSession {
         if (response.toolCalls.length === 0) {
           finalText = response.text;
           this.messages.push({ role: "assistant", content: response.text });
-          this.onEvent?.({ type: "assistant_text", text: response.text });
+          this.emit({ type: "assistant_text", text: response.text });
           await this.captureAssistantText(response.text);
           break;
         }
@@ -244,11 +252,11 @@ export class AgentSession {
         await this.captureAssistantText(response.text);
 
         for (const call of response.toolCalls) {
-          this.onEvent?.({ type: "tool_call", call });
+          this.emit({ type: "tool_call", call });
           const result = normalizeToolResult(
             await this.tools.execute(call.name, call.arguments, this.toolContext()),
           );
-          this.onEvent?.({ type: "tool_result", callId: call.id, result });
+          this.emit({ type: "tool_result", callId: call.id, result });
           this.messages.push({
             role: "tool",
             content: typeof result === "string" ? result : JSON.stringify(result),
@@ -258,7 +266,7 @@ export class AgentSession {
 
           const question = pendingQuestionFromResult(result, call.id);
           if (question) {
-            this.onEvent?.({ type: "user_question", question });
+            this.emit({ type: "user_question", question });
             return "";
           }
         }
@@ -325,7 +333,7 @@ export class AgentSession {
       topics,
       previousChunks: this.chunks.slice(0, -1),
     });
-    this.onEvent?.({ type: "compressed", chunkPath, topics });
+    this.emit({ type: "compressed", chunkPath, topics });
   }
 
   /**
@@ -363,7 +371,7 @@ export class AgentSession {
         content: response.text || "ok",
         systemInjected: true,
       });
-      this.onEvent?.({ type: "prewarmed" });
+      this.emit({ type: "prewarmed" });
     } catch {
       this.messages.pop();
     }
@@ -382,7 +390,7 @@ export class AgentSession {
         this.turnUserText ? { userText: this.turnUserText } : undefined,
       );
       const changes = collectProjectChanges(result);
-      if (changes.length > 0) this.onEvent?.({ type: "state_changed", changes });
+      if (changes.length > 0) this.emit({ type: "state_changed", changes });
     } catch {
       // non-fatal by design
     }
@@ -430,16 +438,16 @@ export class AgentSession {
               onTextDelta: (text) => {
                 if (active) {
                   onTextDelta?.(text);
-                  this.onEvent?.({ type: "assistant_delta", text });
+                  this.emit({ type: "assistant_delta", text });
                 }
               },
               onReasoningDelta: (text) => {
-                if (active) this.onEvent?.({ type: "reasoning_delta", text });
+                if (active) this.emit({ type: "reasoning_delta", text });
               },
             })
           : this.llm.call(input);
       const response = await Promise.race([providerCall, timeout.promise]);
-      this.onEvent?.({ type: "usage", usage: response.usage });
+      this.emit({ type: "usage", usage: response.usage });
       return response;
     } finally {
       active = false;
@@ -539,6 +547,11 @@ export class AgentSession {
         );
       },
     };
+  }
+
+  private emit(event: SessionEvent): void {
+    this.onEvent?.(event);
+    for (const listener of this.eventSubscribers) listener(event);
   }
 }
 

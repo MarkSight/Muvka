@@ -30,4 +30,38 @@ describe("agent stream lifecycle", () => {
     expect(route).toContain('case "assistant_text"');
     expect(route).toContain('formatDataStreamPart("text", event.text)');
   });
+
+  it("keeps an explicit route decision for every agent session event family", () => {
+    const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
+
+    expect(route).toContain("STREAM_EVENT_ROUTE_DECISIONS");
+    for (const eventType of [
+      "turn_started",
+      "assistant_delta",
+      "assistant_text",
+      "reasoning_delta",
+      "tool_call",
+      "tool_result",
+      "usage",
+      "state_changed",
+      "user_question",
+      "compressed",
+      "prewarmed",
+    ]) {
+      expect(route).toContain(`${eventType}:`);
+    }
+  });
+
+  it("suppresses assistant_text when streaming deltas were already forwarded to avoid doubling", () => {
+    const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
+
+    expect(route).toContain("sawAssistantDelta");
+    // The assistant_text branch must check the flag before writing
+    const textCase = route.slice(
+      route.indexOf('case "assistant_text":'),
+      route.indexOf('case "reasoning_delta":'),
+    );
+    expect(textCase).toContain("sawAssistantDelta");
+    expect(textCase).toContain("if (!sawAssistantDelta)");
+  });
 });

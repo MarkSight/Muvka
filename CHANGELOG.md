@@ -2,6 +2,11 @@
 
 ## 2026-06-18
 
+- Repaired the agent conversation runtime contract at the shared boundary: active turns are now
+  isolated by conversation session instead of project-wide cancellation, session events fan out to
+  multiple route subscribers, in-progress reasoning/tool/text events are buffered for route-switch
+  recovery, the client waits and polls while a server turn continues, and final assistant snapshots
+  are saved after the early user-message persistence pass.
 - Restored the chat/runtime contracts after the dialog regressions: assistant final-text fallback
   events are forwarded through the same data-stream text channel as deltas, the composer controls
   are kept on one compact action row, the submitted-turn spinner remains visible for the full

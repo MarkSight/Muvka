@@ -1,10 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentSession, saveAgentSession } from "@/lib/server/agent";
+import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { defaultTextModelName } from "@/lib/server/llm";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
+import type { SessionEvent } from "@markartland/agent";
 import {
   assets,
   chapters,
@@ -56,15 +58,22 @@ const Body = z.object({
 /** Tools whose results change structured page state → the panel re-syncs. */
 const SYNC_TOOLS = new Set(["write_project_state", "create_generation_task", "invoke_skill"]);
 
-/**
- * One in-flight turn per project: a new message aborts
- * the previous turn, and an explicit DELETE cancels the current server-side
- * loop. Browser stream disconnects are deliberately ignored so navigation or
- * panel switching cannot roll back the just-submitted message. `settled` lets
- * the next turn wait until the previous turn has fully unwound before it
- * touches the shared session.
- */
-const activeTurns = new Map<string, { controller: AbortController; settled: Promise<void> }>();
+const STREAM_EVENT_ROUTE_DECISIONS: Record<
+  SessionEvent["type"],
+  "serialize" | "persist" | "buffer" | "ignore"
+> = {
+  turn_started: "persist",
+  assistant_delta: "serialize",
+  assistant_text: "serialize",
+  reasoning_delta: "serialize",
+  tool_call: "serialize",
+  tool_result: "serialize",
+  usage: "buffer",
+  state_changed: "serialize",
+  user_question: "serialize",
+  compressed: "ignore",
+  prewarmed: "ignore",
+};
 
 /**
  * Streaming agent turn in the AI SDK data-stream protocol: reasoning and text
@@ -93,21 +102,24 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   return createDataStreamResponse({
     async execute(writer) {
-      // A new message aborts the previous in-flight turn for this project.
+      // A new message aborts the previous in-flight turn for this conversation.
       // Request disconnects are not cancellation: switching pages/windows
       // closes the stream, but the agent turn should still finish and persist.
-      const previous = activeTurns.get(projectId);
-      previous?.controller.abort();
       const turn = new AbortController();
       let release!: () => void;
       const settled = new Promise<void>((resolve) => {
         release = resolve;
       });
-      activeTurns.set(projectId, { controller: turn, settled });
+      const activeTurn = agentTurnRegistry.begin({
+        projectId,
+        sessionId: session.sessionId,
+        controller: turn,
+        settled,
+      });
 
-      // The session is shared per project — wait for the aborted turn's
+      // The session is shared per conversation — wait for the aborted turn's
       // rollback to finish before starting ours, or both histories corrupt.
-      await previous?.settled.catch(() => {});
+      await activeTurn.previous?.settled.catch(() => {});
       if (turn.signal.aborted) {
         release();
         return;
@@ -122,16 +134,19 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         }
       };
       const callNames = new Map<string, string>();
-      let persisted = false;
+      // Track whether streaming deltas were emitted for this turn.
+      // assistant_text is only forwarded when no deltas arrived (non-streaming
+      // provider fallback). Forwarding both would duplicate the content.
+      let sawAssistantDelta = false;
       const persistTurn = () => {
-        if (persisted) return;
         saveAgentSession(projectId, session.sessionId, {
           makeActive: true,
           firstUserText: last.content,
         });
-        persisted = true;
       };
-      const handler = (event: Parameters<NonNullable<typeof session.onEvent>>[0]) => {
+      const handler = (event: SessionEvent) => {
+        const decision = STREAM_EVENT_ROUTE_DECISIONS[event.type];
+        if (decision !== "ignore") agentTurnRegistry.record(projectId, session.sessionId, event);
         switch (event.type) {
           case "turn_started":
             persistTurn();
@@ -143,10 +158,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
             );
             break;
           case "assistant_delta":
+            sawAssistantDelta = true;
             safeWrite(() => writer.write(formatDataStreamPart("text", event.text)));
             break;
           case "assistant_text":
-            safeWrite(() => writer.write(formatDataStreamPart("text", event.text)));
+            // Only forward when no streaming deltas have arrived this turn.
+            // If deltas were already sent, the full text arriving here is the
+            // same content — forwarding it again would double the output.
+            if (!sawAssistantDelta) {
+              safeWrite(() => writer.write(formatDataStreamPart("text", event.text)));
+            }
             break;
           case "reasoning_delta":
             safeWrite(() => writer.write(formatDataStreamPart("reasoning", event.text)));
@@ -200,7 +221,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           }
         }
       };
-      session.onEvent = handler;
+      const unsubscribe = session.subscribe(handler);
 
       try {
         await session.send(text, {
@@ -238,9 +259,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         if (!isAbortError(err)) throw err;
       } finally {
         release();
-        // A newer turn may already own the session — never clear its handler.
-        if (session.onEvent === handler) session.onEvent = undefined;
-        if (activeTurns.get(projectId)?.controller === turn) activeTurns.delete(projectId);
+        unsubscribe();
+        agentTurnRegistry.finish(projectId, session.sessionId, turn);
         idle.touch();
       }
     },
@@ -255,7 +275,8 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ projectId: 
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  activeTurns.get(projectId)?.controller.abort();
+  const url = new URL(_req.url);
+  agentTurnRegistry.cancel(projectId, url.searchParams.get("sessionId"));
   return NextResponse.json({ ok: true });
 }
 

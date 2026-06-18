@@ -223,6 +223,16 @@ persistence. The panel (`components/agent/AgentChatPanel.tsx`) is a collapsible 
 on Novel / Script / Production with attachments (persisted under the project's `uploads/` dir) and
 `@[kind:name]` mentions resolved server-side into referenced context blocks.
 
+Conversation execution is owned by a shared runtime contract in
+`apps/web/src/lib/server/agentConversationRuntime.ts`. Active turns are keyed by project and
+conversation session, so one conversation can wait or stream without cancelling another
+conversation in the same project. The stream route subscribes to session events instead of
+replacing a single event handler; each event is either serialized to the client, buffered for
+resume, persisted through the server session, or explicitly ignored in the route decision table.
+When a user switches away and returns before a turn finishes, the history route merges the durable
+messages with buffered reasoning/tool/text events so the transcript can show the folded
+intermediate assistant state and keep waiting until the final persisted snapshot replaces it.
+
 ## UI (apps/web + apps/desktop)
 
 Next.js app rendered inside Electron. Fixed workspace layout:
