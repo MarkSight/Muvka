@@ -14,6 +14,10 @@ export interface AssetMentionCatalogItem extends AssetMention {
   type: string;
 }
 
+export type AssetMentionDisplayPart =
+  | { type: "text"; text: string }
+  | { type: "mention"; text: string; assetId: string; assetKind: AssetKind };
+
 export interface AssetMentionParseResult {
   refs: AssetMention[];
   unresolved: string[];
@@ -112,6 +116,47 @@ export function compileStoryboardImagePrompt({
   };
 }
 
+export function renderAssetMentionParts(
+  text: string,
+  catalog: AssetMentionCatalogItem[] = [],
+): AssetMentionDisplayPart[] {
+  const parts: AssetMentionDisplayPart[] = [];
+  let last = 0;
+  for (const match of text.matchAll(ASSET_MENTION_RE)) {
+    const start = match.index ?? 0;
+    if (start > last) pushTextPart(parts, text.slice(last, start));
+    const token = (match[1] ?? "").trim();
+    const item = findCatalogItem(token, catalog);
+    if (item) {
+      parts.push({
+        type: "mention",
+        text: item.name,
+        assetId: item.assetId,
+        assetKind: item.assetKind,
+      });
+    } else {
+      pushTextPart(parts, token);
+    }
+    last = start + match[0].length;
+  }
+  if (last < text.length) pushTextPart(parts, text.slice(last));
+  return parts;
+}
+
+export function resolveAssetLabel(
+  token: string,
+  assetKind: string | undefined,
+  catalog: AssetMentionCatalogItem[] = [],
+): (AssetMentionCatalogItem & { assetKind: AssetKind }) | undefined {
+  const preferredKind = assetKind === "derived_asset" ? "derived_asset" : "asset";
+  return (
+    catalog.find(
+      (item) =>
+        item.assetKind === preferredKind && (item.assetId === token || item.name === token),
+    ) ?? findCatalogItem(token, catalog)
+  );
+}
+
 function resolveRefList(
   value: unknown,
   catalog: AssetMentionCatalogItem[],
@@ -153,6 +198,13 @@ function pushUnique(refs: AssetMention[], ref: AssetMention): void {
   if (!refs.some((r) => r.assetId === ref.assetId && r.assetKind === ref.assetKind)) {
     refs.push(ref);
   }
+}
+
+function pushTextPart(parts: AssetMentionDisplayPart[], text: string): void {
+  if (!text) return;
+  const previous = parts.at(-1);
+  if (previous?.type === "text") previous.text += text;
+  else parts.push({ type: "text", text });
 }
 
 function assetTypeLabel(type: string): string {

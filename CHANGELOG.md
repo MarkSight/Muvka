@@ -2,6 +2,9 @@
 
 ## 2026-06-18
 
+- Changed storyboard asset mentions from raw `@[asset:...]` tokens to resolved asset names in the
+  production table and panel, while preserving the normalized storyboard-asset links as the source
+  of reference order and tolerating stale stored asset kinds during label lookup.
 - Made novel event chronology relational and deterministic: chapter numbers now come from the
   owning novel chapter, event positions are dense within each chapter, inserts shift later events,
   moves/deletes compact affected chapters, and script/production event consumers share the same

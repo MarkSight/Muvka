@@ -79,7 +79,9 @@ Project-scoped tables (all rows carry `projectId`; users own projects → projec
 - `assets` (character/scene/prop/clip/audio) + `derivedAssets` (outfit, expression, injured,
   age, day/night, damaged …) each with own prompt, reference image, result, usage scenario
 - `storyboards` with structured `videoDesc` (visual, scene, assets, shot size, camera movement,
-  action, emotion, lighting, dialogue, sfx)
+  action, emotion, lighting, dialogue, sfx). Canonical `@[asset:<id>]` tokens remain durable prompt
+  data, while production views resolve them through the shared asset catalog and the ordered
+  storyboard-asset join for human-readable labels.
 - `videoTracks` with candidate videos + selected video
 - `imageFlows`, `audioBindings`, `tasks`, `providerConfigs`, `modelBindings`
 - `directorStyles`, `genreStrategies`, `creativeMemory`, `versions` (rollback)
