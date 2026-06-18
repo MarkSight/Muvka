@@ -21,7 +21,12 @@ const globalRef = globalThis as unknown as { __markartland?: ServerContext };
 export function serverContext(): ServerContext {
   if (globalRef.__markartland) return globalRef.__markartland;
 
-  const db = measured("startup:create-db", () => createDb());
+  // Parallel tests mutate Data Root overrides for storage scenarios. Keeping
+  // server state in memory prevents migrations from touching user data or a
+  // temporary directory another test has already removed.
+  const db = measured("startup:create-db", () =>
+    createDb(process.env.VITEST ? ":memory:" : undefined),
+  );
   // The db package self-locates its bundled migrations via import.meta.url
   // (it runs unbundled as a server-external package).
   measured("startup:migrations", () => runMigrations(db));

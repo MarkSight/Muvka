@@ -3,7 +3,6 @@ import {
   type MarkArtLandDb,
   assets,
   audioBindings,
-  chapterEvents,
   chapters,
   characterBios,
   comfyApiFiles,
@@ -82,7 +81,7 @@ import {
   reduceMemory,
   synopsisNeedsCompression,
 } from "./novelMemory";
-import { selectChapterEventsInStoryOrder } from "./novelOrdering";
+import { replaceChapterEventsForChapter, selectChapterEventsInStoryOrder } from "./novelOrdering";
 import {
   type GenerationTargetKind,
   buildGenerationEnvelope,
@@ -219,26 +218,21 @@ async function runChapterEventExtraction(db: MarkArtLandDb, task: TaskRow): Prom
     if (events.length === 0) throw new Error("Model returned no extractable events");
 
     // Replace, don't append — retries and re-runs must not duplicate events.
-    db.delete(chapterEvents).where(eq(chapterEvents.chapterId, chapterId)).run();
-    for (const [i, event] of events.entries()) {
-      db.insert(chapterEvents)
-        .values({
-          id: newId("evt"),
-          projectId: task.projectId,
-          chapterId,
-          order: i,
-          chapterTitle: chapter.title,
-          characters: toStringArray(event.characters),
-          coreEvent: String(event.coreEvent ?? ""),
-          mainPlotRelevance: clampScore(event.mainPlotRelevance),
-          informationDensity: clampScore(event.informationDensity),
-          estimatedDurationSec: Math.max(0, Math.round(Number(event.estimatedDurationSec) || 0)),
-          emotionalIntensity: clampScore(event.emotionalIntensity),
-          adaptationValue: clampScore(event.adaptationValue),
-          notes: String(event.notes ?? ""),
-        })
-        .run();
-    }
+    replaceChapterEventsForChapter(
+      db,
+      task.projectId,
+      chapterId,
+      events.map((event) => ({
+        characters: toStringArray(event.characters),
+        coreEvent: String(event.coreEvent ?? ""),
+        mainPlotRelevance: clampScore(event.mainPlotRelevance),
+        informationDensity: clampScore(event.informationDensity),
+        estimatedDurationSec: Math.max(0, Math.round(Number(event.estimatedDurationSec) || 0)),
+        emotionalIntensity: clampScore(event.emotionalIntensity),
+        adaptationValue: clampScore(event.adaptationValue),
+        notes: String(event.notes ?? ""),
+      })),
+    );
 
     db.update(chapters)
       .set({ eventState: "succeeded", eventError: null })
@@ -972,7 +966,10 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
       );
     }
     digest = events
-      .map((e) => `- [${e.chapterTitle}] ${e.coreEvent} (characters: ${e.characters.join(", ")})`)
+      .map(
+        (event) =>
+          `- [${event.chapterIndex + 1}.${event.eventIndex + 1} ${event.chapterTitle}] ${event.coreEvent} (characters: ${event.characters.join(", ")})`,
+      )
       .join("\n");
   }
 

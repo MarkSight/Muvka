@@ -1,5 +1,13 @@
 import { type MarkArtLandDb, chapterEvents, chapters } from "@markartland/db";
+import { newId } from "@markartland/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
+
+type DbTransaction = Parameters<Parameters<MarkArtLandDb["transaction"]>[0]>[0];
+type NovelDb = MarkArtLandDb | DbTransaction;
+
+export type ChapterEventWriteInput = Partial<typeof chapterEvents.$inferInsert> & {
+  coreEvent: string;
+};
 
 export type OrderedChapterEvent = typeof chapterEvents.$inferSelect & {
   chapterIndex: number;
@@ -31,8 +39,204 @@ export function selectChapterEventsInStoryOrder(
     .from(chapterEvents)
     .innerJoin(chapters, eq(chapters.id, chapterEvents.chapterId))
     .where(eq(chapterEvents.projectId, projectId))
-    .orderBy(asc(chapters.index), asc(chapterEvents.order))
+    .orderBy(asc(chapters.index), asc(chapterEvents.order), asc(chapterEvents.id))
     .all();
+}
+
+export function replaceChapterEventsForChapter(
+  db: MarkArtLandDb,
+  projectId: string,
+  chapterId: string,
+  events: ChapterEventWriteInput[],
+): string[] {
+  return db.transaction((tx) => {
+    const chapter = requireProjectChapter(tx, projectId, chapterId);
+    tx.delete(chapterEvents)
+      .where(and(eq(chapterEvents.projectId, projectId), eq(chapterEvents.chapterId, chapterId)))
+      .run();
+    return events.map((event, order) => {
+      const id = event.id ?? newId("evt");
+      tx.insert(chapterEvents)
+        .values(eventValues(projectId, chapter, event, id, order))
+        .run();
+      return id;
+    });
+  });
+}
+
+export function upsertChapterEventsInStoryOrder(
+  db: MarkArtLandDb,
+  projectId: string,
+  events: ChapterEventWriteInput[],
+): string[] {
+  return db.transaction((tx) => events.map((event) => upsertOneChapterEvent(tx, projectId, event)));
+}
+
+export function replaceProjectChapterEvents(
+  db: MarkArtLandDb,
+  projectId: string,
+  events: ChapterEventWriteInput[],
+): string[] {
+  return db.transaction((tx) => {
+    tx.delete(chapterEvents).where(eq(chapterEvents.projectId, projectId)).run();
+    return events.map((event) => upsertOneChapterEvent(tx, projectId, event));
+  });
+}
+
+export function deleteChapterEventsAndResequence(
+  db: MarkArtLandDb,
+  projectId: string,
+  target: { ids?: string[]; chapterId?: string },
+): number {
+  return db.transaction((tx) => {
+    const ids = target.ids ?? [];
+    const rows =
+      ids.length > 0
+        ? tx
+            .select({ id: chapterEvents.id, chapterId: chapterEvents.chapterId })
+            .from(chapterEvents)
+            .where(and(eq(chapterEvents.projectId, projectId), inArray(chapterEvents.id, ids)))
+            .all()
+        : target.chapterId
+          ? tx
+              .select({ id: chapterEvents.id, chapterId: chapterEvents.chapterId })
+              .from(chapterEvents)
+              .where(
+                and(
+                  eq(chapterEvents.projectId, projectId),
+                  eq(chapterEvents.chapterId, target.chapterId),
+                ),
+              )
+              .all()
+          : [];
+    if (rows.length === 0) return 0;
+    tx.delete(chapterEvents)
+      .where(
+        and(
+          eq(chapterEvents.projectId, projectId),
+          inArray(
+            chapterEvents.id,
+            rows.map((row) => row.id),
+          ),
+        ),
+      )
+      .run();
+    for (const chapterId of new Set(rows.map((row) => row.chapterId))) {
+      resequenceChapterEvents(tx, projectId, chapterId);
+    }
+    return rows.length;
+  });
+}
+
+function upsertOneChapterEvent(
+  db: NovelDb,
+  projectId: string,
+  event: ChapterEventWriteInput,
+): string {
+  const chapterId = event.chapterId?.trim();
+  if (!chapterId) throw new Error("chapter_not_found");
+  const chapter = requireProjectChapter(db, projectId, chapterId);
+  const id = event.id ?? newId("evt");
+  const found = db.select().from(chapterEvents).where(eq(chapterEvents.id, id)).get();
+  if (found && found.projectId !== projectId) throw new Error("event_not_found");
+
+  if (found) {
+    db.delete(chapterEvents).where(eq(chapterEvents.id, id)).run();
+    if (found.chapterId !== chapterId) {
+      resequenceChapterEvents(db, projectId, found.chapterId);
+    }
+  }
+
+  const siblings = db
+    .select({ id: chapterEvents.id })
+    .from(chapterEvents)
+    .where(and(eq(chapterEvents.projectId, projectId), eq(chapterEvents.chapterId, chapterId)))
+    .orderBy(asc(chapterEvents.order), asc(chapterEvents.id))
+    .all();
+  const requested = event.order;
+  const position =
+    typeof requested === "number" && Number.isInteger(requested)
+      ? Math.max(0, Math.min(requested, siblings.length))
+      : siblings.length;
+
+  setTemporaryOrders(
+    db,
+    siblings.map((row) => row.id),
+  );
+  const merged = { ...found, ...event };
+  db.insert(chapterEvents)
+    .values(eventValues(projectId, chapter, merged, id, position))
+    .run();
+  const orderedIds = siblings.map((row) => row.id);
+  orderedIds.splice(position, 0, id);
+  setFinalOrders(db, orderedIds);
+  return id;
+}
+
+function requireProjectChapter(db: NovelDb, projectId: string, chapterId: string) {
+  const chapter = db
+    .select({ id: chapters.id, title: chapters.title, index: chapters.index })
+    .from(chapters)
+    .where(and(eq(chapters.projectId, projectId), eq(chapters.id, chapterId)))
+    .get();
+  if (!chapter) throw new Error("chapter_not_found");
+  return chapter;
+}
+
+function eventValues(
+  projectId: string,
+  chapter: { id: string; title: string },
+  event: ChapterEventWriteInput,
+  id: string,
+  order: number,
+): typeof chapterEvents.$inferInsert {
+  return {
+    id,
+    projectId,
+    chapterId: chapter.id,
+    order,
+    chapterTitle: chapter.title,
+    characters: Array.isArray(event.characters) ? event.characters : [],
+    coreEvent: String(event.coreEvent ?? ""),
+    mainPlotRelevance: Number(event.mainPlotRelevance ?? 0),
+    informationDensity: Number(event.informationDensity ?? 0),
+    estimatedDurationSec: Math.max(0, Math.round(Number(event.estimatedDurationSec ?? 0))),
+    emotionalIntensity: Number(event.emotionalIntensity ?? 0),
+    adaptationValue: Number(event.adaptationValue ?? 0),
+    notes: String(event.notes ?? ""),
+  };
+}
+
+function resequenceChapterEvents(db: NovelDb, projectId: string, chapterId: string): void {
+  const rows = db
+    .select({ id: chapterEvents.id })
+    .from(chapterEvents)
+    .where(and(eq(chapterEvents.projectId, projectId), eq(chapterEvents.chapterId, chapterId)))
+    .orderBy(asc(chapterEvents.order), asc(chapterEvents.id))
+    .all();
+  setTemporaryOrders(
+    db,
+    rows.map((row) => row.id),
+  );
+  setFinalOrders(
+    db,
+    rows.map((row) => row.id),
+  );
+}
+
+function setTemporaryOrders(db: NovelDb, ids: string[]): void {
+  ids.forEach((id, index) => {
+    db.update(chapterEvents)
+      .set({ order: -(index + 1) })
+      .where(eq(chapterEvents.id, id))
+      .run();
+  });
+}
+
+function setFinalOrders(db: NovelDb, ids: string[]): void {
+  ids.forEach((id, order) => {
+    db.update(chapterEvents).set({ order }).where(eq(chapterEvents.id, id)).run();
+  });
 }
 
 export function selectChaptersForExtractionInStoryOrder(
@@ -46,6 +250,18 @@ export function selectChaptersForExtractionInStoryOrder(
     .from(chapters)
     .where(and(eq(chapters.projectId, projectId), inArray(chapters.id, chapterIds)))
     .orderBy(asc(chapters.index))
+    .all();
+}
+
+export function selectProjectChaptersInStoryOrder(
+  db: MarkArtLandDb,
+  projectId: string,
+): { id: string; index: number; title: string }[] {
+  return db
+    .select({ id: chapters.id, index: chapters.index, title: chapters.title })
+    .from(chapters)
+    .where(eq(chapters.projectId, projectId))
+    .orderBy(asc(chapters.index), asc(chapters.id))
     .all();
 }
 

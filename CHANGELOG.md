@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-06-18
+
+- Made novel event chronology relational and deterministic: chapter numbers now come from the
+  owning novel chapter, event positions are dense within each chapter, inserts shift later events,
+  moves/deletes compact affected chapters, and script/production event consumers share the same
+  chapter-plus-event ordering. The migration normalizes legacy rows before adding uniqueness
+  constraints.
+
 ## 2026-06-17
 
 - Added global active-task de-duplication for async generation/extraction work: API, agent, and worker-created tasks now reuse equivalent pending/running rows instead of inserting duplicate jobs, and task submission responses expose created/reused ids plus a `deduped` flag.

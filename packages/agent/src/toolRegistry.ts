@@ -124,7 +124,7 @@ export function buildCoreTools(): ToolDef<any>[] {
     {
       name: "write_project_state",
       description:
-        "Create, update, replace, delete, link, unlink, or reorder structured project state. Omit action for legacy upsert behavior. Supports novels, chapters, script episodes, episode production workspaces, assets, derived assets, storyboards, video tracks, joins, memories, and production documents.",
+        "Create, update, replace, delete, link, unlink, or reorder structured project state. Omit action for legacy upsert behavior. Chapter events require chapterId; order is a zero-based in-chapter insertion position and omission appends. Supports novels, chapters, script episodes, episode production workspaces, assets, derived assets, storyboards, video tracks, joins, memories, and production documents.",
       parameters: z.object({
         kind: StateKind,
         action: StateAction.optional().default("upsert"),

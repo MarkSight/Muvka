@@ -11,8 +11,13 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   assertChapterWritingAllowed,
+  deleteChapterEventsAndResequence,
+  replaceChapterEventsForChapter,
+  replaceProjectChapterEvents,
   selectChapterEventsInStoryOrder,
   selectChaptersForExtractionInStoryOrder,
+  selectProjectChaptersInStoryOrder,
+  upsertChapterEventsInStoryOrder,
 } from "./novelOrdering";
 
 function makeDb() {
@@ -128,6 +133,19 @@ describe("novel ordering helpers", () => {
     expect(rows.map((row) => row.id)).toEqual(["chp_1", "chp_3"]);
   });
 
+  it("returns all project chapters in story order for downstream imports", () => {
+    const db = makeDb();
+    seedChapter(db, "chp_3", 2);
+    seedChapter(db, "chp_1", 0);
+    seedChapter(db, "chp_2", 1);
+
+    expect(selectProjectChaptersInStoryOrder(db, "prj_1").map((row) => row.id)).toEqual([
+      "chp_1",
+      "chp_2",
+      "chp_3",
+    ]);
+  });
+
   it("blocks writing a later chapter before the first unfinished chapter", () => {
     const db = makeDb();
     seedChapter(db, "chp_1", 0, "idle");
@@ -147,4 +165,105 @@ describe("novel ordering helpers", () => {
       assertChapterWritingAllowed(db, "prj_1", ["chp_1"], "make the ending sharper"),
     ).not.toThrow();
   });
+
+  it("inserts at a chapter position, shifts later events, and derives the chapter title", () => {
+    const db = makeDb();
+    seedChapter(db, "chp_1", 0);
+    replaceChapterEventsForChapter(db, "prj_1", "chp_1", [
+      eventInput("first"),
+      eventInput("third"),
+    ]);
+
+    upsertChapterEventsInStoryOrder(db, "prj_1", [
+      { ...eventInput("second"), chapterId: "chp_1", chapterTitle: "wrong", order: 1 },
+    ]);
+
+    const rows = selectChapterEventsInStoryOrder(db, "prj_1");
+    expect(rows.map((row) => [row.order, row.chapterTitle, row.coreEvent])).toEqual([
+      [0, "Chapter 1", "first"],
+      [1, "Chapter 1", "second"],
+      [2, "Chapter 1", "third"],
+    ]);
+  });
+
+  it("moves an existing event between chapters and compacts both chapter sequences", () => {
+    const db = makeDb();
+    seedChapter(db, "chp_1", 0);
+    seedChapter(db, "chp_2", 1);
+    const [firstId, movedId] = replaceChapterEventsForChapter(db, "prj_1", "chp_1", [
+      eventInput("first"),
+      eventInput("move me"),
+    ]);
+    replaceChapterEventsForChapter(db, "prj_1", "chp_2", [eventInput("last")]);
+
+    upsertChapterEventsInStoryOrder(db, "prj_1", [
+      { ...eventInput("moved"), id: movedId, chapterId: "chp_2", order: 0 },
+    ]);
+
+    const rows = selectChapterEventsInStoryOrder(db, "prj_1");
+    expect(rows.map((row) => [row.id, row.chapterIndex, row.eventIndex, row.coreEvent])).toEqual([
+      [firstId, 0, 0, "first"],
+      [movedId, 1, 0, "moved"],
+      [expect.any(String), 1, 1, "last"],
+    ]);
+  });
+
+  it("compacts event order after deleting selected events", () => {
+    const db = makeDb();
+    seedChapter(db, "chp_1", 0);
+    const ids = replaceChapterEventsForChapter(db, "prj_1", "chp_1", [
+      eventInput("first"),
+      eventInput("remove"),
+      eventInput("last"),
+    ]);
+
+    expect(deleteChapterEventsAndResequence(db, "prj_1", { ids: [ids[1]!] })).toBe(1);
+
+    const rows = selectChapterEventsInStoryOrder(db, "prj_1");
+    expect(rows.map((row) => [row.order, row.coreEvent])).toEqual([
+      [0, "first"],
+      [1, "last"],
+    ]);
+  });
+
+  it("rejects events whose chapter does not belong to the project", () => {
+    const db = makeDb();
+    seedChapter(db, "chp_1", 0);
+
+    expect(() =>
+      upsertChapterEventsInStoryOrder(db, "other_project", [
+        { ...eventInput("invalid"), chapterId: "chp_1" },
+      ]),
+    ).toThrow(/chapter_not_found/);
+  });
+
+  it("rolls back a project-wide replacement when any event has an invalid chapter", () => {
+    const db = makeDb();
+    seedChapter(db, "chp_1", 0);
+    replaceChapterEventsForChapter(db, "prj_1", "chp_1", [eventInput("existing")]);
+
+    expect(() =>
+      replaceProjectChapterEvents(db, "prj_1", [
+        { ...eventInput("valid"), chapterId: "chp_1" },
+        { ...eventInput("invalid"), chapterId: "missing" },
+      ]),
+    ).toThrow(/chapter_not_found/);
+
+    expect(selectChapterEventsInStoryOrder(db, "prj_1").map((row) => row.coreEvent)).toEqual([
+      "existing",
+    ]);
+  });
 });
+
+function eventInput(coreEvent: string) {
+  return {
+    characters: [] as string[],
+    coreEvent,
+    mainPlotRelevance: 5,
+    informationDensity: 5,
+    estimatedDurationSec: 30,
+    emotionalIntensity: 5,
+    adaptationValue: 5,
+    notes: "",
+  };
+}
