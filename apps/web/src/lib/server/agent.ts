@@ -64,7 +64,15 @@ import { polishProjectAssetPrompt } from "./assetPrompt";
 import { serverContext } from "./context";
 import { defaultModelRefForTaskType } from "./defaultModels";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
-import { assertChapterWritingAllowed, selectChapterEventsInStoryOrder } from "./novelOrdering";
+import {
+  assertChapterWritingAllowed,
+  deleteChapterEventsAndResequence,
+  replaceChapterEventsForChapter,
+  replaceProjectChapterEvents,
+  selectChapterEventsInStoryOrder,
+  selectProjectChaptersInStoryOrder,
+  upsertChapterEventsInStoryOrder,
+} from "./novelOrdering";
 import { enqueueChapterWritingResult } from "./novelTasks";
 import { skillSource } from "./skills";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
@@ -692,11 +700,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
             .all();
         }
         case "chapters":
-          return db
-            .select({ id: chapters.id, index: chapters.index, title: chapters.title })
-            .from(chapters)
-            .where(eq(chapters.projectId, projectId))
-            .all();
+          return selectProjectChaptersInStoryOrder(db, projectId);
         case "chapter_events":
           return selectChapterEventsInStoryOrder(db, projectId);
         case "character_bios":
@@ -1646,68 +1650,35 @@ function stateAccess(projectId: string): ProjectStateAccess {
         case "chapter_events": {
           if (op === "delete") {
             const ids = idsFromData(data);
-            if (ids.length > 0) {
-              db.delete(chapterEvents)
-                .where(and(eq(chapterEvents.projectId, projectId), inArray(chapterEvents.id, ids)))
-                .run();
-            } else if (typeof data.chapterId === "string") {
-              db.delete(chapterEvents)
-                .where(
-                  and(
-                    eq(chapterEvents.projectId, projectId),
-                    eq(chapterEvents.chapterId, data.chapterId),
-                  ),
-                )
-                .run();
-            }
+            const count = deleteChapterEventsAndResequence(db, projectId, {
+              ids,
+              chapterId: typeof data.chapterId === "string" ? data.chapterId : undefined,
+            });
             return projectChangeResult([change("chapter_events", projectId)], {
               ok: true,
-              count: ids.length,
+              count,
             });
           }
-          if (op === "replace") {
-            if (typeof data.chapterId === "string") {
-              db.delete(chapterEvents)
-                .where(
-                  and(
-                    eq(chapterEvents.projectId, projectId),
-                    eq(chapterEvents.chapterId, data.chapterId),
-                  ),
-                )
-                .run();
-            } else {
-              db.delete(chapterEvents).where(eq(chapterEvents.projectId, projectId)).run();
-            }
-          }
           const events = Array.isArray(data.events) ? data.events : [data];
-          for (const [i, ev] of (events as Record<string, unknown>[]).entries()) {
-            const id = typeof ev.id === "string" ? ev.id : newId("evt");
-            const existing = db.select().from(chapterEvents).where(eq(chapterEvents.id, id)).get();
-            const values = {
-              projectId,
-              chapterId: String(ev.chapterId ?? ""),
-              order: Number(ev.order ?? i),
-              chapterTitle: String(ev.chapterTitle ?? ""),
-              characters: (ev.characters as string[]) ?? [],
-              coreEvent: String(ev.coreEvent ?? ""),
-              mainPlotRelevance: Number(ev.mainPlotRelevance ?? 0),
-              informationDensity: Number(ev.informationDensity ?? 0),
-              estimatedDurationSec: Number(ev.estimatedDurationSec ?? 0),
-              emotionalIntensity: Number(ev.emotionalIntensity ?? 0),
-              adaptationValue: Number(ev.adaptationValue ?? 0),
-              notes: String(ev.notes ?? ""),
-            };
-            if (existing) {
-              db.update(chapterEvents).set(values).where(eq(chapterEvents.id, id)).run();
-            } else {
-              db.insert(chapterEvents)
-                .values({ id, ...values })
-                .run();
-            }
+          const inputs = (events as Record<string, unknown>[]).map((event, index) => ({
+            ...event,
+            chapterId: String(event.chapterId ?? data.chapterId ?? ""),
+            coreEvent: String(event.coreEvent ?? ""),
+            order:
+              typeof event.order === "number" ? event.order : op === "replace" ? index : undefined,
+          }));
+          let ids: string[];
+          if (op === "replace" && typeof data.chapterId === "string") {
+            ids = replaceChapterEventsForChapter(db, projectId, data.chapterId, inputs);
+          } else if (op === "replace") {
+            ids = replaceProjectChapterEvents(db, projectId, inputs);
+          } else {
+            ids = upsertChapterEventsInStoryOrder(db, projectId, inputs);
           }
           return projectChangeResult([change("chapter_events", projectId)], {
             ok: true,
             count: events.length,
+            eventIds: ids,
           });
         }
         case "chapters": {

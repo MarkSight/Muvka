@@ -1111,8 +1111,8 @@ function EventsSheet({ projectId, events }: { projectId: string; events: EventRo
           <thead className="text-zinc-500">
             <tr>
               {[
-                "",
                 t.chapters,
+                t.events,
                 t.characters,
                 t.eventCore,
                 t.plotRelevance,
@@ -1121,21 +1121,21 @@ function EventsSheet({ projectId, events }: { projectId: string; events: EventRo
                 t.emotionalIntensity,
                 t.adaptationValue,
               ].map((h) => (
-                <th key={h || "row-number"} className="px-3 py-2 font-medium">
+                <th key={h} className="px-3 py-2 font-medium">
                   {h}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-edge">
-            {events.map((event, i) => (
+            {events.map((event) => (
               <tr key={event.id}>
-                <td className="px-3 py-2 text-zinc-500">{i + 1}</td>
                 <td className="px-3 py-2">
-                  {event.chapterIndex !== undefined && event.eventIndex !== undefined
-                    ? `#${event.chapterIndex + 1}.${event.eventIndex + 1} `
-                    : ""}
+                  {event.chapterIndex !== undefined ? `#${event.chapterIndex + 1} ` : ""}
                   {event.chapterTitle}
+                </td>
+                <td className="px-3 py-2 text-zinc-500">
+                  {event.eventIndex !== undefined ? event.eventIndex + 1 : ""}
                 </td>
                 <td className="px-3 py-2">{event.characters.join(", ")}</td>
                 <td className="px-3 py-2 text-zinc-200">{event.coreEvent}</td>

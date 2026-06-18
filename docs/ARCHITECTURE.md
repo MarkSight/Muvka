@@ -68,8 +68,11 @@ storyboard/track queries, task creation, memory search, todo, user feedback, and
 Project-scoped tables (all rows carry `projectId`; users own projects → project isolation):
 
 - `users`, `projects`, `settings`
-- `novels`, `chapters`, `chapterEvents` (title, characters, core event, main-plot relevance,
-  information density, estimated duration, emotional intensity, adaptation value)
+- `novels`, `chapters`, `chapterEvents` (characters, core event, main-plot relevance,
+  information density, estimated duration, emotional intensity, adaptation value). Chapter
+  positions are unique within a novel; event positions are unique and dense within a chapter.
+  Event chapter number/title are derived through the `chapterId` relation, never accepted as
+  independent ordering truth.
 - `scriptWorkspaces` — exactly three fixed kinds: `skeleton`, `strategy`, `script`
 - `productionWorkspaces` — five fixed kinds: `shootingPlan`, `assetList`, `storyboardTable`,
   `storyboardPanel`, `videoTracks`
@@ -80,6 +83,12 @@ Project-scoped tables (all rows carry `projectId`; users own projects → projec
 - `videoTracks` with candidate videos + selected video
 - `imageFlows`, `audioBindings`, `tasks`, `providerConfigs`, `modelBindings`
 - `directorStyles`, `genreStrategies`, `creativeMemory`, `versions` (rollback)
+
+Chapter-event mutations share one transactional ordering boundary. Inserting at an explicit
+position shifts later events, appending omits the position, moving an event compacts both chapters,
+and deletion closes gaps. Reads for the Novel page, Agent script stages, and production fallbacks
+all use the same `(chapter.index, chapterEvent.order, chapterEvent.id)` order so later-generated
+events cannot leak into an earlier chapter merely because they were created later.
 
 ## Settings model: global vs project
 

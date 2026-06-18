@@ -145,7 +145,11 @@ export const chapters = sqliteTable(
     eventState: text("event_state").notNull().default("idle"),
     eventError: text("event_error"),
   },
-  (t) => [index("chapters_novel_idx").on(t.novelId), index("chapters_project_idx").on(t.projectId)],
+  (t) => [
+    uniqueIndex("chapters_novel_order_unique").on(t.novelId, t.index),
+    index("chapters_novel_idx").on(t.novelId),
+    index("chapters_project_idx").on(t.projectId),
+  ],
 );
 
 export const chapterEvents = sqliteTable(
@@ -167,7 +171,11 @@ export const chapterEvents = sqliteTable(
     adaptationValue: real("adaptation_value").notNull().default(0),
     notes: text("notes").notNull().default(""),
   },
-  (t) => [index("events_project_idx").on(t.projectId), index("events_chapter_idx").on(t.chapterId)],
+  (t) => [
+    uniqueIndex("events_chapter_order_unique").on(t.chapterId, t.order),
+    index("events_project_idx").on(t.projectId),
+    index("events_chapter_idx").on(t.chapterId),
+  ],
 );
 
 export const scriptWorkspaces = sqliteTable(
