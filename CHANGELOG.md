@@ -9,6 +9,9 @@
   rebases only the newly committed working-tree changes, preventing already integrated local
   history from being replayed into add/add source conflicts. Root lint also excludes local isolated
   worktrees so validation is scoped to the active checkout.
+- Separated remote PR merging from local branch cleanup: the merge command no longer asks its CLI
+  to delete the branch and implicitly fast-forward local `main`; the launcher now deletes the remote
+  branch explicitly, safely aligns local `main`, and only then removes the local work branch.
 
 ## 2026-06-18
 

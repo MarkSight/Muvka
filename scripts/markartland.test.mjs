@@ -9,6 +9,7 @@ import {
   electronInstallState,
   installShellExitCleanup,
   pnpmSpawnOptions,
+  pushPrAndMerge,
   resolvePnpmCommand,
   shouldSkipWebStart,
   terminateProcessTree,
@@ -225,6 +226,41 @@ test("registers SIGHUP cleanup on macOS without killing the menu process", () =>
   handlers.get("SIGHUP")();
 
   assert.deepEqual(calls, [["cleanup"]]);
+});
+
+test("merges a PR before handing branch cleanup to the safe main synchronizer", () => {
+  const events = [];
+
+  pushPrAndMerge("work/test", {
+    gitCommand: (args, options) => {
+      events.push(["git", args, options]);
+      return { status: 0, stdout: "" };
+    },
+    ghCommand: (args, options) => {
+      events.push(["gh", args, options]);
+      if (args[1] === "view") return { status: 0, stdout: "https://example.invalid/pr/1\n" };
+      return { status: 0, stdout: "" };
+    },
+    alignMain: () => events.push(["align-main"]),
+    log: (message) => events.push(["log", message]),
+  });
+
+  assert.deepEqual(events, [
+    ["git", ["push", "-u", "origin", "HEAD:work/test", "--force-with-lease"], undefined],
+    [
+      "gh",
+      ["pr", "view", "work/test", "--json", "url", "-q", ".url"],
+      { capture: true, allowFailure: true },
+    ],
+    ["log", "PR already exists: https://example.invalid/pr/1"],
+    ["gh", ["pr", "merge", "work/test", "--squash"], undefined],
+    ["git", ["push", "origin", "--delete", "work/test"], { allowFailure: true }],
+    ["git", ["fetch", "--prune", "origin"], undefined],
+    ["git", ["switch", "main"], undefined],
+    ["align-main"],
+    ["git", ["branch", "-D", "work/test"], undefined],
+    ["log", "Merged into origin/main and cleaned up the work branch."],
+  ]);
 });
 
 test("normalizes tracked text files to the repository line-ending policy", async () => {

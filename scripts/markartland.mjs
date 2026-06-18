@@ -625,24 +625,29 @@ function validateAgainstMovingMain(branch) {
   }
 }
 
-function pushPrAndMerge(branch) {
-  git(["push", "-u", "origin", `HEAD:${branch}`, "--force-with-lease"]);
+export function pushPrAndMerge(
+  branch,
+  { gitCommand = git, ghCommand = gh, alignMain = alignMainWithOrigin, log = console.log } = {},
+) {
+  gitCommand(["push", "-u", "origin", `HEAD:${branch}`, "--force-with-lease"]);
 
-  const prView = gh(["pr", "view", branch, "--json", "url", "-q", ".url"], {
+  const prView = ghCommand(["pr", "view", branch, "--json", "url", "-q", ".url"], {
     capture: true,
     allowFailure: true,
   });
   if (prView.status !== 0 || !prView.stdout.trim()) {
-    gh(["pr", "create", "--base", "main", "--head", branch, "--fill"]);
+    ghCommand(["pr", "create", "--base", "main", "--head", branch, "--fill"]);
   } else {
-    console.log(`PR already exists: ${prView.stdout.trim()}`);
+    log(`PR already exists: ${prView.stdout.trim()}`);
   }
 
-  gh(["pr", "merge", branch, "--squash", "--delete-branch"]);
-  git(["fetch", "--prune", "origin"]);
-  git(["switch", "main"]);
-  alignMainWithOrigin();
-  console.log("Merged into origin/main and cleaned up the remote work branch.");
+  ghCommand(["pr", "merge", branch, "--squash"]);
+  gitCommand(["push", "origin", "--delete", branch], { allowFailure: true });
+  gitCommand(["fetch", "--prune", "origin"]);
+  gitCommand(["switch", "main"]);
+  alignMain();
+  gitCommand(["branch", "-D", branch]);
+  log("Merged into origin/main and cleaned up the work branch.");
 }
 
 function rebaseInProgress() {
