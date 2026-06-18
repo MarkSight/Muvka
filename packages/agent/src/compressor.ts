@@ -25,14 +25,17 @@ The conversation above has ENDED. You are now in MEMORY COMPRESSION MODE.
 YOUR ONLY TASK: summarize the conversation above.
 
 REQUIRED FORMAT:
-First a <topics> line listing 3-6 key topic phrases (comma-separated).
-Then the full summary wrapped in <summary> tags.
+You MUST wrap your topics and summary in XML tags:
+<topics>topic 1, topic 2, topic 3</topics>
+<summary>
+Your full summary here.
+</summary>
 
 Focus on: the user's creative goals and decisions, workspace/state changes,
 assets and storyboards touched, errors and fixes, current work status and
 pending steps.
 
-Begin NOW. PURE TEXT only, starting with <topics> then <summary>.`;
+Begin NOW. PURE TEXT only, starting with <topics>...</topics> then <summary>...</summary>.`;
 
 export interface ChunkRef {
   path: string;
@@ -45,15 +48,35 @@ export function buildCompressionMessage(): AgentMessage {
 }
 
 export function parseTopics(content: string): string | null {
-  const m = content.match(/<topics>([\s\S]*?)<\/topics>/);
-  return m?.[1]?.trim() ?? null;
+  // 1. Try to match standard <topics>...</topics> tag first
+  const m = content.match(/<topics>([\s\S]*?)<\/topics>/i);
+  if (m?.[1]?.trim()) return m[1].trim();
+
+  // 2. Fallback to matching unclosed <topics> tag up to next tag or end of line/string
+  const mUnclosed = content.match(/<topics>([\s\S]*?)(?:<summary>|$)/i);
+  if (mUnclosed?.[1]?.trim()) {
+    return mUnclosed[1].replace(/<\/topics>/gi, "").trim();
+  }
+
+  // 3. Fallback to lines starting with "Topics:" or similar
+  const mLine = content.match(/^(?:Topics|主题|話題)\s*:\s*(.+)$/im);
+  if (mLine?.[1]?.trim()) return mLine[1].trim();
+
+  return null;
 }
 
 export function parseSummary(content: string): string | null {
-  const m = content.match(/<summary>([\s\S]*?)<\/summary>/);
-  // Fall back to the whole text (minus topics) if the model skipped the tags.
+  const m = content.match(/<summary>([\s\S]*?)<\/summary>/i);
   if (m?.[1]) return m[1].trim();
-  const stripped = content.replace(/<topics>[\s\S]*?<\/topics>\n*/g, "").trim();
+
+  // Support unclosed <summary> tag
+  const mUnclosed = content.match(/<summary>([\s\S]*?)$/i);
+  if (mUnclosed?.[1]) return mUnclosed[1].trim();
+
+  const stripped = content
+    .replace(/<topics>[\s\S]*?<\/topics>\n*/gi, "")
+    .replace(/<topics>[\s\S]*?$/gi, "")
+    .trim();
   return stripped.length > 0 ? stripped : null;
 }
 
@@ -113,12 +136,28 @@ export function recentTail(messages: AgentMessage[], keep: number): AgentMessage
   return nonSystem.slice(start);
 }
 
-/** Rough token estimate (chars/4) used for compression thresholds. */
+/** Rough token estimate used for compression thresholds. Supports CJK characters. */
 export function estimateTokens(messages: AgentMessage[]): number {
-  let chars = 0;
+  let tokens = 0;
   for (const m of messages) {
-    chars += m.content.length;
-    if (m.toolCalls) chars += JSON.stringify(m.toolCalls).length;
+    tokens += countStringTokens(m.content);
+    if (m.toolCalls) {
+      tokens += countStringTokens(JSON.stringify(m.toolCalls));
+    }
   }
-  return Math.ceil(chars / 4);
+  return Math.ceil(tokens);
+}
+
+function countStringTokens(str: string): number {
+  let count = 0;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code <= 127) {
+      count += 0.25;
+    } else {
+      // Non-ASCII characters (including CJK, emoji, etc.) tend to be around 1 to 1.5 tokens each.
+      count += 1.25;
+    }
+  }
+  return count;
 }

@@ -80,3 +80,51 @@ test("keeps a submitted document modification when main deleted the base file", 
   assert.equal(result.completed, true);
   assert.equal(await readFile(join(dir, "docs", "design.md"), "utf8"), "# Design\n\nSubmitted.\n");
 });
+
+test("rebases only the new work commit when submission starts from divergent main", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "markartland-divergent-main-submit-"));
+  git(dir, "init", "-b", "main");
+  git(dir, "config", "user.name", "Merge Test");
+  git(dir, "config", "user.email", "merge-test@example.invalid");
+  await writeFile(join(dir, "base.txt"), "base\n");
+  git(dir, "add", "base.txt");
+  git(dir, "commit", "-m", "base");
+  const commonBase = git(dir, "rev-parse", "HEAD");
+
+  await writeFile(join(dir, "local-history.txt"), "old local history\n");
+  git(dir, "add", "local-history.txt");
+  git(dir, "commit", "-m", "old local history");
+  const divergentMain = git(dir, "rev-parse", "HEAD");
+
+  git(dir, "switch", "--detach", commonBase);
+  await writeFile(join(dir, "remote.txt"), "remote history\n");
+  git(dir, "add", "remote.txt");
+  git(dir, "commit", "-m", "remote history");
+  git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+
+  git(dir, "switch", "main");
+  git(dir, "switch", "-c", "work");
+  await writeFile(join(dir, "current-work.txt"), "current work\n");
+  git(dir, "add", "current-work.txt");
+  git(dir, "commit", "-m", "current work");
+
+  rebaseOntoOriginMain("work", {
+    rootDir: dir,
+    log: () => {},
+    upstreamBase: divergentMain,
+  });
+
+  assert.equal(git(dir, "rev-parse", "main"), divergentMain);
+  assert.equal(
+    await readFile(join(dir, "remote.txt"), "utf8").then((value) => value.trim()),
+    "remote history",
+  );
+  assert.equal(
+    await readFile(join(dir, "current-work.txt"), "utf8").then((value) => value.trim()),
+    "current work",
+  );
+  assert.equal(
+    spawnSync("git", ["cat-file", "-e", "HEAD:local-history.txt"], { cwd: dir }).status,
+    128,
+  );
+});

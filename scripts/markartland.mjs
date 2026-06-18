@@ -39,7 +39,7 @@ Commands:
   install              Install dependencies, refresh DB migrations, build
   start-web            Start the Web app at http://localhost:${DEFAULT_PORT}
   start-desktop        Start the Web server and open Electron
-  pull-main            Fast-forward local main from origin/main
+  pull-main            Safely align local main with origin/main
   branch [topic]       Create a short-lived work branch from origin/main
   submit-merge [msg]   Commit, rebase latest origin/main, validate, PR, merge
                        If a rebase was just resolved, the same command resumes
@@ -280,6 +280,36 @@ function hasWorkingTreeChanges() {
   return capture("git", ["status", "--porcelain"]).length > 0;
 }
 
+export function alignMainWithOrigin({
+  rootDir = ROOT_DIR,
+  recoveryBranch,
+  log = console.log,
+} = {}) {
+  const captureGit = (args) => run("git", args, { cwd: rootDir, capture: true }).stdout.trim();
+  const runGit = (args) => run("git", args, { cwd: rootDir });
+  const [aheadText] = captureGit([
+    "rev-list",
+    "--left-right",
+    "--count",
+    "main...origin/main",
+  ]).split(/\s+/);
+  const ahead = Number.parseInt(aheadText, 10);
+
+  if (ahead === 0) {
+    const before = captureGit(["rev-parse", "main"]);
+    runGit(["merge", "--ff-only", "origin/main"]);
+    return { aligned: before !== captureGit(["rev-parse", "main"]), recoveryBranch: null };
+  }
+
+  const localTip = captureGit(["rev-parse", "main"]);
+  const branch =
+    recoveryBranch ?? `work/${hostSlug()}-recovered-main-${timestamp()}-${localTip.slice(0, 8)}`;
+  runGit(["branch", branch, "main"]);
+  runGit(["reset", "--hard", "origin/main"]);
+  log(`Local main commits were preserved on ${branch}; main now matches origin/main.`);
+  return { aligned: true, recoveryBranch: branch };
+}
+
 function slug(value) {
   return value
     .toLowerCase()
@@ -405,7 +435,7 @@ function pullLatestMain() {
   git(["fetch", "--prune", "origin"]);
   git(["switch", "main"]);
   const before = capture("git", ["rev-parse", "HEAD"]);
-  git(["pull", "--ff-only", "origin", "main"]);
+  alignMainWithOrigin();
   const after = capture("git", ["rev-parse", "HEAD"]);
 
   const lockChanged =
@@ -429,7 +459,7 @@ async function createWorkBranch(topicArg) {
 
   git(["fetch", "--prune", "origin"]);
   git(["switch", "main"]);
-  git(["pull", "--ff-only", "origin", "main"]);
+  alignMainWithOrigin();
 
   const topic = topicArg ?? (await askTopic());
   const topicPart = topic ? `-${slug(topic)}` : "";
@@ -516,11 +546,17 @@ function resolveDocumentPath(runGit, rootDir, path) {
   runGit(["add", "--", path]);
 }
 
-export function rebaseOntoOriginMain(branch, { rootDir = ROOT_DIR, log = console.log } = {}) {
+export function rebaseOntoOriginMain(
+  branch,
+  { rootDir = ROOT_DIR, log = console.log, upstreamBase } = {},
+) {
   const runGit = (args, options = {}) => run("git", args, { ...options, cwd: rootDir });
   const config = documentMergeGitConfig();
   const mergedDocuments = new Set();
-  let result = runGit([...config, "rebase", "origin/main"], { allowFailure: true });
+  const initialRebaseArgs = upstreamBase
+    ? ["rebase", "--onto", "origin/main", upstreamBase, branch]
+    : ["rebase", "origin/main"];
+  let result = runGit([...config, ...initialRebaseArgs], { allowFailure: true });
   while (result.status !== 0) {
     const conflicts = unresolvedPaths(runGit);
     const documentConflicts = conflicts.filter(isManagedDocumentPath);
@@ -603,8 +639,9 @@ function pushPrAndMerge(branch) {
   }
 
   gh(["pr", "merge", branch, "--squash", "--delete-branch"]);
+  git(["fetch", "--prune", "origin"]);
   git(["switch", "main"]);
-  git(["pull", "--ff-only", "origin", "main"]);
+  alignMainWithOrigin();
   console.log("Merged into origin/main and cleaned up the remote work branch.");
 }
 
@@ -620,6 +657,7 @@ async function submitAndMergePr(messageArg) {
   ensureGitAndGh();
 
   let branch = currentBranch();
+  let divergentMainBase = null;
   if (!branch) throw new Error("Detached HEAD. Checkout or create a work branch first.");
   if (rebaseInProgress()) {
     throw new Error(`A rebase in progress is not finished yet.
@@ -639,8 +677,9 @@ After rebase finishes, choose option 5 again.`);
     const remoteMain = originMainSha();
     branch = `work/${hostSlug()}-submit-${timestamp()}`;
     if (localMain !== remoteMain) {
+      divergentMainBase = localMain;
       console.log(
-        `main has local changes and is behind origin/main; moving local work to ${branch}`,
+        `main has local commits outside origin/main; moving only current work to ${branch}`,
       );
     } else {
       console.log(`On main with local changes; moving them to ${branch}`);
@@ -649,6 +688,9 @@ After rebase finishes, choose option 5 again.`);
   }
 
   await commitPendingChanges(messageArg);
+  if (divergentMainBase) {
+    rebaseOntoOriginMain(branch, { upstreamBase: divergentMainBase });
+  }
   validateAgainstMovingMain(branch);
   pushPrAndMerge(branch);
 }
@@ -679,7 +721,7 @@ async function releaseVersion(tagArg) {
 
   git(["fetch", "--prune", "origin"]);
   git(["switch", "main"]);
-  git(["pull", "--ff-only", "origin", "main"]);
+  alignMainWithOrigin();
   const local = capture("git", ["rev-parse", "main"]);
   const remote = originMainSha();
   if (local !== remote) throw new Error("Local main is not equal to origin/main.");

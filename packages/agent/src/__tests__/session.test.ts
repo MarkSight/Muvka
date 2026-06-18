@@ -1536,6 +1536,29 @@ describe("AgentSession", () => {
     expect(big).toBeGreaterThan(small);
   });
 
+  it("estimateTokens treats CJK characters as larger token weight than ASCII", () => {
+    const ascii = estimateTokens([{ role: "user", content: "hello world" }]); // 11 chars
+    const cjk = estimateTokens([{ role: "user", content: "你好世界！这里是测试" }]); // 10 chars
+    expect(cjk).toBeGreaterThan(ascii);
+  });
+
+  it("parseTopics and parseSummary handle various formats robustly", () => {
+    expect(parseTopics("<topics>a, b, c</topics>")).toBe("a, b, c");
+    expect(parseSummary("<summary>sum</summary>")).toBe("sum");
+
+    // Case-insensitivity
+    expect(parseTopics("<Topics>a, b, c</Topics>")).toBe("a, b, c");
+    expect(parseSummary("<Summary>sum</Summary>")).toBe("sum");
+
+    // Unclosed tags
+    expect(parseTopics("<topics>a, b, c<summary>sum</summary>")).toBe("a, b, c");
+    expect(parseSummary("<summary>sum")).toBe("sum");
+
+    // Fallbacks
+    expect(parseTopics("Topics: a, b, c")).toBe("a, b, c");
+    expect(parseTopics("主题: a, b, c")).toBe("a, b, c");
+  });
+
   it("preserves streamed assistant text when a provider fails mid-response", async () => {
     const llm = new FailingStreamLlm();
     const session = new AgentSession({

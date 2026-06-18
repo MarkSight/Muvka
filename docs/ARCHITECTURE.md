@@ -47,6 +47,23 @@ user interaction. Source-code and configuration conflicts remain outside this bo
 documents are resolved first, then the command reports only the unresolved source paths. This keeps
 document integration deterministic without asking a language model to infer repository intent.
 
+## Local main synchronization
+
+`origin/main` is the repository source of truth, but local `main` can diverge after remote squash
+integration or cross-machine work. The launcher fetches remote state before synchronizing. A local
+`main` with no unique commits advances by fast-forward; a local `main` with unique commits is first
+preserved on a timestamped `work/...-recovered-main-...` branch, then reset to the fetched
+`origin/main`. Branch creation, post-submit cleanup, pull, and release reuse this policy so none of
+them silently merge duplicate history, discard recoverable commits, or depend on `git pull` choosing
+a reconciliation strategy. If submission starts with uncommitted changes on a divergent local
+`main`, the launcher creates and commits on a work branch, then rebases only the commit range after
+the former local-main tip onto `origin/main`. Historical local-main commits remain reachable from
+`main` but are not replayed as duplicate submission work.
+
+Local isolated checkouts under `.worktrees/` are outside the repository validation boundary. They
+are ignored by both version control and formatter/linter discovery so one checkout cannot make
+another checkout's validation fail.
+
 ## Agent runtime (packages/agent)
 
 Cache strategy, in order of importance:

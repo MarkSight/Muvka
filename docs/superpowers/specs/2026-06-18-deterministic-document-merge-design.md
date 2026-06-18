@@ -117,6 +117,10 @@ Markdown 语法本身允许不透明内容，因此任何输入都存在兜底�
 Frontmatter 的键形成有序并集。映射和序列值递归合并。同一键的不同标量替换转换为固定
 角色顺序的流式序列。删除/修改冲突保留修改值。重复标量只保留一份。
 
+Frontmatter keys form an ordered union. Mapping and sequence values merge recursively. Distinct
+scalar replacements become a flow sequence in stable role order. A delete/modify conflict retains
+the modified value. Duplicate scalar values collapse.
+
 ### 原始块与不透明块
 
 内容相同时只保留一份，否则按固定角色顺序完整保留两个块。这是覆盖解析器未知语法的最终
@@ -190,3 +194,215 @@ Frontmatter 的键形成有序并集。映射和序列值递归合并。同一�
 `docs/DEVELOPMENT.md` 记录自动文档冲突策略，并且只为范围外代码冲突保留人工说明。
 `docs/ARCHITECTURE.md` 记录文档合并边界、确定性排序和自动恢复循环。`CHANGELOG.md` 记录
 该工作流变更的原因、范围和不依赖语言模型的设计理念。
+
+# Deterministic Document Merge Design
+
+## Purpose
+
+Concurrent submissions frequently update the current changelog date and the same architecture or
+design section. The submission command must merge those document changes without language-model
+assistance and without stopping for document conflict recovery.
+
+This feature owns exactly these paths:
+
+- `CHANGELOG.md`
+- `docs/**/*.md`
+
+Source code, configuration, generated artifacts, and Markdown outside those paths are not handled
+by the document merger. A non-document conflict retains the existing version-control conflict
+boundary; the document merger must neither guess at source behavior nor hide that conflict.
+
+## Success criteria
+
+For every three-way input in scope, the merger produces deterministic Markdown and never discards
+a unique change from either side. A submission containing only in-scope document conflicts proceeds
+through rebase, validation, review creation, and merge without user intervention. The same base,
+main-side input, and submitted-side input always produce byte-identical output on every supported
+operating system.
+
+The output must:
+
+- contain no conflict markers;
+- remain structurally valid Markdown;
+- contain every unique addition or modification from both sides;
+- remove content only when the three-way deletion rules permit it;
+- avoid duplicate changelog entries, headings, list items, paragraphs, table rows, and identical
+  fenced blocks;
+- preserve line endings according to repository policy.
+
+## Architecture
+
+The implementation has three focused units.
+
+### Document merge engine
+
+`scripts/document-merge.mjs` exposes a pure three-way merge API. It receives base, main-side, and
+submitted-side text plus the repository-relative path. It parses each input into a lossless
+Markdown block tree, applies the path-specific policy, renders the merged tree, and verifies the
+result before returning it.
+
+The parser recognizes YAML frontmatter, ATX and setext headings, paragraphs, ordered and unordered
+lists with continuation lines, block quotes, fenced and indented code, tables, thematic breaks,
+and raw HTML blocks. Unrecognized content is retained as an opaque block. Markdown is permissive,
+so every input has an opaque fallback and parsing cannot make the merge unavailable.
+
+### Low-level merge driver
+
+`scripts/document-merge-driver.mjs` is the command-line adapter used by the version-control merge
+machinery. It reads the three temporary inputs, invokes the pure engine, writes the result to the
+requested output file, and exits successfully for every readable in-scope input.
+
+`.gitattributes` assigns this driver only to `CHANGELOG.md` and `docs/**/*.md`. The submission
+command supplies the driver configuration directly to the rebase process, avoiding machine-local
+setup and ensuring identical behavior from the Windows and macOS launchers.
+
+### Rebase recovery loop
+
+Content drivers do not receive every structural conflict, including some delete/modify and rename
+cases. `scripts/markartland.mjs` therefore wraps rebase in an automatic recovery loop. If rebase
+pauses, the loop enumerates unresolved paths and immediately resolves every in-scope document from
+its index stages and rename metadata. It then resumes rebase non-interactively.
+
+The loop continues until rebase completes or an out-of-scope conflict remains. Document-only
+conflicts are never exposed as a user recovery step. When source and document conflicts occur
+together, all documents are resolved first and only the source conflict remains visible.
+
+## Common three-way rules
+
+Every node is evaluated against its base counterpart.
+
+1. If both sides are unchanged, retain the base node.
+2. If only one side changed, retain that side.
+3. If both sides made the same change, retain one copy.
+4. If one side deleted an unchanged node, delete it.
+5. If one side deleted a node that the other side modified, retain the modification.
+6. If both sides deleted a node, delete it.
+7. If both sides changed a node differently, recursively merge at the node's next structural level.
+8. If no finer structure exists, retain both distinct values in main-side then submitted-side order.
+
+Node matching uses the parent heading path, block type, normalized stable text, and base-relative
+position. Normalization affects identity only; rendering preserves the selected source text except
+for repository line endings and redundant blank lines.
+
+Insertions at the same anchor use a stable order: main-side insertions first, submitted-side
+insertions second. Identical normalized insertions collapse to one. This ordering is based on merge
+roles rather than timestamps, host names, temporary paths, or locale.
+
+## Block-specific rules
+
+### Headings and sections
+
+Sections match by normalized heading text under the same parent path. A shared heading renders once
+and its child blocks merge recursively. New headings at the same anchor follow the common stable
+ordering. If both sides rename the same base heading differently, the main-side heading is the
+canonical heading and the submitted-side title is retained as the first bold alias line beneath it;
+all section bodies are merged under that canonical section.
+
+### Paragraphs and block quotes
+
+Changed paragraphs merge first by line and then by sentence. Non-overlapping edits are combined in
+place. Distinct replacements of the same sentence are both retained, in stable role order. An
+identical sentence appears once. Block quotes apply the same rules to their quoted content.
+
+### Lists
+
+A list item includes its continuation lines and nested list. Items match through their base identity
+or normalized leading sentence. Independently added items form an ordered union. Concurrent edits
+to one item recursively merge its paragraph and nested-list content. Numbered lists are renumbered
+sequentially after merging; unordered lists retain the base marker when available.
+
+### Tables
+
+Columns match by normalized header and rows match by the normalized first cell. Columns and rows
+form ordered unions. Concurrent cell changes apply the common scalar rule; distinct scalar values
+are joined inside one cell with `<br>` in main-side then submitted-side order. This preserves a
+valid rectangular table without dropping either value.
+
+### Fenced and indented code
+
+Code blocks match by fence info string and base-relative position. Identical blocks collapse.
+Different concurrent versions are retained as two complete blocks in stable role order. The
+renderer expands the fence length when necessary so embedded fence text cannot terminate a block.
+
+### Raw and opaque blocks
+
+Identical values collapse. Otherwise both complete blocks are retained in stable role order. This
+is the total fallback that guarantees a result for syntax the structural parser does not recognize.
+
+## Changelog policy
+
+`CHANGELOG.md` uses the common engine with an additional schema:
+
+- level-two headings identify release/date sections;
+- each top-level bullet and all continuation lines form one changelog entry;
+- sections retain their existing order, with independently added sections merged by the common
+  anchor rule;
+- entries match by normalized complete text or their base identity;
+- independently added entries form an ordered union;
+- concurrent edits to an existing entry use paragraph and nested-list rules;
+- duplicate entries collapse even if wrapping or bullet markers differ.
+
+The merger does not infer importance, rewrite prose, or sort entries alphabetically. It preserves
+main-side order, then inserts unique submitted-side entries at their corresponding base anchor.
+
+## File-level structural conflicts
+
+The recovery loop applies these path rules:
+
+- add/add at the same path: merge an empty base with both files;
+- delete/modify: retain the modified file;
+- delete/delete: remove the file;
+- rename/modify: write merged content at the renamed path;
+- rename/rename to the same path: merge normally at that path;
+- rename/rename to different paths: use the main-side path as canonical, merge all content there,
+  and create the submitted-side path as a short Markdown alias linking to the canonical relative
+  path so neither intended location silently disappears;
+- rename/add collision: retain the renamed merged document at the target and move the independently
+  added document to a deterministic sibling name formed from its original basename plus
+  `-submitted` before `.md`.
+
+If a deterministic sibling name already exists, numeric suffixes beginning at `-submitted-2` are
+tested in ascending order. These rules are path-based and require no semantic guessing.
+
+## Validation and failure behavior
+
+Before accepting output, the engine reparses its own rendering and checks:
+
+- no `<<<<<<<`, `=======`, or `>>>>>>>` conflict-marker line exists;
+- fences and frontmatter delimiters are balanced;
+- tables are rectangular;
+- heading depth is representable;
+- rendering the parsed result a second time is byte-identical;
+- no duplicate node identity remains where the policy requires uniqueness.
+
+If an internal parser invariant fails, the engine switches to the opaque-block fallback for the
+affected region and validates again. Read or write failures remain real process failures because no
+content can be recovered without the input bytes. They are operational errors, not merge decisions.
+
+The submission command reports a concise list of automatically merged document paths. It does not
+write temporary reports into the working tree. Rebase metadata already supplies rollback and
+recovery history.
+
+## Testing strategy
+
+Unit tests in `scripts/document-merge.test.mjs` cover every common rule and each Markdown block
+type, including repeated runs and role-order determinism. Changelog fixtures cover same-date
+insertions, wrapping differences, duplicate additions, concurrent entry edits, and date-section
+creation.
+
+Integration tests create temporary repositories and execute real rebases through the submission
+rebase wrapper. They cover content/content, add/add, delete/modify, rename/modify,
+rename/rename, multiple conflicting commits, document-only completion, and mixed source/document
+conflicts. The mixed case must prove that all documents are resolved while the source path remains
+unresolved.
+
+The existing launcher contract test verifies that both one-click launchers continue to use the same
+shared command implementation. Repository validation remains typecheck, test, and build after a
+successful rebase.
+
+## Documentation impact
+
+`docs/DEVELOPMENT.md` will describe the automatic document-conflict policy and retain manual
+instructions only for out-of-scope source conflicts. `docs/ARCHITECTURE.md` will record the
+document merge boundary, deterministic ordering, and recovery loop. `CHANGELOG.md` will record the
+reason, scope, and no-language-model design of the workflow change.

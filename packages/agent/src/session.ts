@@ -213,7 +213,6 @@ export class AgentSession {
     await this.stopMaintenance();
     if (opts.model) this.model = opts.model;
     await this.maybeCompress(opts.signal);
-    const snapshot = this.messages.slice();
     this.turnContext = opts.context?.trim()
       ? { role: "user", content: opts.context.trim(), systemInjected: true }
       : null;
@@ -222,10 +221,13 @@ export class AgentSession {
     this.messages.push({ role: "user", content: userText });
     this.emit({ type: "turn_started" });
 
-    const failedAssistantTexts: string[] = [];
+    let lastValidLength = this.messages.length;
+    let failedAssistantTexts: string[] = [];
     let activeAssistantText = "";
     try {
       await this.activateUserInvokedSkill(userText);
+      lastValidLength = this.messages.length;
+
       let finalText = "";
       for (let round = 0; round < this.maxToolRounds; round++) {
         throwIfAborted(opts.signal);
@@ -240,6 +242,7 @@ export class AgentSession {
           this.messages.push({ role: "assistant", content: response.text });
           this.emit({ type: "assistant_text", text: response.text });
           await this.captureAssistantText(response.text);
+          lastValidLength = this.messages.length;
           break;
         }
 
@@ -271,16 +274,23 @@ export class AgentSession {
           }
         }
 
+        // All tool calls in this round succeeded. Checkpoint this state!
+        lastValidLength = this.messages.length;
+        failedAssistantTexts = [];
+
         // Deferred skill injections flush AFTER tool results, so the message
         // ordering stays assistant(toolCalls) → tool(results) → assistant(text).
         this.flushPendingInjections();
+        lastValidLength = this.messages.length;
       }
       return finalText;
     } catch (err) {
-      this.messages = failedTurnHistory(snapshot, userText, [
-        ...failedAssistantTexts,
-        activeAssistantText,
-      ]);
+      const validHistory = this.messages.slice(0, lastValidLength);
+      const assistantText = [...failedAssistantTexts, activeAssistantText].join("").trim();
+      this.messages = [
+        ...validHistory,
+        ...(assistantText ? [{ role: "assistant" as const, content: assistantText }] : []),
+      ];
       this.pendingInjections = [];
       throw err;
     } finally {

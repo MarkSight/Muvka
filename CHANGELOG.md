@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-06-19
+
+- Fixed launcher main synchronization when local and remote histories diverge: local-only commits
+  are now preserved on a recovery work branch before local `main` is aligned with `origin/main`,
+  and the same safe policy is shared by pull, branch creation, post-submit cleanup, and release
+  flows instead of aborting on a fast-forward-only pull. Submission from a divergent `main` now
+  rebases only the newly committed working-tree changes, preventing already integrated local
+  history from being replayed into add/add source conflicts. Root lint also excludes local isolated
+  worktrees so validation is scoped to the active checkout.
+
 ## 2026-06-18
 
 - Repaired the agent conversation runtime contract at the shared boundary: active turns are now
