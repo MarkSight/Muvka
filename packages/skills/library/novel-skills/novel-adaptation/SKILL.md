@@ -1,8 +1,18 @@
 ---
 name: novel-adaptation
 description: Adapt a short text or novel excerpt directly into comic-drama script form when no full event pipeline is needed
+allowed-tools: [read_project_state, write_project_state]
 execution: inject
 ---
+
+## Runtime Tool Use
+
+Use only the canonical runtime calls below. The runtime injects their current JSON schemas when this skill is activated.
+
+- `read_project_state({ kind, query? })` reads structured project state. Choose a supported `kind` and pass scope identifiers in `query`.
+- `write_project_state({ kind, action, data })` writes structured project state. Use `action` = `create`, `update`, `replace`, `delete`, `link`, `unlink`, `reorder`, or `upsert`.
+
+Any abbreviated examples later in this document describe intent only; issue the actual call with the exact object schema above.
 
 # Short-Text Adaptation
 

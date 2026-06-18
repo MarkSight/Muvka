@@ -1,8 +1,19 @@
 ---
 name: novel-chapter-writing
 description: Write one novel chapter from the story bible + this chapter's outline + the running memory (synopsis, key facts, previous chapter tail), keeping continuity and never contradicting established canon
+allowed-tools: [read_project_state, write_project_state, search_creative_memory]
 execution: inject
 ---
+
+## Runtime Tool Use
+
+Use only the canonical runtime calls below. The runtime injects their current JSON schemas when this skill is activated.
+
+- `read_project_state({ kind, query? })` reads structured project state. Choose a supported `kind` and pass scope identifiers in `query`.
+- `write_project_state({ kind, action, data })` writes structured project state. Use `action` = `create`, `update`, `replace`, `delete`, `link`, `unlink`, `reorder`, or `upsert`.
+- `search_creative_memory({ query })` retrieves durable preferences, decisions, and progress memory.
+
+Any abbreviated examples later in this document describe intent only; issue the actual call with the exact object schema above.
 
 # 小说逐章写作 Agent
 

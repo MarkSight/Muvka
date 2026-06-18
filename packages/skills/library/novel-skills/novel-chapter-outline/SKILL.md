@@ -1,8 +1,19 @@
 ---
 name: novel-chapter-outline
 description: Turn a story bible into a chapter-by-chapter outline (title + key beats per chapter), with foreshadowing planted and paid off and a clear main-line arc
+allowed-tools: [read_project_state, write_project_state, request_user_feedback]
 execution: inject
 ---
+
+## Runtime Tool Use
+
+Use only the canonical runtime calls below. The runtime injects their current JSON schemas when this skill is activated.
+
+- `read_project_state({ kind, query? })` reads structured project state. Choose a supported `kind` and pass scope identifiers in `query`.
+- `write_project_state({ kind, action, data })` writes structured project state. Use `action` = `create`, `update`, `replace`, `delete`, `link`, `unlink`, `reorder`, or `upsert`.
+- `request_user_feedback({ question, choices })` pauses for a genuine user-owned decision.
+
+Any abbreviated examples later in this document describe intent only; issue the actual call with the exact object schema above.
 
 # 小说分章大纲设计 Agent
 

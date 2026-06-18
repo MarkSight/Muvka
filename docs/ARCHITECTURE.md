@@ -63,6 +63,30 @@ storyboard/track queries, task creation, memory search, todo, user feedback, and
 - **subagent**: the skill runs in an isolated sub-session with its own context; only the result
   returns to the main conversation.
 
+### Skill and tool contracts
+
+`ToolRegistry` is the single runtime source of truth for model-visible tool names, descriptions,
+JSON schemas, and executable handlers. The production registry is built once from the core tools
+and the skill gateway tools; the same catalog validates file-based skills and is serialized for
+LLM requests.
+
+Every built-in `SKILL.md` declares its capabilities through `allowed-tools`. When a skill is
+activated, the runtime filters the registry by that policy and prepends an `Available Tools`
+section generated from the live catalog, including the exact schema for each callable tool.
+Repository validation rejects unknown names, conflicting policies, undeclared canonical calls,
+obsolete calls, non-object call examples, unreadable resource contracts, empty schemas, and tools
+without handlers.
+
+Invalid user or project skills remain visible in the management UI with diagnostics, but are
+disabled for model discovery and invocation until their contract is valid. Built-in contract
+errors fail tests.
+
+The main conversation resets skill-specific tool policy after every user turn, so later turns and
+restored sessions receive the normal registry instead of stale restrictions. Isolated skills use
+the same bounded multi-round tool loop as the main agent while keeping their working protocol out
+of parent history. Nested isolated invocation carries a skill stack and rejects cycles or depth
+beyond four skills.
+
 ## Data model (packages/db)
 
 Project-scoped tables (all rows carry `projectId`; users own projects → project isolation):

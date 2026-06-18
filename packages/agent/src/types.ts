@@ -70,7 +70,10 @@ export interface ToolContext {
     systemPrompt: string,
     task: string,
     options?: SkillActivationOptions,
+    skillName?: string,
   ) => Promise<string>;
+  /** isolated skill names currently executing, outermost first */
+  invocationStack?: string[];
   /** optional host-provided executor for skill dynamic context placeholders */
   runSkillShellCommand?: (
     command: string,
@@ -156,4 +159,14 @@ export interface SerializedTool {
   description: string;
   /** JSON schema generated from the zod parameters */
   parameters: Record<string, unknown>;
+}
+
+export interface ToolCatalogEntry extends SerializedTool {
+  executable: boolean;
+}
+
+export interface ToolPolicyValidation {
+  valid: boolean;
+  unknown: string[];
+  conflicts: string[];
 }

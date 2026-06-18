@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, normalize } from "node:path";
+import { buildAgentToolRegistry } from "@markartland/agent";
 import { dataRoot, normalizeStoredRef, skillRegistry } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import {
@@ -78,10 +79,16 @@ function storedSkillPath(path: string | undefined): string {
 
 export function skillSource(): FileSkillSource {
   if (!globalRef.__malSkills) {
-    globalRef.__malSkills = new FileSkillSource(skillDiscoveryRoots());
+    globalRef.__malSkills = createValidatedSkillSource(skillDiscoveryRoots());
     applyPersistedEnablement(globalRef.__malSkills);
   }
   return globalRef.__malSkills;
+}
+
+function createValidatedSkillSource(roots: string[]): FileSkillSource {
+  const source = new FileSkillSource(roots);
+  source.setToolCatalog(buildAgentToolRegistry(source).catalog());
+  return source;
 }
 
 function applyPersistedEnablement(source: FileSkillSource): void {
@@ -178,7 +185,7 @@ function sortTree(nodes: SkillTreeNode[]): void {
 }
 
 export function listSkillDiagnostics(): SkillDiagnostic[] {
-  const source = new FileSkillSource(skillDiscoveryRoots());
+  const source = createValidatedSkillSource(skillDiscoveryRoots());
   return source.diagnostics();
 }
 
@@ -265,7 +272,7 @@ function skillResourceFilePath(name: string, resourcePath: string): string {
 }
 
 function skillRootDirForName(name: string): string {
-  const source = new FileSkillSource(skillDiscoveryRoots());
+  const source = createValidatedSkillSource(skillDiscoveryRoots());
   return source.find(name)?.rootDir ?? join(userSkillsDir(), name);
 }
 

@@ -3,6 +3,7 @@ export * from "./systemPrompt.js";
 export * from "./cacheMarkers.js";
 export * from "./compressor.js";
 export * from "./toolRegistry.js";
+export * from "./toolLoop.js";
 export * from "./skills.js";
 export * from "./session.js";
 export * from "./aiSdkClient.js";

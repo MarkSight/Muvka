@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Skill, SkillResources, SkillSource } from "@markartland/agent";
+import type { Skill, SkillResources, SkillSource, ToolCatalogEntry } from "@markartland/agent";
 import { z } from "zod";
+import { validateSkillToolContracts } from "./contracts.js";
 
 /**
  * File-based skills. Each skill is a directory containing SKILL.md:
@@ -105,16 +106,28 @@ export function parseSkillFile(raw: string, path: string): LoadedSkill {
 export class FileSkillSource implements SkillSource {
   private skills = new Map<string, LoadedSkill>();
   private loadDiagnostics: SkillDiagnostic[] = [];
+  private invalidContracts = new Set<string>();
+  private toolCatalog?: ToolCatalogEntry[];
   /** runtime enable/disable overrides (persisted by the host app) */
   private overrides = new Map<string, boolean>();
 
-  constructor(private readonly roots: string[]) {
+  constructor(
+    private readonly roots: string[],
+    options: { toolCatalog?: ToolCatalogEntry[] } = {},
+  ) {
+    this.toolCatalog = options.toolCatalog;
+    this.reload();
+  }
+
+  setToolCatalog(toolCatalog: ToolCatalogEntry[] | undefined): void {
+    this.toolCatalog = toolCatalog;
     this.reload();
   }
 
   reload(): void {
     this.skills.clear();
     this.loadDiagnostics = [];
+    this.invalidContracts.clear();
     for (const root of this.roots) {
       if (!existsSync(root)) continue;
       for (const candidate of findSkillFiles(root)) {
@@ -123,6 +136,18 @@ export class FileSkillSource implements SkillSource {
         if (parsed.skill) {
           const skill = parsed.skill;
           this.skills.set(skill.name, skill);
+        }
+      }
+    }
+    if (this.toolCatalog) {
+      const contractDiagnostics = validateSkillToolContracts(
+        [...this.skills.values()],
+        this.toolCatalog,
+      );
+      this.loadDiagnostics.push(...contractDiagnostics);
+      for (const diagnostic of contractDiagnostics) {
+        if (diagnostic.severity === "error" && diagnostic.skillName) {
+          this.invalidContracts.add(diagnostic.skillName);
         }
       }
     }
@@ -139,7 +164,7 @@ export class FileSkillSource implements SkillSource {
   find(name: string): LoadedSkill | undefined {
     const skill = this.skills.get(name);
     if (!skill) return undefined;
-    const enabled = this.overrides.get(name) ?? skill.enabled;
+    const enabled = !this.invalidContracts.has(name) && (this.overrides.get(name) ?? skill.enabled);
     return { ...skill, enabled };
   }
 
@@ -152,7 +177,13 @@ export class FileSkillSource implements SkillSource {
 
   index(): { name: string; description: string }[] {
     return this.all()
-      .filter((s) => s.enabled && !s.disableModelInvocation && !s.isOverview)
+      .filter(
+        (s) =>
+          s.enabled &&
+          !this.invalidContracts.has(s.name) &&
+          !s.disableModelInvocation &&
+          !s.isOverview,
+      )
       .map((s) => ({ name: s.name, description: skillCatalogDescription(s) }));
   }
 

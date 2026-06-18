@@ -7,9 +7,11 @@ import {
   deleteSkillResource,
   listSkillDiagnostics,
   listSkillResources,
+  listSkills,
   projectSkillDirs,
   readSkillResource,
   skillDiscoveryRoots,
+  skillSource,
   userSkillsDir,
   writeSkillResource,
 } from "./skills";
@@ -166,12 +168,47 @@ describe("skills storage", () => {
       "utf8",
     );
 
-    expect(listSkillDiagnostics()).toEqual([
-      expect.objectContaining({
-        code: "name_directory_mismatch",
-        severity: "warning",
-        skillName: "frontmatter-name",
-      }),
-    ]);
+    expect(listSkillDiagnostics()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "name_directory_mismatch",
+          severity: "warning",
+          skillName: "frontmatter-name",
+        }),
+      ]),
+    );
+  });
+
+  it("keeps an invalid user skill manageable but excludes it from model invocation", () => {
+    const dir = join(userSkillsDir(), "invalid-tool-skill");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      [
+        "---",
+        "name: invalid-tool-skill",
+        "description: Invalid tool contract",
+        "allowed-tools: [missing_tool]",
+        "---",
+        "",
+        "Call `missing_tool`.",
+      ].join("\n"),
+      "utf8",
+    );
+
+    expect(listSkills().map((skill) => skill.name)).toContain("invalid-tool-skill");
+    expect(skillSource().index()).not.toContainEqual(
+      expect.objectContaining({ name: "invalid-tool-skill" }),
+    );
+    expect(skillSource().find("invalid-tool-skill")?.enabled).toBe(false);
+    expect(listSkillDiagnostics()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "unknown_allowed_tool",
+          skillName: "invalid-tool-skill",
+          severity: "error",
+        }),
+      ]),
+    );
   });
 });

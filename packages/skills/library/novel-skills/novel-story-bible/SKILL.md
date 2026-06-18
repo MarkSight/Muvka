@@ -1,8 +1,19 @@
 ---
 name: novel-story-bible
 description: Generate a complete story bible (settings) for an original novel from a seed idea and options — genre, premise, theme, world, lore, power system, factions, characters, conflict, main plot, character arcs
+allowed-tools: [read_project_state, write_project_state, request_user_feedback]
 execution: inject
 ---
+
+## Runtime Tool Use
+
+Use only the canonical runtime calls below. The runtime injects their current JSON schemas when this skill is activated.
+
+- `read_project_state({ kind, query? })` reads structured project state. Choose a supported `kind` and pass scope identifiers in `query`.
+- `write_project_state({ kind, action, data })` writes structured project state. Use `action` = `create`, `update`, `replace`, `delete`, `link`, `unlink`, `reorder`, or `upsert`.
+- `request_user_feedback({ question, choices })` pauses for a genuine user-owned decision.
+
+Any abbreviated examples later in this document describe intent only; issue the actual call with the exact object schema above.
 
 # 故事设定圣经生成 Agent
 

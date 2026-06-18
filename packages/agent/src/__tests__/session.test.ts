@@ -730,7 +730,7 @@ describe("AgentSession", () => {
       description: "Use safe tools",
       execution: "inject",
       instructions: "Only read state and resources.",
-      allowedTools: ["read_project_state", "write_project_state"],
+      allowedTools: ["read_project_state"],
       disallowedTools: ["write_project_state"],
       enabled: true,
       version: 1,
@@ -1009,6 +1009,162 @@ describe("AgentSession", () => {
     expect(llm.calls[2]?.model).toBe("main-model");
   });
 
+  it("runs isolated skills through multiple restricted tool rounds", async () => {
+    const skill: Skill = {
+      name: "isolated-state-editor",
+      description: "Read and update state in isolation",
+      execution: "subagent",
+      instructions: "Read assets, then write derived assets.",
+      allowedTools: ["read_project_state", "write_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const stateCalls: string[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      read: async (kind) => {
+        stateCalls.push(`read:${kind}`);
+        return [{ id: "asset-1" }];
+      },
+      write: async (kind) => {
+        stateCalls.push(`write:${kind}`);
+        return { ok: true };
+      },
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "main-1",
+            name: "invoke_skill",
+            arguments: { skill_name: skill.name, task: "edit state" },
+          },
+        ],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "isolated-1",
+            name: "read_project_state",
+            arguments: { kind: "assets" },
+          },
+        ],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "isolated-2",
+            name: "write_project_state",
+            arguments: {
+              kind: "derived_assets",
+              action: "create",
+              data: { baseAssetId: "asset-1", name: "variant" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "isolated complete", toolCalls: [], usage: noUsage },
+      { text: "done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state,
+      model: "main-model",
+      subagentModel: "subagent-model",
+    });
+
+    await expect(session.send("run isolated editor")).resolves.toBe("done");
+
+    expect(llm.calls[1]?.tools.map((tool) => tool.name)).toEqual([
+      "read_project_state",
+      "write_project_state",
+      "invoke_skill",
+    ]);
+    expect(llm.calls[2]?.messages.some((message) => message.role === "tool")).toBe(true);
+    expect(stateCalls).toEqual(["read:assets", "write:derived_assets"]);
+    expect(
+      session.history.some(
+        (message) =>
+          message.toolName === "read_project_state" || message.toolName === "write_project_state",
+      ),
+    ).toBe(false);
+    expect(
+      session.history.some(
+        (message) => message.role === "tool" && message.content.includes("isolated complete"),
+      ),
+    ).toBe(true);
+  });
+
+  it("blocks recursive isolated skill invocation without starting another subagent", async () => {
+    const skill: Skill = {
+      name: "recursive-skill",
+      description: "Attempts to invoke itself",
+      execution: "subagent",
+      instructions: "Do not recursively invoke this skill.",
+      allowedTools: ["invoke_skill"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "main-recursive",
+            name: "invoke_skill",
+            arguments: { skill_name: skill.name, task: "start" },
+          },
+        ],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "nested-recursive",
+            name: "invoke_skill",
+            arguments: { skill_name: skill.name, task: "repeat" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "recursion blocked", toolCalls: [], usage: noUsage },
+      { text: "done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("run recursive skill")).resolves.toBe("done");
+
+    expect(llm.calls).toHaveLength(4);
+    expect(
+      llm.calls[2]?.messages.some(
+        (message) =>
+          message.role === "tool" &&
+          message.toolCallId === "nested-recursive" &&
+          message.content.includes("skill_invocation_cycle"),
+      ),
+    ).toBe(true);
+  });
+
   it("keeps subagent prompts isolated across consecutive main-agent turns", async () => {
     const skill: Skill = {
       name: "story-skeleton",
@@ -1068,6 +1224,187 @@ describe("AgentSession", () => {
       { id: "history-3", role: "user", content: "continue" },
       { id: "history-4", role: "assistant", content: "second done" },
     ]);
+  });
+
+  it("resets skill tool policy across consecutive turns and skill changes", async () => {
+    const readSkill: Skill = {
+      name: "read-skill",
+      description: "Read assets",
+      execution: "inject",
+      instructions: "Read assets.",
+      allowedTools: ["read_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const generationSkill: Skill = {
+      name: "generation-skill",
+      description: "Queue generation",
+      execution: "inject",
+      instructions: "Queue an asset generation task.",
+      allowedTools: ["create_generation_task"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "invoke-read",
+            name: "invoke_skill",
+            arguments: { skill_name: readSkill.name, task: "read" },
+          },
+        ],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "read",
+            name: "read_project_state",
+            arguments: { kind: "assets" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "read done", toolCalls: [], usage: noUsage },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "write",
+            name: "write_project_state",
+            arguments: {
+              kind: "creative_memory",
+              action: "create",
+              data: { kind: "note", content: "remember" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "write done", toolCalls: [], usage: noUsage },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "invoke-generation",
+            name: "invoke_skill",
+            arguments: { skill_name: generationSkill.name, task: "generate" },
+          },
+        ],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "generate",
+            name: "create_generation_task",
+            arguments: {
+              type: "asset_image_generation",
+              relatedObject: { kind: "asset", id: "asset-1" },
+              description: "Generate asset",
+              payload: {},
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "generation done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([readSkill, generationSkill]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("read assets")).resolves.toBe("read done");
+    await expect(session.send("save a note")).resolves.toBe("write done");
+    await expect(session.send("generate asset")).resolves.toBe("generation done");
+
+    expect(llm.calls[1]?.tools.map((tool) => tool.name)).toEqual([
+      "read_project_state",
+      "invoke_skill",
+    ]);
+    expect(llm.calls[3]?.tools.map((tool) => tool.name)).toContain("write_project_state");
+    expect(llm.calls[6]?.tools.map((tool) => tool.name)).toEqual([
+      "create_generation_task",
+      "invoke_skill",
+    ]);
+  });
+
+  it("restores conversations without restoring a stale skill tool policy", async () => {
+    const skill: Skill = {
+      name: "read-skill",
+      description: "Read assets",
+      execution: "inject",
+      instructions: "Read assets.",
+      allowedTools: ["read_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const firstLlm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "invoke-read",
+            name: "invoke_skill",
+            arguments: { skill_name: skill.name, task: "read" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "read done", toolCalls: [], usage: noUsage },
+    ]);
+    const first = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm: firstLlm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+    await first.send("read assets");
+    const saved = first.serialize();
+
+    const restoredLlm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "write",
+            name: "write_project_state",
+            arguments: {
+              kind: "creative_memory",
+              data: { kind: "note", content: "restored" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "restored write done", toolCalls: [], usage: noUsage },
+    ]);
+    const restored = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm: restoredLlm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+    restored.restore(saved.messages, saved.chunks);
+
+    await expect(restored.send("write after restore")).resolves.toBe("restored write done");
+    expect(restoredLlm.calls[0]?.tools.map((tool) => tool.name)).toContain("write_project_state");
   });
 
   it("compress() inserts instruction into live conversation then rebuilds", async () => {
@@ -1474,5 +1811,52 @@ describe("AgentSession", () => {
       { id: "history-1", role: "user", content: "old question" },
       { id: "history-2", role: "assistant", content: "old answer" },
     ]);
+  });
+
+  it("rejects an invoked skill whose declared tool is not registered", async () => {
+    const invalidSkill: Skill = {
+      name: "invalid-skill",
+      description: "Uses a missing tool",
+      execution: "inject",
+      instructions: "Call the missing tool.",
+      allowedTools: ["missing_tool"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "invalid-skill", task: "run it" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "contract rejected", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([invalidSkill]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("run invalid skill")).resolves.toBe("contract rejected");
+
+    expect(
+      session.history.find((message) => message.role === "tool" && message.toolCallId === "c1")
+        ?.content,
+    ).toContain("invalid_skill_tool_contract:invalid-skill");
+    expect(
+      session.history.some(
+        (message) => message.systemInjected && message.content.includes("Call the missing tool."),
+      ),
+    ).toBe(false);
   });
 });

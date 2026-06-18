@@ -9,7 +9,7 @@ import {
   IdleManager,
   type ProjectStateAccess,
   ToolRegistry,
-  buildCoreTools,
+  buildAgentToolRegistry,
 } from "@markartland/agent";
 import {
   agentSessions,
@@ -2113,8 +2113,7 @@ export function getAgentSession(
   if (existing) return existing;
 
   const skills = skillSource();
-  const tools = new ToolRegistry();
-  for (const tool of buildCoreTools()) tools.register(tool);
+  const tools = buildAgentToolRegistry(skills);
 
   // Global orchestration settings + per-project model override. Both are read
   // at session start — the prompt itself stays free of them (cache stability).

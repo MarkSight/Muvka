@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import type { SerializedTool, ToolContext, ToolDef, ToolVisibilityPolicy } from "./types.js";
+import { type SkillSource, buildInvokeSkillTool, buildReadSkillResourceTool } from "./skills.js";
+import type {
+  SerializedTool,
+  ToolCatalogEntry,
+  ToolContext,
+  ToolDef,
+  ToolPolicyValidation,
+  ToolVisibilityPolicy,
+} from "./types.js";
 
 /**
  * Minimal core toolset. Tool count is deliberately small: comic-drama
@@ -23,23 +31,51 @@ export class ToolRegistry {
     return [...this.tools.values()];
   }
 
+  catalog(): ToolCatalogEntry[] {
+    return this.list().map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: zodToJsonSchema(tool.parameters, { $refStrategy: "none" }) as Record<
+        string,
+        unknown
+      >,
+      executable: typeof tool.execute === "function",
+    }));
+  }
+
+  validatePolicy(policy?: ToolVisibilityPolicy): ToolPolicyValidation {
+    if (!policy) return { valid: true, unknown: [], conflicts: [] };
+    const names = new Set(this.tools.keys());
+    const allowed = new Set([...(policy.allowed ?? []), ...(policy.always ?? [])]);
+    const disallowed = new Set(policy.disallowed ?? []);
+    const mentioned = new Set([...allowed, ...disallowed]);
+    const unknown = [...mentioned].filter((name) => !names.has(name)).sort();
+    const conflicts = [...allowed].filter((name) => disallowed.has(name)).sort();
+    return {
+      valid: unknown.length === 0 && conflicts.length === 0,
+      unknown,
+      conflicts,
+    };
+  }
+
   /** Stable serialization — same input always yields the same JSON (cache!). */
   serialize(policy?: ToolVisibilityPolicy): SerializedTool[] {
-    return this.list()
+    return this.catalog()
       .filter((tool) => isToolVisible(tool.name, policy))
-      .map((t) => ({
-        name: t.name,
-        description: t.description,
-        parameters: zodToJsonSchema(t.parameters, { $refStrategy: "none" }) as Record<
-          string,
-          unknown
-        >,
-      }));
+      .map(({ executable: _executable, ...tool }) => tool);
   }
 
   async execute(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
     const tool = this.tools.get(name);
-    if (!tool) return { error: `Unknown tool: ${name}` };
+    if (!tool) {
+      return {
+        error: {
+          code: "unknown_tool",
+          tool: name,
+          available: this.list().map((candidate) => candidate.name),
+        },
+      };
+    }
     const parsed = tool.parameters.safeParse(args);
     if (!parsed.success) return { error: `Invalid arguments for ${name}: ${parsed.error.message}` };
     try {
@@ -205,4 +241,14 @@ export function buildCoreTools(): ToolDef<any>[] {
       }),
     },
   ];
+}
+
+export function buildAgentToolRegistry(skills?: SkillSource): ToolRegistry {
+  const registry = new ToolRegistry();
+  for (const tool of buildCoreTools()) registry.register(tool);
+  if (skills?.index().length) {
+    registry.register(buildInvokeSkillTool(skills, registry));
+    registry.register(buildReadSkillResourceTool(skills));
+  }
+  return registry;
 }

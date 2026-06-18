@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { ToolDef } from "./types.js";
+import type { ToolRegistry } from "./toolRegistry.js";
+import type { ToolCatalogEntry, ToolDef, ToolVisibilityPolicy } from "./types.js";
 
 /**
  * Skill model. Skills are markdown files (SKILL.md) with frontmatter:
@@ -75,7 +76,7 @@ export interface SkillResourceRead {
  *   only the final text returns. The main conversation never sees the skill's
  *   working messages, so its prefix stays stable.
  */
-export function buildInvokeSkillTool(skills: SkillSource): ToolDef<any> {
+export function buildInvokeSkillTool(skills: SkillSource, registry: ToolRegistry): ToolDef<any> {
   return {
     name: "invoke_skill",
     description:
@@ -92,17 +93,37 @@ export function buildInvokeSkillTool(skills: SkillSource): ToolDef<any> {
       const skill = skills.find(args.skill_name);
       if (!skill) return { error: `Skill not found: ${args.skill_name}` };
       if (!skill.enabled) return { error: `Skill is disabled: ${args.skill_name}` };
+      const invocationStack = ctx.invocationStack ?? [];
+      if (invocationStack.includes(skill.name)) {
+        return {
+          error: {
+            code: "skill_invocation_cycle",
+            stack: [...invocationStack, skill.name],
+          },
+        };
+      }
+      if (invocationStack.length >= 4) {
+        return {
+          error: {
+            code: "skill_invocation_depth",
+            limit: 4,
+            stack: [...invocationStack, skill.name],
+          },
+        };
+      }
+      assertSkillToolContract(skill, registry);
 
       const instructions = await renderSkillPackageInstructionsAsync(
         skill,
         args.arguments,
         ctx.runSkillShellCommand,
+        registry.catalog(),
       );
 
       const activation = skillActivationOptions(skill);
 
       if (skill.execution === "subagent") {
-        const result = await ctx.runSubagent(instructions, args.task, activation);
+        const result = await ctx.runSubagent(instructions, args.task, activation, skill.name);
         return { skill: skill.name, mode: "subagent", result };
       }
 
@@ -122,7 +143,7 @@ export function skillActivationOptions(skill: Skill) {
   };
 }
 
-function skillToolPolicy(skill: Skill) {
+export function skillToolPolicy(skill: Skill): ToolVisibilityPolicy | undefined {
   const hasToolPolicy =
     !!skill.allowedTools?.length || !!skill.disallowedTools?.length || !!skill.resources;
   if (!hasToolPolicy) {
@@ -134,6 +155,17 @@ function skillToolPolicy(skill: Skill) {
     disallowed: skill.disallowedTools,
     always,
   };
+}
+
+export function assertSkillToolContract(
+  skill: Skill,
+  registry: Pick<ToolRegistry, "validatePolicy">,
+): void {
+  const validation = registry.validatePolicy(skillToolPolicy(skill));
+  if (validation.valid) return;
+  throw new Error(
+    `invalid_skill_tool_contract:${skill.name}: unknown=${validation.unknown.join(",")}; conflicts=${validation.conflicts.join(",")}`,
+  );
 }
 
 export function buildReadSkillResourceTool(skills: SkillSource): ToolDef<any> {
@@ -160,11 +192,17 @@ export function buildReadSkillResourceTool(skills: SkillSource): ToolDef<any> {
   };
 }
 
-export function renderSkillPackageInstructions(skill: Skill, argumentsText?: string): string {
+export function renderSkillPackageInstructions(
+  skill: Skill,
+  argumentsText?: string,
+  toolCatalog?: ToolCatalogEntry[],
+): string {
   const instructions = renderSkillInstructions(skill, argumentsText);
   const sections = [`# ${skill.name}`, instructions];
   const packageContext = skillPackageContext(skill);
   if (packageContext) sections.splice(1, 0, packageContext);
+  const toolContext = skillToolContext(skill, toolCatalog);
+  if (toolContext) sections.splice(1, 0, toolContext);
   return sections.filter(Boolean).join("\n\n");
 }
 
@@ -172,8 +210,9 @@ export async function renderSkillPackageInstructionsAsync(
   skill: Skill,
   argumentsText?: string,
   runShellCommand?: SkillShellCommandRunner,
+  toolCatalog?: ToolCatalogEntry[],
 ): Promise<string> {
-  const rendered = renderSkillPackageInstructions(skill, argumentsText);
+  const rendered = renderSkillPackageInstructions(skill, argumentsText, toolCatalog);
   return expandDynamicShellContext(rendered, skill, runShellCommand);
 }
 
@@ -339,6 +378,31 @@ function skillPackageContext(skill: Skill): string {
 
   if (lines.length === 0) return "";
   return ["## Skill Package", ...lines].join("\n");
+}
+
+function skillToolContext(skill: Skill, catalog: ToolCatalogEntry[] | undefined): string {
+  if (!catalog) return "";
+  const policy = skillToolPolicy(skill);
+  const tools = catalog.filter((tool) => isToolVisible(tool.name, policy));
+  if (tools.length === 0) return "";
+  const lines = ["## Available Tools", "", "Only call tools listed in this section."];
+  for (const tool of tools) {
+    lines.push(
+      "",
+      `### \`${tool.name}\``,
+      tool.description,
+      `Parameters: ${JSON.stringify(tool.parameters)}`,
+    );
+  }
+  return lines.join("\n");
+}
+
+function isToolVisible(name: string, policy: ToolVisibilityPolicy | undefined): boolean {
+  if (!policy) return true;
+  const allowed = new Set([...(policy.allowed ?? []), ...(policy.always ?? [])]);
+  const disallowed = new Set(policy.disallowed ?? []);
+  if (allowed.size > 0 && !allowed.has(name)) return false;
+  return !disallowed.has(name);
 }
 
 function appendResourceList(lines: string[], label: string, files: string[]): void {

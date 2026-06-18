@@ -2,6 +2,13 @@
 
 ## 2026-06-18
 
+- Aligned the complete built-in skill library with the live agent tool registry: every skill now
+  declares canonical tools and valid object-shaped calls, activated prompts receive catalog-derived
+  schemas, invalid external contracts are excluded from model invocation with diagnostics, and
+  repository checks prevent obsolete names or parameter shapes from returning.
+- Unified main and isolated skill execution around callable registry tools, including multi-round
+  isolated tool use, per-turn policy reset across consecutive/restored conversations, structured
+  unknown-tool errors, and recursion/depth protection for nested skill invocation.
 - Added a project-change event stream for background task results: task lifecycle changes now
   map to shared refresh domains and the project shell subscribes once to invalidate affected UI
   queries immediately when worker-generated text, assets, images, videos, or audio are persisted.

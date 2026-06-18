@@ -11,6 +11,7 @@ import {
 } from "./compressor.js";
 import type { SkillSource } from "./skills.js";
 import {
+  assertSkillToolContract,
   buildInvokeSkillTool,
   buildReadSkillResourceTool,
   frameInjection,
@@ -18,6 +19,7 @@ import {
   skillActivationOptions,
 } from "./skills.js";
 import type { FrozenPrompt } from "./systemPrompt.js";
+import { runToolLoop } from "./toolLoop.js";
 import type { ToolRegistry } from "./toolRegistry.js";
 import type {
   AgentMessage,
@@ -125,8 +127,10 @@ export class AgentSession {
     this.llmTimeoutMs = opts.llmTimeoutMs ?? 180_000;
     this.onEvent = opts.onEvent;
 
-    if (this.skills.index().length > 0) {
-      this.tools.register(buildInvokeSkillTool(this.skills));
+    if (this.skills.index().length > 0 && !this.tools.get("invoke_skill")) {
+      this.tools.register(buildInvokeSkillTool(this.skills, this.tools));
+    }
+    if (this.skills.index().length > 0 && !this.tools.get("read_skill_resource")) {
       this.tools.register(buildReadSkillResourceTool(this.skills));
     }
     this.messages = [{ role: "system", content: this.prompt.text }];
@@ -462,12 +466,18 @@ export class AgentSession {
     const skill = this.skills.find(request.name);
     if (!skill?.enabled || skill.userInvocable === false) return;
 
-    const instructions = await renderSkillPackageInstructionsAsync(skill, request.argumentsText);
+    assertSkillToolContract(skill, this.tools);
+    const instructions = await renderSkillPackageInstructionsAsync(
+      skill,
+      request.argumentsText,
+      undefined,
+      this.tools.catalog(),
+    );
     const options = skillActivationOptions(skill);
     const task = request.task || userText;
 
     if (skill.execution === "subagent") {
-      const result = await this.runSkillSubagent(instructions, task, options);
+      const result = await this.runSkillSubagent(instructions, task, options, [skill.name]);
       this.messages.push({
         role: "user",
         content: `Skill '${skill.name}' subagent result:\n${result}`,
@@ -484,29 +494,32 @@ export class AgentSession {
     instructions: string,
     task: string,
     options?: SkillActivationOptions,
+    invocationStack: string[] = [],
   ): Promise<string> {
     const timeout = createTurnTimeout(this.llmTimeoutMs, this.turnSignal);
-    let response: LlmResponse;
+    let result: { text: string; messages: AgentMessage[] };
     try {
-      response = await Promise.race([
-        this.llm.call({
-          system: instructions,
-          messages: [{ role: "user", content: task }],
-          tools: [],
-          model: options?.model ?? this.subagentModel ?? this.model,
-          effort: options?.effort,
-          abortSignal: timeout.signal,
-        }),
-        timeout.promise,
-      ]);
+      result = await runToolLoop({
+        system: instructions,
+        messages: [{ role: "user", content: task }],
+        registry: this.tools,
+        context: this.toolContext(invocationStack),
+        policy: options?.tools,
+        model: options?.model ?? this.subagentModel ?? this.model,
+        effort: options?.effort,
+        maxRounds: this.maxToolRounds,
+        scope: "isolated-skill",
+        call: (input) =>
+          Promise.race([this.llm.call({ ...input, abortSignal: timeout.signal }), timeout.promise]),
+      });
     } finally {
       timeout.dispose();
     }
-    await this.captureAssistantText(response.text);
-    return response.text;
+    await this.captureAssistantText(result.text);
+    return result.text;
   }
 
-  private toolContext(): ToolContext {
+  private toolContext(invocationStack: string[] = []): ToolContext {
     return {
       projectId: this.projectId,
       sessionId: this.sessionId,
@@ -514,10 +527,16 @@ export class AgentSession {
       enqueueInjection: (instructions, task, options) => {
         this.pendingInjections.push({ instructions, task, options });
       },
-      runSubagent: async (systemPrompt, task, options) => {
+      invocationStack,
+      runSubagent: async (systemPrompt, task, options, skillName) => {
         // Isolated sub-session: fresh history, no core tools beyond state
         // reads, nothing leaks back into the main conversation.
-        return this.runSkillSubagent(systemPrompt, task, options);
+        return this.runSkillSubagent(
+          systemPrompt,
+          task,
+          options,
+          skillName ? [...invocationStack, skillName] : invocationStack,
+        );
       },
     };
   }
