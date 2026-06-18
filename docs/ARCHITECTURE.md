@@ -146,19 +146,21 @@ bindings in `model_bindings`, ComfyUI workflow API files in `comfy_api_files`).
 The UI exposes one unified Settings popup with internal left-side section navigation: Project ·
 Model Connections · Model Services · Agent. Model connections render as compact rows (name +
 description on one line, expandable for inputs/test/models). Model selection is two-level:
-provider first, then that provider's models — for ComfyUI the second level lists the registered
+provider first, then that provider's models — for local workflow providers the second level lists the registered
 workflow API files (multiple supported; values `comfyui-image:<fileId>` / `comfyui-video:<fileId>`).
 The sidebar shows small connection indicators (text/image/video/tts) under the language switcher;
-local servers (LM Studio via `/models`, ComfyUI via `/system_stats`) are live-pinged green/red,
-remote API providers show amber "configured" without burning quota.
+each indicator resolves the same project default or global model binding that a task of that kind
+would use, then reports that provider's cached health. Local compatible text endpoints are
+normalized to their versioned API root before `/models` checks, local workflow servers use their
+stats endpoint, and remote API providers show amber "configured" without burning quota.
 
 ## Providers (packages/providers)
 
-Declarative, Zod-validated provider configs — **no arbitrary vendor code execution**. Each
+Declarative, Zod-validated provider configs — **no arbitrary provider code execution**. Each
 provider declares inputs (apiKey, baseUrl …), models with capability tags, and request mappings
-chosen from a closed set of built-in transport strategies. Text models bridge through the Vercel
-AI SDK (OpenAI-compatible, Anthropic, DeepSeek, Kimi/Moonshot, OpenRouter). Image/video/TTS
-adapters implement submit/poll/fetch with unified task states.
+chosen from a closed set of built-in transport strategies. Text models bridge through the shared
+chat SDK adapters using compatible and native transports. Image/video/TTS adapters implement
+submit/poll/fetch with unified task states.
 
 Video prompt builders translate the structured `videoDesc` into model-specific formats:
 multi-reference-image, first-frame, first+last-frame, Seedance 2.0, Wan 2.6 single-image
@@ -183,6 +185,9 @@ state machine (queued → generating → succeeded/failed + error reason). Text 
 extraction) call the configured text model through the same usage-recording LLM client the agent
 uses; image/video workers run on generic async-job providers (submit + poll); unsupported
 capabilities fail fast with an actionable reason rather than leaving tasks pending.
+Workers that require strict structured output and already perform their own repair pass, such as
+chapter-outline generation, opt out of scheduler-level retries so one malformed result does not
+fan out into repeated long model calls.
 
 Task state changes publish project-change events from the server process. The web host maps the
 finished task type and related object back to shared `ProjectChange` domains, then broadcasts the
@@ -207,7 +212,9 @@ strip above the input.
 `/api/projects/:id/agent/stream` runs one `AgentSession` turn and emits the data-stream protocol:
 reasoning deltas (`g:`), text deltas (`0:`), tool call/result parts, a usage annotation, and
 `sync` data items whenever a state-writing tool finishes so the host page re-pulls structured
-content mid-stream. The server session is the durable source of truth: as soon as a turn starts,
+content mid-stream. If a client or provider falls back to a final assistant-text event, the route
+must still serialize it as a text stream part so the UI does not silently drop the answer. The
+server session is the durable source of truth: as soon as a turn starts,
 the submitted user message is saved, the conversation title is derived, and the session becomes
 the project's active conversation so window or route switches return to the in-progress turn.
 Failed, timed-out, aborted, or partially streamed turns keep the submitted user message and any

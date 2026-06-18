@@ -2,6 +2,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import type { LanguageModel } from "ai";
+import { providerBaseUrl } from "./baseUrl.js";
 import { specializeDefForModel } from "./specialize.js";
 
 /**
@@ -17,7 +18,7 @@ export function resolveTextModel(
   // its image/video models; specialize to this model before reading either.
   const def = specializeDefForModel(providerDef, modelName);
   const apiKey = config.inputValues.apiKey ?? "";
-  const baseUrl = config.inputValues.baseUrl || def.endpoints.baseUrl;
+  const baseUrl = providerBaseUrl(def, config);
 
   switch (def.transport) {
     case "anthropic": {

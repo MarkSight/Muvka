@@ -73,6 +73,7 @@ export function enqueueChapterOutlineGenerationResult(
     model: defaultModelRefForKind(db, projectId, "text"),
     description: `${novel.append ? "Extend" : "Generate"} chapter outline: ${novel.title}`,
     payload: { append: novel.append, count: novel.count },
+    maxRetries: 0,
   });
 }
 

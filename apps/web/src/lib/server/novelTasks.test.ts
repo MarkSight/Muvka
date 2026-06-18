@@ -120,4 +120,30 @@ describe("novel text task enqueuing", () => {
     expect(outlineTask.model).toBe("deepseek::deepseek-chat");
     expect(writingTask.model).toBe("deepseek::deepseek-chat");
   });
+
+  it("does not retry chapter outline tasks at the scheduler layer", () => {
+    const db = makeDb();
+    db.insert(users)
+      .values({ id: "usr_1", name: "Mark", passwordHash: "hash", locale: "zh", createdAt: 1 })
+      .run();
+    db.insert(projects)
+      .values({
+        id: "prj_1",
+        userId: "usr_1",
+        name: "Novel",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    const taskCenter = new TaskCenter(db);
+
+    const task = enqueueChapterOutlineGeneration(db, taskCenter, "prj_1", {
+      id: "novel_1",
+      title: "Novel",
+      append: false,
+      count: 12,
+    });
+
+    expect(task.maxRetries).toBe(0);
+  });
 });

@@ -94,4 +94,29 @@ describe("discoverProviderModels", () => {
       },
     ]);
   });
+
+  it("normalizes local OpenAI-compatible roots to the versioned API path", async () => {
+    const calls: string[] = [];
+    const fetchFn: typeof fetch = async (url) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ data: [{ id: "local-model" }] }), { status: 200 });
+    };
+
+    await discoverProviderModels(
+      {
+        ...openaiCompatibleDef,
+        id: "lmstudio",
+        endpoints: { ...openaiCompatibleDef.endpoints, baseUrl: "http://127.0.0.1:1234/v1" },
+      },
+      {
+        ...config,
+        providerId: "lmstudio",
+        inputValues: { baseUrl: "http://127.0.0.1:1234" },
+      },
+      "text",
+      fetchFn,
+    );
+
+    expect(calls).toEqual(["http://127.0.0.1:1234/v1/models"]);
+  });
 });

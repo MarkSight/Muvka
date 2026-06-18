@@ -1,4 +1,5 @@
 export * from "./registry.js";
+export * from "./baseUrl.js";
 export * from "./builtin.js";
 export * from "./specialize.js";
 export * from "./vendorVideo.js";

@@ -2,10 +2,20 @@
 
 ## 2026-06-18
 
+- Restored the chat/runtime contracts after the dialog regressions: assistant final-text fallback
+  events are forwarded through the same data-stream text channel as deltas, the composer controls
+  are kept on one compact action row, the submitted-turn spinner remains visible for the full
+  stream, project connection dots resolve the actual project/default provider instead of the first
+  enabled provider, local compatible text endpoints are normalized before `/models` checks and
+  model calls, and chapter-outline tasks avoid scheduler-level retry fan-out after their own repair
+  attempt.
 - Normalized the tracked text baseline to LF while retaining CRLF for Windows scripts, added an
   executable repository policy check over working-tree bytes, and made lint part of the standard
   local and release validation gate so platform Git settings cannot silently reintroduce formatter
   failures.
+- Added a reusable repository line-ending normalizer to the submit and validation workflows so the
+  formatter baseline is repaired before lint/tests on macOS and Windows while preserving CRLF for
+  Windows launcher scripts.
 - Aligned the complete built-in skill library with the live agent tool registry: every skill now
   declares canonical tools and valid object-shaped calls, activated prompts receive catalog-derived
   schemas, invalid external contracts are excluded from model invocation with diagnostics, and

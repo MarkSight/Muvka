@@ -17,10 +17,10 @@ export function shouldRenderMarkdownForTextPart({
 
 export function shouldShowThinkingStatus({
   streaming,
-  lastRole,
+  lastRole: _lastRole,
 }: {
   streaming: boolean;
   lastRole?: string;
 }): boolean {
-  return streaming && lastRole !== "assistant";
+  return streaming;
 }

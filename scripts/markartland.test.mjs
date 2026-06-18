@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -13,6 +13,7 @@ import {
   shouldSkipWebStart,
   terminateProcessTree,
 } from "./markartland.mjs";
+import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 import {
   electronBin,
   electronSpawnOptions,
@@ -224,4 +225,22 @@ test("registers SIGHUP cleanup on macOS without killing the menu process", () =>
   handlers.get("SIGHUP")();
 
   assert.deepEqual(calls, [["cleanup"]]);
+});
+
+test("normalizes tracked text files to the repository line-ending policy", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-eol-"));
+  await mkdir(join(rootDir, "tools"), { recursive: true });
+  await writeFile(join(rootDir, "README.md"), "one\r\ntwo\r\n");
+  await writeFile(join(rootDir, "tools", "run.cmd"), "echo one\necho two\n");
+
+  normalizeTrackedTextFileLineEndings({
+    rootDir,
+    trackedFiles: () => ["README.md", "tools/run.cmd"],
+  });
+
+  assert.equal(await readFile(join(rootDir, "README.md"), "utf8"), "one\ntwo\n");
+  assert.equal(
+    await readFile(join(rootDir, "tools", "run.cmd"), "utf8"),
+    "echo one\r\necho two\r\n",
+  );
 });

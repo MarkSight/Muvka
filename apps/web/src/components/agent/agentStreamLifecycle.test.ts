@@ -23,4 +23,11 @@ describe("agent stream lifecycle", () => {
     expect(component).toContain('method: "DELETE"');
     expect(component).toContain("onStop={cancelAgentTurn}");
   });
+
+  it("forwards final assistant text events when a client cannot stream deltas", () => {
+    const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
+
+    expect(route).toContain('case "assistant_text"');
+    expect(route).toContain('formatDataStreamPart("text", event.text)');
+  });
 });

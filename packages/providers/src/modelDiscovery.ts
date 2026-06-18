@@ -1,4 +1,5 @@
 import type { ModelKind, ProviderConfig, ProviderDef } from "@markartland/shared";
+import { providerBaseUrl } from "./baseUrl.js";
 
 export interface DiscoveredProviderModel {
   kind: ModelKind;
@@ -21,7 +22,7 @@ export async function discoverProviderModels(
     return staticModels(def, kind);
   }
 
-  const baseUrl = (config?.inputValues.baseUrl || def.endpoints.baseUrl).replace(/\/+$/, "");
+  const baseUrl = providerBaseUrl(def, config);
   if (!baseUrl) return staticModels(def, kind);
 
   try {

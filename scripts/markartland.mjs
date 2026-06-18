@@ -7,6 +7,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { isManagedDocumentPath, mergeDocuments } from "./document-merge.mjs";
+import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_PORT = process.env.MARKARTLAND_PORT ?? "4520";
@@ -439,6 +440,11 @@ async function createWorkBranch(topicArg) {
 
 function validateWorkspace() {
   ensureDependencies();
+  const normalized = normalizeTrackedTextFileLineEndings({ rootDir: ROOT_DIR });
+  if (normalized.length) {
+    console.log(`Normalized repository line endings: ${normalized.length} file(s)`);
+  }
+  pnpm(["lint"]);
   pnpm(["typecheck"]);
   pnpm(["test"]);
   pnpm(["build"]);

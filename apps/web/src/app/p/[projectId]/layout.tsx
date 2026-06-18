@@ -206,9 +206,11 @@ function ConnectionDots({ projectId }: { projectId: string }) {
   const activity = useSyncExternalStore(subscribeActivity, activitySnapshot, activitySnapshot);
   const hasLocalActivity = Object.values(activity).some((count) => count > 0);
   const status = useQuery({
-    queryKey: ["connections"],
+    queryKey: ["connections", projectId],
     queryFn: () =>
-      api<{ connections: Record<string, ConnectionStatus | null> }>("/api/status/connections"),
+      api<{ connections: Record<string, ConnectionStatus | null> }>(
+        `/api/status/connections?projectId=${projectId}`,
+      ),
     refetchInterval: hasLocalActivity ? 12000 : 30000,
   });
   const tasks = useQuery({

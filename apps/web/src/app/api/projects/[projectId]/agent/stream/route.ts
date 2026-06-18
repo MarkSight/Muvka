@@ -145,6 +145,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           case "assistant_delta":
             safeWrite(() => writer.write(formatDataStreamPart("text", event.text)));
             break;
+          case "assistant_text":
+            safeWrite(() => writer.write(formatDataStreamPart("text", event.text)));
+            break;
           case "reasoning_delta":
             safeWrite(() => writer.write(formatDataStreamPart("reasoning", event.text)));
             break;

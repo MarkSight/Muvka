@@ -820,7 +820,7 @@ function ChatInput({
           }
         }}
       />
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-nowrap items-center gap-2 overflow-hidden">
         <input
           ref={fileRef}
           type="file"
@@ -852,26 +852,24 @@ function ChatInput({
           <AtSign size={14} />
         </button>
         {usageStrip && <div className="min-w-0 flex-1 overflow-hidden">{usageStrip}</div>}
-        <div className="flex w-full min-w-0 items-center gap-2">
-          {modelPicker && <div className="min-w-0 flex-1">{modelPicker}</div>}
-          {streaming ? (
-            <button
-              type="button"
-              className="btn inline-flex min-w-16 shrink-0 items-center gap-1.5 whitespace-nowrap"
-              onClick={onStop}
-            >
-              <Square size={12} /> {t.stop}
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className="btn min-w-16 shrink-0 whitespace-nowrap"
-              disabled={!input.trim() && !files?.length}
-            >
-              {t.send}
-            </button>
-          )}
-        </div>
+        {modelPicker && <div className="min-w-36 max-w-[48%] flex-1">{modelPicker}</div>}
+        {streaming ? (
+          <button
+            type="button"
+            className="btn inline-flex min-w-16 shrink-0 items-center gap-1.5 whitespace-nowrap"
+            onClick={onStop}
+          >
+            <Square size={12} /> {t.stop}
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="btn min-w-16 shrink-0 whitespace-nowrap"
+            disabled={!input.trim() && !files?.length}
+          >
+            {t.send}
+          </button>
+        )}
       </div>
     </form>
   );

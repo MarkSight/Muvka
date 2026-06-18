@@ -17,9 +17,8 @@ describe("AgentConversation layout", () => {
     );
     expect(chatInputCall).toContain("usageStrip=");
     expect(chatInputCall).toContain("modelPicker=");
-    expect(chatInput).not.toContain("flex-nowrap items-center gap-2 overflow-hidden");
-    expect(chatInput).toContain("flex-wrap");
-    expect(chatInput).toContain("w-full min-w-0");
+    expect(chatInput).toContain("flex-nowrap items-center gap-2 overflow-hidden");
+    expect(chatInput).not.toContain("flex w-full min-w-0 items-center gap-2");
     expect(chatInput).toContain("min-w-16 shrink-0 whitespace-nowrap");
     expect(chatInput.indexOf("{usageStrip}")).toBeGreaterThan(-1);
     expect(chatInput.indexOf("{modelPicker}")).toBeGreaterThan(-1);

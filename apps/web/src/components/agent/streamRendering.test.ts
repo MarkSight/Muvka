@@ -18,7 +18,7 @@ describe("agent stream rendering", () => {
 
   it("keeps the thinking indicator visible after early stream data but before assistant text", () => {
     expect(shouldShowThinkingStatus({ streaming: true, lastRole: "user" })).toBe(true);
-    expect(shouldShowThinkingStatus({ streaming: true, lastRole: "assistant" })).toBe(false);
+    expect(shouldShowThinkingStatus({ streaming: true, lastRole: "assistant" })).toBe(true);
     expect(shouldShowThinkingStatus({ streaming: false, lastRole: "user" })).toBe(false);
   });
 });

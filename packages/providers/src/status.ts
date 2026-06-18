@@ -1,4 +1,5 @@
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import { providerBaseUrl } from "./baseUrl.js";
 
 export type ConnectionState = "connected" | "disconnected" | "unknown";
 
@@ -26,7 +27,7 @@ export async function checkConnection(
   timeoutMs = 10000,
 ): Promise<ConnectionStatus> {
   const base = { providerId: def.id, providerName: def.name };
-  const baseUrl = (config.inputValues.baseUrl || def.endpoints.baseUrl).replace(/\/$/, "");
+  const baseUrl = providerBaseUrl(def, config);
 
   async function ping(url: string, headers?: Record<string, string>): Promise<ConnectionStatus> {
     try {
