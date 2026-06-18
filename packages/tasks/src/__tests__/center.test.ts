@@ -52,6 +52,29 @@ describe("TaskCenter", () => {
     expect(done?.endTime).not.toBeNull();
   });
 
+  it("notifies when task state changes after worker completion", async () => {
+    const events: { type: string; task: TaskRow }[] = [];
+    const center = new TaskCenter(makeDb(), {
+      onTaskChange: (event) => events.push(event),
+    });
+    center.registerWorker("chapter_writing", async () => {});
+
+    const task = center.create({
+      projectId: "p1",
+      type: "chapter_writing",
+      relatedObject: { kind: "chapter", id: "chp_1" },
+    });
+
+    await center.tick();
+
+    expect(events.map((event) => [event.type, event.task.state])).toEqual([
+      ["created", "pending"],
+      ["updated", "running"],
+      ["updated", "succeeded"],
+    ]);
+    expect(events.at(-1)?.task.id).toBe(task.id);
+  });
+
   it("retries up to maxRetries then fails with the reason", async () => {
     const center = new TaskCenter(makeDb());
     let attempts = 0;

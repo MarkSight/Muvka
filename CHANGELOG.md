@@ -2,6 +2,12 @@
 
 ## 2026-06-18
 
+- Added a project-change event stream for background task results: task lifecycle changes now
+  map to shared refresh domains and the project shell subscribes once to invalidate affected UI
+  queries immediately when worker-generated text, assets, images, videos, or audio are persisted.
+- Aligned macOS launcher cleanup with Windows: desktop startup now runs the spawned web server in
+  its own process group and clears that group on shell exit, including Terminal window close,
+  without changing the web build/start flow.
 - Changed storyboard asset mentions from raw `@[asset:...]` tokens to resolved asset names in the
   production table and panel, while preserving the normalized storyboard-asset links as the source
   of reference order and tolerating stale stored asset kinds during label lookup.

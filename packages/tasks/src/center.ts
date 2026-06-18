@@ -26,6 +26,13 @@ export interface CreateTaskResult {
  */
 export type TaskWorker = (task: TaskRow, signal: AbortSignal) => Promise<void>;
 
+export type TaskChangeEventType = "created" | "updated";
+
+export interface TaskChangeEvent {
+  type: TaskChangeEventType;
+  task: TaskRow;
+}
+
 /**
  * Scheduling policy the host app injects so the (pure, db-only) center can make
  * provider-pool decisions without importing the provider registry. Every method
@@ -56,6 +63,7 @@ export interface TaskCenterOptions {
   /** concurrency for the shared local pool (tasks whose poolKey is null) */
   localConcurrency?: number;
   policy?: Partial<PoolPolicy>;
+  onTaskChange?: (event: TaskChangeEvent) => void;
 }
 
 /** Internal pool id for tasks with no provider pool (export, unresolved, …). */
@@ -127,7 +135,9 @@ export class TaskCenter {
       createdAt: now(),
     };
     this.db.insert(tasks).values(row).run();
-    return this.get(row.id) as TaskRow;
+    const task = this.get(row.id) as TaskRow;
+    this.notifyTaskChange("created", task);
+    return task;
   }
 
   /**
@@ -162,7 +172,9 @@ export class TaskCenter {
       .set({ state: "pending", failureReason: null, retryCount: task.retryCount + 1 })
       .where(eq(tasks.id, id))
       .run();
-    return this.get(id);
+    const updated = this.get(id);
+    if (updated) this.notifyTaskChange("updated", updated);
+    return updated;
   }
 
   /**
@@ -173,6 +185,8 @@ export class TaskCenter {
     const task = this.get(id);
     if (!task || task.state === "succeeded" || task.state === "cancelled") return;
     this.db.update(tasks).set({ state: "cancelled", endTime: now() }).where(eq(tasks.id, id)).run();
+    const updated = this.get(id);
+    if (updated) this.notifyTaskChange("updated", updated);
     this.inFlight.get(id)?.controller.abort();
   }
 
@@ -334,6 +348,8 @@ export class TaskCenter {
       .set({ state: "running", startTime: now() })
       .where(eq(tasks.id, task.id))
       .run();
+    const running = this.get(task.id);
+    if (running) this.notifyTaskChange("updated", running);
     try {
       await worker({ ...task, state: "running" }, controller.signal);
       if (controller.signal.aborted) {
@@ -345,6 +361,8 @@ export class TaskCenter {
           .set({ state: "succeeded", endTime: now() })
           .where(eq(tasks.id, task.id))
           .run();
+        const succeeded = this.get(task.id);
+        if (succeeded) this.notifyTaskChange("updated", succeeded);
       }
     } catch (err) {
       if (controller.signal.aborted) {
@@ -361,6 +379,8 @@ export class TaskCenter {
     const current = this.get(id);
     if (!current || current.state === "succeeded") return;
     this.db.update(tasks).set({ state: "cancelled", endTime: now() }).where(eq(tasks.id, id)).run();
+    const updated = this.get(id);
+    if (updated) this.notifyTaskChange("updated", updated);
   }
 
   private failOrRetry(id: string, reason: string): void {
@@ -374,13 +394,21 @@ export class TaskCenter {
         .set({ state: "pending", retryCount: retryCount + 1, failureReason: reason })
         .where(eq(tasks.id, id))
         .run();
+      const updated = this.get(id);
+      if (updated) this.notifyTaskChange("updated", updated);
     } else {
       this.db
         .update(tasks)
         .set({ state: "failed", endTime: now(), failureReason: reason })
         .where(eq(tasks.id, id))
         .run();
+      const updated = this.get(id);
+      if (updated) this.notifyTaskChange("updated", updated);
     }
+  }
+
+  private notifyTaskChange(type: TaskChangeEventType, task: TaskRow): void {
+    this.options.onTaskChange?.({ type, task });
   }
 }
 

@@ -7,6 +7,8 @@ import test from "node:test";
 import {
   electronInstallEnv,
   electronInstallState,
+  installShellExitCleanup,
+  pnpmSpawnOptions,
   resolvePnpmCommand,
   shouldSkipWebStart,
   terminateProcessTree,
@@ -171,16 +173,58 @@ test("terminates the spawned web process tree on Windows", () => {
 });
 
 test("terminates spawned process directly outside Windows", () => {
-  let killed = false;
+  const killed = [];
   const child = {
     killed: false,
     pid: 1234,
-    kill: () => {
-      killed = true;
-    },
+    kill: () => killed.push(["child.kill"]),
   };
 
-  terminateProcessTree(child, { platform: "linux" });
+  terminateProcessTree(child, {
+    platform: "darwin",
+    killProcess: (pid, signal) => killed.push([pid, signal]),
+  });
 
-  assert.equal(killed, true);
+  assert.deepEqual(killed, [[-1234, "SIGTERM"]]);
+});
+
+test("spawns pnpm in its own process group on macOS", () => {
+  assert.deepEqual(pnpmSpawnOptions({ platform: "darwin", shell: false }), {
+    cwd: process.cwd(),
+    env: process.env,
+    stdio: "inherit",
+    shell: false,
+    detached: true,
+  });
+});
+
+test("keeps pnpm spawn attached on Windows because taskkill owns tree cleanup", () => {
+  assert.deepEqual(pnpmSpawnOptions({ platform: "win32", shell: false }), {
+    cwd: process.cwd(),
+    env: process.env,
+    stdio: "inherit",
+    shell: false,
+    detached: false,
+  });
+});
+
+test("registers SIGHUP cleanup on macOS shell exit", () => {
+  const calls = [];
+  const handlers = new Map();
+  const processLike = {
+    pid: 4321,
+    once: (signal, handler) => handlers.set(signal, handler),
+    kill: (pid, signal) => calls.push(["kill", pid, signal]),
+  };
+
+  installShellExitCleanup(() => calls.push(["cleanup"]), {
+    platform: "darwin",
+    processLike,
+  });
+  handlers.get("SIGHUP")();
+
+  assert.deepEqual(calls, [
+    ["cleanup"],
+    ["kill", 4321, "SIGHUP"],
+  ]);
 });

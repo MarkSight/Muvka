@@ -131,23 +131,54 @@ function pnpm(args) {
 function spawnPnpm(args) {
   const [command, commandArgs, options] = resolvePnpmCommand(args);
   return spawn(command, commandArgs, {
+    ...pnpmSpawnOptions({ shell: options.shell }),
     cwd: ROOT_DIR,
-    env: process.env,
-    stdio: "inherit",
-    shell: options.shell,
   });
 }
 
 export function terminateProcessTree(
   child,
-  { platform = process.platform, runCommand = run } = {},
+  { platform = process.platform, runCommand = run, killProcess = process.kill } = {},
 ) {
   if (!child || child.killed || !child.pid) return;
   if (platform === "win32") {
     runCommand("taskkill", ["/PID", String(child.pid), "/T", "/F"], { allowFailure: true });
     return;
   }
-  child.kill();
+  try {
+    killProcess(-child.pid, "SIGTERM");
+  } catch {
+    child.kill();
+  }
+}
+
+export function pnpmSpawnOptions({
+  platform = process.platform,
+  shell = false,
+  cwd = process.cwd(),
+  env = process.env,
+} = {}) {
+  return {
+    cwd,
+    env,
+    stdio: "inherit",
+    shell,
+    detached: platform !== "win32",
+  };
+}
+
+export function installShellExitCleanup(
+  cleanup,
+  { platform = process.platform, processLike = process } = {},
+) {
+  processLike.once("SIGINT", cleanup);
+  processLike.once("SIGTERM", cleanup);
+  if (platform !== "win32") {
+    processLike.once("SIGHUP", () => {
+      cleanup();
+      processLike.kill(processLike.pid, "SIGHUP");
+    });
+  }
 }
 
 export async function shouldSkipWebStart({
@@ -356,8 +387,7 @@ async function startDesktop() {
   const stopWeb = () => {
     terminateProcessTree(web);
   };
-  process.once("SIGINT", stopWeb);
-  process.once("SIGTERM", stopWeb);
+  installShellExitCleanup(stopWeb);
   try {
     await waitForWeb();
     pnpm(["--filter", "@markartland/desktop", "dev"]);

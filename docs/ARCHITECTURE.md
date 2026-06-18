@@ -144,6 +144,14 @@ extraction) call the configured text model through the same usage-recording LLM 
 uses; image/video workers run on generic async-job providers (submit + poll); unsupported
 capabilities fail fast with an actionable reason rather than leaving tasks pending.
 
+Task state changes publish project-change events from the server process. The web host maps the
+finished task type and related object back to shared `ProjectChange` domains, then broadcasts the
+changes over `/api/projects/:id/changes/stream`. The project shell keeps one event-stream
+subscription open and routes every event through the same query invalidation table used by agent
+`sync` data items, so LLM-generated text, extracted assets, rendered images, video prompts, videos,
+and audio become visible as soon as the worker persists them instead of waiting for page-specific
+poll intervals.
+
 ## Usage & billing
 
 Every billable call — agent chat turns, task workers, image/video/TTS jobs — is recorded into

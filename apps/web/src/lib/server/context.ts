@@ -3,7 +3,9 @@ import { TaskCenter } from "@markartland/tasks";
 import { startBackgroundWarmup } from "./backgroundWarmup";
 import { repairInvalidDefaultModelBindings } from "./defaultModels";
 import { measured } from "./perf";
+import { publishProjectChanges } from "./projectChangeEvents";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
+import { taskProjectChanges } from "./taskProjectChanges";
 import { registerWorkers } from "./workers";
 
 /**
@@ -39,6 +41,12 @@ export function serverContext(): ServerContext {
     pollMs: 1500,
     maxConcurrency: 16,
     policy: buildPoolPolicy(db),
+    onTaskChange: (event) => {
+      publishProjectChanges({
+        projectId: event.task.projectId,
+        changes: taskProjectChanges(db, event.task),
+      });
+    },
   });
   // Without registered workers the center polls forever and every task stays
   // "pending" — registration must happen before the loop starts.
