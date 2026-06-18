@@ -21,11 +21,15 @@ premise) directly into comic-drama form, skipping the chapter-event pipeline.
 
 ## Procedure
 
-1. Read the source from the `script` workspace or the user's message.
-2. Produce a compact skeleton (story core, 3–5 characters, act structure)
-   directly into the `skeleton` workspace.
-3. Write the adapted script into the `script` workspace using the same format
-   rules as the script-content skill.
+1. Read the source from the user's message, or if previous work exists, via:
+   - `read_project_state({ kind: "script_workspace", query: { kind: "skeleton" } })`
+   - `read_project_state({ kind: "script_episode", query: { episode: 1 } })`
+2. Produce a compact skeleton (story core, 3–5 characters, act structure) and save it using:
+   - `write_project_state({ kind: "script_workspace", data: { kind: "skeleton", content: "故事骨架内容" } })`
+   - Additionally, output the skeleton wrapped in `<storySkeleton>故事骨架内容</storySkeleton>` XML tags.
+3. Write the adapted script and save it using:
+   - `write_project_state({ kind: "script_episode", data: { episode: 1, name: "EP1: 标题", content: "剧本正文" } })`
+   - Additionally, output the script wrapped in `<scriptItem name="EP1: 标题">剧本正文</scriptItem>` XML tags.
 
 ## Constraints
 
