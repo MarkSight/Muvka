@@ -151,8 +151,7 @@ export function resolveAssetLabel(
   const preferredKind = assetKind === "derived_asset" ? "derived_asset" : "asset";
   return (
     catalog.find(
-      (item) =>
-        item.assetKind === preferredKind && (item.assetId === token || item.name === token),
+      (item) => item.assetKind === preferredKind && (item.assetId === token || item.name === token),
     ) ?? findCatalogItem(token, catalog)
   );
 }

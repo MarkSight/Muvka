@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   isManagedDocumentPath,
@@ -38,7 +38,7 @@ test("merges same-date changelog entries without duplicates", () => {
   const submitted = `${base}\n- Submitted change.\n- Existing.\n`;
   const merged = mergeDocuments({ path: "CHANGELOG.md", base, main, submitted });
   assert.equal(merged.match(/Existing\./g)?.length, 1);
-  assert.match(merged, /Main change\n  continues here\.[\s\S]*Submitted change\./);
+  assert.match(merged, /Main change\n {2}continues here\.[\s\S]*Submitted change\./);
 });
 
 test("keeps independent additions under the same design section", () => {

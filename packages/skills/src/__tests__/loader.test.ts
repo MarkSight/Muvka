@@ -300,7 +300,9 @@ describe("FileSkillSource", () => {
     expect(names).toHaveLength(48);
     expect(new Set(names).size).toBe(48);
     expect(source.index()).toHaveLength(43);
-    expect(source.diagnostics().filter((diagnostic) => diagnostic.severity === "error")).toEqual([]);
+    expect(source.diagnostics().filter((diagnostic) => diagnostic.severity === "error")).toEqual(
+      [],
+    );
   });
 
   it("loads cosmetically invalid skills leniently and records diagnostics", () => {

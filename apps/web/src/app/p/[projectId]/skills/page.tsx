@@ -431,7 +431,8 @@ function SkillTree({
         const hasChildren = node.children.length > 0;
         const expanded = visibleSkillTreeChildren(node.id, expandedNodes, filtering);
         const showToggle =
-          !!skill && isSkillToggleVisible({ type: node.type, isOverview: node.type === "overview" });
+          !!skill &&
+          isSkillToggleVisible({ type: node.type, isOverview: node.type === "overview" });
         return (
           <div key={node.id}>
             <div

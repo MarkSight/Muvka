@@ -1,5 +1,5 @@
-import { subscribeProjectChanges } from "@/lib/server/projectChangeEvents";
 import { requireProject } from "@/lib/server/guard";
+import { subscribeProjectChanges } from "@/lib/server/projectChangeEvents";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";

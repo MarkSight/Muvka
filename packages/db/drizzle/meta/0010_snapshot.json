@@ -93,9 +93,7 @@
       "indexes": {
         "sessions_project_idx": {
           "name": "sessions_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },
@@ -236,16 +234,12 @@
       "indexes": {
         "assets_project_idx": {
           "name": "assets_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         },
         "assets_type_idx": {
           "name": "assets_type_idx",
-          "columns": [
-            "type"
-          ],
+          "columns": ["type"],
           "isUnique": false
         }
       },
@@ -326,9 +320,7 @@
       "indexes": {
         "audio_bind_project_idx": {
           "name": "audio_bind_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },
@@ -442,24 +434,17 @@
       "indexes": {
         "events_chapter_order_unique": {
           "name": "events_chapter_order_unique",
-          "columns": [
-            "chapter_id",
-            "ord"
-          ],
+          "columns": ["chapter_id", "ord"],
           "isUnique": true
         },
         "events_project_idx": {
           "name": "events_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         },
         "events_chapter_idx": {
           "name": "events_chapter_idx",
-          "columns": [
-            "chapter_id"
-          ],
+          "columns": ["chapter_id"],
           "isUnique": false
         }
       },
@@ -468,12 +453,8 @@
           "name": "chapter_events_chapter_id_chapters_id_fk",
           "tableFrom": "chapter_events",
           "tableTo": "chapters",
-          "columnsFrom": [
-            "chapter_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["chapter_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -585,24 +566,17 @@
       "indexes": {
         "chapters_novel_order_unique": {
           "name": "chapters_novel_order_unique",
-          "columns": [
-            "novel_id",
-            "idx"
-          ],
+          "columns": ["novel_id", "idx"],
           "isUnique": true
         },
         "chapters_novel_idx": {
           "name": "chapters_novel_idx",
-          "columns": [
-            "novel_id"
-          ],
+          "columns": ["novel_id"],
           "isUnique": false
         },
         "chapters_project_idx": {
           "name": "chapters_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },
@@ -611,12 +585,8 @@
           "name": "chapters_novel_id_novels_id_fk",
           "tableFrom": "chapters",
           "tableTo": "novels",
-          "columnsFrom": [
-            "novel_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["novel_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -717,9 +687,7 @@
       "indexes": {
         "bios_project_idx": {
           "name": "bios_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },
@@ -851,9 +819,7 @@
       "indexes": {
         "memory_project_idx": {
           "name": "memory_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },
@@ -956,16 +922,12 @@
       "indexes": {
         "derived_project_idx": {
           "name": "derived_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         },
         "derived_base_idx": {
           "name": "derived_base_idx",
-          "columns": [
-            "base_asset_id"
-          ],
+          "columns": ["base_asset_id"],
           "isUnique": false
         }
       },
@@ -974,12 +936,8 @@
           "name": "derived_assets_base_asset_id_assets_id_fk",
           "tableFrom": "derived_assets",
           "tableTo": "assets",
-          "columnsFrom": [
-            "base_asset_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["base_asset_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1167,9 +1125,7 @@
       "indexes": {
         "outlines_project_idx": {
           "name": "outlines_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },
@@ -1244,18 +1200,12 @@
       "indexes": {
         "ep_prod_ws_unique": {
           "name": "ep_prod_ws_unique",
-          "columns": [
-            "project_id",
-            "script_episode_id",
-            "kind"
-          ],
+          "columns": ["project_id", "script_episode_id", "kind"],
           "isUnique": true
         },
         "ep_prod_ws_project_idx": {
           "name": "ep_prod_ws_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },
@@ -1264,12 +1214,8 @@
           "name": "episode_production_workspaces_script_episode_id_script_episodes_id_fk",
           "tableFrom": "episode_production_workspaces",
           "tableTo": "script_episodes",
-          "columnsFrom": [
-            "script_episode_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["script_episode_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1338,9 +1284,7 @@
       "indexes": {
         "genre_strategies_genre_unique": {
           "name": "genre_strategies_genre_unique",
-          "columns": [
-            "genre"
-          ],
+          "columns": ["genre"],
           "isUnique": true
         }
       },
@@ -1467,9 +1411,7 @@
       "indexes": {
         "flows_project_idx": {
           "name": "flows_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },
@@ -1578,20 +1520,12 @@
       "indexes": {
         "media_candidates_target_idx": {
           "name": "media_candidates_target_idx",
-          "columns": [
-            "project_id",
-            "target_kind",
-            "target_id",
-            "media_kind"
-          ],
+          "columns": ["project_id", "target_kind", "target_id", "media_kind"],
           "isUnique": false
         },
         "media_candidates_selected_idx": {
           "name": "media_candidates_selected_idx",
-          "columns": [
-            "project_id",
-            "selected"
-          ],
+          "columns": ["project_id", "selected"],
           "isUnique": false
         }
       },
@@ -1649,11 +1583,7 @@
       "indexes": {
         "bindings_unique": {
           "name": "bindings_unique",
-          "columns": [
-            "project_id",
-            "kind",
-            "slot"
-          ],
+          "columns": ["project_id", "kind", "slot"],
           "isUnique": true
         }
       },
@@ -1737,9 +1667,7 @@
       "indexes": {
         "novel_memory_novel_unique": {
           "name": "novel_memory_novel_unique",
-          "columns": [
-            "novel_id"
-          ],
+          "columns": ["novel_id"],
           "isUnique": true
         }
       },
@@ -1748,12 +1676,8 @@
           "name": "novel_memory_novel_id_novels_id_fk",
           "tableFrom": "novel_memory",
           "tableTo": "novels",
-          "columnsFrom": [
-            "novel_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["novel_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1852,9 +1776,7 @@
       "indexes": {
         "novels_project_idx": {
           "name": "novels_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },
@@ -1863,12 +1785,8 @@
           "name": "novels_project_id_projects_id_fk",
           "tableFrom": "novels",
           "tableTo": "projects",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1936,10 +1854,7 @@
       "indexes": {
         "prod_ws_unique": {
           "name": "prod_ws_unique",
-          "columns": [
-            "project_id",
-            "kind"
-          ],
+          "columns": ["project_id", "kind"],
           "isUnique": true
         }
       },
@@ -2089,9 +2004,7 @@
       "indexes": {
         "projects_user_idx": {
           "name": "projects_user_idx",
-          "columns": [
-            "user_id"
-          ],
+          "columns": ["user_id"],
           "isUnique": false
         }
       },
@@ -2100,12 +2013,8 @@
           "name": "projects_user_id_users_id_fk",
           "tableFrom": "projects",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2240,25 +2149,17 @@
       "indexes": {
         "sea_unique": {
           "name": "sea_unique",
-          "columns": [
-            "script_episode_id",
-            "asset_id",
-            "asset_kind"
-          ],
+          "columns": ["script_episode_id", "asset_id", "asset_kind"],
           "isUnique": true
         },
         "sea_project_idx": {
           "name": "sea_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         },
         "sea_asset_idx": {
           "name": "sea_asset_idx",
-          "columns": [
-            "asset_id"
-          ],
+          "columns": ["asset_id"],
           "isUnique": false
         }
       },
@@ -2267,12 +2168,8 @@
           "name": "script_episode_assets_script_episode_id_script_episodes_id_fk",
           "tableFrom": "script_episode_assets",
           "tableTo": "script_episodes",
-          "columnsFrom": [
-            "script_episode_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["script_episode_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2371,17 +2268,12 @@
       "indexes": {
         "script_episodes_project_idx": {
           "name": "script_episodes_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         },
         "script_episodes_ep_idx": {
           "name": "script_episodes_ep_idx",
-          "columns": [
-            "project_id",
-            "episode"
-          ],
+          "columns": ["project_id", "episode"],
           "isUnique": false
         }
       },
@@ -2449,10 +2341,7 @@
       "indexes": {
         "script_ws_unique": {
           "name": "script_ws_unique",
-          "columns": [
-            "project_id",
-            "kind"
-          ],
+          "columns": ["project_id", "kind"],
           "isUnique": true
         }
       },
@@ -2552,9 +2441,7 @@
       "indexes": {
         "skill_registry_name_unique": {
           "name": "skill_registry_name_unique",
-          "columns": [
-            "name"
-          ],
+          "columns": ["name"],
           "isUnique": true
         }
       },
@@ -2637,9 +2524,7 @@
       "indexes": {
         "story_bible_project_unique": {
           "name": "story_bible_project_unique",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": true
         }
       },
@@ -2648,12 +2533,8 @@
           "name": "story_bible_novel_id_novels_id_fk",
           "tableFrom": "story_bible",
           "tableTo": "novels",
-          "columnsFrom": [
-            "novel_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["novel_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2713,18 +2594,12 @@
       "indexes": {
         "sba_unique": {
           "name": "sba_unique",
-          "columns": [
-            "storyboard_id",
-            "asset_id",
-            "asset_kind"
-          ],
+          "columns": ["storyboard_id", "asset_id", "asset_kind"],
           "isUnique": true
         },
         "sba_project_idx": {
           "name": "sba_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },
@@ -2733,12 +2608,8 @@
           "name": "storyboard_assets_storyboard_id_storyboards_id_fk",
           "tableFrom": "storyboard_assets",
           "tableTo": "storyboards",
-          "columnsFrom": [
-            "storyboard_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["storyboard_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2919,24 +2790,17 @@
       "indexes": {
         "storyboards_project_idx": {
           "name": "storyboards_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         },
         "storyboards_episode_idx": {
           "name": "storyboards_episode_idx",
-          "columns": [
-            "project_id",
-            "episode"
-          ],
+          "columns": ["project_id", "episode"],
           "isUnique": false
         },
         "storyboards_script_ep_idx": {
           "name": "storyboards_script_ep_idx",
-          "columns": [
-            "script_episode_id"
-          ],
+          "columns": ["script_episode_id"],
           "isUnique": false
         }
       },
@@ -3055,16 +2919,12 @@
       "indexes": {
         "tasks_project_idx": {
           "name": "tasks_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         },
         "tasks_state_idx": {
           "name": "tasks_state_idx",
-          "columns": [
-            "state"
-          ],
+          "columns": ["state"],
           "isUnique": false
         }
       },
@@ -3197,23 +3057,17 @@
       "indexes": {
         "usage_project_idx": {
           "name": "usage_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         },
         "usage_created_idx": {
           "name": "usage_created_idx",
-          "columns": [
-            "created_at"
-          ],
+          "columns": ["created_at"],
           "isUnique": false
         },
         "usage_kind_idx": {
           "name": "usage_kind_idx",
-          "columns": [
-            "service_kind"
-          ],
+          "columns": ["service_kind"],
           "isUnique": false
         }
       },
@@ -3265,9 +3119,7 @@
       "indexes": {
         "users_name_unique": {
           "name": "users_name_unique",
-          "columns": [
-            "name"
-          ],
+          "columns": ["name"],
           "isUnique": true
         }
       },
@@ -3340,11 +3192,7 @@
       "indexes": {
         "versions_object_idx": {
           "name": "versions_object_idx",
-          "columns": [
-            "project_id",
-            "object_kind",
-            "object_id"
-          ],
+          "columns": ["project_id", "object_kind", "object_id"],
           "isUnique": false
         }
       },
@@ -3425,9 +3273,7 @@
       "indexes": {
         "candidates_track_idx": {
           "name": "candidates_track_idx",
-          "columns": [
-            "track_id"
-          ],
+          "columns": ["track_id"],
           "isUnique": false
         }
       },
@@ -3436,12 +3282,8 @@
           "name": "video_candidates_track_id_video_tracks_id_fk",
           "tableFrom": "video_candidates",
           "tableTo": "video_tracks",
-          "columnsFrom": [
-            "track_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["track_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3508,19 +3350,12 @@
       "indexes": {
         "vtr_unique": {
           "name": "vtr_unique",
-          "columns": [
-            "video_track_id",
-            "source_kind",
-            "source_id",
-            "role"
-          ],
+          "columns": ["video_track_id", "source_kind", "source_id", "role"],
           "isUnique": true
         },
         "vtr_project_idx": {
           "name": "vtr_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },
@@ -3529,12 +3364,8 @@
           "name": "video_track_references_video_track_id_video_tracks_id_fk",
           "tableFrom": "video_track_references",
           "tableTo": "video_tracks",
-          "columnsFrom": [
-            "video_track_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["video_track_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3586,24 +3417,17 @@
       "indexes": {
         "vts_unique": {
           "name": "vts_unique",
-          "columns": [
-            "video_track_id",
-            "storyboard_id"
-          ],
+          "columns": ["video_track_id", "storyboard_id"],
           "isUnique": true
         },
         "vts_project_idx": {
           "name": "vts_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         },
         "vts_storyboard_idx": {
           "name": "vts_storyboard_idx",
-          "columns": [
-            "storyboard_id"
-          ],
+          "columns": ["storyboard_id"],
           "isUnique": false
         }
       },
@@ -3612,12 +3436,8 @@
           "name": "video_track_storyboards_video_track_id_video_tracks_id_fk",
           "tableFrom": "video_track_storyboards",
           "tableTo": "video_tracks",
-          "columnsFrom": [
-            "video_track_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["video_track_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3625,12 +3445,8 @@
           "name": "video_track_storyboards_storyboard_id_storyboards_id_fk",
           "tableFrom": "video_track_storyboards",
           "tableTo": "storyboards",
-          "columnsFrom": [
-            "storyboard_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["storyboard_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3770,16 +3586,12 @@
       "indexes": {
         "tracks_project_idx": {
           "name": "tracks_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         },
         "tracks_script_ep_idx": {
           "name": "tracks_script_ep_idx",
-          "columns": [
-            "script_episode_id"
-          ],
+          "columns": ["script_episode_id"],
           "isUnique": false
         }
       },
@@ -3838,9 +3650,7 @@
       "indexes": {
         "world_project_idx": {
           "name": "world_project_idx",
-          "columns": [
-            "project_id"
-          ],
+          "columns": ["project_id"],
           "isUnique": false
         }
       },

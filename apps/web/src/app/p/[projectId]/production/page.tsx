@@ -1201,21 +1201,24 @@ function AssetMentionText({
 }) {
   const parts = renderAssetMentionParts(text, catalog);
   if (parts.length === 0) return text;
+  let textOffset = 0;
   return (
     <>
-      {parts.map((part, index) =>
-        part.type === "mention" ? (
+      {parts.map((part) => {
+        const partOffset = textOffset;
+        textOffset += part.text.length;
+        return part.type === "mention" ? (
           <mark
-            key={`${part.assetKind}:${part.assetId}:${index}`}
+            key={`${part.assetKind}:${part.assetId}:${partOffset}`}
             className="rounded bg-accent/25 px-1 py-0.5 text-accent"
             title={part.assetId}
           >
             {part.text}
           </mark>
         ) : (
-          <span key={`text:${index}`}>{part.text}</span>
-        ),
-      )}
+          <span key={`text:${partOffset}`}>{part.text}</span>
+        );
+      })}
     </>
   );
 }

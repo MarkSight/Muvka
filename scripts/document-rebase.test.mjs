@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import test from "node:test";
 
 import { rebaseOntoOriginMain } from "./markartland.mjs";
@@ -49,19 +49,22 @@ test("rebases a document-only conflict without exposing recovery steps", async (
 
   assert.equal(result.completed, true);
   assert.equal(git(dir, "diff", "--name-only", "--diff-filter=U"), "");
-  assert.equal(await readFile(join(dir, "docs", "design.md"), "utf8"), "# Design\n\nMain. Submitted.\n");
+  assert.equal(
+    await readFile(join(dir, "docs", "design.md"), "utf8"),
+    "# Design\n\nMain. Submitted.\n",
+  );
 });
 
 test("resolves documents before reporting an out-of-scope code conflict", async () => {
   const dir = await createConflictRepository({ mixed: true });
 
-  assert.throws(
-    () => rebaseOntoOriginMain("work", { rootDir: dir, log: () => {} }),
-    /code\.txt/,
-  );
+  assert.throws(() => rebaseOntoOriginMain("work", { rootDir: dir, log: () => {} }), /code\.txt/);
 
   assert.equal(git(dir, "diff", "--name-only", "--diff-filter=U"), "code.txt");
-  assert.equal(await readFile(join(dir, "docs", "design.md"), "utf8"), "# Design\n\nMain. Submitted.\n");
+  assert.equal(
+    await readFile(join(dir, "docs", "design.md"), "utf8"),
+    "# Design\n\nMain. Submitted.\n",
+  );
 });
 
 test("keeps a submitted document modification when main deleted the base file", async () => {

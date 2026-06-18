@@ -21,8 +21,8 @@ function scalar(base, main, submitted, separator = " ") {
   if (same(main, submitted)) return main ?? "";
   if (same(main, base)) return submitted ?? "";
   if (same(submitted, base)) return main ?? "";
-  if (main == null) return submitted === base ? "" : submitted ?? "";
-  if (submitted == null) return main === base ? "" : main ?? "";
+  if (main == null) return submitted === base ? "" : (submitted ?? "");
+  if (submitted == null) return main === base ? "" : (main ?? "");
   return `${main.trim()}${separator}${submitted.trim()}`;
 }
 
@@ -40,7 +40,9 @@ function blockType(raw) {
 }
 
 function parseBlocks(body) {
-  const lines = lf(body).replace(/^\n+|\n+$/g, "").split("\n");
+  const lines = lf(body)
+    .replace(/^\n+|\n+$/g, "")
+    .split("\n");
   if (lines.length === 1 && lines[0] === "") return [];
   const blocks = [];
   let current = [];
@@ -92,7 +94,9 @@ function parseSections(text) {
   if (current.heading || current.body.some((item) => item.trim())) sections.push(current);
   return sections.map((section) => ({
     ...section,
-    key: section.heading ? normalizeIdentity(section.heading.replace(/^#+\s*/, "")) : "__preamble__",
+    key: section.heading
+      ? normalizeIdentity(section.heading.replace(/^#+\s*/, ""))
+      : "__preamble__",
     blocks: parseBlocks(section.body.join("\n")),
   }));
 }
@@ -140,7 +144,12 @@ function mergeList(base, main, submitted) {
 }
 
 function tableRows(raw) {
-  return raw.split("\n").map((line) => line.replace(/^\s*\||\|\s*$/g, "").split("|").map((cell) => cell.trim()));
+  return raw.split("\n").map((line) =>
+    line
+      .replace(/^\s*\||\|\s*$/g, "")
+      .split("|")
+      .map((cell) => cell.trim()),
+  );
 }
 
 function renderTable(rows) {
@@ -153,7 +162,10 @@ function mergeTable(base, main, submitted) {
   const submittedRows = tableRows(submitted);
   const width = Math.max(...[...baseRows, ...mainRows, ...submittedRows].map((row) => row.length));
   const result = [];
-  const keys = orderedUnion(mainRows.map((row) => row[0]), submittedRows.map((row) => row[0]));
+  const keys = orderedUnion(
+    mainRows.map((row) => row[0]),
+    submittedRows.map((row) => row[0]),
+  );
   for (const key of keys) {
     const b = baseRows.find((row) => same(row[0], key));
     const m = mainRows.find((row) => same(row[0], key));
@@ -169,7 +181,10 @@ function mergeTable(base, main, submitted) {
 }
 
 function splitSentences(raw) {
-  return raw.trim().split(/(?<=[.!?。！？])\s+/).filter(Boolean);
+  return raw
+    .trim()
+    .split(/(?<=[.!?。！？])\s+/)
+    .filter(Boolean);
 }
 
 function mergeParagraph(base, main, submitted) {
@@ -180,14 +195,19 @@ function mergeParagraph(base, main, submitted) {
     .filter((sentence) => {
       const existed = baseSentences.some((candidate) => same(candidate, sentence));
       if (!existed) return true;
-      return splitSentences(main).some((candidate) => same(candidate, sentence)) &&
-        splitSentences(submitted).some((candidate) => same(candidate, sentence));
+      return (
+        splitSentences(main).some((candidate) => same(candidate, sentence)) &&
+        splitSentences(submitted).some((candidate) => same(candidate, sentence))
+      );
     })
     .join(" ");
 }
 
 function mergeBlock(base, main, submitted) {
-  if (!base) return same(main.raw, submitted.raw) ? main : { ...main, raw: `${main.raw}\n\n${submitted.raw}` };
+  if (!base)
+    return same(main.raw, submitted.raw)
+      ? main
+      : { ...main, raw: `${main.raw}\n\n${submitted.raw}` };
   if (same(main?.raw, submitted?.raw)) return main ?? submitted;
   if (same(main?.raw, base.raw)) return submitted;
   if (same(submitted?.raw, base.raw)) return main;
@@ -217,7 +237,9 @@ function mergeBlockLists(base, main, submitted) {
     ];
   }
   if (main.length === base.length && submitted.length === base.length) {
-    return base.map((block, index) => mergeBlock(block, main[index], submitted[index])).filter(Boolean);
+    return base
+      .map((block, index) => mergeBlock(block, main[index], submitted[index]))
+      .filter(Boolean);
   }
   const result = [...main];
   const identities = new Set(main.map((block) => normalizeIdentity(block.raw)));
@@ -242,7 +264,10 @@ function mergeSections(baseSections, mainSections, submittedSections) {
   const baseByKey = sectionMap(baseSections);
   const mainByKey = sectionMap(mainSections);
   const submittedByKey = sectionMap(submittedSections);
-  const keys = orderedUnion(mainSections.map((section) => section.key), submittedSections.map((section) => section.key));
+  const keys = orderedUnion(
+    mainSections.map((section) => section.key),
+    submittedSections.map((section) => section.key),
+  );
   return keys.map((key) => {
     const base = baseByKey.get(key);
     const main = mainByKey.get(key);
@@ -258,9 +283,11 @@ function mergeSections(baseSections, mainSections, submittedSections) {
 
 function renderSections(sections) {
   return `${sections
-    .map((section) => [section.heading, section.blocks.map((block) => block.raw).join("\n\n")]
-      .filter(Boolean)
-      .join("\n\n"))
+    .map((section) =>
+      [section.heading, section.blocks.map((block) => block.raw).join("\n\n")]
+        .filter(Boolean)
+        .join("\n\n"),
+    )
     .filter(Boolean)
     .join("\n\n")
     .trimEnd()}\n`;
@@ -268,8 +295,11 @@ function renderSections(sections) {
 
 export function validateMergedDocument(text, path) {
   if (!isManagedDocumentPath(path)) throw new Error(`Document merge path is out of scope: ${path}`);
-  if (CONFLICT_MARKER.test(text)) throw new Error(`Merged document still contains conflict markers: ${path}`);
-  const fences = lf(text).split("\n").filter((line) => /^\s*(`{3,}|~{3,})/.test(line));
+  if (CONFLICT_MARKER.test(text))
+    throw new Error(`Merged document still contains conflict markers: ${path}`);
+  const fences = lf(text)
+    .split("\n")
+    .filter((line) => /^\s*(`{3,}|~{3,})/.test(line));
   if (fences.length % 2 !== 0) throw new Error(`Merged document has an unclosed fence: ${path}`);
   return true;
 }

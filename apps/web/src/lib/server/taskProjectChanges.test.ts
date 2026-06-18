@@ -4,11 +4,11 @@ import {
   chapters,
   createDb,
   eq,
+  projects,
   runMigrations,
   scriptEpisodeAssets,
   scriptEpisodes,
   storyboards,
-  projects,
   users,
   videoTracks,
 } from "@markartland/db";

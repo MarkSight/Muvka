@@ -19,10 +19,10 @@ describe("skill tree layout contract", () => {
 
   it("does not render the enable control in the detail panel", () => {
     const detailHeader = source.slice(
-      source.indexOf('{selectedSkill ? ('),
+      source.indexOf("{selectedSkill ? ("),
       source.indexOf("<SkillMetadata"),
     );
-    expect(detailHeader).not.toContain("type=\"checkbox\"");
+    expect(detailHeader).not.toContain('type="checkbox"');
     expect(detailHeader).not.toContain("{t.enabled}");
   });
 });

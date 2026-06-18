@@ -12,7 +12,7 @@
     "dev": "turbo run dev",
     "typecheck": "turbo run typecheck",
     "test": "node --test scripts/*.test.mjs && turbo run test",
-    "validate": "pnpm typecheck && pnpm test && pnpm build",
+    "validate": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "lint": "biome check .",
     "lint:fix": "biome check --write ."
   },

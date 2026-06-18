@@ -445,7 +445,9 @@ function validateWorkspace() {
 }
 
 function explainRebaseConflict(branch, conflicts = []) {
-  const conflictList = conflicts.length ? `\n\nUnresolved source paths:\n${conflicts.map((path) => `  ${path}`).join("\n")}` : "";
+  const conflictList = conflicts.length
+    ? `\n\nUnresolved source paths:\n${conflicts.map((path) => `  ${path}`).join("\n")}`
+    : "";
   throw new Error(`Rebase stopped because ${branch} conflicts with the latest origin/main.
 
 Your local work is preserved on ${branch}; main was not modified.
@@ -508,12 +510,8 @@ function resolveDocumentPath(runGit, rootDir, path) {
   runGit(["add", "--", path]);
 }
 
-export function rebaseOntoOriginMain(
-  branch,
-  { rootDir = ROOT_DIR, log = console.log } = {},
-) {
-  const runGit = (args, options = {}) =>
-    run("git", args, { ...options, cwd: rootDir });
+export function rebaseOntoOriginMain(branch, { rootDir = ROOT_DIR, log = console.log } = {}) {
+  const runGit = (args, options = {}) => run("git", args, { ...options, cwd: rootDir });
   const config = documentMergeGitConfig();
   const mergedDocuments = new Set();
   let result = runGit([...config, "rebase", "origin/main"], { allowFailure: true });

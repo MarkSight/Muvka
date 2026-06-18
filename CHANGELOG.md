@@ -2,6 +2,10 @@
 
 ## 2026-06-18
 
+- Normalized the tracked text baseline to LF while retaining CRLF for Windows scripts, added an
+  executable repository policy check over working-tree bytes, and made lint part of the standard
+  local and release validation gate so platform Git settings cannot silently reintroduce formatter
+  failures.
 - Aligned the complete built-in skill library with the live agent tool registry: every skill now
   declares canonical tools and valid object-shaped calls, activated prompts receive catalog-derived
   schemas, invalid external contracts are excluded from model invocation with diagnostics, and
