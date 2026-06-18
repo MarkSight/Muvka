@@ -236,7 +236,7 @@ function EpisodeAssetsPanel({ projectId, episodeId }: { projectId: string; episo
   return (
     <div className="grid grid-cols-2 gap-3">
       {assets.map((asset) => (
-        <div key={asset.id} className="panel flex gap-3 p-3">
+        <div key={asset.id} className="panel result-surface flex gap-3 p-3">
           <div className="min-w-0 flex-1 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h3 className="truncate font-medium text-white">{asset.name}</h3>
@@ -245,7 +245,7 @@ function EpisodeAssetsPanel({ projectId, episodeId }: { projectId: string; episo
                 <StateChip state={asset.generationState} />
               </div>
             </div>
-            {asset.description && <p className="text-xs text-zinc-400">{asset.description}</p>}
+            {asset.description && <p className="result-content text-xs">{asset.description}</p>}
             {assetMedia(asset).kind === "audio" && (
               <MediaPreview
                 projectId={projectId}
@@ -650,7 +650,7 @@ function EpisodeStoryboardsPanel({
       {data.isLoading && <LoadingPanel label={t.loading} />}
       {!data.isLoading && rows.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
       {!data.isLoading && (
-        <div className="panel divide-y divide-edge">
+        <div className="panel result-surface result-structured divide-y divide-edge">
           {rows.map((row) => {
             const imageActive =
               isActiveGenerationState(row.generationState) ||
@@ -972,7 +972,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
             submitting: generate.isPending,
           });
           return (
-            <div key={track.id} className="panel flex gap-3 p-3">
+            <div key={track.id} className="panel result-surface result-structured flex gap-3 p-3">
               <input
                 type="checkbox"
                 className="mt-1 h-4 w-4 shrink-0 accent-accent"
@@ -1332,7 +1332,7 @@ function MediaLightbox({
         onClick={onClose}
         aria-label={t.close}
       />
-      <div className="panel relative z-10 flex max-h-[90vh] w-auto max-w-3xl flex-col gap-3 p-4">
+      <div className="panel result-surface result-structured relative z-10 flex max-h-[90vh] w-auto max-w-3xl flex-col gap-3 p-4">
         <button
           type="button"
           className="absolute right-3 top-3 text-zinc-400 hover:text-white"

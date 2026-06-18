@@ -12,7 +12,7 @@ import remarkGfm from "remark-gfm";
  */
 export const MarkdownView = memo(function MarkdownView({ content }: { content: string }) {
   return (
-    <div className="markdown-view font-content space-y-3 text-sm leading-relaxed text-zinc-200">
+    <div className="markdown-view result-content space-y-3 text-sm leading-relaxed">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -70,7 +70,9 @@ export const MarkdownView = memo(function MarkdownView({ content }: { content: s
           pre: ({ children }) => <pre className="overflow-x-auto">{children}</pre>,
           table: ({ children }) => (
             <div className="overflow-x-auto">
-              <table className="compact-table w-full border-collapse text-xs">{children}</table>
+              <table className="compact-table result-structured w-full border-collapse text-xs">
+                {children}
+              </table>
             </div>
           ),
           thead: ({ children }) => <thead className="bg-zinc-800/70">{children}</thead>,

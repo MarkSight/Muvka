@@ -9,6 +9,16 @@
 - Unified main and isolated skill execution around callable registry tools, including multi-round
   isolated tool use, per-turn policy reset across consecutive/restored conversations, structured
   unknown-tool errors, and recursion/depth protection for nested skill invocation.
+- Unified system-generated result surfaces through shared semantic background and typography
+  roles: prose now uses the existing content font, structured output retains interface or
+  monospaced typography, and a restrained accent-tinted surface adapts to light and dark themes.
+  The change is paint-only and preserves existing spacing, feature logic, loading boundaries,
+  requests, caching, streaming, and media behavior.
+- Added deterministic, language-model-free conflict handling for concurrent changes to
+  `CHANGELOG.md` and Markdown design documents under `docs/`: the submit workflow now performs
+  structural three-way merging, removes duplicate entries, preserves both unique edits, resolves
+  delete/modify document cases, and continues document-only rebases automatically while leaving
+  source-code conflicts outside the policy.
 - Added a project-change event stream for background task results: task lifecycle changes now
   map to shared refresh domains and the project shell subscribes once to invalidate affected UI
   queries immediately when worker-generated text, assets, images, videos, or audio are persisted.

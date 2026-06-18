@@ -31,6 +31,22 @@ packages/
   tasks/          Unified async task center (queue, polling, retry)
 ```
 
+## Deterministic document integration
+
+The submit workflow owns automatic conflict handling for `CHANGELOG.md` and `docs/**/*.md`.
+`.gitattributes` routes content conflicts through `scripts/document-merge-driver.mjs`, which reads
+the merge base, current `main`, and the submitted commit and delegates to the structural merger in
+`scripts/document-merge.mjs`. The merger recognizes headings, paragraphs, lists, tables, fenced
+blocks, and opaque fallback blocks. It retains every unique change, removes normalized duplicates,
+and orders concurrent additions as `main` first and submitted content second.
+
+Some file-level conflicts do not invoke a content driver. The rebase wrapper in
+`scripts/markartland.mjs` therefore reads the three index stages for unresolved managed documents,
+applies the same delete/modify preservation rules, updates the document, and resumes rebase without
+user interaction. Source-code and configuration conflicts remain outside this boundary: managed
+documents are resolved first, then the command reports only the unresolved source paths. This keeps
+document integration deterministic without asking a language model to infer repository intent.
+
 ## Agent runtime (packages/agent)
 
 Cache strategy, in order of importance:
@@ -219,3 +235,16 @@ pending/running, and it must be disabled when prerequisites are missing or equiv
 already active. This applies across pages: asset, storyboard, audio, prompt, video, novel bible,
 chapter outline, chapter writing, event extraction, and canvas node generation/editing surfaces all
 reflect the same task-center state instead of relying only on the current page.
+
+### System-generated result visual system
+
+Generated outputs use explicit semantic roles rather than inheriting the generic interface panel
+style. `result-surface` provides the theme-aware accent wash, `result-content` assigns the content
+font to prose, and `result-structured` keeps tables, metadata, status, identifiers, and prompts in
+interface or monospaced typography. Navigation, settings, forms, task controls, loading shells,
+and transient execution disclosures remain neutral interface surfaces.
+
+The result roles are paint-only: they contain no spacing, sizing, layout, overflow, radius, or
+line-height rules. Their colors derive from the existing light and dark theme palette at first
+paint, with no additional request, runtime calculation, provider, hook, wrapper, or loading state.
+Shared mixed-role components remain neutral and generated-output call sites opt in explicitly.

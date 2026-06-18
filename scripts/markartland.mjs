@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+
+import { isManagedDocumentPath, mergeDocuments } from "./document-merge.mjs";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_PORT = process.env.MARKARTLAND_PORT ?? "4520";
@@ -442,7 +444,8 @@ function validateWorkspace() {
   pnpm(["build"]);
 }
 
-function explainRebaseConflict(branch) {
+function explainRebaseConflict(branch, conflicts = []) {
+  const conflictList = conflicts.length ? `\n\nUnresolved source paths:\n${conflicts.map((path) => `  ${path}`).join("\n")}` : "";
   throw new Error(`Rebase stopped because ${branch} conflicts with the latest origin/main.
 
 Your local work is preserved on ${branch}; main was not modified.
@@ -455,12 +458,86 @@ After the rebase finishes, choose option 5 again or run:
   node scripts/markartland.mjs submit-merge
 
 To abandon this submit attempt and return to the pre-rebase branch state:
-  git rebase --abort`);
+  git rebase --abort${conflictList}`);
 }
 
-function rebaseOntoOriginMain(branch) {
-  const result = git(["rebase", "origin/main"], { allowFailure: true });
-  if (result.status !== 0) explainRebaseConflict(branch);
+export function documentMergeGitConfig() {
+  const driverPath = resolve(dirname(fileURLToPath(import.meta.url)), "document-merge-driver.mjs");
+  const driver = `"${process.execPath}" "${driverPath}" %O %A %B %P`;
+  return [
+    "-c",
+    "merge.markartland-document.name=MarkArtLand document merge",
+    "-c",
+    `merge.markartland-document.driver=${driver}`,
+  ];
+}
+
+function unresolvedPaths(runGit) {
+  const output = runGit(["diff", "--name-only", "--diff-filter=U", "-z"], {
+    capture: true,
+  }).stdout;
+  return output.split("\0").filter(Boolean);
+}
+
+function readIndexStage(runGit, stage, path) {
+  const result = runGit(["show", `:${stage}:${path}`], {
+    capture: true,
+    allowFailure: true,
+  });
+  return result.status === 0 ? result.stdout : null;
+}
+
+function resolveDocumentPath(runGit, rootDir, path) {
+  const base = readIndexStage(runGit, 1, path);
+  const main = readIndexStage(runGit, 2, path);
+  const submitted = readIndexStage(runGit, 3, path);
+  const absolutePath = resolve(rootDir, path);
+  if (main == null && submitted == null) {
+    rmSync(absolutePath, { force: true });
+    runGit(["rm", "--cached", "--ignore-unmatch", "--", path]);
+    return;
+  }
+  const merged =
+    main == null
+      ? submitted
+      : submitted == null
+        ? main
+        : mergeDocuments({ path, base: base ?? "", main, submitted });
+  mkdirSync(dirname(absolutePath), { recursive: true });
+  writeFileSync(absolutePath, merged, "utf8");
+  runGit(["add", "--", path]);
+}
+
+export function rebaseOntoOriginMain(
+  branch,
+  { rootDir = ROOT_DIR, log = console.log } = {},
+) {
+  const runGit = (args, options = {}) =>
+    run("git", args, { ...options, cwd: rootDir });
+  const config = documentMergeGitConfig();
+  const mergedDocuments = new Set();
+  let result = runGit([...config, "rebase", "origin/main"], { allowFailure: true });
+  while (result.status !== 0) {
+    const conflicts = unresolvedPaths(runGit);
+    const documentConflicts = conflicts.filter(isManagedDocumentPath);
+    for (const path of documentConflicts) {
+      resolveDocumentPath(runGit, rootDir, path);
+      mergedDocuments.add(path);
+    }
+    const remaining = unresolvedPaths(runGit);
+    const sourceConflicts = remaining.filter((path) => !isManagedDocumentPath(path));
+    if (sourceConflicts.length) explainRebaseConflict(branch, sourceConflicts);
+    if (remaining.length) explainRebaseConflict(branch, remaining);
+    if (!documentConflicts.length) explainRebaseConflict(branch, conflicts);
+
+    log(`Automatically merged documents: ${documentConflicts.join(", ")}`);
+    const staged = runGit(["diff", "--cached", "--quiet"], { allowFailure: true }).status !== 0;
+    result = runGit(
+      [...config, "-c", "core.editor=true", "rebase", staged ? "--continue" : "--skip"],
+      { allowFailure: true },
+    );
+  }
+  return { completed: true, mergedDocuments: [...mergedDocuments] };
 }
 
 async function commitPendingChanges(messageArg) {

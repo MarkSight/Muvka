@@ -1120,7 +1120,7 @@ export function InfiniteCanvas({
             return (
               <div
                 key={node.id}
-                className={`absolute select-none rounded-md border bg-panel shadow-sm ${
+                className={`absolute select-none rounded-md border result-surface result-structured shadow-sm ${
                   isSel ? "border-accent ring-1 ring-accent" : "border-edge"
                 }`}
                 style={{ left: p.x, top: p.y, width: NODE_W }}
@@ -1285,7 +1285,7 @@ export function InfiniteCanvas({
       {/* agent command bar — acts on the current selection */}
       <div className="absolute bottom-3 left-3 z-20 w-80 max-w-[calc(100%-1.5rem)]">
         {agentOpen && (lastAssistant || agentBusy) && (
-          <div className="mb-1 max-h-48 overflow-y-auto rounded-md border border-edge bg-panel p-2 text-[11px] text-zinc-300 shadow-lg">
+          <div className="result-surface result-content mb-1 max-h-48 overflow-y-auto rounded-md border border-edge p-2 text-[11px] shadow-lg">
             <div className="mb-1 flex items-center gap-1 text-zinc-500">
               <Sparkles size={11} className={agentBusy ? "animate-pulse text-accent" : ""} />
               <span className="flex-1 font-medium">{t.agent}</span>

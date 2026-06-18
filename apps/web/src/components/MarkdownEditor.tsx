@@ -93,7 +93,7 @@ export function MarkdownEditor({
     const displayContent = withoutDuplicateLeadingTitle(content, title);
 
     return (
-      <div className={`panel p-4 ${heightClass}`}>
+      <div className={`panel result-surface p-4 ${heightClass}`}>
         <div className="mb-3 flex items-center gap-3 border-b border-edge pb-2">
           {headingText && (
             <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-white">
