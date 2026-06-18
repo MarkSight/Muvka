@@ -222,11 +222,7 @@ table.compact-table th {
 
 .result-surface {
   border-color: rgb(var(--result-edge));
-  background: linear-gradient(
-    180deg,
-    rgb(var(--color-accent) / var(--result-accent-opacity)),
-    rgb(var(--color-panel) / var(--result-panel-opacity)) 34%
-  );
+  background: rgb(var(--color-panel) / var(--result-panel-opacity));
 }
 
 .result-content {

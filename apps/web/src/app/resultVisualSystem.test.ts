@@ -49,7 +49,10 @@ describe("system-generated result visual system", () => {
     const forbidden =
       /\b(padding|margin|gap|width|height|line-height|display|position|overflow|border-radius)\s*:/;
     for (const primitive of primitives) expect(primitive).not.toMatch(forbidden);
-    expect(primitives[0]).toContain("linear-gradient");
+    expect(primitives[0]).not.toContain("linear-gradient");
+    expect(primitives[0]).toContain(
+      "background: rgb(var(--color-panel) / var(--result-panel-opacity))",
+    );
     expect(primitives[1]).toContain("font-family: var(--font-content)");
     expect(primitives[2]).toContain("font-family: var(--font-ui)");
   });
