@@ -245,6 +245,7 @@ export class AgentSession {
             role: "assistant",
             content: response.text,
             reasoning: response.reasoning,
+            reasoningDetails: response.reasoningDetails,
           });
           this.emit({ type: "assistant_text", text: response.text });
           await this.captureAssistantText(response.text);
@@ -274,6 +275,7 @@ export class AgentSession {
           role: "assistant",
           content: response.text,
           reasoning: response.reasoning,
+          reasoningDetails: response.reasoningDetails,
           toolCalls: response.toolCalls,
         });
         await this.captureAssistantText(response.text);

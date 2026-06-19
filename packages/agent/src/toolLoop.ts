@@ -35,13 +35,20 @@ export async function runToolLoop(
     });
 
     if (response.toolCalls.length === 0) {
-      messages.push({ role: "assistant", content: response.text });
+      messages.push({
+        role: "assistant",
+        content: response.text,
+        reasoning: response.reasoning,
+        reasoningDetails: response.reasoningDetails,
+      });
       return { text: response.text, messages };
     }
 
     messages.push({
       role: "assistant",
       content: response.text,
+      reasoning: response.reasoning,
+      reasoningDetails: response.reasoningDetails,
       toolCalls: response.toolCalls,
     });
     for (const toolCall of response.toolCalls) {

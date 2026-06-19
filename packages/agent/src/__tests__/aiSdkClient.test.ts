@@ -118,6 +118,35 @@ describe("toCoreMessages", () => {
       },
     ]);
   });
+
+  it("maps assistant reasoning details with signatures and redacted parts", () => {
+    const core = toCoreMessages([
+      {
+        role: "assistant",
+        content: "",
+        reasoning: "fallback reasoning",
+        reasoningDetails: [
+          { type: "text", text: "signed reasoning", signature: "sig-1" },
+          { type: "redacted", data: "opaque-reasoning-data" },
+        ],
+        toolCalls: [{ id: "c1", name: "read_project_state", arguments: { kind: "assets" } }],
+      },
+    ]);
+
+    expect(core[0]).toMatchObject({
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: "signed reasoning", signature: "sig-1" },
+        { type: "redacted-reasoning", data: "opaque-reasoning-data" },
+        {
+          type: "tool-call",
+          toolCallId: "c1",
+          toolName: "read_project_state",
+          args: { kind: "assets" },
+        },
+      ],
+    });
+  });
 });
 
 describe("skillEffortOptions", () => {

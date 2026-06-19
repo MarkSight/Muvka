@@ -10,6 +10,7 @@ export interface AgentMessage {
   content: string;
   /** provider-generated reasoning that must be passed back with assistant history */
   reasoning?: string;
+  reasoningDetails?: AgentReasoningDetail[];
   /** tool call request emitted by the assistant */
   toolCalls?: ToolCall[];
   /** id of the tool call this tool-result message answers */
@@ -127,9 +128,14 @@ export interface LlmUsage {
 export interface LlmResponse {
   text: string;
   reasoning?: string;
+  reasoningDetails?: AgentReasoningDetail[];
   toolCalls: ToolCall[];
   usage: LlmUsage;
 }
+
+export type AgentReasoningDetail =
+  | { type: "text"; text: string; signature?: string }
+  | { type: "redacted"; data: string };
 
 /** Incremental delta callbacks for streaming-capable clients. */
 export interface LlmStreamHandlers {

@@ -9,6 +9,7 @@ import {
 } from "ai";
 import type {
   AgentMessage,
+  AgentReasoningDetail,
   LlmCallInput,
   LlmClient,
   LlmResponse,
@@ -59,6 +60,7 @@ export class AiSdkClient implements LlmClient {
     return {
       text: result.text,
       reasoning: result.reasoning,
+      reasoningDetails: normalizeReasoningDetails(result.reasoningDetails),
       toolCalls,
       usage: {
         promptTokens: result.usage.promptTokens,
@@ -119,11 +121,13 @@ export class AiSdkClient implements LlmClient {
 
     const usage = await result.usage;
     const reasoning = await result.reasoning;
+    const reasoningDetails = normalizeReasoningDetails(await result.reasoningDetails);
     const providerMetadata = await result.providerMetadata;
     const cache = extractCacheUsageFromMetadata(providerMetadata);
     return {
       text,
       reasoning,
+      reasoningDetails,
       toolCalls,
       usage: {
         promptTokens: usage.promptTokens,
@@ -241,7 +245,7 @@ export function toCoreMessages(messages: AgentMessage[]): CoreMessage[] {
   for (const m of messages) {
     if (m.role === "system") continue; // system is passed separately
     const providerOptions = m.cacheMarker ? CACHE_OPTIONS : undefined;
-    const reasoningPart = m.reasoning ? [{ type: "reasoning" as const, text: m.reasoning }] : [];
+    const reasoningPart = reasoningPartsForMessage(m);
     const textPart = m.content ? [{ type: "text" as const, text: m.content }] : [];
 
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
@@ -287,6 +291,36 @@ export function toCoreMessages(messages: AgentMessage[]): CoreMessage[] {
     }
   }
   return out;
+}
+
+function reasoningPartsForMessage(m: AgentMessage) {
+  if (m.reasoningDetails && m.reasoningDetails.length > 0) {
+    return m.reasoningDetails.map((detail) =>
+      detail.type === "redacted"
+        ? { type: "redacted-reasoning" as const, data: detail.data }
+        : { type: "reasoning" as const, text: detail.text, signature: detail.signature },
+    );
+  }
+  return m.reasoning ? [{ type: "reasoning" as const, text: m.reasoning }] : [];
+}
+
+function normalizeReasoningDetails(details: unknown): AgentReasoningDetail[] | undefined {
+  if (!Array.isArray(details)) return undefined;
+  const normalized: AgentReasoningDetail[] = [];
+  for (const detail of details) {
+    if (!detail || typeof detail !== "object") continue;
+    const record = detail as Record<string, unknown>;
+    if (record.type === "text" && typeof record.text === "string") {
+      normalized.push({
+        type: "text",
+        text: record.text,
+        ...(typeof record.signature === "string" ? { signature: record.signature } : {}),
+      });
+    } else if (record.type === "redacted" && typeof record.data === "string") {
+      normalized.push({ type: "redacted", data: record.data });
+    }
+  }
+  return normalized.length > 0 ? normalized : undefined;
 }
 
 function safeParse(text: string): unknown {

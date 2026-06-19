@@ -1223,6 +1223,14 @@ describe("AgentSession", () => {
       },
       {
         text: "",
+        reasoning: "The isolated editor needs to inspect assets before writing.",
+        reasoningDetails: [
+          {
+            type: "text",
+            text: "The isolated editor needs to inspect assets before writing.",
+            signature: "isolated-sig",
+          },
+        ],
         toolCalls: [
           {
             id: "isolated-1",
@@ -1271,6 +1279,26 @@ describe("AgentSession", () => {
       "invoke_skill",
     ]);
     expect(llm.calls[2]?.messages.some((message) => message.role === "tool")).toBe(true);
+    expect(
+      llm.calls[2]?.messages.find(
+        (message) =>
+          message.role === "assistant" &&
+          message.toolCalls?.some((toolCall) => toolCall.id === "isolated-1"),
+      )?.reasoning,
+    ).toBe("The isolated editor needs to inspect assets before writing.");
+    expect(
+      llm.calls[2]?.messages.find(
+        (message) =>
+          message.role === "assistant" &&
+          message.toolCalls?.some((toolCall) => toolCall.id === "isolated-1"),
+      )?.reasoningDetails,
+    ).toEqual([
+      {
+        type: "text",
+        text: "The isolated editor needs to inspect assets before writing.",
+        signature: "isolated-sig",
+      },
+    ]);
     expect(stateCalls).toEqual(["read:assets", "write:derived_assets"]);
     expect(
       session.history.some(
