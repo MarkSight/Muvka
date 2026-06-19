@@ -92,6 +92,32 @@ describe("toCoreMessages", () => {
       anthropic: { cacheControl: { type: "ephemeral" } },
     });
   });
+
+  it("maps assistant reasoning into provider-facing content parts", () => {
+    const core = toCoreMessages([
+      {
+        role: "assistant",
+        content: "",
+        reasoning: "I need to inspect project assets first.",
+        toolCalls: [{ id: "c1", name: "read_project_state", arguments: { kind: "assets" } }],
+      },
+    ]);
+
+    expect(core).toEqual([
+      {
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "I need to inspect project assets first." },
+          {
+            type: "tool-call",
+            toolCallId: "c1",
+            toolName: "read_project_state",
+            args: { kind: "assets" },
+          },
+        ],
+      },
+    ]);
+  });
 });
 
 describe("skillEffortOptions", () => {

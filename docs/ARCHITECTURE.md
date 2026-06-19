@@ -283,6 +283,9 @@ reasoning, tool steps, partial text, attachments, usage, pending question, and t
 feeding those display records back to the provider. Visible events are projected to this transcript
 before they are written to the live data stream; text and reasoning deltas are coalesced into bounded
 database writes while structural events and terminal states flush immediately.
+When a thinking-mode model emits reasoning before tool calls, the provider-facing assistant message
+keeps that reasoning with the tool-call record and maps it back into the next request payload. This
+preserves the provider protocol without making the UI transcript the source of model history.
 
 The active-turn registry remains the real-time replay source for `experimental_resume()` and is not
 the persistence boundary. While a turn is active, history returns its durable user message but

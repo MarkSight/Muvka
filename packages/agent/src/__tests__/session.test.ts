@@ -528,6 +528,34 @@ describe("AgentSession", () => {
     expect(toolMsg?.content).toContain("ok");
   });
 
+  it("keeps provider reasoning on assistant tool-call history for the next round", async () => {
+    const llm = new FakeLlm([
+      {
+        text: "",
+        reasoning: "I need to inspect project assets first.",
+        toolCalls: [{ id: "c1", name: "read_project_state", arguments: { kind: "assets" } }],
+        usage: noUsage,
+      },
+      { text: "done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    await session.send("list assets");
+    const secondCall = llm.calls[1]?.messages ?? [];
+    const assistantToolMessage = secondCall.find(
+      (m) => m.role === "assistant" && m.toolCalls?.some((call) => call.id === "c1"),
+    );
+    expect(assistantToolMessage?.reasoning).toBe("I need to inspect project assets first.");
+  });
+
   it("fails explicitly when the main tool loop exhausts its round budget", async () => {
     const llm = new FakeLlm([
       {

@@ -8,6 +8,8 @@ import type { z } from "zod";
 export interface AgentMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
+  /** provider-generated reasoning that must be passed back with assistant history */
+  reasoning?: string;
   /** tool call request emitted by the assistant */
   toolCalls?: ToolCall[];
   /** id of the tool call this tool-result message answers */
@@ -124,6 +126,7 @@ export interface LlmUsage {
 
 export interface LlmResponse {
   text: string;
+  reasoning?: string;
   toolCalls: ToolCall[];
   usage: LlmUsage;
 }

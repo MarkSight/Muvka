@@ -58,6 +58,7 @@ export class AiSdkClient implements LlmClient {
     const cache = extractCacheUsageFromMetadata(result.providerMetadata);
     return {
       text: result.text,
+      reasoning: result.reasoning,
       toolCalls,
       usage: {
         promptTokens: result.usage.promptTokens,
@@ -117,10 +118,12 @@ export class AiSdkClient implements LlmClient {
     }
 
     const usage = await result.usage;
+    const reasoning = await result.reasoning;
     const providerMetadata = await result.providerMetadata;
     const cache = extractCacheUsageFromMetadata(providerMetadata);
     return {
       text,
+      reasoning,
       toolCalls,
       usage: {
         promptTokens: usage.promptTokens,
@@ -238,12 +241,15 @@ export function toCoreMessages(messages: AgentMessage[]): CoreMessage[] {
   for (const m of messages) {
     if (m.role === "system") continue; // system is passed separately
     const providerOptions = m.cacheMarker ? CACHE_OPTIONS : undefined;
+    const reasoningPart = m.reasoning ? [{ type: "reasoning" as const, text: m.reasoning }] : [];
+    const textPart = m.content ? [{ type: "text" as const, text: m.content }] : [];
 
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
       out.push({
         role: "assistant",
         content: [
-          ...(m.content ? [{ type: "text" as const, text: m.content }] : []),
+          ...reasoningPart,
+          ...textPart,
           ...m.toolCalls.map((c) => ({
             type: "tool-call" as const,
             toolCallId: c.id,
@@ -275,7 +281,7 @@ export function toCoreMessages(messages: AgentMessage[]): CoreMessage[] {
     } else {
       out.push({
         role: "assistant",
-        content: m.content,
+        content: reasoningPart.length > 0 ? [...reasoningPart, ...textPart] : m.content,
         ...(providerOptions ? { providerOptions } : {}),
       });
     }

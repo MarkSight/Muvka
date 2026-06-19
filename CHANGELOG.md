@@ -2,6 +2,10 @@
 
 ## 2026-06-19
 
+- Fixed thinking-mode agent tool rounds by retaining provider-generated reasoning on assistant
+  history entries and mapping it back into subsequent model requests. The change keeps reasoning
+  protocol data in provider-facing history, not in the presentation transcript, so multi-round tool
+  calls no longer fail after a reasoning model emits thinking content.
 - Hardened Agent conversation lifecycle and isolation at the shared runtime boundary. Canvas and
   chat cancellation now require the exact conversation ID; deleting a conversation cancels and
   waits for its active turn before removing durable state; superseded queued turns clean up their

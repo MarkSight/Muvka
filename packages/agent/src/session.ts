@@ -241,7 +241,11 @@ export class AgentSession {
         activeAssistantText = "";
 
         if (response.toolCalls.length === 0) {
-          this.messages.push({ role: "assistant", content: response.text });
+          this.messages.push({
+            role: "assistant",
+            content: response.text,
+            reasoning: response.reasoning,
+          });
           this.emit({ type: "assistant_text", text: response.text });
           await this.captureAssistantText(response.text);
           lastValidLength = this.messages.length;
@@ -269,6 +273,7 @@ export class AgentSession {
         this.messages.push({
           role: "assistant",
           content: response.text,
+          reasoning: response.reasoning,
           toolCalls: response.toolCalls,
         });
         await this.captureAssistantText(response.text);
