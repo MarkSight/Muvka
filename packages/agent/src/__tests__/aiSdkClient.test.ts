@@ -115,6 +115,9 @@ describe("toCoreMessages", () => {
             args: { kind: "assets" },
           },
         ],
+        providerOptions: {
+          openaiCompatible: { reasoning_content: "I need to inspect project assets first." },
+        },
       },
     ]);
   });
@@ -145,6 +148,9 @@ describe("toCoreMessages", () => {
           args: { kind: "assets" },
         },
       ],
+      providerOptions: {
+        openaiCompatible: { reasoning_content: "signed reasoning" },
+      },
     });
   });
 });

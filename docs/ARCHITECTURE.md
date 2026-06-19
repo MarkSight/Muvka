@@ -286,7 +286,9 @@ database writes while structural events and terminal states flush immediately.
 When a thinking-mode model emits reasoning before tool calls, every provider-facing tool loop
 stores the reasoning parts with the assistant tool-call record and maps them back into the next
 request payload. This includes isolated skill execution, and preserves signed or redacted reasoning
-parts without making the UI transcript the source of model history.
+parts without making the UI transcript the source of model history. OpenAI-compatible transports
+receive the same text reasoning through provider message metadata as `reasoning_content`, because
+their adapter serializes that metadata into the wire payload while ignoring generic reasoning parts.
 
 The active-turn registry remains the real-time replay source for `experimental_resume()` and is not
 the persistence boundary. While a turn is active, history returns its durable user message but

@@ -218,6 +218,8 @@ const CACHE_OPTIONS = {
   anthropic: { cacheControl: { type: "ephemeral" as const } },
 };
 
+type CoreProviderOptions = NonNullable<CoreMessage["providerOptions"]>;
+
 export function skillEffortOptions(effort?: string) {
   if (!effort) return {};
   const anthropicBudget = anthropicThinkingBudget(effort);
@@ -244,8 +246,8 @@ export function toCoreMessages(messages: AgentMessage[]): CoreMessage[] {
   const out: CoreMessage[] = [];
   for (const m of messages) {
     if (m.role === "system") continue; // system is passed separately
-    const providerOptions = m.cacheMarker ? CACHE_OPTIONS : undefined;
     const reasoningPart = reasoningPartsForMessage(m);
+    const providerOptions = providerOptionsForMessage(m, reasoningPart);
     const textPart = m.content ? [{ type: "text" as const, text: m.content }] : [];
 
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
@@ -291,6 +293,30 @@ export function toCoreMessages(messages: AgentMessage[]): CoreMessage[] {
     }
   }
   return out;
+}
+
+function providerOptionsForMessage(
+  m: AgentMessage,
+  reasoningParts: ReturnType<typeof reasoningPartsForMessage>,
+) {
+  const options: CoreProviderOptions = {
+    ...(m.cacheMarker ? CACHE_OPTIONS : {}),
+  };
+  const reasoningContent = openAICompatibleReasoningContent(reasoningParts);
+  if (reasoningContent) {
+    options.openaiCompatible = { reasoning_content: reasoningContent };
+  }
+  return Object.keys(options).length > 0 ? options : undefined;
+}
+
+function openAICompatibleReasoningContent(
+  reasoningParts: ReturnType<typeof reasoningPartsForMessage>,
+): string | null {
+  const text = reasoningParts
+    .filter((part) => part.type === "reasoning")
+    .map((part) => part.text)
+    .join("");
+  return text || null;
 }
 
 function reasoningPartsForMessage(m: AgentMessage) {
