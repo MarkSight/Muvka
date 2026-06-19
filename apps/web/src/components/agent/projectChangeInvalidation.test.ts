@@ -32,6 +32,20 @@ describe("project change invalidation", () => {
     expect(invalidated).toContainEqual(["overview", "p1"]);
   });
 
+  it("invalidates storyboard panel queries even when the episode scope is missing", () => {
+    const invalidated: unknown[] = [];
+    const queryClient = {
+      invalidateQueries: vi.fn((input: { queryKey: unknown[] }) => {
+        invalidated.push(input.queryKey);
+      }),
+    };
+
+    invalidateProjectChanges(queryClient, "p1", [{ domain: "storyboards", projectId: "p1" }]);
+
+    expect(invalidated).toContainEqual(["episode-storyboard-table", "p1"]);
+    expect(invalidated).toContainEqual(["episode-storyboards", "p1"]);
+  });
+
   it("invalidates novel-page queries from sync changes", () => {
     const invalidated: unknown[] = [];
     const queryClient = {

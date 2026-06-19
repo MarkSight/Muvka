@@ -199,7 +199,11 @@ image flow, video prompt generation, video generation, voice binding, export —
 is executed by a polling worker pool with retry and cancellation.
 Task history is durable, but task execution is bound to the current app session: when the server
 starts, persisted `pending` or `running` rows from an earlier process are marked `cancelled`
-instead of being resumed silently in the background.
+instead of being resumed silently in the background. Cancellation is also projected back onto the
+related owner row, so queued/generating buttons and temporary generation candidates are cleared
+with the task state. Storyboard change events prefer episode-scoped invalidation, but fall back to
+project-scoped storyboard-table and storyboard-panel cache invalidation when the episode scope is
+not available.
 
 Task submission is globally idempotent while work is active. All UI/API/agent entry points call
 `TaskCenter.createOrReuseActive`, which compares project, task type, related object, model, and

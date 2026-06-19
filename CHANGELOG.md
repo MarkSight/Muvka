@@ -5,6 +5,10 @@
 - Stopped unfinished task execution across app restarts. Persisted queued/running task rows from a
   previous process are now marked cancelled during task-center startup instead of being resumed
   silently, so old generation work cannot continue in the background after the user reopens the app.
+  Cancellation now also clears queued/generating owner state and temporary video candidates, so
+  generation buttons do not remain stuck after the task row is cancelled. Storyboard change
+  invalidation now falls back to project-scoped panel refresh when an episode scope is unavailable,
+  preventing cancelled storyboard image tasks from leaving the storyboard panel stuck in generating.
 - Kept cooperative task cancellation off local workflow multipart uploads while preserving
   cancellation before prompt submission and during result polling. Reference-image uploads now
   finish their request body instead of hard-closing the connection while the workflow server is

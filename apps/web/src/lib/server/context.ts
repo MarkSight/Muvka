@@ -5,6 +5,7 @@ import { repairInvalidDefaultModelBindings } from "./defaultModels";
 import { measured } from "./perf";
 import { publishProjectChanges } from "./projectChangeEvents";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
+import { applyTaskCancellationEffects } from "./taskCancellationEffects";
 import { taskProjectChanges } from "./taskProjectChanges";
 import { registerWorkers } from "./workers";
 
@@ -42,6 +43,7 @@ export function serverContext(): ServerContext {
     maxConcurrency: 16,
     policy: buildPoolPolicy(db),
     onTaskChange: (event) => {
+      applyTaskCancellationEffects(db, event.task);
       publishProjectChanges({
         projectId: event.task.projectId,
         changes: taskProjectChanges(db, event.task),

@@ -86,6 +86,9 @@ export function invalidateProjectChanges(
           queryClient.invalidateQueries({
             queryKey: ["episode-storyboards", projectId, change.scriptEpisodeId],
           });
+        } else {
+          queryClient.invalidateQueries({ queryKey: ["episode-storyboard-table", projectId] });
+          queryClient.invalidateQueries({ queryKey: ["episode-storyboards", projectId] });
         }
         break;
       case "video_tracks":
