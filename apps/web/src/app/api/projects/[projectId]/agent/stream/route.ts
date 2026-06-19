@@ -2,9 +2,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentSession, saveAgentSession } from "@/lib/server/agent";
 import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
+import {
+  createAgentStreamWriterState,
+  writeAgentStreamEvent,
+  writeAgentTurnFinish,
+} from "@/lib/server/agentStreamWriter";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { defaultTextModelName } from "@/lib/server/llm";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
 import type { SessionEvent } from "@markartland/agent";
 import {
@@ -17,9 +21,7 @@ import {
   toDataRef,
 } from "@markartland/db";
 import type { MarkArtLandDb } from "@markartland/db";
-import { estimateTextCost } from "@markartland/providers";
-import { collectProjectChanges } from "@markartland/shared";
-import { createDataStreamResponse, formatDataStreamPart } from "ai";
+import { createDataStreamResponse } from "ai";
 import { and, desc, eq, like } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -54,9 +56,6 @@ const Body = z.object({
     })
     .optional(),
 });
-
-/** Tools whose results change structured page state → the panel re-syncs. */
-const SYNC_TOOLS = new Set(["write_project_state", "create_generation_task", "invoke_skill"]);
 
 const STREAM_EVENT_ROUTE_DECISIONS: Record<
   SessionEvent["type"],
@@ -98,7 +97,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const projectContext = buildProjectAgentTurnContext(db, projectId, parsed.data.context);
 
   const { session, idle } = getAgentSession(projectId, parsed.data.sessionId);
-  const totals = { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
   return createDataStreamResponse({
     async execute(writer) {
@@ -124,20 +122,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         release();
         return;
       }
-      // The stream may be gone (stop/disconnect) while the loop still emits
-      // events — a throwing writer must never break the agent loop itself.
-      const safeWrite = (fn: () => void) => {
-        try {
-          fn();
-        } catch {
-          /* stream closed */
-        }
-      };
-      const callNames = new Map<string, string>();
-      // Track whether streaming deltas were emitted for this turn.
-      // assistant_text is only forwarded when no deltas arrived (non-streaming
-      // provider fallback). Forwarding both would duplicate the content.
-      let sawAssistantDelta = false;
+      const state = createAgentStreamWriterState();
       const persistTurn = () => {
         saveAgentSession(projectId, session.sessionId, {
           makeActive: true,
@@ -145,81 +130,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         });
       };
       const handler = (event: SessionEvent) => {
+        // Record into the turn buffer FIRST so a client re-attaching via the
+        // resume endpoint can replay events that predate its connection.
         const decision = STREAM_EVENT_ROUTE_DECISIONS[event.type];
         if (decision !== "ignore") agentTurnRegistry.record(projectId, session.sessionId, event);
-        switch (event.type) {
-          case "turn_started":
-            persistTurn();
-            safeWrite(() =>
-              writer.writeData({
-                type: "sync",
-                changes: [{ domain: "agent_history", projectId, objectId: session.sessionId }],
-              } as any),
-            );
-            break;
-          case "assistant_delta":
-            sawAssistantDelta = true;
-            safeWrite(() => writer.write(formatDataStreamPart("text", event.text)));
-            break;
-          case "assistant_text":
-            // Only forward when no streaming deltas have arrived this turn.
-            // If deltas were already sent, the full text arriving here is the
-            // same content — forwarding it again would double the output.
-            if (!sawAssistantDelta) {
-              safeWrite(() => writer.write(formatDataStreamPart("text", event.text)));
-            }
-            break;
-          case "reasoning_delta":
-            safeWrite(() => writer.write(formatDataStreamPart("reasoning", event.text)));
-            break;
-          case "tool_call":
-            callNames.set(event.call.id, event.call.name);
-            safeWrite(() =>
-              writer.write(
-                formatDataStreamPart("tool_call", {
-                  toolCallId: event.call.id,
-                  toolName: event.call.name,
-                  args: event.call.arguments,
-                }),
-              ),
-            );
-            break;
-          case "tool_result": {
-            safeWrite(() =>
-              writer.write(
-                formatDataStreamPart("tool_result", {
-                  toolCallId: event.callId,
-                  result: truncateResult(event.result),
-                }),
-              ),
-            );
-            break;
-          }
-          case "usage":
-            totals.promptTokens += event.usage.promptTokens || 0;
-            totals.completionTokens += event.usage.completionTokens || 0;
-            totals.cacheReadTokens += event.usage.cacheReadTokens ?? 0;
-            totals.cacheWriteTokens += event.usage.cacheWriteTokens ?? 0;
-            break;
-          case "state_changed":
-            safeWrite(() => writer.writeData({ type: "sync", changes: event.changes } as any));
-            break;
-          case "user_question":
-            safeWrite(() =>
-              writer.writeData({ type: "user_question", question: event.question } as any),
-            );
-            break;
-          default:
-            break;
-        }
-        // Any state-writing tool finished → tell the page to re-pull content.
-        if (event.type === "tool_result") {
-          const name = callNames.get(event.callId);
-          if (name && SYNC_TOOLS.has(name)) {
-            const changes = collectProjectChanges(event.result);
-            safeWrite(() => writer.writeData({ type: "sync", tool: name, changes } as any));
-          }
-        }
+        // Persisting at turn_started is what makes the conversation title show
+        // up in the list immediately (the panel invalidates on the sync below).
+        if (event.type === "turn_started") persistTurn();
+        writeAgentStreamEvent(writer, event, state, { projectId, sessionId: session.sessionId });
       };
       const unsubscribe = session.subscribe(handler);
 
@@ -230,28 +148,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           model: parsed.data.model ?? undefined,
         });
         persistTurn();
-        const model = parsed.data.model || defaultTextModelName(db, projectId) || "";
-        const { costUsd } = estimateTextCost(model, totals);
-        safeWrite(() =>
-          writer.writeMessageAnnotation({
-            type: "usage",
-            ...totals,
-            totalTokens: totals.promptTokens + totals.completionTokens + totals.cacheWriteTokens,
-            cacheHit: totals.cacheReadTokens > 0,
-            costUsd,
-          }),
-        );
-        safeWrite(() =>
-          writer.write(
-            formatDataStreamPart("finish_message", {
-              finishReason: "stop",
-              usage: {
-                promptTokens: totals.promptTokens,
-                completionTokens: totals.completionTokens,
-              },
-            }),
-          ),
-        );
+        writeAgentTurnFinish(writer, state, db, projectId, parsed.data.model ?? undefined);
       } catch (err) {
         // Partial turns are durable: the session removes incomplete internal
         // protocol details while retaining visible user/assistant content.
@@ -262,6 +159,71 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         unsubscribe();
         agentTurnRegistry.finish(projectId, session.sessionId, turn);
         idle.touch();
+      }
+    },
+    onError(error) {
+      return error instanceof Error ? error.message : "agent_error";
+    },
+  });
+}
+
+/**
+ * Re-attach to an in-flight turn (AI SDK `experimental_resume()` → GET
+ * `?chatId=<sessionId>`). Replays the events already buffered for the active
+ * turn, then tails new ones until it settles, so a client that navigated away
+ * and back resumes real streaming instead of a stale polled snapshot.
+ *
+ * When no turn is active it returns an empty (immediately closing) data stream
+ * — the resuming client treats that as "nothing to resume" and keeps the
+ * committed history it already loaded.
+ */
+export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const sessionId = new URL(req.url).searchParams.get("chatId");
+  const turn = sessionId ? agentTurnRegistry.attach(projectId, sessionId) : null;
+  if (!sessionId || !turn) {
+    // A body is required (the SDK rejects an empty response), so return a
+    // valid data stream that closes right away.
+    return createDataStreamResponse({ execute() {} });
+  }
+
+  const { db } = serverContext();
+  const { session } = getAgentSession(projectId, sessionId);
+
+  return createDataStreamResponse({
+    async execute(writer) {
+      const state = createAgentStreamWriterState();
+      // `cursor` walks the live, growing events buffer. Subscribing BEFORE the
+      // first flush guarantees no event recorded after the snapshot is missed;
+      // the cursor makes every flush idempotent so overlap can't duplicate.
+      let cursor = 0;
+      const flush = () => {
+        for (; cursor < turn.events.length; cursor++) {
+          const event = turn.events[cursor];
+          if (event) writeAgentStreamEvent(writer, event, state, { projectId, sessionId });
+        }
+      };
+      const unsubscribe = session.subscribe(() => flush());
+
+      // Stop holding the stream open if the resuming client disconnects.
+      let onDisconnect!: () => void;
+      const disconnected = new Promise<void>((resolve) => {
+        onDisconnect = resolve;
+        if (req.signal.aborted) resolve();
+        else req.signal.addEventListener("abort", onDisconnect, { once: true });
+      });
+
+      try {
+        flush(); // replay everything buffered so far
+        await Promise.race([turn.settled.catch(() => {}), disconnected]);
+        flush(); // catch any final events emitted before settle
+        if (!req.signal.aborted) writeAgentTurnFinish(writer, state, db, projectId);
+      } finally {
+        unsubscribe();
+        req.signal.removeEventListener("abort", onDisconnect);
       }
     },
     onError(error) {
@@ -394,10 +356,4 @@ function lookupMention(
 
 function clip(text: string): string {
   return text.length > MENTION_CONTENT_LIMIT ? `${text.slice(0, MENTION_CONTENT_LIMIT)}…` : text;
-}
-
-function truncateResult(result: unknown): unknown {
-  const text = typeof result === "string" ? result : JSON.stringify(result);
-  if (text && text.length > 2000) return `${text.slice(0, 2000)}… (truncated)`;
-  return result;
 }

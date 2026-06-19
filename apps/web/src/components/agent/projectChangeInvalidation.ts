@@ -101,6 +101,11 @@ export function invalidateProjectChanges(
       case "agent_history":
         queryClient.invalidateQueries({ queryKey: ["agent-history", projectId] });
         queryClient.invalidateQueries({ queryKey: ["agent-history", projectId, "active"] });
+        // The conversation list shows each session's title, which the server
+        // derives from the first user message and saves at turn_started. Refresh
+        // it here so a brand-new "新对话" flips to its real title immediately,
+        // not only when the turn finishes.
+        queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
         if (change.objectId) {
           queryClient.invalidateQueries({
             queryKey: ["agent-history", projectId, change.objectId],

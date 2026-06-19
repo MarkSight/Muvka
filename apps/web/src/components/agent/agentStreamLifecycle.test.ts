@@ -25,10 +25,28 @@ describe("agent stream lifecycle", () => {
   });
 
   it("forwards final assistant text events when a client cannot stream deltas", () => {
+    const writer = source("src/lib/server/agentStreamWriter.ts");
+
+    expect(writer).toContain('case "assistant_text"');
+    expect(writer).toContain('formatDataStreamPart("text", event.text)');
+  });
+
+  it("re-attaches to an in-flight turn via a resumable GET stream", () => {
     const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
 
-    expect(route).toContain('case "assistant_text"');
-    expect(route).toContain('formatDataStreamPart("text", event.text)');
+    // experimental_resume() issues GET ?chatId=<sessionId>; the handler replays
+    // the live event buffer and tails the rest until the turn settles.
+    expect(route).toContain("export async function GET");
+    expect(route).toContain('searchParams.get("chatId")');
+    expect(route).toContain("agentTurnRegistry.attach");
+    expect(route).toContain("turn.settled");
+  });
+
+  it("resumes the chat against the conversation id so it reconnects to the right turn", () => {
+    const component = source("src/components/agent/AgentConversation.tsx");
+
+    expect(component).toContain("experimental_resume");
+    expect(component).toContain("id: sessionId ?? undefined");
   });
 
   it("keeps an explicit route decision for every agent session event family", () => {
@@ -53,16 +71,28 @@ describe("agent stream lifecycle", () => {
   });
 
   it("suppresses assistant_text when streaming deltas were already forwarded to avoid doubling", () => {
-    const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
+    const writer = source("src/lib/server/agentStreamWriter.ts");
 
-    expect(route).toContain("sawAssistantDelta");
+    expect(writer).toContain("sawAssistantDelta");
     // The assistant_text branch must check the flag before writing
-    const textCase = route.slice(
-      route.indexOf('case "assistant_text":'),
-      route.indexOf('case "reasoning_delta":'),
+    const textCase = writer.slice(
+      writer.indexOf('case "assistant_text":'),
+      writer.indexOf('case "reasoning_delta":'),
     );
-    expect(textCase).toContain("sawAssistantDelta");
-    expect(textCase).toContain("if (!sawAssistantDelta)");
+    expect(textCase).toContain("state.sawAssistantDelta");
+    expect(textCase).toContain("if (!state.sawAssistantDelta)");
+  });
+
+  it("persists the unsent draft under a stable scope so it survives navigation", () => {
+    const component = source("src/components/agent/AgentConversation.tsx");
+
+    expect(component).toContain("agentDraft:");
+    expect(component).toContain("localStorage.setItem(draftKey");
+    expect(component).toContain("localStorage.removeItem(draftKey)");
+    // The draft must be keyed on the stable host scope, NOT the server-resolved
+    // sessionId (which the server re-mints on every fetch until a turn persists).
+    expect(component).toContain("draftScope");
+    expect(component).toContain("`agentDraft:${projectId}:${draftScope}`");
   });
 
   it("synchronizes initialMessages with setMessages when not localStreaming", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAgentTurnRegistry, transcriptFromActiveEvents } from "./agentConversationRuntime";
+import { createAgentTurnRegistry } from "./agentConversationRuntime";
 
 describe("agent conversation runtime contract", () => {
   it("keeps active turns isolated by conversation session, not only project", async () => {
@@ -19,63 +19,46 @@ describe("agent conversation runtime contract", () => {
     expect(second.signal.aborted).toBe(false);
   });
 
-  it("reconstructs an active assistant transcript from buffered reasoning, tool, and text events", () => {
-    const messages = transcriptFromActiveEvents(
-      [{ id: "history-1", role: "user", content: "continue" }],
-      [
-        { type: "turn_started" },
-        { type: "reasoning_delta", text: "checking state" },
-        {
-          type: "tool_call",
-          call: { id: "call_1", name: "read_project_state", arguments: { kind: "chapters" } },
-        },
-        { type: "tool_result", callId: "call_1", result: { chapters: 2 } },
-        { type: "assistant_delta", text: "I found two chapters." },
-      ],
-    );
+  it("attach exposes the live, growing event buffer for re-attaching clients", () => {
+    const registry = createAgentTurnRegistry();
+    registry.begin({ projectId: "p1", sessionId: "s1", controller: new AbortController() });
 
-    expect(messages).toHaveLength(2);
-    expect(messages[1]).toMatchObject({ role: "assistant", content: "I found two chapters." });
-    expect(messages[1]?.parts).toEqual([
-      { type: "reasoning", reasoning: "checking state" },
-      {
-        type: "tool-invocation",
-        toolInvocation: {
-          toolCallId: "call_1",
-          toolName: "read_project_state",
-          args: { kind: "chapters" },
-          state: "result",
-          result: { chapters: 2 },
-        },
-      },
-      { type: "text", text: "I found two chapters." },
-    ]);
+    const turn = registry.attach("p1", "s1");
+    expect(turn).not.toBeNull();
+    expect(turn?.events).toEqual([]);
+
+    // Events recorded after attach must be visible on the same buffer
+    // reference — that is what lets the resume stream tail new events.
+    registry.record("p1", "s1", { type: "assistant_delta", text: "hi" });
+    expect(turn?.events).toEqual([{ type: "assistant_delta", text: "hi" }]);
   });
 
-  it("does not duplicate text when both assistant_delta and assistant_text events arrive", () => {
-    // Some providers emit streaming deltas AND a final full-text event.
-    // Only the delta content should appear in the transcript.
-    const messages = transcriptFromActiveEvents(
-      [],
-      [
-        { type: "assistant_delta", text: "Hello " },
-        { type: "assistant_delta", text: "world." },
-        // Non-streaming fallback: should be ignored because deltas were seen.
-        { type: "assistant_text", text: "Hello world." },
-      ],
-    );
-
-    expect(messages).toHaveLength(1);
-    expect(messages[0]?.content).toBe("Hello world.");
+  it("attach returns null when no turn is active for the session", () => {
+    const registry = createAgentTurnRegistry();
+    expect(registry.attach("p1", "missing")).toBeNull();
   });
 
-  it("uses assistant_text as sole content when no deltas arrived (non-streaming provider)", () => {
-    const messages = transcriptFromActiveEvents(
-      [],
-      [{ type: "assistant_text", text: "Complete reply." }],
-    );
+  it("snapshot returns a detached copy that does not mutate with later events", () => {
+    const registry = createAgentTurnRegistry();
+    registry.begin({ projectId: "p1", sessionId: "s1", controller: new AbortController() });
+    registry.record("p1", "s1", { type: "assistant_delta", text: "a" });
 
-    expect(messages).toHaveLength(1);
-    expect(messages[0]?.content).toBe("Complete reply.");
+    const snap = registry.snapshot("p1", "s1");
+    registry.record("p1", "s1", { type: "assistant_delta", text: "b" });
+
+    expect(snap?.events).toEqual([{ type: "assistant_delta", text: "a" }]);
+  });
+
+  it("finish only clears the turn when the owning controller still holds it", () => {
+    const registry = createAgentTurnRegistry();
+    const owner = new AbortController();
+    registry.begin({ projectId: "p1", sessionId: "s1", controller: owner });
+
+    // A stale controller (e.g. a superseded turn) must not delete the new turn.
+    registry.finish("p1", "s1", new AbortController());
+    expect(registry.attach("p1", "s1")).not.toBeNull();
+
+    registry.finish("p1", "s1", owner);
+    expect(registry.attach("p1", "s1")).toBeNull();
   });
 });

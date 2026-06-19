@@ -13,7 +13,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
 
   const url = new URL(req.url);
   const offset = Number(url.searchParams.get("offset") ?? 0);
-  const limit = Math.min(5, Number(url.searchParams.get("limit") ?? 5));
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") ?? 5)));
   const conversations = listAgentConversations(projectId, offset, limit);
   return NextResponse.json({
     activeSessionId: getActiveAgentSessionId(projectId),

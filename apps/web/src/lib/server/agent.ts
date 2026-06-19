@@ -81,6 +81,7 @@ import {
 } from "./novelOrdering";
 import { enqueueChapterWritingResult } from "./novelTasks";
 import { skillSource } from "./skills";
+import { parseStoryboardTableDoc } from "./storyboardTableParse";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 
 /** One live session per conversation, kept for the whole process lifetime. */
@@ -368,6 +369,88 @@ function replaceStoryboardAssets(
       .onConflictDoNothing()
       .run();
   }
+}
+
+/**
+ * Bridge the `storyboard_table` workspace doc (Markdown the agent authors) into
+ * structured `storyboards` rows the production shot table renders. Without this
+ * the agent "writes the storyboard" but the table reads empty — the doc and the
+ * rows are two different representations and nothing connected them.
+ *
+ * Reuses the same normalize + asset-resolve + upsert pipeline as the
+ * `<storyboardItem>` capture path. Returns null when the doc has no parseable
+ * table, so the human-readable doc is left untouched and no rows are wiped.
+ */
+function syncStoryboardRowsFromTableDoc(
+  db: Db,
+  projectId: string,
+  target: ScriptEpisodeRow,
+  content: string,
+  taskCenter?: Parameters<typeof deleteStoryboardRows>[3],
+): { ok: true; scriptEpisodeId: string; storyboardIds: string[] } | null {
+  const parsedRows = parseStoryboardTableDoc(content);
+  if (parsedRows.length === 0) return null;
+
+  const existingIds = db
+    .select({ id: storyboards.id })
+    .from(storyboards)
+    .where(and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, target.id)))
+    .all()
+    .map((row) => row.id);
+  deleteStoryboardRows(db, projectId, existingIds, taskCenter);
+
+  const catalog = assetMentionCatalog(db, projectId);
+  const timestamp = now();
+  const storyboardIds: string[] = [];
+  for (const [i, parsed] of parsedRows.entries()) {
+    const rowData: Record<string, unknown> = {
+      visualPrompt: parsed.visualPrompt,
+      scene: parsed.scene,
+      action: parsed.action,
+      subtitle: parsed.subtitle,
+      shotSize: parsed.shotSize,
+      cameraMovement: parsed.cameraMovement,
+      videoDesc: parsed.videoDesc,
+      ...(parsed.durationSec !== undefined ? { durationSec: parsed.durationSec } : {}),
+    };
+    // Only declare asset refs when present, so a row without them doesn't get
+    // its links cleared on every re-sync. IDs are authoritative; names are a
+    // fallback resolved against the asset catalog.
+    if (parsed.associateAssetsIds.length > 0)
+      rowData.associateAssetsIds = parsed.associateAssetsIds;
+    else if (parsed.associateAssetsNames.length > 0) rowData.assets = parsed.associateAssetsNames;
+
+    const normalized = normalizeStoryboardInput(rowData, i);
+    const shouldReplaceRefs = rowCarriesAssetRefs(rowData);
+    const resolved = shouldReplaceRefs
+      ? resolveStoryboardAssetRefs(rowData, catalog)
+      : { refs: [], unresolved: [] };
+    const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
+    const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
+    if (invalid.length > 0) {
+      console.warn(
+        `[storyboardTable] Invalid storyboard asset reference(s): ${invalid.join(", ")}`,
+      );
+    }
+
+    const { id } = upsertStoryboardRowBySlot(db, {
+      projectId,
+      scriptEpisodeId: target.id,
+      episode: target.episode,
+      sceneNo: normalized.sceneNo,
+      order: normalized.order,
+      durationSec: normalized.durationSec,
+      trackId: normalized.trackId,
+      visualPrompt: normalized.visualPrompt,
+      videoDesc: normalized.videoDesc,
+      relatedAssetIds: shouldReplaceRefs ? refs.map((r) => r.assetId) : undefined,
+      subtitle: normalized.subtitle,
+      timestamp,
+    });
+    if (shouldReplaceRefs) replaceStoryboardAssets(db, projectId, id, refs);
+    storyboardIds.push(id);
+  }
+  return { ok: true, scriptEpisodeId: target.id, storyboardIds };
 }
 
 /** Replace a video track's ordered storyboard membership. */
@@ -930,16 +1013,42 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 "Production workspaces are scoped to a script episode — include scriptEpisodeId (or episode number) in the data.",
             };
           }
-          return upsertEpisodeWorkspace(
+          const content = String(data.content ?? "");
+          const workspaceResult = upsertEpisodeWorkspace(
             db,
             projectId,
             episode.id,
             k,
-            String(data.content ?? ""),
+            content,
             data.structured && typeof data.structured === "object"
               ? (data.structured as Record<string, unknown>)
               : undefined,
           );
+          // The storyboard table doubles as the structured shot table's source.
+          // Derive rows here too, so writing it via the tool (not only via the
+          // captured <storyboardTable> text) still populates the production table.
+          if (k === "storyboard_table") {
+            const rows = syncStoryboardRowsFromTableDoc(
+              db,
+              projectId,
+              episode,
+              content,
+              taskCenter,
+            );
+            if (rows) {
+              return projectChangeResult(
+                [
+                  change("episode_workspace", projectId, {
+                    scriptEpisodeId: episode.id,
+                    workspaceKind: k,
+                  }),
+                  projectChange("storyboards", { projectId, scriptEpisodeId: episode.id }),
+                ],
+                { ...rows },
+              );
+            }
+          }
+          return workspaceResult;
         }
         case "script_episode": {
           if (op === "delete") {
@@ -2012,6 +2121,24 @@ function stateAccess(projectId: string): ProjectStateAccess {
             .get();
         if (target) {
           captured[kind] = upsertEpisodeWorkspace(db, projectId, target.id, kind, block.content);
+          // The storyboard table is dual-natured: a human-readable doc AND the
+          // source for the structured shot table. Derive rows from it so the
+          // production table isn't empty after the agent "writes the storyboard".
+          if (kind === "storyboard_table") {
+            const rows = syncStoryboardRowsFromTableDoc(
+              db,
+              projectId,
+              target,
+              block.content,
+              taskCenter,
+            );
+            if (rows) {
+              captured.storyboards = projectChangeResult(
+                [projectChange("storyboards", { projectId, scriptEpisodeId: target.id })],
+                rows,
+              );
+            }
+          }
         }
       }
 

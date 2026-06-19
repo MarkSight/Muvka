@@ -146,6 +146,11 @@ export function AgentConversation({
       // content because deltas arrived on top of a fresh history snapshot.
       key={`${projectId}:${resolvedSessionId ?? "active"}`}
       sessionId={resolvedSessionId}
+      // Draft storage scope: the HOST's session identity, which is stable across
+      // refetches. resolvedSessionId is not — the server mints a throwaway id on
+      // each fetch until the first turn persists, so keying the draft on it would
+      // lose the draft (different key) the moment the panel re-reads history.
+      draftScope={sessionId ?? "active"}
       initialMessages={history.data?.messages ?? []}
       remoteActive={!!history.data?.activeTurn}
       onLocalStreamingChange={setLocalStreaming}
@@ -158,6 +163,7 @@ export function AgentConversation({
 function ChatSession({
   projectId,
   sessionId,
+  draftScope,
   initialMessages,
   remoteActive,
   onLocalStreamingChange,
@@ -166,6 +172,8 @@ function ChatSession({
 }: {
   projectId: string;
   sessionId: string | null;
+  /** Stable per-conversation key for draft persistence (host identity). */
+  draftScope: string;
   initialMessages: HistoryMessage[];
   remoteActive: boolean;
   /** Notifies the parent whether a local stream is currently open. */
@@ -180,16 +188,6 @@ function ChatSession({
   const [files, setFiles] = useState<FileList | undefined>(undefined);
   const [pendingQuestion, setPendingQuestion] = useState<UserQuestionData["question"] | null>(null);
   const [submissionError, setSubmissionError] = useState<Error | null>(null);
-  const endAgentActivityRef = useRef<(() => void) | null>(null);
-  const startAgentActivity = useCallback(() => {
-    endAgentActivityRef.current?.();
-    endAgentActivityRef.current = beginActivity("text");
-  }, []);
-  const endAgentActivity = useCallback(() => {
-    endAgentActivityRef.current?.();
-    endAgentActivityRef.current = null;
-  }, []);
-
   // Per-chat text-model override, persisted per project. Empty = the project's
   // default text model (resolved server-side). Changing it mid-chat applies to
   // every subsequent turn.
@@ -216,6 +214,12 @@ function ChatSession({
     [queryClient, projectId],
   );
 
+  // Unsent draft survives navigation: the conversation panel unmounts when you
+  // browse to another stage, so the in-memory input would otherwise be lost.
+  // Persist it per conversation and restore on mount; clear once it's sent.
+  const draftKey = `agentDraft:${projectId}:${draftScope}`;
+  const draftInitRef = useRef(false);
+
   const {
     messages,
     input,
@@ -227,12 +231,15 @@ function ChatSession({
     error,
     data,
     setMessages,
+    experimental_resume,
   } = useChat({
     api: `/api/projects/${projectId}/agent/stream`,
+    // The chat id is the conversation id, so experimental_resume() reconnects
+    // to the right in-flight turn via GET ?chatId=<sessionId>.
+    id: sessionId ?? undefined,
     initialMessages: initialMessages as Message[],
     experimental_throttle: CHAT_STREAM_THROTTLE_MS,
     onFinish: () => {
-      endAgentActivity();
       setSubmissionError(null);
       invalidatePageData([
         { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
@@ -240,7 +247,6 @@ function ChatSession({
       queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
     },
     onError: (err) => {
-      endAgentActivity();
       setSubmissionError(coerceChatError(err));
       invalidatePageData([
         { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
@@ -257,6 +263,22 @@ function ChatSession({
     }
   }, [initialMessages, status, setMessages]);
 
+  // Restore the saved draft on first mount, then keep storage in sync. Both
+  // live in one effect so the restore pass can't be clobbered by a persist pass
+  // that still sees the pre-restore empty input (which would wipe the draft).
+  useEffect(() => {
+    if (!draftInitRef.current) {
+      draftInitRef.current = true;
+      const saved = localStorage.getItem(draftKey);
+      if (saved && !input) {
+        setInput(saved);
+        return; // input updates next render; don't persist/clear this pass
+      }
+    }
+    if (input) localStorage.setItem(draftKey, input);
+    else localStorage.removeItem(draftKey);
+  }, [draftKey, input, setInput]);
+
   // Expose an imperative `ask` to hosts (the console's quick actions / roadmap).
   // `append` isn't guaranteed stable, so read it through a ref and keep `ask`
   // itself stable — otherwise onReady would re-fire on every render.
@@ -269,7 +291,6 @@ function ChatSession({
       setSubmissionError(null);
       setPendingQuestion(null);
       setInput("");
-      startAgentActivity();
       appendRef
         .current(
           { role: "user", content: text },
@@ -282,11 +303,10 @@ function ChatSession({
           },
         )
         .catch((err: unknown) => {
-          endAgentActivity();
           setSubmissionError(coerceChatError(err));
         });
     },
-    [endAgentActivity, sessionId, setInput, startAgentActivity],
+    [sessionId, setInput],
   );
   useEffect(() => {
     onReady?.({ ask });
@@ -336,6 +356,17 @@ function ChatSession({
   const localStreaming = status === "submitted" || status === "streaming";
   const streaming = localStreaming || remoteActive;
 
+  // Re-attach to a turn that is still running server-side (we navigated away
+  // and back, or another tab started it). The committed history is already
+  // loaded; resuming replays the in-flight reasoning/tool/text from where it is
+  // and tails the rest live — no lost thinking, no stale polled snapshot.
+  const resumedRef = useRef(false);
+  useEffect(() => {
+    if (resumedRef.current || !remoteActive || localStreaming) return;
+    resumedRef.current = true;
+    experimental_resume();
+  }, [remoteActive, localStreaming, experimental_resume]);
+
   // Notify the parent so the history query can skip its polling interval
   // while we already have a live stream open.
   useEffect(() => {
@@ -349,10 +380,16 @@ function ChatSession({
     const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
     api(`/api/projects/${projectId}/agent/stream${query}`, { method: "DELETE" }).catch(() => {});
     stop();
-    endAgentActivity();
-  }, [endAgentActivity, projectId, sessionId, stop]);
+  }, [projectId, sessionId, stop]);
 
-  useEffect(() => () => endAgentActivity(), [endAgentActivity]);
+  // Drive the global "text" activity light (bottom-left dot) off the actual turn
+  // state for its WHOLE lifetime — fresh send, resumed re-attach, or a turn still
+  // running server-side — not just around a local submit. Manual begin/end calls
+  // missed the resume/recovery paths and stopped on unmount mid-turn.
+  useEffect(() => {
+    if (!streaming) return;
+    return beginActivity("text");
+  }, [streaming]);
 
   // Auto-scroll to the bottom only when the user is already near the bottom
   // (within 80px). If they've scrolled up to read earlier messages we must
@@ -371,15 +408,15 @@ function ChatSession({
     e.preventDefault();
     if (streaming || (!input.trim() && !files?.length)) return;
     setSubmissionError(null);
-    startAgentActivity();
     // Clear attachments immediately — regardless of success/failure the file
     // input is consumed and the agent turn will include them in its body.
     const pendingFiles = files;
     setFiles(undefined);
     if (fileRef.current) fileRef.current.value = "";
     // handleSubmit is fire-and-forget from our perspective: errors land in
-    // useChat's onError callback, which calls endAgentActivity() and
-    // setSubmissionError(). We must not duplicate that handling here.
+    // useChat's onError callback, which calls setSubmissionError(). We must not
+    // duplicate that handling here. The "text" activity light is driven by the
+    // streaming-state effect, not by this handler.
     handleSubmit(e, {
       experimental_attachments: pendingFiles,
       body: { model: model || undefined, context, sessionId },

@@ -120,23 +120,38 @@ function parseDialogue(value: string): VideoDesc["dialogue"] {
 function normalizeShotSize(value: unknown): VideoDesc["shotSize"] | undefined {
   const text = stringValue(value).toLowerCase();
   if (!text) return undefined;
-  if (text.includes("特写") || text.includes("close")) return "close_up";
+  // Order matters: 大特写 contains 特写, 中近 contains 近, etc.
+  if (text.includes("大特写") || text.includes("特大") || text.includes("extreme close"))
+    return "extreme_close_up";
   if (text.includes("中近") || text.includes("medium close")) return "medium_close";
-  if (text.includes("中景") || text.includes("medium")) return "medium";
+  if (text.includes("特写") || text.includes("close")) return "close_up";
   if (text.includes("近景")) return "close_up";
-  if (text.includes("全景") || text.includes("wide")) return "wide";
-  if (text.includes("远景") || text.includes("extreme wide")) return "extreme_wide";
+  if (text.includes("中景") || text.includes("medium")) return "medium";
+  if (text.includes("全景") || text.includes("full")) return "full";
+  if (text.includes("远景") || text.includes("大远") || text.includes("extreme wide"))
+    return "extreme_wide";
+  if (text.includes("远") || text.includes("wide")) return "wide";
   return undefined;
 }
 
 function normalizeCameraMovement(value: unknown): VideoDesc["cameraMovement"] | undefined {
   const text = stringValue(value).toLowerCase();
   if (!text) return undefined;
-  if (text.includes("缓推") || text.includes("push")) return "push_in";
-  if (text.includes("拉远") || text.includes("pull")) return "pull_out";
-  if (text.includes("手持") || text.includes("handheld")) return "handheld";
+  // Tilt is a kind of 摇, so check it before the generic 摇 → pan fallback.
   if (text.includes("上摇") || text.includes("tilt up")) return "tilt_up";
   if (text.includes("下摇") || text.includes("tilt down")) return "tilt_down";
-  if (text.includes("固定") || text.includes("static")) return "static";
+  if (text.includes("推") || text.includes("push") || text.includes("zoom in")) return "push_in";
+  if (text.includes("拉") || text.includes("pull") || text.includes("zoom out")) return "pull_out";
+  if (text.includes("手持") || text.includes("handheld")) return "handheld";
+  if (text.includes("跟") || text.includes("track")) return "tracking";
+  if (text.includes("摇") || text.includes("pan")) return "pan_right";
+  // 静止 / 静 / 固定 / 定镜 → no camera movement.
+  if (
+    text.includes("静") ||
+    text.includes("固定") ||
+    text.includes("定") ||
+    text.includes("static")
+  )
+    return "static";
   return undefined;
 }

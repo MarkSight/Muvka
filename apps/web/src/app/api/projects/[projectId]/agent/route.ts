@@ -1,8 +1,5 @@
 import { getAgentSession, saveAgentSession } from "@/lib/server/agent";
-import {
-  agentTurnRegistry,
-  transcriptFromActiveEvents,
-} from "@/lib/server/agentConversationRuntime";
+import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
@@ -20,14 +17,17 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
   const sessionId = url.searchParams.get("sessionId");
   const { session } = getAgentSession(projectId, sessionId);
   const activeTurn = agentTurnRegistry.snapshot(projectId, session.sessionId);
+  // Return only COMMITTED history. The in-flight assistant message (reasoning,
+  // tool rounds, partial text) is owned by the resumable stream — the client
+  // re-attaches via experimental_resume() when activeTurn is present, so the
+  // history payload must not also contain a synthetic copy or it would render
+  // twice.
   return NextResponse.json({
     sessionId: session.sessionId,
     activeTurn: activeTurn
       ? { sessionId: session.sessionId, startedAt: activeTurn.startedAt }
       : null,
-    messages: activeTurn
-      ? transcriptFromActiveEvents(session.visibleHistory(), activeTurn.events)
-      : session.visibleHistory(),
+    messages: session.visibleHistory(),
   });
 }
 

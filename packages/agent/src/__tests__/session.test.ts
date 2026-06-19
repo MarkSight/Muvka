@@ -1613,6 +1613,44 @@ describe("AgentSession", () => {
     expect(session.history.at(-1)?.content).toBe("recovered");
   });
 
+  it("drops a tool-round preamble on rollback so an interrupted turn cannot claim uncommitted work", async () => {
+    // Round 1 announces a write and calls a tool that fails mid-execution
+    // (stands in for a turn aborted by a second message). The write never
+    // commits, so the preamble "I'll write the storyboard" must not survive —
+    // otherwise the transcript claims work the storyboard table never received.
+    const llm = new FakeLlm([
+      {
+        text: "I'll write the storyboard table now.",
+        toolCalls: [{ id: "c1", name: "explode", arguments: {} }],
+        usage: noUsage,
+      },
+    ]);
+    const registry = makeRegistry();
+    registry.register({
+      name: "explode",
+      description: "Aborts mid-execution to simulate an interrupted tool round.",
+      parameters: z.object({}),
+      execute: () => {
+        throw new DOMException("The agent turn was aborted", "AbortError");
+      },
+    });
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: registry,
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("write the storyboard")).rejects.toThrow(/abort/i);
+
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "write the storyboard" },
+    ]);
+  });
+
   it("aborts a turn via signal and keeps the submitted user message", async () => {
     const llm = new FakeLlm([{ text: "never used", toolCalls: [], usage: noUsage }]);
     const session = new AgentSession({

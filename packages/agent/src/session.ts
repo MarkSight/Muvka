@@ -222,7 +222,6 @@ export class AgentSession {
     this.emit({ type: "turn_started" });
 
     let lastValidLength = this.messages.length;
-    let failedAssistantTexts: string[] = [];
     let activeAssistantText = "";
     try {
       await this.activateUserInvokedSkill(userText);
@@ -251,7 +250,6 @@ export class AgentSession {
           content: response.text,
           toolCalls: response.toolCalls,
         });
-        if (response.text) failedAssistantTexts.push(response.text);
         await this.captureAssistantText(response.text);
 
         for (const call of response.toolCalls) {
@@ -276,7 +274,6 @@ export class AgentSession {
 
         // All tool calls in this round succeeded. Checkpoint this state!
         lastValidLength = this.messages.length;
-        failedAssistantTexts = [];
 
         // Deferred skill injections flush AFTER tool results, so the message
         // ordering stays assistant(toolCalls) → tool(results) → assistant(text).
@@ -286,7 +283,14 @@ export class AgentSession {
       return finalText;
     } catch (err) {
       const validHistory = this.messages.slice(0, lastValidLength);
-      const assistantText = [...failedAssistantTexts, activeAssistantText].join("").trim();
+      // Roll back to the last consistent checkpoint, keeping ONLY the text the
+      // model was actively streaming when it failed/aborted. We deliberately
+      // discard `failedAssistantTexts` — the preamble of a tool round whose
+      // calls never completed. That preamble routinely announces work the tool
+      // round was about to do (e.g. "I'll write the storyboard table now"), and
+      // since the tool call was rolled back, retaining it leaves a transcript
+      // that *claims* a write that never committed.
+      const assistantText = activeAssistantText.trim();
       this.messages = [
         ...validHistory,
         ...(assistantText ? [{ role: "assistant" as const, content: assistantText }] : []),

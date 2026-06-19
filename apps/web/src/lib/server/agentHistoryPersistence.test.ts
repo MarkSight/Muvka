@@ -41,15 +41,19 @@ describe("agent history persistence contract", () => {
 
   it("activates and names a stream conversation as soon as the turn starts", () => {
     const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
+    const writer = source("src/lib/server/agentStreamWriter.ts");
     const handlerBlock = route.slice(
       route.indexOf("const handler ="),
-      route.indexOf("session.onEvent = handler"),
+      route.indexOf("session.subscribe(handler)"),
     );
 
-    expect(handlerBlock).toContain('case "turn_started"');
+    // The turn is persisted (and thus titled) the instant it starts…
+    expect(handlerBlock).toContain('event.type === "turn_started"');
     expect(handlerBlock).toContain("persistTurn()");
-    expect(handlerBlock).toContain('type: "sync"');
-    expect(handlerBlock).toContain('domain: "agent_history"');
+    // …and the shared writer tells the panel to refresh history + conversations.
+    expect(writer).toContain('case "turn_started"');
+    expect(writer).toContain('type: "sync"');
+    expect(writer).toContain('domain: "agent_history"');
   });
 
   it("loads all visible project history from the shared server session", () => {
