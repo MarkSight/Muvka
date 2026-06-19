@@ -111,20 +111,20 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
     runChapterEventExtraction(db, task),
   );
   taskCenter.registerWorker("asset_extraction", (task) => runAssetExtraction(db, task));
-  taskCenter.registerWorker("asset_image_generation", (task, signal) =>
-    runImageGeneration(db, task, "asset", signal),
+  taskCenter.registerWorker("asset_image_generation", (task, signal, controls) =>
+    runImageGeneration(db, task, "asset", signal, controls.releaseSchedulingSlot),
   );
-  taskCenter.registerWorker("derived_asset_generation", (task, signal) =>
-    runImageGeneration(db, task, "derived_asset", signal),
+  taskCenter.registerWorker("derived_asset_generation", (task, signal, controls) =>
+    runImageGeneration(db, task, "derived_asset", signal, controls.releaseSchedulingSlot),
   );
-  taskCenter.registerWorker("storyboard_image_generation", (task, signal) =>
-    runImageGeneration(db, task, "storyboard", signal),
+  taskCenter.registerWorker("storyboard_image_generation", (task, signal, controls) =>
+    runImageGeneration(db, task, "storyboard", signal, controls.releaseSchedulingSlot),
   );
-  taskCenter.registerWorker("image_flow_generation", (task, signal) =>
-    runImageGeneration(db, task, "image_flow", signal),
+  taskCenter.registerWorker("image_flow_generation", (task, signal, controls) =>
+    runImageGeneration(db, task, "image_flow", signal, controls.releaseSchedulingSlot),
   );
-  taskCenter.registerWorker("video_generation", (task, signal) =>
-    runVideoGeneration(db, task, signal),
+  taskCenter.registerWorker("video_generation", (task, signal, controls) =>
+    runVideoGeneration(db, task, signal, controls.releaseSchedulingSlot),
   );
   taskCenter.registerWorker("video_prompt_generation", (task) =>
     runVideoPromptGeneration(db, task),
@@ -1321,6 +1321,7 @@ async function dispatchJob(
   kind: "image" | "video",
   intent: GenerationIntent,
   signal?: AbortSignal,
+  onProviderSubmitted?: () => void,
 ): Promise<string> {
   const providerIntent = materializeIntentForProvider(intent);
   if (isVendorVideoTransport(resolved.def.transport)) {
@@ -1334,6 +1335,7 @@ async function dispatchJob(
           resolveComfyWorkflow(db, kind, resolved.workflowFileId).json,
           providerIntent,
           signal,
+          onProviderSubmitted,
         )
       : await submitAndPoll(resolved, buildJobPayload(resolved, kind, providerIntent), signal);
   // Pull the result off the remote server into local object storage so previews
@@ -1359,6 +1361,7 @@ async function runImageGeneration(
   task: TaskRow,
   targetKind: ImageTargetKind,
   signal?: AbortSignal,
+  onProviderSubmitted?: () => void,
 ): Promise<void> {
   const id = task.relatedObject?.id;
   if (!id) throw new Error("Task has no related object");
@@ -1390,7 +1393,7 @@ async function runImageGeneration(
   target.setState("generating", null);
   try {
     const resolved = resolveJobProvider(db, "image", task.model);
-    const resultUrl = await dispatchJob(db, resolved, "image", intent, signal);
+    const resultUrl = await dispatchJob(db, resolved, "image", intent, signal, onProviderSubmitted);
     target.finish(resultUrl);
     recordMediaCandidate(db, {
       projectId: task.projectId,
@@ -1602,6 +1605,7 @@ async function runVideoGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
   signal?: AbortSignal,
+  onProviderSubmitted?: () => void,
 ): Promise<void> {
   const trackId = task.relatedObject?.id;
   if (!trackId) throw new Error("Task has no related video track");
@@ -1646,7 +1650,7 @@ async function runVideoGeneration(
       aspect: envelope.aspect,
       resolution: envelope.resolution,
     });
-    const resultUrl = await dispatchJob(db, resolved, "video", intent, signal);
+    const resultUrl = await dispatchJob(db, resolved, "video", intent, signal, onProviderSubmitted);
 
     db.update(videoCandidates)
       .set({ state: "succeeded", filePath: resultUrl })

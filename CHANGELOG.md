@@ -2,6 +2,13 @@
 
 ## 2026-06-19
 
+- Fixed delayed batch delivery to ComfyUI by separating remote submission capacity from result
+  polling. Once `/prompt` returns a prompt id, the task keeps its running state and target
+  serialization while releasing the provider slot, allowing subsequent images or videos to enter
+  the remote queue without waiting for earlier generations and local result downloads to finish.
+  Task creation, retry, cancellation, slot release, and completion now wake the scheduler
+  immediately, and cancelling a task releases its slot even when an in-progress multipart upload
+  cannot terminate until the request body finishes.
 - Stopped unfinished task execution across app restarts. Persisted queued/running task rows from a
   previous process are now marked cancelled during task-center startup instead of being resumed
   silently, so old generation work cannot continue in the background after the user reopens the app.

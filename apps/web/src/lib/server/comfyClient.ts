@@ -127,6 +127,7 @@ export async function runComfyJob(
   workflowJson: string,
   intent: GenerationIntent,
   signal?: AbortSignal,
+  onSubmitted?: (promptId: string) => void,
 ): Promise<string> {
   if (!baseUrl) throw new Error("ComfyUI base URL is not configured");
   let graph: ComfyGraph;
@@ -169,6 +170,7 @@ export async function runComfyJob(
 
   const clientId = crypto.randomUUID();
   const promptId = await queuePrompt(baseUrl, submitGraph, clientId, signal);
+  onSubmitted?.(promptId);
   const ref = await pollHistory(baseUrl, promptId, mapping.outputNodeId, signal);
   return comfyViewUrl(baseUrl, ref);
 }

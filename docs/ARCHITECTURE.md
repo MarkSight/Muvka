@@ -216,6 +216,14 @@ shared serial key derived from project, media kind, and related object, so diffe
 that can write the same target do not race even when their task types or payloads differ. Deleting
 a media owner cancels its active tasks before the database mutation; cooperative worker
 cancellation restores the owner to an idle state and does not append a failed candidate.
+Provider concurrency governs the submission phase, not the full lifetime of a queue-backed remote
+job. After ComfyUI accepts `/prompt` and returns a prompt id, the worker keeps polling and retains
+its task/target serial key, but releases provider and global submission capacity so the next batch
+item can upload and enter the remote queue immediately. Creating, retrying, cancelling, releasing,
+or completing work actively wakes the scheduler instead of waiting for the periodic polling tick.
+Cancelling a running task also releases its submission slot immediately; this prevents a runtime
+that cannot interrupt an in-progress multipart upload from blocking unrelated queued work while
+the cancelled worker finishes unwinding.
 Pure local preparation tasks that only reshape stored project data stay in the local scheduler
 pool even when they prepare image or video work. They may share the same target-level serial key
 as the downstream generation task, but they must not consume provider health, rate-limit, or

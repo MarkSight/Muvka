@@ -506,6 +506,65 @@ describe("TaskCenter — provider-pool scheduler", () => {
     expect(center.get(queued)?.state).toBe("running");
   });
 
+  it("dispatches the next queued task as soon as a running worker releases its submission slot", async () => {
+    const gates = new Map<string, () => void>();
+    const center = new TaskCenter(makeDb(), {
+      pollMs: 100_000,
+      maxConcurrency: 8,
+      policy: { poolKey: () => "comfyui", concurrency: () => 1 },
+    });
+    center.registerWorker("asset_image_generation", (task, _signal, controls) => {
+      controls.releaseSchedulingSlot();
+      return new Promise<void>((resolve) => gates.set(task.id, resolve));
+    });
+    center.start();
+
+    const first = center.create({ projectId: "p1", type: "asset_image_generation" }).id;
+    const second = center.create({ projectId: "p1", type: "asset_image_generation" }).id;
+    await flush();
+    await flush();
+
+    expect(center.get(first)?.state).toBe("running");
+    expect(center.get(second)?.state).toBe("running");
+
+    gates.get(first)?.();
+    gates.get(second)?.();
+    await flush();
+    center.stop();
+  });
+
+  it("immediately dispatches queued work when a cancelled worker cannot settle promptly", async () => {
+    const gates = new Map<string, () => void>();
+    const center = new TaskCenter(makeDb(), {
+      pollMs: 100_000,
+      maxConcurrency: 8,
+      policy: { poolKey: () => "comfyui", concurrency: () => 1 },
+    });
+    center.registerWorker(
+      "asset_image_generation",
+      (task) => new Promise<void>((resolve) => gates.set(task.id, resolve)),
+    );
+    center.start();
+
+    const first = center.create({ projectId: "p1", type: "asset_image_generation" }).id;
+    const second = center.create({ projectId: "p1", type: "asset_image_generation" }).id;
+    await flush();
+    expect(center.get(first)?.state).toBe("running");
+    expect(center.get(second)?.state).toBe("pending");
+
+    center.cancel(first);
+    await flush();
+    await flush();
+
+    expect(center.get(first)?.state).toBe("cancelled");
+    expect(center.get(second)?.state).toBe("running");
+
+    gates.get(first)?.();
+    gates.get(second)?.();
+    await flush();
+    center.stop();
+  });
+
   it("cancels persisted unfinished rows on start instead of running old work", async () => {
     const db = makeDb();
     // Simulate rows left unfinished by a previous process.

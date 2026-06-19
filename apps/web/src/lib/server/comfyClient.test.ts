@@ -129,4 +129,56 @@ describe("runComfyJob", () => {
 
     expect(promptQueued).toBe(false);
   });
+
+  it("reports remote submission immediately after ComfyUI accepts the prompt", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const imagePath = join(dir, "ref.png");
+    writeFileSync(imagePath, Buffer.from("png-bytes"));
+    const events: string[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/upload/image")) {
+          events.push("upload");
+          return Response.json({ name: "ref.png" });
+        }
+        if (url.endsWith("/prompt")) {
+          events.push("prompt");
+          return Response.json({ prompt_id: "prompt-1" });
+        }
+        if (url.endsWith("/history/prompt-1")) {
+          events.push("history");
+          return Response.json({
+            "prompt-1": {
+              status: { status_str: "success" },
+              outputs: {
+                "110": { videos: [{ filename: "out.mp4", subfolder: "", type: "output" }] },
+              },
+            },
+          });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    try {
+      await runComfyJob(
+        "http://workflow.test",
+        JSON.stringify(videoGraph),
+        GenerationIntentSchema.parse({
+          modality: "video",
+          content: { text: "move" },
+          material: [{ role: "identity_ref", value: imagePath }],
+        }),
+        undefined,
+        (promptId) => events.push(`submitted:${promptId}`),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    expect(events).toEqual(["upload", "prompt", "submitted:prompt-1", "history"]);
+  });
 });

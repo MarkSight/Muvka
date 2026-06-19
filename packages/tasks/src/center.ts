@@ -24,7 +24,20 @@ export interface CreateTaskResult {
  * aborted). Workers report success or throw; the center owns all state
  * transitions, retries, and cancellation.
  */
-export type TaskWorker = (task: TaskRow, signal: AbortSignal) => Promise<void>;
+export interface TaskWorkerControls {
+  /**
+   * Release provider/global submission capacity while the worker continues
+   * tracking an already-accepted remote job. The task remains in flight for
+   * cancellation and serial-key protection until the worker settles.
+   */
+  releaseSchedulingSlot(): void;
+}
+
+export type TaskWorker = (
+  task: TaskRow,
+  signal: AbortSignal,
+  controls: TaskWorkerControls,
+) => Promise<void>;
 
 export type TaskChangeEventType = "created" | "updated";
 
@@ -75,6 +88,7 @@ interface InFlight {
   project: string;
   serialKey: string | null;
   controller: AbortController;
+  slotReleased: boolean;
 }
 
 /**
@@ -87,6 +101,7 @@ interface InFlight {
 export class TaskCenter {
   private workers = new Map<string, TaskWorker>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private tickScheduled = false;
   private inFlight = new Map<string, InFlight>();
   /** sliding window of dispatch timestamps per pool, for rate limiting */
   private dispatchLog = new Map<string, number[]>();
@@ -137,6 +152,7 @@ export class TaskCenter {
     this.db.insert(tasks).values(row).run();
     const task = this.get(row.id) as TaskRow;
     this.notifyTaskChange("created", task);
+    this.requestTick();
     return task;
   }
 
@@ -174,6 +190,7 @@ export class TaskCenter {
       .run();
     const updated = this.get(id);
     if (updated) this.notifyTaskChange("updated", updated);
+    this.requestTick();
     return updated;
   }
 
@@ -187,7 +204,9 @@ export class TaskCenter {
     this.db.update(tasks).set({ state: "cancelled", endTime: now() }).where(eq(tasks.id, id)).run();
     const updated = this.get(id);
     if (updated) this.notifyTaskChange("updated", updated);
-    this.inFlight.get(id)?.controller.abort();
+    const running = this.inFlight.get(id);
+    running?.controller.abort();
+    this.releaseSchedulingSlot(id);
   }
 
   /** Cancel every unfinished task in one project (pending + running only). */
@@ -203,6 +222,7 @@ export class TaskCenter {
     // previous app session, so do not resume them in the background.
     this.cancelPersistedUnfinished();
     this.timer = setInterval(() => void this.tick(), this.options.pollMs ?? 1000);
+    this.requestTick();
   }
 
   stop(): void {
@@ -241,6 +261,22 @@ export class TaskCenter {
     return pool === LOCAL_POOL ? true : this.policy.healthy(pool);
   }
 
+  private requestTick(): void {
+    if (!this.timer || this.tickScheduled) return;
+    this.tickScheduled = true;
+    queueMicrotask(() => {
+      this.tickScheduled = false;
+      if (this.timer) void this.tick();
+    });
+  }
+
+  private releaseSchedulingSlot(id: string): void {
+    const running = this.inFlight.get(id);
+    if (!running || running.slotReleased) return;
+    running.slotReleased = true;
+    this.requestTick();
+  }
+
   /** Dispatches in this pool within the trailing rate window (prunes as it reads). */
   private recentDispatchCount(pool: string): number {
     const cutoff = Date.now() - RATE_WINDOW_MS;
@@ -256,7 +292,9 @@ export class TaskCenter {
    * yields to one that isn't, so no project monopolizes a provider).
    */
   async tick(): Promise<void> {
-    let freeGlobal = this.maxConcurrency - this.inFlight.size;
+    let freeGlobal =
+      this.maxConcurrency -
+      [...this.inFlight.values()].filter((running) => !running.slotReleased).length;
     if (freeGlobal <= 0) return;
 
     // Live active counts, per pool and per (pool, project).
@@ -264,9 +302,11 @@ export class TaskCenter {
     const activePP = new Map<string, number>();
     const activeSerial = new Set<string>();
     for (const f of this.inFlight.values()) {
-      active.set(f.pool, (active.get(f.pool) ?? 0) + 1);
-      const k = `${f.pool} ${f.project}`;
-      activePP.set(k, (activePP.get(k) ?? 0) + 1);
+      if (!f.slotReleased) {
+        active.set(f.pool, (active.get(f.pool) ?? 0) + 1);
+        const k = `${f.pool} ${f.project}`;
+        activePP.set(k, (activePP.get(k) ?? 0) + 1);
+      }
       if (f.serialKey) activeSerial.add(f.serialKey);
     }
 
@@ -342,7 +382,13 @@ export class TaskCenter {
     const pool = this.poolOf(task);
     const serialKey = this.policy.serialKey(task);
     const controller = new AbortController();
-    this.inFlight.set(task.id, { pool, project: task.projectId, serialKey, controller });
+    this.inFlight.set(task.id, {
+      pool,
+      project: task.projectId,
+      serialKey,
+      controller,
+      slotReleased: false,
+    });
     this.recordDispatch(pool);
     this.db
       .update(tasks)
@@ -352,7 +398,9 @@ export class TaskCenter {
     const running = this.get(task.id);
     if (running) this.notifyTaskChange("updated", running);
     try {
-      await worker({ ...task, state: "running" }, controller.signal);
+      await worker({ ...task, state: "running" }, controller.signal, {
+        releaseSchedulingSlot: () => this.releaseSchedulingSlot(task.id),
+      });
       if (controller.signal.aborted) {
         this.markCancelled(task.id);
       } else if (this.get(task.id)?.state === "running") {
@@ -373,6 +421,7 @@ export class TaskCenter {
       }
     } finally {
       this.inFlight.delete(task.id);
+      this.requestTick();
     }
   }
 
