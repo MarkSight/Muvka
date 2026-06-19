@@ -329,8 +329,8 @@ export function inputContractFromComfy(mapping: ComfyWorkflowMapping): InputCont
           ]
         : []),
       // Audio-driven (lipsync) is optional and engine-driven: a clip is sent
-      // only when the request actually supplies one (mirrors standard passing
-      // audio refs through rather than forcing a fixed on/off).
+      // only when the request actually supplies one, rather than forcing a
+      // fixed on/off.
       ...(audioCapacity > 0
         ? [
             {
