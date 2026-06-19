@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
 import { useI18n } from "@/lib/i18n/provider";
-import { assetSheetAspectForType } from "@markartland/shared";
+import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Eye, Loader2, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { useParams } from "next/navigation";

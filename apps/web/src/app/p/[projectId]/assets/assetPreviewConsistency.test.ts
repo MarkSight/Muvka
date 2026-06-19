@@ -25,6 +25,11 @@ describe("assets media preview consistency", () => {
     expect(call).toContain("ratio={ratio}");
   });
 
+  it("imports shared browser-safe helpers through concrete subpaths", () => {
+    expect(source).not.toContain('from "@markartland/shared"');
+    expect(source).toContain('from "@markartland/shared/projectOptions"');
+  });
+
   it("lets generated asset images and videos open the shared lightbox", () => {
     const card = source.slice(
       source.indexOf("function AssetCard"),
