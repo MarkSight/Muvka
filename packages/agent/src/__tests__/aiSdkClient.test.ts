@@ -1,11 +1,28 @@
+import { NoSuchToolError } from "ai";
 import { describe, expect, it } from "vitest";
 import {
   extractCacheUsageFromMetadata,
+  recoverableToolNameFromError,
   skillEffortOptions,
   toCoreMessages,
 } from "../aiSdkClient.js";
 import { applyCacheMarkers } from "../cacheMarkers.js";
 import type { AgentMessage } from "../types.js";
+
+describe("recoverableToolNameFromError", () => {
+  it("treats a no-such-tool error as recoverable, returning the tool name", () => {
+    const error = new NoSuchToolError({
+      toolName: "request_user_feedback",
+      availableTools: ["invoke_skill", "read_skill_resource"],
+    });
+    expect(recoverableToolNameFromError(error)).toBe("request_user_feedback");
+  });
+
+  it("treats any other error as fatal", () => {
+    expect(recoverableToolNameFromError(new Error("provider exploded"))).toBeNull();
+    expect(recoverableToolNameFromError("network")).toBeNull();
+  });
+});
 
 describe("extractCacheUsageFromMetadata", () => {
   it("reads Anthropic camelCase cache token metadata", () => {

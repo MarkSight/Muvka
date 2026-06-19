@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, Plus, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 interface ProjectInfo {
   id: string;
@@ -28,7 +28,26 @@ type OverviewCounts = Record<OverviewCountKey, number>;
 export default function AgentPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [chat, setChat] = useState<AgentConversationApi | null>(null);
+  // The selected conversation survives leaving and returning to the console:
+  // it's component state (reset on remount), so without persistence the page
+  // fell back to the server's "active" session — not necessarily the one the
+  // user was viewing. Persist per project; restore on mount.
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const selectionKey = `agentSelectedSession:${projectId}`;
+  useEffect(() => {
+    const saved = localStorage.getItem(selectionKey);
+    if (saved) setSelectedSessionId(saved);
+  }, [selectionKey]);
+  // Persist only through explicit selection (create/select/delete) so the
+  // mount-time restore can never be clobbered by a blanket persist pass.
+  const selectSession = useCallback(
+    (id: string | null) => {
+      setSelectedSessionId(id);
+      if (id) localStorage.setItem(selectionKey, id);
+      else localStorage.removeItem(selectionKey);
+    },
+    [selectionKey],
+  );
 
   return (
     <div className="flex h-[calc(100vh-3rem)] gap-4">
@@ -44,7 +63,7 @@ export default function AgentPage() {
         projectId={projectId}
         chat={chat}
         selectedSessionId={selectedSessionId}
-        onSelectSession={setSelectedSessionId}
+        onSelectSession={selectSession}
       />
     </div>
   );

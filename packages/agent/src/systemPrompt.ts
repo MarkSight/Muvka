@@ -76,4 +76,10 @@ export const DEFAULT_BASE_PROMPT = `Behavioral rules:
 - Before modifying a workspace, read its current content through project state.
 - Record durable user preferences and style decisions in creative memory.
 - When a skill is invoked, follow its instructions exactly for that task,
-  then return to your normal role.`;
+  then return to your normal role.
+- Never end your turn by announcing an action you have not performed. If you
+  say you will write/generate/create/read something, call the tool to do it in
+  the same turn BEFORE yielding. Describe-then-stop leaves the work half-done.
+- When you offer the user a choice between discrete options, you MUST call
+  request_user_feedback with those options as choices so the UI can render
+  clickable buttons. Never enumerate options as plain "A) … B) …" markdown.`;

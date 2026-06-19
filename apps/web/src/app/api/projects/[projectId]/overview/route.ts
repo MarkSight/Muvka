@@ -3,9 +3,11 @@ import { requireProject } from "@/lib/server/guard";
 import {
   assets,
   chapters,
+  characterBios,
   episodeProductionWorkspaces,
   scriptEpisodes,
   storyboards,
+  worldbuilding,
 } from "@markartland/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -51,6 +53,25 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
     assets: db.select({ id: assets.id }).from(assets).where(eq(assets.projectId, projectId)).all()
       .length,
     tasks: taskCenter.list(projectId).length,
+    // Readiness signals for the production precondition panel. scriptedEpisodes
+    // counts episodes that actually have a script BODY (not just a record) —
+    // extractState is the asset lifecycle and must not be confused with this.
+    scriptedEpisodes: db
+      .select({ content: scriptEpisodes.content })
+      .from(scriptEpisodes)
+      .where(eq(scriptEpisodes.projectId, projectId))
+      .all()
+      .filter((row) => (row.content ?? "").trim().length > 0).length,
+    characterBios: db
+      .select({ id: characterBios.id })
+      .from(characterBios)
+      .where(eq(characterBios.projectId, projectId))
+      .all().length,
+    worldbuilding: db
+      .select({ id: worldbuilding.id })
+      .from(worldbuilding)
+      .where(eq(worldbuilding.projectId, projectId))
+      .all().length,
   };
 
   return NextResponse.json({ counts });

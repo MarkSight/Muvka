@@ -61,7 +61,7 @@ export class ToolRegistry {
   /** Stable serialization — same input always yields the same JSON (cache!). */
   serialize(policy?: ToolVisibilityPolicy): SerializedTool[] {
     return this.catalog()
-      .filter((tool) => isToolVisible(tool.name, policy))
+      .filter((tool) => ALWAYS_AVAILABLE_TOOLS.has(tool.name) || isToolVisible(tool.name, policy))
       .map(({ executable: _executable, ...tool }) => tool);
   }
 
@@ -86,6 +86,15 @@ export class ToolRegistry {
     }
   }
 }
+
+/**
+ * Tools that stay visible no matter what an active skill's tool policy allows.
+ * Pausing to ask the user (request_user_feedback) is a cross-cutting capability:
+ * a skill restricting tools to e.g. [invoke_skill] must not strip the agent's
+ * ability to ask a question, or the model — told to use it — calls a tool that
+ * isn't in the serialized set and the whole turn dies with "unavailable tool".
+ */
+const ALWAYS_AVAILABLE_TOOLS = new Set(["request_user_feedback"]);
 
 function isToolVisible(name: string, policy: ToolVisibilityPolicy | undefined): boolean {
   if (!policy) return true;

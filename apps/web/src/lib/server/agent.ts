@@ -86,6 +86,7 @@ import {
   upsertChapterEventsInStoryOrder,
 } from "./novelOrdering";
 import { enqueueChapterWritingResult } from "./novelTasks";
+import { strategyFallback, summarizeEpisodeRows } from "./projectStateContract";
 import { skillSource } from "./skills";
 import { parseStoryboardTableDoc } from "./storyboardTableParse";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
@@ -604,11 +605,29 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 "script_workspace kind must be skeleton|strategy. Episode scripts are read via kind=script_episodes / script_episode.",
             };
           }
-          return db
+          const row = db
             .select()
             .from(scriptWorkspaces)
             .where(and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, k)))
             .get();
+          // An empty kind=strategy read is ambiguous: the adaptation strategy is
+          // embedded in the skeleton, not a standalone workspace. Disambiguate so
+          // the model never reports strategy "missing" while a skeleton exists.
+          if (!row && k === "strategy") {
+            const skeleton = db
+              .select({ id: scriptWorkspaces.id })
+              .from(scriptWorkspaces)
+              .where(
+                and(
+                  eq(scriptWorkspaces.projectId, projectId),
+                  eq(scriptWorkspaces.kind, "skeleton"),
+                ),
+              )
+              .get();
+            const fallback = strategyFallback(!!skeleton);
+            if (fallback) return fallback;
+          }
+          return row;
         }
         case "script_episodes": {
           const ids = Array.isArray(query?.ids) ? (query?.ids as string[]) : null;
@@ -620,8 +639,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
               .orderBy(asc(scriptEpisodes.episode))
               .all();
           }
-          // Summary list — content is fetched per-episode to keep context light.
-          return db
+          // Summary list — the heavy content blob is fetched per-episode to keep
+          // context light, but we derive an explicit hasContent/contentChars so
+          // "episode record exists" is never confused with "script is written"
+          // (extractState is the asset lifecycle, unrelated to script content).
+          const rows = db
             .select({
               id: scriptEpisodes.id,
               episode: scriptEpisodes.episode,
@@ -629,11 +651,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
               extractState: scriptEpisodes.extractState,
               version: scriptEpisodes.version,
               updatedAt: scriptEpisodes.updatedAt,
+              content: scriptEpisodes.content,
             })
             .from(scriptEpisodes)
             .where(eq(scriptEpisodes.projectId, projectId))
             .orderBy(asc(scriptEpisodes.episode))
             .all();
+          return summarizeEpisodeRows(rows);
         }
         case "script_episode": {
           const row = resolveEpisode(db, projectId, query);

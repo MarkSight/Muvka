@@ -9,6 +9,7 @@ import {
   rebuildWithCompression,
   recentTail,
 } from "./compressor.js";
+import { CONTINUATION_NUDGE, isStalledAnnouncement } from "./continuation.js";
 import type { SkillSource } from "./skills.js";
 import {
   assertSkillToolContract,
@@ -229,6 +230,8 @@ export class AgentSession {
 
       let finalText = "";
       let completed = false;
+      let toolCallsThisTurn = 0;
+      let continuationUsed = false;
       for (let round = 0; round < this.maxToolRounds; round++) {
         throwIfAborted(opts.signal);
         activeAssistantText = "";
@@ -238,14 +241,30 @@ export class AgentSession {
         activeAssistantText = "";
 
         if (response.toolCalls.length === 0) {
-          finalText = response.text;
-          completed = true;
           this.messages.push({ role: "assistant", content: response.text });
           this.emit({ type: "assistant_text", text: response.text });
           await this.captureAssistantText(response.text);
           lastValidLength = this.messages.length;
+
+          // Truncation guard: the model announced a next action mid-workflow but
+          // made no tool call. Nudge it ONCE to actually perform it; if it stalls
+          // again the turn completes normally (no infinite loop / runaway cost).
+          if (!continuationUsed && isStalledAnnouncement(response.text, toolCallsThisTurn)) {
+            continuationUsed = true;
+            this.messages.push({
+              role: "user",
+              content: CONTINUATION_NUDGE,
+              systemInjected: true,
+            });
+            lastValidLength = this.messages.length;
+            continue;
+          }
+
+          finalText = response.text;
+          completed = true;
           break;
         }
+        toolCallsThisTurn += response.toolCalls.length;
 
         this.messages.push({
           role: "assistant",

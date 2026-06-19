@@ -558,6 +558,65 @@ describe("AgentSession", () => {
     ]);
   });
 
+  it("nudges once when the model announces an action mid-workflow then stops", async () => {
+    // Regression for the real ses_d8b66a1d… stall: round 1 runs a tool, round 2
+    // is a tool-call-free "现在写EP2剧本…" announcement. The turn must NOT end
+    // there — the guard injects a hidden continuation and the model finishes.
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [{ id: "c1", name: "read_project_state", arguments: { kind: "assets" } }],
+        usage: noUsage,
+      },
+      { text: "现在写EP2剧本（事件3-7）。", toolCalls: [], usage: noUsage },
+      { text: "EP2 已写入。", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    const reply = await session.send("write episodes");
+    expect(reply).toBe("EP2 已写入。");
+    expect(llm.calls.length).toBe(3);
+    const thirdCall = llm.calls[2]?.messages ?? [];
+    expect(
+      thirdCall.some((m) => m.role === "user" && m.content.includes("announced a next action")),
+    ).toBe(true);
+    // The nudge is systemInjected, so the user never sees it.
+    expect(session.visibleHistory().some((m) => m.content.includes("[SYSTEM]"))).toBe(false);
+  });
+
+  it("nudges at most once so a persistently stalling model still terminates", async () => {
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [{ id: "c1", name: "read_project_state", arguments: { kind: "assets" } }],
+        usage: noUsage,
+      },
+      { text: "现在写EP2剧本。", toolCalls: [], usage: noUsage },
+      { text: "接下来写EP3剧本。", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    const reply = await session.send("write episodes");
+    expect(reply).toBe("接下来写EP3剧本。");
+    expect(llm.calls.length).toBe(3); // exactly one nudge, then the turn completes
+  });
+
   it("normalizes undefined tool results before emitting and storing them", async () => {
     const registry = new ToolRegistry();
     registry.register({
@@ -849,8 +908,11 @@ describe("AgentSession", () => {
 
     await session.send("use safe skill");
 
+    // request_user_feedback is always available regardless of a skill's policy
+    // (asking the user must never be stripped away), so it appears here too.
     expect(llm.calls[1]?.tools.map((tool) => tool.name)).toEqual([
       "read_project_state",
+      "request_user_feedback",
       "invoke_skill",
       "read_skill_resource",
     ]);
@@ -893,6 +955,7 @@ describe("AgentSession", () => {
     await session.send("use the overview");
 
     expect(llm.calls[1]?.tools.map((tool) => tool.name)).toEqual([
+      "request_user_feedback",
       "invoke_skill",
       "read_skill_resource",
     ]);
@@ -1176,6 +1239,7 @@ describe("AgentSession", () => {
     expect(llm.calls[1]?.tools.map((tool) => tool.name)).toEqual([
       "read_project_state",
       "write_project_state",
+      "request_user_feedback",
       "invoke_skill",
     ]);
     expect(llm.calls[2]?.messages.some((message) => message.role === "tool")).toBe(true);
@@ -1417,11 +1481,13 @@ describe("AgentSession", () => {
 
     expect(llm.calls[1]?.tools.map((tool) => tool.name)).toEqual([
       "read_project_state",
+      "request_user_feedback",
       "invoke_skill",
     ]);
     expect(llm.calls[3]?.tools.map((tool) => tool.name)).toContain("write_project_state");
     expect(llm.calls[6]?.tools.map((tool) => tool.name)).toEqual([
       "create_generation_task",
+      "request_user_feedback",
       "invoke_skill",
     ]);
   });

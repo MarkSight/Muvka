@@ -24,9 +24,11 @@ import {
   pickerValueToStoredTextModel,
   storedTextModelToPickerValue,
 } from "../settings/modelPickerState";
+import { draftSync } from "./draftSync";
 import { coerceChatError } from "./error";
 import { shouldApplyHistorySnapshot } from "./historyReconciliation";
 import { invalidateProjectChanges } from "./projectChangeInvalidation";
+import { shouldStickToBottom } from "./scrollStick";
 import {
   CHAT_STREAM_THROTTLE_MS,
   shouldRenderMarkdownForTextPart,
@@ -245,7 +247,7 @@ function ChatSession({
   // browse to another stage, so the in-memory input would otherwise be lost.
   // Persist it per conversation and restore on mount; clear once it's sent.
   const draftKey = `agentDraft:${projectId}:${draftScope}`;
-  const draftInitRef = useRef(false);
+  const draftKeyRef = useRef<string | null>(null);
 
   const {
     messages,
@@ -310,20 +312,22 @@ function ChatSession({
     setMessages,
   ]);
 
-  // Restore the saved draft on first mount, then keep storage in sync. Both
-  // live in one effect so the restore pass can't be clobbered by a persist pass
-  // that still sees the pre-restore empty input (which would wipe the draft).
+  // Keep the unsent draft in sync per conversation. On a key change (switching
+  // conversations / new chat) we restore the NEW conversation's own draft and
+  // never carry the previous input across keys; while the key is stable we
+  // persist the current input (and clear it once sent). See draftSync for the
+  // pure decision + its regression tests.
   useEffect(() => {
-    if (!draftInitRef.current) {
-      draftInitRef.current = true;
-      const saved = localStorage.getItem(draftKey);
-      if (saved && !input) {
-        setInput(saved);
-        return; // input updates next render; don't persist/clear this pass
-      }
-    }
-    if (input) localStorage.setItem(draftKey, input);
-    else localStorage.removeItem(draftKey);
+    const keyChanged = draftKeyRef.current !== draftKey;
+    const action = draftSync({
+      keyChanged,
+      saved: localStorage.getItem(draftKey),
+      input,
+    });
+    draftKeyRef.current = draftKey;
+    if (action.type === "restore") setInput(action.value);
+    else if (action.type === "save") localStorage.setItem(draftKey, action.value);
+    else if (action.type === "clear") localStorage.removeItem(draftKey);
   }, [draftKey, input, setInput]);
 
   // Expose an imperative `ask` to hosts (the console's quick actions / roadmap).
@@ -423,14 +427,35 @@ function ChatSession({
     streaming,
     lastRole: messages.at(-1)?.role,
   });
+  // Optimistic stop: the durable turn's activeTurn flag only clears on the next
+  // history poll (≤5s), so without this the Stop button stays "armed" and the
+  // user clicks it several times. Reflect "stopping" immediately and force the
+  // history to refetch so the button flips back to Send as soon as the turn ends.
+  const [stopping, setStopping] = useState(false);
   const cancelAgentTurn = useCallback(() => {
+    setStopping(true);
     if (sessionId) {
       api(`/api/projects/${projectId}/agent/stream?sessionId=${encodeURIComponent(sessionId)}`, {
         method: "DELETE",
       }).catch(() => {});
     }
     stop();
-  }, [projectId, sessionId, stop]);
+    invalidatePageData([
+      { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
+    ]);
+  }, [projectId, sessionId, stop, invalidatePageData]);
+
+  // Clear the optimistic flag once the turn actually ends; a safety timeout
+  // makes sure a wedged server can never disable the button permanently.
+  useEffect(() => {
+    if (!stopping) return;
+    if (!streaming) {
+      setStopping(false);
+      return;
+    }
+    const timer = setTimeout(() => setStopping(false), 8000);
+    return () => clearTimeout(timer);
+  }, [stopping, streaming]);
 
   // Drive the global "text" activity light (bottom-left dot) off the actual turn
   // state for its WHOLE lifetime — fresh send, resumed re-attach, or a turn still
@@ -441,15 +466,25 @@ function ChatSession({
     return beginActivity("text");
   }, [streaming]);
 
-  // Auto-scroll to the bottom only when the user is already near the bottom
-  // (within 80px). If they've scrolled up to read earlier messages we must
-  // NOT hijack their scroll position on every streaming delta.
+  // Jump to the bottom on first render (returning to a conversation must show
+  // its latest message, not the oldest), then auto-scroll only when the user is
+  // already near the bottom — never hijack their position if they scrolled up.
+  // See shouldStickToBottom for the pure decision + its regression tests.
+  const didInitialScrollRef = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll whenever the transcript grows
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (distanceFromBottom <= 80) {
+    const firstRender = !didInitialScrollRef.current;
+    didInitialScrollRef.current = true;
+    if (
+      shouldStickToBottom({
+        firstRender,
+        scrollHeight: el.scrollHeight,
+        scrollTop: el.scrollTop,
+        clientHeight: el.clientHeight,
+      })
+    ) {
       el.scrollTo({ top: el.scrollHeight });
     }
   }, [messages]);
@@ -528,6 +563,7 @@ function ChatSession({
         fileRef={fileRef}
         usageStrip={<UsageStrip projectId={projectId} messages={messages} />}
         onStop={cancelAgentTurn}
+        stopping={stopping}
         modelPicker={
           <ModelPicker
             compact
@@ -894,6 +930,7 @@ function ChatInput({
   onSubmit,
   streaming,
   onStop,
+  stopping,
   files,
   setFiles,
   fileRef,
@@ -906,6 +943,7 @@ function ChatInput({
   onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
   streaming: boolean;
   onStop: () => void;
+  stopping?: boolean;
   files: FileList | undefined;
   setFiles: (f: FileList | undefined) => void;
   fileRef: React.RefObject<HTMLInputElement | null>;
@@ -1078,10 +1116,11 @@ function ChatInput({
         {streaming ? (
           <button
             type="button"
-            className="btn inline-flex min-w-16 shrink-0 items-center gap-1.5 whitespace-nowrap"
+            className="btn inline-flex min-w-16 shrink-0 items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
             onClick={onStop}
+            disabled={stopping}
           >
-            <Square size={12} /> {t.stop}
+            <Square size={12} /> {stopping ? t.stopping : t.stop}
           </button>
         ) : (
           <button

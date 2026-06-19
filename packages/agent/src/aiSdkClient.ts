@@ -1,6 +1,7 @@
 import {
   type CoreMessage,
   type LanguageModel,
+  NoSuchToolError,
   generateText,
   jsonSchema,
   streamText,
@@ -99,6 +100,18 @@ export class AiSdkClient implements LlmClient {
           arguments: (part.args ?? {}) as Record<string, unknown>,
         });
       } else if (part.type === "error") {
+        // A call to a tool outside the current (policy-filtered) set must not
+        // kill the turn. Surface it as a tool call so the registry returns a
+        // recoverable "unknown_tool" result and the model can adapt next round.
+        const recoverableTool = recoverableToolNameFromError(part.error);
+        if (recoverableTool) {
+          toolCalls.push({
+            id: `nosuchtool_${toolCalls.length}`,
+            name: recoverableTool,
+            arguments: {},
+          });
+          continue;
+        }
         throw part.error instanceof Error ? part.error : new Error(String(part.error));
       }
     }
@@ -117,6 +130,17 @@ export class AiSdkClient implements LlmClient {
       },
     };
   }
+}
+
+/**
+ * A "no such tool" stream error is recoverable: the model called a tool that
+ * isn't in the current (policy-filtered) set. Returns the offending tool name
+ * so the caller can replay it as a tool call (→ registry "unknown_tool" result)
+ * instead of crashing the turn. Any other error is fatal (returns null).
+ */
+export function recoverableToolNameFromError(error: unknown): string | null {
+  if (NoSuchToolError.isInstance(error)) return error.toolName ?? "unknown";
+  return null;
 }
 
 function numberOrUndefined(v: unknown): number | undefined {
