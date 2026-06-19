@@ -2,6 +2,17 @@
 
 ## 2026-06-19
 
+- Stopped unfinished task execution across app restarts. Persisted queued/running task rows from a
+  previous process are now marked cancelled during task-center startup instead of being resumed
+  silently, so old generation work cannot continue in the background after the user reopens the app.
+- Kept cooperative task cancellation off local workflow multipart uploads while preserving
+  cancellation before prompt submission and during result polling. Reference-image uploads now
+  finish their request body instead of hard-closing the connection while the workflow server is
+  still reading it, preventing upload-side connection reset failures during video generation.
+- Moved pure video-prompt formatting out of the external video provider pool while retaining the
+  per-track serialization boundary shared with video generation. Local prompt preparation no
+  longer waits on video provider health, concurrency, or rate limits before the actual generation
+  task can reach the workflow server.
 - Fixed thinking-mode agent tool rounds by retaining provider-generated reasoning on assistant
   history entries and mapping it back into subsequent model requests. The change keeps reasoning
   protocol data in provider-facing history, not in the presentation transcript, so main and

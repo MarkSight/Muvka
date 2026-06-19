@@ -197,6 +197,9 @@ Every async job — event extraction, asset extraction, asset/derived/storyboard
 image flow, video prompt generation, video generation, voice binding, export — becomes a row in
 `tasks` (type, related object, model, description, state, startTime, failure reason, retries) and
 is executed by a polling worker pool with retry and cancellation.
+Task history is durable, but task execution is bound to the current app session: when the server
+starts, persisted `pending` or `running` rows from an earlier process are marked `cancelled`
+instead of being resumed silently in the background.
 
 Task submission is globally idempotent while work is active. All UI/API/agent entry points call
 `TaskCenter.createOrReuseActive`, which compares project, task type, related object, model, and
@@ -209,6 +212,10 @@ shared serial key derived from project, media kind, and related object, so diffe
 that can write the same target do not race even when their task types or payloads differ. Deleting
 a media owner cancels its active tasks before the database mutation; cooperative worker
 cancellation restores the owner to an idle state and does not append a failed candidate.
+Pure local preparation tasks that only reshape stored project data stay in the local scheduler
+pool even when they prepare image or video work. They may share the same target-level serial key
+as the downstream generation task, but they must not consume provider health, rate-limit, or
+concurrency capacity before a real provider request is ready to send.
 
 All asset, derived-asset, storyboard, and video-track deletion entry points delegate to
 `apps/web/src/lib/server/mediaMutations.ts`. The boundary scopes every mutation to the project and

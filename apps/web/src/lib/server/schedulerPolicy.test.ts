@@ -72,6 +72,28 @@ describe("buildPoolPolicy", () => {
     expect(policy.poolKey?.(task("chapter_writing"))).toBe("deepseek");
   });
 
+  it("keeps pure video prompt formatting out of the video provider pool", () => {
+    const db = makeDb();
+    db.insert(providerConfigs)
+      .values({
+        id: "cfg_1",
+        providerId: "comfyui",
+        enabled: true,
+        concurrency: null,
+        rateLimitPerMin: null,
+        inputValues: {},
+        enabledModels: [],
+        lastTestAt: null,
+        lastTestOk: null,
+      })
+      .run();
+
+    const policy = buildPoolPolicy(db);
+
+    expect(policy.poolKey?.(task("video_prompt_generation"))).toBeNull();
+    expect(policy.poolKey?.(task("video_generation"))).toBe("comfyui");
+  });
+
   it("serializes chapter writing by source novel", () => {
     const db = makeDb();
     db.insert(users)

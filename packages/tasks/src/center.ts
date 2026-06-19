@@ -199,10 +199,9 @@ export class TaskCenter {
 
   start(): void {
     if (this.timer) return;
-    // Restart recovery: any row still "running" was orphaned by a process exit
-    // (nothing is in flight yet), so re-queue it. The DB already persists the
-    // pending/failed queue across refreshes and restarts.
-    this.recoverOrphans();
+    // Process restart is an execution boundary: unfinished rows belonged to a
+    // previous app session, so do not resume them in the background.
+    this.cancelPersistedUnfinished();
     this.timer = setInterval(() => void this.tick(), this.options.pollMs ?? 1000);
   }
 
@@ -211,19 +210,21 @@ export class TaskCenter {
     this.timer = null;
   }
 
-  private recoverOrphans(): void {
-    const orphans = this.db
-      .select({ id: tasks.id })
+  private cancelPersistedUnfinished(): void {
+    const unfinished = this.db
+      .select()
       .from(tasks)
-      .where(eq(tasks.state, "running"))
+      .where(inArray(tasks.state, ["pending", "running"]))
       .all()
       .filter((t) => !this.inFlight.has(t.id));
-    for (const o of orphans) {
+    for (const task of unfinished) {
       this.db
         .update(tasks)
-        .set({ state: "pending", startTime: null })
-        .where(eq(tasks.id, o.id))
+        .set({ state: "cancelled", endTime: now() })
+        .where(eq(tasks.id, task.id))
         .run();
+      const updated = this.get(task.id);
+      if (updated) this.notifyTaskChange("updated", updated);
     }
   }
 

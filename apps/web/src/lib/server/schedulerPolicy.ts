@@ -19,7 +19,7 @@ const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
   chapter_writing: "text",
   chapter_event_extraction: "text",
   asset_extraction: "text",
-  video_prompt_generation: "video",
+  video_prompt_generation: null,
   asset_image_generation: "image",
   derived_asset_generation: "image",
   storyboard_image_generation: "image",

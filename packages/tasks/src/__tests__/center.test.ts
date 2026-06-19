@@ -506,31 +506,55 @@ describe("TaskCenter — provider-pool scheduler", () => {
     expect(center.get(queued)?.state).toBe("running");
   });
 
-  it("recovers orphaned 'running' rows on start (restart persistence)", async () => {
+  it("cancels persisted unfinished rows on start instead of running old work", async () => {
     const db = makeDb();
-    // Simulate a row left running by a previous process.
+    // Simulate rows left unfinished by a previous process.
     db.insert(tasks)
-      .values({
-        id: "tsk_orphan",
-        projectId: "p1",
-        type: "asset_image_generation",
-        relatedObject: null,
-        model: null,
-        description: "",
-        state: "running",
-        startTime: now(),
-        endTime: null,
-        failureReason: null,
-        retryCount: 0,
-        maxRetries: 2,
-        payload: {},
-        createdAt: now(),
-      })
+      .values([
+        {
+          id: "tsk_orphan_running",
+          projectId: "p1",
+          type: "asset_image_generation",
+          relatedObject: null,
+          model: null,
+          description: "",
+          state: "running",
+          startTime: now(),
+          endTime: null,
+          failureReason: null,
+          retryCount: 0,
+          maxRetries: 2,
+          payload: {},
+          createdAt: now(),
+        },
+        {
+          id: "tsk_orphan_pending",
+          projectId: "p1",
+          type: "asset_image_generation",
+          relatedObject: null,
+          model: null,
+          description: "",
+          state: "pending",
+          startTime: null,
+          endTime: null,
+          failureReason: null,
+          retryCount: 0,
+          maxRetries: 2,
+          payload: {},
+          createdAt: now(),
+        },
+      ])
       .run();
     const center = new TaskCenter(db, { pollMs: 100000 });
+    let dispatched = false;
+    center.registerWorker("asset_image_generation", async () => {
+      dispatched = true;
+    });
     center.start();
+    await center.tick();
     center.stop();
-    expect(center.get("tsk_orphan")?.state).toBe("pending");
-    expect(db.select().from(tasks).where(eq(tasks.id, "tsk_orphan")).get()?.startTime).toBeNull();
+    expect(center.get("tsk_orphan_running")?.state).toBe("cancelled");
+    expect(center.get("tsk_orphan_pending")?.state).toBe("cancelled");
+    expect(dispatched).toBe(false);
   });
 });

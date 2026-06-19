@@ -27,6 +27,10 @@ function trimBase(baseUrl: string): string {
   return baseUrl.replace(/\/$/, "");
 }
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error("cancelled");
+}
+
 async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name: string }> {
   if (/^https?:\/\//i.test(pathOrUrl)) {
     const res = await fetch(pathOrUrl);
@@ -46,17 +50,20 @@ async function uploadImage(
   pathOrUrl: string,
   signal?: AbortSignal,
 ): Promise<string> {
+  throwIfAborted(signal);
   const { bytes, name } = await loadBytes(pathOrUrl);
+  throwIfAborted(signal);
   const form = new FormData();
   form.append("image", new Blob([bytes]), name);
   form.append("overwrite", "true");
   const res = await fetch(`${trimBase(baseUrl)}/upload/image`, {
     method: "POST",
     body: form,
-    signal,
   });
+  throwIfAborted(signal);
   if (!res.ok) throw new Error(`ComfyUI image upload failed (${res.status})`);
   const data = (await res.json()) as { name?: string; subfolder?: string };
+  throwIfAborted(signal);
   if (!data.name) throw new Error("ComfyUI upload returned no name");
   return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
 }
@@ -67,6 +74,7 @@ async function queuePrompt(
   clientId: string,
   signal?: AbortSignal,
 ): Promise<string> {
+  throwIfAborted(signal);
   const res = await fetch(`${trimBase(baseUrl)}/prompt`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -93,7 +101,7 @@ async function pollHistory(
 ): Promise<ComfyOutputRef> {
   const deadline = Date.now() + POLL_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    if (signal?.aborted) throw new Error("cancelled");
+    throwIfAborted(signal);
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
     const res = await fetch(`${trimBase(baseUrl)}/history/${encodeURIComponent(promptId)}`, {
       signal,
@@ -145,7 +153,10 @@ export async function runComfyJob(
 
   const localImages = (projection.payload.images as string[] | undefined) ?? [];
   const imageNames: string[] = [];
-  for (const path of localImages) imageNames.push(await uploadImage(baseUrl, path, signal));
+  for (const path of localImages) {
+    imageNames.push(await uploadImage(baseUrl, path, signal));
+    throwIfAborted(signal);
+  }
 
   const submitGraph = applyWorkflowInputs(graph, mapping, {
     prompt: String(projection.payload.prompt ?? ""),
