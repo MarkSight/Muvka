@@ -58,7 +58,7 @@ import {
   resolveStoryboardAssetRefs,
 } from "@markartland/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
-import { inferEpisodeCaptureRef } from "./agentCapture";
+import { type EpisodeCaptureRef, inferEpisodeCaptureRef } from "./agentCapture";
 import { readAgentSettings } from "./agentSettings";
 import {
   type AgentTranscriptMessage,
@@ -140,6 +140,35 @@ function resolveEpisode(
       .get();
   }
   return undefined;
+}
+
+/**
+ * Pick the episode an auto-captured episode-scoped block (e.g. `<scriptPlan>`)
+ * belongs to, refusing to guess when targeting is ambiguous.
+ *
+ * `ref` is the output of {@link inferEpisodeCaptureRef}: a tag/userText/surface
+ * signal, or `{}` when none exists. Rules:
+ *   - a signal that resolves → use it;
+ *   - a signal that does NOT resolve (stale id, unknown EP number) → undefined,
+ *     so we never silently redirect a misaddressed plan onto another episode;
+ *   - no signal at all → default to the sole episode, else undefined.
+ *
+ * Returning undefined makes the caller skip the capture. That is safe: the
+ * execution skills always also call `write_project_state` with an explicit
+ * `scriptEpisodeId`, so the authoritative write still lands; only the
+ * best-effort chat mirror is dropped, instead of corrupting the wrong EP.
+ */
+function resolveCaptureEpisode(
+  db: Db,
+  projectId: string,
+  ref: EpisodeCaptureRef,
+): ScriptEpisodeRow | undefined {
+  const resolved = resolveEpisode(db, projectId, ref);
+  if (resolved) return resolved;
+  const hasSignal = ref.scriptEpisodeId !== undefined || ref.episode !== undefined;
+  if (hasSignal) return undefined;
+  const all = db.select().from(scriptEpisodes).where(eq(scriptEpisodes.projectId, projectId)).all();
+  return all.length === 1 ? all[0] : undefined;
 }
 
 /** Upsert one script episode, keyed by id, then episode number, then name. */
@@ -2140,15 +2169,12 @@ function stateAccess(projectId: string): ProjectStateAccess {
         episodeScoped.push({ kind: "storyboard_table", block: parsed.storyboardTable });
       }
       for (const { kind, block } of episodeScoped) {
-        const inferredRef = inferEpisodeCaptureRef(block.attrs, context?.userText);
-        const target =
-          resolveEpisode(db, projectId, inferredRef) ??
-          db
-            .select()
-            .from(scriptEpisodes)
-            .where(eq(scriptEpisodes.projectId, projectId))
-            .orderBy(desc(scriptEpisodes.updatedAt))
-            .get();
+        const inferredRef = inferEpisodeCaptureRef(
+          block.attrs,
+          context?.userText,
+          context?.scriptEpisodeId,
+        );
+        const target = resolveCaptureEpisode(db, projectId, inferredRef);
         if (target) {
           captured[kind] = upsertEpisodeWorkspace(db, projectId, target.id, kind, block.content);
           // The storyboard table is dual-natured: a human-readable doc AND the
@@ -2175,15 +2201,12 @@ function stateAccess(projectId: string): ProjectStateAccess {
       if (parsed.storyboardItems && parsed.storyboardItems.length > 0) {
         const firstBlock = parsed.storyboardItems[0];
         if (firstBlock) {
-          const inferredRef = inferEpisodeCaptureRef(firstBlock.attrs, context?.userText);
-          const target =
-            resolveEpisode(db, projectId, inferredRef) ??
-            db
-              .select()
-              .from(scriptEpisodes)
-              .where(eq(scriptEpisodes.projectId, projectId))
-              .orderBy(desc(scriptEpisodes.updatedAt))
-              .get();
+          const inferredRef = inferEpisodeCaptureRef(
+            firstBlock.attrs,
+            context?.userText,
+            context?.scriptEpisodeId,
+          );
+          const target = resolveCaptureEpisode(db, projectId, inferredRef);
           if (target) {
             const existingIds = db
               .select({ id: storyboards.id })

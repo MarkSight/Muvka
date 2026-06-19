@@ -743,6 +743,33 @@ describe("AgentSession", () => {
     expect(captured).toEqual([{ userText: "请为 EP3 生成导演计划" }]);
   });
 
+  it("threads the surface-selected scriptEpisodeId to captureStructured", async () => {
+    const captured: unknown[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      captureStructured: async (_text, context) => {
+        captured.push(context);
+        return {};
+      },
+    };
+    const llm = new FakeLlm([
+      { text: "<scriptPlan>导演计划</scriptPlan>", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state,
+    });
+
+    await session.send("做一下导演计划", { scriptEpisodeId: "sep_42" });
+
+    expect(captured).toEqual([{ userText: "做一下导演计划", scriptEpisodeId: "sep_42" }]);
+  });
+
   it("a throwing captureStructured never breaks the turn", async () => {
     const state: ProjectStateAccess = {
       ...fakeState(),

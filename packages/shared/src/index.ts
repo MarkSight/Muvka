@@ -5,6 +5,7 @@ export * from "./novel.js";
 export * from "./script.js";
 export * from "./asset.js";
 export * from "./storyboard.js";
+export * from "./storyboardColumns.js";
 export * from "./video.js";
 export * from "./task.js";
 export * from "./provider.js";

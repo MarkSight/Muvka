@@ -205,6 +205,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           signal: turn.signal,
           context: projectContext,
           model: parsed.data.model ?? undefined,
+          scriptEpisodeId: parsed.data.context?.scriptEpisodeId,
         });
         persistTurn();
         persistUsage();

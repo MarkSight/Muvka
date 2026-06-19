@@ -7,10 +7,16 @@
  * `<storyboardTable>` block; without this parser the rows are never created and
  * the shot table reads empty even though the model "wrote the storyboard".
  *
+ * Column structure (headers + header→column matching) is NOT defined here — it
+ * comes from the shared `STORYBOARD_COLUMNS` manifest, the single source of
+ * truth this parser and the storyboard-table skill both derive from.
+ *
  * Output objects are intentionally shaped for `normalizeStoryboardInput` +
  * `resolveStoryboardAssetRefs`, so the row-writing pipeline is shared with the
  * `<storyboardItem>` capture path.
  */
+
+import { type StoryboardColumnKey, classifyStoryboardHeader } from "@markartland/shared";
 
 /** A parsed shot, keyed for the shared storyboard-row normalizer. */
 export interface ParsedStoryboardTableRow {
@@ -24,64 +30,6 @@ export interface ParsedStoryboardTableRow {
   videoDesc: { emotion: string; soundEffects: string[]; lighting: string };
   associateAssetsIds: string[];
   associateAssetsNames: string[];
-}
-
-type Column =
-  | "order"
-  | "visual"
-  | "scene"
-  | "assetNames"
-  | "duration"
-  | "shotSize"
-  | "cameraMovement"
-  | "action"
-  | "facing"
-  | "spatial"
-  | "emotion"
-  | "subtitle"
-  | "soundEffects"
-  | "assetIds";
-
-/**
- * Map a header cell to a canonical column. Order matters: the more specific
- * "associated asset id/name" checks run before the bare "asset" check.
- */
-function classifyHeader(raw: string): Column | null {
-  const h = raw.toLowerCase().replace(/\s+/g, "");
-  if (
-    /(资产id|資產id|assetid|关联id|关联资产id)/.test(h) ||
-    (h.includes("id") && h.includes("资产"))
-  )
-    return "assetIds";
-  if (h.includes("资产名称") || h.includes("資產名稱") || (h.includes("资产") && h.includes("名")))
-    return "assetNames";
-  if (h.includes("资产") || h.includes("資產") || h.includes("asset")) return "assetNames";
-  if (h.includes("画面") || h.includes("描述") || h.includes("visual") || h.includes("镜头描述"))
-    return "visual";
-  if (h.includes("场景") || h.includes("地点") || h.includes("scene") || h.includes("location"))
-    return "scene";
-  if (h.includes("时长") || h.includes("時長") || h.includes("duration") || h.includes("秒"))
-    return "duration";
-  if (h.includes("景别") || h.includes("景別") || h.includes("shot")) return "shotSize";
-  if (h.includes("运镜") || h.includes("運鏡") || h.includes("镜头运动") || h.includes("camera"))
-    return "cameraMovement";
-  if (h.includes("角色动作") || h.includes("动作") || h.includes("action")) return "action";
-  if (h.includes("朝向") || h.includes("facing") || h.includes("orientation")) return "facing";
-  if (h.includes("空间") || h.includes("空間") || h.includes("spatial")) return "spatial";
-  if (h.includes("情绪") || h.includes("情緒") || h.includes("emotion")) return "emotion";
-  if (
-    h.includes("台词") ||
-    h.includes("台詞") ||
-    h.includes("对白") ||
-    h.includes("dialogue") ||
-    h.includes("line")
-  )
-    return "subtitle";
-  if (h.includes("音效") || h.includes("声音") || h.includes("sound") || h.includes("sfx"))
-    return "soundEffects";
-  if (h.includes("序") || h.includes("镜号") || h.includes("编号") || h === "no" || h === "#")
-    return "order";
-  return null;
 }
 
 function splitRow(line: string): string[] {
@@ -137,12 +85,12 @@ export function parseStoryboardTableDoc(content: string): ParsedStoryboardTableR
   if (tableLines.length < 2) return [];
 
   const headerCells = splitRow(tableLines[0] as string);
-  const columns = headerCells.map(classifyHeader);
+  const columns = headerCells.map(classifyStoryboardHeader);
   // A real shot table must at least describe the picture; otherwise this is
   // some other pipe-delimited content we should not coerce into shots.
   if (!columns.includes("visual")) return [];
 
-  const get = (cells: string[], column: Column): string => {
+  const get = (cells: string[], column: StoryboardColumnKey): string => {
     const index = columns.indexOf(column);
     return index >= 0 ? (cells[index] ?? "") : "";
   };
@@ -153,7 +101,7 @@ export function parseStoryboardTableDoc(content: string): ParsedStoryboardTableR
     if (isSeparatorRow(cells)) continue;
     const visual = get(cells, "visual");
     // Skip a repeated header or an empty filler row.
-    if (isBlank(visual) || classifyHeader(visual) === "visual") continue;
+    if (isBlank(visual) || classifyStoryboardHeader(visual) === "visual") continue;
 
     const action = composeAction(get(cells, "action"), get(cells, "facing"), get(cells, "spatial"));
     rows.push({

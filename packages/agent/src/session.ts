@@ -109,6 +109,7 @@ export class AgentSession {
   private activeSkillOptions?: SkillActivationOptions;
   private turnContext: AgentMessage | null = null;
   private turnUserText: string | null = null;
+  private turnScriptEpisodeId: string | null = null;
   private turnSignal?: AbortSignal;
   private maintenance: { controller: AbortController; settled: Promise<void> } | null = null;
 
@@ -209,7 +210,12 @@ export class AgentSession {
    */
   async send(
     userText: string,
-    opts: { signal?: AbortSignal; context?: string; model?: string } = {},
+    opts: {
+      signal?: AbortSignal;
+      context?: string;
+      model?: string;
+      scriptEpisodeId?: string;
+    } = {},
   ): Promise<string> {
     await this.stopMaintenance();
     if (opts.model) this.model = opts.model;
@@ -218,6 +224,7 @@ export class AgentSession {
       ? { role: "user", content: opts.context.trim(), systemInjected: true }
       : null;
     this.turnUserText = userText;
+    this.turnScriptEpisodeId = opts.scriptEpisodeId?.trim() || null;
     this.turnSignal = opts.signal;
     this.messages.push({ role: "user", content: userText });
     this.emit({ type: "turn_started" });
@@ -329,6 +336,7 @@ export class AgentSession {
     } finally {
       this.turnContext = null;
       this.turnUserText = null;
+      this.turnScriptEpisodeId = null;
       this.turnSignal = undefined;
       this.activeSkillOptions = undefined;
     }
@@ -430,7 +438,12 @@ export class AgentSession {
     try {
       const result = await this.state.captureStructured(
         text,
-        this.turnUserText ? { userText: this.turnUserText } : undefined,
+        this.turnUserText || this.turnScriptEpisodeId
+          ? {
+              ...(this.turnUserText ? { userText: this.turnUserText } : {}),
+              ...(this.turnScriptEpisodeId ? { scriptEpisodeId: this.turnScriptEpisodeId } : {}),
+            }
+          : undefined,
       );
       const changes = collectProjectChanges(result);
       if (changes.length > 0) this.emit({ type: "state_changed", changes });

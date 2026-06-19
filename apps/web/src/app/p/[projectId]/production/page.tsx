@@ -12,18 +12,12 @@ import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/cl
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import {
-  type PreconditionKey,
-  type ReadinessCounts,
-  readinessFromCounts,
-  unmetPreconditions,
-} from "@/lib/scenarios/productionPipeline";
-import {
   type AssetMentionCatalogItem,
   renderAssetMentionParts,
   resolveAssetLabel,
 } from "@markartland/shared/assetMentions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Loader2, X } from "lucide-react";
+import { Loader2, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
@@ -160,8 +154,6 @@ export default function ProductionPage() {
             ))}
           </div>
 
-          <ProductionPreconditions projectId={projectId} stageId={active} />
-
           {active === "shooting_plan" && (
             <EpisodeWorkspaceEditor projectId={projectId} episodeId={episodeId} kind={active} />
           )}
@@ -179,51 +171,6 @@ export default function ProductionPage() {
           )}
         </>
       )}
-    </div>
-  );
-}
-
-/** dict keys for each tracked precondition (single mapping point for the UI). */
-const PRECONDITION_LABEL_KEYS: Record<PreconditionKey, keyof Dict> = {
-  scriptContent: "precScriptContent",
-  characterBios: "precCharacterBios",
-  worldbuilding: "precWorldbuilding",
-  assets: "precAssets",
-};
-
-/**
- * Surfaces the production-pipeline preconditions (previously skill-only prose)
- * so users can see what blocks the current stage instead of hitting an
- * invisible gate. Driven by the shared productionPipeline manifest + readiness
- * from /overview; renders nothing when the stage is ready.
- */
-function ProductionPreconditions({ projectId, stageId }: { projectId: string; stageId: string }) {
-  const { t } = useI18n();
-  const overview = useQuery({
-    queryKey: ["overview", projectId],
-    queryFn: () => api<{ counts: ReadinessCounts }>(`/api/projects/${projectId}/overview`),
-  });
-  const counts = overview.data?.counts;
-  if (!counts) return null;
-  const unmet = unmetPreconditions(stageId, readinessFromCounts(counts));
-  if (unmet.length === 0) return null;
-  return (
-    <div className="panel flex items-start gap-2 border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-      <div className="space-y-1.5">
-        <p className="font-medium text-amber-200">{t.preconditionsTitle}</p>
-        <p className="text-zinc-300">{t.preconditionsHint}</p>
-        <ul className="flex flex-wrap gap-2">
-          {unmet.map((key) => (
-            <li
-              key={key}
-              className="rounded border border-amber-500/40 px-2 py-0.5 text-xs text-amber-100"
-            >
-              {t[PRECONDITION_LABEL_KEYS[key]]}
-            </li>
-          ))}
-        </ul>
-      </div>
     </div>
   );
 }

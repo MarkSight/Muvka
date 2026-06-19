@@ -114,8 +114,15 @@ export interface ProjectStateAccess {
    * and persist them as durable structured state. The session calls this for
    * every assistant message, so saving never depends on the model
    * remembering to call write_project_state.
+   *
+   * `context.scriptEpisodeId` is the episode the user currently has selected on
+   * the surface; capture uses it to target episode-scoped documents when the
+   * tag itself carries no episode hint, so a plan never lands on the wrong EP.
    */
-  captureStructured?(text: string, context?: { userText: string }): Promise<unknown>;
+  captureStructured?(
+    text: string,
+    context?: { userText?: string; scriptEpisodeId?: string },
+  ): Promise<unknown>;
 }
 
 export interface LlmUsage {

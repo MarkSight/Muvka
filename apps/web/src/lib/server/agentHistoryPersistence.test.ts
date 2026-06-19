@@ -145,4 +145,19 @@ describe("agent history persistence contract", () => {
     expect(agent).toContain("upsertStoryboardRowBySlot(db,");
     expect(agent).toContain("replaceStoryboardAssets(db, projectId, id, refs)");
   });
+
+  it("never guesses an episode for captured docs — capture defers instead of writing to the wrong EP", () => {
+    const agent = source("src/lib/server/agent.ts");
+    const capture = agent.slice(
+      agent.indexOf("async captureStructured("),
+      agent.indexOf("return captured;"),
+    );
+
+    // Both episode-scoped capture sites route through the guarded resolver.
+    expect(capture).toContain("resolveCaptureEpisode(db, projectId, inferredRef)");
+    // The old silent fallback (write to the most-recently-updated episode) is gone.
+    expect(capture).not.toContain("orderBy(desc(scriptEpisodes.updatedAt))");
+    // The guard only defaults when there is exactly one episode.
+    expect(agent).toContain("return all.length === 1 ? all[0] : undefined;");
+  });
 });
