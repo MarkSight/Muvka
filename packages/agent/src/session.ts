@@ -228,6 +228,7 @@ export class AgentSession {
       lastValidLength = this.messages.length;
 
       let finalText = "";
+      let completed = false;
       for (let round = 0; round < this.maxToolRounds; round++) {
         throwIfAborted(opts.signal);
         activeAssistantText = "";
@@ -238,6 +239,7 @@ export class AgentSession {
 
         if (response.toolCalls.length === 0) {
           finalText = response.text;
+          completed = true;
           this.messages.push({ role: "assistant", content: response.text });
           this.emit({ type: "assistant_text", text: response.text });
           await this.captureAssistantText(response.text);
@@ -280,7 +282,8 @@ export class AgentSession {
         this.flushPendingInjections();
         lastValidLength = this.messages.length;
       }
-      return finalText;
+      if (completed) return finalText;
+      throw new Error(`tool_round_limit:main-agent:${this.maxToolRounds}`);
     } catch (err) {
       const validHistory = this.messages.slice(0, lastValidLength);
       // Roll back to the last consistent checkpoint, keeping ONLY the text the

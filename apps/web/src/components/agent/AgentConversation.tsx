@@ -25,6 +25,7 @@ import {
   storedTextModelToPickerValue,
 } from "../settings/modelPickerState";
 import { coerceChatError } from "./error";
+import { shouldApplyHistorySnapshot } from "./historyReconciliation";
 import { invalidateProjectChanges } from "./projectChangeInvalidation";
 import {
   CHAT_STREAM_THROTTLE_MS,
@@ -64,6 +65,16 @@ interface HistoryMessage {
   role: "user" | "assistant";
   content: string;
   parts?: UIPartLike[];
+  experimental_attachments?: Message["experimental_attachments"];
+  annotations?: Message["annotations"];
+}
+
+interface AgentTurn {
+  id: string;
+  state: "running" | "waiting_input" | "completed" | "failed" | "cancelled" | "interrupted";
+  startedAt: number;
+  finishedAt?: number;
+  error?: string;
 }
 
 type UIPartLike =
@@ -125,6 +136,9 @@ export function AgentConversation({
         sessionId: string;
         activeTurn: { sessionId: string; startedAt: number } | null;
         messages: HistoryMessage[];
+        pendingQuestion: UserQuestionData["question"] | null;
+        turn: AgentTurn | null;
+        revision: number;
       }>(`/api/projects/${projectId}/agent${sessionId ? `?sessionId=${sessionId}` : ""}`),
     // Only poll when the server reports an active turn AND the browser is not
     // already connected via its own stream (recovery / reconnect path).
@@ -152,6 +166,9 @@ export function AgentConversation({
       // lose the draft (different key) the moment the panel re-reads history.
       draftScope={sessionId ?? "active"}
       initialMessages={history.data?.messages ?? []}
+      initialPendingQuestion={history.data?.pendingQuestion ?? null}
+      initialTurn={history.data?.turn ?? null}
+      historyRevision={history.data?.revision ?? 0}
       remoteActive={!!history.data?.activeTurn}
       onLocalStreamingChange={setLocalStreaming}
       context={context}
@@ -165,6 +182,9 @@ function ChatSession({
   sessionId,
   draftScope,
   initialMessages,
+  initialPendingQuestion,
+  initialTurn,
+  historyRevision,
   remoteActive,
   onLocalStreamingChange,
   context,
@@ -175,6 +195,9 @@ function ChatSession({
   /** Stable per-conversation key for draft persistence (host identity). */
   draftScope: string;
   initialMessages: HistoryMessage[];
+  initialPendingQuestion: UserQuestionData["question"] | null;
+  initialTurn: AgentTurn | null;
+  historyRevision: number;
   remoteActive: boolean;
   /** Notifies the parent whether a local stream is currently open. */
   onLocalStreamingChange?: (streaming: boolean) => void;
@@ -186,7 +209,11 @@ function ChatSession({
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<FileList | undefined>(undefined);
-  const [pendingQuestion, setPendingQuestion] = useState<UserQuestionData["question"] | null>(null);
+  const [pendingQuestion, setPendingQuestion] = useState<UserQuestionData["question"] | null>(
+    initialPendingQuestion,
+  );
+  const [turn, setTurn] = useState<AgentTurn | null>(initialTurn);
+  const localTurnStartedRevisionRef = useRef<number | null>(null);
   const [submissionError, setSubmissionError] = useState<Error | null>(null);
   // Per-chat text-model override, persisted per project. Empty = the project's
   // default text model (resolved server-side). Changing it mid-chat applies to
@@ -255,13 +282,33 @@ function ChatSession({
     },
   });
 
-  // Synchronize initialMessages to useChat's messages when NOT streaming locally.
-  // This ensures that updates from history polling are displayed.
+  const localStreaming = status === "submitted" || status === "streaming";
+
+  // A stream completion changes useChat status before the invalidated history
+  // request necessarily returns. Only a newer durable transcript may replace
+  // the locally assembled reasoning/tool/text parts.
   useEffect(() => {
-    if (status !== "submitted" && status !== "streaming") {
-      setMessages(initialMessages as Message[]);
+    if (
+      !shouldApplyHistorySnapshot({
+        localStreaming,
+        incomingRevision: historyRevision,
+        localTurnStartedRevision: localTurnStartedRevisionRef.current,
+      })
+    ) {
+      return;
     }
-  }, [initialMessages, status, setMessages]);
+    setMessages(initialMessages as Message[]);
+    setPendingQuestion(initialPendingQuestion);
+    setTurn(initialTurn);
+    localTurnStartedRevisionRef.current = null;
+  }, [
+    historyRevision,
+    initialMessages,
+    initialPendingQuestion,
+    initialTurn,
+    localStreaming,
+    setMessages,
+  ]);
 
   // Restore the saved draft on first mount, then keep storage in sync. Both
   // live in one effect so the restore pass can't be clobbered by a persist pass
@@ -289,6 +336,7 @@ function ChatSession({
   const ask = useCallback(
     (text: string) => {
       setSubmissionError(null);
+      localTurnStartedRevisionRef.current = historyRevision;
       setPendingQuestion(null);
       setInput("");
       appendRef
@@ -306,7 +354,7 @@ function ChatSession({
           setSubmissionError(coerceChatError(err));
         });
     },
-    [sessionId, setInput],
+    [historyRevision, sessionId, setInput],
   );
   useEffect(() => {
     onReady?.({ ask });
@@ -353,7 +401,6 @@ function ChatSession({
     prevStatus.current = status;
   }
 
-  const localStreaming = status === "submitted" || status === "streaming";
   const streaming = localStreaming || remoteActive;
 
   // Re-attach to a turn that is still running server-side (we navigated away
@@ -377,8 +424,11 @@ function ChatSession({
     lastRole: messages.at(-1)?.role,
   });
   const cancelAgentTurn = useCallback(() => {
-    const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
-    api(`/api/projects/${projectId}/agent/stream${query}`, { method: "DELETE" }).catch(() => {});
+    if (sessionId) {
+      api(`/api/projects/${projectId}/agent/stream?sessionId=${encodeURIComponent(sessionId)}`, {
+        method: "DELETE",
+      }).catch(() => {});
+    }
     stop();
   }, [projectId, sessionId, stop]);
 
@@ -408,6 +458,8 @@ function ChatSession({
     e.preventDefault();
     if (streaming || (!input.trim() && !files?.length)) return;
     setSubmissionError(null);
+    localTurnStartedRevisionRef.current = historyRevision;
+    setPendingQuestion(null);
     // Clear attachments immediately — regardless of success/failure the file
     // input is consumed and the agent turn will include them in its body.
     const pendingFiles = files;
@@ -443,6 +495,7 @@ function ChatSession({
             {t.thinking}
           </div>
         )}
+        {!streaming && turn && turn.state !== "running" && <TurnStatus turn={turn} />}
         {visibleError && (
           <div className="rounded-md bg-red-950 px-3 py-2 text-xs text-red-300">
             {visibleError.message}
@@ -538,6 +591,31 @@ function asUserQuestionData(value: unknown): UserQuestionData | null {
 }
 
 /* ── messages ──────────────────────────────────────────────────────────── */
+
+function TurnStatus({ turn }: { turn: AgentTurn }) {
+  const { t } = useI18n();
+  if (turn.state === "running") return null;
+  const label = {
+    waiting_input: t.agentTurnWaitingInput,
+    completed: t.agentTurnCompleted,
+    failed: t.agentTurnFailed,
+    cancelled: t.agentTurnCancelled,
+    interrupted: t.agentTurnInterrupted,
+  }[turn.state];
+  if (!label) return null;
+  return (
+    <div
+      className={`rounded-md border px-2 py-1.5 text-xs ${
+        turn.state === "failed" || turn.state === "interrupted"
+          ? "border-red-900/60 bg-red-950/30 text-red-300"
+          : "border-edge bg-surface/40 text-zinc-500"
+      }`}
+    >
+      {label}
+      {turn.error ? `: ${turn.error}` : ""}
+    </div>
+  );
+}
 
 type UIMessage = ReturnType<typeof useChat>["messages"][number];
 type UIPart = NonNullable<UIMessage["parts"]>[number];

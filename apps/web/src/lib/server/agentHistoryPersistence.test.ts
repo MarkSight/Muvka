@@ -17,6 +17,23 @@ describe("agent history persistence contract", () => {
     expect(agent).not.toContain("sessionId: persisted?.systemPrompt === prompt.text");
   });
 
+  it("rejects foreign, deleted, or unknown conversation ids at the shared session boundary", () => {
+    const agent = source("src/lib/server/agent.ts");
+    const getSession = agent.slice(
+      agent.indexOf("export function getAgentSession"),
+      agent.indexOf("export function saveAgentSession"),
+    );
+    const deleteSession = agent.slice(
+      agent.indexOf("export function deleteAgentConversation"),
+      agent.indexOf("export function getActiveAgentSessionId"),
+    );
+
+    expect(getSession).toContain("existing.session.projectId !== projectId");
+    expect(getSession).toContain("throw new AgentSessionNotFoundError");
+    expect(deleteSession).toContain("if (!existing) return false");
+    expect(deleteSession).toContain("cached?.session.projectId === projectId");
+  });
+
   it("treats the server session as authoritative and only extracts the latest submitted user text", () => {
     const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
 
@@ -60,7 +77,19 @@ describe("agent history persistence contract", () => {
     const route = source("src/app/api/projects/[projectId]/agent/route.ts");
 
     expect(route).toContain("getAgentSession(projectId, sessionId)");
+    expect(route).toContain("loadAgentTranscript");
+    expect(route).toContain(": transcript.messages");
     expect(route).toContain("session.visibleHistory()");
+  });
+
+  it("keeps presentation history separate from provider-facing session messages", () => {
+    const agent = source("src/lib/server/agent.ts");
+    const schema = source("../../packages/db/src/schema.ts");
+
+    expect(agent).toContain("loadAgentTranscript");
+    expect(agent).toContain("saveAgentTranscript");
+    expect(schema).toContain('transcript: text("transcript"');
+    expect(agent).not.toContain("session.restore(transcript");
   });
 
   it("exposes explicit conversation list and mutation APIs", () => {

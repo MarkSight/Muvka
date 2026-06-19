@@ -2,6 +2,19 @@
 
 ## 2026-06-19
 
+- Hardened Agent conversation lifecycle and isolation at the shared runtime boundary. Canvas and
+  chat cancellation now require the exact conversation ID; deleting a conversation cancels and
+  waits for its active turn before removing durable state; superseded queued turns clean up their
+  registry entries before settling; cached sessions reject foreign, deleted, or unknown IDs instead
+  of crossing project boundaries or being silently recreated. Failed and cancelled turns retain
+  accumulated usage, while exhausting the main tool-round budget now records an explicit failure
+  instead of an empty successful response.
+- Made the Agent conversation display durable independently from provider-facing model history.
+  Submitted messages, reasoning, tool steps, partial text, attachments, usage, pending questions,
+  and completed/failed/cancelled/interrupted outcomes now survive stream errors and process
+  restarts. Existing tool rollback, model context, resumable GET streams, explicit cancellation,
+  conversation isolation, and project `sync` invalidation contracts remain unchanged; history
+  revisions also prevent stale pre-submit snapshots from erasing a locally completed turn.
 - Unified image, video, and audio lifecycle idempotency across UI, task, worker, and database
   boundaries. Equivalent generation remains deduplicated while different writes to the same media
   target now serialize; deletion cancels active work and transactionally removes candidates,

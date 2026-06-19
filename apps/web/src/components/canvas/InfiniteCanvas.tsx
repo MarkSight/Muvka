@@ -700,18 +700,55 @@ export function InfiniteCanvas({
   });
 
   /* ── agent command bar: drive the project agent on the selection ──────── */
+  const agentConversation = useQuery({
+    queryKey: ["agent-conversations", projectId],
+    queryFn: () =>
+      api<{ activeSessionId: string | null }>(
+        `/api/projects/${projectId}/agent/conversations?limit=1`,
+      ),
+  });
+  const agentSessionIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    agentSessionIdRef.current = agentConversation.data?.activeSessionId ?? null;
+  }, [agentConversation.data?.activeSessionId]);
+  const agentRunningSessionIdRef = useRef<string | null>(null);
+  const ensureAgentSession = useCallback(async () => {
+    if (agentSessionIdRef.current) return agentSessionIdRef.current;
+    const created = await api<{ sessionId: string }>(
+      `/api/projects/${projectId}/agent/conversations`,
+      { method: "POST" },
+    );
+    agentSessionIdRef.current = created.sessionId;
+    await queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
+    return created.sessionId;
+  }, [projectId, queryClient]);
   const agentChat = useChat({
     api: `/api/projects/${projectId}/agent/stream`,
-    onFinish: invalidate,
+    onFinish: () => {
+      agentRunningSessionIdRef.current = null;
+      invalidate();
+      queryClient.invalidateQueries({ queryKey: ["agent-history", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
+    },
+    onError: () => {
+      agentRunningSessionIdRef.current = null;
+    },
   });
   const cancelAgentTurn = useCallback(() => {
-    api(`/api/projects/${projectId}/agent/stream`, { method: "DELETE" }).catch(() => {});
+    const sessionId = agentRunningSessionIdRef.current;
+    if (sessionId) {
+      api(`/api/projects/${projectId}/agent/stream?sessionId=${encodeURIComponent(sessionId)}`, {
+        method: "DELETE",
+      }).catch(() => {});
+    }
     agentChat.stop();
   }, [agentChat.stop, projectId]);
   const [agentInput, setAgentInput] = useState("");
   const [agentOpen, setAgentOpen] = useState(false);
-  const agentBusy = agentChat.status === "submitted" || agentChat.status === "streaming";
-  const askAgent = () => {
+  const [agentStarting, setAgentStarting] = useState(false);
+  const agentBusy =
+    agentStarting || agentChat.status === "submitted" || agentChat.status === "streaming";
+  const askAgent = async () => {
     const text = agentInput.trim();
     if (!text || agentBusy) return;
     // Give the shared project agent the canvas context so it targets the right
@@ -727,9 +764,21 @@ export function InfiniteCanvas({
           .join("; ")}`,
       );
     }
-    agentChat.append({ role: "user", content: `[Canvas context — ${ctx.join("; ")}]\n\n${text}` });
-    setAgentInput("");
-    setAgentOpen(true);
+    setAgentStarting(true);
+    try {
+      const sessionId = await ensureAgentSession();
+      agentRunningSessionIdRef.current = sessionId;
+      await agentChat.append(
+        { role: "user", content: `[Canvas context — ${ctx.join("; ")}]\n\n${text}` },
+        { body: { sessionId } },
+      );
+      setAgentInput("");
+      setAgentOpen(true);
+    } catch {
+      agentRunningSessionIdRef.current = null;
+    } finally {
+      setAgentStarting(false);
+    }
   };
   const lastAssistant = [...agentChat.messages].reverse().find((m) => m.role === "assistant");
 

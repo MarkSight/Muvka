@@ -61,4 +61,36 @@ describe("agent conversation runtime contract", () => {
     registry.finish("p1", "s1", owner);
     expect(registry.attach("p1", "s1")).toBeNull();
   });
+
+  it("cancels and waits for exactly one conversation before destructive lifecycle work", async () => {
+    const registry = createAgentTurnRegistry();
+    const first = new AbortController();
+    const second = new AbortController();
+    let settleFirst!: () => void;
+    const firstSettled = new Promise<void>((resolve) => {
+      settleFirst = resolve;
+    });
+
+    registry.begin({
+      projectId: "p1",
+      sessionId: "s1",
+      controller: first,
+      settled: firstSettled,
+    });
+    registry.begin({ projectId: "p1", sessionId: "s2", controller: second });
+
+    let completed = false;
+    const cancellation = registry.cancelAndWait("p1", "s1").then(() => {
+      completed = true;
+    });
+    await Promise.resolve();
+
+    expect(first.signal.aborted).toBe(true);
+    expect(second.signal.aborted).toBe(false);
+    expect(completed).toBe(false);
+
+    settleFirst();
+    await cancellation;
+    expect(completed).toBe(true);
+  });
 });

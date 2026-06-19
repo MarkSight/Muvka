@@ -27,7 +27,7 @@ export function createAgentTurnRegistry() {
     begin(options: BeginOptions): ActiveTurn & { previous?: ActiveTurn } {
       const key = turnKey(options.projectId, options.sessionId);
       const previous = activeTurns.get(key);
-      previous?.controller.abort();
+      previous?.controller.abort(new DOMException("Agent turn superseded", "AbortError"));
       const turn: ActiveTurn = {
         projectId: options.projectId,
         sessionId: options.sessionId,
@@ -48,12 +48,22 @@ export function createAgentTurnRegistry() {
     },
     cancel(projectId: string, sessionId?: string | null): void {
       if (sessionId) {
-        activeTurns.get(turnKey(projectId, sessionId))?.controller.abort();
+        activeTurns
+          .get(turnKey(projectId, sessionId))
+          ?.controller.abort(new DOMException("Agent turn cancelled", "AbortError"));
         return;
       }
       for (const turn of activeTurns.values()) {
-        if (turn.projectId === projectId) turn.controller.abort();
+        if (turn.projectId === projectId) {
+          turn.controller.abort(new DOMException("Agent turn cancelled", "AbortError"));
+        }
       }
+    },
+    async cancelAndWait(projectId: string, sessionId: string): Promise<void> {
+      const turn = activeTurns.get(turnKey(projectId, sessionId));
+      if (!turn) return;
+      turn.controller.abort(new DOMException("Agent turn cancelled", "AbortError"));
+      await turn.settled.catch(() => {});
     },
     /**
      * A point-in-time copy — safe to inspect for the "is a turn running?"

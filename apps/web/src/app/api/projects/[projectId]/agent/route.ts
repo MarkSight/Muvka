@@ -1,5 +1,12 @@
-import { getAgentSession, saveAgentSession } from "@/lib/server/agent";
+import {
+  AgentSessionNotFoundError,
+  getAgentSession,
+  loadAgentTranscript,
+  saveAgentSession,
+  saveAgentTranscript,
+} from "@/lib/server/agent";
 import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
+import { finishAgentTranscriptTurn } from "@/lib/server/agentTranscript";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
@@ -15,19 +22,45 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
 
   const url = new URL(_req.url);
   const sessionId = url.searchParams.get("sessionId");
-  const { session } = getAgentSession(projectId, sessionId);
+  let session: ReturnType<typeof getAgentSession>["session"];
+  try {
+    ({ session } = getAgentSession(projectId, sessionId));
+  } catch (error) {
+    if (error instanceof AgentSessionNotFoundError) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
+    throw error;
+  }
   const activeTurn = agentTurnRegistry.snapshot(projectId, session.sessionId);
-  // Return only COMMITTED history. The in-flight assistant message (reasoning,
-  // tool rounds, partial text) is owned by the resumable stream — the client
-  // re-attaches via experimental_resume() when activeTurn is present, so the
-  // history payload must not also contain a synthetic copy or it would render
-  // twice.
+  let transcript = loadAgentTranscript(projectId, session.sessionId, session.visibleHistory());
+  if (!activeTurn && transcript.turn?.state === "running") {
+    transcript = finishAgentTranscriptTurn(transcript, {
+      state: "interrupted",
+      finishedAt: Date.now(),
+    });
+    saveAgentTranscript(projectId, session.sessionId, transcript);
+  }
+  // While active, the durable user message forms the baseline and the resume
+  // stream owns current assistant parts. Once settled, history returns the
+  // complete durable transcript.
   return NextResponse.json({
     sessionId: session.sessionId,
     activeTurn: activeTurn
       ? { sessionId: session.sessionId, startedAt: activeTurn.startedAt }
       : null,
-    messages: session.visibleHistory(),
+    messages:
+      activeTurn && transcript.turn
+        ? transcript.messages.filter(
+            (message) =>
+              !(
+                message.role === "assistant" &&
+                message.id.startsWith(`${transcript.turn?.id}-assistant`)
+              ),
+          )
+        : transcript.messages,
+    pendingQuestion: transcript.pendingUserQuestion,
+    turn: transcript.turn,
+    revision: transcript.revision,
   });
 }
 

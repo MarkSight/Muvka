@@ -1,0 +1,1 @@
+ALTER TABLE `agent_sessions` ADD `transcript` text DEFAULT '{"version":1,"messages":[],"pendingUserQuestion":null,"turn":null,"revision":0}' NOT NULL;

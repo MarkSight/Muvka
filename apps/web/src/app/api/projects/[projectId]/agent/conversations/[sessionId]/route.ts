@@ -1,4 +1,5 @@
 import { deleteAgentConversation } from "@/lib/server/agent";
+import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
 import { requireProject } from "@/lib/server/guard";
 import { NextResponse } from "next/server";
 
@@ -10,6 +11,9 @@ export async function DELETE(
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  deleteAgentConversation(projectId, sessionId);
+  await agentTurnRegistry.cancelAndWait(projectId, sessionId);
+  if (!deleteAgentConversation(projectId, sessionId)) {
+    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  }
   return NextResponse.json({ ok: true });
 }

@@ -60,6 +60,12 @@ import {
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { inferEpisodeCaptureRef } from "./agentCapture";
 import { readAgentSettings } from "./agentSettings";
+import {
+  type AgentTranscriptMessage,
+  type AgentTranscriptSnapshot,
+  normalizeAgentTranscript,
+  persistedAgentTranscript,
+} from "./agentTranscript";
 import { polishProjectAssetPrompt } from "./assetPrompt";
 import { serverContext } from "./context";
 import { defaultModelRefForTaskType } from "./defaultModels";
@@ -2253,14 +2259,33 @@ function stateAccess(projectId: string): ProjectStateAccess {
   };
 }
 
+export class AgentSessionNotFoundError extends Error {
+  constructor() {
+    super("agent_session_not_found");
+    this.name = "AgentSessionNotFoundError";
+  }
+}
+
 export function getAgentSession(
   projectId: string,
   sessionId?: string | null,
 ): { session: AgentSession; idle: IdleManager } {
   const persisted = resolveAgentSessionRow(projectId, sessionId);
-  const resolvedSessionId = persisted?.id ?? sessionId ?? newId("ses");
+  if (sessionId) {
+    const existing = sessions.get(sessionId);
+    if (existing) {
+      if (existing.session.projectId !== projectId) throw new AgentSessionNotFoundError();
+      return existing;
+    }
+    if (!persisted) throw new AgentSessionNotFoundError();
+  }
+
+  const resolvedSessionId = persisted?.id ?? newId("ses");
   const existing = sessions.get(resolvedSessionId);
-  if (existing) return existing;
+  if (existing) {
+    if (existing.session.projectId !== projectId) throw new AgentSessionNotFoundError();
+    return existing;
+  }
 
   const skills = skillSource();
   const tools = buildAgentToolRegistry(skills);
@@ -2332,6 +2357,7 @@ export function saveAgentSession(
   const entry = sessions.get(sessionId);
   if (!entry) return;
   const { session } = entry;
+  if (session.projectId !== projectId) throw new AgentSessionNotFoundError();
   const serialized = session.serialize();
   const timestamp = now();
   const db = serverContext().db;
@@ -2378,6 +2404,43 @@ export function saveAgentSession(
       .run();
   }
   if (options.makeActive) setActiveAgentSessionId(projectId, session.sessionId);
+}
+
+export function loadAgentTranscript(
+  projectId: string,
+  sessionId: string,
+  legacyMessages: AgentTranscriptMessage[] = [],
+): AgentTranscriptSnapshot {
+  const db = serverContext().db;
+  const row = db
+    .select({ transcript: agentSessions.transcript })
+    .from(agentSessions)
+    .where(and(eq(agentSessions.projectId, projectId), eq(agentSessions.id, sessionId)))
+    .get();
+  let snapshot = normalizeAgentTranscript(row?.transcript);
+  if (snapshot.messages.length === 0 && legacyMessages.length > 0) {
+    snapshot = normalizeAgentTranscript({
+      version: 1,
+      messages: legacyMessages,
+      pendingUserQuestion: null,
+      turn: null,
+      revision: 1,
+    });
+    saveAgentTranscript(projectId, sessionId, snapshot);
+  }
+  return snapshot;
+}
+
+export function saveAgentTranscript(
+  projectId: string,
+  sessionId: string,
+  snapshot: AgentTranscriptSnapshot | ReturnType<typeof persistedAgentTranscript>,
+): void {
+  serverContext()
+    .db.update(agentSessions)
+    .set({ transcript: persistedAgentTranscript(normalizeAgentTranscript(snapshot)) })
+    .where(and(eq(agentSessions.projectId, projectId), eq(agentSessions.id, sessionId)))
+    .run();
 }
 
 export function listAgentConversations(projectId: string, offset = 0, limit = 5) {
@@ -2431,18 +2494,32 @@ export function createAgentConversation(projectId: string): string {
   return id;
 }
 
-export function deleteAgentConversation(projectId: string, sessionId: string): void {
+export function deleteAgentConversation(projectId: string, sessionId: string): boolean {
   const { db } = serverContext();
+  const existing = db
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(
+      and(
+        eq(agentSessions.projectId, projectId),
+        eq(agentSessions.id, sessionId),
+        eq(agentSessions.deletedAt, 0),
+      ),
+    )
+    .get();
+  if (!existing) return false;
   db.update(agentSessions)
     .set({ deletedAt: now(), updatedAt: now() })
     .where(and(eq(agentSessions.projectId, projectId), eq(agentSessions.id, sessionId)))
     .run();
-  sessions.delete(sessionId);
+  const cached = sessions.get(sessionId);
+  if (cached?.session.projectId === projectId) sessions.delete(sessionId);
   if (getActiveAgentSessionId(projectId) === sessionId) {
     const next = latestAgentSession(projectId)?.id;
     if (next) setActiveAgentSessionId(projectId, next);
     else clearActiveAgentSessionId(projectId);
   }
+  return true;
 }
 
 export function getActiveAgentSessionId(projectId: string): string | null {

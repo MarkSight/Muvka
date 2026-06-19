@@ -267,9 +267,31 @@ conversation session, so one conversation can wait or stream without cancelling 
 conversation in the same project. The stream route subscribes to session events instead of
 replacing a single event handler; each event is either serialized to the client, buffered for
 resume, persisted through the server session, or explicitly ignored in the route decision table.
-When a user switches away and returns before a turn finishes, the history route merges the durable
-messages with buffered reasoning/tool/text events so the transcript can show the folded
-intermediate assistant state and keep waiting until the final persisted snapshot replaces it.
+Every submit, stop, resume, and delete operation carries the exact conversation ID. Missing IDs
+cannot expand cancellation to every project conversation, and cached sessions verify project
+ownership before reuse so foreign, deleted, or unknown IDs cannot cross state or tool boundaries.
+Conversation deletion first cancels and awaits the active turn; the turn's settlement promise is
+released only after transcript, subscription, registry, and idle cleanup completes.
+When a user switches away and returns before a turn finishes, history supplies the durable baseline
+and the resume stream replays buffered reasoning/tool/text events, then tails new events until the
+final persisted snapshot replaces the active view.
+
+Provider-facing session messages and the user-visible conversation transcript are separate durable
+data domains. `AgentSession.messages` remains the only model-context source and continues to remove
+incomplete tool protocol on rollback. The presentation transcript stores the ordered user message,
+reasoning, tool steps, partial text, attachments, usage, pending question, and turn outcome without
+feeding those display records back to the provider. Visible events are projected to this transcript
+before they are written to the live data stream; text and reasoning deltas are coalesced into bounded
+database writes while structural events and terminal states flush immediately.
+
+The active-turn registry remains the real-time replay source for `experimental_resume()` and is not
+the persistence boundary. While a turn is active, history returns its durable user message but
+leaves the current assistant parts to the resume stream, preventing duplicate replay. After normal
+completion, failure, timeout, cancellation, supersession, or process restart, history renders the
+durable transcript. A transcript revision gate prevents a pre-submit history response from
+overwriting newer locally streamed content. Usage accumulated before any terminal outcome is
+persisted with that turn. Reaching the configured main-agent tool-round limit is a failed outcome,
+never an empty successful response.
 
 ## UI (apps/web + apps/desktop)
 

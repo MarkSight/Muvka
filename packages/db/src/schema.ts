@@ -755,6 +755,13 @@ export const agentSessions = sqliteTable(
     /** the frozen system prompt for this session — never mutated after creation */
     systemPrompt: text("system_prompt").notNull(),
     messages: text("messages", { mode: "json" }).notNull().$type<unknown[]>().default([]),
+    transcript: text("transcript", { mode: "json" }).notNull().$type<unknown>().default({
+      version: 1,
+      messages: [],
+      pendingUserQuestion: null,
+      turn: null,
+      revision: 0,
+    }),
     /** archived compression chunks: { path, topics, createdAt }[] */
     chunks: text("chunks", { mode: "json" })
       .notNull()

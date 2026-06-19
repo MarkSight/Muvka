@@ -528,6 +528,36 @@ describe("AgentSession", () => {
     expect(toolMsg?.content).toContain("ok");
   });
 
+  it("fails explicitly when the main tool loop exhausts its round budget", async () => {
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [{ id: "c1", name: "read_project_state", arguments: { kind: "assets" } }],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [{ id: "c2", name: "read_project_state", arguments: { kind: "tasks" } }],
+        usage: noUsage,
+      },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      maxToolRounds: 2,
+    });
+
+    await expect(session.send("keep using tools")).rejects.toThrow("tool_round_limit:main-agent:2");
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "keep using tools" },
+    ]);
+  });
+
   it("normalizes undefined tool results before emitting and storing them", async () => {
     const registry = new ToolRegistry();
     registry.register({

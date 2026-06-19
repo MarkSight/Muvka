@@ -1,12 +1,22 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getAgentSession, saveAgentSession } from "@/lib/server/agent";
+import {
+  AgentSessionNotFoundError,
+  getAgentSession,
+  loadAgentTranscript,
+  saveAgentSession,
+  saveAgentTranscript,
+} from "@/lib/server/agent";
 import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
 import {
+  agentUsageAnnotation,
   createAgentStreamWriterState,
+  truncateAgentResult,
   writeAgentStreamEvent,
   writeAgentTurnFinish,
 } from "@/lib/server/agentStreamWriter";
+import { beginAgentTranscriptTurn } from "@/lib/server/agentTranscript";
+import { createAgentTranscriptPersistence } from "@/lib/server/agentTranscriptStore";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
@@ -93,10 +103,24 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   }
 
   const { db } = serverContext();
-  const text = buildAgentMessage(db, projectId, last.content, last.experimental_attachments ?? []);
+  const { text, transcriptAttachments } = buildAgentMessage(
+    db,
+    projectId,
+    last.content,
+    last.experimental_attachments ?? [],
+  );
   const projectContext = buildProjectAgentTurnContext(db, projectId, parsed.data.context);
 
-  const { session, idle } = getAgentSession(projectId, parsed.data.sessionId);
+  let agentRuntime: ReturnType<typeof getAgentSession>;
+  try {
+    agentRuntime = getAgentSession(projectId, parsed.data.sessionId);
+  } catch (error) {
+    if (error instanceof AgentSessionNotFoundError) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
+    throw error;
+  }
+  const { session, idle } = agentRuntime;
 
   return createDataStreamResponse({
     async execute(writer) {
@@ -119,6 +143,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       // rollback to finish before starting ours, or both histories corrupt.
       await activeTurn.previous?.settled.catch(() => {});
       if (turn.signal.aborted) {
+        agentTurnRegistry.finish(projectId, session.sessionId, turn);
         release();
         return;
       }
@@ -129,17 +154,51 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           firstUserText: last.content,
         });
       };
+      persistTurn();
+      const transcript = beginAgentTranscriptTurn(
+        loadAgentTranscript(projectId, session.sessionId, session.visibleHistory()),
+        {
+          turnId: `${session.sessionId}:${activeTurn.startedAt}`,
+          content: last.content,
+          startedAt: activeTurn.startedAt,
+          experimental_attachments: transcriptAttachments,
+        },
+      );
+      const transcriptPersistence = createAgentTranscriptPersistence({
+        initial: transcript,
+        save: (snapshot) => {
+          try {
+            saveAgentTranscript(projectId, session.sessionId, snapshot);
+          } catch (error) {
+            console.error("agent transcript persistence failed:", error);
+          }
+        },
+      });
+      transcriptPersistence.flush();
       const handler = (event: SessionEvent) => {
-        // Record into the turn buffer FIRST so a client re-attaching via the
-        // resume endpoint can replay events that predate its connection.
         const decision = STREAM_EVENT_ROUTE_DECISIONS[event.type];
+        if (event.type !== "usage") {
+          transcriptPersistence.record(
+            event,
+            event.type === "tool_result"
+              ? { displayToolResult: truncateAgentResult(event.result) }
+              : {},
+          );
+        }
+        // Record into the live buffer before writing so a re-attaching client
+        // can replay every event that predated its connection.
         if (decision !== "ignore") agentTurnRegistry.record(projectId, session.sessionId, event);
-        // Persisting at turn_started is what makes the conversation title show
-        // up in the list immediately (the panel invalidates on the sync below).
         if (event.type === "turn_started") persistTurn();
         writeAgentStreamEvent(writer, event, state, { projectId, sessionId: session.sessionId });
       };
       const unsubscribe = session.subscribe(handler);
+      let usagePersisted = false;
+      const persistUsage = () => {
+        if (usagePersisted) return;
+        usagePersisted = true;
+        const usage = agentUsageAnnotation(state, db, projectId, parsed.data.model ?? undefined);
+        transcriptPersistence.record({ type: "usage", usage: state.totals }, { usage });
+      };
 
       try {
         await session.send(text, {
@@ -148,17 +207,38 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           model: parsed.data.model ?? undefined,
         });
         persistTurn();
+        persistUsage();
+        if (transcriptPersistence.snapshot().turn?.state === "waiting_input") {
+          transcriptPersistence.flush();
+        } else {
+          transcriptPersistence.finish({ state: "completed", finishedAt: Date.now() });
+        }
         writeAgentTurnFinish(writer, state, db, projectId, parsed.data.model ?? undefined);
       } catch (err) {
-        // Partial turns are durable: the session removes incomplete internal
-        // protocol details while retaining visible user/assistant content.
         persistTurn();
-        if (!isAbortError(err)) throw err;
+        persistUsage();
+        if (isAbortError(err)) {
+          const reason = turn.signal.reason;
+          const cancelled =
+            reason instanceof Error && /cancelled/i.test(`${reason.name} ${reason.message}`);
+          transcriptPersistence.finish({
+            state: cancelled ? "cancelled" : "interrupted",
+            finishedAt: Date.now(),
+          });
+        } else {
+          transcriptPersistence.finish({
+            state: "failed",
+            finishedAt: Date.now(),
+            error: err instanceof Error ? err.message : "agent_error",
+          });
+          throw err;
+        }
       } finally {
-        release();
+        transcriptPersistence.flush();
         unsubscribe();
         agentTurnRegistry.finish(projectId, session.sessionId, turn);
         idle.touch();
+        release();
       }
     },
     onError(error) {
@@ -191,7 +271,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   }
 
   const { db } = serverContext();
-  const { session } = getAgentSession(projectId, sessionId);
+  let session: ReturnType<typeof getAgentSession>["session"];
+  try {
+    ({ session } = getAgentSession(projectId, sessionId));
+  } catch (error) {
+    if (error instanceof AgentSessionNotFoundError) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
+    throw error;
+  }
 
   return createDataStreamResponse({
     async execute(writer) {
@@ -238,7 +326,11 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ projectId: 
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const url = new URL(_req.url);
-  agentTurnRegistry.cancel(projectId, url.searchParams.get("sessionId"));
+  const sessionId = url.searchParams.get("sessionId");
+  if (!sessionId) {
+    return NextResponse.json({ error: "session_id_required" }, { status: 400 });
+  }
+  agentTurnRegistry.cancel(projectId, sessionId);
   return NextResponse.json({ ok: true });
 }
 
@@ -253,8 +345,9 @@ function buildAgentMessage(
   projectId: string,
   content: string,
   attachments: z.infer<typeof Attachment>[],
-): string {
+): { text: string; transcriptAttachments: z.infer<typeof Attachment>[] } {
   const sections: string[] = [];
+  const transcriptAttachments: z.infer<typeof Attachment>[] = [];
 
   const referenced = resolveMentions(db, projectId, content);
   if (referenced) sections.push(referenced);
@@ -267,19 +360,26 @@ function buildAgentMessage(
       const name = (att.name ?? "attachment").replace(/[^\w.\-]/g, "_");
       const kind = att.contentType ?? "application/octet-stream";
       const dataUrl = /^data:([^;]*);base64,(.*)$/s.exec(att.url);
+      let storedUrl = att.url;
       if (dataUrl?.[2]) {
         const path = join(dir, `${Date.now()}-${name}`);
         writeFileSync(path, Buffer.from(dataUrl[2], "base64"));
-        lines.push(`- ${name} (${kind}) saved at: ${toDataRef(path)}`);
+        storedUrl = toDataRef(path);
+        lines.push(`- ${name} (${kind}) saved at: ${storedUrl}`);
       } else {
         lines.push(`- ${name} (${kind}): ${att.url}`);
       }
+      transcriptAttachments.push({
+        ...(att.name ? { name: att.name } : {}),
+        ...(att.contentType ? { contentType: att.contentType } : {}),
+        url: storedUrl,
+      });
     }
     sections.push(`[User attachments]\n${lines.join("\n")}`);
   }
 
   sections.push(content);
-  return sections.join("\n\n");
+  return { text: sections.join("\n\n"), transcriptAttachments };
 }
 
 const MENTION_RE = /@\[(chapter|workspace|asset):([^\]]+)\]/g;

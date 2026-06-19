@@ -4,6 +4,7 @@ import type { MarkArtLandDb } from "@markartland/db";
 import { estimateTextCost } from "@markartland/providers";
 import { collectProjectChanges } from "@markartland/shared";
 import { type DataStreamWriter, formatDataStreamPart } from "ai";
+import type { AgentTranscriptUsage } from "./agentTranscript";
 
 /**
  * Translates the agent session's event stream into AI-SDK data-stream parts.
@@ -105,7 +106,7 @@ export function writeAgentStreamEvent(
         writer.write(
           formatDataStreamPart("tool_result", {
             toolCallId: event.callId,
-            result: truncateResult(event.result),
+            result: truncateAgentResult(event.result),
           }),
         ),
       );
@@ -149,17 +150,13 @@ export function writeAgentTurnFinish(
       /* stream closed */
     }
   };
-  const model = modelOverride || defaultTextModelName(db, projectId) || "";
-  const { costUsd } = estimateTextCost(model, state.totals);
   safeWrite(() =>
-    writer.writeMessageAnnotation({
-      type: "usage",
-      ...state.totals,
-      totalTokens:
-        state.totals.promptTokens + state.totals.completionTokens + state.totals.cacheWriteTokens,
-      cacheHit: state.totals.cacheReadTokens > 0,
-      costUsd,
-    }),
+    writer.writeMessageAnnotation(
+      agentUsageAnnotation(state, db, projectId, modelOverride) as unknown as Record<
+        string,
+        string | number | boolean | null
+      >,
+    ),
   );
   safeWrite(() =>
     writer.write(
@@ -174,7 +171,25 @@ export function writeAgentTurnFinish(
   );
 }
 
-function truncateResult(result: unknown): unknown {
+export function agentUsageAnnotation(
+  state: AgentStreamWriterState,
+  db: MarkArtLandDb,
+  projectId: string,
+  modelOverride?: string,
+): AgentTranscriptUsage {
+  const model = modelOverride || defaultTextModelName(db, projectId) || "";
+  const { costUsd } = estimateTextCost(model, state.totals);
+  return {
+    type: "usage",
+    ...state.totals,
+    totalTokens:
+      state.totals.promptTokens + state.totals.completionTokens + state.totals.cacheWriteTokens,
+    cacheHit: state.totals.cacheReadTokens > 0,
+    costUsd,
+  };
+}
+
+export function truncateAgentResult(result: unknown): unknown {
   const text = typeof result === "string" ? result : JSON.stringify(result);
   if (text && text.length > 2000) return `${text.slice(0, 2000)}… (truncated)`;
   return result;
