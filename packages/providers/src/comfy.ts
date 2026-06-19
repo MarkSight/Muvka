@@ -43,10 +43,22 @@ export interface ComfyWorkflowMapping {
   kind: "image" | "video";
   /** ordered LoadImage targets — one per reference slot; length = capacity */
   imagePaths: string[];
+  /** ordered LoadAudio targets — driving clips for audio-driven (lipsync) video */
+  audioPaths: string[];
   promptPath?: string;
   negativePath?: string;
-  /** INTConstant titled "秒数"/seconds */
+  /** INTConstant titled "秒数"/seconds — receives raw seconds */
   durationPath?: string;
+  /**
+   * The video latent's frame-count target — a node `length` input, or an
+   * INTConstant/node titled 帧数/总帧数/frames/length. Receives seconds CONVERTED
+   * to frames (see framesForDuration); distinct from the seconds node.
+   */
+  frameLengthPath?: string;
+  /** the workflow's intended output fps (帧率/fps node value); drives sec→frame */
+  fps?: number;
+  /** EmptyLatent/EmptyImage nodes whose width+height define the output pixels */
+  dimensionPaths: { width: string; height: string }[];
   /** every randomisable seed input (KSampler.seed / SamplerCustom.noise_seed) */
   seedPaths: string[];
   /** the Save/Create node whose outputs hold the result file */
@@ -57,10 +69,39 @@ export interface ComfyWorkflowMapping {
 
 const NEGATIVE_RE = /neg|负/i;
 const SECONDS_RE = /秒|second|duration/i;
+// Frame-count node: a "length" input (Empty*LatentVideo, Wan/LTXV) or a node
+// titled 帧数/总帧数/frames/length. Kept distinct from the seconds node so a
+// graph that exposes BOTH gets seconds in one place and frames in the other.
+const FRAMES_RE = /帧数|总帧数|frame|length/i;
+const FPS_RE = /帧率|帧速|fps|frame.?rate/i;
+/** ComfyUI's default video fps when a workflow declares none (Hunyuan/Comfy). */
+const DEFAULT_FPS = 24;
 const OUTPUT_PRIORITY = ["SaveVideo", "CreateVideo", "VHS_VideoCombine", "SaveImage", "SaveAudio"];
 
 function title(node: ComfyNode): string {
   return node._meta?.title ?? "";
+}
+
+function numericInput(node: ComfyNode, key: string): number | undefined {
+  const v = node.inputs[key];
+  return typeof v === "number" ? v : undefined;
+}
+
+/** A literal INTConstant/PrimitiveInt value, by node id; undefined if not literal. */
+function constValue(node: ComfyNode): number | undefined {
+  return numericInput(node, "value");
+}
+
+/**
+ * Convert a clip's duration in seconds to a valid ComfyUI latent frame count.
+ * Video-latent length nodes require a count of the form 4n+1 (the `length`
+ * widget steps by 4; e.g. Hunyuan default 25 = 4·6+1, Wan 81 = 4·20+1). We take
+ * round(seconds·fps) then snap to the nearest 4n+1 — the user's "秒×N+1" form.
+ */
+export function framesForDuration(seconds: number, fps: number): number {
+  const raw = Math.round(Math.max(0, seconds) * (fps > 0 ? fps : DEFAULT_FPS));
+  const snapped = Math.round((raw - 1) / 4) * 4 + 1;
+  return Math.max(1, snapped);
 }
 
 /** Detect injection points from a ComfyUI API-format graph. Deterministic. */
@@ -70,10 +111,14 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     .sort((a, b) => Number(a) - Number(b));
 
   const imagePaths: string[] = [];
+  const audioPaths: string[] = [];
   const clipPositive: string[] = [];
   const clipNegative: string[] = [];
   const seedPaths: string[] = [];
+  const dimensionPaths: { width: string; height: string }[] = [];
   let durationPath: string | undefined;
+  let frameLengthPath: string | undefined;
+  let fps: number | undefined;
   let outputNodeId: string | undefined;
   let outputRank = OUTPUT_PRIORITY.length;
   let sawVideoOutput = false;
@@ -84,10 +129,32 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     const cls = node.class_type;
 
     if (cls === "LoadImage") imagePaths.push(`${id}.inputs.image`);
+    else if (/LoadAudio/i.test(cls)) audioPaths.push(`${id}.inputs.audio`);
     else if (cls === "CLIPTextEncode") {
       (NEGATIVE_RE.test(title(node)) ? clipNegative : clipPositive).push(`${id}.inputs.text`);
-    } else if (cls === "INTConstant" && !durationPath && SECONDS_RE.test(title(node))) {
-      durationPath = `${id}.inputs.value`;
+    } else if (cls === "INTConstant" || cls === "PrimitiveInt") {
+      // A standalone integer constant feeding seconds / frames / fps.
+      const t = title(node);
+      if (fps === undefined && FPS_RE.test(t)) fps = constValue(node);
+      else if (!frameLengthPath && FRAMES_RE.test(t)) frameLengthPath = `${id}.inputs.value`;
+      else if (!durationPath && SECONDS_RE.test(t)) durationPath = `${id}.inputs.value`;
+    }
+
+    // Pixel size: Empty*/Latent nodes carry the output width+height as literals.
+    if (/Empty|Latent/i.test(cls)) {
+      const w = numericInput(node, "width");
+      const h = numericInput(node, "height");
+      if (w !== undefined && h !== undefined) {
+        dimensionPaths.push({ width: `${id}.inputs.width`, height: `${id}.inputs.height` });
+      }
+      // Video latents express their span as a literal `length` (frame count).
+      if (!frameLengthPath && typeof node.inputs.length === "number") {
+        frameLengthPath = `${id}.inputs.length`;
+      }
+    }
+    // An inline fps/frame_rate widget (CreateVideo, VHS_VideoCombine, …).
+    if (fps === undefined) {
+      fps = numericInput(node, "fps") ?? numericInput(node, "frame_rate");
     }
 
     if ("seed" in node.inputs && typeof node.inputs.seed === "number") {
@@ -110,9 +177,13 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
   return {
     kind: sawVideoOutput ? "video" : "image",
     imagePaths,
+    audioPaths,
     promptPath: clipPositive[0],
     negativePath: clipNegative[0],
     durationPath,
+    frameLengthPath,
+    ...(fps !== undefined ? { fps } : {}),
+    dimensionPaths,
     seedPaths,
     outputNodeId,
     referenceChain: detectReferenceChain(graph, imagePaths.length),
@@ -238,13 +309,14 @@ function pruneUnreachable(graph: ComfyGraph, outputNodeId?: string): void {
 export function inputContractFromComfy(mapping: ComfyWorkflowMapping): InputContract {
   const capacity = mapping.imagePaths.length;
   const adaptable = mapping.referenceChain !== undefined;
+  const audioCapacity = mapping.audioPaths.length;
   return InputContractSchema.parse({
     kind: mapping.kind,
     // Expose a negative slot only when the workflow actually has a negative CLIP
     // node, so the projector forwards the suppression prompt to runComfyJob.
     scalarFields: mapping.negativePath ? { negative: "negative" } : {},
-    slots:
-      capacity > 0
+    slots: [
+      ...(capacity > 0
         ? [
             {
               role: "identity_ref",
@@ -255,7 +327,23 @@ export function inputContractFromComfy(mapping: ComfyWorkflowMapping): InputCont
               as: "url_array",
             },
           ]
-        : [],
+        : []),
+      // Audio-driven (lipsync) is optional and engine-driven: a clip is sent
+      // only when the request actually supplies one (mirrors standard passing
+      // audio refs through rather than forcing a fixed on/off).
+      ...(audioCapacity > 0
+        ? [
+            {
+              role: "audio_follow",
+              required: false,
+              min: 0,
+              max: audioCapacity,
+              field: "audio",
+              as: "url_array",
+            },
+          ]
+        : []),
+    ],
   });
 }
 
@@ -280,7 +368,13 @@ export interface ComfyInjectValues {
   negativePrompt?: string;
   /** uploaded ComfyUI filenames, in reference order */
   imageNames?: string[];
+  /** uploaded driving-audio filenames for audio-driven (lipsync) workflows */
+  audioNames?: string[];
+  /** clip length in seconds; goes to the 秒数 node and (as frames) the length node */
   durationSec?: number;
+  /** output pixel size, computed from the project ratio + resolution */
+  width?: number;
+  height?: number;
   seed?: number;
 }
 
@@ -329,8 +423,35 @@ export function applyWorkflowInputs(
     }
   }
 
-  if (values.durationSec !== undefined && mapping.durationPath) {
-    setByPath(clone, mapping.durationPath, values.durationSec);
+  // Audio-driven (lipsync): wire uploaded driving clips into LoadAudio nodes.
+  const audioNames = values.audioNames ?? [];
+  for (let i = 0; i < audioNames.length; i += 1) {
+    const path = mapping.audioPaths[i];
+    const name = audioNames[i];
+    if (path && name) setByPath(clone, path, name);
+  }
+
+  // Pixel size: overwrite the sample workflow's placeholder width/height with
+  // the project-derived dimensions on every Empty/Latent node.
+  if (values.width !== undefined && values.height !== undefined) {
+    for (const dim of mapping.dimensionPaths) {
+      setByPath(clone, dim.width, values.width);
+      setByPath(clone, dim.height, values.height);
+    }
+  }
+
+  // Duration → seconds node verbatim; AND (separately) → a frame-length node as
+  // a 4n+1 frame count using the workflow's own fps. A graph may expose either,
+  // both, or neither.
+  if (values.durationSec !== undefined) {
+    if (mapping.durationPath) setByPath(clone, mapping.durationPath, values.durationSec);
+    if (mapping.frameLengthPath) {
+      setByPath(
+        clone,
+        mapping.frameLengthPath,
+        framesForDuration(values.durationSec, mapping.fps ?? DEFAULT_FPS),
+      );
+    }
   }
   if (values.seed !== undefined) {
     for (const path of mapping.seedPaths) setByPath(clone, path, values.seed);

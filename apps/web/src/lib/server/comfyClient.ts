@@ -11,7 +11,7 @@ import {
   inputContractFromComfy,
   project,
 } from "@markartland/providers";
-import type { GenerationIntent } from "@markartland/shared";
+import { type GenerationIntent, calculateVideoDimensions } from "@markartland/shared";
 
 /**
  * ComfyUI transport — the Node-only half (fs + multipart upload + HTTP). Drives
@@ -159,12 +159,31 @@ export async function runComfyJob(
     throwIfAborted(signal);
   }
 
+  // Audio-driven (lipsync) clips, when the workflow declares a LoadAudio input
+  // and the request actually supplies one. ComfyUI stores all uploads in its
+  // input/ dir, so the image-upload transport serves audio too.
+  const localAudio = (projection.payload.audio as string[] | undefined) ?? [];
+  const audioNames: string[] = [];
+  for (const path of localAudio) {
+    audioNames.push(await uploadImage(baseUrl, path, signal));
+    throwIfAborted(signal);
+  }
+
+  // Replace the sample workflow's placeholder pixel size with the project's
+  // ratio + resolution, so output matches the rest of the project.
+  const { width, height } = calculateVideoDimensions(intent.aspect, intent.resolution);
+
   const submitGraph = applyWorkflowInputs(graph, mapping, {
     prompt: String(projection.payload.prompt ?? ""),
     negativePrompt: String(projection.payload.negative ?? ""),
     imageNames,
+    audioNames,
+    width,
+    height,
     durationSec:
-      typeof projection.payload.duration === "number" ? projection.payload.duration : undefined,
+      typeof projection.payload.duration === "number"
+        ? projection.payload.duration
+        : (intent.durationSec ?? undefined),
     seed: Math.floor(Math.random() * 2_147_483_647),
   });
 
