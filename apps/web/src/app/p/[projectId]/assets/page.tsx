@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
 import { useI18n } from "@/lib/i18n/provider";
+import { assetSheetAspectForType } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Eye, Loader2, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { useParams } from "next/navigation";
@@ -46,6 +47,17 @@ function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   if (asset.type === "clip") return { kind: "video", src: asset.filePath };
   if (asset.type === "audio") return { kind: "audio", src: asset.filePath };
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
+}
+
+/**
+ * Assets are the one exception to the project ratio: design sheets need their
+ * own canvas (character turnarounds 4:1, props 1:1, scenes 16:9) so the
+ * multi-view layout isn't cropped. Generated clips are real video and follow
+ * the project ratio; audio has no frame so the value is unused.
+ */
+function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
+  if (asset.type === "clip") return projectRatio;
+  return assetSheetAspectForType(asset.type);
 }
 
 /** An asset still needs generating when it has no generated/result media yet. */
@@ -394,7 +406,7 @@ function CreateAssetDialog({
 function AssetLightbox({
   projectId,
   asset,
-  ratio,
+  ratio: projectRatio,
   onClose,
 }: {
   projectId: string;
@@ -404,6 +416,7 @@ function AssetLightbox({
 }) {
   const { t } = useI18n();
   const media = assetMedia(asset);
+  const ratio = assetPreviewRatio(asset, projectRatio);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
       <button
@@ -520,7 +533,7 @@ function ImportRow({ projectId, ratio }: { projectId: string; ratio: string }) {
                   projectId={srcProject}
                   src={assetMedia(selectedAsset).src}
                   kind={assetMedia(selectedAsset).kind}
-                  ratio={ratio}
+                  ratio={assetPreviewRatio(selectedAsset, ratio)}
                   state={selectedAsset.generationState}
                   alt={selectedAsset.name}
                 />
@@ -545,7 +558,7 @@ function ImportRow({ projectId, ratio }: { projectId: string; ratio: string }) {
 function AssetCard({
   projectId,
   asset,
-  ratio,
+  ratio: projectRatio,
   derived,
   assetCandidates,
   derivedCandidatesById,
@@ -577,6 +590,8 @@ function AssetCard({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(asset.prompt);
   const media = assetMedia(asset);
+  // Base asset and its derived assets share the type's sheet aspect.
+  const ratio = assetPreviewRatio(asset, projectRatio);
 
   function startEdit() {
     setDraft(asset.prompt);

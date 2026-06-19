@@ -6,6 +6,7 @@ import {
   applyWorkflowInputs,
   comfyViewUrl,
   extractComfyOutput,
+  framesForDuration,
   inputContractFromComfy,
 } from "../comfy.js";
 import { project } from "../project.js";
@@ -69,13 +70,16 @@ const imageGraph: ComfyGraph = {
 };
 
 describe("analyzeComfyWorkflow — auto-detect injection points", () => {
-  it("video i2v: single image, positive/negative, seconds, seed, SaveVideo", () => {
+  it("video i2v: single image, positive/negative, seconds, fps, seed, SaveVideo", () => {
     expect(analyzeComfyWorkflow(videoGraph)).toEqual({
       kind: "video",
       imagePaths: ["10.inputs.image"],
+      audioPaths: [],
       promptPath: "14.inputs.text",
       negativePath: "15.inputs.text",
       durationPath: "38.inputs.value",
+      fps: 25,
+      dimensionPaths: [],
       seedPaths: ["29.inputs.noise_seed"],
       outputNodeId: "110",
     });
@@ -283,6 +287,84 @@ describe("applyWorkflowInputs — inject without mutating the original", () => {
     expect(out["15"]?.inputs.text).toBe("no 3D render, no anime");
     // original untouched
     expect(videoGraph["15"]?.inputs.text).toBe("blurry");
+  });
+});
+
+/* A latent-video graph (Hunyuan/Wan style): EmptyHunyuanLatentVideo carries the
+   output width/height AND the frame `length`; a separate fps node and seconds
+   node coexist. Exercises pixel-size replacement + sec→frame conversion. */
+const latentVideoGraph: ComfyGraph = {
+  "5": {
+    class_type: "EmptyHunyuanLatentVideo",
+    inputs: { width: 1280, height: 720, length: 25, batch_size: 1 },
+    _meta: { title: "Empty Hunyuan Latent Video" },
+  },
+  "6": {
+    class_type: "CLIPTextEncode",
+    inputs: { text: "old", clip: ["1", 0] },
+    _meta: { title: "Positive Prompt" },
+  },
+  "30": { class_type: "INTConstant", inputs: { value: 3 }, _meta: { title: "秒数" } },
+  "31": { class_type: "INTConstant", inputs: { value: 16 }, _meta: { title: "帧率" } },
+  "40": {
+    class_type: "KSampler",
+    inputs: { seed: 1, latent_image: ["5", 0] },
+    _meta: { title: "KSampler" },
+  },
+  "50": {
+    class_type: "SaveVideo",
+    inputs: { filename_prefix: "OUT", video: ["40", 0] },
+    _meta: { title: "Save Video" },
+  },
+};
+
+describe("framesForDuration — ComfyUI 4n+1 latent frame rule", () => {
+  it("5s @16fps → 81 (Wan default), 3s @24fps → 73, 1s @24fps → 25", () => {
+    expect(framesForDuration(5, 16)).toBe(81);
+    expect(framesForDuration(3, 24)).toBe(73);
+    expect(framesForDuration(1, 24)).toBe(25);
+  });
+
+  it("snaps non-aligned products to the nearest 4n+1 and never goes below 1", () => {
+    // 2 * 15 = 30 → nearest 4n+1 is 29
+    expect(framesForDuration(2, 15)).toBe(29);
+    expect(framesForDuration(0, 24)).toBe(1);
+    // a fps of 0 falls back to the default rather than producing 1 frame
+    expect(framesForDuration(2, 0)).toBe(framesForDuration(2, 24));
+  });
+});
+
+describe("pixel size + frame length — detection and injection", () => {
+  it("detects width/height, the latent length, fps and the seconds node", () => {
+    const m = analyzeComfyWorkflow(latentVideoGraph);
+    expect(m.dimensionPaths).toEqual([{ width: "5.inputs.width", height: "5.inputs.height" }]);
+    expect(m.frameLengthPath).toBe("5.inputs.length");
+    expect(m.durationPath).toBe("30.inputs.value");
+    expect(m.fps).toBe(16);
+  });
+
+  it("replaces sample pixels with project dims and converts seconds→frames", () => {
+    const m = analyzeComfyWorkflow(latentVideoGraph);
+    const out = applyWorkflowInputs(latentVideoGraph, m, {
+      prompt: "a hero",
+      width: 720,
+      height: 1280,
+      durationSec: 3,
+    });
+    expect(out["5"]?.inputs.width).toBe(720);
+    expect(out["5"]?.inputs.height).toBe(1280);
+    expect(out["5"]?.inputs.length).toBe(framesForDuration(3, 16)); // 49
+    expect(out["30"]?.inputs.value).toBe(3); // seconds node still gets raw seconds
+    // original untouched
+    expect(latentVideoGraph["5"]?.inputs.width).toBe(1280);
+    expect(latentVideoGraph["5"]?.inputs.length).toBe(25);
+  });
+
+  it("seconds-only workflow (no length node) still receives raw seconds", () => {
+    const m = analyzeComfyWorkflow(videoGraph);
+    expect(m.frameLengthPath).toBeUndefined();
+    const out = applyWorkflowInputs(videoGraph, m, { durationSec: 8 });
+    expect(out["38"]?.inputs.value).toBe(8);
   });
 });
 
