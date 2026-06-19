@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "./dictionaries";
 
 describe("i18n dictionaries", () => {
+  it("uses the concise Chinese label for the first agent quick action", () => {
+    expect(DICTIONARIES.zh.qaNext).toBe("下一步");
+  });
+
   it("covers production table labels, shot terms, camera terms, and model-kind labels", () => {
     for (const dict of Object.values(DICTIONARIES)) {
       expect(dict.storyboardScene).toBeTruthy();

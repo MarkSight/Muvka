@@ -625,7 +625,7 @@ const zh: Dict = {
   scenario_video_course_desc: "大纲 → 课节 → 幻灯 → 视频",
   scenario_ad_series: "系列广告",
   scenario_ad_series_desc: "简报 → 创意 → 变体 → 视频",
-  qaNext: "接下来该做什么？",
+  qaNext: "下一步",
   qaNextPrompt: "查看当前项目状态，告诉我接下来应该做什么。",
   qaPlan: "规划整个项目",
   qaPlanPrompt: "从头到尾规划这个项目：列出流程阶段以及每个阶段的具体任务。",
