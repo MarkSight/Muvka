@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm build && node --test dist/*.test.js",
     "dev": "node ../../scripts/run-electron.mjs dist/main.js",
     "package": "pnpm build && electron-builder --dir",
     "package:mac": "pnpm build && electron-builder --mac",
@@ -23,9 +24,18 @@
   "build": {
     "appId": "land.markart.app",
     "productName": "MarkArtLand",
-    "files": ["dist/**"],
+    "files": ["dist/**", "assets/**"],
     "directories": {
       "output": "release"
+    },
+    "mac": {
+      "icon": "assets/app-icon.icns"
+    },
+    "win": {
+      "icon": "assets/app-icon.ico"
+    },
+    "linux": {
+      "icon": "assets/app-icon.png"
     }
   }
 }

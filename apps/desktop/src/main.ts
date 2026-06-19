@@ -1,6 +1,8 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { BrowserWindow, Menu, app, shell } from "electron";
+import { BrowserWindow, Menu, app, nativeImage, shell } from "electron";
+import { resolveAppIconPath } from "./icon";
 
 /**
  * Electron shell: hosts the Next.js app (the workspace UI + API + agent
@@ -12,6 +14,15 @@ const PORT = Number(process.env.MARKARTLAND_PORT ?? 4520);
 const DEV = !app.isPackaged;
 
 let server: ChildProcess | null = null;
+
+function appIcon() {
+  const iconPath = resolveAppIconPath({
+    appPath: app.getAppPath(),
+    moduleDir: __dirname,
+    exists: existsSync,
+  });
+  return iconPath ? nativeImage.createFromPath(iconPath) : undefined;
+}
 
 function startServer(): void {
   if (DEV) return; // `pnpm dev` runs the Next dev server separately
@@ -56,6 +67,7 @@ async function waitForServer(timeoutMs = 30_000): Promise<void> {
 }
 
 async function createWindow(): Promise<void> {
+  const icon = appIcon();
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -63,6 +75,7 @@ async function createWindow(): Promise<void> {
     minHeight: 700,
     backgroundColor: "#101014",
     title: "MarkArtLand",
+    ...(icon && !icon.isEmpty() ? { icon } : {}),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -81,6 +94,10 @@ async function createWindow(): Promise<void> {
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
+  const icon = appIcon();
+  if (process.platform === "darwin" && app.dock && icon && !icon.isEmpty()) {
+    app.dock.setIcon(icon);
+  }
   startServer();
   await createWindow();
   app.on("activate", () => {
