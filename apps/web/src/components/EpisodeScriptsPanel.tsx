@@ -7,6 +7,7 @@ import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { episodeEditorKey } from "./EpisodeScriptsPanel.logic";
 
 export interface EpisodeSummary {
   id: string;
@@ -18,7 +19,7 @@ export interface EpisodeSummary {
   updatedAt: number;
 }
 
-interface EpisodeFull extends EpisodeSummary {
+export interface EpisodeFull extends EpisodeSummary {
   content: string;
 }
 
@@ -133,7 +134,7 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
         ) : (
           episode && (
             <MarkdownEditor
-              key={selectedId}
+              key={episodeEditorKey(episode)}
               content={episode.content}
               title={episode.name}
               titlePlaceholder={t.episodeTitle}
