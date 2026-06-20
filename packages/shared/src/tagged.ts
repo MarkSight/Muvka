@@ -1,9 +1,14 @@
 /**
  * Parsing for XML-tagged skill outputs. Skills instruct the model to wrap
  * durable creative documents in tags — `<storySkeleton>`, `<adaptationStrategy>`,
- * `<scriptItem name="…">`, `<scriptPlan>`, `<storyboardTable>` — inside normal
- * assistant text. The runtime parses these into structured durable state so
- * saving never depends on the model remembering to call a state-writing tool.
+ * `<scriptItem name="…">`, `<scriptPlan>` — inside normal assistant text. The
+ * runtime parses these into structured durable state so saving never depends on
+ * the model remembering to call a state-writing tool.
+ *
+ * Storyboard rows are NOT captured here: as of the structured-output migration
+ * (Phase 3) shots are written exclusively via the schema-validated
+ * `write_storyboard_rows` tool, and the legacy `<storyboardTable>` /
+ * `<storyboardItem>` capture path has been retired.
  */
 
 export interface TaggedBlock {
@@ -18,8 +23,6 @@ export const CAPTURED_TAGS = [
   "adaptationStrategy",
   "scriptItem",
   "scriptPlan",
-  "storyboardTable",
-  "storyboardItem",
 ] as const;
 export type CapturedTag = (typeof CAPTURED_TAGS)[number];
 
@@ -112,8 +115,6 @@ export interface TaggedOutputs {
   scriptItems: ParsedScriptItem[];
   /** episode-scoped: target EP comes from the tag's episode/name attrs if present */
   scriptPlan: TaggedBlock | null;
-  storyboardTable: TaggedBlock | null;
-  storyboardItems: TaggedBlock[];
 }
 
 /** One-pass extraction of every captured tag from one assistant message. */
@@ -123,8 +124,6 @@ export function parseTaggedOutputs(text: string): TaggedOutputs {
     adaptationStrategy: lastContent(extractTaggedBlocks(text, "adaptationStrategy")),
     scriptItems: parseScriptItems(text),
     scriptPlan: extractTaggedBlocks(text, "scriptPlan").at(-1) ?? null,
-    storyboardTable: extractTaggedBlocks(text, "storyboardTable").at(-1) ?? null,
-    storyboardItems: extractTaggedBlocks(text, "storyboardItem"),
   };
   const markdown = parseMarkdownPlanningDocuments(text);
   if (
@@ -132,8 +131,6 @@ export function parseTaggedOutputs(text: string): TaggedOutputs {
     !tagged.adaptationStrategy &&
     tagged.scriptItems.length === 0 &&
     !tagged.scriptPlan &&
-    !tagged.storyboardTable &&
-    tagged.storyboardItems.length === 0 &&
     !markdown.storySkeleton &&
     !markdown.adaptationStrategy
   ) {
@@ -142,8 +139,6 @@ export function parseTaggedOutputs(text: string): TaggedOutputs {
       adaptationStrategy: null,
       scriptItems: [],
       scriptPlan: null,
-      storyboardTable: null,
-      storyboardItems: [],
     };
   }
   return {
@@ -151,8 +146,6 @@ export function parseTaggedOutputs(text: string): TaggedOutputs {
     adaptationStrategy: tagged.adaptationStrategy ?? markdown.adaptationStrategy,
     scriptItems: tagged.scriptItems,
     scriptPlan: tagged.scriptPlan,
-    storyboardTable: tagged.storyboardTable,
-    storyboardItems: tagged.storyboardItems,
   };
 }
 

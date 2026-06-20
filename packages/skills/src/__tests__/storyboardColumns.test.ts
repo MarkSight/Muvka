@@ -4,10 +4,12 @@ import { STORYBOARD_COLUMNS, classifyStoryboardHeader } from "@markartland/share
 import { describe, expect, it } from "vitest";
 
 /**
- * Drift guard: the storyboard-table skill authors a Markdown table whose headers
- * the server parser classifies via the shared STORYBOARD_COLUMNS manifest. If a
- * skill author renames a header to something the manifest no longer recognizes,
- * that column silently drops at parse time. This test fails first instead.
+ * Drift guard: the storyboard-table skill authors a human-readable Markdown
+ * table whose headers are defined by the shared STORYBOARD_COLUMNS manifest. The
+ * structured shot rows now flow through the `write_storyboard_rows` tool, but the
+ * Markdown doc the skill still renders must keep using manifest-recognized
+ * headers; if a skill author renames one to something unknown, this test fails
+ * first instead of silently producing an inconsistent table.
  */
 function skillHeaderCells(): string[] {
   const skill = readFileSync(

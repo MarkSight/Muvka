@@ -137,13 +137,17 @@ describe("agent history persistence contract", () => {
     expect(agent).toContain("deleteScriptEpisodeRows");
   });
 
-  it("captures storyboardItems automatically in captureStructured", () => {
+  it("no longer captures storyboards from chat text — shots come only from write_storyboard_rows", () => {
     const agent = source("src/lib/server/agent.ts");
+    const capture = agent.slice(
+      agent.indexOf("async captureStructured("),
+      agent.indexOf("return captured;"),
+    );
 
-    expect(agent).toContain("parsed.storyboardItems");
-    expect(agent).toContain("deleteStoryboardRows(db, projectId, existingIds, taskCenter)");
-    expect(agent).toContain("upsertStoryboardRowBySlot(db,");
-    expect(agent).toContain("replaceStoryboardAssets(db, projectId, id, refs)");
+    // The retired XML capture path (Phase 3) is gone from captureStructured.
+    expect(capture).not.toContain("parsed.storyboardItems");
+    expect(capture).not.toContain("parsed.storyboardTable");
+    expect(capture).not.toContain("syncStoryboardRowsFromTableDoc");
   });
 
   it("never guesses an episode for captured docs — capture defers instead of writing to the wrong EP", () => {
