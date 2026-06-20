@@ -1,11 +1,14 @@
 "use client";
 
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { StreamingTextView } from "@/components/StreamingOutput";
 import { api } from "@/lib/api";
+import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Square } from "lucide-react";
 import { useParams } from "next/navigation";
+import { Fragment } from "react";
 
 interface TaskRow {
   id: string;
@@ -17,6 +20,7 @@ interface TaskRow {
   failureReason: string | null;
   retryCount: number;
   createdAt: number;
+  relatedObject: { kind: string; id: string } | null;
 }
 
 export default function TasksPage() {
@@ -94,55 +98,58 @@ export default function TasksPage() {
               </tr>
             )}
             {tasks.data?.tasks.map((task) => (
-              <tr key={task.id}>
-                <td className="px-3 py-2 font-mono text-zinc-400">{task.type}</td>
-                <td className="px-3 py-2 text-zinc-200">
-                  {task.description}
-                  {task.failureReason && (
-                    <span className="block text-red-400">{task.failureReason}</span>
-                  )}
-                </td>
-                <td className="whitespace-nowrap px-3 py-2 text-zinc-400">{task.model ?? "—"}</td>
-                <td className="whitespace-nowrap px-3 py-2">
-                  <StateChip state={task.state} />
-                  {task.retryCount > 0 && (
-                    <span className="ml-1 text-zinc-500">×{task.retryCount + 1}</span>
-                  )}
-                </td>
-                <td className="whitespace-nowrap px-3 py-2 text-zinc-500">
-                  {task.startTime ? new Date(task.startTime).toLocaleTimeString() : "—"}
-                </td>
-                <td className="w-28 px-3 py-2 text-right">
-                  {isUnfinished(task) && (
-                    <button
-                      type="button"
-                      className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
-                      disabled={cancelTask.isPending}
-                      onClick={() => cancelTask.mutate(task.id)}
-                    >
-                      {cancelTask.isPending && cancelTask.variables === task.id ? (
-                        <Loader2 size={11} className="animate-spin" />
-                      ) : (
-                        <Square size={11} />
-                      )}
-                      {t.stop}
-                    </button>
-                  )}
-                  {task.state === "failed" && (
-                    <button
-                      type="button"
-                      className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
-                      disabled={retry.isPending}
-                      onClick={() => retry.mutate(task.id)}
-                    >
-                      {retry.isPending && retry.variables === task.id && (
-                        <Loader2 size={11} className="animate-spin" />
-                      )}
-                      {t.retry}
-                    </button>
-                  )}
-                </td>
-              </tr>
+              <Fragment key={task.id}>
+                <tr>
+                  <td className="px-3 py-2 font-mono text-zinc-400">{task.type}</td>
+                  <td className="px-3 py-2 text-zinc-200">
+                    {task.description}
+                    {task.failureReason && (
+                      <span className="block text-red-400">{task.failureReason}</span>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2 text-zinc-400">{task.model ?? "—"}</td>
+                  <td className="whitespace-nowrap px-3 py-2">
+                    <StateChip state={task.state} />
+                    {task.retryCount > 0 && (
+                      <span className="ml-1 text-zinc-500">×{task.retryCount + 1}</span>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2 text-zinc-500">
+                    {task.startTime ? new Date(task.startTime).toLocaleTimeString() : "—"}
+                  </td>
+                  <td className="w-28 px-3 py-2 text-right">
+                    {isUnfinished(task) && (
+                      <button
+                        type="button"
+                        className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
+                        disabled={cancelTask.isPending}
+                        onClick={() => cancelTask.mutate(task.id)}
+                      >
+                        {cancelTask.isPending && cancelTask.variables === task.id ? (
+                          <Loader2 size={11} className="animate-spin" />
+                        ) : (
+                          <Square size={11} />
+                        )}
+                        {t.stop}
+                      </button>
+                    )}
+                    {task.state === "failed" && (
+                      <button
+                        type="button"
+                        className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
+                        disabled={retry.isPending}
+                        onClick={() => retry.mutate(task.id)}
+                      >
+                        {retry.isPending && retry.variables === task.id && (
+                          <Loader2 size={11} className="animate-spin" />
+                        )}
+                        {t.retry}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+                <TaskLiveStream projectId={projectId} task={task} />
+              </Fragment>
             ))}
             {!tasks.isLoading && tasks.data?.tasks.length === 0 && (
               <tr>
@@ -160,6 +167,40 @@ export default function TasksPage() {
 
 function isUnfinished(task: TaskRow) {
   return task.state === "pending" || task.state === "running";
+}
+
+/** Map a text-generation task to the live stream key its worker publishes to. */
+function taskStreamKey(task: TaskRow, projectId: string): string | null {
+  const id = task.relatedObject?.id;
+  switch (task.type) {
+    case "chapter_writing":
+      return id ? `chapter:${id}` : null;
+    case "story_bible_generation":
+      return id ? `bible:${id}` : null;
+    case "chapter_outline_generation":
+      return id ? `outline:${id}` : null;
+    case "chapter_event_extraction":
+      return id ? `events:${id}` : null;
+    case "asset_extraction":
+      return `assets:${projectId}`;
+    default:
+      return null;
+  }
+}
+
+/** A live preview row shown beneath a running long-text task in the queue. */
+function TaskLiveStream({ projectId, task }: { projectId: string; task: TaskRow }) {
+  const stream = useGenerationStream(taskStreamKey(task, projectId));
+  if (!isStreaming(stream)) return null;
+  return (
+    <tr>
+      <td colSpan={6} className="px-3 pb-3">
+        <div className="max-h-48 overflow-y-auto rounded border border-edge bg-surface p-2">
+          <StreamingTextView text={stream?.text ?? ""} className="text-xs" />
+        </div>
+      </td>
+    </tr>
+  );
 }
 
 function StateChip({ state }: { state: string }) {

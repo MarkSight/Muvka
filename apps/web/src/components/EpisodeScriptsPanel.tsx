@@ -3,6 +3,11 @@
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import {
+  type GenerationStreamSlice,
+  isStreaming,
+  useGenerationStream,
+} from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -88,6 +93,12 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
   const rows = episodes.data?.episodes ?? [];
   const episode = selected.data?.episode;
 
+  // The agent keys an episode script by its id (when the surface had it
+  // selected) or by inferred episode number. Prefer whichever is live.
+  const streamById = useGenerationStream(selectedId ? `episode_script:${selectedId}` : null);
+  const streamByNum = useGenerationStream(episode ? `episode_script:ep#${episode.episode}` : null);
+  const stream = pickActiveStream(streamById, streamByNum);
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
@@ -143,6 +154,7 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
                 save.mutateAsync({ name: title ?? episode.name, content })
               }
               heightClass="min-h-[50vh]"
+              streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
               toolbar={
                 <button
                   type="button"
@@ -158,4 +170,11 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
         ))}
     </div>
   );
+}
+
+/** Prefer a live stream over a settled one; otherwise the first non-null slice. */
+function pickActiveStream(
+  ...slices: (GenerationStreamSlice | null)[]
+): GenerationStreamSlice | null {
+  return slices.find((slice) => isStreaming(slice)) ?? slices.find(Boolean) ?? null;
 }

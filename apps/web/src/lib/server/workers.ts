@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import type { LlmCallInput, LlmClient, LlmResponse, LlmStreamHandlers } from "@markartland/agent";
 import {
   type MarkArtLandDb,
   assets,
@@ -55,6 +56,7 @@ import {
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { z } from "zod";
 import {
   ensureAssetPromptPolished,
   ensureDerivedAssetPromptPolished,
@@ -63,6 +65,11 @@ import {
 } from "./assetPrompt";
 import { runComfyJob } from "./comfyClient";
 import { defaultModelRefForKind } from "./defaultModels";
+import {
+  type GenerationStreamRegistry,
+  generationStream,
+  generationStreamKey,
+} from "./generationStream";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { recordMediaCandidate } from "./mediaCandidates";
 import {
@@ -89,6 +96,7 @@ import {
 } from "./promptInjectionPolicy";
 import { skillSource } from "./skills";
 import { storeBytes, storeRemoteAsset } from "./storage";
+import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
 import { recordUnitUsage } from "./usage";
 
@@ -138,6 +146,45 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
   });
 }
 
+/* ── live streaming of long-text generation ───────────────────────────── */
+
+/**
+ * Stream handlers that mirror an LLM text call into the generation registry:
+ * every delta extends the live text buffer, and (when an `itemStreamer` is
+ * supplied) each top-level array object that becomes complete is pushed as a
+ * validated structured item for incremental row reveal. Callers own
+ * `begin`/`finish`/`fail` so multi-pass workers (e.g. length rework) can reset.
+ */
+function generationHandlers(
+  registry: GenerationStreamRegistry,
+  projectId: string,
+  key: string,
+  itemStreamer?: { feed: (delta: string) => unknown[] },
+): LlmStreamHandlers {
+  return {
+    onTextDelta(delta: string) {
+      registry.appendText(projectId, key, delta);
+      if (itemStreamer) {
+        for (const item of itemStreamer.feed(delta)) registry.pushItem(projectId, key, item);
+      }
+    },
+  };
+}
+
+/**
+ * Stream when the client supports it, else fall back to a blocking call (the
+ * scripted fakes in tests don't implement `stream`). Either way the same
+ * {@link LlmResponse} comes back, so the worker's parse/validate path is
+ * identical; only the live deltas differ.
+ */
+function streamGeneration(
+  llm: LlmClient,
+  input: LlmCallInput,
+  handlers: LlmStreamHandlers,
+): Promise<LlmResponse> {
+  return llm.stream ? llm.stream(input, handlers) : llm.call(input);
+}
+
 /* ── chapter event extraction (text LLM) ──────────────────────────────── */
 
 const EXTRACTION_SYSTEM = `You are a story analyst for comic-drama adaptation. You extract structured, adaptation-ready events from novel chapters.
@@ -169,20 +216,31 @@ async function runChapterEventExtraction(db: MarkArtLandDb, task: TaskRow): Prom
     .where(eq(chapters.id, chapterId))
     .run();
 
+  const streamKey = generationStreamKey.events(chapterId);
+  generationStream.begin(task.projectId, streamKey);
   try {
     const model = task.model ?? defaultTextModelName(db, task.projectId);
     const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
-    const response = await llm.call({
-      system: EXTRACTION_SYSTEM,
-      messages: [
-        {
-          role: "user",
-          content: `Chapter ${chapter.index + 1}: ${chapter.title}\n\n${chapter.content}`,
-        },
-      ],
-      tools: [],
-      model: model ?? undefined,
-    });
+    const response = await streamGeneration(
+      llm,
+      {
+        system: EXTRACTION_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: `Chapter ${chapter.index + 1}: ${chapter.title}\n\n${chapter.content}`,
+          },
+        ],
+        tools: [],
+        model: model ?? undefined,
+      },
+      generationHandlers(
+        generationStream,
+        task.projectId,
+        streamKey,
+        createJsonArrayStreamer(ChapterEventSchema),
+      ),
+    );
 
     let events: Array<Record<string, unknown>>;
     try {
@@ -238,12 +296,14 @@ async function runChapterEventExtraction(db: MarkArtLandDb, task: TaskRow): Prom
       .set({ eventState: "succeeded", eventError: null })
       .where(eq(chapters.id, chapterId))
       .run();
+    generationStream.finish(task.projectId, streamKey);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     db.update(chapters)
       .set({ eventState: "failed", eventError: reason })
       .where(eq(chapters.id, chapterId))
       .run();
+    generationStream.fail(task.projectId, streamKey, reason);
     throw err; // task center owns retry/failed bookkeeping
   }
 }
@@ -277,6 +337,8 @@ async function runStoryBibleGeneration(db: MarkArtLandDb, task: TaskRow): Promis
 
   upsertBible(db, novel.projectId, novelId, { state: "generating", errorReason: null });
 
+  const streamKey = generationStreamKey.bible(novelId);
+  generationStream.begin(task.projectId, streamKey);
   try {
     const model = task.model ?? defaultTextModelName(db, task.projectId);
     const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
@@ -291,23 +353,27 @@ async function runStoryBibleGeneration(db: MarkArtLandDb, task: TaskRow): Promis
     const source = novel.idea.trim()
       ? `创意：${novel.idea}`
       : `（基于已有书稿反推设定）现有正文节选：\n${sampleChapters(db, novelId)}`;
-    const response = await llm.call({
-      system,
-      messages: [
-        {
-          role: "user",
-          content: `${source}\n\n参数：${JSON.stringify({
-            targetChapters: setup.targetChapters,
-            chapterTargetWords: setup.chapterTargetWords,
-            ...projectNovelParameters(db, novel.projectId),
-            tone: setup.tone,
-            extra: setup.extra,
-          })}\n\n请产出故事设定圣经 JSON。`,
-        },
-      ],
-      tools: [],
-      model: model ?? undefined,
-    });
+    const response = await streamGeneration(
+      llm,
+      {
+        system,
+        messages: [
+          {
+            role: "user",
+            content: `${source}\n\n参数：${JSON.stringify({
+              targetChapters: setup.targetChapters,
+              chapterTargetWords: setup.chapterTargetWords,
+              ...projectNovelParameters(db, novel.projectId),
+              tone: setup.tone,
+              extra: setup.extra,
+            })}\n\n请产出故事设定圣经 JSON。`,
+          },
+        ],
+        tools: [],
+        model: model ?? undefined,
+      },
+      generationHandlers(generationStream, task.projectId, streamKey),
+    );
 
     let structured: Record<string, unknown>;
     try {
@@ -342,9 +408,11 @@ async function runStoryBibleGeneration(db: MarkArtLandDb, task: TaskRow): Promis
       errorReason: null,
     });
     db.update(novels).set({ status: "bible" }).where(eq(novels.id, novelId)).run();
+    generationStream.finish(task.projectId, streamKey);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     upsertBible(db, novel.projectId, novelId, { state: "failed", errorReason: reason });
+    generationStream.fail(task.projectId, streamKey, reason);
     throw err;
   }
 }
@@ -395,76 +463,97 @@ async function runChapterOutlineGeneration(db: MarkArtLandDb, task: TaskRow): Pr
         baseIndex + 1
       } 章开始，新增 ${target} 章的大纲。`
     : `\n\n目标章节数：${target}，每章约 ${setup.chapterTargetWords || 2000} 字。`;
-  const response = await llm.call({
-    system,
-    messages: [
-      {
-        role: "user",
-        content: `故事设定圣经：\n${JSON.stringify(bible.structured)}${continuation}\n\n请产出分章大纲 JSON 数组。`,
-      },
-    ],
-    tools: [],
-    model: model ?? undefined,
-  });
-
-  let outlines: ReturnType<typeof ChapterOutlineSchema.parse>;
+  const streamKey = generationStreamKey.outline(novelId);
+  generationStream.begin(task.projectId, streamKey);
   try {
-    outlines = parseJsonArrayWithSchema(response.text, ChapterOutlineSchema, "chapter outline");
-  } catch (err) {
-    const repaired = await llm.call({
-      system,
-      messages: [
-        {
-          role: "user",
-          content: [
-            "上一版分章大纲不是合法 JSON 数组或字段不完整。",
-            `错误：${err instanceof Error ? err.message : String(err)}`,
-            "请只返回符合原 schema 的合法 JSON 数组，不要解释、不要 markdown。",
-            "上一版输出：",
-            response.text,
-          ].join("\n\n"),
-        },
-      ],
-      tools: [],
-      model: model ?? undefined,
-    });
-    outlines = parseJsonArrayWithSchema(repaired.text, ChapterOutlineSchema, "chapter outline");
-  }
-  if (outlines.length === 0) throw new Error("Model returned no chapter outline");
+    const response = await streamGeneration(
+      llm,
+      {
+        system,
+        messages: [
+          {
+            role: "user",
+            content: `故事设定圣经：\n${JSON.stringify(bible.structured)}${continuation}\n\n请产出分章大纲 JSON 数组。`,
+          },
+        ],
+        tools: [],
+        model: model ?? undefined,
+      },
+      generationHandlers(
+        generationStream,
+        task.projectId,
+        streamKey,
+        createJsonArrayStreamer(ChapterOutlineSchema),
+      ),
+    );
 
-  if (!append) {
-    // Replace empty outline rows only — keep any chapter that has real text.
-    db.delete(chapters)
-      .where(
-        and(
-          eq(chapters.novelId, novelId),
-          inArray(chapters.writeState, ["idle", "failed"]),
-          eq(chapters.content, ""),
-        ),
-      )
+    let outlines: ReturnType<typeof ChapterOutlineSchema.parse>;
+    try {
+      outlines = parseJsonArrayWithSchema(response.text, ChapterOutlineSchema, "chapter outline");
+    } catch (err) {
+      const repaired = await llm.call({
+        system,
+        messages: [
+          {
+            role: "user",
+            content: [
+              "上一版分章大纲不是合法 JSON 数组或字段不完整。",
+              `错误：${err instanceof Error ? err.message : String(err)}`,
+              "请只返回符合原 schema 的合法 JSON 数组，不要解释、不要 markdown。",
+              "上一版输出：",
+              response.text,
+            ].join("\n\n"),
+          },
+        ],
+        tools: [],
+        model: model ?? undefined,
+      });
+      outlines = parseJsonArrayWithSchema(repaired.text, ChapterOutlineSchema, "chapter outline");
+    }
+    if (outlines.length === 0) throw new Error("Model returned no chapter outline");
+
+    if (!append) {
+      // Replace empty outline rows only — keep any chapter that has real text.
+      db.delete(chapters)
+        .where(
+          and(
+            eq(chapters.novelId, novelId),
+            inArray(chapters.writeState, ["idle", "failed"]),
+            eq(chapters.content, ""),
+          ),
+        )
+        .run();
+    }
+    for (const [i, row] of outlines.entries()) {
+      const index = baseIndex + i;
+      db.insert(chapters)
+        .values({
+          id: newId("chp"),
+          novelId,
+          projectId: novel.projectId,
+          index,
+          title: String(row.title ?? `第${index + 1}章`),
+          content: "",
+          outline: String(row.outline ?? ""),
+          wordCount: 0,
+          writeState: "idle",
+        })
+        .run();
+    }
+    // Appending to a finished novel reopens it; a fresh outline marks it outlined.
+    db.update(novels)
+      .set({ status: append && novel.status === "done" ? "writing" : "outlined" })
+      .where(eq(novels.id, novelId))
       .run();
+    generationStream.finish(task.projectId, streamKey);
+  } catch (err) {
+    generationStream.fail(
+      task.projectId,
+      streamKey,
+      err instanceof Error ? err.message : String(err),
+    );
+    throw err;
   }
-  for (const [i, row] of outlines.entries()) {
-    const index = baseIndex + i;
-    db.insert(chapters)
-      .values({
-        id: newId("chp"),
-        novelId,
-        projectId: novel.projectId,
-        index,
-        title: String(row.title ?? `第${index + 1}章`),
-        content: "",
-        outline: String(row.outline ?? ""),
-        wordCount: 0,
-        writeState: "idle",
-      })
-      .run();
-  }
-  // Appending to a finished novel reopens it; a fresh outline marks it outlined.
-  db.update(novels)
-    .set({ status: append && novel.status === "done" ? "writing" : "outlined" })
-    .where(eq(novels.id, novelId))
-    .run();
 }
 
 /* ── novel authoring: chapter writing + memory (text LLM) ─────────────── */
@@ -545,37 +634,51 @@ async function runChapterWriting(
     ]
       .filter(Boolean)
       .join("\n\n");
-    const writeResp = await llm.call({
-      system: writerSystem,
-      messages: [
-        {
-          role: "user",
-          content: chapterPrompt,
-        },
-      ],
-      tools: [],
-      model: model ?? undefined,
-    });
-    let content = writeResp.text.trim();
-    if (content && isChapterLengthOutsideTarget(content, targetWords)) {
-      const rewriteResp = await llm.call({
+    const streamKey = generationStreamKey.chapter(chapterId);
+    generationStream.begin(task.projectId, streamKey);
+    const writeResp = await streamGeneration(
+      llm,
+      {
         system: writerSystem,
         messages: [
           {
             role: "user",
-            content: [
-              chapterPrompt,
-              `## 长度返修\n${buildChapterRewriteInstruction(content, targetWords)}`,
-              `## 上一版正文\n${content}`,
-            ].join("\n\n"),
+            content: chapterPrompt,
           },
         ],
         tools: [],
         model: model ?? undefined,
-      });
+      },
+      generationHandlers(generationStream, task.projectId, streamKey),
+    );
+    let content = writeResp.text.trim();
+    if (content && isChapterLengthOutsideTarget(content, targetWords)) {
+      // Length rework re-streams from scratch, so reset the live buffer first.
+      generationStream.begin(task.projectId, streamKey);
+      const rewriteResp = await streamGeneration(
+        llm,
+        {
+          system: writerSystem,
+          messages: [
+            {
+              role: "user",
+              content: [
+                chapterPrompt,
+                `## 长度返修\n${buildChapterRewriteInstruction(content, targetWords)}`,
+                `## 上一版正文\n${content}`,
+              ].join("\n\n"),
+            },
+          ],
+          tools: [],
+          model: model ?? undefined,
+        },
+        generationHandlers(generationStream, task.projectId, streamKey),
+      );
       content = rewriteResp.text.trim();
     }
     if (!content) throw new Error("Model returned empty chapter content");
+    // Prose is final — settle the live stream before the (non-prose) memory pass.
+    generationStream.finish(task.projectId, streamKey);
 
     // Structured memory delta — only for a forward (new) chapter.
     let summary = chapter.summary;
@@ -664,6 +767,7 @@ async function runChapterWriting(
       .set({ writeState: "failed", writeError: reason })
       .where(eq(chapters.id, chapterId))
       .run();
+    generationStream.fail(task.projectId, generationStreamKey.chapter(chapterId), reason);
     throw err;
   }
 }
@@ -984,15 +1088,26 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
   };
   markExtract("generating", null);
 
+  const streamKey = generationStreamKey.assets(task.projectId);
+  generationStream.begin(task.projectId, streamKey);
   try {
     const model = task.model ?? defaultTextModelName(db, task.projectId);
     const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
-    const response = await llm.call({
-      system: ASSET_EXTRACTION_SYSTEM,
-      messages: [{ role: "user", content: digest }],
-      tools: [],
-      model: model ?? undefined,
-    });
+    const response = await streamGeneration(
+      llm,
+      {
+        system: ASSET_EXTRACTION_SYSTEM,
+        messages: [{ role: "user", content: digest }],
+        tools: [],
+        model: model ?? undefined,
+      },
+      generationHandlers(
+        generationStream,
+        task.projectId,
+        streamKey,
+        createJsonArrayStreamer(AssetStreamRowSchema),
+      ),
+    );
 
     const rows = parseJsonArray(response.text);
     if (rows.length === 0) throw new Error("Model returned no extractable assets");
@@ -1063,11 +1178,19 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
       }
     }
     markExtract("succeeded", null);
+    generationStream.finish(task.projectId, streamKey);
   } catch (err) {
-    markExtract("failed", err instanceof Error ? err.message : String(err));
+    const reason = err instanceof Error ? err.message : String(err);
+    markExtract("failed", reason);
+    generationStream.fail(task.projectId, streamKey, reason);
     throw err;
   }
 }
+
+/** Permissive element schema so partial asset rows reveal as they stream in. */
+const AssetStreamRowSchema = z
+  .object({ type: z.string().optional(), name: z.string() })
+  .passthrough();
 
 /* ── image generation (async-job providers) ───────────────────────────── */
 

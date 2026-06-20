@@ -3,6 +3,7 @@
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -67,6 +68,12 @@ export function EpisodeWorkspaceEditor({
     },
   });
 
+  // Shooting plans stream live from the agent (keyed by the episode id the
+  // production surface has selected). Other workspaces have no live producer.
+  const stream = useGenerationStream(
+    kind === "shooting_plan" ? `shooting_plan:${episodeId}` : null,
+  );
+
   if (workspace.isLoading) {
     return <LoadingPanel label={t.loading} className="min-h-[55vh]" />;
   }
@@ -80,6 +87,7 @@ export function EpisodeWorkspaceEditor({
       onSave={({ content }) => save.mutateAsync(content)}
       heightClass="min-h-[55vh]"
       mentionProjectId={projectId}
+      streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
       toolbar={
         <span className="text-xs text-zinc-500">v{workspace.data?.workspace?.version ?? 0}</span>
       }

@@ -2,7 +2,9 @@
 
 import { useConfirm } from "@/components/ConfirmDialog";
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
 import { api } from "@/lib/api";
+import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
 import { estimateTextareaRows } from "@/lib/client/textareaRows";
@@ -477,6 +479,7 @@ function BibleSheet({
   const { t } = useI18n();
   const { confirm, dialog } = useConfirm();
   const [draft, setDraft] = useState<Record<string, unknown>>({});
+  const bibleStream = useGenerationStream(novelId ? `bible:${novelId}` : null);
 
   // Sync the editable draft whenever a fresh bible arrives.
   useEffect(() => {
@@ -610,92 +613,98 @@ function BibleSheet({
         </button>
       </div>
 
-      <div className="panel result-surface grid grid-cols-1 gap-x-4 gap-y-3 p-4 sm:grid-cols-2">
-        {STRING_SECTIONS.map(([key, labelKey, wide]) => (
-          <label
-            key={key}
-            htmlFor={`bible-${key}`}
-            className={`flex h-full flex-col text-xs text-zinc-400 ${wide ? "sm:col-span-2" : ""}`}
-          >
-            {t[labelKey as keyof typeof t]}
-            <AutoGrowTextarea
-              id={`bible-${key}`}
-              minRows={wide ? 3 : 2}
-              charsPerLine={wide ? 118 : 56}
-              className="mt-1 flex-1 text-sm"
-              value={typeof draft[key] === "string" ? (draft[key] as string) : ""}
-              onChange={(e) => setField(key, e.target.value)}
-            />
-          </label>
-        ))}
-        {LIST_SECTIONS.map(([key, labelKey]) => (
-          <label
-            key={key}
-            htmlFor={`bible-${key}`}
-            className="flex h-full flex-col text-xs text-zinc-400 sm:col-span-2"
-          >
-            {t[labelKey as keyof typeof t]}{" "}
-            <span className="text-zinc-600">({t.biblePerLine})</span>
-            <AutoGrowTextarea
-              id={`bible-${key}`}
-              minRows={2}
-              charsPerLine={118}
-              className="mt-1 flex-1 text-sm"
-              value={Array.isArray(draft[key]) ? (draft[key] as string[]).join("\n") : ""}
-              onChange={(e) => setField(key, e.target.value.split("\n").filter(Boolean))}
-            />
-          </label>
-        ))}
-        <div className="text-xs text-zinc-400 sm:col-span-2">
-          <div className="mb-1 flex items-center justify-between">
-            <span>{t.bibleCharacters}</span>
-            <button type="button" className="btn-ghost" onClick={addChar}>
-              {t.addCharacter}
-            </button>
-          </div>
-          <div className="space-y-2">
-            {characters.length === 0 && <p className="text-zinc-600">-</p>}
-            {characters.map((c, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: in-place editor, rows only added/removed at the end
-              <div key={i} className="space-y-2 rounded border border-edge p-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    className="input flex-1"
-                    placeholder={t.charName}
-                    value={String(c.name ?? "")}
-                    onChange={(e) => updateChar(i, "name", e.target.value)}
+      {isStreaming(bibleStream) ? (
+        <div className="panel result-surface p-4">
+          <StreamingTextView text={bibleStream?.text ?? ""} className="text-sm" />
+        </div>
+      ) : (
+        <div className="panel result-surface grid grid-cols-1 gap-x-4 gap-y-3 p-4 sm:grid-cols-2">
+          {STRING_SECTIONS.map(([key, labelKey, wide]) => (
+            <label
+              key={key}
+              htmlFor={`bible-${key}`}
+              className={`flex h-full flex-col text-xs text-zinc-400 ${wide ? "sm:col-span-2" : ""}`}
+            >
+              {t[labelKey as keyof typeof t]}
+              <AutoGrowTextarea
+                id={`bible-${key}`}
+                minRows={wide ? 3 : 2}
+                charsPerLine={wide ? 118 : 56}
+                className="mt-1 flex-1 text-sm"
+                value={typeof draft[key] === "string" ? (draft[key] as string) : ""}
+                onChange={(e) => setField(key, e.target.value)}
+              />
+            </label>
+          ))}
+          {LIST_SECTIONS.map(([key, labelKey]) => (
+            <label
+              key={key}
+              htmlFor={`bible-${key}`}
+              className="flex h-full flex-col text-xs text-zinc-400 sm:col-span-2"
+            >
+              {t[labelKey as keyof typeof t]}{" "}
+              <span className="text-zinc-600">({t.biblePerLine})</span>
+              <AutoGrowTextarea
+                id={`bible-${key}`}
+                minRows={2}
+                charsPerLine={118}
+                className="mt-1 flex-1 text-sm"
+                value={Array.isArray(draft[key]) ? (draft[key] as string[]).join("\n") : ""}
+                onChange={(e) => setField(key, e.target.value.split("\n").filter(Boolean))}
+              />
+            </label>
+          ))}
+          <div className="text-xs text-zinc-400 sm:col-span-2">
+            <div className="mb-1 flex items-center justify-between">
+              <span>{t.bibleCharacters}</span>
+              <button type="button" className="btn-ghost" onClick={addChar}>
+                {t.addCharacter}
+              </button>
+            </div>
+            <div className="space-y-2">
+              {characters.length === 0 && <p className="text-zinc-600">-</p>}
+              {characters.map((c, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: in-place editor, rows only added/removed at the end
+                <div key={i} className="space-y-2 rounded border border-edge p-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      className="input flex-1"
+                      placeholder={t.charName}
+                      value={String(c.name ?? "")}
+                      onChange={(e) => updateChar(i, "name", e.target.value)}
+                    />
+                    <input
+                      className="input flex-1"
+                      placeholder={t.charRole}
+                      value={String(c.role ?? "")}
+                      onChange={(e) => updateChar(i, "role", e.target.value)}
+                    />
+                    <button type="button" className="btn-ghost" onClick={() => removeChar(i)}>
+                      {t.delete}
+                    </button>
+                  </div>
+                  <AutoGrowTextarea
+                    minRows={2}
+                    charsPerLine={110}
+                    className="text-sm"
+                    placeholder={t.charBio}
+                    value={String(c.bio ?? "")}
+                    onChange={(e) => updateChar(i, "bio", e.target.value)}
                   />
-                  <input
-                    className="input flex-1"
-                    placeholder={t.charRole}
-                    value={String(c.role ?? "")}
-                    onChange={(e) => updateChar(i, "role", e.target.value)}
+                  <AutoGrowTextarea
+                    minRows={2}
+                    charsPerLine={110}
+                    className="text-sm"
+                    placeholder={t.charArc}
+                    value={String(c.arc ?? "")}
+                    onChange={(e) => updateChar(i, "arc", e.target.value)}
                   />
-                  <button type="button" className="btn-ghost" onClick={() => removeChar(i)}>
-                    {t.delete}
-                  </button>
                 </div>
-                <AutoGrowTextarea
-                  minRows={2}
-                  charsPerLine={110}
-                  className="text-sm"
-                  placeholder={t.charBio}
-                  value={String(c.bio ?? "")}
-                  onChange={(e) => updateChar(i, "bio", e.target.value)}
-                />
-                <AutoGrowTextarea
-                  minRows={2}
-                  charsPerLine={110}
-                  className="text-sm"
-                  placeholder={t.charArc}
-                  value={String(c.arc ?? "")}
-                  onChange={(e) => updateChar(i, "arc", e.target.value)}
-                />
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
-      </div>
+      )}
       {dialog}
     </div>
   );
@@ -724,6 +733,7 @@ function ChaptersSheet({
   const [open, setOpen] = useState<string | null>(null);
   const [showMemory, setShowMemory] = useState(false);
   const [extendN, setExtendN] = useState(6);
+  const outlineStream = useGenerationStream(novelId ? `outline:${novelId}` : null);
   // The chapter currently being reworked + its (optional) guidance note.
   const [reworkId, setReworkId] = useState<string | null>(null);
   const [reworkText, setReworkText] = useState("");
@@ -905,6 +915,23 @@ function ChaptersSheet({
 
       {showMemory && <MemoryPanel projectId={projectId} />}
 
+      {isStreaming(outlineStream) && (
+        <div className="panel result-surface p-3">
+          <StreamingItemList
+            items={outlineStream?.items ?? []}
+            renderItem={(item) => {
+              const row = item as { title?: string; outline?: string };
+              return (
+                <div>
+                  <span className="text-zinc-200">{row.title}</span>
+                  {row.outline && <span className="text-zinc-500"> — {row.outline}</span>}
+                </div>
+              );
+            }}
+          />
+        </div>
+      )}
+
       <div className="panel divide-y divide-edge">
         {chapters.map((c) => {
           const chapterWriteActive =
@@ -1007,6 +1034,7 @@ function ChaptersSheet({
                     </p>
                   )}
                   <ChapterContent projectId={projectId} chapterId={c.id} fallback={c.content} />
+                  <ChapterEventsStream chapterId={c.id} />
                 </div>
               )}
             </div>
@@ -1014,6 +1042,28 @@ function ChaptersSheet({
         })}
       </div>
     </div>
+  );
+}
+
+/** Incremental reveal of adaptation events as the extraction worker streams. */
+function ChapterEventsStream({ chapterId }: { chapterId: string }) {
+  const stream = useGenerationStream(`events:${chapterId}`);
+  if (!isStreaming(stream)) return null;
+  return (
+    <StreamingItemList
+      items={stream?.items ?? []}
+      renderItem={(item) => {
+        const row = item as { coreEvent?: string; characters?: string[] };
+        return (
+          <div>
+            <span className="text-zinc-200">{row.coreEvent}</span>
+            {row.characters && row.characters.length > 0 && (
+              <span className="text-zinc-500"> （{row.characters.join("、")}）</span>
+            )}
+          </div>
+        );
+      }}
+    />
   );
 }
 
@@ -1032,7 +1082,13 @@ function ChapterContent({
     queryFn: () => api<{ chapter: ChapterRow }>(`/api/projects/${projectId}/chapters/${chapterId}`),
     staleTime: 5 * 60_000,
   });
+  const stream = useGenerationStream(`chapter:${chapterId}`);
   const content = chapter.data?.chapter.content ?? fallback ?? "";
+  // While the worker streams prose, show it live (read-only) instead of the
+  // stale/empty committed content; settle back to committed text on completion.
+  if (isStreaming(stream)) {
+    return <StreamingTextView text={stream?.text ?? ""} className="text-sm" />;
+  }
   if (chapter.isLoading && !content) {
     return <LoadingPanel label={t.loading} className="min-h-24" />;
   }

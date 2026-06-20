@@ -3,9 +3,13 @@
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
+
+/** Project-level planning docs the agent streams live, keyed by `${kind}:${projectId}`. */
+const STREAMED_WORKSPACE_KINDS = new Set(["skeleton", "strategy"]);
 
 interface Workspace {
   id: string;
@@ -58,6 +62,10 @@ export function WorkspaceTabs({
     },
   });
 
+  const stream = useGenerationStream(
+    isWorkspaceTab && STREAMED_WORKSPACE_KINDS.has(active) ? `${active}:${projectId}` : null,
+  );
+
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-1 border-b border-edge">
@@ -83,6 +91,7 @@ export function WorkspaceTabs({
             saving={save.isPending}
             onSave={({ content }) => save.mutateAsync(content)}
             heightClass="min-h-[60vh]"
+            streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
             toolbar={
               <span className="text-xs text-zinc-500">
                 v{workspace.data?.workspace?.version ?? 0}

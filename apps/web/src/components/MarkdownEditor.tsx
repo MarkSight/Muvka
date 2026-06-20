@@ -2,6 +2,7 @@
 
 import { MarkdownView } from "@/components/MarkdownView";
 import { MentionTextarea } from "@/components/MentionTextarea";
+import { StreamingTextView } from "@/components/StreamingOutput";
 import { useI18n } from "@/lib/i18n/provider";
 import { Pencil } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -47,6 +48,7 @@ export function MarkdownEditor({
   heightClass = "min-h-[55vh]",
   toolbar,
   mentionProjectId,
+  streaming,
 }: {
   /** saved markdown from the server (view-mode source of truth) */
   content: string;
@@ -62,6 +64,8 @@ export function MarkdownEditor({
   toolbar?: ReactNode;
   /** when provided, typing @ opens project asset mention suggestions */
   mentionProjectId?: string;
+  /** when active, render live streaming text read-only instead of the saved doc */
+  streaming?: { text: string; active: boolean };
 }) {
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
@@ -88,6 +92,23 @@ export function MarkdownEditor({
       // Keep editing so the draft survives a failed save.
     }
   };
+
+  // While generating, the document is read-only: show the live stream (falling
+  // back to the saved content before the first token) with no Edit affordance.
+  if (streaming?.active && !editing) {
+    return (
+      <div className={`panel result-surface p-4 ${heightClass}`}>
+        {headingText && (
+          <div className="mb-3 border-b border-edge pb-2">
+            <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-white">
+              {headingText}
+            </h2>
+          </div>
+        )}
+        <StreamingTextView text={streaming.text || content} />
+      </div>
+    );
+  }
 
   if (!editing) {
     const displayContent = withoutDuplicateLeadingTitle(content, title);

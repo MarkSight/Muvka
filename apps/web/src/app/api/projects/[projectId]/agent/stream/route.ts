@@ -8,6 +8,7 @@ import {
   saveAgentTranscript,
 } from "@/lib/server/agent";
 import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
+import { createAgentDocStreamBridge } from "@/lib/server/agentDocStream";
 import {
   agentUsageAnnotation,
   createAgentStreamWriterState,
@@ -175,7 +176,18 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         },
       });
       transcriptPersistence.flush();
+      // Mirror in-progress tagged documents into their destination panels.
+      const docBridge = createAgentDocStreamBridge({
+        projectId,
+        userText: last.content,
+        surfaceScriptEpisodeId: parsed.data.context?.scriptEpisodeId,
+      });
+      let assistantText = "";
       const handler = (event: SessionEvent) => {
+        if (event.type === "assistant_delta") {
+          assistantText += event.text;
+          docBridge.feed(assistantText);
+        }
         const decision = STREAM_EVENT_ROUTE_DECISIONS[event.type];
         if (event.type !== "usage") {
           transcriptPersistence.record(
@@ -215,6 +227,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           transcriptPersistence.finish({ state: "completed", finishedAt: Date.now() });
         }
         writeAgentTurnFinish(writer, state, db, projectId, parsed.data.model ?? undefined);
+        // Capture has persisted the documents; settle their live streams so
+        // panels swap from the stream buffer to the committed content.
+        docBridge.finishAll();
       } catch (err) {
         persistTurn();
         persistUsage();
@@ -226,12 +241,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
             state: cancelled ? "cancelled" : "interrupted",
             finishedAt: Date.now(),
           });
+          // A superseded/cancelled turn still leaves whatever it wrote; settle.
+          docBridge.finishAll();
         } else {
           transcriptPersistence.finish({
             state: "failed",
             finishedAt: Date.now(),
             error: err instanceof Error ? err.message : "agent_error",
           });
+          docBridge.failAll(err instanceof Error ? err.message : "agent_error");
           throw err;
         }
       } finally {
