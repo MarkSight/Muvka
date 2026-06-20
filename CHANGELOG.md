@@ -2,6 +2,14 @@
 
 ## 2026-06-19
 
+- Restored asset-library card preview sizing after the asset-ratio adaptation. Visual asset cards
+  now put the primary image/video in a fixed-width left preview rail shared by character, scene,
+  prop, and clip tabs; the rail height can grow with candidate or derived-asset rows, and derived
+  thumbnails use the same fixed-width rule at a smaller size. Click preview, candidate selection,
+  and production project-ratio previews remain unchanged. Enlarged asset image previews now render
+  the resolved image directly so the full original is visible without ratio-frame letterboxing, and
+  derived asset thumbnails plus base/derived candidate thumbnails now open the same lightbox path
+  across every asset tab.
 - Tightened agent storyboard-table completion around the structured row schema. Storyboard row
   writes now reject empty batches and contentless rows; storyboard-table skills expose and require
   the same `write_storyboard_rows` contract as storyboard-panel; and an active structured

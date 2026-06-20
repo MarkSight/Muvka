@@ -5,7 +5,23 @@ import { describe, expect, it } from "vitest";
 describe("assets media preview consistency", () => {
   const source = readFileSync(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8");
 
-  it("uses the shared MediaPreview inside the asset lightbox", () => {
+  it("shows lightbox images without a project-ratio preview frame", () => {
+    const lightbox = source.slice(
+      source.indexOf("function AssetLightbox"),
+      source.indexOf("/** Compact single-row cross-project importer"),
+    );
+
+    expect(lightbox).toContain("resolveMediaSrc(projectId, media.src)");
+    expect(lightbox).toContain("preview.name");
+    expect(lightbox).toContain("preview.prompt");
+    expect(lightbox).toContain("<img");
+    expect(lightbox).toContain('className="max-h-[72vh] max-w-[82vw]');
+    expect(lightbox).not.toContain(
+      'ratio={ratio}\n            state="succeeded"\n            alt={asset.name}\n            fit="contain"',
+    );
+  });
+
+  it("keeps the shared MediaPreview for lightbox videos", () => {
     const lightbox = source.slice(
       source.indexOf("function AssetLightbox"),
       source.indexOf("/** Compact single-row cross-project importer"),
@@ -15,14 +31,13 @@ describe("assets media preview consistency", () => {
     expect(lightbox).toContain("kind={media.kind}");
     expect(lightbox).toContain("ratio={ratio}");
     expect(lightbox).toContain('fit="contain"');
-    expect(lightbox).not.toContain("<img");
   });
 
-  it("passes the project ratio into the asset lightbox", () => {
-    const call = source.slice(source.indexOf("{preview && ("), source.indexOf("{createOpen && ("));
+  it("passes the preview item into the asset lightbox", () => {
+    const call = source.slice(source.indexOf("<AssetLightbox"), source.indexOf("{createOpen && ("));
 
     expect(call).toContain("<AssetLightbox");
-    expect(call).toContain("ratio={ratio}");
+    expect(call).toContain("preview={preview}");
   });
 
   it("imports shared browser-safe helpers through concrete subpaths", () => {
@@ -36,7 +51,76 @@ describe("assets media preview consistency", () => {
       source.indexOf("function StateChip"),
     );
 
-    expect(card).toContain("onClick={media.src ? onOpenPreview : undefined}");
+    expect(card).toContain("onClick={media.src ? () => onOpenPreview() : undefined}");
+    expect(source).toContain("assetLightboxPreview(asset, ratio)");
+    expect(card).not.toContain("onClick={media.src ? onOpenPreview : undefined}");
     expect(card).not.toContain('onClick={media.kind === "image"');
+  });
+
+  it("includes derived asset prompts in the shared lightbox text", () => {
+    const helper = source.slice(
+      source.indexOf("function derivedLightboxPreview"),
+      source.indexOf("function candidateLightboxPreview"),
+    );
+
+    expect(source).toContain("prompt: string;");
+    expect(helper).toContain("[derived.usageScenario, derived.prompt].filter(Boolean).join");
+  });
+
+  it("keeps asset card media in a fixed-width left preview rail", () => {
+    const card = source.slice(
+      source.indexOf("function AssetCard"),
+      source.indexOf("function StateChip"),
+    );
+
+    expect(card).toContain("assetPreviewFrameStyle()");
+    expect(card).toContain('className="asset-preview-rail');
+    expect(card).toContain("min-h-16 max-w-[42%]");
+    expect(card).toContain("items-stretch");
+    expect(card).toContain('className="h-full min-h-16 w-full"');
+    expect(card.indexOf('className="asset-preview-rail')).toBeLessThan(
+      card.indexOf('<div className="min-w-0 flex-1 space-y-2">'),
+    );
+    expect(card).not.toContain('className="w-20 shrink-0"');
+  });
+
+  it("uses the asset-ratio frame for derived asset thumbnails too", () => {
+    const card = source.slice(
+      source.indexOf("function AssetCard"),
+      source.indexOf("function StateChip"),
+    );
+
+    expect(card).toContain('className="asset-derived-preview-frame');
+    expect(card).toContain('assetPreviewFrameStyle("8rem")');
+    expect(card).toContain('className="h-full w-full"');
+    expect(card).toContain("derivedLightboxPreview(d, ratio)");
+    expect(card).not.toContain('className="w-10 shrink-0"');
+  });
+
+  it("uses one rail width contract across visual asset types", () => {
+    const helper = source.slice(
+      source.indexOf("function assetPreviewFrameStyle"),
+      source.indexOf("function assetLightboxPreview"),
+    );
+
+    expect(helper).toContain('width = "13.333rem"');
+    expect(helper).not.toContain("ratio.split");
+    expect(helper).not.toContain("--asset-preview-base-height");
+  });
+
+  it("wires base and derived candidates into the same lightbox preview path", () => {
+    const card = source.slice(
+      source.indexOf("function AssetCard"),
+      source.indexOf("function StateChip"),
+    );
+
+    expect(card).toContain('candidateLightboxPreview(candidate, asset.name, "image", ratio)');
+    expect(card).toContain('candidateLightboxPreview(candidate, d.name, "image", ratio)');
+  });
+
+  it("applies the same AssetCard preview contract to every asset tab", () => {
+    expect(source).toContain('const TYPES = ["character", "scene", "prop", "clip", "audio"]');
+    expect(source).toContain("filtered.map((asset) => (");
+    expect(source).toContain("<AssetCard");
   });
 });

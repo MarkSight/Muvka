@@ -1,7 +1,12 @@
 "use client";
 
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
-import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
+import {
+  type MediaKind,
+  MediaPreview,
+  resolveMediaSrc,
+  useProjectRatio,
+} from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
@@ -12,7 +17,7 @@ import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Eye, Loader2, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { useParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { type CSSProperties, useMemo, useState } from "react";
 
 interface Asset {
   id: string;
@@ -32,6 +37,7 @@ interface DerivedAsset {
   baseAssetId: string;
   kind: string;
   name: string;
+  prompt: string;
   usageScenario: string;
   generationState: string;
   generatedImagePath: string | null;
@@ -40,6 +46,13 @@ interface DerivedAsset {
 interface ProjectRow {
   id: string;
   name: string;
+}
+
+interface AssetPreviewItem {
+  name: string;
+  prompt: string;
+  media: { kind: MediaKind; src: string | null };
+  ratio: string;
 }
 
 /** Which media field/kind an asset type previews with. */
@@ -58,6 +71,44 @@ function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
 function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
   if (asset.type === "clip") return projectRatio;
   return assetSheetAspectForType(asset.type);
+}
+
+function assetPreviewFrameStyle(width = "13.333rem"): CSSProperties {
+  return {
+    width,
+  } as CSSProperties;
+}
+
+function assetLightboxPreview(asset: Asset, projectRatio: string): AssetPreviewItem {
+  return {
+    name: asset.name,
+    prompt: asset.prompt,
+    media: assetMedia(asset),
+    ratio: assetPreviewRatio(asset, projectRatio),
+  };
+}
+
+function derivedLightboxPreview(derived: DerivedAsset, ratio: string): AssetPreviewItem {
+  return {
+    name: derived.name,
+    prompt: [derived.usageScenario, derived.prompt].filter(Boolean).join("\n\n"),
+    media: { kind: "image", src: derived.generatedImagePath },
+    ratio,
+  };
+}
+
+function candidateLightboxPreview(
+  candidate: MediaCandidate,
+  name: string,
+  kind: MediaKind,
+  ratio: string,
+): AssetPreviewItem {
+  return {
+    name,
+    prompt: "",
+    media: { kind, src: candidate.filePath },
+    ratio,
+  };
 }
 
 /** An asset still needs generating when it has no generated/result media yet. */
@@ -92,7 +143,7 @@ export default function AssetsPage() {
   const [prompt, setPrompt] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [preview, setPreview] = useState<Asset | null>(null);
+  const [preview, setPreview] = useState<AssetPreviewItem | null>(null);
 
   const data = useQuery({
     queryKey: ["assets", projectId],
@@ -294,7 +345,7 @@ export default function AssetsPage() {
               onGenerate={() => generate.mutate([asset.id])}
               onRegenerate={(text) => regenerate.mutate({ assetId: asset.id, prompt: text })}
               onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
-              onOpenPreview={() => setPreview(asset)}
+              onOpenPreview={(item) => setPreview(item ?? assetLightboxPreview(asset, ratio))}
               active={isAssetImageTaskActive(taskRows, asset.id)}
               busy={regenerate.isPending || generate.isPending}
             />
@@ -304,12 +355,7 @@ export default function AssetsPage() {
       )}
 
       {preview && (
-        <AssetLightbox
-          projectId={projectId}
-          asset={preview}
-          ratio={ratio}
-          onClose={() => setPreview(null)}
-        />
+        <AssetLightbox projectId={projectId} preview={preview} onClose={() => setPreview(null)} />
       )}
       {createOpen && (
         <CreateAssetDialog
@@ -405,18 +451,16 @@ function CreateAssetDialog({
 /** Enlarged preview overlay: the full image/video with its prompt below. */
 function AssetLightbox({
   projectId,
-  asset,
-  ratio: projectRatio,
+  preview,
   onClose,
 }: {
   projectId: string;
-  asset: Asset;
-  ratio: string;
+  preview: AssetPreviewItem;
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const media = assetMedia(asset);
-  const ratio = assetPreviewRatio(asset, projectRatio);
+  const { media, ratio } = preview;
+  const previewSrc = media.kind === "image" ? resolveMediaSrc(projectId, media.src) : null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
       <button
@@ -434,22 +478,31 @@ function AssetLightbox({
         >
           <X size={16} />
         </button>
-        <h3 className="truncate pr-6 font-medium text-white">{asset.name}</h3>
-        {media.src && (
-          <MediaPreview
-            projectId={projectId}
-            src={media.src}
-            kind={media.kind}
-            ratio={ratio}
-            state="succeeded"
-            alt={asset.name}
-            fit="contain"
-            className="max-h-[65vh] max-w-[60vw]"
+        <h3 className="truncate pr-6 font-medium text-white">{preview.name}</h3>
+        {previewSrc ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={previewSrc}
+            alt={preview.name}
+            className="max-h-[72vh] max-w-[82vw] rounded-md border border-edge object-contain"
           />
+        ) : (
+          media.src && (
+            <MediaPreview
+              projectId={projectId}
+              src={media.src}
+              kind={media.kind}
+              ratio={ratio}
+              state="succeeded"
+              alt={preview.name}
+              fit="contain"
+              className="max-h-[65vh] max-w-[60vw]"
+            />
+          )
         )}
-        {asset.prompt && (
+        {preview.prompt && (
           <p className="max-w-2xl whitespace-pre-wrap font-mono text-xs text-zinc-400">
-            {asset.prompt}
+            {preview.prompt}
           </p>
         )}
       </div>
@@ -582,7 +635,7 @@ function AssetCard({
   onGenerate: () => void;
   onRegenerate: (prompt: string) => void;
   onSelectCandidate: (candidateId: string) => void;
-  onOpenPreview: () => void;
+  onOpenPreview: (preview?: AssetPreviewItem) => void;
   active: boolean;
   busy: boolean;
 }) {
@@ -618,7 +671,24 @@ function AssetCard({
   });
 
   return (
-    <div className="panel result-surface result-structured flex items-start gap-3 p-3">
+    <div className="panel result-surface result-structured flex items-stretch gap-3 p-3">
+      {media.kind !== "audio" && (
+        <div
+          className="asset-preview-rail min-h-16 max-w-[42%] shrink-0 self-stretch"
+          style={assetPreviewFrameStyle()}
+        >
+          <MediaPreview
+            projectId={projectId}
+            src={media.src}
+            kind={media.kind}
+            ratio={ratio}
+            state={asset.generationState}
+            alt={asset.name}
+            className="h-full min-h-16 w-full"
+            onClick={media.src ? () => onOpenPreview() : undefined}
+          />
+        </div>
+      )}
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -714,6 +784,9 @@ function AssetCard({
             kind="image"
             ratio={ratio}
             onSelect={onSelectCandidate}
+            onPreview={(candidate) =>
+              onOpenPreview(candidateLightboxPreview(candidate, asset.name, "image", ratio))
+            }
           />
         )}
         {media.kind === "audio" && (
@@ -733,15 +806,25 @@ function AssetCard({
                 key={d.id}
                 className="flex flex-wrap items-center gap-2 py-1 text-xs text-zinc-300"
               >
-                <MediaPreview
-                  projectId={projectId}
-                  src={d.generatedImagePath}
-                  kind="image"
-                  ratio={ratio}
-                  state={d.generationState}
-                  alt={d.name}
-                  className="w-10 shrink-0"
-                />
+                <div
+                  className="asset-derived-preview-frame h-8 max-w-[45%] shrink-0"
+                  style={assetPreviewFrameStyle("8rem")}
+                >
+                  <MediaPreview
+                    projectId={projectId}
+                    src={d.generatedImagePath}
+                    kind="image"
+                    ratio={ratio}
+                    state={d.generationState}
+                    alt={d.name}
+                    className="h-full w-full"
+                    onClick={
+                      d.generatedImagePath
+                        ? () => onOpenPreview(derivedLightboxPreview(d, ratio))
+                        : undefined
+                    }
+                  />
+                </div>
                 <span className="chip bg-zinc-800 text-zinc-400">{d.kind}</span>
                 <span className="truncate">{d.name}</span>
                 <span className="ml-auto">
@@ -755,6 +838,9 @@ function AssetCard({
                       kind="image"
                       ratio={ratio}
                       onSelect={onSelectCandidate}
+                      onPreview={(candidate) =>
+                        onOpenPreview(candidateLightboxPreview(candidate, d.name, "image", ratio))
+                      }
                     />
                   </div>
                 )}
@@ -763,18 +849,6 @@ function AssetCard({
           </div>
         )}
       </div>
-      {media.kind !== "audio" && (
-        <MediaPreview
-          projectId={projectId}
-          src={media.src}
-          kind={media.kind}
-          ratio={ratio}
-          state={asset.generationState}
-          alt={asset.name}
-          className="w-20 shrink-0"
-          onClick={media.src ? onOpenPreview : undefined}
-        />
-      )}
     </div>
   );
 }
