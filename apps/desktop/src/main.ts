@@ -82,14 +82,30 @@ async function createWindow(): Promise<void> {
     },
   });
 
-  // External links open in the system browser, never inside the app shell.
+  // Only *external* origins open in the system browser. The app's own pages
+  // (its markdown renderer marks every link target="_blank") must stay inside
+  // the shell — otherwise clicking an in-app link launches a Chrome window.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
+    if (isAppUrl(url)) {
+      void win.loadURL(url);
+    } else {
+      void shell.openExternal(url);
+    }
     return { action: "deny" };
   });
 
   await waitForServer();
   await win.loadURL(`http://127.0.0.1:${PORT}`);
+}
+
+/** True for the local Next server's own pages (so they never escape to a browser). */
+function isAppUrl(url: string): boolean {
+  try {
+    const { hostname, port } = new URL(url);
+    return (hostname === "127.0.0.1" || hostname === "localhost") && port === String(PORT);
+  } catch {
+    return false;
+  }
 }
 
 app.whenReady().then(async () => {

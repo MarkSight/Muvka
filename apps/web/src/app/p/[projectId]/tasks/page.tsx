@@ -196,7 +196,7 @@ function TaskLiveStream({ projectId, task }: { projectId: string; task: TaskRow 
     <tr>
       <td colSpan={6} className="px-3 pb-3">
         <div className="max-h-48 overflow-y-auto rounded border border-edge bg-surface p-2">
-          <StreamingTextView text={stream?.text ?? ""} className="text-xs" />
+          <StreamingTextView text={stream?.text ?? ""} className="text-xs" plain />
         </div>
       </td>
     </tr>

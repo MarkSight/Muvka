@@ -615,7 +615,7 @@ function BibleSheet({
 
       {isStreaming(bibleStream) ? (
         <div className="panel result-surface p-4">
-          <StreamingTextView text={bibleStream?.text ?? ""} className="text-sm" />
+          <StreamingTextView text={bibleStream?.text ?? ""} className="text-sm" plain />
         </div>
       ) : (
         <div className="panel result-surface grid grid-cols-1 gap-x-4 gap-y-3 p-4 sm:grid-cols-2">
@@ -1087,7 +1087,7 @@ function ChapterContent({
   // While the worker streams prose, show it live (read-only) instead of the
   // stale/empty committed content; settle back to committed text on completion.
   if (isStreaming(stream)) {
-    return <StreamingTextView text={stream?.text ?? ""} className="text-sm" />;
+    return <StreamingTextView text={stream?.text ?? ""} className="text-sm" plain />;
   }
   if (chapter.isLoading && !content) {
     return <LoadingPanel label={t.loading} className="min-h-24" />;

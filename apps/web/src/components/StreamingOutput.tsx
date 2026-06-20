@@ -22,16 +22,23 @@ export function StreamingCaret() {
 }
 
 /**
- * Read-only live view of streaming long text. Markdown is rendered as it
- * arrives (with a trailing caret); empty buffers show the badge alone so the
- * user knows work has started before the first token lands.
+ * Read-only live view of streaming long text (with a trailing caret); an empty
+ * buffer shows the badge alone so the user knows work has started before the
+ * first token lands.
+ *
+ * `plain` renders the raw text verbatim (whitespace preserved, no link/heading
+ * parsing) — use it for prose and raw JSON, where Markdown parsing would mangle
+ * formatting and autolink bare URLs into links that escape the desktop shell.
+ * Leave it off only for documents that are genuinely Markdown.
  */
 export function StreamingTextView({
   text,
   className,
+  plain = false,
 }: {
   text: string;
   className?: string;
+  plain?: boolean;
 }) {
   return (
     <div className={className}>
@@ -39,10 +46,17 @@ export function StreamingTextView({
         <StreamingBadge />
       </div>
       {text.trim() ? (
-        <div className="relative">
-          <MarkdownView content={text} />
-          <StreamingCaret />
-        </div>
+        plain ? (
+          <p className="result-content whitespace-pre-wrap text-sm">
+            {text}
+            <StreamingCaret />
+          </p>
+        ) : (
+          <div className="relative">
+            <MarkdownView content={text} />
+            <StreamingCaret />
+          </div>
+        )
       ) : null}
     </div>
   );
