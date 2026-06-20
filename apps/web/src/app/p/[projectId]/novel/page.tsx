@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { useConfirm } from "@/components/ConfirmDialog";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
@@ -474,6 +475,7 @@ function BibleSheet({
   onChanged: () => void;
 }) {
   const { t } = useI18n();
+  const { confirm, dialog } = useConfirm();
   const [draft, setDraft] = useState<Record<string, unknown>>({});
 
   // Sync the editable draft whenever a fresh bible arrives.
@@ -578,7 +580,12 @@ function BibleSheet({
           type="button"
           className="btn"
           disabled={regenerateState.disabled}
-          onClick={() => regen.mutate()}
+          onClick={async () => {
+            // A bible already exists here, so regenerating overwrites the
+            // current (possibly hand-edited) one — confirm first.
+            if (!(await confirm(t.regenerateConfirm))) return;
+            regen.mutate();
+          }}
         >
           {regenerateState.busy && <Loader2 size={13} className="animate-spin" />}
           {regenerateState.label}
@@ -689,6 +696,7 @@ function BibleSheet({
           </div>
         </div>
       </div>
+      {dialog}
     </div>
   );
 }

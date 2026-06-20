@@ -358,7 +358,7 @@ const en = {
   extractAssets: "Extract assets",
   generateVideo: "Generate video",
   generatePrompt: "Generate prompt",
-  buildTracks: "Build tracks from storyboards",
+  tracksAppearFromStoryboards: "Tracks appear automatically once storyboards exist.",
   generateAudio: "Generate audio",
   arrangeByScene: "By scene",
   arrangeByType: "By type",
@@ -394,6 +394,14 @@ const en = {
   regenerate: "Regenerate",
   editPrompt: "Edit prompt",
   selectedCount: "selected",
+  selectUngeneratedImages: "Select ungenerated images",
+  selectUngeneratedAudio: "Select ungenerated audio",
+  generateSelectedImages: "Generate selected images",
+  generateSelectedAudio: "Generate selected audio",
+  confirmAction: "Confirm",
+  regenerateConfirm: "This overwrites the existing result. Continue?",
+  extractDisabledHint: "Assets already extracted — ask the agent to re-extract.",
+  sourceImageUpdated: "Source image changed — regenerate to refresh the video.",
 };
 
 export type Dict = typeof en;
@@ -752,7 +760,7 @@ const zh: Dict = {
   extractAssets: "提取资产",
   generateVideo: "生成视频",
   generatePrompt: "生成提示词",
-  buildTracks: "从分镜创建轨道",
+  tracksAppearFromStoryboards: "有分镜后会自动生成轨道。",
   generateAudio: "生成配音",
   arrangeByScene: "按场景排列",
   arrangeByType: "按类型排列",
@@ -788,6 +796,14 @@ const zh: Dict = {
   regenerate: "重新生成",
   editPrompt: "编辑提示词",
   selectedCount: "已选",
+  selectUngeneratedImages: "全选未生成图片",
+  selectUngeneratedAudio: "全选未配音",
+  generateSelectedImages: "生成所选图片",
+  generateSelectedAudio: "生成所选配音",
+  confirmAction: "确认",
+  regenerateConfirm: "这会覆盖已有结果，确定继续吗？",
+  extractDisabledHint: "已提取过资产 —— 如需重新提取请让 agent 操作。",
+  sourceImageUpdated: "源图已更新 —— 重新生成可刷新视频。",
 };
 
 const ja: Dict = {
@@ -1147,7 +1163,7 @@ const ja: Dict = {
   extractAssets: "アセット抽出",
   generateVideo: "動画生成",
   generatePrompt: "プロンプト生成",
-  buildTracks: "絵コンテからトラックを作成",
+  tracksAppearFromStoryboards: "絵コンテがあればトラックは自動的に作成されます。",
   generateAudio: "音声を生成",
   arrangeByScene: "シーン別に整列",
   arrangeByType: "種類別に整列",
@@ -1183,6 +1199,14 @@ const ja: Dict = {
   regenerate: "再生成",
   editPrompt: "プロンプトを編集",
   selectedCount: "選択中",
+  selectUngeneratedImages: "未生成画像を選択",
+  selectUngeneratedAudio: "未生成音声を選択",
+  generateSelectedImages: "選択画像を生成",
+  generateSelectedAudio: "選択音声を生成",
+  confirmAction: "確認",
+  regenerateConfirm: "既存の結果を上書きします。続行しますか？",
+  extractDisabledHint: "アセットは抽出済み — 再抽出はエージェントに依頼してください。",
+  sourceImageUpdated: "元画像が更新されました — 動画を再生成してください。",
 };
 
 export const DICTIONARIES: Record<Locale, Dict> = { en, zh, ja };

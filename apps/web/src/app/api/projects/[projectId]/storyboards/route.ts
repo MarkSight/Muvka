@@ -3,6 +3,7 @@ import { requireProject } from "@/lib/server/guard";
 import { ensureMediaCandidatesBackfilled } from "@/lib/server/mediaCandidates";
 import { scheduleMaintenance } from "@/lib/server/routeMaintenance";
 import { ensureStoryboardRowsRepaired } from "@/lib/server/storyboardsMaintenance";
+import { buildEpisodeTracks } from "@/lib/server/trackBuild";
 import { mediaCandidates, scriptEpisodes, storyboardAssets, storyboards } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
@@ -131,5 +132,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     updatedAt: timestamp,
   };
   db.insert(storyboards).values(row).run();
+  // Project the new shot into a video track immediately (no manual build step).
+  buildEpisodeTracks(db, projectId, scriptEpisodeId);
   return NextResponse.json({ storyboard: row });
 }

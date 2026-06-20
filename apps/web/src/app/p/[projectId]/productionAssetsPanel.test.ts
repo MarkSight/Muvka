@@ -1,0 +1,56 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const source = readFileSync(
+  fileURLToPath(new URL("./production/page.tsx", import.meta.url)),
+  "utf8",
+);
+
+function assetsPanelSource(): string {
+  return source.slice(
+    source.indexOf("function EpisodeAssetsPanel"),
+    source.indexOf("/* ── episode storyboard rows"),
+  );
+}
+
+describe("production tab order", () => {
+  it("orders tabs by the production pipeline and defaults to the asset list", () => {
+    expect(source).toContain('const [active, setActive] = useState("asset_list")');
+    const assetIdx = source.indexOf('{ kind: "asset_list"');
+    const storyboardIdx = source.indexOf('{ kind: "storyboard_table"');
+    const tracksIdx = source.indexOf('{ kind: "video_tracks"');
+    const shootingIdx = source.indexOf('{ kind: "shooting_plan"');
+    expect(assetIdx).toBeGreaterThan(0);
+    expect(assetIdx).toBeLessThan(storyboardIdx);
+    expect(storyboardIdx).toBeLessThan(tracksIdx);
+    expect(tracksIdx).toBeLessThan(shootingIdx);
+  });
+
+  it("does not render the extract button in the page header", () => {
+    const header = source.slice(
+      source.indexOf("export default function ProductionPage"),
+      source.indexOf("function assetMedia"),
+    );
+    // The extract button moved into the asset tab; the header only carries the
+    // title + episode selector.
+    expect(header).not.toContain("<ExtractAssetsButton");
+  });
+});
+
+describe("episode assets panel operations", () => {
+  it("exposes batch generation with selection and an overwrite-confirm gate", () => {
+    const panel = assetsPanelSource();
+    expect(panel).toContain("useRowSelection");
+    expect(panel).toContain('type="checkbox"');
+    expect(panel).toContain("assets/generate");
+    expect(panel).toContain("useConfirm");
+    expect(panel).toContain("t.regenerateConfirm");
+  });
+
+  it("renders the extract button inside the tab, disabled once assets exist", () => {
+    const panel = assetsPanelSource();
+    expect(panel).toContain("<ExtractAssetsButton");
+    expect(panel).toContain("disabled={assets.length > 0}");
+  });
+});

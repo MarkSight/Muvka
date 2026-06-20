@@ -25,10 +25,11 @@ describe("video tracks panel batch controls", () => {
     expect(panel).toContain("const selectedPromptIds = tracks");
     expect(panel).toContain("const selectedVideoIds = tracks");
     expect(panel).toContain("onGeneratePrompts={() => generatePrompt.mutate(selectedPromptIds)}");
-    expect(panel).toContain("onGenerateVideos={() => generate.mutate(selectedVideoIds)}");
+    // Video generation routes through a confirm gate (overwrite protection).
+    expect(panel).toContain("onGenerateVideos={() => runVideos(selectedVideoIds)}");
   });
 
-  it("places the build-tracks action in the video track title row", () => {
+  it("builds tracks automatically — no manual build-tracks button or mutation", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./production/page.tsx", import.meta.url)),
       "utf8",
@@ -38,8 +39,11 @@ describe("video tracks panel batch controls", () => {
       source.indexOf("/* ── shared bits"),
     );
 
-    expect(panel).toContain('className="flex items-center gap-2"');
+    // The title row stays, but the manual "build tracks" action is gone:
+    // storyboards project into tracks server-side the moment they're written.
     expect(panel).toContain('<h2 className="text-sm font-medium text-white">{t.videoTracks}</h2>');
-    expect(panel).toContain('className="btn ml-auto"');
+    expect(panel).not.toContain("t.buildTracks");
+    expect(panel).not.toContain("build.mutate()");
+    expect(panel).not.toContain('method: "POST",\n        json: { scriptEpisodeId: episodeId }');
   });
 });

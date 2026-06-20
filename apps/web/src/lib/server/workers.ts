@@ -1495,9 +1495,8 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
             .set({ generationState: state, failureReason: error, updatedAt: now() })
             .where(eq(storyboards.id, id))
             .run(),
-        finish: (url: string) =>
-          db
-            .update(storyboards)
+        finish: (url: string) => {
+          db.update(storyboards)
             .set({
               generationState: "succeeded",
               failureReason: null,
@@ -1506,7 +1505,16 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
               updatedAt: now(),
             })
             .where(eq(storyboards.id, id))
-            .run(),
+            .run();
+          // Keep the downstream video track's first-frame snapshot in sync so the
+          // Video tracks tab doesn't show a stale frame after a repaint. Any
+          // already-generated video stays put; the panel flags it as stale by
+          // comparing the storyboard's updatedAt to the chosen take's createdAt.
+          db.update(videoTracks)
+            .set({ storyboardImagePath: url, updatedAt: now() })
+            .where(eq(videoTracks.storyboardId, id))
+            .run();
+        },
       };
     }
     case "image_flow": {

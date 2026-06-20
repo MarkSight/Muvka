@@ -1,5 +1,6 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { buildEpisodeTracks } from "@/lib/server/trackBuild";
 import {
   storyboards,
   videoCandidates,
@@ -7,7 +8,6 @@ import {
   videoTrackStoryboards,
   videoTracks,
 } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -26,6 +26,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const summary = url.searchParams.get("view") === "summary";
 
   const { db } = serverContext();
+  // Keep tracks in sync with storyboards without a manual build step: when
+  // scoped to an episode, reconcile any storyboards that don't yet have a
+  // track before reading. Idempotent and cheap once everything is built.
+  if (scriptEpisodeId) buildEpisodeTracks(db, projectId, scriptEpisodeId);
   const tracks = db
     .select()
     .from(videoTracks)
@@ -67,7 +71,34 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
           .all()
       : [];
 
-  return NextResponse.json({ tracks, candidates, trackStoryboards, trackReferences });
+  // The source storyboard's last-updated time, so the panel can flag an
+  // already-generated video as stale when its first-frame image was repainted
+  // after the take was produced.
+  const storyboardIds = [...new Set(tracks.map((t) => t.storyboardId).filter(Boolean))] as string[];
+  const storyboardUpdatedAt =
+    !summary && storyboardIds.length > 0
+      ? new Map(
+          db
+            .select({ id: storyboards.id, updatedAt: storyboards.updatedAt })
+            .from(storyboards)
+            .where(inArray(storyboards.id, storyboardIds))
+            .all()
+            .map((row) => [row.id, row.updatedAt]),
+        )
+      : new Map<string, number>();
+  const tracksWithSource = tracks.map((track) => ({
+    ...track,
+    storyboardUpdatedAt: track.storyboardId
+      ? (storyboardUpdatedAt.get(track.storyboardId) ?? null)
+      : null,
+  }));
+
+  return NextResponse.json({
+    tracks: tracksWithSource,
+    candidates,
+    trackStoryboards,
+    trackReferences,
+  });
 }
 
 const PostBody = z.object({
@@ -90,72 +121,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const { scriptEpisodeId } = parsed.data;
 
   const { db } = serverContext();
-  const rows = db
-    .select()
-    .from(storyboards)
-    .where(
-      and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, scriptEpisodeId)),
-    )
-    .orderBy(asc(storyboards.order))
-    .all();
-  if (rows.length === 0) return NextResponse.json({ trackIds: [] });
-
-  // Existing tracks for this episode, and the storyboards already bound to one.
-  const existingTracks = db
-    .select({ id: videoTracks.id, order: videoTracks.order })
-    .from(videoTracks)
-    .where(
-      and(eq(videoTracks.projectId, projectId), eq(videoTracks.scriptEpisodeId, scriptEpisodeId)),
-    )
-    .all();
-  const trackedStoryboardIds =
-    existingTracks.length > 0
-      ? new Set(
-          db
-            .select({ storyboardId: videoTrackStoryboards.storyboardId })
-            .from(videoTrackStoryboards)
-            .where(
-              inArray(
-                videoTrackStoryboards.videoTrackId,
-                existingTracks.map((t) => t.id),
-              ),
-            )
-            .all()
-            .map((m) => m.storyboardId),
-        )
-      : new Set<string>();
-
-  let order = existingTracks.reduce((max, t) => Math.max(max, t.order + 1), 0);
-  const timestamp = now();
-  const trackIds: string[] = [];
-  for (const row of rows) {
-    if (trackedStoryboardIds.has(row.id)) continue;
-    const trackId = newId("trk");
-    db.insert(videoTracks)
-      .values({
-        id: trackId,
-        projectId,
-        scriptEpisodeId,
-        order: order++,
-        storyboardId: row.id,
-        durationSec: row.durationSec > 0 ? row.durationSec : 5,
-        storyboardImagePath: row.imagePath,
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      })
-      .run();
-    db.insert(videoTrackStoryboards)
-      .values({
-        id: newId("vts"),
-        projectId,
-        videoTrackId: trackId,
-        storyboardId: row.id,
-        order: 0,
-      })
-      .onConflictDoNothing()
-      .run();
-    trackIds.push(trackId);
-  }
-
+  const trackIds = buildEpisodeTracks(db, projectId, scriptEpisodeId);
   return NextResponse.json({ trackIds });
 }

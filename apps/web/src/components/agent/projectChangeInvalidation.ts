@@ -46,7 +46,9 @@ export function invalidateProjectChanges(
       isProjectScoped(query.queryKey, projectId) && !isAgentChatKey(query.queryKey),
   });
 
-  if (changes?.some((change) => change.domain === "agent_history" && change.projectId === projectId)) {
+  if (
+    changes?.some((change) => change.domain === "agent_history" && change.projectId === projectId)
+  ) {
     queryClient.invalidateQueries({ queryKey: ["agent-history", projectId] });
     queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
   }

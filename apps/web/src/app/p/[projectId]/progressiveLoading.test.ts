@@ -58,8 +58,14 @@ describe("project stage progressive loading", () => {
   });
 
   it("reuses cached data when switching back to an already opened stage", () => {
+    // A long staleTime keeps already-loaded pages "fresh", so switching back to
+    // an opened stage serves the cache without a refetch (no loading flash).
     expect(appProvidersSource).toContain("staleTime: 5 * 60_000");
-    expect(appProvidersSource).toContain("refetchOnMount: false");
+    // refetchOnMount stays at its default (true) on purpose: combined with the
+    // staleTime above, fresh pages are served from cache on mount while a query
+    // invalidated while unmounted refetches the moment its stage is reopened.
+    expect(appProvidersSource).toContain("refetchOnMount: true");
+    expect(appProvidersSource).not.toContain("refetchOnMount: false");
     expect(projectLayoutSource).toContain('queryKey: ["tasks", projectId]');
     expect(projectLayoutSource).not.toContain('queryKey: ["active-tasks", projectId]');
   });

@@ -36,6 +36,7 @@ import type { TaskCenter } from "@markartland/tasks";
 import { and, eq } from "drizzle-orm";
 import { deleteStoryboardRows } from "./mediaMutations";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
+import { buildEpisodeTracks } from "./trackBuild";
 
 type AssetRef = { assetId: string; assetKind: "asset" | "derived_asset" };
 
@@ -188,6 +189,11 @@ export function writeEpisodeStoryboardRows(
     if (shouldReplaceRefs) replaceStoryboardAssets(db, projectId, id, refs);
     storyboardIds.push(id);
   }
+  // Storyboards are the source of truth for video tracks (one shot → one
+  // track). Project them eagerly so tracks are ready the moment the shots are,
+  // with no manual "build tracks" step. Idempotent: a `replace` cascaded its
+  // old tracks away above, and re-runs only pick up newly added shots.
+  buildEpisodeTracks(db, projectId, episode.id);
   return { ok: true, scriptEpisodeId: episode.id, storyboardIds };
 }
 

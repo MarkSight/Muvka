@@ -15,7 +15,6 @@ import {
   ArrowUp,
   Film,
   Image as ImageIcon,
-  Layers,
   LayoutGrid,
   Loader2,
   Maximize,
@@ -657,6 +656,23 @@ export function InfiniteCanvas({
     onSuccess: invalidate,
   });
 
+  // A node already carries a result when it has generated media (a track's
+  // result is specifically a video; the image fallback is just its first frame).
+  const nodeHasResult = (node: CanvasNode) =>
+    node.kind === "track" ? node.media.kind === "video" && !!node.media.src : !!node.media.src;
+  // Regenerating over an existing result overwrites good content — confirm
+  // first, matching the delete guard. A first-time generation runs straight
+  // through.
+  const runGenerate = (node: CanvasNode) => {
+    if (nodeHasResult(node) && !window.confirm(t.regenerateConfirm)) return;
+    generate.mutate(node);
+  };
+  const runGenerateSelected = () => {
+    const overwrites = selectedGeneratableNodes.some(nodeHasResult);
+    if (overwrites && !window.confirm(t.regenerateConfirm)) return;
+    generateSelected.mutate();
+  };
+
   const generatePrompt = useMutation({
     mutationFn: (trackRefId: string) =>
       api(`/api/projects/${projectId}/tracks/prompt`, {
@@ -794,15 +810,6 @@ export function InfiniteCanvas({
   const createStoryboard = useMutation({
     mutationFn: () =>
       api(`/api/projects/${projectId}/storyboards`, {
-        method: "POST",
-        json: { scriptEpisodeId: episodeId },
-      }),
-    onSuccess: invalidate,
-  });
-
-  const buildTracks = useMutation({
-    mutationFn: () =>
-      api(`/api/projects/${projectId}/tracks`, {
         method: "POST",
         json: { scriptEpisodeId: episodeId },
       }),
@@ -957,7 +964,6 @@ export function InfiniteCanvas({
     generateSelected.isPending ||
     createAsset.isPending ||
     createStoryboard.isPending ||
-    buildTracks.isPending ||
     addDerived.isPending ||
     resyncVariation.isPending ||
     promoteVariation.isPending ||
@@ -1012,7 +1018,7 @@ export function InfiniteCanvas({
               type="button"
               className="btn px-2 py-1.5 text-xs"
               disabled={selectedGenerateState.disabled}
-              onClick={() => generateSelected.mutate()}
+              onClick={runGenerateSelected}
             >
               {selectedGenerateState.busy ? (
                 <Loader2 size={14} className="animate-spin" />
@@ -1041,15 +1047,6 @@ export function InfiniteCanvas({
         >
           <Plus size={14} />
           {t.newStoryboard}
-        </button>
-        <button
-          type="button"
-          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
-          disabled={busy}
-          onClick={() => buildTracks.mutate()}
-          title={t.buildTracks}
-        >
-          <Layers size={14} />
         </button>
         <button
           type="button"
@@ -1228,7 +1225,7 @@ export function InfiniteCanvas({
                       disabled={nodeGenerateState.disabled}
                       onClick={(e) => {
                         e.stopPropagation();
-                        generate.mutate(node);
+                        runGenerate(node);
                       }}
                     >
                       {nodeGenerateState.busy ? (
@@ -1302,7 +1299,7 @@ export function InfiniteCanvas({
           audioSubmitting={generateAudio.isPending}
           editSubmitting={editImage.isPending}
           onClose={() => setSelected(new Set())}
-          onGenerate={() => generate.mutate(soleNode)}
+          onGenerate={() => runGenerate(soleNode)}
           onGeneratePrompt={() => generatePrompt.mutate(soleNode.refId)}
           onGenerateAudio={() => generateAudio.mutate(soleNode.refId)}
           variationCount={variationCount.get(soleNode.refId) ?? 0}

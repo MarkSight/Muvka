@@ -21,7 +21,7 @@ describe("MediaCandidateStrip preview behavior", () => {
       "utf8",
     );
     const panel = source.slice(
-      source.indexOf("function EpisodeStoryboardsPanel"),
+      source.indexOf("function EpisodeStoryboardTable"),
       source.indexOf("interface Track"),
     );
 

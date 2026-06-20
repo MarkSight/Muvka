@@ -14,13 +14,11 @@ export default function ProductionLoading() {
         <div className="input h-9 w-[32rem] min-w-72 max-w-full shrink opacity-60" />
       </div>
       <div className="flex items-center gap-1 border-b border-edge">
-        {[t.shootingPlan, t.assetList, t.storyboardTable, t.storyboardPanel, t.videoTracks].map(
-          (label, index) => (
-            <span key={label} className={`tab ${index === 0 ? "tab-active" : ""}`}>
-              {label}
-            </span>
-          ),
-        )}
+        {[t.shootingPlan, t.assetList, t.storyboardTable, t.videoTracks].map((label, index) => (
+          <span key={label} className={`tab ${index === 0 ? "tab-active" : ""}`}>
+            {label}
+          </span>
+        ))}
       </div>
       <LoadingPanel label={t.loading} />
     </div>

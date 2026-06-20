@@ -11,8 +11,10 @@ describe("production progressive panels", () => {
   it("keeps storyboard and track subframes visible while their data loads", () => {
     expect(source).toContain("data.isLoading");
     expect(source).toContain("<LoadingPanel label={t.loading}");
-    expect(source).toContain("colSpan={9}");
-    expect(source).toContain("!data.isLoading && rows.length === 0");
+    // The storyboard table renders a full-width skeleton row while loading.
+    expect(source).toContain("colSpan={columnCount}");
+    // Empty states for the storyboard table and the track list.
+    expect(source).toContain("rows.length === 0");
     expect(source).toContain("!data.isLoading && tracks.length === 0");
   });
 });

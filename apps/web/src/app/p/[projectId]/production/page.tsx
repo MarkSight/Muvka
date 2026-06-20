@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ConfirmDialog";
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
@@ -19,7 +20,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, X } from "lucide-react";
 import { useParams } from "next/navigation";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 
 /** What the enlarged-preview overlay shows: the media plus its prompt. */
 interface PreviewItem {
@@ -65,6 +66,13 @@ function isVideoTaskActive(tasks: TaskLike[], trackId: string): boolean {
   });
 }
 
+function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
+  return isEquivalentTaskActive(tasks, {
+    type: "asset_image_generation",
+    relatedObject: { kind: "asset", id: assetId },
+  });
+}
+
 /**
  * The production area. Production state is scoped to one script episode
  * (ScriptEpisode 1:1 production workspace set), so an episode must be
@@ -74,7 +82,7 @@ export default function ProductionPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const [episodeId, setEpisodeId] = useState<string | null>(null);
-  const [active, setActive] = useState("shooting_plan");
+  const [active, setActive] = useState("asset_list");
   useAgentSurfaceOverrides(
     useMemo(
       () => ({
@@ -102,12 +110,14 @@ export default function ProductionPage() {
 
   const selected = rows.find((ep) => ep.id === episodeId);
 
+  // Ordered by the production pipeline: assets feed storyboard images, which
+  // project into video tracks. The shooting plan is a free-form notes workspace
+  // and sits last.
   const tabs = [
-    { kind: "shooting_plan", label: t.shootingPlan },
     { kind: "asset_list", label: t.assetList },
     { kind: "storyboard_table", label: t.storyboardTable },
-    { kind: "storyboard_panel", label: t.storyboardPanel },
     { kind: "video_tracks", label: t.videoTracks },
+    { kind: "shooting_plan", label: t.shootingPlan },
   ];
 
   return (
@@ -129,7 +139,6 @@ export default function ProductionPage() {
             ))}
           </select>
         )}
-        {selected && <ExtractAssetsButton projectId={projectId} episode={selected} />}
       </div>
 
       {episodes.isLoading ? (
@@ -161,10 +170,7 @@ export default function ProductionPage() {
             <EpisodeStoryboardTable projectId={projectId} episodeId={episodeId} />
           )}
           {active === "asset_list" && (
-            <EpisodeAssetsPanel projectId={projectId} episodeId={episodeId} />
-          )}
-          {active === "storyboard_panel" && (
-            <EpisodeStoryboardsPanel projectId={projectId} episodeId={episodeId} />
+            <EpisodeAssetsPanel projectId={projectId} episodeId={episodeId} episode={selected} />
           )}
           {active === "video_tracks" && (
             <EpisodeTracksPanel projectId={projectId} episodeId={episodeId} />
@@ -204,11 +210,25 @@ function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
 }
 
+/** An asset still needs generating when it has no generated/result media yet. */
+function isUngeneratedAsset(asset: Asset): boolean {
+  return asset.generatedImagePath == null && asset.filePath == null;
+}
+
 /** Assets (and their derived versions) used by the selected episode. */
-function EpisodeAssetsPanel({ projectId, episodeId }: { projectId: string; episodeId: string }) {
+function EpisodeAssetsPanel({
+  projectId,
+  episodeId,
+  episode,
+}: {
+  projectId: string;
+  episodeId: string;
+  episode?: EpisodeSummary;
+}) {
   const { t } = useI18n();
   const ratio = useProjectRatio(projectId);
   const queryClient = useQueryClient();
+  const { confirm, dialog } = useConfirm();
   const data = useQuery({
     queryKey: ["episode-assets", projectId, episodeId],
     queryFn: () =>
@@ -217,121 +237,243 @@ function EpisodeAssetsPanel({ projectId, episodeId }: { projectId: string; episo
       ),
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
+  const tasks = useQuery({
+    queryKey: ["tasks", projectId],
+    queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
+  });
+  const invalidate = () =>
+    queryClient.invalidateQueries({ queryKey: ["episode-assets", projectId, episodeId] });
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
       api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["episode-assets", projectId, episodeId] }),
+    onSuccess: invalidate,
+  });
+  const generate = useMutation({
+    mutationFn: (assetIds: string[]) =>
+      api(`/api/projects/${projectId}/assets/generate`, { method: "POST", json: { assetIds } }),
+    onSuccess: invalidate,
   });
 
   const assets = data.data?.assets ?? [];
+  const { selected, toggle, setSelected } = useRowSelection(assets.map((a) => a.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
   const derivedByBase = new Map<string, DerivedAsset[]>();
   for (const d of data.data?.derivedAssets ?? []) {
     derivedByBase.set(d.baseAssetId, [...(derivedByBase.get(d.baseAssetId) ?? []), d]);
   }
   const candidatesByTarget = groupMediaCandidates(data.data?.mediaCandidates ?? []);
+  const taskRows = tasks.data?.tasks ?? [];
 
-  if (assets.length === 0) return <p className="text-sm text-zinc-500">{t.empty}</p>;
+  // "Ungenerated" = an image/clip/audio asset with no result media and no active
+  // image task; this is what the batch shortcut targets.
+  const ungenerated = assets
+    .filter((a) => isUngeneratedAsset(a) && !isAssetImageTaskActive(taskRows, a.id))
+    .map((a) => a.id);
+  const selectedReady = assets.filter(
+    (a) => selected.has(a.id) && !isAssetImageTaskActive(taskRows, a.id),
+  );
+  const selectedIds = selectedReady.map((a) => a.id);
+
+  // First-time generation runs straight through; an overwrite (any target
+  // already has a result) is gated behind a confirm.
+  const runGenerate = async (ids: string[], overwrites: boolean) => {
+    if (ids.length === 0) return;
+    if (overwrites && !(await confirm(t.regenerateConfirm))) return;
+    generate.mutate(ids);
+  };
+
   return (
-    <div className="grid grid-cols-2 gap-3">
-      {assets.map((asset) => (
-        <div key={asset.id} className="panel result-surface flex gap-3 p-3">
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="truncate font-medium text-white">{asset.name}</h3>
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="chip bg-zinc-800 text-zinc-400">{asset.type}</span>
-                <StateChip state={asset.generationState} />
-              </div>
-            </div>
-            {asset.description && <p className="result-content text-xs">{asset.description}</p>}
-            {assetMedia(asset).kind === "audio" && (
-              <MediaPreview
-                projectId={projectId}
-                src={asset.filePath}
-                kind="audio"
-                ratio={ratio}
-                state={asset.generationState}
-              />
-            )}
-            {assetMedia(asset).kind === "image" &&
-              (candidatesByTarget.get(`asset:${asset.id}:image`) ?? []).length > 0 && (
-                <MediaCandidateStrip
-                  projectId={projectId}
-                  candidates={candidatesByTarget.get(`asset:${asset.id}:image`) ?? []}
-                  kind="image"
-                  ratio={ratio}
-                  onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
-                />
-              )}
-            {(derivedByBase.get(asset.id) ?? []).length > 0 && (
-              <div className="border-t border-edge pt-2">
-                <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
-                  {t.derived}
-                </p>
-                {(derivedByBase.get(asset.id) ?? []).map((derived) => (
-                  <div
-                    key={derived.id}
-                    className="flex flex-wrap items-center gap-2 py-1 text-xs text-zinc-300"
-                  >
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {episode && (
+          <ExtractAssetsButton
+            projectId={projectId}
+            episode={episode}
+            disabled={assets.length > 0}
+            disabledHint={t.extractDisabledHint}
+          />
+        )}
+        {assets.length > 0 && (
+          <>
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              disabled={ungenerated.length === 0}
+              onClick={() => setSelected(new Set(ungenerated))}
+            >
+              {t.selectAllUngenerated}
+              {ungenerated.length > 0 ? ` (${ungenerated.length})` : ""}
+            </button>
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              disabled={selected.size === 0}
+              onClick={() => setSelected(new Set())}
+            >
+              {t.clearSelection}
+            </button>
+            <span className="text-xs text-zinc-500">
+              {selected.size} {t.selectedCount}
+            </span>
+            <button
+              type="button"
+              className="btn text-xs"
+              disabled={selectedIds.length === 0 || generate.isPending}
+              onClick={() =>
+                runGenerate(
+                  selectedIds,
+                  selectedReady.some((a) => !isUngeneratedAsset(a)),
+                )
+              }
+            >
+              {generate.isPending && <Loader2 size={12} className="animate-spin" />}
+              {t.generateSelected}
+              {selectedIds.length > 0 ? ` (${selectedIds.length})` : ""}
+            </button>
+          </>
+        )}
+      </div>
+
+      {assets.length === 0 ? (
+        <p className="text-sm text-zinc-500">{t.empty}</p>
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          {assets.map((asset) => {
+            const media = assetMedia(asset);
+            const hasImage = !isUngeneratedAsset(asset);
+            const active =
+              isActiveGenerationState(asset.generationState) ||
+              isAssetImageTaskActive(taskRows, asset.id);
+            const genState = taskButtonState({
+              label: hasImage ? t.regenerate : t.generateImage,
+              activeLabel: t.generating,
+              submittingLabel: t.generating,
+              active,
+              submitting: generate.isPending,
+            });
+            return (
+              <div key={asset.id} className="panel result-surface flex gap-3 p-3">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 shrink-0 accent-accent"
+                        checked={selected.has(asset.id)}
+                        onChange={() => toggle(asset.id)}
+                        aria-label={asset.name}
+                      />
+                      <h3 className="truncate font-medium text-white">{asset.name}</h3>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="chip bg-zinc-800 text-zinc-400">{asset.type}</span>
+                      <StateChip state={asset.generationState} />
+                      {media.kind === "image" && (
+                        <button
+                          type="button"
+                          className="btn-ghost bg-surface px-2 py-1 text-xs"
+                          disabled={genState.disabled}
+                          onClick={() => runGenerate([asset.id], hasImage)}
+                        >
+                          {genState.busy && <Loader2 size={12} className="animate-spin" />}
+                          {genState.label}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {asset.description && (
+                    <p className="result-content text-xs">{asset.description}</p>
+                  )}
+                  {assetMedia(asset).kind === "audio" && (
                     <MediaPreview
                       projectId={projectId}
-                      src={derived.generatedImagePath}
-                      kind="image"
+                      src={asset.filePath}
+                      kind="audio"
                       ratio={ratio}
-                      state={derived.generationState}
-                      alt={derived.name}
-                      className="w-10 shrink-0"
+                      state={asset.generationState}
                     />
-                    <span className="chip bg-zinc-800 text-zinc-400">{derived.kind}</span>
-                    <span className="truncate">{derived.name}</span>
-                    <span className="ml-auto">
-                      <StateChip state={derived.generationState} />
-                    </span>
-                    {(candidatesByTarget.get(`derived_asset:${derived.id}:image`) ?? []).length >
-                      0 && (
-                      <div className="basis-full pl-12">
-                        <MediaCandidateStrip
-                          projectId={projectId}
-                          candidates={
-                            candidatesByTarget.get(`derived_asset:${derived.id}:image`) ?? []
-                          }
-                          kind="image"
-                          ratio={ratio}
-                          onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
-                        />
-                      </div>
+                  )}
+                  {assetMedia(asset).kind === "image" &&
+                    (candidatesByTarget.get(`asset:${asset.id}:image`) ?? []).length > 0 && (
+                      <MediaCandidateStrip
+                        projectId={projectId}
+                        candidates={candidatesByTarget.get(`asset:${asset.id}:image`) ?? []}
+                        kind="image"
+                        ratio={ratio}
+                        onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
+                      />
                     )}
-                  </div>
-                ))}
+                  {(derivedByBase.get(asset.id) ?? []).length > 0 && (
+                    <div className="border-t border-edge pt-2">
+                      <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
+                        {t.derived}
+                      </p>
+                      {(derivedByBase.get(asset.id) ?? []).map((derived) => (
+                        <div
+                          key={derived.id}
+                          className="flex flex-wrap items-center gap-2 py-1 text-xs text-zinc-300"
+                        >
+                          <MediaPreview
+                            projectId={projectId}
+                            src={derived.generatedImagePath}
+                            kind="image"
+                            ratio={ratio}
+                            state={derived.generationState}
+                            alt={derived.name}
+                            className="w-10 shrink-0"
+                          />
+                          <span className="chip bg-zinc-800 text-zinc-400">{derived.kind}</span>
+                          <span className="truncate">{derived.name}</span>
+                          <span className="ml-auto">
+                            <StateChip state={derived.generationState} />
+                          </span>
+                          {(candidatesByTarget.get(`derived_asset:${derived.id}:image`) ?? [])
+                            .length > 0 && (
+                            <div className="basis-full pl-12">
+                              <MediaCandidateStrip
+                                projectId={projectId}
+                                candidates={
+                                  candidatesByTarget.get(`derived_asset:${derived.id}:image`) ?? []
+                                }
+                                kind="image"
+                                ratio={ratio}
+                                onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {assetMedia(asset).kind !== "audio" && (
+                  <MediaPreview
+                    projectId={projectId}
+                    src={assetMedia(asset).src}
+                    kind={assetMedia(asset).kind}
+                    ratio={ratio}
+                    state={asset.generationState}
+                    alt={asset.name}
+                    className="w-20 shrink-0"
+                    onClick={
+                      assetMedia(asset).src
+                        ? () =>
+                            setPreview({
+                              kind: assetMedia(asset).kind,
+                              src: assetMedia(asset).src as string,
+                              title: asset.name,
+                              prompt: asset.description,
+                            })
+                        : undefined
+                    }
+                  />
+                )}
               </div>
-            )}
-          </div>
-          {assetMedia(asset).kind !== "audio" && (
-            <MediaPreview
-              projectId={projectId}
-              src={assetMedia(asset).src}
-              kind={assetMedia(asset).kind}
-              ratio={ratio}
-              state={asset.generationState}
-              alt={asset.name}
-              className="w-20 shrink-0"
-              onClick={
-                assetMedia(asset).src
-                  ? () =>
-                      setPreview({
-                        kind: assetMedia(asset).kind,
-                        src: assetMedia(asset).src as string,
-                        title: asset.name,
-                        prompt: asset.description,
-                      })
-                  : undefined
-              }
-            />
-          )}
+            );
+          })}
         </div>
-      ))}
+      )}
       {preview && (
         <MediaLightbox
           projectId={projectId}
@@ -340,6 +482,7 @@ function EpisodeAssetsPanel({ projectId, episodeId }: { projectId: string; episo
           onClose={() => setPreview(null)}
         />
       )}
+      {dialog}
     </div>
   );
 }
@@ -373,170 +516,13 @@ interface StoryboardAssetLink {
   order: number;
 }
 
-/** Structured storyboard rows rendered as the actual shot table. */
+/**
+ * The episode's storyboard shots as a structured table with inline
+ * operations: batch selection, per-row image/repaint + audio generation,
+ * and media-candidate pickers. One surface for both reviewing the shot
+ * breakdown and producing it.
+ */
 function EpisodeStoryboardTable({
-  projectId,
-  episodeId,
-}: {
-  projectId: string;
-  episodeId: string;
-}) {
-  const { t } = useI18n();
-  const ratio = useProjectRatio(projectId);
-  const data = useQuery({
-    queryKey: ["episode-storyboard-table", projectId, episodeId],
-    queryFn: () =>
-      api<{ storyboards: StoryboardRow[]; storyboardAssets: StoryboardAssetLink[] }>(
-        `/api/projects/${projectId}/storyboards?scriptEpisodeId=${episodeId}`,
-      ),
-    refetchInterval: activeOnlyQueryRefetchInterval(5000),
-  });
-  const assetsQ = useQuery({
-    queryKey: ["episode-assets", projectId, episodeId],
-    queryFn: () =>
-      api<{ assets: Asset[]; derivedAssets: DerivedAsset[] }>(
-        `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeId}`,
-      ),
-    refetchInterval: activeOnlyQueryRefetchInterval(5000),
-  });
-
-  const rows = data.data?.storyboards ?? [];
-  const assetCatalog = buildAssetMentionCatalog(
-    assetsQ.data?.assets ?? [],
-    assetsQ.data?.derivedAssets ?? [],
-  );
-  const linksByStoryboard = new Map<string, StoryboardAssetLink[]>();
-  for (const link of data.data?.storyboardAssets ?? []) {
-    linksByStoryboard.set(link.storyboardId, [
-      ...(linksByStoryboard.get(link.storyboardId) ?? []),
-      link,
-    ]);
-  }
-  const [preview, setPreview] = useState<PreviewItem | null>(null);
-
-  if (data.isLoading) {
-    return (
-      <div className="overflow-hidden border border-edge bg-panel">
-        <div className="max-h-[calc(100vh-220px)] overflow-auto">
-          <table className="compact-table w-full min-w-[1120px] border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-zinc-950 text-zinc-400">
-              <tr className="border-b border-edge">
-                <th className="w-20 px-3 py-2 font-medium">{t.storyboardPanel}</th>
-                <th className="w-20 px-3 py-2 font-medium">{t.storyboardScene}</th>
-                <th className="w-16 px-3 py-2 font-medium">{t.duration}</th>
-                <th className="w-24 px-3 py-2 font-medium">{t.shotSize}</th>
-                <th className="w-24 px-3 py-2 font-medium">{t.cameraMovement}</th>
-                <th className="px-3 py-2 font-medium">{t.visualPrompt}</th>
-                <th className="w-64 px-3 py-2 font-medium">{t.dialogue}</th>
-                <th className="w-20 px-3 py-2 font-medium">{t.assets}</th>
-                <th className="w-24 px-3 py-2 font-medium">{t.status}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td colSpan={9} className="p-0">
-                  <LoadingPanel label={t.loading} className="min-h-40 border-0" />
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    );
-  }
-
-  if (rows.length === 0) return <p className="text-sm text-zinc-500">{t.empty}</p>;
-
-  return (
-    <>
-      <div className="overflow-hidden border border-edge bg-panel">
-        <div className="max-h-[calc(100vh-220px)] overflow-auto">
-          <table className="compact-table w-full min-w-[1120px] border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-zinc-950 text-zinc-400">
-              <tr className="border-b border-edge">
-                <th className="w-20 px-3 py-2 font-medium">{t.storyboardPanel}</th>
-                <th className="w-20 px-3 py-2 font-medium">{t.storyboardScene}</th>
-                <th className="w-16 px-3 py-2 font-medium">{t.duration}</th>
-                <th className="w-24 px-3 py-2 font-medium">{t.shotSize}</th>
-                <th className="w-24 px-3 py-2 font-medium">{t.cameraMovement}</th>
-                <th className="px-3 py-2 font-medium">{t.visualPrompt}</th>
-                <th className="w-64 px-3 py-2 font-medium">{t.dialogue}</th>
-                <th className="w-20 px-3 py-2 font-medium">{t.assets}</th>
-                <th className="w-24 px-3 py-2 font-medium">{t.status}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-edge">
-              {rows.map((row) => (
-                <tr key={row.id} className="align-top text-zinc-300">
-                  <td className="px-3 py-2">
-                    <MediaPreview
-                      projectId={projectId}
-                      src={row.imagePath}
-                      kind="image"
-                      ratio={ratio}
-                      state={row.generationState}
-                      className="w-16"
-                      onClick={
-                        row.imagePath
-                          ? () =>
-                              setPreview({
-                                kind: "image",
-                                src: row.imagePath as string,
-                                title: `${row.sceneNo}-${row.order + 1}`,
-                                prompt: row.visualPrompt,
-                              })
-                          : undefined
-                      }
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <span className="chip bg-zinc-800 text-zinc-300">
-                      {row.sceneNo}-{row.order + 1}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2 text-zinc-400">{row.durationSec}s</td>
-                  <td className="px-3 py-2 text-zinc-400">
-                    {shotSizeLabel(row.videoDesc?.shotSize, t)}
-                  </td>
-                  <td className="px-3 py-2 text-zinc-400">
-                    {cameraMovementLabel(row.videoDesc?.cameraMovement, t)}
-                  </td>
-                  <td className="px-3 py-2 leading-5">
-                    <AssetMentionText
-                      text={row.visualPrompt || row.videoDesc?.characterAction || t.empty}
-                      catalog={assetCatalog}
-                    />
-                  </td>
-                  <td className="px-3 py-2 leading-5 text-zinc-400">{row.subtitle || t.empty}</td>
-                  <td className="px-3 py-2">
-                    <AssetRefChips
-                      links={linksByStoryboard.get(row.id) ?? []}
-                      catalog={assetCatalog}
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <StateChip state={row.generationState} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      {preview && (
-        <MediaLightbox
-          projectId={projectId}
-          ratio={ratio}
-          item={preview}
-          onClose={() => setPreview(null)}
-        />
-      )}
-    </>
-  );
-}
-
-/** The selected episode's storyboard rows with their ordered asset links. */
-function EpisodeStoryboardsPanel({
   projectId,
   episodeId,
 }: {
@@ -547,7 +533,7 @@ function EpisodeStoryboardsPanel({
   const ratio = useProjectRatio(projectId);
   const queryClient = useQueryClient();
   const data = useQuery({
-    queryKey: ["episode-storyboards", projectId, episodeId],
+    queryKey: ["episode-storyboard-table", projectId, episodeId],
     queryFn: () =>
       api<{
         storyboards: StoryboardRow[];
@@ -556,13 +542,24 @@ function EpisodeStoryboardsPanel({
       }>(`/api/projects/${projectId}/storyboards?scriptEpisodeId=${episodeId}`),
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
+  const assetsQ = useQuery({
+    queryKey: ["episode-assets", projectId, episodeId],
+    queryFn: () =>
+      api<{ assets: Asset[]; derivedAssets: DerivedAsset[] }>(
+        `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeId}`,
+      ),
+    refetchInterval: activeOnlyQueryRefetchInterval(5000),
+  });
   const tasks = useQuery({
     queryKey: ["tasks", projectId],
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
+  const { confirm, dialog } = useConfirm();
   const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["episode-storyboards", projectId, episodeId] });
+    queryClient.invalidateQueries({
+      queryKey: ["episode-storyboard-table", projectId, episodeId],
+    });
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
       api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
@@ -588,14 +585,6 @@ function EpisodeStoryboardsPanel({
   const rows = data.data?.storyboards ?? [];
   const { selected, toggle, setSelected } = useRowSelection(rows.map((r) => r.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
-  const assetsQ = useQuery({
-    queryKey: ["episode-assets", projectId, episodeId],
-    queryFn: () =>
-      api<{ assets: Asset[]; derivedAssets: DerivedAsset[] }>(
-        `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeId}`,
-      ),
-    refetchInterval: activeOnlyQueryRefetchInterval(5000),
-  });
   const assetCatalog = buildAssetMentionCatalog(
     assetsQ.data?.assets ?? [],
     assetsQ.data?.derivedAssets ?? [],
@@ -610,174 +599,264 @@ function EpisodeStoryboardsPanel({
   const candidatesByTarget = groupMediaCandidates(data.data?.mediaCandidates ?? []);
   const taskRows = tasks.data?.tasks ?? [];
 
-  // "Ungenerated" = no image yet; this is what the batch shortcut targets.
-  const ungenerated = rows
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  // Image and audio are two independent jobs, so each gets its own
+  // "ungenerated" set. Image = no frame yet; audio = has a dialogue line but no
+  // clip yet. Active rows are excluded so the shortcut never re-queues a run.
+  const imageUngenerated = rows
     .filter((r) => !r.imagePath && !isStoryboardImageTaskActive(taskRows, r.id))
     .map((r) => r.id);
-  const selectedIds = rows.filter((r) => selected.has(r.id)).map((r) => r.id);
-  const selectedImageIds = selectedIds.filter((id) => !isStoryboardImageTaskActive(taskRows, id));
-  const selectedAudioIds = selectedIds.filter((id) => !isTtsTaskActive(taskRows, id));
-  const audioBatchState = taskButtonState({
-    label: t.generateAudio,
-    activeLabel: t.generating,
-    submittingLabel: t.generating,
-    disabled: selectedAudioIds.length === 0,
-    active: selectedIds.length > 0 && selectedAudioIds.length === 0,
-    submitting: generateAudio.isPending,
-  });
+  const audioUngenerated = rows
+    .filter((r) => r.subtitle?.trim() && !r.audioPath && !isTtsTaskActive(taskRows, r.id))
+    .map((r) => r.id);
+  const selectedRows = rows.filter((r) => selected.has(r.id));
+  const selectedImageIds = selectedRows
+    .filter((r) => !isStoryboardImageTaskActive(taskRows, r.id))
+    .map((r) => r.id);
+  const selectedAudioIds = selectedRows
+    .filter((r) => r.subtitle?.trim() && !isTtsTaskActive(taskRows, r.id))
+    .map((r) => r.id);
+  const allSelected = rows.length > 0 && selected.size === rows.length;
+
+  // First-time generation runs straight through; an overwrite (any selected row
+  // already has that media) is gated behind a confirm.
+  const runImages = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const overwrites = ids.some((id) => byId.get(id)?.imagePath);
+    if (overwrites && !(await confirm(t.regenerateConfirm))) return;
+    generateImages.mutate(ids);
+  };
+  const runAudio = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const overwrites = ids.some((id) => byId.get(id)?.audioPath);
+    if (overwrites && !(await confirm(t.regenerateConfirm))) return;
+    generateAudio.mutate(ids);
+  };
+
+  const columnCount = 11;
+  const header = (
+    <thead className="sticky top-0 z-10 bg-zinc-950 text-zinc-400">
+      <tr className="border-b border-edge">
+        <th className="w-8 px-3 py-2">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-accent"
+            checked={allSelected}
+            onChange={() => setSelected(new Set(allSelected ? [] : rows.map((r) => r.id)))}
+            aria-label={t.selectAllUngenerated}
+          />
+        </th>
+        <th className="w-20 px-3 py-2 font-medium">{t.storyboardPanel}</th>
+        <th className="w-20 px-3 py-2 font-medium">{t.storyboardScene}</th>
+        <th className="w-16 px-3 py-2 font-medium">{t.duration}</th>
+        <th className="w-24 px-3 py-2 font-medium">{t.shotSize}</th>
+        <th className="w-24 px-3 py-2 font-medium">{t.cameraMovement}</th>
+        <th className="px-3 py-2 font-medium">{t.visualPrompt}</th>
+        <th className="w-64 px-3 py-2 font-medium">{t.dialogue}</th>
+        <th className="w-20 px-3 py-2 font-medium">{t.assets}</th>
+        <th className="w-24 px-3 py-2 font-medium">{t.status}</th>
+        <th className="w-44 px-3 py-2 font-medium" />
+      </tr>
+    </thead>
+  );
+
+  if (data.isLoading) {
+    return (
+      <div className="overflow-hidden border border-edge bg-panel">
+        <div className="max-h-[calc(100vh-260px)] overflow-auto">
+          <table className="compact-table w-full min-w-[1280px] border-collapse text-left text-xs">
+            {header}
+            <tbody>
+              <tr>
+                <td colSpan={columnCount} className="p-0">
+                  <LoadingPanel label={t.loading} className="min-h-40 border-0" />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  if (rows.length === 0) return <p className="text-sm text-zinc-500">{t.empty}</p>;
 
   return (
     <div className="space-y-3">
-      <BatchToolbar
-        count={selectedImageIds.length}
-        ungeneratedCount={ungenerated.length}
-        busy={generateImages.isPending || generateAudio.isPending}
-        onSelectUngenerated={() => setSelected(new Set(ungenerated))}
+      <StoryboardBatchToolbar
+        selectedCount={selected.size}
+        imageActionCount={selectedImageIds.length}
+        audioActionCount={selectedAudioIds.length}
+        imageUngeneratedCount={imageUngenerated.length}
+        audioUngeneratedCount={audioUngenerated.length}
+        imageBusy={generateImages.isPending}
+        audioBusy={generateAudio.isPending}
+        onSelectImageUngenerated={() => setSelected(new Set(imageUngenerated))}
+        onSelectAudioUngenerated={() => setSelected(new Set(audioUngenerated))}
         onClear={() => setSelected(new Set())}
-        onGenerate={() => generateImages.mutate(selectedImageIds)}
-        extra={
-          <button
-            type="button"
-            className="btn-ghost text-xs"
-            disabled={audioBatchState.disabled}
-            onClick={() => generateAudio.mutate(selectedAudioIds)}
-          >
-            {audioBatchState.busy && <Loader2 size={12} className="animate-spin" />}
-            {audioBatchState.label}
-          </button>
-        }
+        onGenerateImages={() => runImages(selectedImageIds)}
+        onGenerateAudio={() => runAudio(selectedAudioIds)}
       />
-      {data.isLoading && <LoadingPanel label={t.loading} />}
-      {!data.isLoading && rows.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
-      {!data.isLoading && (
-        <div className="panel result-surface result-structured divide-y divide-edge">
-          {rows.map((row) => {
-            const imageActive =
-              isActiveGenerationState(row.generationState) ||
-              isStoryboardImageTaskActive(taskRows, row.id);
-            const audioActive =
-              isActiveGenerationState(row.audioState) || isTtsTaskActive(taskRows, row.id);
-            const imageState = taskButtonState({
-              label: row.imagePath ? t.repaint : t.generateImage,
-              activeLabel: t.generating,
-              submittingLabel: t.generating,
-              active: imageActive,
-              submitting: generateImages.isPending,
-            });
-            const audioState = taskButtonState({
-              label: t.generateAudio,
-              activeLabel: t.generating,
-              submittingLabel: t.generating,
-              disabled: !row.subtitle?.trim(),
-              active: audioActive,
-              submitting: generateAudio.isPending,
-            });
-            return (
-              <div
-                key={row.id}
-                className="grid grid-cols-[auto_3.5rem_1fr] gap-3 px-3 py-3 text-sm"
-              >
-                <input
-                  type="checkbox"
-                  className="mt-1 h-4 w-4 shrink-0 accent-accent"
-                  checked={selected.has(row.id)}
-                  onChange={() => toggle(row.id)}
-                  aria-label={`${row.sceneNo}-${row.order + 1}`}
-                />
-                <MediaPreview
-                  projectId={projectId}
-                  src={row.imagePath}
-                  kind="image"
-                  ratio={ratio}
-                  state={row.generationState}
-                  className="w-14"
-                  onClick={
-                    row.imagePath
-                      ? () =>
-                          setPreview({
-                            kind: "image",
-                            src: row.imagePath as string,
-                            title: `${row.sceneNo}-${row.order + 1}`,
-                            prompt: row.visualPrompt,
-                          })
-                      : undefined
-                  }
-                />
-                <div className="min-w-0 space-y-2">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="chip bg-zinc-800 text-zinc-400">
-                      {row.sceneNo}-{row.order + 1}
-                    </span>
-                    <span className="flex-1 truncate text-zinc-300" title={row.visualPrompt}>
-                      <AssetMentionText
-                        text={row.visualPrompt || row.subtitle || t.empty}
-                        catalog={assetCatalog}
-                      />
-                    </span>
-                    <AssetRefChips
-                      links={linksByStoryboard.get(row.id) ?? []}
-                      catalog={assetCatalog}
-                    />
-                    <span className="text-xs text-zinc-500">
-                      {t.duration}: {row.durationSec}s
-                    </span>
-                    <StateChip state={row.generationState} />
-                    <div className="ml-auto flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        className="btn-ghost bg-surface px-2 py-1 text-xs"
-                        disabled={imageState.disabled}
-                        onClick={() => generateImages.mutate([row.id])}
-                      >
-                        {imageState.busy && <Loader2 size={12} className="animate-spin" />}
-                        {imageState.label}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-ghost bg-surface px-2 py-1 text-xs"
-                        disabled={audioState.disabled}
-                        title={row.subtitle?.trim() ? undefined : t.empty}
-                        onClick={() => generateAudio.mutate([row.id])}
-                      >
-                        {audioState.busy && <Loader2 size={12} className="animate-spin" />}
-                        {audioState.label}
-                      </button>
-                    </div>
-                  </div>
-                  {(candidatesByTarget.get(`storyboard:${row.id}:image`) ?? []).length > 0 && (
-                    <MediaCandidateStrip
-                      projectId={projectId}
-                      candidates={candidatesByTarget.get(`storyboard:${row.id}:image`) ?? []}
-                      kind="image"
-                      ratio={ratio}
-                      size="sm"
-                      onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
-                      onPreview={(candidate) =>
-                        setPreview({
-                          kind: "image",
-                          src: candidate.filePath as string,
-                          title: `${row.sceneNo}-${row.order + 1}`,
-                          prompt: row.visualPrompt,
-                        })
-                      }
-                    />
-                  )}
-                  {((candidatesByTarget.get(`storyboard:${row.id}:audio`) ?? []).length > 0 ||
-                    row.audioPath) && (
-                    <MediaCandidateStrip
-                      projectId={projectId}
-                      candidates={candidatesByTarget.get(`storyboard:${row.id}:audio`) ?? []}
-                      kind="audio"
-                      ratio={ratio}
-                      onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
-                    />
-                  )}
-                </div>
-              </div>
-            );
-          })}
+      <div className="overflow-hidden border border-edge bg-panel">
+        <div className="max-h-[calc(100vh-260px)] overflow-auto">
+          <table className="compact-table w-full min-w-[1280px] border-collapse text-left text-xs">
+            {header}
+            <tbody className="divide-y divide-edge">
+              {rows.map((row) => {
+                const links = linksByStoryboard.get(row.id) ?? [];
+                const imageCandidates = candidatesByTarget.get(`storyboard:${row.id}:image`) ?? [];
+                const audioCandidates = candidatesByTarget.get(`storyboard:${row.id}:audio`) ?? [];
+                const imageActive =
+                  isActiveGenerationState(row.generationState) ||
+                  isStoryboardImageTaskActive(taskRows, row.id);
+                const audioActive =
+                  isActiveGenerationState(row.audioState) || isTtsTaskActive(taskRows, row.id);
+                const imageState = taskButtonState({
+                  label: row.imagePath ? t.repaint : t.generateImage,
+                  activeLabel: t.generating,
+                  submittingLabel: t.generating,
+                  active: imageActive,
+                  submitting: generateImages.isPending,
+                });
+                const audioState = taskButtonState({
+                  label: t.generateAudio,
+                  activeLabel: t.generating,
+                  submittingLabel: t.generating,
+                  disabled: !row.subtitle?.trim(),
+                  active: audioActive,
+                  submitting: generateAudio.isPending,
+                });
+                const hasStrip =
+                  imageCandidates.length > 0 ||
+                  audioCandidates.length > 0 ||
+                  Boolean(row.audioPath);
+                return (
+                  <Fragment key={row.id}>
+                    <tr className="align-top text-zinc-300">
+                      <td className="px-3 py-2">
+                        <input
+                          type="checkbox"
+                          className="mt-1 h-4 w-4 accent-accent"
+                          checked={selected.has(row.id)}
+                          onChange={() => toggle(row.id)}
+                          aria-label={`${row.sceneNo}-${row.order + 1}`}
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <MediaPreview
+                          projectId={projectId}
+                          src={row.imagePath}
+                          kind="image"
+                          ratio={ratio}
+                          state={row.generationState}
+                          className="w-16"
+                          onClick={
+                            row.imagePath
+                              ? () =>
+                                  setPreview({
+                                    kind: "image",
+                                    src: row.imagePath as string,
+                                    title: `${row.sceneNo}-${row.order + 1}`,
+                                    prompt: row.visualPrompt,
+                                  })
+                              : undefined
+                          }
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <span className="chip bg-zinc-800 text-zinc-300">
+                          {row.sceneNo}-{row.order + 1}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-zinc-400">{row.durationSec}s</td>
+                      <td className="px-3 py-2 text-zinc-400">
+                        {shotSizeLabel(row.videoDesc?.shotSize, t)}
+                      </td>
+                      <td className="px-3 py-2 text-zinc-400">
+                        {cameraMovementLabel(row.videoDesc?.cameraMovement, t)}
+                      </td>
+                      <td className="px-3 py-2 leading-5">
+                        <AssetMentionText
+                          text={row.visualPrompt || row.videoDesc?.characterAction || t.empty}
+                          catalog={assetCatalog}
+                        />
+                      </td>
+                      <td className="px-3 py-2 leading-5 text-zinc-400">
+                        {row.subtitle || t.empty}
+                      </td>
+                      <td className="px-3 py-2">
+                        <AssetRefChips links={links} catalog={assetCatalog} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <StateChip state={row.generationState} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            className="btn-ghost bg-surface px-2 py-1 text-xs"
+                            disabled={imageState.disabled}
+                            onClick={() => runImages([row.id])}
+                          >
+                            {imageState.busy && <Loader2 size={12} className="animate-spin" />}
+                            {imageState.label}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost bg-surface px-2 py-1 text-xs"
+                            disabled={audioState.disabled}
+                            title={row.subtitle?.trim() ? undefined : t.empty}
+                            onClick={() => runAudio([row.id])}
+                          >
+                            {audioState.busy && <Loader2 size={12} className="animate-spin" />}
+                            {audioState.label}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                    {hasStrip && (
+                      <tr className="bg-zinc-950/40 text-zinc-300">
+                        <td />
+                        <td colSpan={columnCount - 1} className="px-3 pb-3">
+                          <div className="space-y-2">
+                            {imageCandidates.length > 0 && (
+                              <MediaCandidateStrip
+                                projectId={projectId}
+                                candidates={imageCandidates}
+                                kind="image"
+                                ratio={ratio}
+                                size="sm"
+                                onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
+                                onPreview={(candidate) =>
+                                  setPreview({
+                                    kind: "image",
+                                    src: candidate.filePath as string,
+                                    title: `${row.sceneNo}-${row.order + 1}`,
+                                    prompt: row.visualPrompt,
+                                  })
+                                }
+                              />
+                            )}
+                            {(audioCandidates.length > 0 || row.audioPath) && (
+                              <MediaCandidateStrip
+                                projectId={projectId}
+                                candidates={audioCandidates}
+                                kind="audio"
+                                ratio={ratio}
+                                onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
+                              />
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
       {preview && (
         <MediaLightbox
           projectId={projectId}
@@ -786,6 +865,7 @@ function EpisodeStoryboardsPanel({
           onClose={() => setPreview(null)}
         />
       )}
+      {dialog}
     </div>
   );
 }
@@ -801,6 +881,8 @@ interface Track {
   selectedCandidateId: string | null;
   failureReason: string | null;
   storyboardImagePath: string | null;
+  /** When the source storyboard was last updated (for stale-video detection). */
+  storyboardUpdatedAt: number | null;
 }
 
 interface Candidate {
@@ -836,17 +918,9 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
 
+  const { confirm, dialog } = useConfirm();
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ["episode-tracks", projectId, episodeId] });
-
-  const build = useMutation({
-    mutationFn: () =>
-      api(`/api/projects/${projectId}/tracks`, {
-        method: "POST",
-        json: { scriptEpisodeId: episodeId },
-      }),
-    onSuccess: invalidate,
-  });
 
   const generatePrompt = useMutation({
     mutationFn: (trackIds: string[]) =>
@@ -904,24 +978,20 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const selectedVideoIds = tracks
     .filter((tr) => selected.has(tr.id) && tr.prompt && !trackBusy(tr))
     .map((tr) => tr.id);
-  const buildState = taskButtonState({
-    label: t.buildTracks,
-    submittingLabel: t.generating,
-    submitting: build.isPending,
-  });
+  const trackById = new Map(tracks.map((tr) => [tr.id, tr]));
+
+  // First-time video generation runs straight through; regenerating over an
+  // already-chosen take is gated behind a confirm.
+  const runVideos = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const overwrites = ids.some((id) => trackById.get(id)?.selectedCandidateId);
+    if (overwrites && !(await confirm(t.regenerateConfirm))) return;
+    generate.mutate(ids);
+  };
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
         <h2 className="text-sm font-medium text-white">{t.videoTracks}</h2>
-        <button
-          type="button"
-          className="btn ml-auto"
-          disabled={buildState.disabled}
-          onClick={() => build.mutate()}
-        >
-          {buildState.busy && <Loader2 size={13} className="animate-spin" />}
-          {buildState.label}
-        </button>
       </div>
       {tracks.length > 0 && (
         <VideoTrackBatchToolbar
@@ -936,11 +1006,13 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           onSelectVideoUngenerated={() => setSelected(new Set(videoUngenerated))}
           onClear={() => setSelected(new Set())}
           onGeneratePrompts={() => generatePrompt.mutate(selectedPromptIds)}
-          onGenerateVideos={() => generate.mutate(selectedVideoIds)}
+          onGenerateVideos={() => runVideos(selectedVideoIds)}
         />
       )}
       {data.isLoading && <LoadingPanel label={t.loading} />}
-      {!data.isLoading && tracks.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
+      {!data.isLoading && tracks.length === 0 && (
+        <p className="text-sm text-zinc-500">{t.tracksAppearFromStoryboards}</p>
+      )}
       {!data.isLoading &&
         tracks.map((track) => {
           const trackCands = candidatesByTrack.get(track.id) ?? [];
@@ -971,6 +1043,13 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
             active: videoActive,
             submitting: generate.isPending,
           });
+          // The chosen take is stale when the source storyboard image was
+          // repainted after the take was produced — regenerate to refresh.
+          const videoStale =
+            !!resultVideo &&
+            track.storyboardUpdatedAt != null &&
+            resultVideo.createdAt != null &&
+            track.storyboardUpdatedAt > resultVideo.createdAt;
           return (
             <div key={track.id} className="panel result-surface result-structured flex gap-3 p-3">
               <input
@@ -1020,11 +1099,16 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     {promptState.busy && <Loader2 size={12} className="animate-spin" />}
                     {promptState.label}
                   </button>
+                  {videoStale && (
+                    <span className="text-xs text-amber-400" title={t.sourceImageUpdated}>
+                      {t.sourceImageUpdated}
+                    </span>
+                  )}
                   <button
                     type="button"
                     className="btn"
                     disabled={videoState.disabled}
-                    onClick={() => generate.mutate([track.id])}
+                    onClick={() => runVideos([track.id])}
                   >
                     {videoState.busy && <Loader2 size={12} className="animate-spin" />}
                     {videoState.label}
@@ -1076,6 +1160,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           onClose={() => setPreview(null)}
         />
       )}
+      {dialog}
     </div>
   );
 }
@@ -1172,6 +1257,106 @@ function VideoTrackBatchToolbar({
   );
 }
 
+/**
+ * Storyboard batch bar. Image and audio are separate jobs, so each has its own
+ * "select ungenerated" shortcut + count and its own generate action; the two
+ * never share a selection meaning.
+ */
+function StoryboardBatchToolbar({
+  selectedCount,
+  imageActionCount,
+  audioActionCount,
+  imageUngeneratedCount,
+  audioUngeneratedCount,
+  imageBusy,
+  audioBusy,
+  onSelectImageUngenerated,
+  onSelectAudioUngenerated,
+  onClear,
+  onGenerateImages,
+  onGenerateAudio,
+}: {
+  selectedCount: number;
+  imageActionCount: number;
+  audioActionCount: number;
+  imageUngeneratedCount: number;
+  audioUngeneratedCount: number;
+  imageBusy: boolean;
+  audioBusy: boolean;
+  onSelectImageUngenerated: () => void;
+  onSelectAudioUngenerated: () => void;
+  onClear: () => void;
+  onGenerateImages: () => void;
+  onGenerateAudio: () => void;
+}) {
+  const { t } = useI18n();
+  const imageState = taskButtonState({
+    label: `${t.generateSelectedImages}${imageActionCount > 0 ? ` (${imageActionCount})` : ""}`,
+    activeLabel: t.generating,
+    submittingLabel: t.generating,
+    disabled: imageActionCount === 0,
+    submitting: imageBusy,
+  });
+  const audioState = taskButtonState({
+    label: `${t.generateSelectedAudio}${audioActionCount > 0 ? ` (${audioActionCount})` : ""}`,
+    activeLabel: t.generating,
+    submittingLabel: t.generating,
+    disabled: audioActionCount === 0,
+    submitting: audioBusy,
+  });
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        className="btn-ghost text-xs"
+        disabled={imageUngeneratedCount === 0}
+        onClick={onSelectImageUngenerated}
+      >
+        {t.selectUngeneratedImages}
+        {imageUngeneratedCount > 0 ? ` (${imageUngeneratedCount})` : ""}
+      </button>
+      <button
+        type="button"
+        className="btn-ghost text-xs"
+        disabled={audioUngeneratedCount === 0}
+        onClick={onSelectAudioUngenerated}
+      >
+        {t.selectUngeneratedAudio}
+        {audioUngeneratedCount > 0 ? ` (${audioUngeneratedCount})` : ""}
+      </button>
+      <button
+        type="button"
+        className="btn-ghost text-xs"
+        disabled={selectedCount === 0}
+        onClick={onClear}
+      >
+        {t.clearSelection}
+      </button>
+      <span className="ml-auto text-xs text-zinc-500">
+        {selectedCount} {t.selectedCount}
+      </span>
+      <button
+        type="button"
+        className="btn-ghost bg-surface text-xs"
+        disabled={imageState.disabled}
+        onClick={onGenerateImages}
+      >
+        {imageState.busy && <Loader2 size={12} className="animate-spin" />}
+        {imageState.label}
+      </button>
+      <button
+        type="button"
+        className="btn text-xs"
+        disabled={audioState.disabled}
+        onClick={onGenerateAudio}
+      >
+        {audioState.busy && <Loader2 size={12} className="animate-spin" />}
+        {audioState.label}
+      </button>
+    </div>
+  );
+}
+
 function buildAssetMentionCatalog(
   assets: Asset[],
   derivedAssets: DerivedAsset[],
@@ -1255,63 +1440,6 @@ function useRowSelection(allIds: string[]) {
       return next;
     });
   return { selected, toggle, setSelected };
-}
-
-/** Batch action bar: select-all-ungenerated / clear / generate the selection. */
-function BatchToolbar({
-  count,
-  ungeneratedCount,
-  busy,
-  onSelectUngenerated,
-  onClear,
-  onGenerate,
-  extra,
-}: {
-  count: number;
-  ungeneratedCount: number;
-  busy: boolean;
-  onSelectUngenerated: () => void;
-  onClear: () => void;
-  onGenerate: () => void;
-  extra?: ReactNode;
-}) {
-  const { t } = useI18n();
-  const generateState = taskButtonState({
-    label: `${t.generateSelected}${count > 0 ? ` (${count})` : ""}`,
-    activeLabel: t.generating,
-    submittingLabel: t.generating,
-    disabled: count === 0,
-    submitting: busy,
-  });
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <button
-        type="button"
-        className="btn-ghost text-xs"
-        disabled={ungeneratedCount === 0}
-        onClick={onSelectUngenerated}
-      >
-        {t.selectAllUngenerated}
-        {ungeneratedCount > 0 ? ` (${ungeneratedCount})` : ""}
-      </button>
-      <button type="button" className="btn-ghost text-xs" disabled={count === 0} onClick={onClear}>
-        {t.clearSelection}
-      </button>
-      <span className="ml-auto text-xs text-zinc-500">
-        {count} {t.selectedCount}
-      </span>
-      {extra}
-      <button
-        type="button"
-        className="btn text-xs"
-        disabled={generateState.disabled}
-        onClick={onGenerate}
-      >
-        {generateState.busy && <Loader2 size={12} className="animate-spin" />}
-        {generateState.label}
-      </button>
-    </div>
-  );
 }
 
 /** Enlarged-preview overlay: the full image/video with its prompt below. */
@@ -1400,9 +1528,14 @@ function AssetRefChips({
 function ExtractAssetsButton({
   projectId,
   episode,
+  disabled = false,
+  disabledHint,
 }: {
   projectId: string;
   episode: EpisodeSummary;
+  /** Once assets exist, re-extraction is an explicit agent action — disable. */
+  disabled?: boolean;
+  disabledHint?: string;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -1436,7 +1569,8 @@ function ExtractAssetsButton({
     <button
       type="button"
       className="btn shrink-0 whitespace-nowrap"
-      disabled={state.disabled}
+      disabled={state.disabled || disabled}
+      title={disabled ? disabledHint : undefined}
       onClick={() => extract.mutate()}
     >
       {state.busy && <Loader2 size={13} className="animate-spin" />}
