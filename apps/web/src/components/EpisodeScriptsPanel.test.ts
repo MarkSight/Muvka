@@ -13,7 +13,12 @@ describe("EpisodeScriptsPanel", () => {
       content: "old script",
     };
 
-    expect(episodeEditorKey({ ...base, version: 1 })).toBe("ep_1-1");
-    expect(episodeEditorKey({ ...base, version: 2, content: "new script" })).toBe("ep_1-2");
+    // Bind to a variable so the extra `content` field doesn't trip TS's
+    // object-literal excess-property check; the point is that content can
+    // differ while the key stays version-scoped.
+    const v1 = { ...base, version: 1 };
+    const v2 = { ...base, version: 2, content: "new script" };
+    expect(episodeEditorKey(v1)).toBe("ep_1-1");
+    expect(episodeEditorKey(v2)).toBe("ep_1-2");
   });
 });
