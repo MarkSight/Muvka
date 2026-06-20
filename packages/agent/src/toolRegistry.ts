@@ -1,3 +1,4 @@
+import { StoryboardRowInputSchema, storyboardRowInputToWriteRow } from "@markartland/shared";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { type SkillSource, buildInvokeSkillTool, buildReadSkillResourceTool } from "./skills.js";
@@ -61,7 +62,11 @@ export class ToolRegistry {
   /** Stable serialization — same input always yields the same JSON (cache!). */
   serialize(policy?: ToolVisibilityPolicy): SerializedTool[] {
     return this.catalog()
-      .filter((tool) => ALWAYS_AVAILABLE_TOOLS.has(tool.name) || isToolVisible(tool.name, policy))
+      .filter(
+        (tool) =>
+          ALWAYS_AVAILABLE_TOOLS.has(tool.name) ||
+          (isToolVisible(tool.name, policy) && !isSkillScopedHidden(tool.name, policy)),
+      )
       .map(({ executable: _executable, ...tool }) => tool);
   }
 
@@ -95,6 +100,21 @@ export class ToolRegistry {
  * isn't in the serialized set and the whole turn dies with "unavailable tool".
  */
 const ALWAYS_AVAILABLE_TOOLS = new Set(["request_user_feedback"]);
+
+/**
+ * Heavy, schema-rich structured-write tools that must NOT bloat the frozen base
+ * tool prefix (the cached prompt). They are surfaced only when a skill's tool
+ * policy explicitly allows them — i.e. while that production stage is active.
+ * Phase 2 of the structured-output migration introduces `write_storyboard_rows`.
+ */
+const SKILL_SCOPED_TOOLS = new Set(["write_storyboard_rows"]);
+
+/** A skill-scoped tool is hidden unless the active policy explicitly allows it. */
+function isSkillScopedHidden(name: string, policy: ToolVisibilityPolicy | undefined): boolean {
+  if (!SKILL_SCOPED_TOOLS.has(name)) return false;
+  const allowed = new Set([...(policy?.allowed ?? []), ...(policy?.always ?? [])]);
+  return !allowed.has(name);
+}
 
 function isToolVisible(name: string, policy: ToolVisibilityPolicy | undefined): boolean {
   if (!policy) return true;
@@ -176,6 +196,31 @@ export function buildCoreTools(): ToolDef<any>[] {
         data: z.record(z.unknown()),
       }),
       execute: (args, ctx) => ctx.state.write(args.kind, args.data, args.action),
+    },
+    {
+      name: "write_storyboard_rows",
+      description:
+        "Write an episode's storyboard shots as structured, validated rows (replaces authoring a Markdown <storyboardTable>). Each row is schema-checked: shotSize/cameraMovement are enums, identity fields are required. By default replaces the episode's existing shots. Pass scriptEpisodeId explicitly.",
+      parameters: z.object({
+        scriptEpisodeId: z.string(),
+        rows: z.array(StoryboardRowInputSchema),
+        replace: z
+          .boolean()
+          .default(true)
+          .describe(
+            "true (default) rewrites the episode's shots; false upserts by scene/order slot",
+          ),
+      }),
+      execute: (args, ctx) =>
+        ctx.state.write(
+          "storyboards",
+          {
+            scriptEpisodeId: args.scriptEpisodeId,
+            rows: args.rows.map(storyboardRowInputToWriteRow),
+            replace: args.replace,
+          },
+          args.replace ? "replace" : "upsert",
+        ),
     },
     {
       name: "search_creative_memory",

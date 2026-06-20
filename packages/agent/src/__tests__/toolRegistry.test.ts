@@ -76,6 +76,32 @@ describe("ToolRegistry catalog", () => {
     expect(names).not.toContain("write_project_state"); // still filtered out
   });
 
+  it("hides skill-scoped write_storyboard_rows from the base prefix, shows it only when allowed", () => {
+    const registry = buildAgentToolRegistry();
+
+    // Base agent (no skill policy): the heavy structured-write tool must NOT
+    // enter the cached frozen prefix.
+    const base = registry.serialize().map((tool) => tool.name);
+    expect(base).not.toContain("write_storyboard_rows");
+    expect(base).toContain("write_project_state"); // ordinary tools still present
+
+    // A skill that does not allow it: still hidden.
+    const otherSkill = registry
+      .serialize({ allowed: ["read_project_state"] })
+      .map((tool) => tool.name);
+    expect(otherSkill).not.toContain("write_storyboard_rows");
+
+    // The storyboard skill explicitly allows it: now surfaced.
+    const storyboardSkill = registry
+      .serialize({ allowed: ["read_project_state", "write_storyboard_rows"] })
+      .map((tool) => tool.name);
+    expect(storyboardSkill).toContain("write_storyboard_rows");
+
+    // It is still registered/executable and a valid policy name.
+    expect(registry.get("write_storyboard_rows")).toBeDefined();
+    expect(registry.validatePolicy({ allowed: ["write_storyboard_rows"] }).valid).toBe(true);
+  });
+
   it("returns a structured unknown-tool result with the available names", async () => {
     await expect(registry().execute("missing_tool", {}, context())).resolves.toEqual({
       error: {
