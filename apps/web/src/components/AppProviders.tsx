@@ -20,9 +20,14 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
             // Keep cached pages around long enough that navigating back is
             // instant even after a detour.
             gcTime: 10 * 60_000,
+            // Default (true): on mount, refetch only if the query is stale.
+            // staleTime keeps fresh pages flash-free, while a query invalidated
+            // while its page was unmounted (e.g. the agent wrote EP2 content
+            // while you viewed EP1) refetches the moment you navigate back —
+            // without this, an invalidated-but-cached query would never refresh.
+            refetchOnMount: true,
             // Liveness comes from polling + invalidation, not focus — avoid a
             // refetch storm of every query each time the window regains focus.
-            refetchOnMount: false,
             refetchOnWindowFocus: false,
           },
         },

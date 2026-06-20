@@ -73,7 +73,6 @@ describe("parseTaggedOutputs", () => {
       '<scriptItem name="X EP01：A">EP1 正文</scriptItem>',
       '<scriptItem name="X EP02：B">EP2 正文</scriptItem>',
       '<scriptPlan episode="2">拍摄计划</scriptPlan>',
-      "<storyboardTable>| 分镜 |</storyboardTable>",
     ].join("\n");
     const parsed = parseTaggedOutputs(text);
     expect(parsed.storySkeleton).toBe("骨架内容");
@@ -81,7 +80,6 @@ describe("parseTaggedOutputs", () => {
     expect(parsed.scriptItems).toHaveLength(2);
     expect(parsed.scriptItems[1]?.episode).toBe(2);
     expect(parsed.scriptPlan?.attrs.episode).toBe("2");
-    expect(parsed.storyboardTable?.content).toBe("| 分镜 |");
   });
 
   it("unwraps fenced XML output before capturing production documents", () => {
@@ -158,27 +156,5 @@ describe("parseTaggedOutputs", () => {
 
     expect(parsed.storySkeleton).toBe("# 烤鸭穿越2050 - 故事骨架\n\n骨架正文");
     expect(parsed.adaptationStrategy).toBe("# 烤鸭穿越2050 - 改编策略\n\n策略正文");
-  });
-
-  it("extracts storyboardItem blocks and handles single/double/unquoted attributes", () => {
-    const text = `<storyboardItem videoDesc='视频描述' prompt="提示词" track='1' duration=3></storyboardItem>`;
-    const blocks = extractTaggedBlocks(text, "storyboardItem");
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0]?.attrs.videoDesc).toBe("视频描述");
-    expect(blocks[0]?.attrs.prompt).toBe("提示词");
-    expect(blocks[0]?.attrs.track).toBe("1");
-    expect(blocks[0]?.attrs.duration).toBe("3");
-  });
-
-  it("parses storyboardItems in parseTaggedOutputs", () => {
-    const text = `
-      Some text
-      <storyboardItem sceneNo="1" order="0" durationSec="3" trackId="1" visualPrompt="提示词" subtitle="台词" videoDesc='{"visual":"描述"}'></storyboardItem>
-      More text
-    `;
-    const parsed = parseTaggedOutputs(text);
-    expect(parsed.storyboardItems).toHaveLength(1);
-    expect(parsed.storyboardItems[0]?.attrs.sceneNo).toBe("1");
-    expect(parsed.storyboardItems[0]?.attrs.videoDesc).toBe('{"visual":"描述"}');
   });
 });

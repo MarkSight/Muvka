@@ -1,19 +1,15 @@
 /**
  * The storyboard shot-table column manifest — the single source of truth for
- * what columns a `<storyboardTable>` has, what header text each one uses, and
- * how a free-form header cell maps back to a canonical column.
+ * what columns the human-readable storyboard Markdown table has, what header
+ * text each one uses, and how a free-form header cell maps back to a canonical
+ * column.
  *
- * Previously this knowledge lived twice, with nothing keeping them in sync:
- *   - the storyboard-table skill hardcoded the Chinese table headers in prose;
- *   - the server's table parser (`storyboardTableParse.ts`) hardcoded the
- *     header-keyword → column matching.
- * A skill author renaming a header to something the parser didn't recognize
- * would silently drop that column. Both now derive from this manifest, and a
- * test pins the skill's documented headers against {@link classifyStoryboardHeader}.
- *
- * This is Phase 1 of the structured-output migration: collapse the column
- * structure into one declarative artifact before later replacing Markdown-table
- * capture with schema-validated tool writes.
+ * Structured shot rows are now written via the schema-validated
+ * `write_storyboard_rows` tool (Phase 2/3 of the structured-output migration);
+ * the server-side Markdown parser that this manifest once fed has been retired.
+ * What remains is the human-readable `storyboard_table` workspace doc the skill
+ * still renders — a test pins the skill's documented headers against
+ * {@link classifyStoryboardHeader} so the prose and this manifest stay in sync.
  */
 
 export type StoryboardColumnKey =

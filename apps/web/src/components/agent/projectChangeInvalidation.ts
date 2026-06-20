@@ -1,125 +1,62 @@
 import type { ProjectChange } from "@markartland/shared";
 
+interface QueryLike {
+  queryKey: readonly unknown[];
+}
+
 type QueryClientLike = {
-  invalidateQueries(input: { queryKey: unknown[] }): unknown;
+  invalidateQueries(input: {
+    queryKey?: unknown[];
+    predicate?: (query: QueryLike) => boolean;
+  }): unknown;
 };
 
+/**
+ * Refresh every on-screen view that could reflect a just-written change.
+ *
+ * This used to translate each change `domain` to a specific queryKey — a map
+ * that silently drifted out of sync with the pages it was meant to refresh. New
+ * keys (e.g. `canvas-*`) were never added, so those pages never updated live;
+ * and a change that arrived without a mapped domain refreshed only `overview`,
+ * leaving the actual content stale. The result was the reported bug: the agent
+ * returns data, but nothing refreshes until you navigate away and back.
+ *
+ * Instead we invalidate *every* query scoped to this project. React Query only
+ * refetches queries with active observers (its default `refetchType: "active"`),
+ * which is just the visible page plus the agent panel — so this is a couple of
+ * requests, not a refetch storm. Inactive queries are marked stale and refetch
+ * the next time their page mounts (see `refetchOnMount` in AppProviders). No
+ * page can be forgotten, and new pages need no registration here.
+ *
+ * The agent chat's own queries are excluded from the broad sweep: they are
+ * driven by the chat's streaming lifecycle (onFinish / stop), and a background
+ * refetch mid-stream could disturb it. agent_history changes are still honored
+ * explicitly so a new session's title and the conversation list flip in at once.
+ */
 export function invalidateProjectChanges(
   queryClient: QueryClientLike,
   projectId: string,
-  changes: ProjectChange[] | undefined,
+  changes?: ProjectChange[],
 ): void {
-  if (!changes?.length) {
-    invalidateBaseProjectQueries(queryClient, projectId);
-    return;
-  }
+  // Usage is global (its key is not project-scoped) but reflects project work.
+  queryClient.invalidateQueries({ queryKey: ["usage"] });
 
-  invalidateBaseProjectQueries(queryClient, projectId);
-  for (const change of changes) {
-    if (change.projectId !== projectId) continue;
-    switch (change.domain) {
-      case "novels":
-        queryClient.invalidateQueries({ queryKey: ["novels", projectId] });
-        break;
-      case "story_bible":
-        queryClient.invalidateQueries({ queryKey: ["bible", projectId] });
-        queryClient.invalidateQueries({ queryKey: ["novel-bible", projectId] });
-        break;
-      case "novel_memory":
-        queryClient.invalidateQueries({ queryKey: ["novelMemory", projectId] });
-        break;
-      case "chapters":
-        queryClient.invalidateQueries({ queryKey: ["chapters", projectId] });
-        if (change.objectId) {
-          queryClient.invalidateQueries({ queryKey: ["chapter", projectId, change.objectId] });
-        } else {
-          queryClient.invalidateQueries({ queryKey: ["chapter", projectId] });
-        }
-        break;
-      case "chapter_events":
-        queryClient.invalidateQueries({ queryKey: ["events", projectId] });
-        queryClient.invalidateQueries({ queryKey: ["chapters", projectId] });
-        break;
-      case "character_bios":
-      case "worldbuilding":
-      case "episode_outlines":
-      case "creative_memory":
-        queryClient.invalidateQueries({ queryKey: ["overview", projectId] });
-        break;
-      case "script_workspace":
-        queryClient.invalidateQueries({ queryKey: ["workspace", projectId] });
-        if (change.workspaceKind) {
-          queryClient.invalidateQueries({
-            queryKey: ["workspace", projectId, change.workspaceKind],
-          });
-        }
-        break;
-      case "script_episodes":
-        queryClient.invalidateQueries({ queryKey: ["episodes", projectId] });
-        break;
-      case "episode_workspace":
-        if (change.scriptEpisodeId && change.workspaceKind) {
-          queryClient.invalidateQueries({
-            queryKey: [
-              "episode-workspace",
-              projectId,
-              change.scriptEpisodeId,
-              change.workspaceKind,
-            ],
-          });
-        }
-        break;
-      case "assets":
-      case "derived_assets":
-        queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
-        if (change.scriptEpisodeId) {
-          queryClient.invalidateQueries({
-            queryKey: ["episode-assets", projectId, change.scriptEpisodeId],
-          });
-        }
-        break;
-      case "storyboards":
-        if (change.scriptEpisodeId) {
-          queryClient.invalidateQueries({
-            queryKey: ["episode-storyboard-table", projectId, change.scriptEpisodeId],
-          });
-          queryClient.invalidateQueries({
-            queryKey: ["episode-storyboards", projectId, change.scriptEpisodeId],
-          });
-        } else {
-          queryClient.invalidateQueries({ queryKey: ["episode-storyboard-table", projectId] });
-          queryClient.invalidateQueries({ queryKey: ["episode-storyboards", projectId] });
-        }
-        break;
-      case "video_tracks":
-        if (change.scriptEpisodeId) {
-          queryClient.invalidateQueries({
-            queryKey: ["episode-tracks", projectId, change.scriptEpisodeId],
-          });
-        }
-        break;
-      case "tasks":
-        queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
-        break;
-      case "agent_history":
-        queryClient.invalidateQueries({ queryKey: ["agent-history", projectId] });
-        queryClient.invalidateQueries({ queryKey: ["agent-history", projectId, "active"] });
-        // The conversation list shows each session's title, which the server
-        // derives from the first user message and saves at turn_started. Refresh
-        // it here so a brand-new "新对话" flips to its real title immediately,
-        // not only when the turn finishes.
-        queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
-        if (change.objectId) {
-          queryClient.invalidateQueries({
-            queryKey: ["agent-history", projectId, change.objectId],
-          });
-        }
-        break;
-    }
+  queryClient.invalidateQueries({
+    predicate: (query) =>
+      isProjectScoped(query.queryKey, projectId) && !isAgentChatKey(query.queryKey),
+  });
+
+  if (changes?.some((change) => change.domain === "agent_history" && change.projectId === projectId)) {
+    queryClient.invalidateQueries({ queryKey: ["agent-history", projectId] });
+    queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
   }
 }
 
-function invalidateBaseProjectQueries(queryClient: QueryClientLike, projectId: string): void {
-  queryClient.invalidateQueries({ queryKey: ["usage"] });
-  queryClient.invalidateQueries({ queryKey: ["overview", projectId] });
+function isProjectScoped(queryKey: readonly unknown[], projectId: string): boolean {
+  return queryKey.includes(projectId);
+}
+
+function isAgentChatKey(queryKey: readonly unknown[]): boolean {
+  const head = queryKey[0];
+  return head === "agent-history" || head === "agent-conversations";
 }

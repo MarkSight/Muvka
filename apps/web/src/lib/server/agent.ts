@@ -49,7 +49,6 @@ import {
   newId,
   nextAvailableEpisode,
   normalizeScriptEpisodeInput,
-  normalizeStoryboardInput,
   now,
   parseEpisodeNumber,
   parseTaggedOutputs,
@@ -88,16 +87,13 @@ import {
 import { enqueueChapterWritingResult } from "./novelTasks";
 import { strategyFallback, summarizeEpisodeRows } from "./projectStateContract";
 import { skillSource } from "./skills";
-import { parseStoryboardTableDoc } from "./storyboardTableParse";
 import {
   assetMentionCatalog,
   replaceStoryboardAssets,
-  rowCarriesAssetRefs,
   shouldReplaceStoryboardSet,
   validateAssetRefs,
   writeEpisodeStoryboardRows,
 } from "./storyboardWrite";
-import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 
 /** One live session per conversation, kept for the whole process lifetime. */
 const sessions = new Map<string, { session: AgentSession; idle: IdleManager }>();
@@ -342,88 +338,6 @@ function toAssetRefs(value: unknown, defaultKind = "asset"): AssetRef[] {
       return null;
     })
     .filter((ref): ref is AssetRef => ref !== null);
-}
-
-/**
- * Bridge the `storyboard_table` workspace doc (Markdown the agent authors) into
- * structured `storyboards` rows the production shot table renders. Without this
- * the agent "writes the storyboard" but the table reads empty — the doc and the
- * rows are two different representations and nothing connected them.
- *
- * Reuses the same normalize + asset-resolve + upsert pipeline as the
- * `<storyboardItem>` capture path. Returns null when the doc has no parseable
- * table, so the human-readable doc is left untouched and no rows are wiped.
- */
-function syncStoryboardRowsFromTableDoc(
-  db: Db,
-  projectId: string,
-  target: ScriptEpisodeRow,
-  content: string,
-  taskCenter?: Parameters<typeof deleteStoryboardRows>[3],
-): { ok: true; scriptEpisodeId: string; storyboardIds: string[] } | null {
-  const parsedRows = parseStoryboardTableDoc(content);
-  if (parsedRows.length === 0) return null;
-
-  const existingIds = db
-    .select({ id: storyboards.id })
-    .from(storyboards)
-    .where(and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, target.id)))
-    .all()
-    .map((row) => row.id);
-  deleteStoryboardRows(db, projectId, existingIds, taskCenter);
-
-  const catalog = assetMentionCatalog(db, projectId);
-  const timestamp = now();
-  const storyboardIds: string[] = [];
-  for (const [i, parsed] of parsedRows.entries()) {
-    const rowData: Record<string, unknown> = {
-      visualPrompt: parsed.visualPrompt,
-      scene: parsed.scene,
-      action: parsed.action,
-      subtitle: parsed.subtitle,
-      shotSize: parsed.shotSize,
-      cameraMovement: parsed.cameraMovement,
-      videoDesc: parsed.videoDesc,
-      ...(parsed.durationSec !== undefined ? { durationSec: parsed.durationSec } : {}),
-    };
-    // Only declare asset refs when present, so a row without them doesn't get
-    // its links cleared on every re-sync. IDs are authoritative; names are a
-    // fallback resolved against the asset catalog.
-    if (parsed.associateAssetsIds.length > 0)
-      rowData.associateAssetsIds = parsed.associateAssetsIds;
-    else if (parsed.associateAssetsNames.length > 0) rowData.assets = parsed.associateAssetsNames;
-
-    const normalized = normalizeStoryboardInput(rowData, i);
-    const shouldReplaceRefs = rowCarriesAssetRefs(rowData);
-    const resolved = shouldReplaceRefs
-      ? resolveStoryboardAssetRefs(rowData, catalog)
-      : { refs: [], unresolved: [] };
-    const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
-    const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
-    if (invalid.length > 0) {
-      console.warn(
-        `[storyboardTable] Invalid storyboard asset reference(s): ${invalid.join(", ")}`,
-      );
-    }
-
-    const { id } = upsertStoryboardRowBySlot(db, {
-      projectId,
-      scriptEpisodeId: target.id,
-      episode: target.episode,
-      sceneNo: normalized.sceneNo,
-      order: normalized.order,
-      durationSec: normalized.durationSec,
-      trackId: normalized.trackId,
-      visualPrompt: normalized.visualPrompt,
-      videoDesc: normalized.videoDesc,
-      relatedAssetIds: shouldReplaceRefs ? refs.map((r) => r.assetId) : undefined,
-      subtitle: normalized.subtitle,
-      timestamp,
-    });
-    if (shouldReplaceRefs) replaceStoryboardAssets(db, projectId, id, refs);
-    storyboardIds.push(id);
-  }
-  return { ok: true, scriptEpisodeId: target.id, storyboardIds };
 }
 
 /** Replace a video track's ordered storyboard membership. */
@@ -1020,30 +934,10 @@ function stateAccess(projectId: string): ProjectStateAccess {
               ? (data.structured as Record<string, unknown>)
               : undefined,
           );
-          // The storyboard table doubles as the structured shot table's source.
-          // Derive rows here too, so writing it via the tool (not only via the
-          // captured <storyboardTable> text) still populates the production table.
-          if (k === "storyboard_table") {
-            const rows = syncStoryboardRowsFromTableDoc(
-              db,
-              projectId,
-              episode,
-              content,
-              taskCenter,
-            );
-            if (rows) {
-              return projectChangeResult(
-                [
-                  change("episode_workspace", projectId, {
-                    scriptEpisodeId: episode.id,
-                    workspaceKind: k,
-                  }),
-                  projectChange("storyboards", { projectId, scriptEpisodeId: episode.id }),
-                ],
-                { ...rows },
-              );
-            }
-          }
+          // The `storyboard_table` workspace doc is now a human-readable Markdown
+          // copy only. Structured shot rows are written exclusively via the
+          // schema-validated `write_storyboard_rows` tool (Phase 3), so writing
+          // this doc no longer derives or replaces any `storyboards` rows.
           return workspaceResult;
         }
         case "script_episode": {
@@ -2072,9 +1966,6 @@ function stateAccess(projectId: string): ProjectStateAccess {
       }[] = [];
       if (parsed.scriptPlan)
         episodeScoped.push({ kind: "shooting_plan", block: parsed.scriptPlan });
-      if (parsed.storyboardTable) {
-        episodeScoped.push({ kind: "storyboard_table", block: parsed.storyboardTable });
-      }
       for (const { kind, block } of episodeScoped) {
         const inferredRef = inferEpisodeCaptureRef(
           block.attrs,
@@ -2084,130 +1975,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
         const target = resolveCaptureEpisode(db, projectId, inferredRef);
         if (target) {
           captured[kind] = upsertEpisodeWorkspace(db, projectId, target.id, kind, block.content);
-          // The storyboard table is dual-natured: a human-readable doc AND the
-          // source for the structured shot table. Derive rows from it so the
-          // production table isn't empty after the agent "writes the storyboard".
-          if (kind === "storyboard_table") {
-            const rows = syncStoryboardRowsFromTableDoc(
-              db,
-              projectId,
-              target,
-              block.content,
-              taskCenter,
-            );
-            if (rows) {
-              captured.storyboards = projectChangeResult(
-                [projectChange("storyboards", { projectId, scriptEpisodeId: target.id })],
-                rows,
-              );
-            }
-          }
         }
       }
 
-      if (parsed.storyboardItems && parsed.storyboardItems.length > 0) {
-        const firstBlock = parsed.storyboardItems[0];
-        if (firstBlock) {
-          const inferredRef = inferEpisodeCaptureRef(
-            firstBlock.attrs,
-            context?.userText,
-            context?.scriptEpisodeId,
-          );
-          const target = resolveCaptureEpisode(db, projectId, inferredRef);
-          if (target) {
-            const existingIds = db
-              .select({ id: storyboards.id })
-              .from(storyboards)
-              .where(
-                and(
-                  eq(storyboards.projectId, projectId),
-                  eq(storyboards.scriptEpisodeId, target.id),
-                ),
-              )
-              .all()
-              .map((row) => row.id);
-            deleteStoryboardRows(db, projectId, existingIds, taskCenter);
-
-            const catalog = assetMentionCatalog(db, projectId);
-            const timestamp = now();
-            const savedIds: string[] = [];
-
-            for (const [i, item] of parsed.storyboardItems.entries()) {
-              const attrs = item.attrs;
-
-              let parsedVideoDesc: Record<string, unknown> = {};
-              if (attrs.videoDesc) {
-                try {
-                  parsedVideoDesc = JSON.parse(attrs.videoDesc);
-                } catch (e) {
-                  parsedVideoDesc = { visual: attrs.videoDesc };
-                }
-              }
-
-              let associateAssetsIds: string[] = [];
-              if (attrs.associateAssetsIds) {
-                try {
-                  associateAssetsIds = JSON.parse(attrs.associateAssetsIds);
-                } catch (e) {
-                  // Ignore parse errors
-                }
-              }
-
-              const rowData = {
-                sceneNo: attrs.sceneNo ? Number(attrs.sceneNo) : undefined,
-                order: attrs.order ? Number(attrs.order) : undefined,
-                durationSec: attrs.durationSec
-                  ? Number(attrs.durationSec)
-                  : attrs.duration
-                    ? Number(attrs.duration)
-                    : undefined,
-                trackId: attrs.trackId ?? attrs.track ?? null,
-                visualPrompt: attrs.visualPrompt ?? attrs.prompt ?? "",
-                subtitle: attrs.subtitle ?? attrs.dialogue ?? "",
-                videoDesc: parsedVideoDesc,
-                associateAssetsIds,
-              };
-
-              const normalized = normalizeStoryboardInput(rowData, i);
-              const shouldReplaceRefs = rowCarriesAssetRefs(rowData);
-              const resolved = shouldReplaceRefs
-                ? resolveStoryboardAssetRefs(rowData, catalog)
-                : { refs: [], unresolved: [] };
-              const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
-
-              const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
-              if (invalid.length > 0) {
-                console.warn(
-                  `[captureStructured] Invalid storyboard asset reference(s): ${invalid.join(", ")}`,
-                );
-              }
-
-              const { id } = upsertStoryboardRowBySlot(db, {
-                id: attrs.id,
-                projectId,
-                scriptEpisodeId: target.id,
-                episode: target.episode,
-                sceneNo: normalized.sceneNo,
-                order: normalized.order,
-                durationSec: normalized.durationSec,
-                trackId: normalized.trackId,
-                visualPrompt: normalized.visualPrompt,
-                videoDesc: normalized.videoDesc,
-                relatedAssetIds: shouldReplaceRefs ? refs.map((r) => r.assetId) : undefined,
-                subtitle: normalized.subtitle,
-                timestamp,
-              });
-              if (shouldReplaceRefs) replaceStoryboardAssets(db, projectId, id, refs);
-              savedIds.push(id);
-            }
-
-            captured.storyboards = projectChangeResult(
-              [projectChange("storyboards", { projectId, scriptEpisodeId: target.id })],
-              { ok: true, scriptEpisodeId: target.id, storyboardIds: savedIds },
-            );
-          }
-        }
-      }
+      // Storyboard shots are no longer captured from chat text. They are written
+      // exclusively through the schema-validated `write_storyboard_rows` tool
+      // (Phase 3 of the structured-output migration); the legacy
+      // `<storyboardTable>` / `<storyboardItem>` capture path has been retired.
       return captured;
     },
   };
