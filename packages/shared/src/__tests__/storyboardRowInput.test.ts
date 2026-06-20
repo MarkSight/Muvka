@@ -3,6 +3,17 @@ import { normalizeStoryboardInput } from "../storyboardInput.js";
 import { StoryboardRowInputSchema, storyboardRowInputToWriteRow } from "../storyboardRowInput.js";
 
 describe("StoryboardRowInputSchema", () => {
+  it("rejects a row with no shot content", () => {
+    const result = StoryboardRowInputSchema.safeParse({
+      sceneNo: 1,
+      order: 0,
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.message).toContain("Storyboard row must include shot content");
+    }
+  });
+
   it("parses a full structured row and applies defaults", () => {
     const row = StoryboardRowInputSchema.parse({
       sceneNo: 1,

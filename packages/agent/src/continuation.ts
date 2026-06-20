@@ -23,6 +23,12 @@ export const CONTINUATION_NUDGE =
   "If there is pending work, call the tool to perform it now instead of only describing it. " +
   "If there is genuinely nothing more to do, give a final summary or ask via request_user_feedback.";
 
+export const REQUIRED_TOOL_NUDGE =
+  "[SYSTEM] 当前激活的技能要求通过结构化工具完成写入，但本轮还没有成功调用必需工具。" +
+  "不要用文字声称已经完成；请立即调用缺失的结构化写入工具，或用 request_user_feedback 说明阻塞原因。\n" +
+  "[SYSTEM] The active skill requires a structured write tool before completion. " +
+  "Do not claim completion in text; call the missing write tool now, or ask via request_user_feedback if blocked.";
+
 const ENDS_WITH_QUESTION = /[?？]\s*$/;
 const ENDS_WITH_COLON = /[:：]\s*$/;
 

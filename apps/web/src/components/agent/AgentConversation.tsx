@@ -954,6 +954,7 @@ function ChatInput({
   const formRef = useRef<HTMLFormElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [composing, setComposing] = useState(false);
 
   const chapters = useQuery({
     queryKey: ["chapters", projectId],
@@ -1073,8 +1074,21 @@ function ChatInput({
         placeholder={t.askAgent}
         value={input}
         onChange={handleChange}
+        onCompositionStart={() => setComposing(true)}
+        onCompositionEnd={() => setComposing(false)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && mentionQuery === null) {
+          const nativeEvent = e.nativeEvent as KeyboardEvent & {
+            isComposing?: boolean;
+            keyCode?: number;
+          };
+          if (
+            e.key === "Enter" &&
+            !e.shiftKey &&
+            mentionQuery === null &&
+            !composing &&
+            !nativeEvent.isComposing &&
+            nativeEvent.keyCode !== 229
+          ) {
             e.preventDefault();
             formRef.current?.requestSubmit();
           }

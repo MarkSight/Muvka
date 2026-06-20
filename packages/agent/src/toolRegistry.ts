@@ -203,7 +203,7 @@ export function buildCoreTools(): ToolDef<any>[] {
         "Write an episode's full storyboard shot set as structured, validated rows (replaces authoring a Markdown <storyboardTable>). Each row is schema-checked: shotSize/cameraMovement are enums, identity fields are required. This REPLACES the episode's existing shots atomically — no leftover from a previous extraction. Pass scriptEpisodeId explicitly. To tweak one existing shot, edit it directly rather than rewriting the whole set.",
       parameters: z.object({
         scriptEpisodeId: z.string(),
-        rows: z.array(StoryboardRowInputSchema),
+        rows: z.array(StoryboardRowInputSchema).min(1),
       }),
       execute: (args, ctx) =>
         ctx.state.write(

@@ -9,6 +9,7 @@ const libraryRoot = join(repoRoot, "packages", "skills", "library");
 const canonicalTools = new Set([
   "read_project_state",
   "write_project_state",
+  "write_storyboard_rows",
   "search_creative_memory",
   "create_generation_task",
   "cancel_task",
@@ -23,6 +24,7 @@ const obsoletePattern =
 const canonicalCallNames = [
   "read_project_state",
   "write_project_state",
+  "write_storyboard_rows",
   "search_creative_memory",
   "create_generation_task",
   "cancel_task",

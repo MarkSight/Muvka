@@ -25,4 +25,20 @@ describe("AgentConversation layout", () => {
     expect(chatInput.indexOf("{usageStrip}")).toBeLessThan(chatInput.indexOf("{modelPicker}"));
     expect(chatInput.indexOf("{modelPicker}")).toBeLessThan(chatInput.indexOf("{streaming ?"));
   });
+
+  it("does not submit while an IME composition is choosing a candidate with Enter", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+    const chatInput = source.slice(source.indexOf("function ChatInput"));
+
+    expect(chatInput).toContain("onCompositionStart={() => setComposing(true)}");
+    expect(chatInput).toContain("onCompositionEnd={() => setComposing(false)}");
+    expect(chatInput).toContain("!nativeEvent.isComposing");
+    expect(chatInput).toContain("nativeEvent.keyCode !== 229");
+    expect(chatInput.indexOf("!nativeEvent.isComposing")).toBeLessThan(
+      chatInput.indexOf("formRef.current?.requestSubmit()"),
+    );
+  });
 });

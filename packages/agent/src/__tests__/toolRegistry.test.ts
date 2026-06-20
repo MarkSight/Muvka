@@ -102,6 +102,18 @@ describe("ToolRegistry catalog", () => {
     expect(registry.validatePolicy({ allowed: ["write_storyboard_rows"] }).valid).toBe(true);
   });
 
+  it("rejects empty storyboard row writes before they can be reported complete", async () => {
+    await expect(
+      buildAgentToolRegistry().execute(
+        "write_storyboard_rows",
+        { scriptEpisodeId: "sep_1", rows: [] },
+        context(),
+      ),
+    ).resolves.toMatchObject({
+      error: expect.stringContaining('"code": "too_small"'),
+    });
+  });
+
   it("returns a structured unknown-tool result with the available names", async () => {
     await expect(registry().execute("missing_tool", {}, context())).resolves.toEqual({
       error: {

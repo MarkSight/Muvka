@@ -2,6 +2,14 @@
 
 ## 2026-06-19
 
+- Tightened agent storyboard-table completion around the structured row schema. Storyboard row
+  writes now reject empty batches and contentless rows; storyboard-table skills expose and require
+  the same `write_storyboard_rows` contract as storyboard-panel; and an active structured
+  storyboard skill cannot finish with only a text claim before the required write tool succeeds.
+  Repeated unchanged `read_project_state` calls now return a lightweight unchanged marker instead
+  of reinjecting the same large workspace content, while successful writes clear that cache. The
+  chat composer also ignores Enter during IME composition so selecting a candidate cannot submit a
+  half-written message.
 - Fixed delayed batch delivery to ComfyUI by separating remote submission capacity from result
   polling. Once `/prompt` returns a prompt id, the task keeps its running state and target
   serialization while releasing the provider slot, allowing subsequent images or videos to enter

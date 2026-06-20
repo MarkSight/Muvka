@@ -645,6 +645,130 @@ describe("AgentSession", () => {
     expect(llm.calls.length).toBe(3); // exactly one nudge, then the turn completes
   });
 
+  it("does not let a structured storyboard skill complete before write_storyboard_rows succeeds", async () => {
+    const skill: Skill = {
+      name: "storyboard-table",
+      description: "Write storyboard rows",
+      execution: "inject",
+      instructions: "Write storyboard rows.",
+      allowedTools: ["read_project_state", "write_storyboard_rows"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "storyboard-table", task: "write EP2 storyboard" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "EP2分镜表已写好。", toolCalls: [], usage: noUsage },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c2",
+            name: "write_storyboard_rows",
+            arguments: {
+              scriptEpisodeId: "sep_2",
+              rows: [{ sceneNo: 1, order: 0, videoDescription: "人物推门进入" }],
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "EP2分镜表已写入。", toolCalls: [], usage: noUsage },
+    ]);
+    const writes: unknown[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      write: async (kind, data, action) => {
+        writes.push({ kind, data, action });
+        return { ok: true };
+      },
+    };
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state,
+    });
+
+    const reply = await session.send("/storyboard-table write EP2 storyboard");
+
+    expect(reply).toBe("EP2分镜表已写入。");
+    expect(writes).toHaveLength(1);
+    expect(
+      llm.calls[2]?.messages.some((message) => message.content.includes("Missing required tool")),
+    ).toBe(true);
+  });
+
+  it("returns a lightweight unchanged marker for repeated identical project-state reads", async () => {
+    const reads: unknown[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      read: async (kind, query) => {
+        reads.push({ kind, query });
+        return { content: "long shooting plan", version: 1 };
+      },
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "read_project_state",
+            arguments: {
+              kind: "episode_production_workspace",
+              query: { scriptEpisodeId: "sep_1", kind: "shooting_plan" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c2",
+            name: "read_project_state",
+            arguments: {
+              kind: "episode_production_workspace",
+              query: { scriptEpisodeId: "sep_1", kind: "shooting_plan" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state,
+    });
+
+    await session.send("read twice");
+
+    expect(reads).toHaveLength(2);
+    const secondTool = session.history.find((message) => message.toolCallId === "c2");
+    expect(secondTool?.content).toContain('"cached":true');
+    expect(secondTool?.content).not.toContain("long shooting plan");
+  });
+
   it("normalizes undefined tool results before emitting and storing them", async () => {
     const registry = new ToolRegistry();
     registry.register({

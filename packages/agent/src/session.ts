@@ -9,7 +9,7 @@ import {
   rebuildWithCompression,
   recentTail,
 } from "./compressor.js";
-import { CONTINUATION_NUDGE, isStalledAnnouncement } from "./continuation.js";
+import { CONTINUATION_NUDGE, REQUIRED_TOOL_NUDGE, isStalledAnnouncement } from "./continuation.js";
 import type { SkillSource } from "./skills.js";
 import {
   assertSkillToolContract,
@@ -111,6 +111,7 @@ export class AgentSession {
   private turnUserText: string | null = null;
   private turnScriptEpisodeId: string | null = null;
   private turnSignal?: AbortSignal;
+  private stateReadCache = new Map<string, { fingerprint: string }>();
   private maintenance: { controller: AbortController; settled: Promise<void> } | null = null;
 
   constructor(opts: SessionOptions) {
@@ -239,6 +240,8 @@ export class AgentSession {
       let completed = false;
       let toolCallsThisTurn = 0;
       let continuationUsed = false;
+      let requiredToolNudgeUsed = false;
+      const successfulToolsThisTurn = new Set<string>();
       for (let round = 0; round < this.maxToolRounds; round++) {
         throwIfAborted(opts.signal);
         activeAssistantText = "";
@@ -257,6 +260,24 @@ export class AgentSession {
           this.emit({ type: "assistant_text", text: response.text });
           await this.captureAssistantText(response.text);
           lastValidLength = this.messages.length;
+
+          const missingRequiredTools = requiredCompletionTools(this.activeSkillOptions).filter(
+            (toolName) => !successfulToolsThisTurn.has(toolName),
+          );
+          if (
+            missingRequiredTools.length > 0 &&
+            !requiredToolNudgeUsed &&
+            !isQuestionLike(response.text)
+          ) {
+            requiredToolNudgeUsed = true;
+            this.messages.push({
+              role: "user",
+              content: `${REQUIRED_TOOL_NUDGE}\nMissing required tool(s): ${missingRequiredTools.join(", ")}`,
+              systemInjected: true,
+            });
+            lastValidLength = this.messages.length;
+            continue;
+          }
 
           // Truncation guard: the model announced a next action mid-workflow but
           // made no tool call. Nudge it ONCE to actually perform it; if it stalls
@@ -292,6 +313,7 @@ export class AgentSession {
           const result = normalizeToolResult(
             await this.tools.execute(call.name, call.arguments, this.toolContext()),
           );
+          if (!isToolResultError(result)) successfulToolsThisTurn.add(call.name);
           this.emit({ type: "tool_result", callId: call.id, result });
           this.messages.push({
             role: "tool",
@@ -332,6 +354,7 @@ export class AgentSession {
         ...(assistantText ? [{ role: "assistant" as const, content: assistantText }] : []),
       ];
       this.pendingInjections = [];
+      this.stateReadCache.clear();
       throw err;
     } finally {
       this.turnContext = null;
@@ -454,6 +477,7 @@ export class AgentSession {
 
   private async maybeCompress(signal?: AbortSignal): Promise<void> {
     if (estimateTokens(this.messages) > this.compressionThreshold) {
+      this.stateReadCache.clear();
       await this.compressWithSignal(signal);
     }
   }
@@ -584,10 +608,11 @@ export class AgentSession {
   }
 
   private toolContext(invocationStack: string[] = []): ToolContext {
+    const state = this.stateForTurn();
     return {
       projectId: this.projectId,
       sessionId: this.sessionId,
-      state: this.state,
+      state,
       enqueueInjection: (instructions, task, options) => {
         this.pendingInjections.push({ instructions, task, options });
       },
@@ -609,6 +634,51 @@ export class AgentSession {
     this.onEvent?.(event);
     for (const listener of this.eventSubscribers) listener(event);
   }
+
+  private stateForTurn(): ProjectStateAccess {
+    return {
+      ...this.state,
+      read: async (kind, query) => {
+        const result = await this.state.read(kind, query);
+        const fingerprint = fingerprintProjectState(result);
+        const key = stableStringify({ kind, query: query ?? {} });
+        const previous = this.stateReadCache.get(key);
+        if (previous?.fingerprint === fingerprint) {
+          return {
+            ok: true,
+            cached: true,
+            kind,
+            query: query ?? {},
+            fingerprint,
+            message:
+              "State unchanged since the previous identical read in this session; use the earlier tool result already in the conversation instead of re-reading the full content.",
+          };
+        }
+        this.stateReadCache.set(key, { fingerprint });
+        return result;
+      },
+      write: async (kind, data, action) => {
+        const result = await this.state.write(kind, data, action);
+        if (!isToolResultError(result)) this.stateReadCache.clear();
+        return result;
+      },
+      createTask: async (input) => {
+        const result = await this.state.createTask(input);
+        if (!isToolResultError(result)) this.stateReadCache.clear();
+        return result;
+      },
+      cancelTask: async (taskId) => {
+        const result = await this.state.cancelTask(taskId);
+        if (!isToolResultError(result)) this.stateReadCache.clear();
+        return result;
+      },
+      cancelAllTasks: async () => {
+        const result = await this.state.cancelAllTasks();
+        if (!isToolResultError(result)) this.stateReadCache.clear();
+        return result;
+      },
+    };
+  }
 }
 
 function parseUserSkillInvocation(
@@ -623,6 +693,43 @@ function parseUserSkillInvocation(
 
 function normalizeToolResult(result: unknown): unknown {
   return result === undefined ? null : result;
+}
+
+function requiredCompletionTools(options: SkillActivationOptions | undefined): string[] {
+  const allowed = new Set([...(options?.tools?.allowed ?? []), ...(options?.tools?.always ?? [])]);
+  return allowed.has("write_storyboard_rows") ? ["write_storyboard_rows"] : [];
+}
+
+function isQuestionLike(text: string): boolean {
+  const trimmed = text.trim();
+  return /[?？]\s*$/.test(trimmed) || /request_user_feedback|需要.*确认|请.*确认/i.test(trimmed);
+}
+
+function isToolResultError(result: unknown): boolean {
+  if (!result || typeof result !== "object") return false;
+  return Object.prototype.hasOwnProperty.call(result, "error");
+}
+
+function fingerprintProjectState(value: unknown): string {
+  return String(hashString(stableStringify(value)));
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
+    .join(",")}}`;
+}
+
+function hashString(value: string): number {
+  let hash = 5381;
+  for (let i = 0; i < value.length; i += 1) {
+    hash = (hash * 33) ^ value.charCodeAt(i);
+  }
+  return hash >>> 0;
 }
 
 function failedTurnHistory(
