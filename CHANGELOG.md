@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-06-20
+
+- 新增 `小说 -> 剧本 -> 制作 -> 视频` 工作流逻辑审查清单，覆盖数据归属、
+  界面状态推导和动作序列。清单记录 stale refresh、静默覆盖、部分结果、
+  视频过期状态和仅检查源码文本的测试风险，方便后续实现 PR 用运行时测试修复根契约。
+
 ## 2026-06-19
 
 - Restored asset-library card preview sizing after the asset-ratio adaptation. Visual asset cards
