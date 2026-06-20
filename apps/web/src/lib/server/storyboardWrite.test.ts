@@ -1,0 +1,165 @@
+import { join } from "node:path";
+import {
+  assets,
+  createDb,
+  projects,
+  runMigrations,
+  storyboardAssets,
+  storyboards,
+  users,
+} from "@markartland/db";
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import {
+  applyStoryboardEdit,
+  shouldReplaceStoryboardSet,
+  writeEpisodeStoryboardRows,
+} from "./storyboardWrite";
+
+function makeDb() {
+  const db = createDb(":memory:");
+  runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
+  db.insert(users)
+    .values({ id: "usr_1", name: "User", passwordHash: "hash", locale: "en", createdAt: 1 })
+    .run();
+  db.insert(projects)
+    .values({ id: "prj_1", userId: "usr_1", name: "Project", createdAt: 1, updatedAt: 1 })
+    .run();
+  return db;
+}
+
+const EP = { id: "sep_1", episode: 1 };
+
+function shotRows(prefix: string, count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    sceneNo: i + 1,
+    order: 0,
+    visualPrompt: `${prefix}-${i + 1}`,
+    videoDesc: { shotSize: "medium" as const },
+  }));
+}
+
+function episodeRowCount(db: ReturnType<typeof makeDb>) {
+  return db.select().from(storyboards).where(eq(storyboards.scriptEpisodeId, EP.id)).all().length;
+}
+
+describe("shouldReplaceStoryboardSet", () => {
+  it("replaces on explicit replace, or an id-less freshly authored batch", () => {
+    expect(shouldReplaceStoryboardSet("replace", [{ sceneNo: 1 }])).toBe(true);
+    expect(shouldReplaceStoryboardSet("upsert", [{ sceneNo: 1 }, { sceneNo: 2 }])).toBe(true);
+  });
+
+  it("does NOT replace when rows carry ids (a targeted edit) or when empty", () => {
+    expect(shouldReplaceStoryboardSet("upsert", [{ id: "sb_1", sceneNo: 1 }])).toBe(false);
+    expect(shouldReplaceStoryboardSet("upsert", [])).toBe(false);
+  });
+});
+
+describe("writeEpisodeStoryboardRows (full refresh)", () => {
+  it("re-extracting a shorter table leaves NO leftover rows", () => {
+    const db = makeDb();
+    writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("v1", 5), { replace: true });
+    expect(episodeRowCount(db)).toBe(5);
+
+    // Second extraction produces fewer shots — the old extras must be gone.
+    writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("v2", 2), { replace: true });
+    expect(episodeRowCount(db)).toBe(2);
+    const prompts = db
+      .select({ p: storyboards.visualPrompt })
+      .from(storyboards)
+      .where(eq(storyboards.scriptEpisodeId, EP.id))
+      .all()
+      .map((r) => r.p)
+      .sort();
+    expect(prompts).toEqual(["v2-1", "v2-2"]);
+  });
+
+  it("a targeted upsert (replace=false) updates one slot without wiping siblings", () => {
+    const db = makeDb();
+    writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("v1", 3), { replace: true });
+    writeEpisodeStoryboardRows(
+      db,
+      "prj_1",
+      EP,
+      [{ sceneNo: 1, order: 0, visualPrompt: "edited", videoDesc: {} }],
+      { replace: false },
+    );
+    expect(episodeRowCount(db)).toBe(3);
+    const scene1 = db
+      .select()
+      .from(storyboards)
+      .where(eq(storyboards.scriptEpisodeId, EP.id))
+      .all()
+      .find((r) => r.sceneNo === 1);
+    expect(scene1?.visualPrompt).toBe("edited");
+  });
+});
+
+describe("applyStoryboardEdit (single in-place edit)", () => {
+  it("merges videoDesc sub-fields and updates top-level fields without touching siblings", () => {
+    const db = makeDb();
+    writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("v1", 2), { replace: true });
+    const target = db
+      .select()
+      .from(storyboards)
+      .where(eq(storyboards.scriptEpisodeId, EP.id))
+      .all()
+      .find((r) => r.sceneNo === 1);
+    if (!target) throw new Error("seed row missing");
+
+    const result = applyStoryboardEdit(db, "prj_1", target.id, {
+      visualPrompt: "new prompt",
+      videoDescription: "motion text",
+      shotSize: "close_up",
+      soundEffects: ["雨声"],
+    });
+    expect("error" in result).toBe(false);
+    const row = db.select().from(storyboards).where(eq(storyboards.id, target.id)).get();
+    expect(row?.visualPrompt).toBe("new prompt");
+    const vd = row?.videoDesc as Record<string, unknown>;
+    expect(vd.visual).toBe("motion text");
+    expect(vd.shotSize).toBe("close_up"); // overridden
+    expect(vd.soundEffects).toEqual(["雨声"]);
+    // sibling untouched
+    expect(episodeRowCount(db)).toBe(2);
+  });
+
+  it("rewrites ordered asset links when associateAssetsIds is provided", () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "A",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("v1", 1), { replace: true });
+    const target = db
+      .select()
+      .from(storyboards)
+      .where(eq(storyboards.scriptEpisodeId, EP.id))
+      .get();
+    if (!target) throw new Error("seed row missing");
+
+    const result = applyStoryboardEdit(db, "prj_1", target.id, { associateAssetsIds: ["ast_1"] });
+    expect("error" in result).toBe(false);
+    const links = db
+      .select()
+      .from(storyboardAssets)
+      .where(eq(storyboardAssets.storyboardId, target.id))
+      .all();
+    expect(links.map((l) => l.assetId)).toEqual(["ast_1"]);
+    const row = db.select().from(storyboards).where(eq(storyboards.id, target.id)).get();
+    expect(row?.relatedAssetIds).toEqual(["ast_1"]);
+  });
+
+  it("returns an error for an unknown storyboard id", () => {
+    const db = makeDb();
+    expect(applyStoryboardEdit(db, "prj_1", "sb_missing", { visualPrompt: "x" })).toEqual({
+      error: "Storyboard not found",
+    });
+  });
+});

@@ -1,0 +1,282 @@
+/**
+ * Canonical storyboard-row write path. Two clearly separated operations:
+ *
+ *  - {@link writeEpisodeStoryboardRows} — a FULL-SET refresh. Replaces the
+ *    episode's whole storyboard set in one go (delete-all-by-episode → insert),
+ *    so re-extracting a shorter/renumbered table can never leave the previous
+ *    run's non-overlapping-slot rows behind. This is the bug the upsert-by-slot
+ *    default used to cause: stale shots lingering after a re-extraction.
+ *  - {@link applyStoryboardEdit} — a single-row, in-place edit that stays within
+ *    the current set and never touches sibling rows.
+ *
+ * {@link shouldReplaceStoryboardSet} encodes the contract: a rows write whose
+ * rows carry no ids is a fresh full set (replace); rows carrying ids are a
+ * targeted upsert (no delete-all). Asset-link/catalog helpers live here too so
+ * every caller resolves and validates references the same way.
+ */
+
+import {
+  type MarkArtLandDb,
+  assets,
+  derivedAssets,
+  storyboardAssets,
+  storyboards,
+} from "@markartland/db";
+import {
+  type AssetMentionCatalogItem,
+  type CameraMovement,
+  type ShotSize,
+  type VideoDesc,
+  newId,
+  normalizeStoryboardInput,
+  now,
+  resolveStoryboardAssetRefs,
+} from "@markartland/shared";
+import type { TaskCenter } from "@markartland/tasks";
+import { and, eq } from "drizzle-orm";
+import { deleteStoryboardRows } from "./mediaMutations";
+import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
+
+type AssetRef = { assetId: string; assetKind: "asset" | "derived_asset" };
+
+/** The asset catalog (base + derived) used to resolve storyboard references. */
+export function assetMentionCatalog(
+  db: MarkArtLandDb,
+  projectId: string,
+): AssetMentionCatalogItem[] {
+  const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
+  const baseById = new Map(base.map((row) => [row.id, row]));
+  const derived = db
+    .select()
+    .from(derivedAssets)
+    .where(eq(derivedAssets.projectId, projectId))
+    .all();
+  return [
+    ...base.map((row) => ({
+      assetId: row.id,
+      assetKind: "asset" as const,
+      name: row.name,
+      type: row.type,
+    })),
+    ...derived.map((row) => ({
+      assetId: row.id,
+      assetKind: "derived_asset" as const,
+      name: row.name,
+      type: baseById.get(row.baseAssetId)?.type ?? "character",
+    })),
+  ];
+}
+
+/** Whether a row declares asset references (so its links should be rewritten). */
+export function rowCarriesAssetRefs(row: Record<string, unknown>): boolean {
+  if (
+    row.assetRefs !== undefined ||
+    row.assetIds !== undefined ||
+    row.relatedAssetIds !== undefined ||
+    row.associateAssetsIds !== undefined ||
+    row.assets !== undefined
+  ) {
+    return true;
+  }
+  return [row.visualPrompt, row.prompt, row.videoDesc].some(
+    (value) => typeof value === "string" && value.includes("@[asset:"),
+  );
+}
+
+/** Returns the ids of refs not present in the catalog (empty = all valid). */
+export function validateAssetRefs(refs: AssetRef[], catalog: AssetMentionCatalogItem[]): string[] {
+  return refs
+    .filter(
+      (ref) =>
+        !catalog.some((item) => item.assetId === ref.assetId && item.assetKind === ref.assetKind),
+    )
+    .map((ref) => `${ref.assetKind}:${ref.assetId}`);
+}
+
+/** Replace a storyboard row's ordered asset references. */
+export function replaceStoryboardAssets(
+  db: MarkArtLandDb,
+  projectId: string,
+  storyboardId: string,
+  refs: AssetRef[],
+): void {
+  db.delete(storyboardAssets).where(eq(storyboardAssets.storyboardId, storyboardId)).run();
+  for (const [order, ref] of refs.entries()) {
+    db.insert(storyboardAssets)
+      .values({
+        id: newId("sba"),
+        projectId,
+        storyboardId,
+        assetId: ref.assetId,
+        assetKind: ref.assetKind,
+        order,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
+}
+
+/**
+ * A rows write replaces the episode's whole set when explicitly asked
+ * (`op === "replace"`) OR when none of the rows carry an id — an id-less batch
+ * is a freshly authored full table, so keeping stale rows around is never
+ * intended. Rows that carry ids are a targeted edit and must not wipe siblings.
+ */
+export function shouldReplaceStoryboardSet(op: string, rows: Record<string, unknown>[]): boolean {
+  if (op === "replace") return true;
+  return rows.length > 0 && rows.every((row) => typeof row.id !== "string");
+}
+
+export interface WriteEpisodeStoryboardRowsResult {
+  ok: true;
+  scriptEpisodeId: string;
+  storyboardIds: string[];
+}
+
+/**
+ * Write a batch of storyboard rows for one episode. When `replace`, the
+ * episode's existing rows (and their cascaded asset/track/candidate links) are
+ * cleared first, guaranteeing no leftover from a previous extraction.
+ */
+export function writeEpisodeStoryboardRows(
+  db: MarkArtLandDb,
+  projectId: string,
+  episode: { id: string; episode: number },
+  rows: Record<string, unknown>[],
+  opts: { replace: boolean },
+  taskCenter?: TaskCenter,
+): WriteEpisodeStoryboardRowsResult | { error: string } {
+  const timestamp = now();
+  if (opts.replace) {
+    const existing = db
+      .select({ id: storyboards.id })
+      .from(storyboards)
+      .where(and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, episode.id)))
+      .all()
+      .map((row) => row.id);
+    deleteStoryboardRows(db, projectId, existing, taskCenter);
+  }
+
+  const catalog = assetMentionCatalog(db, projectId);
+  const storyboardIds: string[] = [];
+  for (const [i, row] of rows.entries()) {
+    const normalized = normalizeStoryboardInput(row, i);
+    const shouldReplaceRefs = rowCarriesAssetRefs(row);
+    const resolved = shouldReplaceRefs
+      ? resolveStoryboardAssetRefs(row, catalog)
+      : { refs: [], unresolved: [] };
+    const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
+    const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
+    if (invalid.length > 0) {
+      return { error: `Invalid storyboard asset reference(s): ${invalid.join(", ")}` };
+    }
+    const { id } = upsertStoryboardRowBySlot(db, {
+      id: typeof row.id === "string" ? row.id : undefined,
+      projectId,
+      scriptEpisodeId: episode.id,
+      episode: episode.episode,
+      sceneNo: normalized.sceneNo,
+      order: normalized.order,
+      durationSec: normalized.durationSec,
+      trackId: normalized.trackId,
+      visualPrompt: normalized.visualPrompt,
+      videoDesc: normalized.videoDesc,
+      relatedAssetIds: shouldReplaceRefs ? refs.map((r) => r.assetId) : undefined,
+      subtitle: normalized.subtitle,
+      timestamp,
+    });
+    if (shouldReplaceRefs) replaceStoryboardAssets(db, projectId, id, refs);
+    storyboardIds.push(id);
+  }
+  return { ok: true, scriptEpisodeId: episode.id, storyboardIds };
+}
+
+/** Patch accepted by {@link applyStoryboardEdit} — every field optional. */
+export interface StoryboardEditPatch {
+  visualPrompt?: string;
+  /** the video motion text (videoDesc.visual) */
+  videoDescription?: string;
+  durationSec?: number;
+  sceneNo?: number;
+  order?: number;
+  subtitle?: string;
+  trackId?: string | null;
+  shotSize?: ShotSize;
+  cameraMovement?: CameraMovement;
+  scene?: string;
+  characterAction?: string;
+  emotion?: string;
+  soundEffects?: string[];
+  dialogue?: VideoDesc["dialogue"];
+  /** when present, the row's ordered asset links are rewritten to these ids */
+  associateAssetsIds?: string[];
+}
+
+/**
+ * Edit ONE storyboard row in place. Merges `videoDesc` sub-fields into the
+ * existing JSON (unknown keys preserved), optionally rewrites asset links, and
+ * never touches other rows — this is the "update single within current set"
+ * path, the counterpart to a full refresh.
+ */
+export function applyStoryboardEdit(
+  db: MarkArtLandDb,
+  projectId: string,
+  storyboardId: string,
+  patch: StoryboardEditPatch,
+): { ok: true; storyboard: typeof storyboards.$inferSelect } | { error: string } {
+  const current = db
+    .select()
+    .from(storyboards)
+    .where(and(eq(storyboards.id, storyboardId), eq(storyboards.projectId, projectId)))
+    .get();
+  if (!current) return { error: "Storyboard not found" };
+
+  const videoDesc: Record<string, unknown> = { ...(current.videoDesc as Record<string, unknown>) };
+  if (patch.videoDescription !== undefined) videoDesc.visual = patch.videoDescription;
+  if (patch.shotSize !== undefined) videoDesc.shotSize = patch.shotSize;
+  if (patch.cameraMovement !== undefined) videoDesc.cameraMovement = patch.cameraMovement;
+  if (patch.scene !== undefined) videoDesc.scene = patch.scene;
+  if (patch.characterAction !== undefined) videoDesc.characterAction = patch.characterAction;
+  if (patch.emotion !== undefined) videoDesc.emotion = patch.emotion;
+  if (patch.soundEffects !== undefined) videoDesc.soundEffects = patch.soundEffects;
+  if (patch.dialogue !== undefined) videoDesc.dialogue = patch.dialogue;
+
+  let relatedAssetIds = current.relatedAssetIds;
+  if (patch.associateAssetsIds !== undefined) {
+    const catalog = assetMentionCatalog(db, projectId);
+    const resolved = resolveStoryboardAssetRefs(
+      { associateAssetsIds: patch.associateAssetsIds },
+      catalog,
+    );
+    const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
+    const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
+    if (invalid.length > 0) {
+      return { error: `Invalid storyboard asset reference(s): ${invalid.join(", ")}` };
+    }
+    replaceStoryboardAssets(db, projectId, storyboardId, refs);
+    relatedAssetIds = refs.map((r) => r.assetId);
+  }
+
+  db.update(storyboards)
+    .set({
+      ...(patch.visualPrompt !== undefined ? { visualPrompt: patch.visualPrompt } : {}),
+      ...(patch.durationSec !== undefined ? { durationSec: patch.durationSec } : {}),
+      ...(patch.sceneNo !== undefined ? { sceneNo: patch.sceneNo } : {}),
+      ...(patch.order !== undefined ? { order: patch.order } : {}),
+      ...(patch.subtitle !== undefined ? { subtitle: patch.subtitle } : {}),
+      ...(patch.trackId !== undefined ? { trackId: patch.trackId } : {}),
+      videoDesc,
+      relatedAssetIds,
+      updatedAt: now(),
+    })
+    .where(and(eq(storyboards.id, storyboardId), eq(storyboards.projectId, projectId)))
+    .run();
+
+  const updated = db
+    .select()
+    .from(storyboards)
+    .where(and(eq(storyboards.id, storyboardId), eq(storyboards.projectId, projectId)))
+    .get();
+  if (!updated) return { error: "Storyboard not found" };
+  return { ok: true, storyboard: updated };
+}

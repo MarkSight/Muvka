@@ -200,16 +200,10 @@ export function buildCoreTools(): ToolDef<any>[] {
     {
       name: "write_storyboard_rows",
       description:
-        "Write an episode's storyboard shots as structured, validated rows (replaces authoring a Markdown <storyboardTable>). Each row is schema-checked: shotSize/cameraMovement are enums, identity fields are required. By default replaces the episode's existing shots. Pass scriptEpisodeId explicitly.",
+        "Write an episode's full storyboard shot set as structured, validated rows (replaces authoring a Markdown <storyboardTable>). Each row is schema-checked: shotSize/cameraMovement are enums, identity fields are required. This REPLACES the episode's existing shots atomically — no leftover from a previous extraction. Pass scriptEpisodeId explicitly. To tweak one existing shot, edit it directly rather than rewriting the whole set.",
       parameters: z.object({
         scriptEpisodeId: z.string(),
         rows: z.array(StoryboardRowInputSchema),
-        replace: z
-          .boolean()
-          .default(true)
-          .describe(
-            "true (default) rewrites the episode's shots; false upserts by scene/order slot",
-          ),
       }),
       execute: (args, ctx) =>
         ctx.state.write(
@@ -217,9 +211,8 @@ export function buildCoreTools(): ToolDef<any>[] {
           {
             scriptEpisodeId: args.scriptEpisodeId,
             rows: args.rows.map(storyboardRowInputToWriteRow),
-            replace: args.replace,
           },
-          args.replace ? "replace" : "upsert",
+          "replace",
         ),
     },
     {

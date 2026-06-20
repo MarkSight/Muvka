@@ -89,6 +89,14 @@ import { enqueueChapterWritingResult } from "./novelTasks";
 import { strategyFallback, summarizeEpisodeRows } from "./projectStateContract";
 import { skillSource } from "./skills";
 import { parseStoryboardTableDoc } from "./storyboardTableParse";
+import {
+  assetMentionCatalog,
+  replaceStoryboardAssets,
+  rowCarriesAssetRefs,
+  shouldReplaceStoryboardSet,
+  validateAssetRefs,
+  writeEpisodeStoryboardRows,
+} from "./storyboardWrite";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 
 /** One live session per conversation, kept for the whole process lifetime. */
@@ -317,54 +325,6 @@ interface AssetRef {
   assetKind: "asset" | "derived_asset";
 }
 
-function assetMentionCatalog(db: Db, projectId: string): AssetMentionCatalogItem[] {
-  const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
-  const baseById = new Map(base.map((row) => [row.id, row]));
-  const derived = db
-    .select()
-    .from(derivedAssets)
-    .where(eq(derivedAssets.projectId, projectId))
-    .all();
-  return [
-    ...base.map((row) => ({
-      assetId: row.id,
-      assetKind: "asset" as const,
-      name: row.name,
-      type: row.type,
-    })),
-    ...derived.map((row) => ({
-      assetId: row.id,
-      assetKind: "derived_asset" as const,
-      name: row.name,
-      type: baseById.get(row.baseAssetId)?.type ?? "character",
-    })),
-  ];
-}
-
-function rowCarriesAssetRefs(row: Record<string, unknown>): boolean {
-  if (
-    row.assetRefs !== undefined ||
-    row.assetIds !== undefined ||
-    row.relatedAssetIds !== undefined ||
-    row.associateAssetsIds !== undefined ||
-    row.assets !== undefined
-  ) {
-    return true;
-  }
-  return [row.visualPrompt, row.prompt, row.videoDesc].some(
-    (value) => typeof value === "string" && value.includes("@[asset:"),
-  );
-}
-
-function validateAssetRefs(refs: AssetRef[], catalog: AssetMentionCatalogItem[]): string[] {
-  return refs
-    .filter(
-      (ref) =>
-        !catalog.some((item) => item.assetId === ref.assetId && item.assetKind === ref.assetKind),
-    )
-    .map((ref) => `${ref.assetKind}:${ref.assetId}`);
-}
-
 function toAssetRefs(value: unknown, defaultKind = "asset"): AssetRef[] {
   if (!Array.isArray(value)) return [];
   return value
@@ -382,29 +342,6 @@ function toAssetRefs(value: unknown, defaultKind = "asset"): AssetRef[] {
       return null;
     })
     .filter((ref): ref is AssetRef => ref !== null);
-}
-
-/** Replace a storyboard row's ordered asset references. */
-function replaceStoryboardAssets(
-  db: Db,
-  projectId: string,
-  storyboardId: string,
-  refs: AssetRef[],
-): void {
-  db.delete(storyboardAssets).where(eq(storyboardAssets.storyboardId, storyboardId)).run();
-  for (const [order, ref] of refs.entries()) {
-    db.insert(storyboardAssets)
-      .values({
-        id: newId("sba"),
-        projectId,
-        storyboardId,
-        assetId: ref.assetId,
-        assetKind: ref.assetKind,
-        order,
-      })
-      .onConflictDoNothing()
-      .run();
-  }
 }
 
 /**
@@ -1230,58 +1167,28 @@ function stateAccess(projectId: string): ProjectStateAccess {
               { ok: true, count },
             );
           }
-          if (op === "replace") {
-            const ids = db
-              .select({ id: storyboards.id })
-              .from(storyboards)
-              .where(
-                and(
-                  eq(storyboards.projectId, projectId),
-                  eq(storyboards.scriptEpisodeId, episode.id),
-                ),
-              )
-              .all()
-              .map((row) => row.id);
-            deleteStoryboardRows(db, projectId, ids, taskCenter);
-          }
           const rows = Array.isArray(data.rows) ? (data.rows as Record<string, unknown>[]) : [];
           if (rows.length === 0) return { error: "Provide rows: [...] to write storyboards" };
-          const catalog = assetMentionCatalog(db, projectId);
-          const ids: string[] = [];
-          for (const [i, row] of rows.entries()) {
-            const normalized = normalizeStoryboardInput(row, i);
-            const shouldReplaceRefs = rowCarriesAssetRefs(row);
-            const resolved = shouldReplaceRefs
-              ? resolveStoryboardAssetRefs(row, catalog)
-              : { refs: [], unresolved: [] };
-            const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
-            const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
-            if (invalid.length > 0) {
-              return {
-                error: `Invalid storyboard asset reference(s): ${invalid.join(", ")}`,
-              };
-            }
-            const { id } = upsertStoryboardRowBySlot(db, {
-              id: typeof row.id === "string" ? row.id : undefined,
-              projectId,
-              scriptEpisodeId: episode.id,
-              episode: episode.episode,
-              sceneNo: normalized.sceneNo,
-              order: normalized.order,
-              durationSec: normalized.durationSec,
-              trackId: normalized.trackId,
-              visualPrompt: normalized.visualPrompt,
-              videoDesc: normalized.videoDesc,
-              relatedAssetIds: shouldReplaceRefs ? refs.map((r) => r.assetId) : undefined,
-              subtitle: normalized.subtitle,
-              timestamp,
-            });
-            if (shouldReplaceRefs) replaceStoryboardAssets(db, projectId, id, refs);
-            ids.push(id);
-          }
+          // A full-set write (explicit replace, or an id-less freshly authored
+          // batch) replaces the episode's storyboards atomically — no leftover
+          // from a previous, longer extraction. Id-bearing rows are a targeted
+          // upsert and leave siblings untouched.
+          const result = writeEpisodeStoryboardRows(
+            db,
+            projectId,
+            episode,
+            rows,
+            { replace: shouldReplaceStoryboardSet(op, rows) },
+            taskCenter,
+          );
+          if ("error" in result) return result;
           return projectChangeResult(
             [projectChange("storyboards", { projectId, scriptEpisodeId: episode.id })],
-            { ok: true, scriptEpisodeId: episode.id, storyboardIds: ids },
+            {
+              ok: true,
+              scriptEpisodeId: result.scriptEpisodeId,
+              storyboardIds: result.storyboardIds,
+            },
           );
         }
         case "storyboard_assets": {
