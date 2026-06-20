@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-06-20
+
+- Added a workflow logic audit checklist for the `novel -> script -> production -> video` path,
+  covering data ownership, UI state derivation, and action sequencing. The checklist records
+  concrete stale-refresh, overwrite, partial-completion, stale-video, and source-only-test risks so
+  follow-up implementation PRs can fix the root contracts with targeted runtime tests.
+
 ## 2026-06-19
 
 - Restored asset-library card preview sizing after the asset-ratio adaptation. Visual asset cards
