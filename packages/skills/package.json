@@ -1,6 +1,6 @@
 {
   "name": "@markartland/skills",
-  "version": "0.1.66",
+  "version": "0.1.67",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
