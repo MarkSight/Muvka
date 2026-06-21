@@ -1,6 +1,6 @@
 {
   "name": "@markartland/desktop",
-  "version": "0.1.74",
+  "version": "0.1.75",
   "private": true,
   "main": "dist/main.js",
   "scripts": {
