@@ -43,8 +43,8 @@ ${manual || "Cinematic anime style, detailed background."}`;
       system: "You are a storyboard visual prompt generator.",
       messages: [{ role: "user", content: promptText }],
       tools: [],
-      model: modelName,
-      purpose: "storyboard_prompt",
+      model: modelName ?? undefined,
+      purpose: "asset_prompt",
     });
 
     const visualPrompt = response.text.trim();

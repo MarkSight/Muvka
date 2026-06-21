@@ -1522,7 +1522,7 @@ export function InfiniteCanvas({
           editSubmitting={editImage.isPending}
           onClose={() => setSelected(new Set())}
           onGenerate={() => runGenerate(soleNode)}
-          onGeneratePrompt={() => generatePrompt.mutate(soleNode.refId)}
+          onGeneratePrompt={() => generatePrompt.mutate(soleNode)}
           onGenerateAudio={() => generateAudio.mutate(soleNode.refId)}
           variationCount={variationCount.get(soleNode.refId) ?? 0}
           onAddVariation={(kind, name, prompt) =>
