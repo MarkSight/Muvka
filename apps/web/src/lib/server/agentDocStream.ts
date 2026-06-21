@@ -52,27 +52,50 @@ export function createAgentDocStreamBridge(
   }
 
   return {
-    /** Feed the cumulative assistant text for the turn so far. */
+    /**
+     * Feed the cumulative assistant text for the turn so far. This runs inside
+     * the session's (un-isolated) emit loop, so it must never throw — a failure
+     * to mirror a document must not corrupt the chat turn.
+     */
     feed(fullAssistantText: string): void {
-      // Last block per key wins (a re-emitted/edited block supersedes earlier).
-      const latest = new Map<string, string>();
-      for (const tag of CAPTURED_TAGS) {
-        for (const block of extractLiveBlocks(fullAssistantText, tag)) {
-          const key = streamKeyForBlock(tag, block.attrs, ctx);
-          if (key) latest.set(key, block.content.trimStart());
+      // No tag can exist without a "<"; skip the scan for plain prose so a long
+      // chat turn doesn't pay an O(n²) rescan per delta.
+      if (!fullAssistantText.includes("<")) return;
+      try {
+        // Last block per key wins (a re-emitted/edited block supersedes earlier).
+        const latest = new Map<string, string>();
+        for (const tag of CAPTURED_TAGS) {
+          for (const block of extractLiveBlocks(fullAssistantText, tag)) {
+            const key = streamKeyForBlock(tag, block.attrs, ctx);
+            if (key) latest.set(key, block.content.trimStart());
+          }
         }
+        for (const [key, content] of latest) publish(key, content);
+      } catch (err) {
+        console.error("agent doc stream bridge feed failed:", err);
       }
-      for (const [key, content] of latest) publish(key, content);
     },
 
     /** Settle every doc stream opened this turn (the end-of-turn capture wrote them). */
     finishAll(): void {
-      for (const key of published.keys()) registry.finish(ctx.projectId, key);
+      for (const key of published.keys()) {
+        try {
+          registry.finish(ctx.projectId, key);
+        } catch {
+          /* best-effort */
+        }
+      }
     },
 
     /** Fail every doc stream opened this turn (turn aborted/errored). */
     failAll(reason: string): void {
-      for (const key of published.keys()) registry.fail(ctx.projectId, key, reason);
+      for (const key of published.keys()) {
+        try {
+          registry.fail(ctx.projectId, key, reason);
+        } catch {
+          /* best-effort */
+        }
+      }
     },
   };
 }

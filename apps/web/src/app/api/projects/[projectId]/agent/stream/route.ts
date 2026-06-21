@@ -186,7 +186,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       const handler = (event: SessionEvent) => {
         if (event.type === "assistant_delta") {
           assistantText += event.text;
-          docBridge.feed(assistantText);
+          // The session emits to listeners WITHOUT isolating their errors
+          // (session.ts emit()), so a throw here would abort the turn and drop
+          // text. The doc-stream mirror is best-effort: never let it break a turn.
+          try {
+            docBridge.feed(assistantText);
+          } catch (err) {
+            console.error("agent doc stream bridge failed:", err);
+          }
         }
         const decision = STREAM_EVENT_ROUTE_DECISIONS[event.type];
         if (event.type !== "usage") {
