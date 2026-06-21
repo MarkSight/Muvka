@@ -90,6 +90,13 @@ export class AgentSession {
   private readonly skills: SkillSource;
   private readonly state: ProjectStateAccess;
   private model?: string;
+  /**
+   * The session's resolved default model, captured at construction. A per-turn
+   * model override applies to that turn only; when a later turn supplies no
+   * override the model returns to this default instead of lingering on whatever
+   * the previous turn picked.
+   */
+  private readonly defaultModel?: string;
   private readonly subagentModel?: string;
   private readonly compressionThreshold: number;
   private readonly keepRecent: number;
@@ -123,6 +130,7 @@ export class AgentSession {
     this.skills = opts.skills;
     this.state = opts.state;
     this.model = opts.model;
+    this.defaultModel = opts.model;
     this.subagentModel = opts.subagentModel;
     this.compressionThreshold = opts.compressionThreshold ?? 80_000;
     this.keepRecent = opts.keepRecent ?? 8;
@@ -219,7 +227,10 @@ export class AgentSession {
     } = {},
   ): Promise<string> {
     await this.stopMaintenance();
-    if (opts.model) this.model = opts.model;
+    // The per-turn model is authoritative for THIS turn: an explicit override
+    // applies, and an absent override falls back to the session default — never
+    // to a model lingering from a previous turn.
+    this.model = opts.model ?? this.defaultModel;
     await this.maybeCompress(opts.signal);
     this.turnContext = opts.context?.trim()
       ? { role: "user", content: opts.context.trim(), systemInjected: true }
@@ -332,7 +343,40 @@ export class AgentSession {
         lastValidLength = this.messages.length;
       }
       if (completed) return finalText;
-      throw new Error(`tool_round_limit:main-agent:${this.maxToolRounds}`);
+      // A skill with a hard completion contract (e.g. it MUST write to the DB)
+      // that never satisfied it is a real failure, not an arbitrary length cap —
+      // surface it instead of fabricating a closing answer.
+      const stillMissingRequired = requiredCompletionTools(this.activeSkillOptions).filter(
+        (toolName) => !successfulToolsThisTurn.has(toolName),
+      );
+      if (stillMissingRequired.length > 0) {
+        throw new Error(`tool_round_limit:main-agent:${this.maxToolRounds}`);
+      }
+      // Otherwise the round budget is just a generic guardrail. It must never
+      // fail the whole turn and roll back everything the agent did. Make one
+      // final call WITHOUT tools so the model produces a closing answer from the
+      // work so far.
+      throwIfAborted(opts.signal);
+      activeAssistantText = "";
+      const finalResponse = await this.callLlm(
+        true,
+        opts.signal,
+        (text) => {
+          activeAssistantText += text;
+        },
+        true,
+      );
+      activeAssistantText = "";
+      this.messages.push({
+        role: "assistant",
+        content: finalResponse.text,
+        reasoning: finalResponse.reasoning,
+        reasoningDetails: finalResponse.reasoningDetails,
+      });
+      this.emit({ type: "assistant_text", text: finalResponse.text });
+      await this.captureAssistantText(finalResponse.text);
+      lastValidLength = this.messages.length;
+      return finalResponse.text;
     } catch (err) {
       const validHistory = this.messages.slice(0, lastValidLength);
       // Roll back to the last consistent checkpoint, keeping ONLY the text the
@@ -492,6 +536,7 @@ export class AgentSession {
     emitDeltas = false,
     signal?: AbortSignal,
     onTextDelta?: (text: string) => void,
+    forceNoTools = false,
   ) {
     const nonSystem = this.messages.filter((m) => m.role !== "system");
     const messages = this.turnContext ? [this.turnContext, ...nonSystem] : nonSystem;
@@ -499,7 +544,7 @@ export class AgentSession {
     const input = {
       system: this.prompt.text,
       messages: applyCacheMarkers(messages),
-      tools: this.tools.serialize(this.activeSkillOptions?.tools),
+      tools: forceNoTools ? [] : this.tools.serialize(this.activeSkillOptions?.tools),
       model: this.activeSkillOptions?.model ?? this.model,
       effort: this.activeSkillOptions?.effort,
       abortSignal: timeout.signal,

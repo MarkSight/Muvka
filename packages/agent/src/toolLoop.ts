@@ -64,7 +64,24 @@ export async function runToolLoop(
     }
   }
 
-  throw new Error(`tool_round_limit:${options.scope}:${options.maxRounds}`);
+  // Round budget exhausted. An arbitrary round cap must never turn into a hard
+  // failure that discards everything the subagent produced. Ask once more
+  // WITHOUT tools so the model is forced to return a final text answer using
+  // what it has gathered so far.
+  const finalResponse = await options.call({
+    system: options.system,
+    messages,
+    tools: [],
+    model: options.model,
+    effort: options.effort,
+  });
+  messages.push({
+    role: "assistant",
+    content: finalResponse.text,
+    reasoning: finalResponse.reasoning,
+    reasoningDetails: finalResponse.reasoningDetails,
+  });
+  return { text: finalResponse.text, messages };
 }
 
 function normalizeToolResult(result: unknown): unknown {

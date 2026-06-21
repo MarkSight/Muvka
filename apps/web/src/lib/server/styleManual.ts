@@ -20,17 +20,100 @@ const MANUAL_HEADINGS: Record<ArtManualAssetType, { base: RegExp; derivative: Re
     derivative: /道具衍生(?:状态|资产)?生成|art[_ -]?prop[_ -]?derivative/i,
   },
   scene: {
-    base: /场景图生成|场景主视图|art[_ -]?scene(?![_ -]?derivative)/i,
+    base: /场景图(?:像)?生成|场景主视图|art[_ -]?scene(?![_ -]?derivative)/i,
     derivative: /场景衍生资产生成|art[_ -]?scene[_ -]?derivative/i,
   },
 };
 
 const ANY_MANUAL_HEADING =
-  /人物基础形象生成|人物(?:基础)?形象生成|角色(?:基础)?形象生成|人物衍生资产生成|角色衍生资产生成|道具图像生成|道具(?:设定)?图|道具衍生(?:状态|资产)?生成|场景图生成|场景主视图|场景衍生资产生成|art[_ -]?(?:character|prop|scene)/i;
+  /人物基础形象生成|人物(?:基础)?形象生成|角色(?:基础)?形象生成|人物衍生资产生成|角色衍生资产生成|道具图像生成|道具(?:设定)?图|道具衍生(?:状态|资产)?生成|场景图(?:像)?生成|场景主视图|场景衍生资产生成|art[_ -]?(?:character|prop|scene)/i;
+
+/** Inner sub-skill frontmatter marker, e.g. `name: art_character`. The bundled
+ * `style-*` pack concatenates several sub-skill SKILL.md files; only the pack's
+ * own leading frontmatter is stripped at load, so each sub-skill's frontmatter
+ * survives verbatim inside the instructions body. These `name:` ids are
+ * machine-stable, so sectioning by them is immune to the Chinese-heading drift
+ * that silently breaks the regex fallback (see {@link extractArtManualSection}). */
+const FRONTMATTER_NAME_RE = /^name:\s*([A-Za-z0-9_]+)\s*$/;
+
+type FrontmatterBlock = { name: string; fmOpen: number; contentStart: number };
+
+/** Locate every inner sub-skill frontmatter block in the (scaffolding-stripped)
+ * pack body, in document order. A block is a `name:` line wrapped in a `---`
+ * fence whose other lines are all `key:` fields. */
+function frontmatterBlocks(lines: string[]): FrontmatterBlock[] {
+  const blocks: FrontmatterBlock[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = (lines[i] ?? "").match(FRONTMATTER_NAME_RE);
+    if (!match) continue;
+
+    // Opening fence: the nearest preceding lone `---`, reachable across only
+    // blank lines and other `key:` frontmatter fields.
+    let open = -1;
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const text = (lines[j] ?? "").trim();
+      if (text === "---") {
+        open = j;
+        break;
+      }
+      if (text !== "" && !/^[A-Za-z0-9_-]+:/.test(text)) break;
+    }
+    if (open < 0) continue;
+
+    // Closing fence: the next lone `---` after the name line.
+    let close = -1;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const text = (lines[j] ?? "").trim();
+      if (text === "---") {
+        close = j;
+        break;
+      }
+      if (text !== "" && !/^[A-Za-z0-9_-]+:/.test(text)) break;
+    }
+    if (close < 0) continue;
+
+    blocks.push({ name: match[1] ?? "", fmOpen: open, contentStart: close + 1 });
+  }
+  return blocks;
+}
+
+/** Section a frontmatter-convention pack (one that carries `name: art_*`
+ * sub-skill markers) by those markers. Returns null when the pack does not use
+ * this convention or has no block for the requested type, so the caller can
+ * fall back to heading-based extraction. */
+function extractFrontmatterManual(
+  lines: string[],
+  type: ArtManualAssetType,
+  derivative: boolean,
+): string | null {
+  const blocks = frontmatterBlocks(lines);
+  const firstArt = blocks.find((b) => b.name.startsWith("art_"));
+  if (!firstArt) return null;
+
+  const targetName = derivative ? `art_${type}_derivative` : `art_${type}`;
+  const targetIdx = blocks.findIndex((b) => b.name === targetName);
+  if (targetIdx < 0) return null;
+
+  const target = blocks[targetIdx];
+  if (!target) return null;
+  const next = blocks[targetIdx + 1];
+  const end = next ? next.fmOpen : lines.length;
+
+  const prelude = lines.slice(0, firstArt.fmOpen).join("\n").trim();
+  const section = lines.slice(target.contentStart, end).join("\n").trim();
+  if (!section) return null;
+  return [prelude, section].filter(Boolean).join("\n\n---\n\n");
+}
 
 function headingLine(line: string): string | null {
   const match = line.match(/^#{1,3}\s+(.+?)\s*$/);
   return match?.[1] ?? null;
+}
+
+/** A markdown code-fence delimiter (```), which some packs wrap anchor values
+ * in. Such a line is never itself a prompt value. */
+function isFence(trimmed: string): boolean {
+  return /^`{3,}/.test(trimmed);
 }
 
 /**
@@ -70,6 +153,13 @@ export function extractArtManualSection(
 ): string {
   const cleaned = stripAgentScaffolding(pack);
   const lines = cleaned.split(/\r?\n/);
+
+  // Prefer the machine-stable `name: art_*` sub-skill markers when the pack uses
+  // them — heading text drifts (e.g. "通用角色四视图标准手册" never matches the
+  // character regex), but the frontmatter id does not.
+  const byMarker = extractFrontmatterManual(lines, type, derivative);
+  if (byMarker) return byMarker;
+
   const target = derivative ? MANUAL_HEADINGS[type].derivative : MANUAL_HEADINGS[type].base;
   let start = -1;
 
@@ -175,8 +265,18 @@ export function artStyleVideoTags(
   db: MarkArtLandDb,
   projectId: string,
 ): { english: string | null; seedanceCn: string | null } {
-  const empty = { english: null, seedanceCn: null };
   const pack = styleManualForProject(db, projectId);
+  return parseArtStyleVideoTags(pack);
+}
+
+/** Pure parser behind {@link artStyleVideoTags}: extract the mandatory video
+ * visual-style tags from a raw `style-*` pack. Exposed so the pack contract
+ * test can assert every shipped pack yields both tag rows. */
+export function parseArtStyleVideoTags(pack: string | null): {
+  english: string | null;
+  seedanceCn: string | null;
+} {
+  const empty = { english: null, seedanceCn: null };
   if (!pack) return empty;
 
   const lines = pack.split(/\r?\n/);
@@ -236,8 +336,18 @@ export function artStyleAnchors(
   db: MarkArtLandDb,
   projectId: string,
 ): { positive: string | null; negative: string | null } {
-  const empty = { positive: null, negative: null };
   const pack = styleManualForProject(db, projectId);
+  return parseArtStyleAnchors(pack);
+}
+
+/** Pure parser behind {@link artStyleAnchors}: extract the mode-B English
+ * quality-lock positive anchor and negative template from a raw `style-*` pack.
+ * Exposed so the pack contract test can assert every shipped pack yields both. */
+export function parseArtStyleAnchors(pack: string | null): {
+  positive: string | null;
+  negative: string | null;
+} {
+  const empty = { positive: null, negative: null };
   if (!pack) return empty;
   const lines = pack.split(/\r?\n/);
 
@@ -254,16 +364,46 @@ export function artStyleAnchors(
       if (!marker.test(lines[i] ?? "")) continue;
       for (let j = i + 1; j < lines.length; j += 1) {
         const text = (lines[j] ?? "").trim();
-        if (text) return text;
+        if (!text || isFence(text)) continue; // some packs wrap the value in ```…```
+        return text;
       }
     }
     return null;
   };
 
+  // The English mode-B default quality-lock anchor. Two authored layouts exist:
+  //   A) one line "模式B（英文）——默认：" then the value (most packs)
+  //   B) a "模式B（英文）" heading, then a "默认…：" label line, then the value
+  //      (e.g. mature-urban-romance: "### 模式B（英文）" / "默认：" / value)
+  const positive = lineAfter(/模式B（英文）\s*[—-]+\s*默认\s*[:：]/) ?? modeBDefaultPositive(lines);
+
   return {
-    positive: lineAfter(/模式B（英文）——默认：/),
+    positive,
     negative: lineAfter(/模式B（英文）：/, /负向词模板/),
   };
+}
+
+/** Layout B of the mode-B default positive anchor: a standalone `模式B（英文）`
+ * marker (often a `### ` heading), followed by a `默认…：` label line, followed
+ * by the English anchor value. Skips the negative marker (`模式B（英文）：`). */
+function modeBDefaultPositive(lines: string[]): string | null {
+  for (let i = 0; i < lines.length; i += 1) {
+    const head = (lines[i] ?? "").trim();
+    if (!/模式B（英文）/.test(head)) continue;
+    if (/模式B（英文）\s*[:：]/.test(head)) continue; // negative marker, not a mode heading
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const label = (lines[j] ?? "").trim();
+      if (/^(模式|负向词模板|#{1,6}\s)/.test(label)) break; // next block — no default here
+      if (/^默认.*[:：]\s*$/.test(label)) {
+        for (let k = j + 1; k < lines.length; k += 1) {
+          const value = (lines[k] ?? "").trim();
+          if (!value || isFence(value)) continue;
+          return value;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 /**

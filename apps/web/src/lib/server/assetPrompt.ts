@@ -90,10 +90,27 @@ export async function polishAssetImagePrompt(opts: {
       model: opts.model ?? undefined,
     });
     const text = response.text.trim();
-    return text || fallback;
+    if (!text) return fallback;
+    // Deterministic OUTPUT contract — never trust the model to self-enforce the
+    // manual. The skill's hard structural mandate (design sheet / multi-view /
+    // full body / neutral background / no in-scene action) must hold even when
+    // the model ignores the manual and returns thin scene prose like
+    // "female, ancient Chinese attire, … carrying a wooden tray". When the
+    // output fails the same check the rest of the pipeline uses, wrap the
+    // model's description with the mandatory scaffolding so the structure is
+    // guaranteed while the per-style wording is preserved.
+    return promptLooksPolished(opts.type, text) ? text : enforceAssetStructure(opts.type, text);
   } catch {
     return fallback;
   }
+}
+
+/** Force the manual's hard structural tokens onto a prompt that the polish
+ * model returned without them, reusing the model's descriptive text as the
+ * core. Guarantees {@link promptLooksPolished} holds for manual asset types. */
+function enforceAssetStructure(type: string, modelText: string): string {
+  if (!isArtManualAssetType(type)) return modelText;
+  return fallbackAssetPrompt(type, modelText);
 }
 
 export async function polishProjectAssetPrompt(

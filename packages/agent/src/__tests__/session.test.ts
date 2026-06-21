@@ -556,7 +556,7 @@ describe("AgentSession", () => {
     expect(assistantToolMessage?.reasoning).toBe("I need to inspect project assets first.");
   });
 
-  it("fails explicitly when the main tool loop exhausts its round budget", async () => {
+  it("finalizes without tools when the main loop exhausts its round budget", async () => {
     const llm = new FakeLlm([
       {
         text: "",
@@ -568,6 +568,8 @@ describe("AgentSession", () => {
         toolCalls: [{ id: "c2", name: "read_project_state", arguments: { kind: "tasks" } }],
         usage: noUsage,
       },
+      // Final no-tools call: forced to answer with what it has so far.
+      { text: "Here is what I found so far.", toolCalls: [], usage: noUsage },
     ]);
     const session = new AgentSession({
       sessionId: "s1",
@@ -580,10 +582,41 @@ describe("AgentSession", () => {
       maxToolRounds: 2,
     });
 
-    await expect(session.send("keep using tools")).rejects.toThrow("tool_round_limit:main-agent:2");
-    expect(session.visibleHistory()).toEqual([
-      { id: "history-1", role: "user", content: "keep using tools" },
+    // The round cap no longer fails the turn — it completes gracefully.
+    await expect(session.send("keep using tools")).resolves.toBe("Here is what I found so far.");
+    // The closing call was made with no tools so the model had to answer.
+    expect(llm.calls.at(-1)?.tools).toEqual([]);
+    const history = session.visibleHistory();
+    expect(history[0]).toEqual({ id: "history-1", role: "user", content: "keep using tools" });
+    expect(history.at(-1)).toMatchObject({
+      role: "assistant",
+      content: "Here is what I found so far.",
+    });
+  });
+
+  it("returns to the session default model when a later turn supplies no override", async () => {
+    const llm = new FakeLlm([
+      { text: "one", toolCalls: [], usage: noUsage },
+      { text: "two", toolCalls: [], usage: noUsage },
     ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      model: "default-model",
+    });
+
+    await session.send("first", { model: "override-model" });
+    await session.send("second");
+
+    // The override applies only to its own turn; the next turn falls back to the
+    // default instead of sticking to the previously selected model.
+    expect(llm.calls[0]?.model).toBe("override-model");
+    expect(llm.calls[1]?.model).toBe("default-model");
   });
 
   it("nudges once when the model announces an action mid-workflow then stops", async () => {
