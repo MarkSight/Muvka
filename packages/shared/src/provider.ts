@@ -216,9 +216,15 @@ export const ComfyApiFileSchema = z.object({
 });
 export type ComfyApiFile = z.infer<typeof ComfyApiFileSchema>;
 
-/** Global agent orchestration settings (stored in the settings table). */
+/**
+ * Global agent orchestration settings (stored in the settings table).
+ *
+ * The agent's main text model is NOT configured here — it shares the
+ * project/global text model (see Project settings → Model Services). Only the
+ * subagent model is agent-specific, and it falls back to the main text model
+ * when unset.
+ */
 export const AgentSettingsSchema = z.object({
-  defaultTextModel: z.string().nullable().default(null),
   subagentModel: z.string().nullable().default(null),
   compressionThreshold: z.number().int().positive().default(80_000),
   keepRecent: z.number().int().positive().default(8),

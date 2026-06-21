@@ -1,13 +1,7 @@
 import { AiSdkClient, type LlmClient } from "@markartland/agent";
-import {
-  type MarkArtLandDb,
-  modelBindings,
-  projects,
-  providerConfigs,
-  settings,
-} from "@markartland/db";
+import { type MarkArtLandDb, modelBindings, projects, providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS, resolveTextModel } from "@markartland/providers";
-import { AgentSettingsSchema, type ProviderConfig, type ProviderDef } from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import type { LanguageModel } from "ai";
 import { and, eq, isNull } from "drizzle-orm";
 import { recordTextUsage } from "./usage";
@@ -140,7 +134,14 @@ export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): Re
   );
 }
 
-/** Preferred text model: project default → global agent settings → provider default. */
+/**
+ * Preferred text model, resolved through the two-tier hierarchy:
+ * project override → global default binding → first enabled provider.
+ *
+ * There is intentionally no separate "agent text model" tier — the agent
+ * shares the same text model as every other text task so the choice stays in
+ * one place (Project settings, or the global Model Services default).
+ */
 export function defaultTextModelName(db: MarkArtLandDb, projectId: string): string | undefined {
   const configs = db
     .select()
@@ -160,11 +161,6 @@ export function defaultTextModelName(db: MarkArtLandDb, projectId: string): stri
     .get();
   const projectDefault = resolveEnabledRef(project?.defaultTextModel);
   if (projectDefault) return projectDefault;
-
-  const row = db.select().from(settings).where(eq(settings.key, "agent_settings")).get();
-  const parsed = AgentSettingsSchema.safeParse(row ? JSON.parse(row.value) : {});
-  const agentDefault = resolveEnabledRef(parsed.success ? parsed.data.defaultTextModel : undefined);
-  if (agentDefault) return agentDefault;
 
   const binding = db
     .select()

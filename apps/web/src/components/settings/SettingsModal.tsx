@@ -258,7 +258,8 @@ function ProjectSection({ projectId }: { projectId: string }) {
         {t.lockedAfterCreate} {t.outputSize}: {formatDimensions(form.videoRatio, form.imageQuality)}
       </p>
 
-      <h3 className="pt-2 text-sm font-medium text-zinc-300">{t.modelServices}</h3>
+      <h3 className="pt-2 text-sm font-medium text-zinc-300">{t.projectModels}</h3>
+      <p className="text-xs text-zinc-500">{t.projectModelsHint}</p>
       <div className="space-y-2">
         {modelSlots.map(({ key, kind, label }) => (
           <div key={key} className="flex items-center gap-3">
@@ -756,6 +757,7 @@ function ServicesSection() {
   return (
     <div className="space-y-3">
       <h2 className="text-base font-semibold text-white">{t.modelServices}</h2>
+      <p className="text-xs text-zinc-500">{t.modelServicesHint}</p>
       <div className="space-y-2">
         {kinds.map(({ kind, label }) => {
           const current = bindings.data?.bindings.find(
@@ -793,7 +795,6 @@ function ServicesSection() {
 /* ── Agent orchestration (global) ─────────────────────────────────────── */
 
 interface AgentSettings {
-  defaultTextModel: string | null;
   subagentModel: string | null;
   compressionThreshold: number;
   keepRecent: number;
@@ -822,22 +823,8 @@ function AgentSection() {
   return (
     <div className="space-y-4">
       <h2 className="text-base font-semibold text-white">{t.agentSettings}</h2>
+      <p className="text-xs text-zinc-500">{t.agentModelHint}</p>
       <div className="space-y-2">
-        <div className="flex items-center gap-3">
-          <span className="w-44 shrink-0 text-xs text-zinc-400">{t.defaultTextModel}</span>
-          <div className="flex-1">
-            <ModelPicker
-              kind="text"
-              value={storedTextModelToPickerValue(form.defaultTextModel)}
-              onChange={(next) =>
-                setForm((prev) => ({
-                  ...prev,
-                  defaultTextModel: pickerValueToStoredTextModel(next),
-                }))
-              }
-            />
-          </div>
-        </div>
         <div className="flex items-center gap-3">
           <span className="w-44 shrink-0 text-xs text-zinc-400">{t.subagentModel}</span>
           <div className="flex-1">
@@ -853,6 +840,7 @@ function AgentSection() {
             />
           </div>
         </div>
+        <p className="pl-44 text-xs text-zinc-500">{t.subagentModelHint}</p>
         {(
           [
             ["compressionThreshold", t.compressionThreshold],
