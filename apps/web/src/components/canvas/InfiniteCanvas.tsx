@@ -319,9 +319,8 @@ export function InfiniteCanvas({
     }
     for (const s of storyboards.data?.storyboards ?? []) {
       const sbIndex = `${s.sceneNo}-${s.order + 1}`;
-      // Prefer a human-readable label (the shot's dialogue, else its visual
-      // description) so the node reads as a name, not just a slot number.
-      const sbName = s.subtitle?.trim() || s.visualPrompt?.trim() || sbIndex;
+      const desc = s.visualPrompt?.trim() || s.subtitle?.trim();
+      const sbName = desc ? `分镜 ${sbIndex}：${desc}` : `分镜 ${sbIndex}`;
       nodes.push({
         id: `sb:${s.id}`,
         kind: "storyboard",
@@ -348,7 +347,8 @@ export function InfiniteCanvas({
         .filter((candidate) => candidate.trackId === tr.id)
         .map((candidate) => ({ ...candidate, selected: tr.selectedCandidateId === candidate.id }));
       const trIndex = `#${tr.order + 1}`;
-      const trName = tr.prompt?.trim() || trIndex;
+      const trDesc = tr.prompt?.trim();
+      const trName = trDesc ? `视频轨道 ${trIndex}：${trDesc}` : `视频轨道 ${trIndex}`;
       nodes.push({
         id: `tr:${tr.id}`,
         kind: "track",
@@ -799,11 +799,29 @@ export function InfiniteCanvas({
   };
 
   const generatePrompt = useMutation({
-    mutationFn: (trackRefId: string) =>
-      api(`/api/projects/${projectId}/tracks/prompt`, {
-        method: "POST",
-        json: { trackIds: [trackRefId] },
-      }),
+    mutationFn: async (node: CanvasNode) => {
+      if (node.kind === "track") {
+        return api(`/api/projects/${projectId}/tracks/prompt`, {
+          method: "POST",
+          json: { trackIds: [node.refId] },
+        });
+      }
+      if (node.kind === "storyboard") {
+        return api(`/api/projects/${projectId}/storyboards/${node.refId}/prompt`, {
+          method: "POST",
+        });
+      }
+      if (node.kind === "asset") {
+        return api(`/api/projects/${projectId}/assets/${node.refId}/prompt`, {
+          method: "POST",
+        });
+      }
+      if (node.kind === "derived") {
+        return api(`/api/projects/${projectId}/assets/derived/${node.refId}/prompt`, {
+          method: "POST",
+        });
+      }
+    },
     onSuccess: invalidate,
   });
 
@@ -1262,6 +1280,19 @@ export function InfiniteCanvas({
             height={1}
             aria-hidden="true"
           >
+            <defs>
+              <marker
+                id="arrow"
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="currentColor" />
+              </marker>
+            </defs>
             {edges.map((e) => {
               const a = outputAnchor(e.from);
               const b = inputAnchor(e.to);
@@ -1271,10 +1302,11 @@ export function InfiniteCanvas({
                   key={e.id}
                   d={canvasEdgePath(a, b)}
                   fill="none"
-                  className={variation ? "stroke-amber-500" : "stroke-accent"}
+                  className={variation ? "stroke-amber-500 text-amber-500" : "stroke-accent text-accent"}
                   strokeWidth={2}
                   strokeOpacity={variation ? 0.7 : 0.5}
                   strokeDasharray={variation ? "3 3" : undefined}
+                  markerEnd="url(#arrow)"
                 />
               );
             })}
@@ -1282,9 +1314,10 @@ export function InfiniteCanvas({
               <path
                 d={canvasEdgePath(outputAnchor(connectFrom), pointer)}
                 fill="none"
-                className="stroke-accent"
+                className="stroke-accent text-accent"
                 strokeWidth={2}
                 strokeDasharray="5 4"
+                markerEnd="url(#arrow)"
               />
             )}
           </svg>
@@ -1334,12 +1367,12 @@ export function InfiniteCanvas({
                     data-canvas-input={node.id}
                     aria-label={t.canvasInputPort}
                     title={t.canvasInputPort}
-                    className={`absolute -left-2 z-10 h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-panel transition hover:scale-125 hover:bg-accent ${
+                    className={`absolute -left-2 z-10 h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-panel transition hover:scale-125 hover:bg-teal-400 ${
                       connectTarget?.id === node.id
                         ? connectTarget.valid
-                          ? "scale-125 bg-accent ring-2 ring-accent/40"
+                          ? "scale-125 bg-teal-500 ring-2 ring-teal-500/40"
                           : "scale-125 bg-red-500 ring-2 ring-red-500/40"
-                        : "bg-zinc-400"
+                        : "bg-emerald-600"
                     }`}
                     style={{ top: nodeH / 2 }}
                   />
@@ -1434,7 +1467,7 @@ export function InfiniteCanvas({
                     type="button"
                     aria-label={t.canvasOutputPort}
                     title={t.canvasOutputPort}
-                    className="absolute -right-2 z-10 h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-panel bg-accent transition hover:scale-125"
+                    className="absolute -right-2 z-10 h-3 w-3 -translate-y-1/2 rotate-45 rounded-sm border border-panel bg-accent transition hover:scale-125"
                     style={{ top: nodeH / 2 }}
                     onPointerDown={(event) => startConnect(event, node.id)}
                   />
@@ -1478,7 +1511,8 @@ export function InfiniteCanvas({
           generationActive={isNodeGenerationTaskActive(taskRows, soleNode)}
           generationSubmitting={generate.isPending}
           promptActive={
-            soleNode.kind === "track" && isTrackPromptTaskActive(taskRows, soleNode.refId)
+            (soleNode.kind === "track" && isTrackPromptTaskActive(taskRows, soleNode.refId)) ||
+            generatePrompt.isPending
           }
           promptSubmitting={generatePrompt.isPending}
           audioActive={
@@ -1626,7 +1660,7 @@ function StoryboardAssetLinks({
       {links.map((link, index) => {
         const kind = link.assetKind === "derived_asset" ? "derived_asset" : "asset";
         const nodeId = `${kind === "derived_asset" ? "da" : "as"}:${link.assetId}`;
-        const label = nodeById.get(nodeId)?.title ?? link.assetId;
+        const label = formatAssetLinkLabel(nodeId, nodeById, link.assetId);
         return (
           <div key={`${kind}:${link.assetId}`} className="flex items-center gap-1 text-[11px]">
             <span className="min-w-0 flex-1 truncate text-zinc-400" title={label}>
@@ -1871,14 +1905,16 @@ function Inspector({
 
       <div className="block space-y-1">
         <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.prompt}</span>
-        {prompt.trim() && (
+        {node.kind !== "asset" && node.kind !== "derived" && prompt.trim() && (
           <div className="max-h-24 overflow-auto rounded border border-edge bg-surface/70 px-2 py-1.5 font-mono text-[11px] leading-5 text-zinc-400">
             <AssetMentionText text={prompt} catalog={node.assetCatalog} />
           </div>
         )}
         <MentionTextarea
           projectId={projectId}
-          className="input min-h-24 w-full resize-y font-mono text-[11px]"
+          className={`input min-h-24 w-full resize-y font-mono ${
+            node.kind === "asset" || node.kind === "derived" ? "text-[10px]" : "text-[11px]"
+          }`}
           value={prompt}
           onChange={setPrompt}
         />
@@ -1936,7 +1972,10 @@ function Inspector({
           )}
           {generateState.label}
         </button>
-        {node.kind === "track" && (
+        {(node.kind === "track" ||
+          node.kind === "asset" ||
+          node.kind === "derived" ||
+          (node.kind === "storyboard" && !prompt.trim())) && (
           <button
             type="button"
             className="btn-ghost bg-surface px-2 py-1.5 text-xs"
@@ -2033,10 +2072,14 @@ function Inspector({
           {edges.map((e) => {
             const otherId = e.from === node.id ? e.to : e.from;
             const other = nodeById.get(otherId);
+            const isAsset = other?.kind === "asset" || other?.kind === "derived";
+            const label = isAsset
+              ? formatAssetLinkLabel(otherId, nodeById, other?.title ?? otherId)
+              : other?.title ?? otherId;
             return (
               <div key={e.id} className="flex items-center gap-2 rounded bg-surface px-2 py-1">
                 <span className="flex-1 truncate text-[11px] text-zinc-300">
-                  {other?.title ?? otherId}
+                  {label}
                 </span>
                 <button
                   type="button"
@@ -2232,8 +2275,8 @@ function VariationCreator({
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          <input
-            className="input text-xs"
+          <textarea
+            className="input text-xs min-h-16 resize-y"
             placeholder={t.prompt}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
@@ -2438,4 +2481,27 @@ function NewAssetButton({
       )}
     </div>
   );
+}
+
+const ASSET_TYPE_CN: Record<string, string> = {
+  character: "角色",
+  scene: "场景",
+  prop: "道具",
+  clip: "视频",
+  audio: "音频",
+};
+
+function formatAssetLinkLabel(
+  nodeId: string,
+  nodeById: Map<string, CanvasNode>,
+  fallback: string,
+): string {
+  const node = nodeById.get(nodeId);
+  if (!node) return fallback;
+  const type =
+    node.kind === "derived" && node.baseAssetId
+      ? nodeById.get(`as:${node.baseAssetId}`)?.assetType
+      : node.assetType;
+  const category = ASSET_TYPE_CN[type || ""] || type || "";
+  return category ? `${category} @${node.name}` : `@${node.name}`;
 }

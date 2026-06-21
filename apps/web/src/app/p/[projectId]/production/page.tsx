@@ -1865,7 +1865,7 @@ function AssetRefChips({
             <span
               key={`${kind}:${link.assetId}`}
               className="chip max-w-28 bg-zinc-800 text-zinc-300"
-              title={link.assetId}
+              title={label?.name ?? link.assetId}
             >
               <span className="truncate">{label?.name ?? link.assetId}</span>
             </span>
