@@ -711,6 +711,178 @@ describe("AgentSession", () => {
     ).toBe(true);
   });
 
+  it("does not let a state-writing skill complete before write_project_state succeeds", async () => {
+    const skill: Skill = {
+      name: "story-skeleton",
+      description: "Build story skeleton",
+      execution: "inject",
+      instructions: "Write the story skeleton.",
+      allowedTools: ["read_project_state", "write_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "story-skeleton", task: "write skeleton" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "故事骨架已完成。", toolCalls: [], usage: noUsage },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c2",
+            name: "write_project_state",
+            arguments: {
+              kind: "script_workspace",
+              data: { kind: "skeleton", content: "故事骨架正文" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "故事骨架已写入。", toolCalls: [], usage: noUsage },
+    ]);
+    const writes: unknown[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      write: async (kind, data, action) => {
+        writes.push({ kind, data, action });
+        return { ok: true };
+      },
+    };
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state,
+    });
+
+    const reply = await session.send("build story skeleton");
+
+    expect(reply).toBe("故事骨架已写入。");
+    expect(writes).toEqual([
+      {
+        kind: "script_workspace",
+        data: { kind: "skeleton", content: "故事骨架正文" },
+        action: "upsert",
+      },
+    ]);
+    expect(
+      llm.calls[2]?.messages.some((message) =>
+        message.content.includes("Missing required tool(s): write_project_state"),
+      ),
+    ).toBe(true);
+  });
+
+  it("nudges a state-writing skill even when it asks a plain-text question", async () => {
+    const skill: Skill = {
+      name: "script-content",
+      description: "Write episode script",
+      execution: "inject",
+      instructions: "Write an episode script.",
+      allowedTools: ["read_project_state", "write_project_state", "request_user_feedback"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "script-content", task: "write EP2" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "是否需要我先确认EP2范围？", toolCalls: [], usage: noUsage },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c2",
+            name: "write_project_state",
+            arguments: {
+              kind: "script_episode",
+              data: { episode: 2, name: "EP2", content: "EP2正文" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "EP2已写入。", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("write EP2")).resolves.toBe("EP2已写入。");
+    expect(
+      llm.calls[2]?.messages.some((message) =>
+        message.content.includes("Missing required tool(s): write_project_state"),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not complete a state-writing skill that keeps ignoring the required write", async () => {
+    const skill: Skill = {
+      name: "story-skeleton",
+      description: "Build story skeleton",
+      execution: "inject",
+      instructions: "Write the story skeleton.",
+      allowedTools: ["read_project_state", "write_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "story-skeleton", task: "write skeleton" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "现在写入故事骨架。", toolCalls: [], usage: noUsage },
+      { text: "马上写入工作区。", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+      maxToolRounds: 3,
+    });
+
+    await expect(session.send("build story skeleton")).rejects.toThrow(
+      "tool_round_limit:main-agent:3",
+    );
+  });
+
   it("returns a lightweight unchanged marker for repeated identical project-state reads", async () => {
     const reads: unknown[] = [];
     const state: ProjectStateAccess = {

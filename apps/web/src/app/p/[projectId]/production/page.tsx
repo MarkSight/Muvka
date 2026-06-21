@@ -11,6 +11,7 @@ import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
+import { formatStoryboardStreamItem } from "@/lib/client/storyboardStreamPreview";
 import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
@@ -621,6 +622,23 @@ function EpisodeStoryboardTable({
   }
   const candidatesByTarget = groupMediaCandidates(data.data?.mediaCandidates ?? []);
   const taskRows = tasks.data?.tasks ?? [];
+  const storyboardStream = useGenerationStream(`storyboard:${episodeId}`);
+  const storyboardStreamPreview = isStreaming(storyboardStream) ? (
+    <div className="panel result-surface p-3">
+      <StreamingItemList
+        items={storyboardStream?.items ?? []}
+        renderItem={(item, index) => {
+          const preview = formatStoryboardStreamItem(item, index);
+          return (
+            <div className="flex gap-2">
+              <span className="shrink-0 text-zinc-500">{preview.title}</span>
+              <span className="min-w-0 text-zinc-200">{preview.body}</span>
+            </div>
+          );
+        }}
+      />
+    </div>
+  ) : null;
 
   const byId = new Map(rows.map((r) => [r.id, r]));
   // Image and audio are two independent jobs, so each gets its own
@@ -702,10 +720,19 @@ function EpisodeStoryboardTable({
     );
   }
 
-  if (rows.length === 0) return <p className="text-sm text-zinc-500">{t.empty}</p>;
+  if (rows.length === 0) {
+    return (
+      <div className="space-y-3">
+        {storyboardStreamPreview}
+        {!storyboardStreamPreview && <p className="text-sm text-zinc-500">{t.empty}</p>}
+        {dialog}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3">
+      {storyboardStreamPreview}
       <StoryboardBatchToolbar
         selectedCount={selected.size}
         imageActionCount={selectedImageIds.length}

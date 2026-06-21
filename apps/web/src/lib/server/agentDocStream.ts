@@ -1,3 +1,4 @@
+import type { ToolCall } from "@markartland/agent";
 import { CAPTURED_TAGS, type CapturedTag } from "@markartland/shared";
 import { inferEpisodeCaptureRef } from "./agentCapture";
 import {
@@ -39,6 +40,7 @@ export function createAgentDocStreamBridge(
   // key → length of inner text already published, so each feed appends only the
   // newly-arrived characters.
   const published = new Map<string, number>();
+  const toolCalls = new Map<string, string>();
 
   function publish(key: string, content: string): void {
     if (!published.has(key)) {
@@ -76,6 +78,36 @@ export function createAgentDocStreamBridge(
       }
     },
 
+    /**
+     * Skills often persist the document through `write_project_state` before
+     * their final XML confirmation. Mirror that structured write immediately so
+     * panels are not blank when the model omits or delays the tagged restatement.
+     */
+    feedToolCall(call: ToolCall): void {
+      if (call.name !== "write_project_state") return;
+      try {
+        const write = streamWriteForToolCall(call, ctx);
+        if (!write) return;
+        publish(write.key, write.content);
+        toolCalls.set(call.id, write.key);
+      } catch (err) {
+        console.error("agent doc stream bridge tool_call failed:", err);
+      }
+    },
+
+    settleToolResult(callId: string, result: unknown): void {
+      const key = toolCalls.get(callId);
+      if (!key) return;
+      toolCalls.delete(callId);
+      try {
+        const error = toolResultError(result);
+        if (error) registry.fail(ctx.projectId, key, error);
+        else registry.finish(ctx.projectId, key);
+      } catch (err) {
+        console.error("agent doc stream bridge tool_result failed:", err);
+      }
+    },
+
     /** Settle every doc stream opened this turn (the end-of-turn capture wrote them). */
     finishAll(): void {
       for (const key of published.keys()) {
@@ -96,8 +128,54 @@ export function createAgentDocStreamBridge(
           /* best-effort */
         }
       }
+      toolCalls.clear();
     },
   };
+}
+
+export function streamWriteForToolCall(
+  call: ToolCall,
+  ctx: AgentDocStreamContext,
+): { key: string; content: string } | null {
+  if (call.name !== "write_project_state") return null;
+  const kind = stringField(call.arguments.kind);
+  const data = objectField(call.arguments.data);
+  if (!kind || !data) return null;
+
+  if (kind === "script_workspace") {
+    const workspaceKind = stringField(data.kind);
+    const content = stringField(data.content);
+    if (!content) return null;
+    if (workspaceKind === "skeleton") {
+      return { key: generationStreamKey.skeleton(ctx.projectId), content };
+    }
+    if (workspaceKind === "strategy") {
+      return { key: generationStreamKey.strategy(ctx.projectId), content };
+    }
+  }
+
+  if (kind === "script_episode") {
+    const content = stringField(data.content);
+    if (!content) return null;
+    const ref =
+      stringField(data.id) ||
+      stringField(data.scriptEpisodeId) ||
+      ctx.surfaceScriptEpisodeId ||
+      (typeof data.episode === "number" && Number.isFinite(data.episode)
+        ? `ep#${data.episode}`
+        : "surface");
+    return { key: generationStreamKey.episodeScript(ref), content };
+  }
+
+  if (kind === "episode_production_workspace") {
+    const workspaceKind = stringField(data.kind);
+    const content = stringField(data.content);
+    if (workspaceKind !== "shooting_plan" || !content) return null;
+    const ref = stringField(data.scriptEpisodeId) || ctx.surfaceScriptEpisodeId || "surface";
+    return { key: generationStreamKey.shootingPlan(ref), content };
+  }
+
+  return null;
 }
 
 /** Map a captured tag + its opening attributes to a registry stream key. */
@@ -167,4 +245,22 @@ function parseTagAttrs(raw: string): Record<string, string> {
     m = re.exec(raw);
   }
   return attrs;
+}
+
+function objectField(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function stringField(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function toolResultError(result: unknown): string | null {
+  if (!result || typeof result !== "object") return null;
+  const maybe = result as { error?: unknown; ok?: unknown };
+  if (typeof maybe.error === "string" && maybe.error.trim()) return maybe.error;
+  if (maybe.ok === false) return "write_project_state_failed";
+  return null;
 }

@@ -240,7 +240,6 @@ export class AgentSession {
       let completed = false;
       let toolCallsThisTurn = 0;
       let continuationUsed = false;
-      let requiredToolNudgeUsed = false;
       const successfulToolsThisTurn = new Set<string>();
       for (let round = 0; round < this.maxToolRounds; round++) {
         throwIfAborted(opts.signal);
@@ -264,12 +263,7 @@ export class AgentSession {
           const missingRequiredTools = requiredCompletionTools(this.activeSkillOptions).filter(
             (toolName) => !successfulToolsThisTurn.has(toolName),
           );
-          if (
-            missingRequiredTools.length > 0 &&
-            !requiredToolNudgeUsed &&
-            !isQuestionLike(response.text)
-          ) {
-            requiredToolNudgeUsed = true;
+          if (missingRequiredTools.length > 0) {
             this.messages.push({
               role: "user",
               content: `${REQUIRED_TOOL_NUDGE}\nMissing required tool(s): ${missingRequiredTools.join(", ")}`,
@@ -697,7 +691,10 @@ function normalizeToolResult(result: unknown): unknown {
 
 function requiredCompletionTools(options: SkillActivationOptions | undefined): string[] {
   const allowed = new Set([...(options?.tools?.allowed ?? []), ...(options?.tools?.always ?? [])]);
-  return allowed.has("write_storyboard_rows") ? ["write_storyboard_rows"] : [];
+  const required: string[] = [];
+  if (allowed.has("write_project_state")) required.push("write_project_state");
+  if (allowed.has("write_storyboard_rows")) required.push("write_storyboard_rows");
+  return required;
 }
 
 function isQuestionLike(text: string): boolean {

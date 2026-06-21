@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   extractCacheUsageFromMetadata,
   recoverableToolNameFromError,
+  selectCompleteStreamText,
   skillEffortOptions,
   toCoreMessages,
 } from "../aiSdkClient.js";
@@ -21,6 +22,18 @@ describe("recoverableToolNameFromError", () => {
   it("treats any other error as fatal", () => {
     expect(recoverableToolNameFromError(new Error("provider exploded"))).toBeNull();
     expect(recoverableToolNameFromError("network")).toBeNull();
+  });
+});
+
+describe("selectCompleteStreamText", () => {
+  it("uses the final response text when streamed deltas are truncated", () => {
+    expect(selectCompleteStreamText('{"genre":"x"', '{"genre":"x","premise":"y"}')).toBe(
+      '{"genre":"x","premise":"y"}',
+    );
+  });
+
+  it("keeps streamed text when the final response text is unavailable", () => {
+    expect(selectCompleteStreamText("partial answer", "")).toBe("partial answer");
   });
 });
 

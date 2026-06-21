@@ -41,6 +41,7 @@ import type { VendorVideoTransport, VideoJobParams } from "@markartland/provider
 import {
   type AssetMentionCatalogItem,
   ChapterEventSchema,
+  ChapterOutlineItemSchema,
   ChapterOutlineSchema,
   DEFAULT_RESOLUTION,
   DEFAULT_VIDEO_RATIO,
@@ -483,7 +484,7 @@ async function runChapterOutlineGeneration(db: MarkArtLandDb, task: TaskRow): Pr
         generationStream,
         task.projectId,
         streamKey,
-        createJsonArrayStreamer(ChapterOutlineSchema),
+        createJsonArrayStreamer(ChapterOutlineItemSchema),
       ),
     );
 

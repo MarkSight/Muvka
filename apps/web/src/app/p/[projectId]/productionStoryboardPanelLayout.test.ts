@@ -46,4 +46,15 @@ describe("merged storyboard table", () => {
     expect(table).toContain("setPreview({");
     expect(table).toContain("<MediaLightbox");
   });
+
+  it("surfaces live storyboard row writes before the table refetches", () => {
+    const table = storyboardTableSource();
+    expect(table).toContain("useGenerationStream(`storyboard:${episodeId}`)");
+    expect(table).toContain("const storyboardStreamPreview = isStreaming(storyboardStream)");
+    expect(table).toContain("formatStoryboardStreamItem(item, index)");
+    expect(table).toContain("{storyboardStreamPreview}");
+    expect(table.indexOf("{storyboardStreamPreview}")).toBeLessThan(
+      table.indexOf("<StoryboardBatchToolbar"),
+    );
+  });
 });

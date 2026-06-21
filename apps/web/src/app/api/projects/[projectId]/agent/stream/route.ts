@@ -9,6 +9,7 @@ import {
 } from "@/lib/server/agent";
 import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
 import { createAgentDocStreamBridge } from "@/lib/server/agentDocStream";
+import { createAgentStoryboardStreamBridge } from "@/lib/server/agentStoryboardStream";
 import {
   agentUsageAnnotation,
   createAgentStreamWriterState,
@@ -182,6 +183,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         userText: last.content,
         surfaceScriptEpisodeId: parsed.data.context?.scriptEpisodeId,
       });
+      const storyboardBridge = createAgentStoryboardStreamBridge({ projectId });
       let assistantText = "";
       const handler = (event: SessionEvent) => {
         if (event.type === "assistant_delta") {
@@ -194,6 +196,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           } catch (err) {
             console.error("agent doc stream bridge failed:", err);
           }
+        }
+        if (event.type === "tool_call") {
+          docBridge.feedToolCall(event.call);
+          storyboardBridge.feedToolCall(event.call);
+        }
+        if (event.type === "tool_result") {
+          docBridge.settleToolResult(event.callId, event.result);
+          storyboardBridge.settleToolResult(event.callId, event.result);
         }
         const decision = STREAM_EVENT_ROUTE_DECISIONS[event.type];
         if (event.type !== "usage") {
@@ -250,6 +260,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           });
           // A superseded/cancelled turn still leaves whatever it wrote; settle.
           docBridge.finishAll();
+          storyboardBridge.failAll("turn_interrupted");
         } else {
           transcriptPersistence.finish({
             state: "failed",
@@ -257,6 +268,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
             error: err instanceof Error ? err.message : "agent_error",
           });
           docBridge.failAll(err instanceof Error ? err.message : "agent_error");
+          storyboardBridge.failAll(err instanceof Error ? err.message : "agent_error");
           throw err;
         }
       } finally {

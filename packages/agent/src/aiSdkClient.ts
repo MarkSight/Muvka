@@ -88,11 +88,11 @@ export class AiSdkClient implements LlmClient {
       abortSignal: input.abortSignal,
     });
 
-    let text = "";
+    let streamedText = "";
     const toolCalls: ToolCall[] = [];
     for await (const part of result.fullStream) {
       if (part.type === "text-delta") {
-        text += part.textDelta;
+        streamedText += part.textDelta;
         handlers.onTextDelta?.(part.textDelta);
       } else if (part.type === "reasoning") {
         handlers.onReasoningDelta?.(part.textDelta);
@@ -119,13 +119,14 @@ export class AiSdkClient implements LlmClient {
       }
     }
 
+    const finalText = selectCompleteStreamText(streamedText, await result.text.catch(() => ""));
     const usage = await result.usage;
     const reasoning = await result.reasoning;
     const reasoningDetails = normalizeReasoningDetails(await result.reasoningDetails);
     const providerMetadata = await result.providerMetadata;
     const cache = extractCacheUsageFromMetadata(providerMetadata);
     return {
-      text,
+      text: finalText,
       reasoning,
       reasoningDetails,
       toolCalls,
@@ -137,6 +138,12 @@ export class AiSdkClient implements LlmClient {
       },
     };
   }
+}
+
+export function selectCompleteStreamText(streamedText: string, finalText: string): string {
+  if (!finalText) return streamedText;
+  if (!streamedText) return finalText;
+  return finalText.length >= streamedText.length ? finalText : streamedText;
 }
 
 /**

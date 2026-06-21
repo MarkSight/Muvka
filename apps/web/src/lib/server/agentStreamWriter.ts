@@ -18,6 +18,7 @@ import type { AgentTranscriptUsage } from "./agentTranscript";
 /** Tools whose results change structured page state → the panel re-syncs. */
 export const SYNC_TOOLS = new Set([
   "write_project_state",
+  "write_storyboard_rows",
   "create_generation_task",
   "invoke_skill",
 ]);

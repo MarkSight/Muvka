@@ -468,12 +468,45 @@ async function createWorkBranch(topicArg) {
   console.log(`Ready on ${branch}`);
 }
 
+function autoFixBiome() {
+  // Run `biome check --write` to auto-fix all formatting and import-order
+  // issues before the lint step. Uses pnpm exec so it resolves the workspace-
+  // local Biome binary on both macOS and Windows without a global install.
+  // allowFailure: true so that a non-zero exit (e.g. unfixable lint errors)
+  // does not abort here – pnpm lint below will surface those properly.
+  const [cmd, baseArgs, opts] = resolvePnpmCommand(["exec", "biome", "check", "--write", "."]);
+  const result = run(cmd, baseArgs, { allowFailure: true, shell: opts.shell ?? false });
+
+  if (result.status !== 0 && result.status !== null) {
+    // pnpm exec couldn't find biome; fall back to pnpm dlx (downloads on demand)
+    console.log("Local Biome not found; trying pnpm dlx @biomejs/biome …");
+    const [dlxCmd, dlxArgs, dlxOpts] = resolvePnpmCommand([
+      "dlx",
+      "@biomejs/biome",
+      "check",
+      "--write",
+      ".",
+    ]);
+    run(dlxCmd, dlxArgs, { allowFailure: true, shell: dlxOpts.shell ?? false });
+  }
+
+  // Re-stage any files that Biome rewrote so they are included in the commit.
+  const dirty =
+    run("git", ["diff", "--quiet"], { allowFailure: true }).status !== 0 ||
+    run("git", ["diff", "--cached", "--quiet"], { allowFailure: true }).status !== 0;
+  if (dirty) {
+    console.log("Auto-fixed Biome formatting/import issues; re-staging files.");
+    git(["add", "-A"]);
+  }
+}
+
 function validateWorkspace() {
   ensureDependencies();
   const normalized = normalizeTrackedTextFileLineEndings({ rootDir: ROOT_DIR });
   if (normalized.length) {
     console.log(`Normalized repository line endings: ${normalized.length} file(s)`);
   }
+  autoFixBiome();
   pnpm(["lint"]);
   pnpm(["typecheck"]);
   pnpm(["test"]);

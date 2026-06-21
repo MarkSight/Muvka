@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createAgentDocStreamBridge, extractLiveBlocks, streamKeyForBlock } from "./agentDocStream";
+import {
+  createAgentDocStreamBridge,
+  extractLiveBlocks,
+  streamKeyForBlock,
+  streamWriteForToolCall,
+} from "./agentDocStream";
 import { type GenerationStreamEvent, createGenerationStreamRegistry } from "./generationStream";
 
 describe("agent doc open-tag detector", () => {
@@ -70,5 +75,90 @@ describe("agent doc stream bridge", () => {
     bridge.feed("<adaptationStrategy>AB");
     bridge.feed("<adaptationStrategy>ABCD");
     expect(deltas).toEqual(["AB", "CD"]);
+  });
+
+  it("streams documents from write_project_state tool calls before XML restatement", () => {
+    const reg = createGenerationStreamRegistry();
+    const events: GenerationStreamEvent[] = [];
+    reg.subscribe("p1", (e) => events.push(e));
+    const bridge = createAgentDocStreamBridge({ projectId: "p1" }, reg);
+
+    bridge.feedToolCall({
+      id: "call_1",
+      name: "write_project_state",
+      arguments: {
+        kind: "script_workspace",
+        data: { kind: "skeleton", content: "骨架正文" },
+      },
+    });
+    bridge.settleToolResult("call_1", { ok: true });
+
+    expect(reg.get("p1", "skeleton:p1")).toMatchObject({
+      text: "骨架正文",
+      status: "done",
+    });
+    expect(events.map((e) => e.type)).toEqual(["delta", "done"]);
+  });
+
+  it("marks a tool-backed doc stream failed when the write result is an error", () => {
+    const reg = createGenerationStreamRegistry();
+    const bridge = createAgentDocStreamBridge({ projectId: "p1" }, reg);
+
+    bridge.feedToolCall({
+      id: "call_1",
+      name: "write_project_state",
+      arguments: {
+        kind: "episode_production_workspace",
+        data: { kind: "shooting_plan", scriptEpisodeId: "ep_2", content: "计划正文" },
+      },
+    });
+    bridge.settleToolResult("call_1", { error: "write failed" });
+
+    expect(reg.get("p1", "shooting_plan:ep_2")).toMatchObject({
+      status: "error",
+      error: "write failed",
+    });
+  });
+});
+
+describe("streamWriteForToolCall", () => {
+  it("maps script episode writes by explicit episode id or episode number", () => {
+    expect(
+      streamWriteForToolCall(
+        {
+          id: "call_1",
+          name: "write_project_state",
+          arguments: {
+            kind: "script_episode",
+            data: { scriptEpisodeId: "ep_9", content: "剧本正文" },
+          },
+        },
+        { projectId: "p1" },
+      ),
+    ).toEqual({ key: "episode_script:ep_9", content: "剧本正文" });
+
+    expect(
+      streamWriteForToolCall(
+        {
+          id: "call_2",
+          name: "write_project_state",
+          arguments: { kind: "script_episode", data: { episode: 3, content: "EP3" } },
+        },
+        { projectId: "p1" },
+      ),
+    ).toEqual({ key: "episode_script:ep#3", content: "EP3" });
+  });
+
+  it("uses the selected surface episode before an inferred episode number", () => {
+    expect(
+      streamWriteForToolCall(
+        {
+          id: "call_1",
+          name: "write_project_state",
+          arguments: { kind: "script_episode", data: { episode: 2, content: "EP2" } },
+        },
+        { projectId: "p1", surfaceScriptEpisodeId: "sep_2" },
+      ),
+    ).toEqual({ key: "episode_script:sep_2", content: "EP2" });
   });
 });

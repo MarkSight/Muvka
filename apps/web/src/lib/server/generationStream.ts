@@ -177,7 +177,7 @@ export type GenerationStreamRegistry = ReturnType<typeof createGenerationStreamR
 
 /**
  * Process-wide singleton shared by workers, the agent bridge, and the SSE route.
- * Pinned to `globalThis` because Next.js bundles each route handler separately:
+ * Pinned to `globalThis` because the app runtime bundles each route handler separately:
  * a plain module-level singleton would give the background worker (started from
  * `serverContext`) and the SSE route different instances, so the route would
  * never see the worker's deltas. Mirrors the `serverContext` db/taskCenter pin.

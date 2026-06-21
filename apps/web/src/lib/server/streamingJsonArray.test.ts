@@ -45,4 +45,13 @@ describe("streaming json array", () => {
     expect(s.feed('{"title":"B"},{"title":"C"')).toEqual([{ title: "B" }]); // C still open
     expect(s.feed("}]")).toEqual([{ title: "C" }]);
   });
+
+  it("requires an element schema, not the whole array schema", () => {
+    const item = z.object({ title: z.string(), outline: z.string() });
+    const s = createJsonArrayStreamer(item);
+    expect(s.feed('[{"title":"A","outline":"beat"}]')).toEqual([{ title: "A", outline: "beat" }]);
+
+    const wrong = createJsonArrayStreamer(item.array());
+    expect(wrong.feed('[{"title":"A","outline":"beat"}]')).toEqual([]);
+  });
 });

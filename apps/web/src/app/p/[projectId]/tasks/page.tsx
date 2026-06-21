@@ -1,9 +1,10 @@
 "use client";
 
 import { LoadingPanel } from "@/components/StageLoadingShell";
-import { StreamingTextView } from "@/components/StreamingOutput";
+import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
+import { formatTaskStreamItem } from "@/lib/client/taskStreamPreview";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Square } from "lucide-react";
@@ -191,15 +192,36 @@ function taskStreamKey(task: TaskRow, projectId: string): string | null {
 /** A live preview row shown beneath a running long-text task in the queue. */
 function TaskLiveStream({ projectId, task }: { projectId: string; task: TaskRow }) {
   const stream = useGenerationStream(taskStreamKey(task, projectId));
-  if (!isStreaming(stream)) return null;
+  if (!stream || !isStreaming(stream)) return null;
   return (
     <tr>
       <td colSpan={6} className="px-3 pb-3">
         <div className="max-h-48 overflow-y-auto rounded border border-edge bg-surface p-2">
-          <StreamingTextView text={stream?.text ?? ""} className="text-xs" plain />
+          {stream.items.length > 0 ? (
+            <StreamingItemList
+              items={stream.items}
+              className="text-xs"
+              renderItem={(item) => <TaskStreamItem item={item} />}
+            />
+          ) : (
+            <StreamingTextView text={stream.text} className="text-xs" plain />
+          )}
         </div>
       </td>
     </tr>
+  );
+}
+
+function TaskStreamItem({ item }: { item: unknown }) {
+  const formatted = formatTaskStreamItem(item);
+  if (!formatted) {
+    return <span>{String(item ?? "")}</span>;
+  }
+  return (
+    <span>
+      <span className="text-zinc-200">{formatted.primary}</span>
+      {formatted.secondary && <span className="text-zinc-500"> - {formatted.secondary}</span>}
+    </span>
   );
 }
 
