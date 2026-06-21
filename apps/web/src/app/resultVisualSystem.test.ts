@@ -110,7 +110,9 @@ describe("script and production generated results", () => {
   });
 
   it("marks populated production outputs by semantic role", () => {
-    expect(productionPage).toContain('className="panel result-surface flex gap-3 p-3"');
+    expect(productionPage).toContain(
+      'className="panel result-surface result-structured flex items-stretch gap-3 p-3"',
+    );
     expect(productionPage).toContain('className="result-content text-xs"');
     // The storyboard shots now render as a structured table rather than a
     // result-surface panel; the track cards and the lightbox keep the role marks.

@@ -24,6 +24,8 @@ describe("i18n dictionaries", () => {
       expect(dict.inputSet).toBeTruthy();
       expect(dict.modelLabel_custom).toBeTruthy();
       expect(dict.modelLabel_default_tts).toBeTruthy();
+      expect(dict.assetDescriptionLabel).toBeTruthy();
+      expect(dict.assetPromptLabel).toBeTruthy();
     }
   });
 

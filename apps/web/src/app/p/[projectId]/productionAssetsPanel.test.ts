@@ -53,4 +53,36 @@ describe("episode assets panel operations", () => {
     expect(panel).toContain("<ExtractAssetsButton");
     expect(panel).toContain("disabled={assets.length > 0}");
   });
+
+  it("regression: production asset list drifts from the asset page card layout（2026-06-21）", () => {
+    const panel = assetsPanelSource();
+
+    expect(panel).toContain("assetPreviewRatio(asset, ratio)");
+    expect(panel).toContain('className="asset-preview-rail');
+    expect(panel).toContain("assetPreviewFrameStyle()");
+    expect(panel).toContain('className="h-full min-h-16 w-full"');
+    expect(panel).toContain("t.assetDescriptionLabel");
+    expect(panel).toContain("t.assetPromptLabel");
+    expect(panel).toContain("line-clamp-4");
+    expect(panel).not.toContain('className="w-20 shrink-0"');
+  });
+
+  it("regression: production asset thumbnails open descriptions instead of prompts（2026-06-21）", () => {
+    const panel = assetsPanelSource();
+
+    expect(panel).toContain("assetPreviewItem(asset, ratio)");
+    expect(source).toContain("prompt: asset.prompt");
+    expect(panel).not.toContain("prompt: asset.description");
+    expect(panel).toContain("derivedAssetPreviewItem(derived, assetRatio)");
+    expect(panel).toContain("candidatePreviewItem(");
+    expect(panel).toContain("onPreview={(candidate) =>");
+  });
+
+  it("regression: production asset lightbox crops full images in a ratio frame（2026-06-21）", () => {
+    expect(source).toContain("resolveMediaSrc(projectId, item.src)");
+    expect(source).toContain("<img");
+    expect(source).toContain('className="max-h-[72vh] max-w-[82vw]');
+    expect(source).toContain("t.assetPromptLabel");
+    expect(source).toContain("const itemRatio = item.ratio ?? ratio");
+  });
 });

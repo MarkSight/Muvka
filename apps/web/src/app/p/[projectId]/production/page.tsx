@@ -1,10 +1,16 @@
 "use client";
 
+import { AssetMentionText } from "@/components/AssetMentionText";
 import { useConfirm } from "@/components/ConfirmDialog";
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
-import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
+import {
+  type MediaKind,
+  MediaPreview,
+  resolveMediaSrc,
+  useProjectRatio,
+} from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
@@ -19,11 +25,8 @@ import { formatStoryboardStreamItem } from "@/lib/client/storyboardStreamPreview
 import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
-import {
-  type AssetMentionCatalogItem,
-  renderAssetMentionParts,
-  resolveAssetLabel,
-} from "@markartland/shared/assetMentions";
+import { type AssetMentionCatalogItem, resolveAssetLabel } from "@markartland/shared/assetMentions";
+import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, X } from "lucide-react";
 import { useParams } from "next/navigation";
@@ -33,6 +36,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 interface PreviewItem {
   kind: MediaKind;
   src: string;
+  ratio?: string;
   title?: string;
   prompt?: string;
 }
@@ -252,6 +256,7 @@ interface Asset {
   type: string;
   name: string;
   description: string;
+  prompt: string;
   generationState: string;
   generatedImagePath: string | null;
   referenceImagePath: string | null;
@@ -263,6 +268,8 @@ interface DerivedAsset {
   baseAssetId: string;
   kind: string;
   name: string;
+  prompt: string;
+  usageScenario: string;
   generationState: string;
   generatedImagePath: string | null;
 }
@@ -272,6 +279,55 @@ function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   if (asset.type === "clip") return { kind: "video", src: asset.filePath };
   if (asset.type === "audio") return { kind: "audio", src: asset.filePath };
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
+}
+
+function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
+  if (asset.type === "clip") return projectRatio;
+  return assetSheetAspectForType(asset.type);
+}
+
+function assetPreviewFrameStyle(width = "13.333rem") {
+  return { width };
+}
+
+function assetPreviewItem(asset: Asset, projectRatio: string): PreviewItem | null {
+  const media = assetMedia(asset);
+  if (!media.src) return null;
+  return {
+    kind: media.kind,
+    src: media.src,
+    ratio: assetPreviewRatio(asset, projectRatio),
+    title: asset.name,
+    prompt: asset.prompt,
+  };
+}
+
+function derivedAssetPreviewItem(derived: DerivedAsset, ratio: string): PreviewItem | null {
+  if (!derived.generatedImagePath) return null;
+  return {
+    kind: "image",
+    src: derived.generatedImagePath,
+    ratio,
+    title: derived.name,
+    prompt: [derived.usageScenario, derived.prompt].filter(Boolean).join("\n\n"),
+  };
+}
+
+function candidatePreviewItem(
+  candidate: MediaCandidate,
+  title: string,
+  kind: MediaKind,
+  ratio: string,
+  prompt = "",
+): PreviewItem | null {
+  if (!candidate.filePath) return null;
+  return {
+    kind,
+    src: candidate.filePath,
+    ratio,
+    title,
+    prompt,
+  };
 }
 
 /** An asset still needs generating when it has no generated/result media yet. */
@@ -437,8 +493,36 @@ function EpisodeAssetsPanel({
               active,
               submitting: generate.isPending,
             });
+            const assetRatio = assetPreviewRatio(asset, ratio);
             return (
-              <div key={asset.id} className="panel result-surface flex gap-3 p-3">
+              <div
+                key={asset.id}
+                className="panel result-surface result-structured flex items-stretch gap-3 p-3"
+              >
+                {media.kind !== "audio" && (
+                  <div
+                    className="asset-preview-rail min-h-16 max-w-[42%] shrink-0 self-stretch"
+                    style={assetPreviewFrameStyle()}
+                  >
+                    <MediaPreview
+                      projectId={projectId}
+                      src={media.src}
+                      kind={media.kind}
+                      ratio={assetRatio}
+                      state={asset.generationState}
+                      alt={asset.name}
+                      className="h-full min-h-16 w-full"
+                      onClick={
+                        media.src
+                          ? () => {
+                              const item = assetPreviewItem(asset, ratio);
+                              if (item) setPreview(item);
+                            }
+                          : undefined
+                      }
+                    />
+                  </div>
+                )}
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
@@ -468,25 +552,46 @@ function EpisodeAssetsPanel({
                     </div>
                   </div>
                   {asset.description && (
-                    <p className="result-content text-xs">{asset.description}</p>
+                    <p className="result-content text-xs">
+                      <span className="font-medium text-zinc-300">{t.assetDescriptionLabel}</span>
+                      {asset.description}
+                    </p>
                   )}
-                  {assetMedia(asset).kind === "audio" && (
+                  {asset.prompt && (
+                    <p className="line-clamp-4 font-mono text-[11px] text-zinc-500">
+                      <span className="font-sans font-medium text-zinc-400">
+                        {t.assetPromptLabel}
+                      </span>
+                      {asset.prompt}
+                    </p>
+                  )}
+                  {media.kind === "audio" && (
                     <MediaPreview
                       projectId={projectId}
                       src={asset.filePath}
                       kind="audio"
-                      ratio={ratio}
+                      ratio={assetRatio}
                       state={asset.generationState}
                     />
                   )}
-                  {assetMedia(asset).kind === "image" &&
+                  {media.kind === "image" &&
                     (candidatesByTarget.get(`asset:${asset.id}:image`) ?? []).length > 0 && (
                       <MediaCandidateStrip
                         projectId={projectId}
                         candidates={candidatesByTarget.get(`asset:${asset.id}:image`) ?? []}
                         kind="image"
-                        ratio={ratio}
+                        ratio={assetRatio}
                         onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
+                        onPreview={(candidate) => {
+                          const item = candidatePreviewItem(
+                            candidate,
+                            asset.name,
+                            "image",
+                            assetRatio,
+                            asset.prompt,
+                          );
+                          if (item) setPreview(item);
+                        }}
                       />
                     )}
                   {(derivedByBase.get(asset.id) ?? []).length > 0 && (
@@ -499,15 +604,28 @@ function EpisodeAssetsPanel({
                           key={derived.id}
                           className="flex flex-wrap items-center gap-2 py-1 text-xs text-zinc-300"
                         >
-                          <MediaPreview
-                            projectId={projectId}
-                            src={derived.generatedImagePath}
-                            kind="image"
-                            ratio={ratio}
-                            state={derived.generationState}
-                            alt={derived.name}
-                            className="w-10 shrink-0"
-                          />
+                          <div
+                            className="asset-derived-preview-frame h-8 max-w-[45%] shrink-0"
+                            style={assetPreviewFrameStyle("8rem")}
+                          >
+                            <MediaPreview
+                              projectId={projectId}
+                              src={derived.generatedImagePath}
+                              kind="image"
+                              ratio={assetRatio}
+                              state={derived.generationState}
+                              alt={derived.name}
+                              className="h-full w-full"
+                              onClick={
+                                derived.generatedImagePath
+                                  ? () => {
+                                      const item = derivedAssetPreviewItem(derived, assetRatio);
+                                      if (item) setPreview(item);
+                                    }
+                                  : undefined
+                              }
+                            />
+                          </div>
                           <span className="chip bg-zinc-800 text-zinc-400">{derived.kind}</span>
                           <span className="truncate">{derived.name}</span>
                           <span className="ml-auto">
@@ -522,8 +640,20 @@ function EpisodeAssetsPanel({
                                   candidatesByTarget.get(`derived_asset:${derived.id}:image`) ?? []
                                 }
                                 kind="image"
-                                ratio={ratio}
+                                ratio={assetRatio}
                                 onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
+                                onPreview={(candidate) => {
+                                  const item = candidatePreviewItem(
+                                    candidate,
+                                    derived.name,
+                                    "image",
+                                    assetRatio,
+                                    [derived.usageScenario, derived.prompt]
+                                      .filter(Boolean)
+                                      .join("\n\n"),
+                                  );
+                                  if (item) setPreview(item);
+                                }}
                               />
                             </div>
                           )}
@@ -532,28 +662,6 @@ function EpisodeAssetsPanel({
                     </div>
                   )}
                 </div>
-                {assetMedia(asset).kind !== "audio" && (
-                  <MediaPreview
-                    projectId={projectId}
-                    src={assetMedia(asset).src}
-                    kind={assetMedia(asset).kind}
-                    ratio={ratio}
-                    state={asset.generationState}
-                    alt={asset.name}
-                    className="w-20 shrink-0"
-                    onClick={
-                      assetMedia(asset).src
-                        ? () =>
-                            setPreview({
-                              kind: assetMedia(asset).kind,
-                              src: assetMedia(asset).src as string,
-                              title: asset.name,
-                              prompt: asset.description,
-                            })
-                        : undefined
-                    }
-                  />
-                )}
               </div>
             );
           })}
@@ -998,6 +1106,7 @@ interface Track {
   order: number;
   prompt: string;
   durationSec: number;
+  model: string | null;
   state: string;
   selectedCandidateId: string | null;
   failureReason: string | null;
@@ -1020,6 +1129,14 @@ interface TrackStoryboardLink {
   order: number;
 }
 
+interface TrackReference {
+  videoTrackId: string;
+  sourceKind: string;
+  sourceId: string;
+  role: string;
+  order: number;
+}
+
 /** The selected episode's video tracks, candidates, and selections. */
 function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episodeId: string }) {
   const { t } = useI18n();
@@ -1028,8 +1145,19 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const data = useQuery({
     queryKey: ["episode-tracks", projectId, episodeId],
     queryFn: () =>
-      api<{ tracks: Track[]; candidates: Candidate[]; trackStoryboards: TrackStoryboardLink[] }>(
-        `/api/projects/${projectId}/tracks?scriptEpisodeId=${episodeId}`,
+      api<{
+        tracks: Track[];
+        candidates: Candidate[];
+        trackStoryboards: TrackStoryboardLink[];
+        trackReferences: TrackReference[];
+      }>(`/api/projects/${projectId}/tracks?scriptEpisodeId=${episodeId}`),
+    refetchInterval: activeOnlyQueryRefetchInterval(5000),
+  });
+  const assetsQ = useQuery({
+    queryKey: ["episode-assets", projectId, episodeId],
+    queryFn: () =>
+      api<{ assets: Asset[]; derivedAssets: DerivedAsset[] }>(
+        `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeId}`,
       ),
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
@@ -1071,6 +1199,10 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   });
 
   const tracks = data.data?.tracks ?? [];
+  const assetCatalog = buildAssetMentionCatalog(
+    assetsQ.data?.assets ?? [],
+    assetsQ.data?.derivedAssets ?? [],
+  );
   const { selected, toggle, setSelected } = useRowSelection(tracks.map((tr) => tr.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
   const candidatesByTrack = new Map<string, Candidate[]>();
@@ -1080,6 +1212,17 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const memberCount = new Map<string, number>();
   for (const link of data.data?.trackStoryboards ?? []) {
     memberCount.set(link.videoTrackId, (memberCount.get(link.videoTrackId) ?? 0) + 1);
+  }
+  const storyboardIdsByTrack = new Map<string, string[]>();
+  for (const link of data.data?.trackStoryboards ?? []) {
+    storyboardIdsByTrack.set(link.videoTrackId, [
+      ...(storyboardIdsByTrack.get(link.videoTrackId) ?? []),
+      link.storyboardId,
+    ]);
+  }
+  const refsByTrack = new Map<string, TrackReference[]>();
+  for (const ref of data.data?.trackReferences ?? []) {
+    refsByTrack.set(ref.videoTrackId, [...(refsByTrack.get(ref.videoTrackId) ?? []), ref]);
   }
 
   const taskRows = tasks.data?.tasks ?? [];
@@ -1186,7 +1329,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                 kind={resultVideo?.filePath ? "video" : "image"}
                 ratio={ratio}
                 state={track.state}
-                className="w-20 shrink-0"
+                className="w-24 shrink-0"
                 onClick={
                   resultVideo?.filePath || track.storyboardImagePath
                     ? () =>
@@ -1200,14 +1343,15 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                 }
               />
               <div className="min-w-0 flex-1 space-y-2">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="chip bg-zinc-800 text-zinc-400">#{track.order + 1}</span>
-                  <span className="text-xs text-zinc-500">
-                    {t.storyboardPanel}: {memberCount.get(track.id) ?? 0}
-                  </span>
-                  <span className="text-xs text-zinc-500">
-                    {t.duration}: {track.durationSec}s
-                  </span>
+                  <TrackSourceChips
+                    storyboardIds={storyboardIdsByTrack.get(track.id) ?? []}
+                    memberCount={memberCount.get(track.id) ?? 0}
+                    model={track.model}
+                    durationSec={track.durationSec}
+                    t={t}
+                  />
                   <span className="ml-auto">
                     <StateChip state={track.state} />
                   </span>
@@ -1237,12 +1381,20 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                 </div>
                 {track.prompt && (
                   <p
-                    className="line-clamp-2 font-mono text-[11px] text-zinc-500"
+                    className="max-h-24 overflow-auto whitespace-pre-wrap rounded border border-edge/70 bg-surface/60 px-2 py-1.5 font-mono text-[11px] leading-5 text-zinc-400"
                     title={track.prompt}
                   >
-                    {track.prompt}
+                    <span className="font-sans font-medium text-zinc-300">
+                      {t.assetPromptLabel}
+                    </span>
+                    <AssetMentionText text={track.prompt} catalog={assetCatalog} />
                   </p>
                 )}
+                <TrackReferenceChips
+                  refs={refsByTrack.get(track.id) ?? []}
+                  catalog={assetCatalog}
+                  t={t}
+                />
                 {track.failureReason && (
                   <p className="text-xs text-red-400">{track.failureReason}</p>
                 )}
@@ -1378,6 +1530,103 @@ function VideoTrackBatchToolbar({
   );
 }
 
+function TrackSourceChips({
+  storyboardIds,
+  memberCount,
+  model,
+  durationSec,
+  t,
+}: {
+  storyboardIds: string[];
+  memberCount: number;
+  model: string | null;
+  durationSec: number;
+  t: Dict;
+}) {
+  const sourceLabel =
+    storyboardIds.length > 0
+      ? storyboardIds.length === 1
+        ? `${t.trackSource}: 1`
+        : `${t.trackSource}: 1-${storyboardIds.length}`
+      : `${t.storyboardPanel}: ${memberCount}`;
+  return (
+    <>
+      <span className="chip bg-zinc-800/80 text-zinc-400">{sourceLabel}</span>
+      <span className="chip bg-zinc-800/80 text-zinc-400">
+        {t.duration}: {durationSec}s
+      </span>
+      {model && <span className="chip bg-zinc-800/80 text-zinc-400">{model}</span>}
+    </>
+  );
+}
+
+function TrackReferenceChips({
+  refs,
+  catalog,
+  t,
+}: {
+  refs: TrackReference[];
+  catalog: AssetMentionCatalogItem[];
+  t: Dict;
+}) {
+  if (refs.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {refs.map((ref) => {
+        const label = trackReferenceLabel(ref, catalog, t);
+        if (!label) return null;
+        return (
+          <span
+            key={`${ref.sourceKind}:${ref.sourceId}:${ref.role}:${ref.order}`}
+            className="chip bg-sky-950/60 text-sky-300"
+            title={label}
+          >
+            {referenceRoleLabel(ref.role, t)} {label}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function trackReferenceLabel(
+  ref: TrackReference,
+  catalog: AssetMentionCatalogItem[],
+  t: Dict,
+): string | null {
+  if (ref.sourceKind === "asset" || ref.sourceKind === "derived_asset") {
+    const item = resolveAssetLabel(ref.sourceId, ref.sourceKind, catalog);
+    return item ? `@${item.name}` : null;
+  }
+  if (ref.sourceKind === "storyboard_image") {
+    if (ref.role === "first_frame") return t.refFirstFrame;
+    if (ref.role === "last_frame") return t.refLastFrame;
+    return t.refStoryboardImage;
+  }
+  if (ref.sourceKind === "audio") {
+    const item = resolveAssetLabel(ref.sourceId, "asset", catalog);
+    return item ? `@${item.name}` : t.audio;
+  }
+  return null;
+}
+
+function referenceRoleLabel(role: string, t: Dict): string {
+  switch (role) {
+    case "first_frame":
+      return t.refFirstFrame;
+    case "last_frame":
+      return t.refLastFrame;
+    case "voice":
+      return t.refVoice;
+    case "bgm":
+      return t.refBgm;
+    case "audio":
+      return t.audio;
+    default:
+      return t.reference;
+  }
+}
+
 /**
  * Storyboard batch bar. Image and audio are separate jobs, so each has its own
  * "select ungenerated" shortcut + count and its own generate action; the two
@@ -1498,37 +1747,6 @@ function buildAssetMentionCatalog(
   return catalog;
 }
 
-function AssetMentionText({
-  text,
-  catalog,
-}: {
-  text: string;
-  catalog: AssetMentionCatalogItem[];
-}) {
-  const parts = renderAssetMentionParts(text, catalog);
-  if (parts.length === 0) return text;
-  let textOffset = 0;
-  return (
-    <>
-      {parts.map((part) => {
-        const partOffset = textOffset;
-        textOffset += part.text.length;
-        return part.type === "mention" ? (
-          <mark
-            key={`${part.assetKind}:${part.assetId}:${partOffset}`}
-            className="rounded bg-accent/25 px-1 py-0.5 text-accent"
-            title={part.assetId}
-          >
-            {part.text}
-          </mark>
-        ) : (
-          <span key={`text:${partOffset}`}>{part.text}</span>
-        );
-      })}
-    </>
-  );
-}
-
 function groupMediaCandidates(candidates: MediaCandidate[]) {
   const map = new Map<string, MediaCandidate[]>();
   for (const candidate of candidates) {
@@ -1576,6 +1794,8 @@ function MediaLightbox({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const itemRatio = item.ratio ?? ratio;
+  const previewSrc = item.kind === "image" ? resolveMediaSrc(projectId, item.src) : null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
       <button
@@ -1594,17 +1814,27 @@ function MediaLightbox({
           <X size={16} />
         </button>
         {item.title && <h3 className="truncate pr-6 font-medium text-white">{item.title}</h3>}
-        <MediaPreview
-          projectId={projectId}
-          src={item.src}
-          kind={item.kind}
-          ratio={ratio}
-          state="succeeded"
-          fit="contain"
-          className="max-h-[70vh] max-w-[60vw]"
-        />
+        {previewSrc ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={previewSrc}
+            alt={item.title ?? t.previewLabel}
+            className="max-h-[72vh] max-w-[82vw] rounded-md border border-edge object-contain"
+          />
+        ) : (
+          <MediaPreview
+            projectId={projectId}
+            src={item.src}
+            kind={item.kind}
+            ratio={itemRatio}
+            state="succeeded"
+            fit="contain"
+            className="max-h-[65vh] max-w-[60vw]"
+          />
+        )}
         {item.prompt && (
           <p className="max-w-2xl whitespace-pre-wrap font-mono text-xs text-zinc-400">
+            <span className="font-sans text-zinc-300">{t.assetPromptLabel}</span>
             {item.prompt}
           </p>
         )}

@@ -28,4 +28,17 @@ describe("InfiniteCanvas media previews", () => {
       '<button\n          type="button"\n          className="absolute inset-0 z-40 flex items-center',
     );
   });
+
+  it("regression: inspector renders prompt asset mentions with the shared highlighter（2026-06-21）", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
+      "utf8",
+    );
+    const inspector = source.slice(source.indexOf("function Inspector"));
+
+    expect(source).toContain("buildCanvasAssetMentionCatalog(");
+    expect(source).toContain("assetCatalog: AssetMentionCatalogItem[];");
+    expect(inspector).toContain("<AssetMentionText text={prompt} catalog={node.assetCatalog} />");
+    expect(inspector).toContain("MentionTextarea");
+  });
 });

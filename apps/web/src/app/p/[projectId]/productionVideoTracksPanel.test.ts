@@ -46,4 +46,21 @@ describe("video tracks panel batch controls", () => {
     expect(panel).not.toContain("build.mutate()");
     expect(panel).not.toContain('method: "POST",\n        json: { scriptEpisodeId: episodeId }');
   });
+
+  it("regression: video track prompts and references show named mentions instead of ids（2026-06-21）", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./production/page.tsx", import.meta.url)),
+      "utf8",
+    );
+    const panel = source.slice(
+      source.indexOf("function EpisodeTracksPanel"),
+      source.indexOf("/* ── shared bits"),
+    );
+
+    expect(panel).toContain("trackReferences: TrackReference[];");
+    expect(panel).toContain("const assetCatalog = buildAssetMentionCatalog(");
+    expect(panel).toContain("<AssetMentionText text={track.prompt} catalog={assetCatalog} />");
+    expect(panel).toContain("<TrackReferenceChips");
+    expect(panel).toContain("model={track.model}");
+  });
 });

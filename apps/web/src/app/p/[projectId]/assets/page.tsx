@@ -502,6 +502,7 @@ function AssetLightbox({
         )}
         {preview.prompt && (
           <p className="max-w-2xl whitespace-pre-wrap font-mono text-xs text-zinc-400">
+            <span className="font-sans text-zinc-300">{t.assetPromptLabel}</span>
             {preview.prompt}
           </p>
         )}
@@ -735,7 +736,12 @@ function AssetCard({
             </button>
           </div>
         </div>
-        {asset.description && <p className="result-content text-xs">{asset.description}</p>}
+        {asset.description && (
+          <p className="result-content text-xs">
+            <span className="font-medium text-zinc-300">{t.assetDescriptionLabel}</span>
+            {asset.description}
+          </p>
+        )}
 
         {editing ? (
           <div className="space-y-1">
@@ -772,7 +778,10 @@ function AssetCard({
           </div>
         ) : (
           asset.prompt && (
-            <p className="line-clamp-2 font-mono text-[11px] text-zinc-500">{asset.prompt}</p>
+            <p className="line-clamp-4 font-mono text-[11px] text-zinc-500">
+              <span className="font-sans font-medium text-zinc-400">{t.assetPromptLabel}</span>
+              {asset.prompt}
+            </p>
           )
         )}
 

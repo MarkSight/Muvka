@@ -14,6 +14,7 @@ describe("assets media preview consistency", () => {
     expect(lightbox).toContain("resolveMediaSrc(projectId, media.src)");
     expect(lightbox).toContain("preview.name");
     expect(lightbox).toContain("preview.prompt");
+    expect(lightbox).toContain("t.assetPromptLabel");
     expect(lightbox).toContain("<img");
     expect(lightbox).toContain('className="max-h-[72vh] max-w-[82vw]');
     expect(lightbox).not.toContain(
@@ -82,6 +83,18 @@ describe("assets media preview consistency", () => {
       card.indexOf('<div className="min-w-0 flex-1 space-y-2">'),
     );
     expect(card).not.toContain('className="w-20 shrink-0"');
+  });
+
+  it("regression: asset cards blur intro and prompt text with a two-line prompt clamp（2026-06-21）", () => {
+    const card = source.slice(
+      source.indexOf("function AssetCard"),
+      source.indexOf("function StateChip"),
+    );
+
+    expect(card).toContain("t.assetDescriptionLabel");
+    expect(card).toContain("t.assetPromptLabel");
+    expect(card).toContain("line-clamp-4");
+    expect(card).not.toContain("line-clamp-2");
   });
 
   it("uses the asset-ratio frame for derived asset thumbnails too", () => {
