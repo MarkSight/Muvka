@@ -2,11 +2,13 @@
 
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { StreamingTextView } from "@/components/StreamingOutput";
 import { api } from "@/lib/api";
 import {
   type GenerationStreamSlice,
   isStreaming,
   useGenerationStream,
+  useGenerationStreamsByPrefix,
 } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { useI18n } from "@/lib/i18n/provider";
@@ -99,6 +101,12 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
   const streamByNum = useGenerationStream(episode ? `episode_script:ep#${episode.episode}` : null);
   const stream = pickActiveStream(streamById, streamByNum);
 
+  // A new episode the agent is still writing has no row yet, so it can't be
+  // selected — surface it as a read-only "incoming" card keyed by ep#/surface.
+  const incoming = useGenerationStreamsByPrefix("episode_script:").filter(
+    (s) => isStreaming(s) && !rows.some((ep) => s.key === `episode_script:${ep.id}`),
+  );
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
@@ -113,9 +121,15 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
         </button>
       </div>
 
+      {incoming.map((s) => (
+        <div key={s.key} className="panel result-surface p-3">
+          <StreamingTextView text={s.text} className="text-sm" plain />
+        </div>
+      ))}
+
       {episodes.isLoading ? (
         <LoadingPanel label={t.loading} className="min-h-32" />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && incoming.length === 0 ? (
         <p className="text-sm text-zinc-500">{t.noEpisodes}</p>
       ) : (
         <div className="panel divide-y divide-edge">

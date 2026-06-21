@@ -175,8 +175,20 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
 
 export type GenerationStreamRegistry = ReturnType<typeof createGenerationStreamRegistry>;
 
-/** Process-wide singleton shared by workers, the agent bridge, and the SSE route. */
-export const generationStream = createGenerationStreamRegistry();
+/**
+ * Process-wide singleton shared by workers, the agent bridge, and the SSE route.
+ * Pinned to `globalThis` because Next.js bundles each route handler separately:
+ * a plain module-level singleton would give the background worker (started from
+ * `serverContext`) and the SSE route different instances, so the route would
+ * never see the worker's deltas. Mirrors the `serverContext` db/taskCenter pin.
+ */
+const globalRef = globalThis as unknown as {
+  __markartlandGenerationStream?: GenerationStreamRegistry;
+};
+if (!globalRef.__markartlandGenerationStream) {
+  globalRef.__markartlandGenerationStream = createGenerationStreamRegistry();
+}
+export const generationStream: GenerationStreamRegistry = globalRef.__markartlandGenerationStream;
 
 /** Canonical stream-key builders so producers and consumers never drift. */
 export const generationStreamKey = {

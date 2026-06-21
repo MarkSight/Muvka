@@ -6,8 +6,10 @@ import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { StreamingItemList } from "@/components/StreamingOutput";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { api } from "@/lib/api";
+import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
 import type { Dict } from "@/lib/i18n/dictionaries";
@@ -255,6 +257,9 @@ function EpisodeAssetsPanel({
     onSuccess: invalidate,
   });
 
+  // Asset extraction streams its rows here (key is project-scoped, since the
+  // worker dedupes assets across the project, not per episode).
+  const extractStream = useGenerationStream(`assets:${projectId}`);
   const assets = data.data?.assets ?? [];
   const { selected, toggle, setSelected } = useRowSelection(assets.map((a) => a.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
@@ -335,7 +340,25 @@ function EpisodeAssetsPanel({
         )}
       </div>
 
-      {assets.length === 0 ? (
+      {isStreaming(extractStream) && (
+        <div className="panel result-surface p-3">
+          <StreamingItemList
+            items={extractStream?.items ?? []}
+            renderItem={(item) => {
+              const row = item as { type?: string; name?: string; description?: string };
+              return (
+                <div>
+                  {row.type && <span className="text-zinc-500">[{row.type}] </span>}
+                  <span className="text-zinc-200">{row.name}</span>
+                  {row.description && <span className="text-zinc-500"> — {row.description}</span>}
+                </div>
+              );
+            }}
+          />
+        </div>
+      )}
+
+      {assets.length === 0 && !isStreaming(extractStream) ? (
         <p className="text-sm text-zinc-500">{t.empty}</p>
       ) : (
         <div className="grid grid-cols-2 gap-3">

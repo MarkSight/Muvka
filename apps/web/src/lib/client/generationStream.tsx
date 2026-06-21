@@ -41,12 +41,35 @@ type ServerEvent =
   | { type: "done"; key: string }
   | { type: "error"; key: string; error: string };
 
+export interface KeyedGenerationStreamSlice extends GenerationStreamSlice {
+  key: string;
+}
+
+const EMPTY_MATCHES: KeyedGenerationStreamSlice[] = [];
+
 class GenerationStreamStore {
   private slices = new Map<string, GenerationStreamSlice>();
   private listeners = new Map<string, Set<() => void>>();
+  private globalListeners = new Set<() => void>();
+  /** bumped on every change so prefix snapshots can be memoized referentially */
+  private version = 0;
+  private prefixCache = new Map<string, { version: number; value: KeyedGenerationStreamSlice[] }>();
 
   get(key: string): GenerationStreamSlice | null {
     return this.slices.get(key) ?? null;
+  }
+
+  /** Active/recent streams whose key starts with `prefix` (memoized per version). */
+  getMatching(prefix: string): KeyedGenerationStreamSlice[] {
+    const cached = this.prefixCache.get(prefix);
+    if (cached && cached.version === this.version) return cached.value;
+    const value: KeyedGenerationStreamSlice[] = [];
+    for (const [key, slice] of this.slices) {
+      if (key.startsWith(prefix)) value.push({ key, ...slice });
+    }
+    const result = value.length === 0 ? EMPTY_MATCHES : value;
+    this.prefixCache.set(prefix, { version: this.version, value: result });
+    return result;
   }
 
   subscribe(key: string, cb: () => void): () => void {
@@ -61,8 +84,17 @@ class GenerationStreamStore {
     };
   }
 
+  subscribeAll(cb: () => void): () => void {
+    this.globalListeners.add(cb);
+    return () => {
+      this.globalListeners.delete(cb);
+    };
+  }
+
   private emit(key: string): void {
+    this.version += 1;
     for (const cb of this.listeners.get(key) ?? []) cb();
+    for (const cb of this.globalListeners) cb();
   }
 
   applySnapshot(streams: ServerSnapshot[]): void {
@@ -143,6 +175,24 @@ export function useGenerationStream(key: string | null | undefined): GenerationS
   );
   const getSnapshot = useCallback(() => (store && key ? store.get(key) : null), [store, key]);
   return useSyncExternalStore(subscribe, getSnapshot, () => null);
+}
+
+/**
+ * All streams whose key starts with `prefix` (e.g. `episode_script:`). Lets a
+ * panel surface a generation whose target row does not exist yet — like a new
+ * episode the agent is still writing.
+ */
+export function useGenerationStreamsByPrefix(prefix: string): KeyedGenerationStreamSlice[] {
+  const store = useContext(StoreContext);
+  const subscribe = useCallback(
+    (cb: () => void) => (store ? store.subscribeAll(cb) : () => {}),
+    [store],
+  );
+  const getSnapshot = useCallback(
+    () => (store ? store.getMatching(prefix) : EMPTY_MATCHES),
+    [store, prefix],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_MATCHES);
 }
 
 /** True while a slice is actively producing output (output area should be read-only). */
