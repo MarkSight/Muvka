@@ -1,4 +1,13 @@
-import { AiSdkClient, type LlmClient } from "@markartland/agent";
+import {
+  AiSdkClient,
+  DEFAULT_LLM_POLICIES,
+  type LlmCallInput,
+  type LlmClient,
+  LlmExecutionError,
+  type LlmResponse,
+  clampOutputTokens,
+  errorCodeForFinishReason,
+} from "@markartland/agent";
 import { type MarkArtLandDb, modelBindings, projects, providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS, resolveTextModel } from "@markartland/providers";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
@@ -10,6 +19,7 @@ export interface ResolvedText {
   model: LanguageModel;
   providerId: string;
   modelName: string;
+  maxOutputTokens: number;
 }
 
 const MODEL_REF_SEPARATOR = "::";
@@ -123,10 +133,15 @@ export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): Re
     modelName,
   );
   if (match) {
+    const capability =
+      match.def.models.find(
+        (model) => model.kind === "text" && model.modelName === match.modelName,
+      ) ?? match.def.models.find((model) => model.kind === "text");
     return {
       model: resolveTextModel(match.def, match.config, match.modelName),
       providerId: match.providerId,
       modelName: match.modelName,
+      maxOutputTokens: capability?.kind === "text" ? capability.maxOutputTokens : 8_192,
     };
   }
   throw new Error(
@@ -189,34 +204,158 @@ export function buildRecordingLlmClient(
   source: string,
 ): LlmClient {
   const inner = new AiSdkClient((modelName) => resolveTextLlm(db, modelName).model);
-  const record = (
-    model: string | undefined,
-    usage: Parameters<typeof recordTextUsage>[1]["usage"],
-  ) => {
+  const record = (resolved: ResolvedText, input: LlmCallInput, response: LlmResponse) => {
     try {
-      const resolved = resolveTextLlm(db, model);
+      const purpose = input.purpose ?? "worker_text";
+      const maxOutputTokens = clampOutputTokens(
+        input.maxOutputTokens,
+        resolved.maxOutputTokens,
+        purpose,
+      );
       recordTextUsage(db, {
         projectId,
         source,
         providerId: resolved.providerId,
         model: resolved.modelName,
-        usage,
+        purpose,
+        maxOutputTokens,
+        timeoutMs: DEFAULT_LLM_POLICIES[purpose].timeoutMs,
+        finishReason: response.finishReason ?? null,
+        errorCode: response.finishReason ? errorCodeForFinishReason(response.finishReason) : null,
+        usage: response.usage,
       });
     } catch {
       // usage accounting must never break the call path
     }
   };
+  const recordFailure = (resolved: ResolvedText, input: LlmCallInput, error: LlmExecutionError) => {
+    try {
+      const purpose = input.purpose ?? "worker_text";
+      recordTextUsage(db, {
+        projectId,
+        source,
+        providerId: resolved.providerId,
+        model: resolved.modelName,
+        purpose,
+        maxOutputTokens: clampOutputTokens(
+          input.maxOutputTokens,
+          resolved.maxOutputTokens,
+          purpose,
+        ),
+        timeoutMs: DEFAULT_LLM_POLICIES[purpose].timeoutMs,
+        finishReason: null,
+        errorCode: error.code,
+        usage: { promptTokens: 0, completionTokens: 0 },
+      });
+    } catch {
+      // failure auditing must never replace the original execution error
+    }
+  };
 
   return {
     async call(input) {
-      const response = await inner.call(input);
-      record(input.model, response.usage);
+      const resolved = resolveTextLlm(db, input.model);
+      const response = await executeTextCall(
+        input,
+        resolved,
+        (prepared) => inner.call(prepared),
+        (completed) => record(resolved, input, completed),
+        (error) => recordFailure(resolved, input, error),
+      );
       return response;
     },
     async stream(input, handlers) {
-      const response = await inner.stream(input, handlers);
-      record(input.model, response.usage);
+      const resolved = resolveTextLlm(db, input.model);
+      const response = await executeTextCall(
+        input,
+        resolved,
+        (prepared) => inner.stream(prepared, handlers),
+        (completed) => record(resolved, input, completed),
+        (error) => recordFailure(resolved, input, error),
+      );
       return response;
     },
   };
+}
+
+async function executeTextCall(
+  input: LlmCallInput,
+  resolved: ResolvedText,
+  invoke: (input: LlmCallInput) => Promise<LlmResponse>,
+  onResponse: (response: LlmResponse) => void,
+  onFailure: (error: LlmExecutionError) => void,
+): Promise<LlmResponse> {
+  const purpose = input.purpose ?? "worker_text";
+  const policy = DEFAULT_LLM_POLICIES[purpose];
+  const controller = new AbortController();
+  let timedOut = false;
+  const abortFromCaller = () => controller.abort(input.abortSignal?.reason);
+  if (input.abortSignal?.aborted) {
+    const executionError = new LlmExecutionError(
+      "cancelled",
+      "The model request was cancelled before it started.",
+    );
+    onFailure(executionError);
+    throw executionError;
+  }
+  input.abortSignal?.addEventListener("abort", abortFromCaller, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error(`LLM call timed out after ${policy.timeoutMs}ms`));
+  }, policy.timeoutMs);
+  let responseRecorded = false;
+
+  try {
+    const response = await invoke({
+      ...input,
+      purpose,
+      abortSignal: controller.signal,
+      maxOutputTokens: clampOutputTokens(input.maxOutputTokens, resolved.maxOutputTokens, purpose),
+    });
+    onResponse(response);
+    responseRecorded = true;
+    const finishError = response.finishReason
+      ? errorCodeForFinishReason(response.finishReason)
+      : null;
+    if (finishError) {
+      throw new LlmExecutionError(
+        finishError,
+        finishError === "output_limit"
+          ? `Model output reached ${clampOutputTokens(
+              input.maxOutputTokens,
+              resolved.maxOutputTokens,
+              purpose,
+            )} tokens before the ${purpose} result completed.`
+          : `Model call ended with finish reason: ${response.finishReason}.`,
+      );
+    }
+    return response;
+  } catch (error) {
+    if (error instanceof LlmExecutionError) {
+      if (!responseRecorded) onFailure(error);
+      throw error;
+    }
+    if (timedOut) {
+      const executionError = new LlmExecutionError(
+        "timeout",
+        `Model request timed out after ${policy.timeoutMs}ms for ${purpose}.`,
+      );
+      onFailure(executionError);
+      throw executionError;
+    }
+    if (input.abortSignal?.aborted) {
+      const executionError = new LlmExecutionError("cancelled", "The model request was cancelled.");
+      onFailure(executionError);
+      throw executionError;
+    }
+    const executionError = new LlmExecutionError(
+      "provider_error",
+      error instanceof Error ? error.message : String(error),
+    );
+    onFailure(executionError);
+    throw executionError;
+  } finally {
+    clearTimeout(timer);
+    input.abortSignal?.removeEventListener("abort", abortFromCaller);
+  }
 }

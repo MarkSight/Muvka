@@ -33,6 +33,7 @@ export async function POST(_req: Request, ctx: Params) {
     model: defaultModelRefForKind(db, projectId, "text"),
     description: `Extract assets from ${episode.name || `EP${episode.episode}`}`,
     payload: { scriptEpisodeIds: [episodeId] },
+    maxRetries: 0,
   });
   if (!result.reused) {
     db.update(scriptEpisodes)

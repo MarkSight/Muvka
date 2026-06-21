@@ -2089,6 +2089,7 @@ export function getAgentSession(
     skills,
     state: stateAccess(projectId),
     model,
+    resolveModel: () => defaultTextModelName(serverContext().db, projectId),
     subagentModel: agentSettings.subagentModel ?? undefined,
     compressionThreshold: agentSettings.compressionThreshold,
     keepRecent: agentSettings.keepRecent,

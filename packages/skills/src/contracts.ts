@@ -28,6 +28,7 @@ export function validateSkillToolContracts(
 
   for (const skill of skills) {
     const allowed = new Set(skill.allowedTools ?? []);
+    const required = new Set(skill.requiredTools ?? []);
     const disallowed = new Set(skill.disallowedTools ?? []);
 
     if (allowed.size === 0) {
@@ -52,6 +53,23 @@ export function validateSkillToolContracts(
       if (!tool.parameters || Object.keys(tool.parameters).length === 0) {
         diagnostics.push(
           diagnostic(skill, "empty_tool_schema", `Tool has no parameter schema: ${name}`),
+        );
+      }
+    }
+
+    for (const name of required) {
+      if (!allowed.has(name)) {
+        diagnostics.push(
+          diagnostic(
+            skill,
+            "required_tool_not_allowed",
+            `Required tool must also be allowed: ${name}`,
+          ),
+        );
+      }
+      if (!catalogByName.has(name)) {
+        diagnostics.push(
+          diagnostic(skill, "unknown_required_tool", `Unknown required tool: ${name}`),
         );
       }
     }

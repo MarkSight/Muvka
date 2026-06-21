@@ -800,6 +800,12 @@ export const usageRecords = sqliteTable(
     serviceKind: text("service_kind").notNull().default("text"),
     providerId: text("provider_id").notNull().default(""),
     model: text("model").notNull().default(""),
+    /** normalized execution purpose, e.g. agent_turn or structured_generation */
+    purpose: text("purpose").notNull().default(""),
+    maxOutputTokens: integer("max_output_tokens").notNull().default(0),
+    timeoutMs: integer("timeout_ms").notNull().default(0),
+    finishReason: text("finish_reason"),
+    errorCode: text("error_code"),
     promptTokens: integer("prompt_tokens").notNull().default(0),
     completionTokens: integer("completion_tokens").notNull().default(0),
     cacheReadTokens: integer("cache_read_tokens").notNull().default(0),

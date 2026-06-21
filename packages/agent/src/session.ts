@@ -10,6 +10,13 @@ import {
   recentTail,
 } from "./compressor.js";
 import { CONTINUATION_NUDGE, REQUIRED_TOOL_NUDGE, isStalledAnnouncement } from "./continuation.js";
+import {
+  DEFAULT_LLM_POLICIES,
+  type LlmExecutionBudget,
+  LlmExecutionError,
+  assertBudget,
+  errorCodeForFinishReason,
+} from "./llmExecution.js";
 import type { SkillSource } from "./skills.js";
 import {
   assertSkillToolContract,
@@ -25,6 +32,7 @@ import type { ToolRegistry } from "./toolRegistry.js";
 import type {
   AgentMessage,
   LlmClient,
+  LlmPurpose,
   LlmResponse,
   LlmUsage,
   ProjectStateAccess,
@@ -43,6 +51,8 @@ export interface SessionOptions {
   skills: SkillSource;
   state: ProjectStateAccess;
   model?: string;
+  /** Resolve the current default model at the start of every user turn. */
+  resolveModel?: () => string | undefined;
   subagentModel?: string;
   /** estimated-token threshold that triggers compression */
   compressionThreshold?: number;
@@ -90,6 +100,7 @@ export class AgentSession {
   private readonly skills: SkillSource;
   private readonly state: ProjectStateAccess;
   private model?: string;
+  private readonly resolveModel?: () => string | undefined;
   /**
    * The session's resolved default model, captured at construction. A per-turn
    * model override applies to that turn only; when a later turn supplies no
@@ -118,6 +129,7 @@ export class AgentSession {
   private turnUserText: string | null = null;
   private turnScriptEpisodeId: string | null = null;
   private turnSignal?: AbortSignal;
+  private turnBudget?: LlmExecutionBudget;
   private stateReadCache = new Map<string, { fingerprint: string }>();
   private maintenance: { controller: AbortController; settled: Promise<void> } | null = null;
 
@@ -131,12 +143,13 @@ export class AgentSession {
     this.state = opts.state;
     this.model = opts.model;
     this.defaultModel = opts.model;
+    this.resolveModel = opts.resolveModel;
     this.subagentModel = opts.subagentModel;
     this.compressionThreshold = opts.compressionThreshold ?? 80_000;
     this.keepRecent = opts.keepRecent ?? 8;
     this.archiveChunk = opts.archiveChunk;
     this.maxToolRounds = opts.maxToolRounds ?? 24;
-    this.llmTimeoutMs = opts.llmTimeoutMs ?? 180_000;
+    this.llmTimeoutMs = opts.llmTimeoutMs ?? 300_000;
     this.onEvent = opts.onEvent;
 
     if (this.skills.index().length > 0 && !this.tools.get("invoke_skill")) {
@@ -228,10 +241,11 @@ export class AgentSession {
   ): Promise<string> {
     await this.stopMaintenance();
     // The per-turn model is authoritative for THIS turn: an explicit override
-    // applies, and an absent override falls back to the session default — never
-    // to a model lingering from a previous turn.
-    this.model = opts.model ?? this.defaultModel;
+    // applies first, otherwise the live resolver sees settings changes made
+    // after this long-lived session was created.
+    this.model = opts.model ?? this.resolveModel?.() ?? this.defaultModel;
     await this.maybeCompress(opts.signal);
+    this.turnBudget = { calls: 0, repairCalls: 0, outputTokens: 0 };
     this.turnContext = opts.context?.trim()
       ? { role: "user", content: opts.context.trim(), systemInjected: true }
       : null;
@@ -251,6 +265,7 @@ export class AgentSession {
       let completed = false;
       let toolCallsThisTurn = 0;
       let continuationUsed = false;
+      let lastToolRoundFingerprint = "";
       const successfulToolsThisTurn = new Set<string>();
       for (let round = 0; round < this.maxToolRounds; round++) {
         throwIfAborted(opts.signal);
@@ -313,12 +328,14 @@ export class AgentSession {
         });
         await this.captureAssistantText(response.text);
 
+        const roundResults: Array<{ call: ToolCall; result: unknown }> = [];
         for (const call of response.toolCalls) {
           this.emit({ type: "tool_call", call });
           const result = normalizeToolResult(
             await this.tools.execute(call.name, call.arguments, this.toolContext()),
           );
           if (!isToolResultError(result)) successfulToolsThisTurn.add(call.name);
+          roundResults.push({ call, result });
           this.emit({ type: "tool_result", callId: call.id, result });
           this.messages.push({
             role: "tool",
@@ -336,11 +353,38 @@ export class AgentSession {
 
         // All tool calls in this round succeeded. Checkpoint this state!
         lastValidLength = this.messages.length;
+        const toolRoundFingerprint = stableStringify(
+          roundResults.map(({ call, result }) => ({
+            name: call.name,
+            arguments: call.arguments,
+            result,
+          })),
+        );
+        if (toolRoundFingerprint === lastToolRoundFingerprint) {
+          throw new LlmExecutionError(
+            "stalled",
+            "Agent repeated the same tool calls with unchanged results and made no progress.",
+          );
+        }
+        lastToolRoundFingerprint = toolRoundFingerprint;
 
         // Deferred skill injections flush AFTER tool results, so the message
         // ordering stays assistant(toolCalls) → tool(results) → assistant(text).
         this.flushPendingInjections();
         lastValidLength = this.messages.length;
+
+        const requiredTools = requiredCompletionTools(this.activeSkillOptions);
+        if (
+          this.activeSkillOptions?.completion === "tool_commit" &&
+          requiredTools.length > 0 &&
+          requiredTools.every((toolName) => successfulToolsThisTurn.has(toolName))
+        ) {
+          const confirmation = "已完成并保存。";
+          this.messages.push({ role: "assistant", content: confirmation });
+          this.emit({ type: "assistant_text", text: confirmation });
+          lastValidLength = this.messages.length;
+          return confirmation;
+        }
       }
       if (completed) return finalText;
       // A skill with a hard completion contract (e.g. it MUST write to the DB)
@@ -399,6 +443,7 @@ export class AgentSession {
       this.turnUserText = null;
       this.turnScriptEpisodeId = null;
       this.turnSignal = undefined;
+      this.turnBudget = undefined;
       this.activeSkillOptions = undefined;
     }
   }
@@ -421,7 +466,7 @@ export class AgentSession {
     this.messages.push(buildCompressionMessage());
     let response: LlmResponse;
     try {
-      response = await this.callLlm(false, signal);
+      response = await this.callLlm(false, signal, undefined, false, "compression");
     } finally {
       this.messages.pop();
     }
@@ -477,7 +522,7 @@ export class AgentSession {
       systemInjected: true,
     });
     try {
-      const response = await this.callLlm(false, signal);
+      const response = await this.callLlm(false, signal, undefined, false, "prewarm");
       this.messages.push({
         role: "assistant",
         content: response.text || "ok",
@@ -537,10 +582,15 @@ export class AgentSession {
     signal?: AbortSignal,
     onTextDelta?: (text: string) => void,
     forceNoTools = false,
+    purpose: LlmPurpose = "agent_turn",
   ) {
     const nonSystem = this.messages.filter((m) => m.role !== "system");
     const messages = this.turnContext ? [this.turnContext, ...nonSystem] : nonSystem;
     const timeout = createTurnTimeout(this.llmTimeoutMs, signal);
+    const policy = DEFAULT_LLM_POLICIES[purpose];
+    if (purpose === "agent_turn" && this.turnBudget) {
+      assertBudget(policy, this.turnBudget);
+    }
     const input = {
       system: this.prompt.text,
       messages: applyCacheMarkers(messages),
@@ -548,6 +598,7 @@ export class AgentSession {
       model: this.activeSkillOptions?.model ?? this.model,
       effort: this.activeSkillOptions?.effort,
       abortSignal: timeout.signal,
+      purpose,
     };
     let active = true;
     try {
@@ -567,6 +618,27 @@ export class AgentSession {
           : this.llm.call(input);
       const response = await Promise.race([providerCall, timeout.promise]);
       this.emit({ type: "usage", usage: response.usage });
+      if (purpose === "agent_turn" && this.turnBudget) {
+        this.turnBudget.calls += 1;
+        this.turnBudget.outputTokens += response.usage.completionTokens;
+        if (this.turnBudget.outputTokens > policy.maxTotalOutputTokens) {
+          throw new LlmExecutionError(
+            "budget_exhausted",
+            `Agent turn output budget exceeded: ${this.turnBudget.outputTokens}/${policy.maxTotalOutputTokens} tokens.`,
+          );
+        }
+      }
+      const finishError = response.finishReason
+        ? errorCodeForFinishReason(response.finishReason)
+        : null;
+      if (finishError) {
+        throw new LlmExecutionError(
+          finishError,
+          finishError === "output_limit"
+            ? `Model output reached the ${input.purpose} limit before completing the response.`
+            : `Model call ended with finish reason: ${response.finishReason}.`,
+        );
+      }
       return response;
     } finally {
       active = false;
@@ -624,6 +696,8 @@ export class AgentSession {
     invocationStack: string[] = [],
   ): Promise<string> {
     const timeout = createTurnTimeout(this.llmTimeoutMs, this.turnSignal);
+    const budget: LlmExecutionBudget = { calls: 0, repairCalls: 0, outputTokens: 0 };
+    const policy = DEFAULT_LLM_POLICIES.isolated_skill;
     let result: { text: string; messages: AgentMessage[] };
     try {
       result = await runToolLoop({
@@ -636,8 +710,26 @@ export class AgentSession {
         effort: options?.effort,
         maxRounds: this.maxToolRounds,
         scope: "isolated-skill",
-        call: (input) =>
-          Promise.race([this.llm.call({ ...input, abortSignal: timeout.signal }), timeout.promise]),
+        call: async (input) => {
+          assertBudget(policy, budget);
+          const response = await Promise.race([
+            this.llm.call({
+              ...input,
+              abortSignal: timeout.signal,
+              purpose: "isolated_skill",
+            }),
+            timeout.promise,
+          ]);
+          budget.calls += 1;
+          budget.outputTokens += response.usage.completionTokens;
+          if (budget.outputTokens > policy.maxTotalOutputTokens) {
+            throw new LlmExecutionError(
+              "budget_exhausted",
+              `Isolated skill output budget exceeded: ${budget.outputTokens}/${policy.maxTotalOutputTokens} tokens.`,
+            );
+          }
+          return response;
+        },
       });
     } finally {
       timeout.dispose();
@@ -735,11 +827,7 @@ function normalizeToolResult(result: unknown): unknown {
 }
 
 function requiredCompletionTools(options: SkillActivationOptions | undefined): string[] {
-  const allowed = new Set([...(options?.tools?.allowed ?? []), ...(options?.tools?.always ?? [])]);
-  const required: string[] = [];
-  if (allowed.has("write_project_state")) required.push("write_project_state");
-  if (allowed.has("write_storyboard_rows")) required.push("write_storyboard_rows");
-  return required;
+  return [...new Set(options?.requiredTools ?? [])];
 }
 
 function isQuestionLike(text: string): boolean {

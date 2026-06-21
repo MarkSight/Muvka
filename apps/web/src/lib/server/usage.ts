@@ -15,6 +15,11 @@ export interface TextUsageInput {
   source: string;
   providerId: string;
   model: string;
+  purpose?: string;
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+  finishReason?: string | null;
+  errorCode?: string | null;
   usage: {
     promptTokens: number;
     completionTokens: number;
@@ -34,6 +39,11 @@ export function recordTextUsage(db: MarkArtLandDb, input: TextUsageInput): void 
       serviceKind: "text",
       providerId: input.providerId,
       model: input.model,
+      purpose: input.purpose ?? "",
+      maxOutputTokens: Math.round(input.maxOutputTokens ?? 0),
+      timeoutMs: Math.round(input.timeoutMs ?? 0),
+      finishReason: input.finishReason ?? null,
+      errorCode: input.errorCode ?? null,
       promptTokens: Math.round(input.usage.promptTokens || 0),
       completionTokens: Math.round(input.usage.completionTokens || 0),
       cacheReadTokens: Math.round(cacheRead),

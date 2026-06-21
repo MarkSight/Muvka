@@ -94,6 +94,8 @@ export interface SkillActivationOptions {
   tools?: ToolVisibilityPolicy;
   model?: string;
   effort?: string;
+  requiredTools?: string[];
+  completion?: "model_response" | "tool_commit";
 }
 
 /**
@@ -138,7 +140,29 @@ export interface LlmResponse {
   reasoningDetails?: AgentReasoningDetail[];
   toolCalls: ToolCall[];
   usage: LlmUsage;
+  /** Normalized provider/host termination reason for audit and retry decisions. */
+  /** Optional during persisted/test-fixture migration; production clients always set it. */
+  finishReason?: LlmFinishReason;
 }
+
+export type LlmFinishReason =
+  | "stop"
+  | "tool_call"
+  | "length"
+  | "content_filter"
+  | "error"
+  | "unknown";
+
+export type LlmPurpose =
+  | "agent_turn"
+  | "isolated_skill"
+  | "compression"
+  | "prewarm"
+  | "structured_generation"
+  | "structured_repair"
+  | "asset_extract"
+  | "asset_prompt"
+  | "worker_text";
 
 export type AgentReasoningDetail =
   | { type: "text"; text: string; signature?: string }
@@ -156,6 +180,10 @@ export interface LlmCallInput {
   tools: SerializedTool[];
   model?: string;
   effort?: string;
+  /** Host-enforced output ceiling. Provider capability may clamp it further. */
+  maxOutputTokens?: number;
+  /** Audit classification; never changes provider semantics by itself. */
+  purpose?: LlmPurpose;
   /** cancels the underlying provider request when aborted */
   abortSignal?: AbortSignal;
 }

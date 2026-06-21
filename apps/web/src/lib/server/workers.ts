@@ -59,10 +59,10 @@ import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import {
+  compileAssetImagePrompt,
   ensureAssetPromptPolished,
   ensureDerivedAssetPromptPolished,
   isArtManualAssetType,
-  polishAssetImagePrompt,
 } from "./assetPrompt";
 import { runComfyJob } from "./comfyClient";
 import { defaultModelRefForKind } from "./defaultModels";
@@ -110,16 +110,22 @@ import { recordUnitUsage } from "./usage";
  * available fail fast with an actionable reason instead.
  */
 export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void {
-  taskCenter.registerWorker("story_bible_generation", (task) => runStoryBibleGeneration(db, task));
-  taskCenter.registerWorker("chapter_outline_generation", (task) =>
-    runChapterOutlineGeneration(db, task),
+  taskCenter.registerWorker("story_bible_generation", (task, signal) =>
+    runStoryBibleGeneration(db, task, signal),
+  );
+  taskCenter.registerWorker("chapter_outline_generation", (task, signal) =>
+    runChapterOutlineGeneration(db, task, signal),
   );
   // chapter_writing may chain the next chapter — it needs the taskCenter handle.
-  taskCenter.registerWorker("chapter_writing", (task) => runChapterWriting(db, taskCenter, task));
-  taskCenter.registerWorker("chapter_event_extraction", (task) =>
-    runChapterEventExtraction(db, task),
+  taskCenter.registerWorker("chapter_writing", (task, signal) =>
+    runChapterWriting(db, taskCenter, task, signal),
   );
-  taskCenter.registerWorker("asset_extraction", (task) => runAssetExtraction(db, task));
+  taskCenter.registerWorker("chapter_event_extraction", (task, signal) =>
+    runChapterEventExtraction(db, task, signal),
+  );
+  taskCenter.registerWorker("asset_extraction", (task, signal) =>
+    runAssetExtraction(db, task, signal),
+  );
   taskCenter.registerWorker("asset_image_generation", (task, signal, controls) =>
     runImageGeneration(db, task, "asset", signal, controls.releaseSchedulingSlot),
   );
@@ -206,7 +212,11 @@ Rules:
   "notes": string                  // adaptation hints, may be empty
 }`;
 
-async function runChapterEventExtraction(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+async function runChapterEventExtraction(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+): Promise<void> {
   const chapterId = task.relatedObject?.id;
   if (!chapterId) throw new Error("Task has no related chapter");
   const chapter = db.select().from(chapters).where(eq(chapters.id, chapterId)).get();
@@ -234,6 +244,8 @@ async function runChapterEventExtraction(db: MarkArtLandDb, task: TaskRow): Prom
         ],
         tools: [],
         model: model ?? undefined,
+        purpose: "structured_generation",
+        abortSignal: signal,
       },
       generationHandlers(
         generationStream,
@@ -261,12 +273,14 @@ async function runChapterEventExtraction(db: MarkArtLandDb, task: TaskRow): Prom
               `Error: ${err instanceof Error ? err.message : String(err)}`,
               "Return ONLY a valid JSON array matching the requested schema.",
               "Previous response:",
-              response.text,
+              repairResponseExcerpt(response.text),
             ].join("\n\n"),
           },
         ],
         tools: [],
         model: model ?? undefined,
+        purpose: "structured_repair",
+        abortSignal: signal,
       });
       events = parseJsonArrayWithSchema(
         repaired.text,
@@ -330,7 +344,11 @@ const BIBLE_FALLBACK_SYSTEM = `你是资深小说总策划。根据用户的创�
 }
 要求：内部自洽、可支撑用户给定的章节数；人物动机清晰、冲突可持续推进。`;
 
-async function runStoryBibleGeneration(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+async function runStoryBibleGeneration(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+): Promise<void> {
   const novelId = task.relatedObject?.id;
   if (!novelId) throw new Error("Task has no related novel");
   const novel = db.select().from(novels).where(eq(novels.id, novelId)).get();
@@ -372,6 +390,8 @@ async function runStoryBibleGeneration(db: MarkArtLandDb, task: TaskRow): Promis
         ],
         tools: [],
         model: model ?? undefined,
+        purpose: "structured_generation",
+        abortSignal: signal,
       },
       generationHandlers(generationStream, task.projectId, streamKey),
     );
@@ -390,12 +410,14 @@ async function runStoryBibleGeneration(db: MarkArtLandDb, task: TaskRow): Promis
               `错误：${err instanceof Error ? err.message : String(err)}`,
               "请只返回符合原 schema 的合法 JSON 对象，不要解释、不要 markdown。",
               "上一版输出：",
-              response.text,
+              repairResponseExcerpt(response.text),
             ].join("\n\n"),
           },
         ],
         tools: [],
         model: model ?? undefined,
+        purpose: "structured_repair",
+        abortSignal: signal,
       });
       structured = parseJsonObjectWithSchema(repaired.text, StoryBibleSchema, "story bible");
     }
@@ -425,7 +447,11 @@ const OUTLINE_FALLBACK_SYSTEM = `你是小说分章大纲设计师。基于"故�
 { "title": string, "outline": string }   // outline 是该章要写到的关键情节/节拍，2-5 句
 要求：章节之间因果连贯、节奏有起伏；伏笔的埋设与回收分布合理；最后一章收束主线。`;
 
-async function runChapterOutlineGeneration(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+async function runChapterOutlineGeneration(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+): Promise<void> {
   const novelId = task.relatedObject?.id;
   if (!novelId) throw new Error("Task has no related novel");
   const novel = db.select().from(novels).where(eq(novels.id, novelId)).get();
@@ -479,6 +505,8 @@ async function runChapterOutlineGeneration(db: MarkArtLandDb, task: TaskRow): Pr
         ],
         tools: [],
         model: model ?? undefined,
+        purpose: "structured_generation",
+        abortSignal: signal,
       },
       generationHandlers(
         generationStream,
@@ -502,12 +530,14 @@ async function runChapterOutlineGeneration(db: MarkArtLandDb, task: TaskRow): Pr
               `错误：${err instanceof Error ? err.message : String(err)}`,
               "请只返回符合原 schema 的合法 JSON 数组，不要解释、不要 markdown。",
               "上一版输出：",
-              response.text,
+              repairResponseExcerpt(response.text),
             ].join("\n\n"),
           },
         ],
         tools: [],
         model: model ?? undefined,
+        purpose: "structured_repair",
+        abortSignal: signal,
       });
       outlines = parseJsonArrayWithSchema(repaired.text, ChapterOutlineSchema, "chapter outline");
     }
@@ -582,6 +612,7 @@ async function runChapterWriting(
   db: MarkArtLandDb,
   taskCenter: TaskCenter,
   task: TaskRow,
+  signal?: AbortSignal,
 ): Promise<void> {
   const chapterId = task.relatedObject?.id;
   if (!chapterId) throw new Error("Task has no related chapter");
@@ -649,6 +680,8 @@ async function runChapterWriting(
         ],
         tools: [],
         model: model ?? undefined,
+        purpose: "worker_text",
+        abortSignal: signal,
       },
       generationHandlers(generationStream, task.projectId, streamKey),
     );
@@ -672,6 +705,8 @@ async function runChapterWriting(
           ],
           tools: [],
           model: model ?? undefined,
+          purpose: "worker_text",
+          abortSignal: signal,
         },
         generationHandlers(generationStream, task.projectId, streamKey),
       );
@@ -696,6 +731,8 @@ async function runChapterWriting(
         ],
         tools: [],
         model: model ?? undefined,
+        purpose: "structured_generation",
+        abortSignal: signal,
       });
       const delta = parseMemoryDelta(deltaResp.text);
       summary = delta.summary ?? "";
@@ -710,7 +747,7 @@ async function runChapterWriting(
       if (synopsisNeedsCompression(next.rollingSynopsis)) {
         next = {
           ...next,
-          rollingSynopsis: await compressSynopsis(llm, model, next.rollingSynopsis),
+          rollingSynopsis: await compressSynopsis(llm, model, next.rollingSynopsis, signal),
         };
       }
       saveMemory(db, task.projectId, chapter.novelId, next);
@@ -777,6 +814,7 @@ async function compressSynopsis(
   llm: ReturnType<typeof buildRecordingLlmClient>,
   model: string | undefined,
   synopsis: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   try {
     const resp = await llm.call({
@@ -785,6 +823,8 @@ async function compressSynopsis(
       messages: [{ role: "user", content: synopsis }],
       tools: [],
       model: model ?? undefined,
+      purpose: "compression",
+      abortSignal: signal,
     });
     const text = resp.text.trim();
     return text || synopsis;
@@ -1029,7 +1069,11 @@ const EXTRACTION_SOURCE_LIMIT = 12_000;
  * the script_episode_assets join. Without any episode scripts the worker
  * falls back to the chapter-event digest (pre-script projects).
  */
-async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+async function runAssetExtraction(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+): Promise<void> {
   const requestedIds = Array.isArray(task.payload.scriptEpisodeIds)
     ? (task.payload.scriptEpisodeIds as string[])
     : task.relatedObject?.kind === "script_episode"
@@ -1101,6 +1145,8 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
         messages: [{ role: "user", content: digest }],
         tools: [],
         model: model ?? undefined,
+        purpose: "asset_extract",
+        abortSignal: signal,
       },
       generationHandlers(
         generationStream,
@@ -1130,15 +1176,10 @@ async function runAssetExtraction(db: MarkArtLandDb, task: TaskRow): Promise<voi
       let assetId = existing.get(name);
       if (!assetId) {
         const description = String(row.description ?? "");
-        const imagePrompt = await polishAssetImagePrompt({
-          llm,
-          model: model ?? undefined,
-          manual: artManualForProject(db, task.projectId, type),
+        const imagePrompt = compileAssetImagePrompt(
           type,
-          name,
-          description,
-          concise: String(row.prompt ?? ""),
-        });
+          String(row.prompt ?? "").trim() || description,
+        );
         assetId = newId("ast");
         db.insert(assets)
           .values({
@@ -2335,6 +2376,15 @@ function clampScore(value: unknown): number {
 
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/** Keep repair prompts bounded even when the original model ran to its limit. */
+function repairResponseExcerpt(text: string): string {
+  const maxChars = 24_000;
+  if (text.length <= maxChars) return text;
+  const head = text.slice(0, Math.floor(maxChars * 0.75));
+  const tail = text.slice(-Math.floor(maxChars * 0.25));
+  return `${head}\n\n[...truncated for bounded repair...]\n\n${tail}`;
 }
 
 function sleep(ms: number): Promise<void> {

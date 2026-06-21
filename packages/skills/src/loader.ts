@@ -42,6 +42,7 @@ const FrontmatterSchema = z.object({
   compatibility: z.string().min(1).max(500).optional(),
   metadata: z.record(z.unknown()).default({}),
   "allowed-tools": StringListSchema.optional(),
+  "required-tools": StringListSchema.optional(),
   "disallowed-tools": StringListSchema.optional(),
   when_to_use: z.string().min(1).optional(),
   "argument-hint": z.string().min(1).optional(),
@@ -56,6 +57,7 @@ const FrontmatterSchema = z.object({
   hooks: z.unknown().optional(),
   "disable-model-invocation": z.boolean().default(false),
   execution: z.enum(["inject", "subagent"]).optional(),
+  completion: z.enum(["model_response", "tool_commit"]).optional(),
   enabled: z.boolean().default(true),
 });
 
@@ -310,6 +312,7 @@ function loadedSkillFromParsed(
     compatibility: parsed.compatibility,
     metadata: parsed.metadata,
     allowedTools: normalizeToolList(parsed["allowed-tools"]),
+    requiredTools: normalizeToolList(parsed["required-tools"]),
     disallowedTools: normalizeToolList(parsed["disallowed-tools"]),
     whenToUse: parsed.when_to_use,
     argumentHint: parsed["argument-hint"],
@@ -324,6 +327,7 @@ function loadedSkillFromParsed(
     hooks: parsed.hooks,
     disableModelInvocation: parsed["disable-model-invocation"],
     execution,
+    completion: parsed.completion,
     enabled: parsed.enabled,
     instructions: body.trim(),
     version: 1,

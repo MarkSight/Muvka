@@ -417,7 +417,7 @@ export class TaskCenter {
       if (controller.signal.aborted) {
         this.markCancelled(task.id);
       } else {
-        this.failOrRetry(task.id, err instanceof Error ? err.message : String(err));
+        this.failOrRetry(task.id, err);
       }
     } finally {
       this.inFlight.delete(task.id);
@@ -433,12 +433,14 @@ export class TaskCenter {
     if (updated) this.notifyTaskChange("updated", updated);
   }
 
-  private failOrRetry(id: string, reason: string): void {
+  private failOrRetry(id: string, error: unknown): void {
     const current = this.get(id);
     if (current?.state === "cancelled") return; // cancelled mid-run; leave it
     const retryCount = current?.retryCount ?? 0;
     const maxRetries = current?.maxRetries ?? 0;
-    if (retryCount < maxRetries) {
+    const retryAllowed = taskErrorAllowsRetry(error);
+    const reason = taskFailureReason(error, retryAllowed, retryCount, maxRetries);
+    if (retryAllowed && retryCount < maxRetries) {
       this.db
         .update(tasks)
         .set({ state: "pending", retryCount: retryCount + 1, failureReason: reason })
@@ -460,6 +462,42 @@ export class TaskCenter {
   private notifyTaskChange(type: TaskChangeEventType, task: TaskRow): void {
     this.options.onTaskChange?.({ type, task });
   }
+}
+
+interface RetryAwareTaskError {
+  code?: unknown;
+  message?: unknown;
+  retry?: { retry?: unknown; maxRetries?: unknown; nextAction?: unknown };
+}
+
+function taskErrorAllowsRetry(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("retry" in error)) return true;
+  return (error as RetryAwareTaskError).retry?.retry === true;
+}
+
+function taskFailureReason(
+  error: unknown,
+  retryAllowed: boolean,
+  retryCount: number,
+  maxRetries: number,
+): string {
+  const value = error as RetryAwareTaskError;
+  const message =
+    typeof value?.message === "string"
+      ? value.message
+      : error instanceof Error
+        ? error.message
+        : String(error);
+  if (!value?.retry) return message;
+  const code = typeof value.code === "string" ? value.code : "execution_error";
+  const nextAttempt = retryCount + 1;
+  const retryText =
+    retryAllowed && retryCount < maxRetries
+      ? `will retry (${nextAttempt}/${maxRetries})`
+      : `will not retry (${retryCount}/${maxRetries})`;
+  const nextAction =
+    typeof value.retry.nextAction === "string" ? `; next action: ${value.retry.nextAction}` : "";
+  return `[${code}] ${message}; ${retryText}${nextAction}`;
 }
 
 /** Lexicographic compare of two equal-length numeric rank tuples. */

@@ -151,7 +151,7 @@ describe("asset and canvas generated results", () => {
 
 describe("result visual system documentation", () => {
   it("records architecture boundaries and the user-visible change", () => {
-    expect(architecture).toContain("### System-generated result visual system");
+    expect(architecture).toContain("### 系统生成结果视觉层");
     expect(architecture).toContain("result-surface");
     expect(architecture).toContain("paint-only");
     expect(architecture).toContain("no additional request");

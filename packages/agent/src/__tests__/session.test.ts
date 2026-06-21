@@ -619,6 +619,32 @@ describe("AgentSession", () => {
     expect(llm.calls[1]?.model).toBe("default-model");
   });
 
+  it("re-resolves the default model for every turn after settings change", async () => {
+    const llm = new FakeLlm([
+      { text: "one", toolCalls: [], usage: noUsage },
+      { text: "two", toolCalls: [], usage: noUsage },
+    ]);
+    let currentModel = "deepseek::old-model";
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      model: currentModel,
+      resolveModel: () => currentModel,
+    });
+
+    await session.send("first");
+    currentModel = "lmstudio::loaded-model";
+    await session.send("second");
+
+    expect(llm.calls[0]?.model).toBe("deepseek::old-model");
+    expect(llm.calls[1]?.model).toBe("lmstudio::loaded-model");
+  });
+
   it("nudges once when the model announces an action mid-workflow then stops", async () => {
     // Regression for the real ses_d8b66a1d… stall: round 1 runs a tool, round 2
     // is a tool-call-free "现在写EP2剧本…" announcement. The turn must NOT end
@@ -685,6 +711,7 @@ describe("AgentSession", () => {
       execution: "inject",
       instructions: "Write storyboard rows.",
       allowedTools: ["read_project_state", "write_storyboard_rows"],
+      requiredTools: ["write_storyboard_rows"],
       enabled: true,
       version: 1,
     };
@@ -744,6 +771,49 @@ describe("AgentSession", () => {
     ).toBe(true);
   });
 
+  it("ends a tool-commit skill without an extra model summary call", async () => {
+    const skill: Skill = {
+      name: "commit-skill",
+      description: "Commit structured state",
+      execution: "inject",
+      completion: "tool_commit",
+      instructions: "Commit through write_project_state.",
+      allowedTools: ["write_project_state"],
+      requiredTools: ["write_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "write_project_state",
+            arguments: {
+              kind: "script_workspace",
+              action: "upsert",
+              data: { kind: "skeleton", content: "done" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("/commit-skill save it")).resolves.toBe("已完成并保存。");
+    expect(llm.calls).toHaveLength(1);
+  });
+
   it("does not let a state-writing skill complete before write_project_state succeeds", async () => {
     const skill: Skill = {
       name: "story-skeleton",
@@ -751,6 +821,7 @@ describe("AgentSession", () => {
       execution: "inject",
       instructions: "Write the story skeleton.",
       allowedTools: ["read_project_state", "write_project_state"],
+      requiredTools: ["write_project_state"],
       enabled: true,
       version: 1,
     };
@@ -825,6 +896,7 @@ describe("AgentSession", () => {
       execution: "inject",
       instructions: "Write an episode script.",
       allowedTools: ["read_project_state", "write_project_state", "request_user_feedback"],
+      requiredTools: ["write_project_state"],
       enabled: true,
       version: 1,
     };
@@ -882,6 +954,7 @@ describe("AgentSession", () => {
       execution: "inject",
       instructions: "Write the story skeleton.",
       allowedTools: ["read_project_state", "write_project_state"],
+      requiredTools: ["write_project_state"],
       enabled: true,
       version: 1,
     };

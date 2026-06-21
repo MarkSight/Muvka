@@ -88,6 +88,7 @@ export async function polishAssetImagePrompt(opts: {
       ],
       tools: [],
       model: opts.model ?? undefined,
+      purpose: "asset_prompt",
     });
     const text = response.text.trim();
     if (!text) return fallback;
@@ -225,7 +226,8 @@ Output one polished prompt only. Required:
   return null;
 }
 
-function fallbackAssetPrompt(type: string, source: string): string {
+/** Deterministically compile a reusable asset prompt without another LLM call. */
+export function compileAssetImagePrompt(type: string, source: string): string {
   const cleaned = source.trim();
   if (type === "character") {
     return [
@@ -265,4 +267,8 @@ function fallbackAssetPrompt(type: string, source: string): string {
       .join(", ");
   }
   return cleaned;
+}
+
+function fallbackAssetPrompt(type: string, source: string): string {
+  return compileAssetImagePrompt(type, source);
 }

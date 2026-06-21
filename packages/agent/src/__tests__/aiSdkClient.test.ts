@@ -2,6 +2,7 @@ import { NoSuchToolError } from "ai";
 import { describe, expect, it } from "vitest";
 import {
   extractCacheUsageFromMetadata,
+  normalizeFinishReason,
   recoverableToolNameFromError,
   selectCompleteStreamText,
   skillEffortOptions,
@@ -34,6 +35,15 @@ describe("selectCompleteStreamText", () => {
 
   it("keeps streamed text when the final response text is unavailable", () => {
     expect(selectCompleteStreamText("partial answer", "")).toBe("partial answer");
+  });
+});
+
+describe("normalizeFinishReason", () => {
+  it("normalizes provider finish reasons and lets tool calls take precedence", () => {
+    expect(normalizeFinishReason("stop")).toBe("stop");
+    expect(normalizeFinishReason("length")).toBe("length");
+    expect(normalizeFinishReason("stop", 1)).toBe("tool_call");
+    expect(normalizeFinishReason("other")).toBe("unknown");
   });
 });
 

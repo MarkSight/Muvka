@@ -7,4 +7,5 @@ export * from "./toolLoop.js";
 export * from "./skills.js";
 export * from "./session.js";
 export * from "./aiSdkClient.js";
+export * from "./llmExecution.js";
 export * from "./idle.js";

@@ -22,6 +22,8 @@ export interface Skill {
   compatibility?: string;
   metadata?: Record<string, unknown>;
   allowedTools?: string[];
+  /** Tools that must succeed before this skill may be considered complete. */
+  requiredTools?: string[];
   disallowedTools?: string[];
   whenToUse?: string;
   argumentHint?: string;
@@ -37,6 +39,8 @@ export interface Skill {
   disableModelInvocation?: boolean;
   /** inject: expand into the main conversation; subagent: isolated run */
   execution: "inject" | "subagent";
+  /** tool_commit ends immediately after all required tools succeed. */
+  completion?: "model_response" | "tool_commit";
   instructions: string;
   enabled: boolean;
   version: number;
@@ -135,11 +139,21 @@ export function buildInvokeSkillTool(skills: SkillSource, registry: ToolRegistry
 
 export function skillActivationOptions(skill: Skill) {
   const tools = skillToolPolicy(skill);
-  if (!tools && !skill.model && !skill.effort) return undefined;
+  if (
+    !tools &&
+    !skill.model &&
+    !skill.effort &&
+    !skill.requiredTools?.length &&
+    !skill.completion
+  ) {
+    return undefined;
+  }
   return {
     tools,
     model: skill.model,
     effort: skill.effort,
+    requiredTools: skill.requiredTools,
+    completion: skill.completion,
   };
 }
 

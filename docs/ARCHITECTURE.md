@@ -1,357 +1,223 @@
-# MarkArtLand Architecture
+# MarkArtLand 架构
 
-MarkArtLand is a local, cache-first AI comic-drama creation agent workspace. It covers the full
-production pipeline: novel import → chapter event extraction → script planning → comic-drama
-adaptation → asset generation → storyboarding → video generation → export.
+MarkArtLand 是一个本地优先、缓存优先的 AI 漫剧创作智能体工作区，覆盖从小说导入、章节事件提取、剧本规划、漫剧改编、资产生成、分镜制作、视频生成到导出的完整生产链路。
 
-## Top-level design
+## 顶层设计
 
-**One main agent + many creative Skills + workflow state machine.**
+系统采用“一个主智能体 + 多个创作技能 + 工作流状态机”的总体结构。
 
-- The **main agent** understands goals, holds long sessions, dispatches tools, and preserves
-  context. Its system prompt is frozen when a project session starts and never mutates.
-- **Creative capabilities** (scriptwriting, adaptation, director style, storyboarding, character
-  consistency, video prompt generation, voice binding, style control) live in file-based Skills,
-  invoked through a single `invoke_skill` meta-tool — never baked into the core tool schema.
-- **Workflows** (chapter → events → skeleton → strategy → script → plan → assets → storyboard →
-  video) are modeled as an XState state machine over structured project state in SQLite.
+- **主智能体**负责理解目标、维护长会话、派发工具并保留上下文。系统提示词在项目会话创建时冻结，不随项目标题、风格参数或模型切换改变。
+- **创作能力**包括剧本写作、改编、导演规划、分镜、角色一致性、视频提示词、配音绑定和风格控制，均位于文件型 Skill 中，通过统一的 `invoke_skill` 元工具调用，不直接固化到核心工具 schema。
+- **工作流**以 SQLite 中的结构化项目状态为基础，描述“章节 → 事件 → 故事骨架 → 改编策略 → 分集剧本 → 导演计划 → 资产 → 分镜 → 视频”的状态推进。
 
-## Monorepo layout
+## Monorepo 结构
 
-```
+```text
 apps/
-  desktop/        Electron shell (main process, IPC, packaging)
-  web/            Next.js renderer (workspaces UI, i18n en/zh/ja)
+  desktop/        Electron 桌面壳、主进程、IPC 和打包
+  web/            Next.js 界面、工作区和中英日国际化
 packages/
-  shared/         Zod domain schemas + types shared everywhere
-  db/             Drizzle ORM + better-sqlite3 schema, project isolation
-  agent/          Cache-first agent runtime (the core)
-  skills/         File-based creative skills + director style / genre strategy libraries
-  providers/      Provider & model adaptation center (text/image/video/TTS)
-  tasks/          Unified async task center (queue, polling, retry)
+  shared/         跨模块 Zod 领域 schema 与类型
+  db/             Drizzle ORM、better-sqlite3、迁移和项目隔离
+  agent/          缓存优先的智能体运行时
+  skills/         文件型创作技能、导演风格和类型策略
+  providers/      文本、图像、视频和语音 provider 适配中心
+  tasks/          统一异步任务中心、调度、取消和重试
 ```
 
-## Deterministic document integration
+## 确定性文档合并
 
-The submit workflow owns automatic conflict handling for `CHANGELOG.md` and `docs/**/*.md`.
-`.gitattributes` routes content conflicts through `scripts/document-merge-driver.mjs`, which reads
-the merge base, current `main`, and the submitted commit and delegates to the structural merger in
-`scripts/document-merge.mjs`. The merger recognizes headings, paragraphs, lists, tables, fenced
-blocks, and opaque fallback blocks. It retains every unique change, removes normalized duplicates,
-and orders concurrent additions as `main` first and submitted content second.
+提交工作流负责自动处理 `CHANGELOG.md` 与 `docs/**/*.md` 的并发修改。`.gitattributes` 将内容冲突交给 `scripts/document-merge-driver.mjs`；驱动读取 merge base、当前 `main` 和待提交版本，再调用 `scripts/document-merge.mjs` 进行结构化三方合并。
 
-Some file-level conflicts do not invoke a content driver. The rebase wrapper in
-`scripts/markartland.mjs` therefore reads the three index stages for unresolved managed documents,
-applies the same delete/modify preservation rules, updates the document, and resumes rebase without
-user interaction. Source-code and configuration conflicts remain outside this boundary: managed
-documents are resolved first, then the command reports only the unresolved source paths. This keeps
-document integration deterministic without asking a language model to infer repository intent.
+合并器识别标题、段落、列表、表格、代码块和不透明回退块，保留每一项独立修改、删除归一化重复项，并按“主分支内容在前、提交内容在后”的规则排列并发新增。
 
-## Local main synchronization
+部分文件级冲突不会触发内容驱动。`scripts/markartland.mjs` 的 rebase 包装层会读取未解决文档的三个 index stage，应用相同的删除/修改保留规则，更新文档并自动继续 rebase。源码和配置冲突不在自动处理范围内。
 
-`origin/main` is the repository source of truth, but local `main` can diverge after remote squash
-integration or cross-machine work. The launcher fetches remote state before synchronizing. A local
-`main` with no unique commits advances by fast-forward; a local `main` with unique commits is first
-preserved on a timestamped `work/...-recovered-main-...` branch, then reset to the fetched
-`origin/main`. Branch creation, post-submit cleanup, pull, and release reuse this policy so none of
-them silently merge duplicate history, discard recoverable commits, or depend on `git pull` choosing
-a reconciliation strategy. If submission starts with uncommitted changes on a divergent local
-`main`, the launcher creates and commits on a work branch, then rebases only the commit range after
-the former local-main tip onto `origin/main`. Historical local-main commits remain reachable from
-`main` but are not replayed as duplicate submission work.
+## 本地 main 同步
 
-Post-submit cleanup keeps remote merge and local Git state transitions separate. The repository
-hosting command performs only the squash merge. The launcher checks whether the remote work branch
-remains and deletes it silently when necessary, then fetches, switches to local `main`, applies the
-same safe alignment policy, and finally deletes the local work branch. This idempotent cleanup
-supports repositories that automatically delete merged PR branches and prevents an external CLI
-from attempting its own fast-forward pull before the recovery policy can inspect a divergent local
-`main`.
+`origin/main` 是仓库历史的来源。启动器在同步前先 fetch：
 
-Local isolated checkouts under `.worktrees/` are outside the repository validation boundary. They
-are ignored by both version control and formatter/linter discovery so one checkout cannot make
-another checkout's validation fail.
+- 本地 `main` 无独有提交时，仅快进。
+- 本地 `main` 有独有提交时，先保存到带时间戳的恢复分支，再对齐 `origin/main`。
+- 从分叉的本地 `main` 提交时，只 rebase 新产生的工作提交，不重复回放历史提交。
 
-## Agent runtime (packages/agent)
+远端 PR 合并和本地清理分开执行：先完成远端 squash merge，再按需删除远端工作分支，随后 fetch、对齐本地 `main`，最后删除本地工作分支。
 
-Cache strategy, in order of importance:
+`.worktrees/` 下的隔离 checkout 不进入仓库校验边界，避免一个工作区污染另一个工作区的格式化或 lint。
 
-1. **Frozen system prompt.** Built once per project session from layered parts (role, base rules,
-   skills index). It never changes with work title, character settings, style parameters, or model
-   switching. Dynamic information is injected as session context messages, not prompt edits.
-2. **Double cache markers.** Marker A on the tool definitions / system block (stable prefix);
-   marker B on the second-to-last conversation position. Normal turns therefore re-read the whole
-   historical prefix from cache and only pay for the newest turn.
-3. **Insert-then-Compress.** Compression is not a separate API call. A compression instruction is
-   *inserted* into the live conversation, so the compression call itself hits the existing cache.
-   The result (`<topics>` + `<summary>`) replaces the old history: `system + summary + recent`.
-   Old chunks are archived to files and indexed in the summary so the agent can recall them.
-4. **Idle compression + pre-warm.** During idle time the runtime compresses creative history in
-   the background and fires a cheap pre-warm request so the user's next message hits a warm cache.
-5. **State out of conversation.** Scripts, storyboards, character libraries, worldbuilding, novel
-   events, asset libraries, and video tracks are structured project state in SQLite, read through
-   tools on demand — never repeatedly pasted into the conversation.
-6. **Retrievable memory.** Project-level creative memory (preferences, consistency rules, style
-   locks, model habits, revision feedback) is injected as retrievable project state via a tool,
-   never written into the system prompt.
+## Agent 运行时
 
-Minimal core toolset (~12 tools): project-state read/write, workspace update, event/asset/
-storyboard/track queries, task creation, memory search, todo, user feedback, and `invoke_skill`.
+### 缓存策略
 
-`invoke_skill` has two execution modes, mirroring the skill's frontmatter:
-- **inject** (default): skill instructions are enqueued and flushed *after* the tool result, so
-  message ordering stays valid and the prefix cache is preserved.
-- **subagent**: the skill runs in an isolated sub-session with its own context; only the result
-  returns to the main conversation.
+1. **冻结系统提示词**：由角色、基础规则和短 Skill 索引组成。项目状态、模型选择和当前任务不进入系统提示词。
+2. **双缓存标记**：工具定义/系统块形成稳定前缀；历史尾部设置滚动标记。支持显式缓存的 provider 可复用前缀，兼容接口则依赖相同字节前缀的服务端缓存。
+3. **插入后压缩**：压缩指令插入现有会话，使压缩调用复用当前前缀；结果替换为“系统 + 摘要 + 最近消息”，旧内容归档到文件。
+4. **空闲压缩和预热**：空闲期压缩历史并执行低成本预热。
+5. **状态不进入会话**：剧本、分镜、资产、世界观、事件和轨道存于 SQLite，通过工具按需读取。
+6. **可检索创作记忆**：偏好、一致性规则和修改反馈通过项目状态检索，不写入系统提示词。
 
-### Skill and tool contracts
+缓存正确性必须独立于缓存命中。缓存键必须区分 provider、模型、提示协议、核心提示词、基础工具目录、Skill 版本、风格配方和响应 schema。
 
-`ToolRegistry` is the single runtime source of truth for model-visible tool names, descriptions,
-JSON schemas, and executable handlers. The production registry is built once from the core tools
-and the skill gateway tools; the same catalog validates file-based skills and is serialized for
-LLM requests.
+### 统一 LLM 执行契约
 
-Every built-in `SKILL.md` declares its capabilities through `allowed-tools`. When a skill is
-activated, the runtime filters the registry by that policy and prepends an `Available Tools`
-section generated from the live catalog, including the exact schema for each callable tool.
-Repository validation rejects unknown names, conflicting policies, undeclared canonical calls,
-obsolete calls, non-object call examples, unreadable resource contracts, empty schemas, and tools
-without handlers.
+Agent、subagent 和所有文本 worker 必须共享统一执行层。每次调用明确声明：
 
-Invalid user or project skills remain visible in the management UI with diagnostics, but are
-disabled for model discovery and invocation until their contract is valid. Built-in contract
-errors fail tests.
+- 调用用途；
+- 实际 provider/model；
+- 响应模式和 schema；
+- 单次输出 token/字符上限；
+- 调用超时、总调用次数和总输出预算；
+- `AbortSignal`；
+- 稳定前缀哈希、输入哈希和响应 schema 哈希。
 
-The main conversation resets skill-specific tool policy after every user turn, so later turns and
-restored sessions receive the normal registry instead of stale restrictions. Isolated skills use
-the same bounded multi-round tool loop as the main agent while keeping their working protocol out
-of parent history. Nested isolated invocation carries a skill stack and rejects cycles or depth
-beyond four skills.
+规范化结束原因包括正常停止、合法结构提前闭合、完整工具调用、输出超限、取消、超时、provider 错误、非法输出和预算耗尽。宿主负责终止和判定完成，不能依赖模型主动停止。
 
-## Data model (packages/db)
+容量基线来自真实生成历史：完成量 P95 为 3,362 tokens、历史最大为 7,682 tokens，故障现场的本地模型单次生成超过 23,000 tokens。因此 Agent、隔离 Skill、结构化生成和通用长文本的默认单次余量为 32,768 tokens；防失控由总预算、调用次数、停滞检测和超时共同承担，而不是把正常单次输出压到历史峰值附近。
 
-Project-scoped tables (all rows carry `projectId`; users own projects → project isolation):
+### Skill 和工具契约
 
-- `users`, `projects`, `settings`
-- `novels`, `chapters`, `chapterEvents` (characters, core event, main-plot relevance,
-  information density, estimated duration, emotional intensity, adaptation value). Chapter
-  positions are unique within a novel; event positions are unique and dense within a chapter.
-  Event chapter number/title are derived through the `chapterId` relation, never accepted as
-  independent ordering truth.
-- `scriptWorkspaces` — exactly three fixed kinds: `skeleton`, `strategy`, `script`
-- `productionWorkspaces` — five fixed kinds: `shootingPlan`, `assetList`, `storyboardTable`,
-  `storyboardPanel`, `videoTracks`
-- `assets` (character/scene/prop/clip/audio) + `derivedAssets` (outfit, expression, injured,
-  age, day/night, damaged …) each with own prompt, reference image, result, usage scenario
-- `storyboards` with structured `videoDesc` (visual, scene, assets, shot size, camera movement,
-  action, emotion, lighting, dialogue, sfx). Canonical `@[asset:<id>]` tokens remain durable prompt
-  data, while production views resolve them through the shared asset catalog and the ordered
-  storyboard-asset join for human-readable labels.
-- `videoTracks` with candidate videos + selected video
-- `imageFlows`, `audioBindings`, `tasks`, `providerConfigs`, `modelBindings`
-- `directorStyles`, `genreStrategies`, `creativeMemory`, `versions` (rollback)
+`ToolRegistry` 是模型可见工具名、描述、JSON schema 和执行器的唯一运行时来源。生产 registry 由核心工具和 Skill gateway 工具构建，文件型 Skill 使用同一目录进行校验。
 
-Chapter-event mutations share one transactional ordering boundary. Inserting at an explicit
-position shifts later events, appending omits the position, moving an event compacts both chapters,
-and deletion closes gaps. Reads for the Novel page, Agent script stages, and production fallbacks
-all use the same `(chapter.index, chapterEvent.order, chapterEvent.id)` order so later-generated
-events cannot leak into an earlier chapter merely because they were created later.
+每个内置 `SKILL.md` 显式声明：
 
-## Settings model: global vs project
+- `allowed-tools`：允许调用的工具；
+- `required-tools`：完成前必须成功提交的工具；
+- `completion`：文本完成、工具提交完成或等待用户输入；
+- 执行模式：主会话注入或隔离执行；
+- 轮次、调用和输出预算。
 
-The comic-drama structure is project-based: everything from novel to video (chapters, events,
-script/production workspaces, assets, storyboards, tracks, per-project default models, art style,
-episode plan) is **bound to the project** (`projects` table + project-scoped rows). Only three
-areas are **global and independent**: the Agent (orchestration settings in the `settings` table:
-default/subagent text model, compression threshold, keep-recent, idle delay, tool rounds), Skills
-(system-level SKILL.md files; user dir `<dataDir>/skills` shadows the builtin library, enablement
-persists in `skill_registry`), and the model layer (provider connections, global model-service
-bindings in `model_bindings`, ComfyUI workflow API files in `comfy_api_files`).
+`allowed-tools` 仅表示权限，不得再推导为完成条件。结构化任务在 required tool 提交成功后由宿主直接完成，不再让模型复述完整结果。
 
-The UI exposes one unified Settings popup with internal left-side section navigation: Project ·
-Model Connections · Model Services · Agent. Model connections render as compact rows (name +
-description on one line, expandable for inputs/test/models). Model selection is two-level:
-provider first, then that provider's models — for local workflow providers the second level lists the registered
-workflow API files (multiple supported; values `comfyui-image:<fileId>` / `comfyui-video:<fileId>`).
-The sidebar shows small connection indicators (text/image/video/tts) under the language switcher;
-each indicator resolves the same project default or global model binding that a task of that kind
-would use, then reports that provider's cached health. Local compatible text endpoints are
-normalized to their versioned API root before `/models` checks, local workflow servers use their
-stats endpoint, and remote API providers show amber "configured" without burning quota.
+无效的用户或项目 Skill 仍可在管理界面查看诊断，但在契约修复前不得参与模型发现和调用。嵌套隔离调用携带 Skill 栈，拒绝循环和超过深度四的调用。
 
-## Providers (packages/providers)
+### Agent 循环状态机
 
-Declarative, Zod-validated provider configs — **no arbitrary provider code execution**. Each
-provider declares inputs (apiKey, baseUrl …), models with capability tags, and request mappings
-chosen from a closed set of built-in transport strategies. Text models bridge through the shared
-chat SDK adapters using compatible and native transports. Image/video/TTS adapters implement
-submit/poll/fetch with unified task states.
+主 turn 依次经过：
 
-Video prompt builders translate the structured `videoDesc` into model-specific formats:
-multi-reference-image, first-frame, first+last-frame, Seedance 2.0, Wan 2.6 single-image
-first-frame. Builders never invent assets, dialogue, shots, or plot — they only reformat.
+```text
+route → prepare → read_state → model_call → validate → tool_commit → completed
+```
 
-## Task center (packages/tasks)
+运行时同时限制轮次、模型调用次数、输入/输出 token、墙钟时间和重复工具调用。连续相同状态读取返回 unchanged；连续相同工具参数或连续两轮无状态推进判定为 stalled。
 
-Every async job — event extraction, asset extraction, asset/derived/storyboard image generation,
-image flow, video prompt generation, video generation, voice binding, export — becomes a row in
-`tasks` (type, related object, model, description, state, startTime, failure reason, retries) and
-is executed by a polling worker pool with retry and cancellation.
-Task history is durable, but task execution is bound to the current app session: when the server
-starts, persisted `pending` or `running` rows from an earlier process are marked `cancelled`
-instead of being resumed silently in the background. Cancellation is also projected back onto the
-related owner row, so queued/generating buttons and temporary generation candidates are cleared
-with the task state. Storyboard change events prefer episode-scoped invalidation, but fall back to
-project-scoped storyboard-table and storyboard-panel cache invalidation when the episode scope is
-not available.
+provider-facing messages 与用户可见 transcript 是两个持久化域。模型历史继续保留 reasoning/tool protocol；展示 transcript 保存用户消息、推理、工具步骤、局部文本、附件、usage、待回答问题和最终状态，但不反向作为模型历史来源。
 
-Task submission is globally idempotent while work is active. All UI/API/agent entry points call
-`TaskCenter.createOrReuseActive`, which compares project, task type, related object, model, and
-payload against pending/running rows. Equivalent active work returns the existing task id with
-`reusedTaskIds`/`deduped` response metadata instead of inserting another row; finished, failed, or
-cancelled work can be submitted again.
+## 数据模型
 
-Media work adds a second, target-level concurrency boundary. Image, video, and audio tasks use a
-shared serial key derived from project, media kind, and related object, so different operations
-that can write the same target do not race even when their task types or payloads differ. Deleting
-a media owner cancels its active tasks before the database mutation; cooperative worker
-cancellation restores the owner to an idle state and does not append a failed candidate.
-Provider concurrency governs the submission phase, not the full lifetime of a queue-backed remote
-job. After ComfyUI accepts `/prompt` and returns a prompt id, the worker keeps polling and retains
-its task/target serial key, but releases provider and global submission capacity so the next batch
-item can upload and enter the remote queue immediately. Creating, retrying, cancelling, releasing,
-or completing work actively wakes the scheduler instead of waiting for the periodic polling tick.
-Cancelling a running task also releases its submission slot immediately; this prevents a runtime
-that cannot interrupt an in-progress multipart upload from blocking unrelated queued work while
-the cancelled worker finishes unwinding.
-Pure local preparation tasks that only reshape stored project data stay in the local scheduler
-pool even when they prepare image or video work. They may share the same target-level serial key
-as the downstream generation task, but they must not consume provider health, rate-limit, or
-concurrency capacity before a real provider request is ready to send.
+所有项目级表均带 `projectId`，用户通过项目所有权实现隔离。
 
-All asset, derived-asset, storyboard, and video-track deletion entry points delegate to
-`apps/web/src/lib/server/mediaMutations.ts`. The boundary scopes every mutation to the project and
-removes candidates, joins, references, bindings, and legacy mirror fields in one transaction.
-Repeated deletes return a zero count without changing state. Candidate selection treats selecting
-the already-selected candidate as a no-op, and media PATCH routes do not advance timestamps when
-the requested values are already stored.
+- `users`、`projects`、`settings`
+- `novels`、`chapters`、`chapterEvents`
+- `scriptWorkspaces`：项目级故事骨架和改编策略
+- `scriptEpisodes`：分集剧本
+- `episodeProductionWorkspaces`：分集导演计划、分镜表等文档
+- `assets`、`derivedAssets`、`scriptEpisodeAssets`
+- `storyboards`、`storyboardAssets`
+- `videoTracks`、`videoTrackStoryboards`、`videoTrackReferences`、`videoCandidates`
+- `imageFlows`、`audioBindings`
+- `tasks`、`providerConfigs`、`modelBindings`
+- `directorStyles`、`genreStrategies`、`creativeMemory`、`versionSnapshots`
+- `agentSessions`、`usageRecords`
 
-Workers live in the web host (`apps/web/src/lib/server/workers.ts`) and are registered into the
-center at server boot, before the polling loop starts. Each worker owns the related object's
-state machine (queued → generating → succeeded/failed + error reason). Text workers (event/asset
-extraction) call the configured text model through the same usage-recording LLM client the agent
-uses; image/video workers run on generic async-job providers (submit + poll); unsupported
-capabilities fail fast with an actionable reason rather than leaving tasks pending.
-Workers that require strict structured output and already perform their own repair pass, such as
-chapter-outline generation, opt out of scheduler-level retries so one malformed result does not
-fan out into repeated long model calls.
+章节事件写入共享一个事务排序边界。插入、移动和删除会保持章节内连续顺序；小说页、Agent 剧本阶段和生产回退路径统一按章节序号、事件序号和 ID 排序。
 
-Task state changes publish project-change events from the server process. The web host maps the
-finished task type and related object back to shared `ProjectChange` domains, then broadcasts the
-changes over `/api/projects/:id/changes/stream`. The project shell keeps one event-stream
-subscription open and routes every event through the same query invalidation table used by agent
-`sync` data items, so LLM-generated text, extracted assets, rendered images, video prompts, videos,
-and audio become visible as soon as the worker persists them instead of waiting for page-specific
-poll intervals.
+### 项目和全局设置
 
-## Usage & billing
+小说、剧本、生产数据、资产、分镜、轨道、项目模型、风格和分集计划属于项目。全局独立区域为：
 
-Every billable call — agent chat turns, task workers, image/video/TTS jobs — is recorded into
-`usage_records` (tokens, cache read/write, units, estimated USD cost, project scope). Pricing
-lives in `packages/providers/src/pricing.ts` (cache-aware semantics: prompt tokens include cache
-reads; unknown models report null cost, never guesses). `/api/usage` aggregates totals, daily
-buckets, per-service and per-model breakdowns for both project-level and global scope; the
-Settings → Usage page renders the dashboards and the chat panel shows a live cache/token/cost
-strip above the input.
+- Agent 编排参数；
+- 系统级和用户级 Skill；
+- provider 连接、全局模型服务绑定和工作流 API 文件。
 
-## Agent chat panel (apps/web)
+文本模型解析只有两层：项目覆盖 → 全局默认；两者均不可用时才选择第一个已启用文本 provider。每次调用重新解析实际模型。
 
-`/api/projects/:id/agent/stream` runs one `AgentSession` turn and emits the data-stream protocol:
-reasoning deltas (`g:`), text deltas (`0:`), tool call/result parts, a usage annotation, and
-`sync` data items whenever a state-writing tool finishes so the host page re-pulls structured
-content mid-stream. If a client or provider falls back to a final assistant-text event, the route
-must still serialize it as a text stream part so the UI does not silently drop the answer. The
-server session is the durable source of truth: as soon as a turn starts,
-the submitted user message is saved, the conversation title is derived, and the session becomes
-the project's active conversation so window or route switches return to the in-progress turn.
-Failed, timed-out, aborted, or partially streamed turns keep the submitted user message and any
-assistant text already received, while incomplete internal tool-call protocol is discarded before
-persistence. The panel (`components/agent/AgentChatPanel.tsx`) is a collapsible right-side column
-on Novel / Script / Production with attachments (persisted under the project's `uploads/` dir) and
-`@[kind:name]` mentions resolved server-side into referenced context blocks.
+## Provider
 
-Conversation execution is owned by a shared runtime contract in
-`apps/web/src/lib/server/agentConversationRuntime.ts`. Active turns are keyed by project and
-conversation session, so one conversation can wait or stream without cancelling another
-conversation in the same project. The stream route subscribes to session events instead of
-replacing a single event handler; each event is either serialized to the client, buffered for
-resume, persisted through the server session, or explicitly ignored in the route decision table.
-Every submit, stop, resume, and delete operation carries the exact conversation ID. Missing IDs
-cannot expand cancellation to every project conversation, and cached sessions verify project
-ownership before reuse so foreign, deleted, or unknown IDs cannot cross state or tool boundaries.
-Conversation deletion first cancels and awaits the active turn; the turn's settlement promise is
-released only after transcript, subscription, registry, and idle cleanup completes.
-When a user switches away and returns before a turn finishes, history supplies the durable baseline
-and the resume stream replays buffered reasoning/tool/text events, then tails new events until the
-final persisted snapshot replaces the active view.
+Provider 配置是声明式且经过 Zod 校验的，不执行用户提供的任意代码。每个 provider 声明输入项、模型能力、传输类型和端点映射。
 
-Provider-facing session messages and the user-visible conversation transcript are separate durable
-data domains. `AgentSession.messages` remains the only model-context source and continues to remove
-incomplete tool protocol on rollback. The presentation transcript stores the ordered user message,
-reasoning, tool steps, partial text, attachments, usage, pending question, and turn outcome without
-feeding those display records back to the provider. Visible events are projected to this transcript
-before they are written to the live data stream; text and reasoning deltas are coalesced into bounded
-database writes while structural events and terminal states flush immediately.
-When a thinking-mode model emits reasoning before tool calls, every provider-facing tool loop
-stores the reasoning parts with the assistant tool-call record and maps them back into the next
-request payload. This includes isolated skill execution, and preserves signed or redacted reasoning
-parts without making the UI transcript the source of model history. OpenAI-compatible transports
-receive the same text reasoning through provider message metadata as `reasoning_content`, because
-their adapter serializes that metadata into the wire payload while ignoring generic reasoning parts.
+文本模型通过共享 SDK 适配器连接兼容接口或原生接口。图像、视频和语音适配器提供统一提交、轮询和结果获取状态。
 
-The active-turn registry remains the real-time replay source for `experimental_resume()` and is not
-the persistence boundary. While a turn is active, history returns its durable user message but
-leaves the current assistant parts to the resume stream, preventing duplicate replay. After normal
-completion, failure, timeout, cancellation, supersession, or process restart, history renders the
-durable transcript. A transcript revision gate prevents a pre-submit history response from
-overwriting newer locally streamed content. Usage accumulated before any terminal outcome is
-persisted with that turn. Reaching the configured main-agent tool-round limit is a failed outcome,
-never an empty successful response.
+模型定义中的 `maxOutputTokens` 是能力上限；具体任务还必须声明更小的执行上限，SDK 请求取两者最小值。动态发现模型也必须应用 provider 和任务策略，不能绕过限制。
 
-## UI (apps/web + apps/desktop)
+视频提示词构建器只转换结构化 `videoDesc`，不得创造资产、台词、镜头或剧情。
 
-Next.js app rendered inside Electron. Fixed workspace layout:
+## 任务中心
 
-- **Script area (3):** story skeleton · adaptation strategy · script content
-- **Production area (5):** shooting plan · asset list · storyboard table · storyboard panel ·
-  video tracks
+每个异步工作成为 `tasks` 行，记录类型、关联对象、模型、描述、状态、时间、失败原因和 scheduler 重试次数。
 
-Plus: novel/chapter/event manager, asset center, image-flow editor, task center, provider center,
-director style & genre strategy libraries, settings, local multi-user login. i18n: en / zh / ja
-(extensible). State: Zustand + TanStack Query; forms: React Hook Form + Zod; tables: TanStack
-Table; canvas: tldraw; code/prompt editing: Monaco; compositing: FFmpeg + Remotion.
+任务执行属于当前应用进程。启动时将旧进程遗留的 pending/running 行归档为 cancelled，而不是静默恢复外部调用。需要恢复的长任务通过持久化步骤检查点重新进入。
 
-Generation buttons read the shared task query in addition to local mutation state. A button that
-submits async work must show an inline spinner and running label while its equivalent task is
-pending/running, and it must be disabled when prerequisites are missing or equivalent work is
-already active. This applies across pages: asset, storyboard, audio, prompt, video, novel bible,
-chapter outline, chapter writing, event extraction, and canvas node generation/editing surfaces all
-reflect the same task-center state instead of relying only on the current page.
+### 去重、并发和串行
 
-Media preview open/close state is local UI state and never writes project data. Lightboxes keep the
-backdrop close control separate from the interactive preview layer, so image, video, and audio
-controls cannot accidentally trigger close through event bubbling. Media reads remain read-only;
-selection and deletion go through their explicit project-scoped mutation boundaries.
+- `createOrReuseActive` 对项目、类型、对象、模型和 payload 相同的活动任务去重。
+- provider 池限制并发、速率和健康状态。
+- 写同一媒体目标的任务共享串行键。
+- 远端任务提交成功后可以释放 provider 提交槽，但仍保留目标串行键直到结果完成。
 
-### System-generated result visual system
+### 步骤检查点和重试
 
-Generated outputs use explicit semantic roles rather than inheriting the generic interface panel
-style. `result-surface` provides the theme-aware accent wash, `result-content` assigns the content
-font to prose, and `result-structured` keeps tables, metadata, status, identifiers, and prompts in
-interface or monospaced typography. Navigation, settings, forms, task controls, loading shells,
-and transient execution disclosures remain neutral interface surfaces.
+长文本任务拆成可恢复步骤，每一步记录 input hash、状态、attempt、结果引用和错误代码。
 
-The result roles are paint-only: they contain no spacing, sizing, layout, overflow, radius, or
-line-height rules. Their colors derive from the existing light and dark theme palette at first
-paint, with no additional request, runtime calculation, provider, hook, wrapper, or loading state.
-Shared mixed-role components remain neutral and generated-output call sites opt in explicitly.
+- 已成功且 input hash 未变的步骤不重复执行。
+- 网络或 5xx 瞬时错误只重试当前幂等步骤一次。
+- 认证、禁用 provider、确定性输入错误、输出超限和预算耗尽不原样自动重试。
+- 非法结构最多执行一次短 repair。
+- scheduler 重试与模型 repair 分开计数。
+- 取消保留已提交检查点，不继续下一步骤。
+
+资产提取采用“事实提取 → 确定性提示词编译 → 批量事务写入”，不得对每个资产追加一次模型调用。可选语言润色失败时使用确定性结果，不得使整个提取失败。
+
+## 流式生成和项目刷新
+
+长文本生成写入进程共享 generation stream。客户端通过项目级 SSE 接收快照和增量；任务完成后发布项目变更事件，项目 shell 使用统一 query invalidation 表刷新相关界面。
+
+流式 JSON 在顶层结构闭合并通过 schema 后可以提前终止 provider 请求，结束原因记录为 `completed_early`。超限但结构未闭合时返回明确错误，不保存半结构化结果。
+
+## Usage、调用审计与错误消息
+
+每个文本调用记录 token、缓存读写、provider、模型、用途和成本。调用审计还记录：
+
+- task/session/call ID；
+- prompt 协议版本；
+- 稳定前缀、输入和 schema 哈希；
+- 预算；
+- step、round、attempt；
+- finish reason、错误代码和是否允许重试。
+
+用户可见错误必须说明失败步骤、错误代码、是否重试、当前/最大次数、已保留结果和建议操作。不得只显示“执行失败”。
+
+## Agent 对话界面
+
+`/api/projects/:id/agent/stream` 运行一个 `AgentSession` turn，并输出 reasoning、文本、工具调用/结果、usage 和项目同步数据。
+
+会话开始时立即持久化用户消息并设为项目活动对话。失败、超时、取消和流中断保留已提交的用户消息和可见文本，清理不完整工具协议。
+
+活动 turn 由共享运行时按项目和会话 ID 隔离。切换页面后可以通过历史基线和活动流缓冲恢复；进程重启后未完成 turn 归档为 interrupted。
+
+模型选择不属于冻结会话状态。每轮以请求覆盖、项目默认和全局默认重新计算。
+
+## UI 与桌面
+
+Next.js 应用运行在 Electron 中，主要工作区包括：
+
+- 小说和章节事件；
+- 剧本：故事骨架、改编策略和分集剧本；
+- 制作：导演计划、资产清单、分镜表、分镜面板和视频轨道；
+- 资产、画布、任务、技能和设置。
+
+异步按钮读取共享任务状态，显示排队/运行状态并避免重复提交。任务页应显示当前步骤、调用计数、输入输出预算、缓存命中和重试状态。
+
+媒体预览状态只属于 UI，不写项目数据。选择、删除和生成通过明确的项目级 mutation 边界执行。
+
+### 系统生成结果视觉层
+
+系统生成内容使用语义化结果角色，而不是为每个页面单独复制视觉规则。`result-surface` 标记生成结果容器，`result-content` 标记长文本结果，`result-structured` 标记表格、卡片和媒体等结构化结果。用户输入、设置、任务控制、空状态和画布 Inspector 保持中性界面角色。
+
+这些角色严格属于 paint-only 视觉层：不得定义间距、尺寸、布局、滚动、圆角或字体度量，不得改变组件树、懒加载边界或数据请求。浅色和深色主题只通过现有主题变量改变背景、边框和强调色；应用该视觉角色不会产生 no additional request，也不会增加运行时异步样式工作。
+
+## 验证原则
+
+- Agent stream 和 worker pipeline 使用 mock compatible endpoint 与临时数据目录做 E2E，不消耗真实额度。
+- 结构化任务验证正常结束、无限流、无结束标记、非法 JSON、提前闭合、取消、断网、5xx、输出超限和部分恢复。
+- 修改 web 后重建桌面产物，并在 Electron 验证停止、切模型、恢复和缓存观测。
+- build/typecheck 只能证明静态完整性，不能替代运行时分支验证。

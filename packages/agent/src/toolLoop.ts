@@ -32,6 +32,7 @@ export async function runToolLoop(
       tools: options.registry.serialize(options.policy),
       model: options.model,
       effort: options.effort,
+      purpose: "isolated_skill",
     });
 
     if (response.toolCalls.length === 0) {
@@ -74,6 +75,7 @@ export async function runToolLoop(
     tools: [],
     model: options.model,
     effort: options.effort,
+    purpose: "isolated_skill",
   });
   messages.push({
     role: "assistant",

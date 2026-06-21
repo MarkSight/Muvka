@@ -46,6 +46,7 @@ export class AiSdkClient implements LlmClient {
       messages: toCoreMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
       ...skillEffortOptions(input.effort),
+      ...(input.maxOutputTokens ? { maxTokens: input.maxOutputTokens } : {}),
       maxSteps: 1,
       abortSignal: input.abortSignal,
     });
@@ -68,6 +69,7 @@ export class AiSdkClient implements LlmClient {
         cacheReadTokens: cache.cacheReadTokens,
         cacheWriteTokens: cache.cacheWriteTokens,
       },
+      finishReason: normalizeFinishReason(result.finishReason, toolCalls.length),
     };
   }
 
@@ -84,6 +86,7 @@ export class AiSdkClient implements LlmClient {
       messages: toCoreMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
       ...skillEffortOptions(input.effort),
+      ...(input.maxOutputTokens ? { maxTokens: input.maxOutputTokens } : {}),
       maxSteps: 1,
       abortSignal: input.abortSignal,
     });
@@ -124,6 +127,7 @@ export class AiSdkClient implements LlmClient {
     const reasoning = await result.reasoning;
     const reasoningDetails = normalizeReasoningDetails(await result.reasoningDetails);
     const providerMetadata = await result.providerMetadata;
+    const finishReason = await result.finishReason;
     const cache = extractCacheUsageFromMetadata(providerMetadata);
     return {
       text: finalText,
@@ -136,8 +140,18 @@ export class AiSdkClient implements LlmClient {
         cacheReadTokens: cache.cacheReadTokens,
         cacheWriteTokens: cache.cacheWriteTokens,
       },
+      finishReason: normalizeFinishReason(finishReason, toolCalls.length),
     };
   }
+}
+
+export function normalizeFinishReason(reason: string | undefined, toolCallCount = 0) {
+  if (toolCallCount > 0 || reason === "tool-calls") return "tool_call" as const;
+  if (reason === "stop") return "stop" as const;
+  if (reason === "length") return "length" as const;
+  if (reason === "content-filter") return "content_filter" as const;
+  if (reason === "error") return "error" as const;
+  return "unknown" as const;
 }
 
 export function selectCompleteStreamText(streamedText: string, finalText: string): string {

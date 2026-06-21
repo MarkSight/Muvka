@@ -102,6 +102,31 @@ describe("TaskCenter", () => {
     expect(retried?.state).toBe("pending");
   });
 
+  it("does not restart a whole task when the execution error forbids retry", async () => {
+    const center = new TaskCenter(makeDb());
+    let attempts = 0;
+    center.registerWorker("asset_extraction", async () => {
+      attempts++;
+      throw Object.assign(new Error("structured output reached its limit"), {
+        code: "output_limit",
+        retry: { retry: false, maxRetries: 0, nextAction: "split_input" },
+      });
+    });
+
+    const task = center.create({
+      projectId: "p1",
+      type: "asset_extraction",
+      maxRetries: 2,
+    });
+
+    await center.tick();
+
+    expect(attempts).toBe(1);
+    expect(center.get(task.id)?.state).toBe("failed");
+    expect(center.get(task.id)?.failureReason).toContain("[output_limit]");
+    expect(center.get(task.id)?.failureReason).toContain("will not retry");
+  });
+
   it("does not let unregistered-type tasks starve runnable ones", async () => {
     const center = new TaskCenter(makeDb(), { concurrency: 2 });
     const seen: string[] = [];
