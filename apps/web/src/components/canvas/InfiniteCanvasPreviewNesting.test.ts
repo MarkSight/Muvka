@@ -41,4 +41,19 @@ describe("InfiniteCanvas media previews", () => {
     expect(inspector).toContain("<AssetMentionText text={prompt} catalog={node.assetCatalog} />");
     expect(inspector).toContain("MentionTextarea");
   });
+
+  it("regression: canvas nodes suppress native media dragging（2026-06-21）", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
+      "utf8",
+    );
+    const nodes = source.slice(
+      source.indexOf("{/* nodes */}"),
+      source.indexOf("{/* inspector */}"),
+    );
+
+    expect(nodes).toContain("onDragStart={(event) => event.preventDefault()}");
+    expect(nodes).toContain("onPointerDown={(event) => startDrag(event, node.id)}");
+    expect(nodes).not.toContain("onMouseDown={(e) => startDrag(e, node.id)}");
+  });
 });

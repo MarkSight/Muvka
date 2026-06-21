@@ -30,6 +30,19 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CanvasCreateNodeKind,
+  type CanvasNodeKind,
+  canvasEdgePath,
+  compatibleCreateKinds,
+  connectionPayload,
+  nodePortCapabilities,
+} from "./canvasGraph";
+import {
+  type CanvasPointerSample,
+  type DisposeCanvasPointerSession,
+  beginCanvasPointerSession,
+} from "./canvasPointerSession";
 
 /*
  * Infinite canvas for one script episode. Nodes are a live view over the
@@ -40,7 +53,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
  * full editing surface — not a read-only view.
  */
 
-type NodeKind = "asset" | "derived" | "storyboard" | "track";
+type NodeKind = CanvasNodeKind;
 
 interface CanvasNode {
   id: string; // `${prefix}:${refId}`, prefix: as|da|sb|tr
@@ -358,8 +371,8 @@ export function InfiniteCanvas({
     const ids = new Set(nodes.map((n) => n.id));
     for (const l of storyboards.data?.storyboardAssets ?? []) {
       const assetKind = l.assetKind === "derived_asset" ? "derived_asset" : "asset";
-      const to = `${assetKind === "derived_asset" ? "da" : "as"}:${l.assetId}`;
-      const from = `sb:${l.storyboardId}`;
+      const from = `${assetKind === "derived_asset" ? "da" : "as"}:${l.assetId}`;
+      const to = `sb:${l.storyboardId}`;
       if (ids.has(from) && ids.has(to))
         edges.push({
           id: `${from}->${to}`,
@@ -375,8 +388,8 @@ export function InfiniteCanvas({
         });
     }
     for (const l of tracksQ.data?.trackStoryboards ?? []) {
-      const from = `tr:${l.videoTrackId}`;
-      const to = `sb:${l.storyboardId}`;
+      const from = `sb:${l.storyboardId}`;
+      const to = `tr:${l.videoTrackId}`;
       if (ids.has(from) && ids.has(to))
         edges.push({
           id: `${from}->${to}`,
@@ -429,17 +442,25 @@ export function InfiniteCanvas({
   }, [layoutQ.data]);
 
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pendingSave = useRef<{ positions: Record<string, XY>; viewport: ViewState } | null>(null);
+  const flushPersist = useCallback(() => {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = undefined;
+    const pending = pendingSave.current;
+    pendingSave.current = null;
+    if (!pending) return;
+    api(`/api/projects/${projectId}/canvas/${episodeId}`, {
+      method: "PUT",
+      json: { layout: pending },
+    }).catch(() => {});
+  }, [projectId, episodeId]);
   const persist = useCallback(
     (positions: Record<string, XY>, viewport: ViewState) => {
+      pendingSave.current = { positions, viewport };
       clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(() => {
-        api(`/api/projects/${projectId}/canvas/${episodeId}`, {
-          method: "PUT",
-          json: { layout: { positions, viewport } },
-        }).catch(() => {});
-      }, 600);
+      saveTimer.current = setTimeout(flushPersist, 600);
     },
-    [projectId, episodeId],
+    [flushPersist],
   );
 
   const screenToWorld = useCallback((clientX: number, clientY: number): XY => {
@@ -459,37 +480,86 @@ export function InfiniteCanvas({
   const [pointer, setPointer] = useState<XY | null>(null);
   const [marquee, setMarquee] = useState<{ a: XY; b: XY } | null>(null);
   const [lightbox, setLightbox] = useState<{ kind: MediaKind; src: string } | null>(null);
-  const hoverRef = useRef<string | null>(null);
+  const inputTargetRef = useRef<string | null>(null);
+  const [connectTarget, setConnectTarget] = useState<{ id: string; valid: boolean } | null>(null);
+  const [createMenu, setCreateMenu] = useState<{
+    sourceId: string;
+    point: XY;
+    screen: XY;
+  } | null>(null);
+  const activePointerSession = useRef<DisposeCanvasPointerSession | null>(null);
+
+  useEffect(
+    () => () => {
+      activePointerSession.current?.();
+      activePointerSession.current = null;
+      flushPersist();
+    },
+    [flushPersist],
+  );
 
   const nodeH = NODE_W * aspectH(ratio) + 64;
 
-  const startPan = (e: React.MouseEvent) => {
-    if (e.button !== 0) return;
+  const beginPointerSession = (
+    event: React.PointerEvent<HTMLElement>,
+    handlers: {
+      onMove: (event: CanvasPointerSample) => void;
+      onFinish: (event: CanvasPointerSample) => void;
+      onCancel: () => void;
+    },
+  ) => {
+    activePointerSession.current?.(true);
+    const clearActive = () => {
+      if (activePointerSession.current === dispose) activePointerSession.current = null;
+    };
+    const dispose = beginCanvasPointerSession({
+      target: event.currentTarget,
+      pointerId: event.pointerId,
+      onMove: handlers.onMove,
+      onFinish: (finishEvent) => {
+        clearActive();
+        handlers.onFinish(finishEvent);
+      },
+      onCancel: () => {
+        clearActive();
+        handlers.onCancel();
+      },
+    });
+    activePointerSession.current = dispose;
+  };
+
+  const setAndPersistView = (next: ViewState) => {
+    viewRef.current = next;
+    setView(next);
+    persist({ ...saved, ...overrides }, next);
+  };
+
+  const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    setCreateMenu(null);
     // Shift-drag on empty space draws a marquee selection instead of panning.
     if (e.shiftKey) {
       const start = screenToWorld(e.clientX, e.clientY);
       setSelected(new Set());
-      const move = (ev: MouseEvent) =>
-        setMarquee({ a: start, b: screenToWorld(ev.clientX, ev.clientY) });
-      const up = (ev: MouseEvent) => {
-        window.removeEventListener("mousemove", move);
-        window.removeEventListener("mouseup", up);
-        const end = screenToWorld(ev.clientX, ev.clientY);
-        const minX = Math.min(start.x, end.x);
-        const maxX = Math.max(start.x, end.x);
-        const minY = Math.min(start.y, end.y);
-        const maxY = Math.max(start.y, end.y);
-        const hit = new Set<string>();
-        for (const n of nodes) {
-          const p = posOf(n.id);
-          if (p.x + NODE_W >= minX && p.x <= maxX && p.y + nodeH >= minY && p.y <= maxY)
-            hit.add(n.id);
-        }
-        setSelected(hit);
-        setMarquee(null);
-      };
-      window.addEventListener("mousemove", move);
-      window.addEventListener("mouseup", up);
+      beginPointerSession(e, {
+        onMove: (ev) => setMarquee({ a: start, b: screenToWorld(ev.clientX, ev.clientY) }),
+        onFinish: (ev) => {
+          const end = screenToWorld(ev.clientX, ev.clientY);
+          const minX = Math.min(start.x, end.x);
+          const maxX = Math.max(start.x, end.x);
+          const minY = Math.min(start.y, end.y);
+          const maxY = Math.max(start.y, end.y);
+          const hit = new Set<string>();
+          for (const n of nodes) {
+            const p = posOf(n.id);
+            if (p.x + NODE_W >= minX && p.x <= maxX && p.y + nodeH >= minY && p.y <= maxY)
+              hit.add(n.id);
+          }
+          setSelected(hit);
+          setMarquee(null);
+        },
+        onCancel: () => setMarquee(null),
+      });
       return;
     }
     const start = { x: e.clientX, y: e.clientY };
@@ -502,26 +572,32 @@ export function InfiniteCanvas({
       const el = transformRef.current;
       if (el) el.style.transform = `translate(${last.x}px, ${last.y}px) scale(${last.scale})`;
     };
-    const move = (ev: MouseEvent) => {
-      last = { ...base, x: base.x + (ev.clientX - start.x), y: base.y + (ev.clientY - start.y) };
-      if (!frame) frame = requestAnimationFrame(paint);
-    };
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
+    const finishPan = () => {
       if (frame) cancelAnimationFrame(frame);
-      // Commit the final position to React state (keeps style/state in sync)
-      // and persist the layout.
-      setView(last);
-      persist({ ...saved, ...overrides }, last);
+      setAndPersistView(last);
     };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    beginPointerSession(e, {
+      onMove: (ev) => {
+        last = {
+          ...base,
+          x: base.x + (ev.clientX - start.x),
+          y: base.y + (ev.clientY - start.y),
+        };
+        if (!frame) frame = requestAnimationFrame(paint);
+      },
+      onFinish: finishPan,
+      onCancel: finishPan,
+    });
   };
 
-  const startDrag = (e: React.MouseEvent, id: string) => {
+  const startDrag = (e: React.PointerEvent<HTMLDivElement>, id: string) => {
     e.stopPropagation();
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary) return;
+    const control = (e.target as Element).closest(
+      "button, input, textarea, select, a, [role='button'], [contenteditable='true']",
+    );
+    if (control && control !== e.currentTarget) return;
+    setCreateMenu(null);
     // Modifier-click toggles membership without starting a drag.
     if (e.shiftKey || e.metaKey || e.ctrlKey) {
       setSelected((prev) => {
@@ -538,23 +614,7 @@ export function InfiniteCanvas({
     const startWorld = screenToWorld(e.clientX, e.clientY);
     const origins = new Map(group.map((nid) => [nid, posOf(nid)]));
     const latest = new Map(origins);
-    const move = (ev: MouseEvent) => {
-      const w = screenToWorld(ev.clientX, ev.clientY);
-      const dx = w.x - startWorld.x;
-      const dy = w.y - startWorld.y;
-      setOverrides((p) => {
-        const next = { ...p };
-        for (const [nid, origin] of origins) {
-          const pos = { x: origin.x + dx, y: origin.y + dy };
-          next[nid] = pos;
-          latest.set(nid, pos);
-        }
-        return next;
-      });
-    };
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
+    const finishDrag = () => {
       setOverrides((p) => {
         const merged = { ...saved, ...p };
         for (const [nid, pos] of latest) merged[nid] = pos;
@@ -562,28 +622,82 @@ export function InfiniteCanvas({
         return p;
       });
     };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    beginPointerSession(e, {
+      onMove: (ev) => {
+        const w = screenToWorld(ev.clientX, ev.clientY);
+        const dx = w.x - startWorld.x;
+        const dy = w.y - startWorld.y;
+        setOverrides((p) => {
+          const next = { ...p };
+          for (const [nid, origin] of origins) {
+            const pos = { x: origin.x + dx, y: origin.y + dy };
+            next[nid] = pos;
+            latest.set(nid, pos);
+          }
+          return next;
+        });
+      },
+      onFinish: finishDrag,
+      onCancel: finishDrag,
+    });
   };
 
-  const startConnect = (e: React.MouseEvent, id: string) => {
+  const startConnect = (e: React.PointerEvent<HTMLButtonElement>, id: string) => {
     e.stopPropagation();
+    if (e.button !== 0 || !e.isPrimary) return;
+    setCreateMenu(null);
+    setConnectTarget(null);
     setConnectFrom(id);
     setPointer(screenToWorld(e.clientX, e.clientY));
-    const move = (ev: MouseEvent) => setPointer(screenToWorld(ev.clientX, ev.clientY));
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-      const target = hoverRef.current;
-      if (target && target !== id) tryLink(id, target);
+    const clearConnection = () => {
       setConnectFrom(null);
       setPointer(null);
+      inputTargetRef.current = null;
+      setConnectTarget(null);
     };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    beginPointerSession(e, {
+      onMove: (ev) => {
+        setPointer(screenToWorld(ev.clientX, ev.clientY));
+        const input = document
+          .elementFromPoint(ev.clientX, ev.clientY)
+          ?.closest<HTMLElement>("[data-canvas-input]");
+        const targetId = input?.dataset.canvasInput ?? null;
+        inputTargetRef.current = targetId;
+        const from = nodeById.get(id);
+        const to = targetId ? nodeById.get(targetId) : undefined;
+        setConnectTarget(
+          targetId
+            ? { id: targetId, valid: Boolean(from && to && connectionPayload(from, to)) }
+            : null,
+        );
+      },
+      onFinish: (ev) => {
+        const target = inputTargetRef.current;
+        if (target && target !== id && tryLink(id, target)) {
+          setCreateMenu(null);
+        } else if (!target) {
+          const source = nodeById.get(id);
+          const options = source ? compatibleCreateKinds(source.kind) : [];
+          const rect = surfaceRef.current?.getBoundingClientRect();
+          if (options.length > 0 && rect) {
+            setCreateMenu({
+              sourceId: id,
+              point: screenToWorld(ev.clientX, ev.clientY),
+              screen: {
+                x: Math.max(8, Math.min(rect.width - 232, ev.clientX - rect.left + 12)),
+                y: Math.max(8, Math.min(rect.height - 180, ev.clientY - rect.top - 20)),
+              },
+            });
+          }
+        }
+        clearConnection();
+      },
+      onCancel: clearConnection,
+    });
   };
 
   const onWheel = (e: React.WheelEvent) => {
+    e.preventDefault();
     const rect = surfaceRef.current?.getBoundingClientRect();
     const sx = e.clientX - (rect?.left ?? 0);
     const sy = e.clientY - (rect?.top ?? 0);
@@ -591,11 +705,11 @@ export function InfiniteCanvas({
     const scale = Math.min(2, Math.max(0.2, v.scale * (1 - e.deltaY * 0.0012)));
     const wx = (sx - v.x) / v.scale;
     const wy = (sy - v.y) / v.scale;
-    setView({ scale, x: sx - wx * scale, y: sy - wy * scale });
+    setAndPersistView({ scale, x: sx - wx * scale, y: sy - wy * scale });
   };
 
   const fitView = () => {
-    if (nodes.length === 0) return setView({ x: 0, y: 0, scale: 1 });
+    if (nodes.length === 0) return setAndPersistView({ x: 0, y: 0, scale: 1 });
     let minX = Number.POSITIVE_INFINITY;
     let minY = Number.POSITIVE_INFINITY;
     let maxX = Number.NEGATIVE_INFINITY;
@@ -614,7 +728,7 @@ export function InfiniteCanvas({
       1,
       Math.max(0.2, Math.min(cw / (maxX - minX + 80), ch / (maxY - minY + 80))),
     );
-    setView({ scale, x: 40 - minX * scale, y: 40 - minY * scale });
+    setAndPersistView({ scale, x: 40 - minX * scale, y: 40 - minY * scale });
   };
 
   /* ── auto-layout: switch arrangement / tidy ──────────────────────────── */
@@ -827,6 +941,39 @@ export function InfiniteCanvas({
     onSuccess: invalidate,
   });
 
+  const createConnectedNode = useMutation({
+    mutationFn: (input: {
+      sourceId: string;
+      nodeType: CanvasCreateNodeKind;
+      position: XY;
+      name?: string;
+      variationKind?: string;
+    }) => {
+      const source = nodeById.get(input.sourceId);
+      if (!source || source.kind === "track") throw new Error("invalid_canvas_source");
+      return api<{
+        nodeId: string;
+        nodeKind: CanvasCreateNodeKind;
+        positions: Record<string, XY>;
+      }>(`/api/projects/${projectId}/canvas/node`, {
+        method: "POST",
+        json: {
+          episodeId,
+          source: { kind: source.kind, id: source.refId },
+          nodeType: input.nodeType,
+          position: input.position,
+          name: input.name,
+          variationKind: input.variationKind,
+        },
+      });
+    },
+    onSuccess: (result) => {
+      setOverrides((current) => ({ ...current, ...result.positions }));
+      setCreateMenu(null);
+      invalidate();
+    },
+  });
+
   const addDerived = useMutation({
     mutationFn: (input: { baseId: string; kind: string; name: string; prompt: string }) =>
       api(`/api/projects/${projectId}/assets/${input.baseId}/derive`, {
@@ -932,28 +1079,23 @@ export function InfiniteCanvas({
     deleteNodes.mutate([...selected]);
   }, [selected, deleteNodes, t.delete]);
 
-  function tryLink(fromId: string, toId: string) {
-    const a = parseId(fromId);
-    const b = parseId(toId);
-    const [sb, other] = a.prefix === "sb" ? [a, b] : b.prefix === "sb" ? [b, a] : [null, null];
-    if (sb && other && (other.prefix === "as" || other.prefix === "da")) {
-      link.mutate({
-        type: "storyboard_asset",
-        storyboardId: sb.refId,
-        assetId: other.refId,
-        assetKind: other.prefix === "da" ? "derived_asset" : "asset",
-      });
-      return;
-    }
-    const [tr, board] = a.prefix === "tr" ? [a, b] : b.prefix === "tr" ? [b, a] : [null, null];
-    if (tr && board && board.prefix === "sb") {
-      link.mutate({ type: "track_storyboard", videoTrackId: tr.refId, storyboardId: board.refId });
-    }
+  function tryLink(fromId: string, toId: string): boolean {
+    const from = nodeById.get(fromId);
+    const to = nodeById.get(toId);
+    if (!from || !to) return false;
+    const payload = connectionPayload(from, to);
+    if (!payload) return false;
+    link.mutate(payload);
+    return true;
   }
 
   // Delete/Backspace removes the current node selection.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && createMenu) {
+        setCreateMenu(null);
+        return;
+      }
       if (e.key !== "Delete" && e.key !== "Backspace") return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
@@ -964,17 +1106,22 @@ export function InfiniteCanvas({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, removeSelected]);
+  }, [selected, removeSelected, createMenu]);
 
-  const center = (id: string): XY => {
+  const inputAnchor = (id: string): XY => {
     const p = posOf(id);
-    return { x: p.x + NODE_W / 2, y: p.y + nodeH / 2 };
+    return { x: p.x, y: p.y + nodeH / 2 };
+  };
+  const outputAnchor = (id: string): XY => {
+    const p = posOf(id);
+    return { x: p.x + NODE_W, y: p.y + nodeH / 2 };
   };
   const busy =
     generate.isPending ||
     generateSelected.isPending ||
     createAsset.isPending ||
     createStoryboard.isPending ||
+    createConnectedNode.isPending ||
     addDerived.isPending ||
     resyncVariation.isPending ||
     promoteVariation.isPending ||
@@ -1100,7 +1247,7 @@ export function InfiniteCanvas({
       <div
         ref={surfaceRef}
         className="h-full w-full cursor-grab active:cursor-grabbing"
-        onMouseDown={startPan}
+        onPointerDown={startPan}
         onWheel={onWheel}
       >
         <div
@@ -1116,16 +1263,14 @@ export function InfiniteCanvas({
             aria-hidden="true"
           >
             {edges.map((e) => {
-              const a = center(e.from);
-              const b = center(e.to);
+              const a = outputAnchor(e.from);
+              const b = inputAnchor(e.to);
               const variation = e.kind === "asset_variation";
               return (
-                <line
+                <path
                   key={e.id}
-                  x1={a.x}
-                  y1={a.y}
-                  x2={b.x}
-                  y2={b.y}
+                  d={canvasEdgePath(a, b)}
+                  fill="none"
                   className={variation ? "stroke-amber-500" : "stroke-accent"}
                   strokeWidth={2}
                   strokeOpacity={variation ? 0.7 : 0.5}
@@ -1134,11 +1279,9 @@ export function InfiniteCanvas({
               );
             })}
             {connectFrom && pointer && (
-              <line
-                x1={center(connectFrom).x}
-                y1={center(connectFrom).y}
-                x2={pointer.x}
-                y2={pointer.y}
+              <path
+                d={canvasEdgePath(outputAnchor(connectFrom), pointer)}
+                fill="none"
                 className="stroke-accent"
                 strokeWidth={2}
                 strokeDasharray="5 4"
@@ -1163,6 +1306,7 @@ export function InfiniteCanvas({
           {nodes.map((node) => {
             const p = posOf(node.id);
             const isSel = selected.has(node.id);
+            const ports = nodePortCapabilities(node.kind);
             const nodeGenerateState = taskButtonState({
               label:
                 node.kind === "track"
@@ -1181,14 +1325,25 @@ export function InfiniteCanvas({
                   isSel ? "border-accent ring-1 ring-accent" : "border-edge"
                 }`}
                 style={{ left: p.x, top: p.y, width: NODE_W }}
-                onMouseEnter={() => {
-                  hoverRef.current = node.id;
-                }}
-                onMouseLeave={() => {
-                  if (hoverRef.current === node.id) hoverRef.current = null;
-                }}
-                onMouseDown={(e) => startDrag(e, node.id)}
+                onPointerDown={(event) => startDrag(event, node.id)}
+                onDragStart={(event) => event.preventDefault()}
               >
+                {ports.input && (
+                  <button
+                    type="button"
+                    data-canvas-input={node.id}
+                    aria-label={t.canvasInputPort}
+                    title={t.canvasInputPort}
+                    className={`absolute -left-2 z-10 h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-panel transition hover:scale-125 hover:bg-accent ${
+                      connectTarget?.id === node.id
+                        ? connectTarget.valid
+                          ? "scale-125 bg-accent ring-2 ring-accent/40"
+                          : "scale-125 bg-red-500 ring-2 ring-red-500/40"
+                        : "bg-zinc-400"
+                    }`}
+                    style={{ top: nodeH / 2 }}
+                  />
+                )}
                 <div className="flex items-center gap-1 px-2 py-1">
                   <NodeKindDot kind={node.kind} />
                   {node.index && (
@@ -1274,19 +1429,41 @@ export function InfiniteCanvas({
                     )}
                   </div>
                 )}
-                {/* connect handle */}
-                <button
-                  type="button"
-                  aria-label={t.connect}
-                  title={t.connect}
-                  className="absolute -right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-panel bg-accent hover:scale-125"
-                  onMouseDown={(e) => startConnect(e, node.id)}
-                />
+                {ports.output && (
+                  <button
+                    type="button"
+                    aria-label={t.canvasOutputPort}
+                    title={t.canvasOutputPort}
+                    className="absolute -right-2 z-10 h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-panel bg-accent transition hover:scale-125"
+                    style={{ top: nodeH / 2 }}
+                    onPointerDown={(event) => startConnect(event, node.id)}
+                  />
+                )}
               </div>
             );
           })}
         </div>
       </div>
+
+      {createMenu && nodeById.has(createMenu.sourceId) && (
+        <ConnectedNodeMenu
+          key={`${createMenu.sourceId}:${createMenu.point.x}:${createMenu.point.y}`}
+          sourceTitle={nodeById.get(createMenu.sourceId)?.title ?? ""}
+          options={compatibleCreateKinds(nodeById.get(createMenu.sourceId)?.kind ?? "track")}
+          screen={createMenu.screen}
+          busy={createConnectedNode.isPending}
+          failed={createConnectedNode.isError}
+          onClose={() => setCreateMenu(null)}
+          onCreate={(nodeType, details) =>
+            createConnectedNode.mutate({
+              sourceId: createMenu.sourceId,
+              nodeType,
+              position: createMenu.point,
+              ...details,
+            })
+          }
+        />
+      )}
 
       {/* inspector */}
       {soleNode && (
@@ -1879,11 +2056,6 @@ function Inspector({
   );
 }
 
-function parseId(id: string): { prefix: string; refId: string } {
-  const i = id.indexOf(":");
-  return { prefix: id.slice(0, i), refId: id.slice(i + 1) };
-}
-
 const colForKind = (kind: NodeKind): "left" | "mid" | "right" =>
   kind === "storyboard" ? "mid" : kind === "track" ? "right" : "left";
 
@@ -2095,6 +2267,114 @@ function NodeKindDot({ kind }: { kind: NodeKind }) {
           ? "bg-amber-500"
           : "bg-accent";
   return <span className={`h-2 w-2 shrink-0 rounded-full ${color}`} />;
+}
+
+function ConnectedNodeMenu({
+  sourceTitle,
+  options,
+  screen,
+  busy,
+  failed,
+  onClose,
+  onCreate,
+}: {
+  sourceTitle: string;
+  options: CanvasCreateNodeKind[];
+  screen: XY;
+  busy: boolean;
+  failed: boolean;
+  onClose: () => void;
+  onCreate: (
+    nodeType: CanvasCreateNodeKind,
+    details?: { name?: string; variationKind?: string },
+  ) => void;
+}) {
+  const { t } = useI18n();
+  const [variationOpen, setVariationOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [variationKind, setVariationKind] = useState("other");
+  return (
+    <div
+      className="absolute z-40 max-h-[calc(100%-1rem)] w-56 space-y-2 overflow-y-auto rounded-md border border-edge bg-panel p-2 shadow-xl"
+      style={{ left: screen.x, top: screen.y }}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-medium text-white">{t.createConnectedNode}</p>
+          <p className="truncate text-[10px] text-zinc-500" title={sourceTitle}>
+            {sourceTitle}
+          </p>
+        </div>
+        <button type="button" className="btn-ghost p-1" onClick={onClose} aria-label={t.close}>
+          <X size={12} />
+        </button>
+      </div>
+      {!variationOpen && (
+        <div className="grid gap-1">
+          {options.map((option) => (
+            <button
+              key={option}
+              type="button"
+              className="btn-ghost w-full justify-start px-2 py-1.5 text-xs"
+              disabled={busy}
+              onClick={() => {
+                if (option === "derived") setVariationOpen(true);
+                else onCreate(option);
+              }}
+            >
+              <Plus size={12} />
+              {option === "derived"
+                ? t.addDerived
+                : option === "storyboard"
+                  ? t.newStoryboard
+                  : t.videoTracks}
+            </button>
+          ))}
+        </div>
+      )}
+      {variationOpen && (
+        <div className="space-y-2">
+          <input
+            className="input"
+            value={name}
+            placeholder={t.nameLabel}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <select
+            className="input"
+            value={variationKind}
+            onChange={(event) => setVariationKind(event.target.value)}
+          >
+            {[
+              "outfit",
+              "expression",
+              "injured",
+              "age",
+              "time_of_day",
+              "damaged",
+              "pose",
+              "other",
+            ].map((kind) => (
+              <option key={kind} value={kind}>
+                {t[`variationKind_${kind}` as keyof typeof t]}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn w-full justify-center text-xs"
+            disabled={busy || !name.trim()}
+            onClick={() => onCreate("derived", { name: name.trim(), variationKind })}
+          >
+            {busy ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
+            {t.create}
+          </button>
+        </div>
+      )}
+      {failed && <p className="text-[11px] text-red-400">{t.state_failed}</p>}
+    </div>
+  );
 }
 
 function NewAssetButton({

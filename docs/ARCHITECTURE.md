@@ -119,6 +119,12 @@ provider-facing messages 与用户可见 transcript 是两个持久化域。模�
 - `directorStyles`、`genreStrategies`、`creativeMemory`、`versionSnapshots`
 - `agentSessions`、`usageRecords`
 
+无限画布是这些真实业务行的图视图，不保存另一份节点业务数据。图方向固定为
+`assets/derivedAssets -> storyboards -> videoTracks`：节点左侧是输入端、右侧是输出端，
+边分别落到 `storyboardAssets` 与 `videoTrackStoryboards`。从输出端拖到空白处创建下游节点时，
+`POST /canvas/node` 在同一事务内创建业务行、关联行和 `infinite_canvas` workspace 中的位置；
+任一步失败必须整体回滚，不能留下孤立节点或只有画布可见的伪关联。
+
 章节事件写入共享一个事务排序边界。插入、移动和删除会保持章节内连续顺序；小说页、Agent 剧本阶段和生产回退路径统一按章节序号、事件序号和 ID 排序。
 
 ### 项目和全局设置
@@ -204,6 +210,8 @@ Next.js 应用运行在 Electron 中，主要工作区包括：
 - 剧本：故事骨架、改编策略和分集剧本；
 - 制作：导演计划、资产清单、分镜表、分镜面板和视频轨道；
 - 资产、画布、任务、技能和设置。
+
+客户端使用集中式本地/查询状态、模式校验表单、数据表格、自定义有向节点图、代码/提示词编辑和媒体合成流水线。
 
 异步按钮读取共享任务状态，显示排队/运行状态并避免重复提交。任务页应显示当前步骤、调用计数、输入输出预算、缓存命中和重试状态。
 
