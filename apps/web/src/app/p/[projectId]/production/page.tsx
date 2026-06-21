@@ -6,10 +6,14 @@ import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import { type MediaKind, MediaPreview, useProjectRatio } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
-import { StreamingItemList } from "@/components/StreamingOutput";
+import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { api } from "@/lib/api";
-import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
+import {
+  isStreaming,
+  useGenerationStream,
+  useGenerationStreamsByPrefix,
+} from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { formatStoryboardStreamItem } from "@/lib/client/storyboardStreamPreview";
 import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
@@ -123,6 +127,25 @@ export default function ProductionPage() {
     { kind: "shooting_plan", label: t.shootingPlan },
   ];
 
+  // Detect any in-flight shooting_plan or storyboard streams. When the agent is
+  // generating a plan for an EP that doesn't exist yet (key is "ep#N") or whose
+  // DB row was just skeleton-created, we surface the streaming output as an
+  // "incoming" read-only preview — so the user sees live progress regardless of
+  // which tab is active or whether the EP has been fully persisted.
+  const allShootingPlanStreams = useGenerationStreamsByPrefix("shooting_plan:");
+  const allStoryboardStreams = useGenerationStreamsByPrefix("storyboard:");
+  const knownEpisodeIds = new Set(rows.map((ep) => ep.id));
+
+  // Incoming = actively streaming AND not yet matched to a known EP id.
+  // (Keys keyed by real id will be picked up by EpisodeWorkspaceEditor once the
+  // user selects that EP; keys with ep#N / surface have no direct owner yet.)
+  const incomingShootingPlans = allShootingPlanStreams.filter(
+    (s) => isStreaming(s) && !knownEpisodeIds.has(s.key.replace("shooting_plan:", "")),
+  );
+  const incomingStoryboards = allStoryboardStreams.filter(
+    (s) => isStreaming(s) && !knownEpisodeIds.has(s.key.replace("storyboard:", "")),
+  );
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3 overflow-x-auto">
@@ -144,9 +167,38 @@ export default function ProductionPage() {
         )}
       </div>
 
+      {/* Incoming streaming previews — shown regardless of which tab/EP is active.
+          These appear when the agent is generating a shooting plan or storyboard
+          for an EP that hasn't been fully persisted yet. */}
+      {incomingShootingPlans.map((s) => (
+        <div key={s.key} className="panel result-surface space-y-1 p-3">
+          <p className="text-xs font-medium text-zinc-400">{t.shootingPlan}</p>
+          <StreamingTextView text={s.text} className="text-sm" plain />
+        </div>
+      ))}
+      {incomingStoryboards.map((s) => (
+        <div key={s.key} className="panel result-surface space-y-1 p-3">
+          <p className="text-xs font-medium text-zinc-400">{t.storyboardTable}</p>
+          <StreamingItemList
+            items={s.items}
+            renderItem={(item, index) => {
+              const preview = formatStoryboardStreamItem(item, index);
+              return (
+                <div className="flex gap-2">
+                  <span className="shrink-0 text-zinc-500">{preview.title}</span>
+                  <span className="min-w-0 text-zinc-200">{preview.body}</span>
+                </div>
+              );
+            }}
+          />
+        </div>
+      ))}
+
       {episodes.isLoading ? (
         <LoadingPanel label={t.loading} />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 &&
+        incomingShootingPlans.length === 0 &&
+        incomingStoryboards.length === 0 ? (
         <div className="panel space-y-2 p-4">
           <p className="text-sm text-zinc-400">{t.productionNeedsEpisode}</p>
           <p className="text-sm text-zinc-500">{t.noEpisodes}</p>
@@ -167,10 +219,19 @@ export default function ProductionPage() {
           </div>
 
           {active === "shooting_plan" && (
-            <EpisodeWorkspaceEditor projectId={projectId} episodeId={episodeId} kind={active} />
+            <EpisodeWorkspaceEditor
+              projectId={projectId}
+              episodeId={episodeId}
+              kind={active}
+              episodeNumber={selected?.episode}
+            />
           )}
           {active === "storyboard_table" && (
-            <EpisodeStoryboardTable projectId={projectId} episodeId={episodeId} />
+            <EpisodeStoryboardTable
+              projectId={projectId}
+              episodeId={episodeId}
+              episodeNumber={selected?.episode}
+            />
           )}
           {active === "asset_list" && (
             <EpisodeAssetsPanel projectId={projectId} episodeId={episodeId} episode={selected} />
@@ -549,9 +610,12 @@ interface StoryboardAssetLink {
 function EpisodeStoryboardTable({
   projectId,
   episodeId,
+  episodeNumber,
 }: {
   projectId: string;
   episodeId: string;
+  /** Human-readable episode number for ep#N stream-key fallback. */
+  episodeNumber?: number;
 }) {
   const { t } = useI18n();
   const ratio = useProjectRatio(projectId);
@@ -623,10 +687,17 @@ function EpisodeStoryboardTable({
   const candidatesByTarget = groupMediaCandidates(data.data?.mediaCandidates ?? []);
   const taskRows = tasks.data?.tasks ?? [];
   const storyboardStream = useGenerationStream(`storyboard:${episodeId}`);
-  const storyboardStreamPreview = isStreaming(storyboardStream) ? (
+  // Fallback: if the bridge minted the key with ep#N before resolving the real
+  // id, also subscribe to that key so live rows are visible immediately.
+  const storyboardStreamByNum = useGenerationStream(
+    episodeNumber != null ? `storyboard:ep#${episodeNumber}` : null,
+  );
+  const activeStoryboardStream =
+    isStreaming(storyboardStream) || storyboardStream ? storyboardStream : storyboardStreamByNum;
+  const storyboardStreamPreview = isStreaming(activeStoryboardStream) ? (
     <div className="panel result-surface p-3">
       <StreamingItemList
-        items={storyboardStream?.items ?? []}
+        items={activeStoryboardStream?.items ?? []}
         renderItem={(item, index) => {
           const preview = formatStoryboardStreamItem(item, index);
           return (

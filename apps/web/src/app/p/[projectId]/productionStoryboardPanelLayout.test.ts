@@ -50,7 +50,9 @@ describe("merged storyboard table", () => {
   it("surfaces live storyboard row writes before the table refetches", () => {
     const table = storyboardTableSource();
     expect(table).toContain("useGenerationStream(`storyboard:${episodeId}`)");
-    expect(table).toContain("const storyboardStreamPreview = isStreaming(storyboardStream)");
+    expect(table).toContain("const storyboardStreamByNum = useGenerationStream");
+    expect(table).toContain("const activeStoryboardStream =");
+    expect(table).toContain("const storyboardStreamPreview = isStreaming(activeStoryboardStream)");
     expect(table).toContain("formatStoryboardStreamItem(item, index)");
     expect(table).toContain("{storyboardStreamPreview}");
     expect(table.indexOf("{storyboardStreamPreview}")).toBeLessThan(

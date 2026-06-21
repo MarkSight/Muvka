@@ -25,6 +25,21 @@ export interface AgentDocStreamContext {
   userText?: string;
   /** the episode the production surface currently has selected */
   surfaceScriptEpisodeId?: string;
+  /**
+   * Called the first time a `<scriptItem>` opening tag for a previously-unseen
+   * episode number is detected during streaming. The bridge calls this
+   * synchronously (SQLite writes are sync) so it can immediately use the real
+   * DB row id as the stream key — instead of the inferred `ep#N` placeholder.
+   *
+   * Returning `null` / throwing is safe: the bridge falls back to `ep#N`.
+   */
+  onEpisodeNeeded?: (episode: number) => string | null;
+  /**
+   * Resolve an existing episode by number without creating a new row. Used to
+   * translate `ep#N` → real DB id when the EP was created in a prior turn.
+   * Returning `null` falls back to the `ep#N` placeholder key.
+   */
+  onResolveEpisode?: (episode: number) => string | null;
 }
 
 interface LiveBlock {
@@ -41,6 +56,47 @@ export function createAgentDocStreamBridge(
   // newly-arrived characters.
   const published = new Map<string, number>();
   const toolCalls = new Map<string, string>();
+
+  /**
+   * ep#N → real DB episode id, populated as soon as the bridge encounters a
+   * <scriptItem> tag for that episode number. Allows subsequent scriptPlan /
+   * write_storyboard_rows references to use the real id as the stream key so
+   * Production-page panels can subscribe by real id.
+   */
+  const epIdCache = new Map<number, string>();
+
+  /**
+   * Resolve `ep#N` to a real DB id using the cache first, then the
+   * `onResolveEpisode` callback (looks up an existing row), and finally
+   * `onEpisodeNeeded` (creates a skeleton row on the spot).
+   *
+   * Returns `null` when no resolution is possible — the caller falls back to
+   * the `ep#N` placeholder key.
+   */
+  function resolveEpId(episode: number, create: boolean): string | null {
+    const cached = epIdCache.get(episode);
+    if (cached) return cached;
+
+    const resolved = ctx.onResolveEpisode?.(episode) ?? null;
+    if (resolved) {
+      epIdCache.set(episode, resolved);
+      return resolved;
+    }
+
+    if (create) {
+      try {
+        const created = ctx.onEpisodeNeeded?.(episode) ?? null;
+        if (created) {
+          epIdCache.set(episode, created);
+          return created;
+        }
+      } catch (err) {
+        console.error("agentDocStreamBridge onEpisodeNeeded failed:", err);
+      }
+    }
+
+    return null;
+  }
 
   function publish(key: string, content: string): void {
     if (!published.has(key)) {
@@ -68,7 +124,7 @@ export function createAgentDocStreamBridge(
         const latest = new Map<string, string>();
         for (const tag of CAPTURED_TAGS) {
           for (const block of extractLiveBlocks(fullAssistantText, tag)) {
-            const key = streamKeyForBlock(tag, block.attrs, ctx);
+            const key = streamKeyForBlock(tag, block.attrs, ctx, epIdCache, resolveEpId);
             if (key) latest.set(key, block.content.trimStart());
           }
         }
@@ -86,7 +142,7 @@ export function createAgentDocStreamBridge(
     feedToolCall(call: ToolCall): void {
       if (call.name !== "write_project_state") return;
       try {
-        const write = streamWriteForToolCall(call, ctx);
+        const write = streamWriteForToolCall(call, ctx, epIdCache, resolveEpId);
         if (!write) return;
         publish(write.key, write.content);
         toolCalls.set(call.id, write.key);
@@ -136,6 +192,8 @@ export function createAgentDocStreamBridge(
 export function streamWriteForToolCall(
   call: ToolCall,
   ctx: AgentDocStreamContext,
+  epIdCache?: Map<number, string>,
+  resolveEpId?: (episode: number, create: boolean) => string | null,
 ): { key: string; content: string } | null {
   if (call.name !== "write_project_state") return null;
   const kind = stringField(call.arguments.kind);
@@ -162,7 +220,7 @@ export function streamWriteForToolCall(
       stringField(data.scriptEpisodeId) ||
       ctx.surfaceScriptEpisodeId ||
       (typeof data.episode === "number" && Number.isFinite(data.episode)
-        ? `ep#${data.episode}`
+        ? episodeRef(data.episode, epIdCache, resolveEpId)
         : "surface");
     return { key: generationStreamKey.episodeScript(ref), content };
   }
@@ -171,7 +229,12 @@ export function streamWriteForToolCall(
     const workspaceKind = stringField(data.kind);
     const content = stringField(data.content);
     if (workspaceKind !== "shooting_plan" || !content) return null;
-    const ref = stringField(data.scriptEpisodeId) || ctx.surfaceScriptEpisodeId || "surface";
+    const explicit = stringField(data.scriptEpisodeId) || ctx.surfaceScriptEpisodeId;
+    if (explicit) return { key: generationStreamKey.shootingPlan(explicit), content };
+    // Try to resolve by episode number
+    const epNum =
+      typeof data.episode === "number" && Number.isFinite(data.episode) ? data.episode : null;
+    const ref = epNum != null ? episodeRef(epNum, epIdCache, resolveEpId) : "surface";
     return { key: generationStreamKey.shootingPlan(ref), content };
   }
 
@@ -183,6 +246,8 @@ export function streamKeyForBlock(
   tag: CapturedTag,
   attrs: Record<string, string>,
   ctx: AgentDocStreamContext,
+  epIdCache?: Map<number, string>,
+  resolveEpId?: (episode: number, create: boolean) => string | null,
 ): string | null {
   switch (tag) {
     case "storySkeleton":
@@ -190,9 +255,13 @@ export function streamKeyForBlock(
     case "adaptationStrategy":
       return generationStreamKey.strategy(ctx.projectId);
     case "scriptItem":
-      return generationStreamKey.episodeScript(episodeRefKey(attrs, ctx));
+      return generationStreamKey.episodeScript(
+        episodeRefKey(attrs, ctx, epIdCache, resolveEpId, true),
+      );
     case "scriptPlan":
-      return generationStreamKey.shootingPlan(episodeRefKey(attrs, ctx));
+      return generationStreamKey.shootingPlan(
+        episodeRefKey(attrs, ctx, epIdCache, resolveEpId, false),
+      );
     default:
       return null;
   }
@@ -200,15 +269,40 @@ export function streamKeyForBlock(
 
 /**
  * A stable per-episode key fragment: the explicit episode id when known,
- * otherwise an inferred episode number (`ep#3`) or the production surface's
- * selection. A panel for a not-yet-persisted episode subscribes to the same
- * inferred fragment.
+ * otherwise resolved from the epIdCache / callbacks, or the `ep#N` placeholder.
+ *
+ * @param create - when true (scriptItem open tag), call `onEpisodeNeeded` to
+ *   create a skeleton DB row immediately so the real id is available for all
+ *   subsequent tag types (scriptPlan, write_storyboard_rows) in this turn.
  */
-function episodeRefKey(attrs: Record<string, string>, ctx: AgentDocStreamContext): string {
+function episodeRefKey(
+  attrs: Record<string, string>,
+  ctx: AgentDocStreamContext,
+  epIdCache?: Map<number, string>,
+  resolveEpId?: (episode: number, create: boolean) => string | null,
+  create = false,
+): string {
   const ref = inferEpisodeCaptureRef(attrs, ctx.userText, ctx.surfaceScriptEpisodeId);
   if (ref.scriptEpisodeId) return ref.scriptEpisodeId;
-  if (ref.episode) return `ep#${ref.episode}`;
+  if (ref.episode) {
+    const realId = resolveEpId?.(ref.episode, create) ?? epIdCache?.get(ref.episode) ?? null;
+    if (realId) return realId;
+    return `ep#${ref.episode}`;
+  }
   return "surface";
+}
+
+/**
+ * Resolve an episode number to a real DB id string (e.g. `"sep_abc123"`),
+ * or fall back to the `ep#N` placeholder.
+ */
+function episodeRef(
+  episode: number,
+  epIdCache?: Map<number, string>,
+  resolveEpId?: (episode: number, create: boolean) => string | null,
+): string {
+  const realId = resolveEpId?.(episode, false) ?? epIdCache?.get(episode) ?? null;
+  return realId ?? `ep#${episode}`;
 }
 
 /**

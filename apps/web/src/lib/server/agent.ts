@@ -224,6 +224,44 @@ function upsertScriptEpisode(
   return row;
 }
 
+/**
+ * Resolve an existing script episode by episode number and return its DB id.
+ * Returns `null` when no matching row exists. Used as `onResolveEpisode` in the
+ * agent doc-stream bridge so the bridge can translate `ep#N` keys to real ids
+ * without creating any rows.
+ */
+export function resolveEpisodeId(projectId: string, episode: number): string | null {
+  const { db } = serverContext();
+  const row = db
+    .select({ id: scriptEpisodes.id })
+    .from(scriptEpisodes)
+    .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.episode, episode)))
+    .get();
+  return row?.id ?? null;
+}
+
+/**
+ * Create a minimal "skeleton" script-episode row for the given episode number
+ * if one does not already exist, and return its DB id. Intended as the
+ * `onEpisodeNeeded` callback in the agent doc-stream bridge so the bridge can
+ * immediately emit doc-stream keys using real ids (rather than `ep#N`
+ * placeholders) the moment a `<scriptItem>` opening tag appears in the stream.
+ *
+ * The skeleton row will be enriched with full content by `captureStructured` /
+ * `write_project_state` later in the same turn.
+ */
+export function ensureEpisodeSkeleton(projectId: string, episode: number): string {
+  const { db } = serverContext();
+  const existing = db
+    .select({ id: scriptEpisodes.id })
+    .from(scriptEpisodes)
+    .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.episode, episode)))
+    .get();
+  if (existing) return existing.id;
+  const row = upsertScriptEpisode(db, projectId, { episode, name: `EP${episode}` });
+  return row.id;
+}
+
 /** Upsert a project-level planning workspace (skeleton | strategy). */
 function upsertScriptWorkspace(db: Db, projectId: string, kind: string, content: string) {
   const timestamp = now();

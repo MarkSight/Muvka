@@ -2,8 +2,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AgentSessionNotFoundError,
+  ensureEpisodeSkeleton,
   getAgentSession,
   loadAgentTranscript,
+  resolveEpisodeId,
   saveAgentSession,
   saveAgentTranscript,
 } from "@/lib/server/agent";
@@ -182,6 +184,29 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         projectId,
         userText: last.content,
         surfaceScriptEpisodeId: parsed.data.context?.scriptEpisodeId,
+        // When the bridge detects a <scriptItem> opening tag for a new episode
+        // number, immediately create a skeleton DB row so the real id (not the
+        // ep#N placeholder) becomes the stream key for this turn. Downstream
+        // panels subscribed by real id can then display live streaming output
+        // even before the authoritative capture runs at message-end.
+        onEpisodeNeeded: (episode) => {
+          try {
+            return ensureEpisodeSkeleton(projectId, episode);
+          } catch (err) {
+            console.error("ensureEpisodeSkeleton failed:", err);
+            return null;
+          }
+        },
+        // For episodes that already exist in a prior turn, translate ep#N to
+        // the real id without creating anything.
+        onResolveEpisode: (episode) => {
+          try {
+            return resolveEpisodeId(projectId, episode);
+          } catch (err) {
+            console.error("resolveEpisodeId failed:", err);
+            return null;
+          }
+        },
       });
       const storyboardBridge = createAgentStoryboardStreamBridge({ projectId });
       let assistantText = "";
