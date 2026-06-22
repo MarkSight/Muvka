@@ -8,6 +8,7 @@
 - 修复分集剧本生成在成功写入后重复调用同一工具的问题：单次持久化的骨架、改编策略、分集剧本和导演规划统一在隔离子 Agent 中声明 `write_project_state` 为必需提交，首次成功写入即由宿主完成当前 Skill 并把确认交回主 Agent；同时移除写工具之外的同内容 XML 捕获输出。写入失败仍可修正重试，短篇改编保留两次不同状态写入但不再复制正文，重复 Tool Call 拦截器保持不变；既有工具参数文档流和旧 XML 捕获兼容读取继续保留。设计见 `docs/designs/2026-06-22-script-tool-commit-design.md`。
 - 修复制作页拍摄计划生成期间错误显示 `<scriptPlan scriptEpisodeId="…">` 标签：Agent 文档实时镜像现在与最终持久化捕获使用相同的可见正文边界，遇到重复同类型标签时等待内层开标签完整到达后再剥离协议外壳，避免 token 分片把半截 XML 当正文发布；正常单层标签、首 token 前“生成中…”、失败隔离和最终数据库写入保持不变。设计见 `docs/designs/2026-06-22-agent-document-stream-tag-boundary-design.md`。
 - 修复无限画布属性栏重复显示提示词：删除与可编辑输入框并列的只读副本，只保留支持资产提及高亮、编辑和保存的 `MentionTextarea`。同步移除仅供重复展示使用的画布资产目录派生状态；横向核查资产页、制作页与媒体预览后确认其提示词分别属于互斥编辑态、只读摘要或预览上下文，不存在同屏重复编辑展示。设计见 `docs/designs/2026-06-22-canvas-prompt-editor-single-surface-design.md`。
+- 修复制作页与画布页分集选择项显示为 `EP1 EP01` 的重复名称：两个页面统一复用分集选择组件，只显示记录中的正式名称，名称为空时才按分集号回退为两位 EP 名称；分集 ID、查询、排序与切换逻辑保持不变。设计见 `docs/designs/2026-06-22-episode-selector-label-design.md`。
 
 ## 2026-06-21
 

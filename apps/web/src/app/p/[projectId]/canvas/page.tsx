@@ -1,6 +1,7 @@
 "use client";
 
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
+import { EpisodeSelect } from "@/components/EpisodeSelect";
 import { useProjectRatio } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { InfiniteCanvas } from "@/components/canvas/InfiniteCanvas";
@@ -40,18 +41,13 @@ export default function CanvasPage() {
       <div className="flex items-center gap-3">
         <h1 className="shrink-0 text-lg font-semibold text-white">{t.canvas}</h1>
         {rows.length > 0 && (
-          <select
+          <EpisodeSelect
             className="input w-[32rem] min-w-72 max-w-full"
             value={episodeId ?? ""}
-            onChange={(e) => setEpisodeId(e.target.value)}
-            aria-label={t.selectEpisode}
-          >
-            {rows.map((ep) => (
-              <option key={ep.id} value={ep.id}>
-                EP{ep.episode} {ep.name}
-              </option>
-            ))}
-          </select>
+            onChange={setEpisodeId}
+            ariaLabel={t.selectEpisode}
+            episodes={rows}
+          />
         )}
       </div>
 

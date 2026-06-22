@@ -3,6 +3,7 @@
 import { AssetMentionText } from "@/components/AssetMentionText";
 import { useConfirm } from "@/components/ConfirmDialog";
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
+import { EpisodeSelect } from "@/components/EpisodeSelect";
 import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import {
@@ -180,17 +181,13 @@ export default function ProductionPage() {
           {t.production}
         </h1>
         {rows.length > 0 && (
-          <select
+          <EpisodeSelect
             className="input w-[32rem] min-w-72 max-w-full shrink"
             value={episodeId ?? ""}
-            onChange={(e) => setEpisodeId(e.target.value)}
-          >
-            {rows.map((ep) => (
-              <option key={ep.id} value={ep.id}>
-                EP{ep.episode} {ep.name}
-              </option>
-            ))}
-          </select>
+            onChange={setEpisodeId}
+            ariaLabel={t.selectEpisode}
+            episodes={rows}
+          />
         )}
       </div>
 
