@@ -34,6 +34,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CanvasAssetConnectionLabel } from "./CanvasAssetConnectionLabel";
 import {
   type CanvasCreateNodeKind,
   type CanvasNodeKind,
@@ -101,6 +102,13 @@ interface Edge {
 interface XY {
   x: number;
   y: number;
+}
+
+interface AssetConnectionDisplay {
+  assetId: string;
+  assetKind: "asset" | "derived_asset";
+  name: string;
+  assetType?: string;
 }
 
 const NODE_W = 168;
@@ -1667,11 +1675,11 @@ function StoryboardAssetLinks({
       {links.map((link, index) => {
         const kind = link.assetKind === "derived_asset" ? "derived_asset" : "asset";
         const nodeId = `${kind === "derived_asset" ? "da" : "as"}:${link.assetId}`;
-        const label = formatAssetLinkLabel(nodeId, nodeById, link.assetId);
+        const asset = resolveAssetConnectionDisplay(nodeId, nodeById);
         return (
           <div key={`${kind}:${link.assetId}`} className="flex items-center gap-1 text-[11px]">
-            <span className="min-w-0 flex-1 truncate text-zinc-400" title={label}>
-              {index + 1}. {label}
+            <span className="min-w-0 flex-1 truncate text-zinc-400">
+              {index + 1}. {asset ? <CanvasAssetConnectionLabel {...asset} /> : link.assetId}
             </span>
             <button
               type="button"
@@ -2058,12 +2066,12 @@ function Inspector({
             const otherId = e.from === node.id ? e.to : e.from;
             const other = nodeById.get(otherId);
             const isAsset = other?.kind === "asset" || other?.kind === "derived";
-            const label = isAsset
-              ? formatAssetLinkLabel(otherId, nodeById, other?.title ?? otherId)
-              : (other?.title ?? otherId);
+            const asset = isAsset ? resolveAssetConnectionDisplay(otherId, nodeById) : null;
             return (
               <div key={e.id} className="flex items-center gap-2 rounded bg-surface px-2 py-1">
-                <span className="flex-1 truncate text-[11px] text-zinc-300">{label}</span>
+                <span className="flex-1 truncate text-[11px] text-zinc-300">
+                  {asset ? <CanvasAssetConnectionLabel {...asset} /> : (other?.title ?? otherId)}
+                </span>
                 <button
                   type="button"
                   className="btn-ghost px-1 py-0.5 text-red-400"
@@ -2466,25 +2474,20 @@ function NewAssetButton({
   );
 }
 
-const ASSET_TYPE_CN: Record<string, string> = {
-  character: "角色",
-  scene: "场景",
-  prop: "道具",
-  clip: "视频",
-  audio: "音频",
-};
-
-function formatAssetLinkLabel(
+function resolveAssetConnectionDisplay(
   nodeId: string,
   nodeById: Map<string, CanvasNode>,
-  fallback: string,
-): string {
+): AssetConnectionDisplay | null {
   const node = nodeById.get(nodeId);
-  if (!node) return fallback;
-  const type =
+  if (!node || (node.kind !== "asset" && node.kind !== "derived")) return null;
+  const assetType =
     node.kind === "derived" && node.baseAssetId
       ? nodeById.get(`as:${node.baseAssetId}`)?.assetType
       : node.assetType;
-  const category = ASSET_TYPE_CN[type || ""] || type || "";
-  return category ? `${category} @${node.name}` : `@${node.name}`;
+  return {
+    assetId: node.refId,
+    assetKind: node.kind === "derived" ? "derived_asset" : "asset",
+    name: node.name,
+    assetType,
+  };
 }

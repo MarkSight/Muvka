@@ -1,5 +1,6 @@
 import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
 import { renderAssetMentionParts } from "@markartland/shared/assetMentions";
+import React from "react";
 
 export function AssetMentionText({
   text,

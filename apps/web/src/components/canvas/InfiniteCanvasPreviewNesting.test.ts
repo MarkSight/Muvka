@@ -54,4 +54,14 @@ describe("InfiniteCanvas media previews", () => {
     expect(nodes).toContain("onPointerDown={(event) => startDrag(event, node.id)}");
     expect(nodes).not.toContain("onMouseDown={(e) => startDrag(e, node.id)}");
   });
+
+  it("regression: 两处资产连接都复用蓝色资产名称组件（2026-06-22）", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source.match(/<CanvasAssetConnectionLabel/g)).toHaveLength(2);
+    expect(source).not.toContain("formatAssetLinkLabel");
+  });
 });
