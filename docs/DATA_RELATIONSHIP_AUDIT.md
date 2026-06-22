@@ -355,6 +355,37 @@ VideoTrack 1:1 video prompt text
 VideoTrack N:N reference media
 ```
 
+### 单对象提示词依赖闭包
+
+四类对象的提示词字段仍由原业务行持有：
+
+- `assets.prompt`
+- `derived_assets.prompt`
+- `storyboards.visual_prompt`
+- `video_tracks.prompt`
+
+生成执行不新增第二份 Prompt 业务表。`tasks.type = prompt_generation` 的 payload 保存任务开始时
+的提示词指纹、完整依赖闭包指纹和 manifest，用于去重、页面状态恢复和并发写入保护。
+
+关系真相及回退规则：
+
+```text
+Asset -> Project.artStyle -> unique enabled style Skill -> object section
+DerivedAsset -> Base Asset -> Project.artStyle -> derivative section
+Storyboard -> ScriptEpisode
+Storyboard -> ordered storyboard_assets -> Asset | DerivedAsset -> Base Asset
+Storyboard -> same-scene Storyboards
+Storyboard -> optional storyboard_table / shooting_plan workspace
+VideoTrack -> ordered video_track_storyboards -> Storyboards
+VideoTrack -> ordered video_track_references
+```
+
+- `storyboard_assets` 非空时禁止混入 `relatedAssetIds` 或 `videoDesc.assetIds`；仅主关系为空时允许声明的 legacy fallback。
+- `video_track_storyboards` 非空时禁止使用 `video_tracks.storyboardId`；仅主关系为空时允许 fallback。
+- 所有关联行和对象必须再次校验 `projectId`。
+- 衍生资产引用必须继续解析基础资产。
+- 每个 resolved node 必须有消费回执；无回执、必需依赖缺失或运行期间指纹变化时不得写回业务字段。
+
 ### Video Candidates and Selection
 
 Each video generation creates a row in `o_video`:

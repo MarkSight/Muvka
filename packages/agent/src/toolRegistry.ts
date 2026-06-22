@@ -223,9 +223,29 @@ export function buildCoreTools(): ToolDef<any>[] {
       execute: (args, ctx) => ctx.state.searchMemory(args.query),
     },
     {
+      name: "generate_object_prompt",
+      description:
+        "Generate or regenerate the prompt for exactly one existing asset, derived asset, storyboard, or video track through the standard dependency-checked task service.",
+      parameters: z.object({
+        target: z.object({
+          kind: z.enum(["asset", "derived_asset", "storyboard", "video_track"]),
+          id: z.string(),
+        }),
+        mode: z.enum(["generate", "regenerate"]).default("generate"),
+        expectedPromptFingerprint: z.string().nullable().default(null),
+        authoringModel: z.string().nullable().default(null),
+      }),
+      execute: async (args, ctx) => {
+        if (!ctx.state.generateObjectPrompt) {
+          return { error: "generate_object_prompt is unavailable in this host" };
+        }
+        return ctx.state.generateObjectPrompt(args);
+      },
+    },
+    {
       name: "create_generation_task",
       description:
-        "Enqueue an asynchronous generation task (asset image, derived asset, storyboard image, image flow, video prompt, video, voice binding, export). Returns the task id; poll via read_project_state kind=tasks.",
+        "Enqueue an asynchronous media generation task (asset image, derived asset image, storyboard image, image flow, video, voice binding, export). Prompt authoring must use generate_object_prompt. Returns the task id; poll via read_project_state kind=tasks.",
       parameters: z.object({
         type: z.string(),
         relatedObject: z.object({ kind: z.string(), id: z.string() }).nullable().default(null),

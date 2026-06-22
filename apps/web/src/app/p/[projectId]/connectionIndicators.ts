@@ -13,6 +13,7 @@ const TASK_KIND: Record<string, ModelKind | null> = {
   chapter_writing: "text",
   chapter_event_extraction: "text",
   asset_extraction: "text",
+  prompt_generation: "text",
   video_prompt_generation: "video",
   asset_image_generation: "image",
   derived_asset_generation: "image",

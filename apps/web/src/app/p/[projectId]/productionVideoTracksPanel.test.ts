@@ -24,7 +24,7 @@ describe("video tracks panel batch controls", () => {
     );
     expect(panel).toContain("const selectedPromptIds = tracks");
     expect(panel).toContain("const selectedVideoIds = tracks");
-    expect(panel).toContain("onGeneratePrompts={() => generatePrompt.mutate(selectedPromptIds)}");
+    expect(panel).toContain("onGeneratePrompts={() => runPrompt(selectedPromptIds)}");
     // Video generation routes through a confirm gate (overwrite protection).
     expect(panel).toContain("onGenerateVideos={() => runVideos(selectedVideoIds)}");
   });

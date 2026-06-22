@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   type ArtManualAssetType,
   extractArtManualSection,
+  extractNamedStyleSection,
   parseArtStyleAnchors,
   parseArtStyleVideoTags,
   stripAgentScaffolding,
@@ -73,6 +74,16 @@ describe("style pack parser contract", () => {
         expect(anchors.negative, "模式B（英文）negative template").toBeTruthy();
         // The negative line must never bleed into the positive anchor.
         expect(anchors.positive).not.toBe(anchors.negative);
+      });
+
+      it("extracts a focused storyboard prompt section without whole-pack fallback", () => {
+        const section = extractNamedStyleSection(pack.instructions, [
+          "director_storyboard",
+          "liveaction_urban_storyboard",
+        ]);
+        expect(section).toBeTruthy();
+        expect(section).not.toBe(whole);
+        expect((section ?? "").length).toBeLessThan(whole.length);
       });
     });
   }

@@ -6,7 +6,7 @@ import { resolveTextLlm } from "./llm";
 
 function isUsableTaskModel(db: MarkArtLandDb, task: TaskRow): boolean {
   if (!task.model) return false;
-  const kind = modelKindForTaskType(task.type);
+  const kind = taskModelKind(task);
   if (kind !== "text") return true;
   try {
     resolveTextLlm(db, task.model);
@@ -23,7 +23,7 @@ export function retryTaskWithCurrentModel(
 ): TaskRow | undefined {
   const task = taskCenter.get(taskId);
   if (task) {
-    const kind = modelKindForTaskType(task.type);
+    const kind = taskModelKind(task);
     const model =
       kind === "text" || !isUsableTaskModel(db, task)
         ? kind
@@ -35,4 +35,11 @@ export function retryTaskWithCurrentModel(
     }
   }
   return taskCenter.retry(taskId);
+}
+
+function taskModelKind(task: TaskRow) {
+  if (task.type === "prompt_generation") {
+    return task.relatedObject?.kind === "video_track" ? ("video" as const) : ("text" as const);
+  }
+  return modelKindForTaskType(task.type);
 }

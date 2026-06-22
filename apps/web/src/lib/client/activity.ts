@@ -48,6 +48,7 @@ export function activityKindForRequest(path: string, method = "GET"): ActivityKi
   if (/\/chapters\/extract$/.test(pathname)) return "text";
   if (/\/episodes\/[^/]+\/extract$/.test(pathname)) return "text";
   if (/\/tracks\/prompt$/.test(pathname)) return "video";
+  if (/\/prompts\/generate$/.test(pathname)) return "text";
   if (/\/assets\/generate$/.test(pathname)) return "image";
   if (/\/storyboards\/generate$/.test(pathname)) return "image";
   if (/\/canvas\/edit$/.test(pathname)) return "image";

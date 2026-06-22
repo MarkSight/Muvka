@@ -19,6 +19,7 @@ const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
   chapter_writing: "text",
   chapter_event_extraction: "text",
   asset_extraction: "text",
+  prompt_generation: "text",
   video_prompt_generation: null,
   asset_image_generation: "image",
   derived_asset_generation: "image",
@@ -37,6 +38,7 @@ const TYPE_PRIORITY: Record<string, number> = {
   chapter_writing: 0,
   chapter_event_extraction: 0,
   asset_extraction: 0,
+  prompt_generation: 0,
   video_prompt_generation: 0,
   voice_binding: 1,
   tts_generation: 1,
@@ -173,11 +175,17 @@ export function startHealthLoop(db: MarkArtLandDb, intervalMs = 15_000): () => v
 
 export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
   const poolKey = (task: TaskRow): string | null => {
+    if (task.type === "prompt_generation" && task.relatedObject?.kind === "video_track") {
+      return null;
+    }
     const kind = TYPE_KIND[task.type];
     if (!kind) return null;
     return resolveProviderId(db, kind, task.model);
   };
   const serialKey = (task: TaskRow): string | null => {
+    if (task.type === "prompt_generation" && task.relatedObject) {
+      return `prompt:${task.projectId}:${task.relatedObject.kind}:${task.relatedObject.id}`;
+    }
     const mediaKind = MEDIA_SERIAL_KIND[task.type];
     if (mediaKind && task.relatedObject) {
       return `media:${mediaKind}:${task.projectId}:${task.relatedObject.kind}:${task.relatedObject.id}`;

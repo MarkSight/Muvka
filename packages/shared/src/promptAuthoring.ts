@@ -1,0 +1,68 @@
+import { z } from "zod";
+
+export const PromptTargetKind = z.enum(["asset", "derived_asset", "storyboard", "video_track"]);
+export type PromptTargetKind = z.infer<typeof PromptTargetKind>;
+
+export const PromptGenerationMode = z.enum(["generate", "regenerate"]);
+export type PromptGenerationMode = z.infer<typeof PromptGenerationMode>;
+
+export const PromptDependencyRequirement = z.enum([
+  "required",
+  "conditional",
+  "optional",
+  "forbidden",
+]);
+export type PromptDependencyRequirement = z.infer<typeof PromptDependencyRequirement>;
+
+export const PromptDependencyConsumption = z.enum([
+  "emit",
+  "constrain",
+  "format",
+  "reference",
+  "validate",
+  "bind",
+  "audit",
+  "omit",
+]);
+export type PromptDependencyConsumption = z.infer<typeof PromptDependencyConsumption>;
+
+export const PromptDependencyNodeSchema = z.object({
+  id: z.string(),
+  source: z.string(),
+  requirement: PromptDependencyRequirement,
+  order: z.number().int().nonnegative(),
+  fingerprint: z.string(),
+  summary: z.string(),
+});
+export type PromptDependencyNode = z.infer<typeof PromptDependencyNodeSchema>;
+
+export const PromptDependencyReceiptSchema = z.object({
+  nodeId: z.string(),
+  consumption: z.array(PromptDependencyConsumption).min(1),
+  evidence: z.string(),
+});
+export type PromptDependencyReceipt = z.infer<typeof PromptDependencyReceiptSchema>;
+
+export const PromptDependencyManifestSchema = z.object({
+  version: z.literal(1),
+  target: z.object({
+    kind: PromptTargetKind,
+    id: z.string(),
+  }),
+  nodes: z.array(PromptDependencyNodeSchema),
+  receipts: z.array(PromptDependencyReceiptSchema),
+  closed: z.boolean(),
+  fingerprint: z.string(),
+});
+export type PromptDependencyManifest = z.infer<typeof PromptDependencyManifestSchema>;
+
+export const GenerateObjectPromptInputSchema = z.object({
+  target: z.object({
+    kind: PromptTargetKind,
+    id: z.string(),
+  }),
+  mode: PromptGenerationMode.default("generate"),
+  expectedPromptFingerprint: z.string().nullable().default(null),
+  authoringModel: z.string().nullable().default(null),
+});
+export type GenerateObjectPromptInput = z.infer<typeof GenerateObjectPromptInputSchema>;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isEquivalentTaskActive, taskButtonState } from "./taskButtons";
+import { isEquivalentTaskActive, latestObjectPromptFailure, taskButtonState } from "./taskButtons";
 
 describe("taskButtons", () => {
   it("detects an active equivalent task by type and related object", () => {
@@ -64,5 +64,38 @@ describe("taskButtons", () => {
       disabled: true,
       label: "Generate",
     });
+  });
+});
+
+describe("latestObjectPromptFailure", () => {
+  it("returns only the newest failed prompt task for the exact object", () => {
+    expect(
+      latestObjectPromptFailure(
+        [
+          {
+            type: "prompt_generation",
+            state: "failed",
+            relatedObject: { kind: "asset", id: "a1" },
+            failureReason: "旧错误",
+            createdAt: 1,
+          },
+          {
+            type: "prompt_generation",
+            state: "failed",
+            relatedObject: { kind: "asset", id: "a1" },
+            failureReason: "依赖已变化",
+            createdAt: 2,
+          },
+          {
+            type: "prompt_generation",
+            state: "failed",
+            relatedObject: { kind: "asset", id: "a2" },
+            failureReason: "其他对象错误",
+            createdAt: 3,
+          },
+        ],
+        { kind: "asset", id: "a1" },
+      ),
+    ).toBe("依赖已变化");
   });
 });

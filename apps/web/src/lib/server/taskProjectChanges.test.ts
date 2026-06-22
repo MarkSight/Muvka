@@ -181,5 +181,35 @@ describe("taskProjectChanges", () => {
       scriptEpisodeId: "ep_1",
       objectId: "trk_1",
     });
+
+    expect(
+      taskProjectChanges(
+        db,
+        task({
+          type: "prompt_generation",
+          relatedObject: { kind: "storyboard", id: "sb_1" },
+        }),
+      ),
+    ).toContainEqual({
+      domain: "storyboards",
+      projectId: "p1",
+      scriptEpisodeId: "ep_1",
+      objectId: "sb_1",
+    });
+
+    expect(
+      taskProjectChanges(
+        db,
+        task({
+          type: "prompt_generation",
+          relatedObject: { kind: "video_track", id: "trk_1" },
+        }),
+      ),
+    ).toContainEqual({
+      domain: "video_tracks",
+      projectId: "p1",
+      scriptEpisodeId: "ep_1",
+      objectId: "trk_1",
+    });
   });
 });

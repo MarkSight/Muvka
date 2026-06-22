@@ -20,6 +20,7 @@ export const TaskType = z.enum([
   "chapter_writing",
   "chapter_event_extraction",
   "asset_extraction",
+  "prompt_generation",
   "asset_image_generation",
   "derived_asset_generation",
   "storyboard_image_generation",

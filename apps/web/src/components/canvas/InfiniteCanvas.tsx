@@ -6,7 +6,13 @@ import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
-import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
+import {
+  type TaskLike,
+  isEquivalentTaskActive,
+  latestObjectPromptFailure,
+  promptButtonLabel,
+  taskButtonState,
+} from "@/lib/client/taskButtons";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
 import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
@@ -190,11 +196,20 @@ function isNodeGenerationTaskActive(tasks: TaskLike[], node: CanvasNode): boolea
   );
 }
 
-function isTrackPromptTaskActive(tasks: TaskLike[], trackId: string): boolean {
-  return isEquivalentTaskActive(tasks, {
-    type: "video_prompt_generation",
-    relatedObject: { kind: "video_track", id: trackId },
-  });
+function isObjectPromptTaskActive(tasks: TaskLike[], node: CanvasNode): boolean {
+  const kind =
+    node.kind === "track" ? "video_track" : node.kind === "derived" ? "derived_asset" : node.kind;
+  return (
+    isEquivalentTaskActive(tasks, {
+      type: "prompt_generation",
+      relatedObject: { kind, id: node.refId },
+    }) ||
+    (node.kind === "track" &&
+      isEquivalentTaskActive(tasks, {
+        type: "video_prompt_generation",
+        relatedObject: { kind: "video_track", id: node.refId },
+      }))
+  );
 }
 
 function isStoryboardAudioTaskActive(tasks: TaskLike[], storyboard: CanvasNode): boolean {
@@ -800,30 +815,26 @@ export function InfiniteCanvas({
 
   const generatePrompt = useMutation({
     mutationFn: async (node: CanvasNode) => {
-      if (node.kind === "track") {
-        return api(`/api/projects/${projectId}/tracks/prompt`, {
-          method: "POST",
-          json: { trackIds: [node.refId] },
-        });
-      }
-      if (node.kind === "storyboard") {
-        return api(`/api/projects/${projectId}/storyboards/${node.refId}/prompt`, {
-          method: "POST",
-        });
-      }
-      if (node.kind === "asset") {
-        return api(`/api/projects/${projectId}/assets/${node.refId}/prompt`, {
-          method: "POST",
-        });
-      }
-      if (node.kind === "derived") {
-        return api(`/api/projects/${projectId}/assets/derived/${node.refId}/prompt`, {
-          method: "POST",
-        });
-      }
+      const kind =
+        node.kind === "track"
+          ? "video_track"
+          : node.kind === "derived"
+            ? "derived_asset"
+            : node.kind;
+      return api(`/api/projects/${projectId}/prompts/generate`, {
+        method: "POST",
+        json: {
+          target: { kind, id: node.refId },
+          mode: node.prompt.trim() ? "regenerate" : "generate",
+        },
+      });
     },
     onSuccess: invalidate,
   });
+  const runGeneratePrompt = (node: CanvasNode) => {
+    if (node.prompt.trim() && !window.confirm(t.regenerateConfirm)) return;
+    generatePrompt.mutate(node);
+  };
 
   const generateAudio = useMutation({
     mutationFn: (storyboardRefId: string) =>
@@ -1302,7 +1313,9 @@ export function InfiniteCanvas({
                   key={e.id}
                   d={canvasEdgePath(a, b)}
                   fill="none"
-                  className={variation ? "stroke-amber-500 text-amber-500" : "stroke-accent text-accent"}
+                  className={
+                    variation ? "stroke-amber-500 text-amber-500" : "stroke-accent text-accent"
+                  }
                   strokeWidth={2}
                   strokeOpacity={variation ? 0.7 : 0.5}
                   strokeDasharray={variation ? "3 3" : undefined}
@@ -1510,11 +1523,17 @@ export function InfiniteCanvas({
           busy={busy}
           generationActive={isNodeGenerationTaskActive(taskRows, soleNode)}
           generationSubmitting={generate.isPending}
-          promptActive={
-            (soleNode.kind === "track" && isTrackPromptTaskActive(taskRows, soleNode.refId)) ||
-            generatePrompt.isPending
-          }
+          promptActive={isObjectPromptTaskActive(taskRows, soleNode) || generatePrompt.isPending}
           promptSubmitting={generatePrompt.isPending}
+          promptError={latestObjectPromptFailure(taskRows, {
+            kind:
+              soleNode.kind === "track"
+                ? "video_track"
+                : soleNode.kind === "derived"
+                  ? "derived_asset"
+                  : soleNode.kind,
+            id: soleNode.refId,
+          })}
           audioActive={
             soleNode.kind === "storyboard" && isStoryboardAudioTaskActive(taskRows, soleNode)
           }
@@ -1522,7 +1541,7 @@ export function InfiniteCanvas({
           editSubmitting={editImage.isPending}
           onClose={() => setSelected(new Set())}
           onGenerate={() => runGenerate(soleNode)}
-          onGeneratePrompt={() => generatePrompt.mutate(soleNode)}
+          onGeneratePrompt={() => runGeneratePrompt(soleNode)}
           onGenerateAudio={() => generateAudio.mutate(soleNode.refId)}
           variationCount={variationCount.get(soleNode.refId) ?? 0}
           onAddVariation={(kind, name, prompt) =>
@@ -1753,6 +1772,7 @@ function Inspector({
   generationSubmitting,
   promptActive,
   promptSubmitting,
+  promptError,
   audioActive,
   audioSubmitting,
   editSubmitting,
@@ -1781,6 +1801,7 @@ function Inspector({
   generationSubmitting: boolean;
   promptActive: boolean;
   promptSubmitting: boolean;
+  promptError: string | null;
   audioActive: boolean;
   audioSubmitting: boolean;
   editSubmitting: boolean;
@@ -1828,7 +1849,7 @@ function Inspector({
     disabled: busy || !instruction.trim(),
   });
   const promptState = taskButtonState({
-    label: t.generatePrompt,
+    label: promptButtonLabel(t, Boolean(prompt.trim())),
     activeLabel: t.generating,
     active: promptActive,
     submitting: promptSubmitting,
@@ -1929,6 +1950,7 @@ function Inspector({
           {t.save}
         </button>
       </div>
+      {promptError && <p className="text-xs text-red-400">{promptError}</p>}
 
       {canEdit && (
         <label className="block space-y-1 border-t border-edge pt-3">
@@ -1975,7 +1997,7 @@ function Inspector({
         {(node.kind === "track" ||
           node.kind === "asset" ||
           node.kind === "derived" ||
-          (node.kind === "storyboard" && !prompt.trim())) && (
+          node.kind === "storyboard") && (
           <button
             type="button"
             className="btn-ghost bg-surface px-2 py-1.5 text-xs"
@@ -2075,12 +2097,10 @@ function Inspector({
             const isAsset = other?.kind === "asset" || other?.kind === "derived";
             const label = isAsset
               ? formatAssetLinkLabel(otherId, nodeById, other?.title ?? otherId)
-              : other?.title ?? otherId;
+              : (other?.title ?? otherId);
             return (
               <div key={e.id} className="flex items-center gap-2 rounded bg-surface px-2 py-1">
-                <span className="flex-1 truncate text-[11px] text-zinc-300">
-                  {label}
-                </span>
+                <span className="flex-1 truncate text-[11px] text-zinc-300">{label}</span>
                 <button
                   type="button"
                   className="btn-ghost px-1 py-0.5 text-red-400"

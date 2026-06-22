@@ -65,7 +65,6 @@ import {
   normalizeAgentTranscript,
   persistedAgentTranscript,
 } from "./agentTranscript";
-import { polishProjectAssetPrompt } from "./assetPrompt";
 import { serverContext } from "./context";
 import { defaultModelRefForTaskType } from "./defaultModels";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
@@ -86,6 +85,7 @@ import {
 } from "./novelOrdering";
 import { enqueueChapterWritingResult } from "./novelTasks";
 import { strategyFallback, summarizeEpisodeRows } from "./projectStateContract";
+import { enqueueObjectPromptGeneration } from "./promptGeneration";
 import { skillSource } from "./skills";
 import {
   assetMentionCatalog,
@@ -1412,13 +1412,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 : (existing?.description ?? "");
             const rawPrompt =
               row.prompt !== undefined ? String(row.prompt) : (existing?.prompt ?? "");
-            const prompt = await polishProjectAssetPrompt(db, projectId, {
-              type,
-              name,
-              description,
-              prompt: rawPrompt,
-              source: "agent_asset_prompt_polish",
-            });
+            const prompt = rawPrompt;
             if (existing) {
               db.update(assets)
                 .set({
@@ -1508,16 +1502,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 : (existing?.usageScenario ?? "");
             const rawPrompt =
               row.prompt !== undefined ? String(row.prompt) : (existing?.prompt ?? "");
-            const prompt = await polishProjectAssetPrompt(db, projectId, {
-              type: baseAsset.type,
-              name: `${baseAsset.name} · ${name}`,
-              description: [baseAsset.description, usageScenario, rawPrompt]
-                .filter(Boolean)
-                .join("\n"),
-              prompt: rawPrompt,
-              derivative: true,
-              source: "agent_asset_prompt_polish",
-            });
+            const prompt = rawPrompt;
             if (existing) {
               db.update(derivedAssets)
                 .set({
@@ -1890,6 +1875,9 @@ function stateAccess(projectId: string): ProjectStateAccess {
 
     async createTask(input) {
       const type = input.type as TaskType;
+      if (type === "prompt_generation") {
+        return { error: "use_generate_object_prompt" };
+      }
       const relatedObject = (input.relatedObject as { kind: string; id: string } | null) ?? null;
       const payload = (input.payload as Record<string, unknown>) ?? {};
       if (type === "chapter_writing" && relatedObject?.kind === "chapter") {
@@ -1930,6 +1918,15 @@ function stateAccess(projectId: string): ProjectStateAccess {
         description: String(input.description ?? ""),
         payload,
       });
+      return projectChangeResult([projectChange("tasks", { projectId })], {
+        taskId: result.task.id,
+        state: result.task.state,
+        reused: result.reused,
+      });
+    },
+
+    async generateObjectPrompt(input) {
+      const result = enqueueObjectPromptGeneration(db, taskCenter, projectId, input);
       return projectChangeResult([projectChange("tasks", { projectId })], {
         taskId: result.task.id,
         state: result.task.state,

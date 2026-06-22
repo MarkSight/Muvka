@@ -22,7 +22,13 @@ import {
 } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { formatStoryboardStreamItem } from "@/lib/client/storyboardStreamPreview";
-import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
+import {
+  type TaskLike,
+  isEquivalentTaskActive,
+  latestObjectPromptFailure,
+  promptButtonLabel,
+  taskButtonState,
+} from "@/lib/client/taskButtons";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { type AssetMentionCatalogItem, resolveAssetLabel } from "@markartland/shared/assetMentions";
@@ -64,9 +70,26 @@ function isTtsTaskActive(tasks: TaskLike[], storyboardId: string): boolean {
 }
 
 function isVideoPromptTaskActive(tasks: TaskLike[], trackId: string): boolean {
+  return (
+    isEquivalentTaskActive(tasks, {
+      type: "prompt_generation",
+      relatedObject: { kind: "video_track", id: trackId },
+    }) ||
+    isEquivalentTaskActive(tasks, {
+      type: "video_prompt_generation",
+      relatedObject: { kind: "video_track", id: trackId },
+    })
+  );
+}
+
+function isObjectPromptTaskActive(
+  tasks: TaskLike[],
+  kind: "asset" | "derived_asset" | "storyboard",
+  id: string,
+): boolean {
   return isEquivalentTaskActive(tasks, {
-    type: "video_prompt_generation",
-    relatedObject: { kind: "video_track", id: trackId },
+    type: "prompt_generation",
+    relatedObject: { kind, id },
   });
 }
 
@@ -374,6 +397,28 @@ function EpisodeAssetsPanel({
       api(`/api/projects/${projectId}/assets/generate`, { method: "POST", json: { assetIds } }),
     onSuccess: invalidate,
   });
+  const generatePrompt = useMutation({
+    mutationFn: (input: {
+      kind: "asset" | "derived_asset";
+      id: string;
+      hasPrompt: boolean;
+    }) =>
+      api(`/api/projects/${projectId}/prompts/generate`, {
+        method: "POST",
+        json: {
+          target: { kind: input.kind, id: input.id },
+          mode: input.hasPrompt ? "regenerate" : "generate",
+        },
+      }),
+    onSuccess: () => {
+      invalidate();
+      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+    },
+  });
+  const runPrompt = async (kind: "asset" | "derived_asset", id: string, hasPrompt: boolean) => {
+    if (hasPrompt && !(await confirm(t.regenerateConfirm))) return;
+    generatePrompt.mutate({ kind, id, hasPrompt });
+  };
 
   // Asset extraction streams its rows here (key is project-scoped, since the
   // worker dedupes assets across the project, not per episode).
@@ -493,6 +538,12 @@ function EpisodeAssetsPanel({
               active,
               submitting: generate.isPending,
             });
+            const promptState = taskButtonState({
+              label: promptButtonLabel(t, Boolean(asset.prompt.trim())),
+              activeLabel: t.generating,
+              active: isObjectPromptTaskActive(taskRows, "asset", asset.id),
+              submitting: generatePrompt.isPending,
+            });
             const assetRatio = assetPreviewRatio(asset, ratio);
             return (
               <div
@@ -542,6 +593,17 @@ function EpisodeAssetsPanel({
                         <button
                           type="button"
                           className="btn-ghost bg-surface px-2 py-1 text-xs"
+                          disabled={promptState.disabled}
+                          onClick={() => runPrompt("asset", asset.id, Boolean(asset.prompt.trim()))}
+                        >
+                          {promptState.busy && <Loader2 size={12} className="animate-spin" />}
+                          {promptState.label}
+                        </button>
+                      )}
+                      {media.kind === "image" && (
+                        <button
+                          type="button"
+                          className="btn-ghost bg-surface px-2 py-1 text-xs"
                           disabled={genState.disabled}
                           onClick={() => runGenerate([asset.id], hasImage)}
                         >
@@ -563,6 +625,11 @@ function EpisodeAssetsPanel({
                         {t.assetPromptLabel}
                       </span>
                       {asset.prompt}
+                    </p>
+                  )}
+                  {latestObjectPromptFailure(taskRows, { kind: "asset", id: asset.id }) && (
+                    <p className="text-xs text-red-400">
+                      {latestObjectPromptFailure(taskRows, { kind: "asset", id: asset.id })}
                     </p>
                   )}
                   {media.kind === "audio" && (
@@ -631,6 +698,34 @@ function EpisodeAssetsPanel({
                           <span className="ml-auto">
                             <StateChip state={derived.generationState} />
                           </span>
+                          <button
+                            type="button"
+                            className="btn-ghost bg-surface px-2 py-1 text-xs"
+                            disabled={
+                              isObjectPromptTaskActive(taskRows, "derived_asset", derived.id) ||
+                              generatePrompt.isPending
+                            }
+                            onClick={() =>
+                              runPrompt("derived_asset", derived.id, Boolean(derived.prompt.trim()))
+                            }
+                          >
+                            {isObjectPromptTaskActive(taskRows, "derived_asset", derived.id) ||
+                            generatePrompt.isPending ? (
+                              <Loader2 size={12} className="animate-spin" />
+                            ) : null}
+                            {promptButtonLabel(t, Boolean(derived.prompt.trim()))}
+                          </button>
+                          {latestObjectPromptFailure(taskRows, {
+                            kind: "derived_asset",
+                            id: derived.id,
+                          }) && (
+                            <span className="basis-full text-xs text-red-400">
+                              {latestObjectPromptFailure(taskRows, {
+                                kind: "derived_asset",
+                                id: derived.id,
+                              })}
+                            </span>
+                          )}
                           {(candidatesByTarget.get(`derived_asset:${derived.id}:image`) ?? [])
                             .length > 0 && (
                             <div className="basis-full pl-12">
@@ -777,6 +872,24 @@ function EpisodeStoryboardTable({
       }),
     onSuccess: invalidate,
   });
+  const generatePrompt = useMutation({
+    mutationFn: (row: StoryboardRow) =>
+      api(`/api/projects/${projectId}/prompts/generate`, {
+        method: "POST",
+        json: {
+          target: { kind: "storyboard", id: row.id },
+          mode: row.visualPrompt.trim() ? "regenerate" : "generate",
+        },
+      }),
+    onSuccess: () => {
+      invalidate();
+      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+    },
+  });
+  const runPrompt = async (row: StoryboardRow) => {
+    if (row.visualPrompt.trim() && !(await confirm(t.regenerateConfirm))) return;
+    generatePrompt.mutate(row);
+  };
 
   const rows = data.data?.storyboards ?? [];
   const { selected, toggle, setSelected } = useRowSelection(rows.map((r) => r.id));
@@ -955,6 +1068,12 @@ function EpisodeStoryboardTable({
                   active: audioActive,
                   submitting: generateAudio.isPending,
                 });
+                const promptState = taskButtonState({
+                  label: promptButtonLabel(t, Boolean(row.visualPrompt.trim())),
+                  activeLabel: t.generating,
+                  active: isObjectPromptTaskActive(taskRows, "storyboard", row.id),
+                  submitting: generatePrompt.isPending,
+                });
                 const hasStrip =
                   imageCandidates.length > 0 ||
                   audioCandidates.length > 0 ||
@@ -1018,9 +1137,29 @@ function EpisodeStoryboardTable({
                       </td>
                       <td className="px-3 py-2">
                         <StateChip state={row.generationState} />
+                        {latestObjectPromptFailure(taskRows, {
+                          kind: "storyboard",
+                          id: row.id,
+                        }) && (
+                          <p className="mt-1 text-[11px] text-red-400">
+                            {latestObjectPromptFailure(taskRows, {
+                              kind: "storyboard",
+                              id: row.id,
+                            })}
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            className="btn-ghost bg-surface px-2 py-1 text-xs"
+                            disabled={promptState.disabled}
+                            onClick={() => runPrompt(row)}
+                          >
+                            {promptState.busy && <Loader2 size={12} className="animate-spin" />}
+                            {promptState.label}
+                          </button>
                           <button
                             type="button"
                             className="btn-ghost bg-surface px-2 py-1 text-xs"
@@ -1173,11 +1312,22 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
 
   const generatePrompt = useMutation({
     mutationFn: (trackIds: string[]) =>
-      api(`/api/projects/${projectId}/tracks/prompt`, {
-        method: "POST",
-        json: { trackIds },
-      }),
-    onSuccess: invalidate,
+      trackIds.length === 1
+        ? api(`/api/projects/${projectId}/prompts/generate`, {
+            method: "POST",
+            json: {
+              target: { kind: "video_track", id: trackIds[0] },
+              mode: trackById.get(trackIds[0] ?? "")?.prompt.trim() ? "regenerate" : "generate",
+            },
+          })
+        : api(`/api/projects/${projectId}/tracks/prompt`, {
+            method: "POST",
+            json: { trackIds },
+          }),
+    onSuccess: () => {
+      invalidate();
+      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+    },
   });
 
   const generate = useMutation({
@@ -1243,6 +1393,16 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     .filter((tr) => selected.has(tr.id) && tr.prompt && !trackBusy(tr))
     .map((tr) => tr.id);
   const trackById = new Map(tracks.map((tr) => [tr.id, tr]));
+  const runPrompt = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    if (
+      ids.some((id) => trackById.get(id)?.prompt.trim()) &&
+      !(await confirm(t.regenerateConfirm))
+    ) {
+      return;
+    }
+    generatePrompt.mutate(ids);
+  };
 
   // First-time video generation runs straight through; regenerating over an
   // already-chosen take is gated behind a confirm.
@@ -1269,7 +1429,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           onSelectPromptUngenerated={() => setSelected(new Set(promptUngenerated))}
           onSelectVideoUngenerated={() => setSelected(new Set(videoUngenerated))}
           onClear={() => setSelected(new Set())}
-          onGeneratePrompts={() => generatePrompt.mutate(selectedPromptIds)}
+          onGeneratePrompts={() => runPrompt(selectedPromptIds)}
           onGenerateVideos={() => runVideos(selectedVideoIds)}
         />
       )}
@@ -1293,7 +1453,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           const videoActive =
             isActiveGenerationState(track.state) || isVideoTaskActive(taskRows, track.id);
           const promptState = taskButtonState({
-            label: t.generatePrompt,
+            label: promptButtonLabel(t, Boolean(track.prompt.trim())),
             activeLabel: t.generating,
             submittingLabel: t.generating,
             active: promptActive,
@@ -1359,7 +1519,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     type="button"
                     className="btn-ghost"
                     disabled={promptState.disabled}
-                    onClick={() => generatePrompt.mutate([track.id])}
+                    onClick={() => runPrompt([track.id])}
                   >
                     {promptState.busy && <Loader2 size={12} className="animate-spin" />}
                     {promptState.label}
@@ -1397,6 +1557,17 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                 />
                 {track.failureReason && (
                   <p className="text-xs text-red-400">{track.failureReason}</p>
+                )}
+                {latestObjectPromptFailure(taskRows, {
+                  kind: "video_track",
+                  id: track.id,
+                }) && (
+                  <p className="text-xs text-red-400">
+                    {latestObjectPromptFailure(taskRows, {
+                      kind: "video_track",
+                      id: track.id,
+                    })}
+                  </p>
                 )}
                 {trackCands.length > 1 && (
                   <div className="border-t border-edge pt-2">

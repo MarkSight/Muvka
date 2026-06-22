@@ -58,12 +58,7 @@ import {
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
-import {
-  compileAssetImagePrompt,
-  ensureAssetPromptPolished,
-  ensureDerivedAssetPromptPolished,
-  isArtManualAssetType,
-} from "./assetPrompt";
+import { compileAssetImagePrompt, isArtManualAssetType } from "./assetPrompt";
 import { runComfyJob } from "./comfyClient";
 import { defaultModelRefForKind } from "./defaultModels";
 import {
@@ -90,6 +85,7 @@ import {
   synopsisNeedsCompression,
 } from "./novelMemory";
 import { replaceChapterEventsForChapter, selectChapterEventsInStoryOrder } from "./novelOrdering";
+import { recordPromptGenerationFailure, runObjectPromptGeneration } from "./promptGeneration";
 import {
   type GenerationTargetKind,
   buildGenerationEnvelope,
@@ -126,6 +122,16 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
   taskCenter.registerWorker("asset_extraction", (task, signal) =>
     runAssetExtraction(db, task, signal),
   );
+  taskCenter.registerWorker("prompt_generation", async (task) => {
+    try {
+      await runObjectPromptGeneration(db, task, (videoTask) =>
+        runVideoPromptGeneration(db, videoTask),
+      );
+    } catch (error) {
+      recordPromptGenerationFailure(task, error);
+      throw error;
+    }
+  });
   taskCenter.registerWorker("asset_image_generation", (task, signal, controls) =>
     runImageGeneration(db, task, "asset", signal, controls.releaseSchedulingSlot),
   );
@@ -1530,15 +1536,6 @@ async function runImageGeneration(
 ): Promise<void> {
   const id = task.relatedObject?.id;
   if (!id) throw new Error("Task has no related object");
-
-  // Base and derived assets must be object-level design prompts, not in-scene
-  // storyboard prose. Rewrite stale/manual prompts once before image creation.
-  const isEdit = typeof task.payload.instruction === "string" && task.payload.instruction.trim();
-  if (targetKind === "asset" && !isEdit) {
-    await ensureAssetPromptPolished(db, id, task.projectId);
-  } else if (targetKind === "derived_asset" && !isEdit) {
-    await ensureDerivedAssetPromptPolished(db, id, task.projectId);
-  }
 
   const target = imageTarget(db, targetKind, id);
   // An edit instruction turns this into an image-to-image refinement: the

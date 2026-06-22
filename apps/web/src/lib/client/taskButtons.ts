@@ -1,9 +1,29 @@
 export interface TaskLike {
+  id?: string;
   type: string;
   state: string;
   relatedObject?: { kind: string; id: string } | null;
   model?: string | null;
   payload?: Record<string, unknown>;
+  failureReason?: string | null;
+  createdAt?: number;
+}
+
+export function latestObjectPromptFailure(
+  tasks: TaskLike[],
+  relatedObject: { kind: string; id: string },
+): string | null {
+  return (
+    tasks
+      .filter(
+        (task) =>
+          task.type === "prompt_generation" &&
+          task.state === "failed" &&
+          relatedObjectKey(task.relatedObject) === relatedObjectKey(relatedObject) &&
+          Boolean(task.failureReason),
+      )
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0]?.failureReason ?? null
+  );
 }
 
 export interface TaskMatch {
@@ -45,6 +65,13 @@ export function taskButtonState(input: {
     return { busy: true, disabled: true, label: input.activeLabel ?? input.label };
   }
   return { busy: false, disabled: Boolean(input.disabled), label: input.label };
+}
+
+export function promptButtonLabel(
+  labels: { generatePrompt: string; regeneratePrompt: string },
+  hasPrompt: boolean,
+): string {
+  return hasPrompt ? labels.regeneratePrompt : labels.generatePrompt;
 }
 
 function relatedObjectKey(value: { kind: string; id: string } | null | undefined): string {

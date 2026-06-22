@@ -20,3 +20,4 @@ export * from "./storyboardInput.js";
 export * from "./storyboardRowInput.js";
 export * from "./assetMentions.js";
 export * from "./projectChanges.js";
+export * from "./promptAuthoring.js";

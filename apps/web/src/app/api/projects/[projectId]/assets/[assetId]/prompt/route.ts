@@ -1,10 +1,9 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { polishProjectAssetPrompt } from "@/lib/server/assetPrompt";
+import { enqueueObjectPromptGeneration } from "@/lib/server/promptGeneration";
 import { assets } from "@markartland/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { now } from "@markartland/shared";
 
 export async function POST(
   req: Request,
@@ -14,7 +13,7 @@ export async function POST(
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const { db } = serverContext();
+  const { db, taskCenter } = serverContext();
   const asset = db
     .select()
     .from(assets)
@@ -22,25 +21,13 @@ export async function POST(
     .get();
   if (!asset) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  try {
-    const polished = await polishProjectAssetPrompt(db, projectId, {
-      type: asset.type,
-      name: asset.name,
-      description: asset.description,
-      prompt: asset.prompt,
-      source: "api:asset_prompt_generate",
-    });
-
-    if (polished) {
-      db.update(assets)
-        .set({ prompt: polished, updatedAt: now() })
-        .where(eq(assets.id, assetId))
-        .run();
-      return NextResponse.json({ ok: true, prompt: polished });
-    }
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || "generation_failed" }, { status: 500 });
-  }
-
-  return NextResponse.json({ error: "empty_response" }, { status: 500 });
+  const result = enqueueObjectPromptGeneration(db, taskCenter, projectId, {
+    target: { kind: "asset", id: assetId },
+    mode: asset.prompt.trim() ? "regenerate" : "generate",
+  });
+  return NextResponse.json({
+    taskId: result.task.id,
+    state: result.task.state,
+    reused: result.reused,
+  });
 }

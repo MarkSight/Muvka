@@ -43,6 +43,36 @@ export function taskProjectChanges(db: MarkArtLandDb, task: TaskRow): ProjectCha
         );
       }
       break;
+    case "prompt_generation": {
+      if (task.relatedObject?.kind === "asset") {
+        changes.push(projectChange("assets", { projectId: task.projectId, objectId }));
+      } else if (task.relatedObject?.kind === "derived_asset") {
+        changes.push(projectChange("derived_assets", { projectId: task.projectId, objectId }));
+      } else if (task.relatedObject?.kind === "storyboard") {
+        const row = objectId
+          ? db.select().from(storyboards).where(eq(storyboards.id, objectId)).get()
+          : undefined;
+        changes.push(
+          projectChange("storyboards", {
+            projectId: task.projectId,
+            scriptEpisodeId: row?.scriptEpisodeId ?? undefined,
+            objectId,
+          }),
+        );
+      } else if (task.relatedObject?.kind === "video_track") {
+        const row = objectId
+          ? db.select().from(videoTracks).where(eq(videoTracks.id, objectId)).get()
+          : undefined;
+        changes.push(
+          projectChange("video_tracks", {
+            projectId: task.projectId,
+            scriptEpisodeId: row?.scriptEpisodeId ?? undefined,
+            objectId,
+          }),
+        );
+      }
+      break;
+    }
     case "asset_image_generation":
       changes.push(projectChange("assets", { projectId: task.projectId, objectId }));
       if (objectId) {

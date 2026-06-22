@@ -81,7 +81,7 @@ function frontmatterBlocks(lines: string[]): FrontmatterBlock[] {
  * sub-skill markers) by those markers. Returns null when the pack does not use
  * this convention or has no block for the requested type, so the caller can
  * fall back to heading-based extraction. */
-function extractFrontmatterManual(
+export function extractFrontmatterManual(
   lines: string[],
   type: ArtManualAssetType,
   derivative: boolean,
@@ -171,7 +171,7 @@ export function extractArtManualSection(
     }
   }
 
-  if (start < 0) return cleaned.trim();
+  if (start < 0) return "";
 
   let firstManual = start;
   for (let i = 0; i < start; i += 1) {
@@ -194,6 +194,28 @@ export function extractArtManualSection(
   const prelude = lines.slice(0, firstManual).join("\n").trim();
   const section = lines.slice(start, end).join("\n").trim();
   return [prelude, section].filter(Boolean).join("\n\n---\n\n");
+}
+
+/** Extract one machine-named section from a bundled style pack.
+ * Unlike the old heading fallback, failure is explicit and never returns the
+ * whole pack, preventing unrelated object rules from entering a prompt. */
+export function extractNamedStyleSection(pack: string, names: string[]): string | null {
+  const cleaned = stripAgentScaffolding(pack);
+  const lines = cleaned.split(/\r?\n/);
+  const blocks = frontmatterBlocks(lines);
+  for (const name of names) {
+    const index = blocks.findIndex((block) => block.name === name);
+    if (index < 0) continue;
+    const block = blocks[index];
+    if (!block) continue;
+    const next = blocks[index + 1];
+    const section = lines
+      .slice(block.contentStart, next ? next.fmOpen : lines.length)
+      .join("\n")
+      .trim();
+    if (section) return section;
+  }
+  return null;
 }
 
 /**

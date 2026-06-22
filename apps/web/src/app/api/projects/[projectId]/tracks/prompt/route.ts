@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { enqueueObjectPromptGeneration } from "@/lib/server/promptGeneration";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { videoTracks } from "@markartland/db";
 import { now } from "@markartland/shared";
@@ -36,13 +37,20 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const submission = emptyTaskSubmission();
   for (const row of rows) {
-    const result = taskCenter.createOrReuseActive({
-      projectId,
-      type: "video_prompt_generation",
-      relatedObject: { kind: "video_track", id: row.id },
-      model: parsed.data.model ?? row.model ?? defaultModel,
-      description: `Generate video prompt for track #${row.order + 1}`,
-    });
+    const result =
+      rows.length === 1
+        ? enqueueObjectPromptGeneration(db, taskCenter, projectId, {
+            target: { kind: "video_track", id: row.id },
+            mode: "regenerate",
+            authoringModel: null,
+          })
+        : taskCenter.createOrReuseActive({
+            projectId,
+            type: "video_prompt_generation",
+            relatedObject: { kind: "video_track", id: row.id },
+            model: parsed.data.model ?? row.model ?? defaultModel,
+            description: `Generate video prompt for track #${row.order + 1}`,
+          });
     if (!result.reused) {
       db.update(videoTracks)
         .set({ state: "queued", failureReason: null, updatedAt: now() })

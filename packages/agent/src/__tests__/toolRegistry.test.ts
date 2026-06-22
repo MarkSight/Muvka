@@ -9,6 +9,7 @@ function state(): ProjectStateAccess {
     write: async () => null,
     searchMemory: async () => [],
     createTask: async () => null,
+    generateObjectPrompt: async (input) => ({ taskId: "tsk_prompt", input }),
     cancelTask: async () => null,
     cancelAllTasks: async () => null,
   };
@@ -112,6 +113,40 @@ describe("ToolRegistry catalog", () => {
     ).resolves.toMatchObject({
       error: expect.stringContaining('"code": "too_small"'),
     });
+  });
+
+  it("generate_object_prompt accepts exactly one typed target and delegates to the host contract", async () => {
+    await expect(
+      buildAgentToolRegistry().execute(
+        "generate_object_prompt",
+        {
+          target: { kind: "storyboard", id: "sb_1" },
+          mode: "regenerate",
+          expectedPromptFingerprint: "abc",
+          authoringModel: null,
+        },
+        context(),
+      ),
+    ).resolves.toMatchObject({
+      taskId: "tsk_prompt",
+      input: {
+        target: { kind: "storyboard", id: "sb_1" },
+        mode: "regenerate",
+      },
+    });
+
+    await expect(
+      buildAgentToolRegistry().execute(
+        "generate_object_prompt",
+        {
+          target: [
+            { kind: "asset", id: "a1" },
+            { kind: "asset", id: "a2" },
+          ],
+        },
+        context(),
+      ),
+    ).resolves.toMatchObject({ error: expect.stringContaining("Invalid arguments") });
   });
 
   it("returns a structured unknown-tool result with the available names", async () => {
