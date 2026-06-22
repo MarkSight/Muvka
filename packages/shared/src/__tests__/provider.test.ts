@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { providerInputValuesSchema } from "../provider.js";
+import {
+  TEXT_GENERATION_TOKEN_LIMIT,
+  TextModelDefSchema,
+  providerInputValuesSchema,
+} from "../provider.js";
 
 const providerDef = {
   inputs: [
@@ -25,5 +29,18 @@ describe("providerInputValuesSchema", () => {
     });
 
     expect(parsed.success).toBe(true);
+  });
+});
+
+describe("文本模型默认长度契约", () => {
+  it("未声明能力时默认使用 256k 上下文和输出上限", () => {
+    const model = TextModelDefSchema.parse({
+      kind: "text",
+      name: "Local text model",
+      modelName: "local-text-model",
+    });
+
+    expect(model.contextWindow).toBe(TEXT_GENERATION_TOKEN_LIMIT);
+    expect(model.maxOutputTokens).toBe(TEXT_GENERATION_TOKEN_LIMIT);
   });
 });

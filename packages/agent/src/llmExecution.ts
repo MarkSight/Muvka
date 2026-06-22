@@ -1,3 +1,4 @@
+import { TEXT_GENERATION_TOKEN_LIMIT } from "@markartland/shared";
 import type { LlmFinishReason, LlmPurpose } from "./types.js";
 
 export type LlmExecutionErrorCode =
@@ -33,36 +34,32 @@ export interface LlmRetryDecision {
 }
 
 export const DEFAULT_LLM_POLICIES: Record<LlmPurpose, LlmExecutionPolicy> = {
-  // Historical production data reached 7,682 completion tokens, while a local
-  // model incident visibly exceeded 23k. Normal generation therefore gets a
-  // 32k ceiling; runaway protection belongs to call/total budgets, not a
-  // typical-response-sized single-call limit.
-  agent_turn: policy("agent_turn", 32_768, 300_000, 12, 1, 98_304),
-  isolated_skill: policy("isolated_skill", 32_768, 300_000, 8, 1, 65_536),
-  compression: policy("compression", 8_192, 180_000, 1, 0, 8_192),
-  prewarm: policy("prewarm", 256, 30_000, 1, 0, 256),
-  structured_generation: policy("structured_generation", 32_768, 300_000, 2, 1, 49_152),
-  structured_repair: policy("structured_repair", 16_384, 180_000, 1, 0, 16_384),
-  asset_extract: policy("asset_extract", 16_384, 240_000, 2, 1, 24_576),
-  asset_prompt: policy("asset_prompt", 4_096, 120_000, 1, 0, 4_096),
-  worker_text: policy("worker_text", 32_768, 300_000, 2, 1, 49_152),
+  // A single shared ceiling prevents task-specific policy from truncating a
+  // valid object. Call counts and wall-clock time remain the runaway guards.
+  agent_turn: policy("agent_turn", 300_000, 12, 1),
+  isolated_skill: policy("isolated_skill", 300_000, 8, 1),
+  compression: policy("compression", 180_000, 1, 0),
+  prewarm: policy("prewarm", 30_000, 1, 0),
+  structured_generation: policy("structured_generation", 300_000, 2, 1),
+  structured_repair: policy("structured_repair", 180_000, 1, 0),
+  asset_extract: policy("asset_extract", 240_000, 2, 1),
+  asset_prompt: policy("asset_prompt", 120_000, 1, 0),
+  worker_text: policy("worker_text", 300_000, 2, 1),
 };
 
 function policy(
   purpose: LlmPurpose,
-  maxOutputTokens: number,
   timeoutMs: number,
   maxCalls: number,
   maxRepairCalls: number,
-  maxTotalOutputTokens: number,
 ): LlmExecutionPolicy {
   return {
     purpose,
-    maxOutputTokens,
+    maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
     timeoutMs,
     maxCalls,
     maxRepairCalls,
-    maxTotalOutputTokens,
+    maxTotalOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
   };
 }
 

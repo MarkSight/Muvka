@@ -1,8 +1,10 @@
+import { REQUIRED_TOOL_NUDGE } from "./continuation.js";
 import type { ToolRegistry } from "./toolRegistry.js";
 import type {
   AgentMessage,
   LlmCallInput,
   LlmResponse,
+  SkillActivationOptions,
   ToolContext,
   ToolVisibilityPolicy,
 } from "./types.js";
@@ -15,6 +17,8 @@ export interface ToolLoopOptions {
   policy?: ToolVisibilityPolicy;
   model?: string;
   effort?: string;
+  completion?: SkillActivationOptions["completion"];
+  requiredTools?: string[];
   maxRounds: number;
   scope: string;
   call: (input: LlmCallInput) => Promise<LlmResponse>;
@@ -24,6 +28,8 @@ export async function runToolLoop(
   options: ToolLoopOptions,
 ): Promise<{ text: string; messages: AgentMessage[] }> {
   const messages = [...options.messages];
+  const successfulTools = new Set<string>();
+  const requiredTools = [...new Set(options.requiredTools ?? [])];
 
   for (let round = 0; round < options.maxRounds; round++) {
     const response = await options.call({
@@ -42,6 +48,17 @@ export async function runToolLoop(
         reasoning: response.reasoning,
         reasoningDetails: response.reasoningDetails,
       });
+      const missingRequiredTools = requiredTools.filter(
+        (toolName) => !successfulTools.has(toolName),
+      );
+      if (missingRequiredTools.length > 0) {
+        messages.push({
+          role: "user",
+          content: `${REQUIRED_TOOL_NUDGE}\nMissing required tool(s): ${missingRequiredTools.join(", ")}`,
+          systemInjected: true,
+        });
+        continue;
+      }
       return { text: response.text, messages };
     }
 
@@ -56,6 +73,7 @@ export async function runToolLoop(
       const result = normalizeToolResult(
         await options.registry.execute(toolCall.name, toolCall.arguments, options.context),
       );
+      if (!isToolResultError(result)) successfulTools.add(toolCall.name);
       messages.push({
         role: "tool",
         content: typeof result === "string" ? result : JSON.stringify(result),
@@ -63,6 +81,20 @@ export async function runToolLoop(
         toolName: toolCall.name,
       });
     }
+    if (
+      options.completion === "tool_commit" &&
+      requiredTools.length > 0 &&
+      requiredTools.every((toolName) => successfulTools.has(toolName))
+    ) {
+      const confirmation = "已完成并保存。";
+      messages.push({ role: "assistant", content: confirmation });
+      return { text: confirmation, messages };
+    }
+  }
+
+  const missingRequiredTools = requiredTools.filter((toolName) => !successfulTools.has(toolName));
+  if (missingRequiredTools.length > 0) {
+    throw new Error(`tool_round_limit:${options.scope}:${options.maxRounds}`);
   }
 
   // Round budget exhausted. An arbitrary round cap must never turn into a hard
@@ -88,4 +120,10 @@ export async function runToolLoop(
 
 function normalizeToolResult(result: unknown): unknown {
   return result === undefined ? null : result;
+}
+
+function isToolResultError(result: unknown): boolean {
+  return (
+    !!result && typeof result === "object" && Object.prototype.hasOwnProperty.call(result, "error")
+  );
 }

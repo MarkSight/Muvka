@@ -167,4 +167,22 @@ describe("skill tool contract validation", () => {
       ).toContain("## Available Tools");
     }
   });
+
+  it("regression: 状态写入 Skill 不再因双提交诱发重复 Tool Call（20260622-分集剧本重复工具调用.md）", () => {
+    const source = new FileSkillSource([builtinLibraryDir()]);
+    const legacyCaptureTags = [
+      "<storySkeleton",
+      "<adaptationStrategy",
+      "<scriptItem",
+      "<scriptPlan",
+      "<storyboardTable",
+    ];
+
+    for (const skill of source.all()) {
+      if (!skill.allowedTools?.includes("write_project_state")) continue;
+      for (const tag of legacyCaptureTags) {
+        expect(skill.instructions, `${skill.name} must not dual-commit ${tag}`).not.toContain(tag);
+      }
+    }
+  });
 });

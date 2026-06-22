@@ -288,6 +288,17 @@ describe("FileSkillSource", () => {
     expect(source.find("story-skeleton")?.packagePath).toBe("execution");
     expect(source.find("story-skeleton")?.relativePath).toBe("execution/story-skeleton");
     expect(source.find("novel-story-bible")?.packagePath).toBe("novel-skills");
+    for (const name of [
+      "story-skeleton",
+      "adaptation-strategy",
+      "script-content",
+      "director-plan",
+    ]) {
+      const skill = source.find(name);
+      expect(skill?.requiredTools, name).toEqual(["write_project_state"]);
+      expect(skill?.completion, name).toBe("tool_commit");
+      expect(skill?.execution, name).toBe("subagent");
+    }
     expect(source.index().map((s) => s.name)).not.toEqual(
       expect.arrayContaining([
         "reference-skills",

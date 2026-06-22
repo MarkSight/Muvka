@@ -1,5 +1,10 @@
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import {
+  type ProviderConfig,
+  type ProviderDef,
+  TEXT_GENERATION_TOKEN_LIMIT,
+} from "@markartland/shared";
 import { describe, expect, it } from "vitest";
+import { BUILTIN_PROVIDERS } from "../builtin.js";
 import { discoverProviderModels } from "../modelDiscovery.js";
 
 const openaiCompatibleDef: ProviderDef = {
@@ -44,6 +49,18 @@ const config: ProviderConfig = {
 };
 
 describe("discoverProviderModels", () => {
+  it("regression: 内置文本模型不会把生成对象截断在 256k 以下（20260622-生成对象32k异常截断.md）", () => {
+    const textModels = BUILTIN_PROVIDERS.flatMap((provider) =>
+      provider.models.filter((model) => model.kind === "text"),
+    );
+
+    expect(textModels.length).toBeGreaterThan(0);
+    for (const model of textModels) {
+      expect(model.contextWindow).toBe(TEXT_GENERATION_TOKEN_LIMIT);
+      expect(model.maxOutputTokens).toBe(TEXT_GENERATION_TOKEN_LIMIT);
+    }
+  });
+
   it("lists OpenAI-compatible model ids from /models", async () => {
     const calls: { url: string; headers: unknown }[] = [];
     const fetchFn: typeof fetch = async (url, init) => {

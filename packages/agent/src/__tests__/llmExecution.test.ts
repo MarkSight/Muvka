@@ -1,3 +1,4 @@
+import { TEXT_GENERATION_TOKEN_LIMIT } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_LLM_POLICIES,
@@ -9,18 +10,20 @@ import {
 } from "../llmExecution.js";
 
 describe("统一 LLM 执行契约", () => {
-  it("同时受任务策略、请求值和 provider 能力上限约束", () => {
-    expect(clampOutputTokens(20_000, 32_768, "asset_prompt")).toBe(4_096);
-    expect(clampOutputTokens(2_048, 32_768, "asset_prompt")).toBe(2_048);
+  it("同时受请求值和 provider 能力上限约束", () => {
+    expect(clampOutputTokens(20_000, TEXT_GENERATION_TOKEN_LIMIT, "asset_prompt")).toBe(20_000);
+    expect(clampOutputTokens(2_048, TEXT_GENERATION_TOKEN_LIMIT, "asset_prompt")).toBe(2_048);
     expect(clampOutputTokens(undefined, 128, "asset_extract")).toBe(128);
   });
 
-  it("为真实长回复保留高于历史峰值的正常余量", () => {
-    expect(DEFAULT_LLM_POLICIES.agent_turn.maxOutputTokens).toBeGreaterThanOrEqual(32_768);
-    expect(DEFAULT_LLM_POLICIES.structured_generation.maxOutputTokens).toBeGreaterThanOrEqual(
-      32_768,
+  it("regression: 所有生成用途统一允许 256k 输出（20260622-生成对象32k异常截断.md）", () => {
+    for (const policy of Object.values(DEFAULT_LLM_POLICIES)) {
+      expect(policy.maxOutputTokens).toBe(TEXT_GENERATION_TOKEN_LIMIT);
+      expect(policy.maxTotalOutputTokens).toBe(TEXT_GENERATION_TOKEN_LIMIT);
+    }
+    expect(clampOutputTokens(undefined, TEXT_GENERATION_TOKEN_LIMIT, "agent_turn")).toBe(
+      TEXT_GENERATION_TOKEN_LIMIT,
     );
-    expect(clampOutputTokens(undefined, 32_768, "agent_turn")).toBe(32_768);
   });
 
   it("输出长度结束被分类为不可原样重试", () => {

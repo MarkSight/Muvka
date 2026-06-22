@@ -710,6 +710,8 @@ export class AgentSession {
         policy: options?.tools,
         model: options?.model ?? this.subagentModel ?? this.model,
         effort: options?.effort,
+        requiredTools: options?.requiredTools,
+        completion: options?.completion,
         maxRounds: this.maxToolRounds,
         scope: "isolated-skill",
         call: async (input) => {

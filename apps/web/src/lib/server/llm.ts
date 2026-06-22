@@ -10,7 +10,11 @@ import {
 } from "@markartland/agent";
 import { type MarkArtLandDb, modelBindings, projects, providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS, resolveTextModel } from "@markartland/providers";
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import {
+  type ProviderConfig,
+  type ProviderDef,
+  TEXT_GENERATION_TOKEN_LIMIT,
+} from "@markartland/shared";
 import type { LanguageModel } from "ai";
 import { and, eq, isNull } from "drizzle-orm";
 import { recordTextUsage } from "./usage";
@@ -141,7 +145,8 @@ export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): Re
       model: resolveTextModel(match.def, match.config, match.modelName),
       providerId: match.providerId,
       modelName: match.modelName,
-      maxOutputTokens: capability?.kind === "text" ? capability.maxOutputTokens : 8_192,
+      maxOutputTokens:
+        capability?.kind === "text" ? capability.maxOutputTokens : TEXT_GENERATION_TOKEN_LIMIT,
     };
   }
   throw new Error(

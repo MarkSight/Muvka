@@ -1,4 +1,4 @@
-import type { ProviderDef } from "@markartland/shared";
+import { type ProviderDef, TEXT_GENERATION_TOKEN_LIMIT } from "@markartland/shared";
 
 const apiKeyInput = {
   key: "apiKey",
@@ -40,8 +40,8 @@ export const BUILTIN_PROVIDERS = [
         name: "Custom model",
         modelName: "custom",
         supportsThinking: false,
-        contextWindow: 128000,
-        maxOutputTokens: 32768,
+        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
+        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
         supportsPromptCache: true,
       },
     ],
@@ -68,8 +68,8 @@ export const BUILTIN_PROVIDERS = [
         name: "Claude Sonnet 4.6",
         modelName: "claude-sonnet-4-6",
         supportsThinking: true,
-        contextWindow: 200000,
-        maxOutputTokens: 64000,
+        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
+        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
         supportsPromptCache: true,
       },
       {
@@ -77,8 +77,8 @@ export const BUILTIN_PROVIDERS = [
         name: "Claude Haiku 4.5",
         modelName: "claude-haiku-4-5-20251001",
         supportsThinking: false,
-        contextWindow: 200000,
-        maxOutputTokens: 32000,
+        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
+        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
         supportsPromptCache: true,
       },
     ],
@@ -105,8 +105,8 @@ export const BUILTIN_PROVIDERS = [
         name: "DeepSeek V4 Flash",
         modelName: "deepseek-v4-flash",
         supportsThinking: false,
-        contextWindow: 128000,
-        maxOutputTokens: 32768,
+        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
+        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
         supportsPromptCache: true,
       },
       {
@@ -114,8 +114,8 @@ export const BUILTIN_PROVIDERS = [
         name: "DeepSeek V4 Pro",
         modelName: "deepseek-v4-pro",
         supportsThinking: true,
-        contextWindow: 128000,
-        maxOutputTokens: 32768,
+        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
+        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
         supportsPromptCache: true,
       },
     ],
@@ -142,8 +142,8 @@ export const BUILTIN_PROVIDERS = [
         name: "Kimi K2",
         modelName: "kimi-k2-0905-preview",
         supportsThinking: false,
-        contextWindow: 256000,
-        maxOutputTokens: 32768,
+        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
+        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
         supportsPromptCache: true,
       },
     ],
@@ -170,8 +170,8 @@ export const BUILTIN_PROVIDERS = [
         name: "Auto Router",
         modelName: "openrouter/auto",
         supportsThinking: false,
-        contextWindow: 128000,
-        maxOutputTokens: 32768,
+        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
+        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
         supportsPromptCache: false,
       },
     ],
@@ -205,8 +205,8 @@ export const BUILTIN_PROVIDERS = [
         // are the host-side fallback capability for dynamically loaded models.
         // Keep enough output room for long storyboard/tool payloads; the
         // execution layer still applies purpose and total-call budgets.
-        contextWindow: 131072,
-        maxOutputTokens: 32768,
+        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
+        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
         supportsPromptCache: false,
       },
     ],

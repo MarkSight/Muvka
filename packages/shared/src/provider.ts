@@ -2,6 +2,9 @@ import { z } from "zod";
 import { ModelKind, VideoPromptFormat } from "./enums.js";
 import { DEFAULT_RESOLUTION } from "./projectOptions.js";
 
+/** Unified host-side ceiling for text context and generated output. */
+export const TEXT_GENERATION_TOKEN_LIMIT = 256 * 1024;
+
 /**
  * Provider configs are fully declarative and validated against this closed
  * schema. There is no vendor-supplied executable code: the `transport` field
@@ -54,8 +57,8 @@ export const TextModelDefSchema = z.object({
   name: z.string(),
   modelName: z.string(),
   supportsThinking: z.boolean().default(false),
-  contextWindow: z.number().int().positive().default(128_000),
-  maxOutputTokens: z.number().int().positive().default(8192),
+  contextWindow: z.number().int().positive().default(TEXT_GENERATION_TOKEN_LIMIT),
+  maxOutputTokens: z.number().int().positive().default(TEXT_GENERATION_TOKEN_LIMIT),
   supportsPromptCache: z.boolean().default(false),
   ...perModelTransport,
 });

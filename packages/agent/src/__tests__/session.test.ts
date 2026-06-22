@@ -528,6 +528,37 @@ describe("AgentSession", () => {
     expect(toolMsg?.content).toContain("ok");
   });
 
+  it("仍会阻断连续两轮参数与结果均不变的工具调用", async () => {
+    const repeatedCall = (id: string): LlmResponse => ({
+      text: "",
+      toolCalls: [
+        {
+          id,
+          name: "write_project_state",
+          arguments: {
+            kind: "script_episode",
+            action: "upsert",
+            data: { episode: 2, name: "EP2", content: "EP2正文" },
+          },
+        },
+      ],
+      usage: noUsage,
+    });
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm: new FakeLlm([repeatedCall("call-1"), repeatedCall("call-2")]),
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("write EP2")).rejects.toThrow(
+      "Agent repeated the same tool calls with unchanged results and made no progress.",
+    );
+  });
+
   it("keeps provider reasoning on assistant tool-call history for the next round", async () => {
     const llm = new FakeLlm([
       {
@@ -812,6 +843,222 @@ describe("AgentSession", () => {
 
     await expect(session.send("/commit-skill save it")).resolves.toBe("已完成并保存。");
     expect(llm.calls).toHaveLength(1);
+  });
+
+  it("regression: 分集剧本首次成功写入后不再重复 Tool Call（20260622-分集剧本重复工具调用.md）", async () => {
+    const skill: Skill = {
+      name: "script-content",
+      description: "Write episode script",
+      execution: "subagent",
+      completion: "tool_commit",
+      instructions: "Write one episode through write_project_state exactly once.",
+      allowedTools: ["write_project_state"],
+      requiredTools: ["write_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "main-1",
+            name: "invoke_skill",
+            arguments: { skill_name: "script-content", task: "write EP2" },
+          },
+        ],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "sub-1",
+            name: "write_project_state",
+            arguments: {
+              kind: "script_episode",
+              action: "upsert",
+              data: { episode: 2, name: "EP2", content: "EP2正文" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      // Without tool_commit support in the isolated loop this response is
+      // consumed inside the skill and the main agent then exhausts the fixture.
+      { text: "EP2已保存。", toolCalls: [], usage: noUsage },
+    ]);
+    const writes: unknown[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      write: async (kind, data, action) => {
+        writes.push({ kind, data, action });
+        return { ok: true, scriptEpisodeId: "sep_2", episode: 2, name: "EP2" };
+      },
+    };
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state,
+    });
+
+    await expect(session.send("write EP2")).resolves.toBe("EP2已保存。");
+    expect(llm.calls).toHaveLength(3);
+    expect(writes).toEqual([
+      {
+        kind: "script_episode",
+        action: "upsert",
+        data: { episode: 2, name: "EP2", content: "EP2正文" },
+      },
+    ]);
+  });
+
+  it("分集剧本写入失败时允许修正后重试", async () => {
+    const skill: Skill = {
+      name: "script-content",
+      description: "Write episode script",
+      execution: "subagent",
+      completion: "tool_commit",
+      instructions: "Write one episode through write_project_state.",
+      allowedTools: ["write_project_state"],
+      requiredTools: ["write_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "main-1",
+            name: "invoke_skill",
+            arguments: { skill_name: "script-content", task: "write EP2" },
+          },
+        ],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "sub-1",
+            name: "write_project_state",
+            arguments: { kind: "script_episode", action: "upsert", data: { episode: 2 } },
+          },
+        ],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "sub-2",
+            name: "write_project_state",
+            arguments: {
+              kind: "script_episode",
+              action: "upsert",
+              data: { episode: 2, name: "EP2", content: "EP2正文" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "EP2已保存。", toolCalls: [], usage: noUsage },
+    ]);
+    let attempts = 0;
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      write: async () => {
+        attempts += 1;
+        return attempts === 1
+          ? { error: "content is required" }
+          : { ok: true, scriptEpisodeId: "sep_2" };
+      },
+    };
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state,
+    });
+
+    await expect(session.send("write EP2")).resolves.toBe("EP2已保存。");
+    expect(llm.calls).toHaveLength(4);
+    expect(attempts).toBe(2);
+  });
+
+  it("分集剧本未调用必需写入工具时继续提示而不误报完成", async () => {
+    const skill: Skill = {
+      name: "script-content",
+      description: "Write episode script",
+      execution: "subagent",
+      completion: "tool_commit",
+      instructions: "Write one episode through write_project_state.",
+      allowedTools: ["write_project_state"],
+      requiredTools: ["write_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "main-1",
+            name: "invoke_skill",
+            arguments: { skill_name: "script-content", task: "write EP2" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "EP2已保存。", toolCalls: [], usage: noUsage },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "sub-1",
+            name: "write_project_state",
+            arguments: {
+              kind: "script_episode",
+              action: "upsert",
+              data: { episode: 2, name: "EP2", content: "EP2正文" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "EP2已保存。", toolCalls: [], usage: noUsage },
+    ]);
+    let writes = 0;
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      write: async () => {
+        writes += 1;
+        return { ok: true, scriptEpisodeId: "sep_2" };
+      },
+    };
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state,
+    });
+
+    await expect(session.send("write EP2")).resolves.toBe("EP2已保存。");
+    expect(writes).toBe(1);
+    expect(llm.calls[2]?.messages.map((message) => message.content)).toEqual(
+      expect.arrayContaining([expect.stringContaining("Missing required tool(s)")]),
+    );
   });
 
   it("does not let a state-writing skill complete before write_project_state succeeds", async () => {
