@@ -175,7 +175,7 @@ export default function ProductionPage() {
   );
 
   return (
-    <div className="space-y-4">
+    <div className="flex h-full min-h-0 flex-col gap-4">
       <div className="flex items-center gap-3 overflow-x-auto">
         <h1 className="shrink-0 whitespace-nowrap text-lg font-semibold text-white">
           {t.production}
@@ -964,10 +964,25 @@ function EpisodeStoryboardTable({
   };
 
   const columnCount = 11;
+  const columns = (
+    <colgroup>
+      <col className="w-9" />
+      <col className="w-[5.25rem]" />
+      <col className="w-[4.25rem]" />
+      <col className="w-14" />
+      <col className="w-[4.5rem]" />
+      <col className="w-[5.25rem]" />
+      <col />
+      <col className="w-[11.875rem]" />
+      <col className="w-[8.125rem]" />
+      <col className="w-24" />
+      <col className="w-[17.875rem]" />
+    </colgroup>
+  );
   const header = (
     <thead className="sticky top-0 z-10 bg-zinc-950 text-zinc-400">
       <tr className="border-b border-edge">
-        <th className="w-8 px-3 py-2">
+        <th className="px-2 py-2">
           <input
             type="checkbox"
             className="h-4 w-4 accent-accent"
@@ -976,25 +991,26 @@ function EpisodeStoryboardTable({
             aria-label={t.selectAllUngenerated}
           />
         </th>
-        <th className="w-20 px-3 py-2 font-medium">{t.storyboardPanel}</th>
-        <th className="w-20 px-3 py-2 font-medium">{t.storyboardScene}</th>
-        <th className="w-16 px-3 py-2 font-medium">{t.duration}</th>
-        <th className="w-24 px-3 py-2 font-medium">{t.shotSize}</th>
-        <th className="w-24 px-3 py-2 font-medium">{t.cameraMovement}</th>
-        <th className="px-3 py-2 font-medium">{t.visualPrompt}</th>
-        <th className="w-64 px-3 py-2 font-medium">{t.dialogue}</th>
-        <th className="w-20 px-3 py-2 font-medium">{t.assets}</th>
-        <th className="w-24 px-3 py-2 font-medium">{t.status}</th>
-        <th className="w-44 px-3 py-2 font-medium" />
+        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.storyboardPanel}</th>
+        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.storyboardScene}</th>
+        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.duration}</th>
+        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.shotSize}</th>
+        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.cameraMovement}</th>
+        <th className="px-2 py-2 font-medium">{t.visualPrompt}</th>
+        <th className="px-2 py-2 font-medium">{t.dialogue}</th>
+        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.assets}</th>
+        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.status}</th>
+        <th className="px-2 py-2 font-medium" />
       </tr>
     </thead>
   );
 
   if (data.isLoading) {
     return (
-      <div className="overflow-hidden border border-edge bg-panel">
-        <div className="max-h-[calc(100vh-260px)] overflow-auto">
-          <table className="compact-table w-full min-w-[1280px] border-collapse text-left text-xs">
+      <div className="min-h-0 flex-1 overflow-hidden border border-edge bg-panel">
+        <div className="h-full overflow-auto">
+          <table className="compact-table w-full min-w-[1380px] table-fixed border-collapse text-left text-xs">
+            {columns}
             {header}
             <tbody>
               <tr>
@@ -1020,7 +1036,7 @@ function EpisodeStoryboardTable({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       {storyboardStreamPreview}
       <StoryboardBatchToolbar
         selectedCount={selected.size}
@@ -1036,9 +1052,10 @@ function EpisodeStoryboardTable({
         onGenerateImages={() => runImages(selectedImageIds)}
         onGenerateAudio={() => runAudio(selectedAudioIds)}
       />
-      <div className="overflow-hidden border border-edge bg-panel">
-        <div className="max-h-[calc(100vh-260px)] overflow-auto">
-          <table className="compact-table w-full min-w-[1280px] border-collapse text-left text-xs">
+      <div className="min-h-0 flex-1 overflow-hidden border border-edge bg-panel">
+        <div className="h-full overflow-auto">
+          <table className="compact-table w-full min-w-[1380px] table-fixed border-collapse text-left text-xs">
+            {columns}
             {header}
             <tbody className="divide-y divide-edge">
               {rows.map((row) => {
@@ -1078,7 +1095,7 @@ function EpisodeStoryboardTable({
                 return (
                   <Fragment key={row.id}>
                     <tr className="align-top text-zinc-300">
-                      <td className="px-3 py-2">
+                      <td className="px-2 py-2">
                         <input
                           type="checkbox"
                           className="mt-1 h-4 w-4 accent-accent"
@@ -1087,7 +1104,7 @@ function EpisodeStoryboardTable({
                           aria-label={`${row.sceneNo}-${row.order + 1}`}
                         />
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="px-2 py-2">
                         <MediaPreview
                           projectId={projectId}
                           src={row.imagePath}
@@ -1108,31 +1125,31 @@ function EpisodeStoryboardTable({
                           }
                         />
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="px-2 py-2">
                         <span className="chip bg-zinc-800 text-zinc-300">
                           {row.sceneNo}-{row.order + 1}
                         </span>
                       </td>
-                      <td className="px-3 py-2 text-zinc-400">{row.durationSec}s</td>
-                      <td className="px-3 py-2 text-zinc-400">
+                      <td className="px-2 py-2 text-zinc-400">{row.durationSec}s</td>
+                      <td className="px-2 py-2 text-zinc-400">
                         {shotSizeLabel(row.videoDesc?.shotSize, t)}
                       </td>
-                      <td className="px-3 py-2 text-zinc-400">
+                      <td className="px-2 py-2 text-zinc-400">
                         {cameraMovementLabel(row.videoDesc?.cameraMovement, t)}
                       </td>
-                      <td className="px-3 py-2 leading-5">
+                      <td className="px-2 py-2 leading-5">
                         <AssetMentionText
                           text={row.visualPrompt || row.videoDesc?.characterAction || t.empty}
                           catalog={assetCatalog}
                         />
                       </td>
-                      <td className="px-3 py-2 leading-5 text-zinc-400">
+                      <td className="px-2 py-2 leading-5 text-zinc-400">
                         {row.subtitle || t.empty}
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="px-2 py-2">
                         <AssetRefChips links={links} catalog={assetCatalog} />
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="px-2 py-2">
                         <StateChip state={row.generationState} />
                         {latestObjectPromptFailure(taskRows, {
                           kind: "storyboard",
@@ -1146,11 +1163,11 @@ function EpisodeStoryboardTable({
                           </p>
                         )}
                       </td>
-                      <td className="px-3 py-2">
-                        <div className="flex items-center gap-2">
+                      <td className="px-2 py-2">
+                        <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                           <button
                             type="button"
-                            className="btn-ghost bg-surface px-2 py-1 text-xs"
+                            className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
                             disabled={promptState.disabled}
                             onClick={() => runPrompt(row)}
                           >
@@ -1159,7 +1176,7 @@ function EpisodeStoryboardTable({
                           </button>
                           <button
                             type="button"
-                            className="btn-ghost bg-surface px-2 py-1 text-xs"
+                            className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
                             disabled={imageState.disabled}
                             onClick={() => runImages([row.id])}
                           >
@@ -1168,7 +1185,7 @@ function EpisodeStoryboardTable({
                           </button>
                           <button
                             type="button"
-                            className="btn-ghost bg-surface px-2 py-1 text-xs"
+                            className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
                             disabled={audioState.disabled}
                             title={row.subtitle?.trim() ? undefined : t.empty}
                             onClick={() => runAudio([row.id])}
@@ -2026,19 +2043,14 @@ function AssetRefChips({
     <div className="flex max-w-72 flex-wrap gap-1">
       {[...links]
         .sort((a, b) => a.order - b.order)
-        .map((link) => {
-          const kind = link.assetKind === "derived_asset" ? "derived_asset" : "asset";
-          const label = resolveAssetLabel(link.assetId, kind, catalog);
-          return (
-            <span
-              key={`${kind}:${link.assetId}`}
-              className="chip max-w-28 bg-zinc-800 text-zinc-300"
-              title={label?.name ?? link.assetId}
-            >
-              <span className="truncate">{label?.name ?? link.assetId}</span>
-            </span>
-          );
-        })}
+        .map((link) => (
+          <AssetMentionText
+            key={`${link.assetKind ?? "asset"}:${link.assetId}`}
+            text={`@[asset:${link.assetId}]`}
+            catalog={catalog}
+            className="whitespace-nowrap"
+          />
+        ))}
     </div>
   );
 }

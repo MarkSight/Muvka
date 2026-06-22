@@ -3,16 +3,17 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 function storyboardTableSource(): string {
-  const source = readFileSync(
-    fileURLToPath(new URL("./production/page.tsx", import.meta.url)),
-    "utf8",
-  );
+  const source = productionSource();
   // The merged storyboard surface spans from EpisodeStoryboardTable up to the
   // next top-level declaration (the video-track interfaces).
   return source.slice(
     source.indexOf("function EpisodeStoryboardTable"),
     source.indexOf("interface Track"),
   );
+}
+
+function productionSource(): string {
+  return readFileSync(fileURLToPath(new URL("./production/page.tsx", import.meta.url)), "utf8");
 }
 
 describe("merged storyboard table", () => {
@@ -58,5 +59,26 @@ describe("merged storyboard table", () => {
     expect(table.indexOf("{storyboardStreamPreview}")).toBeLessThan(
       table.indexOf("<StoryboardBatchToolbar"),
     );
+  });
+
+  it("regression: 分镜表列空白挤压按钮且底部未贴合（20260622-分镜表布局与资产高亮.md）", () => {
+    const table = storyboardTableSource();
+    expect(table).toContain("min-w-[1380px] table-fixed");
+    expect(table).toContain("min-h-0 flex-1 overflow-hidden");
+    expect(table).toContain('className="h-full overflow-auto"');
+    expect(table).not.toContain("max-h-[calc(100vh-260px)]");
+    expect(table).toContain("flex flex-nowrap items-center gap-1.5 whitespace-nowrap");
+    expect(table).toContain("btn-ghost shrink-0 whitespace-nowrap");
+  });
+
+  it("regression: 分镜资产未复用蓝色引用高亮（20260622-分镜表布局与资产高亮.md）", () => {
+    const source = productionSource();
+    const assetRefs = source.slice(
+      source.indexOf("function AssetRefChips"),
+      source.indexOf("function ExtractAssetsButton"),
+    );
+    expect(assetRefs).toContain("<AssetMentionText");
+    expect(assetRefs).toContain("text={`@[asset:${link.assetId}]`}");
+    expect(assetRefs).not.toContain("resolveAssetLabel");
   });
 });
