@@ -2,6 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type GenerationStreamEvent, createGenerationStreamRegistry } from "./generationStream";
 
 describe("generation stream registry", () => {
+  it("regression: 空正文生成开始必须通知已连接订阅者（2026-06-22）", () => {
+    const registry = createGenerationStreamRegistry();
+    const events: GenerationStreamEvent[] = [];
+    registry.subscribe("p1", (event) => events.push(event));
+
+    registry.begin("p1", "skeleton:p1");
+
+    expect(events).toEqual([{ type: "started", key: "skeleton:p1" }]);
+    expect(registry.get("p1", "skeleton:p1")).toMatchObject({
+      text: "",
+      status: "generating",
+    });
+  });
   it("buffers text and items, and replays them via snapshot", () => {
     const reg = createGenerationStreamRegistry();
     reg.begin("p1", "chapter:c1");
@@ -28,6 +41,7 @@ describe("generation stream registry", () => {
     reg.appendText("p1", "outline:n1", "after unsub"); // ignored: stream done + unsubbed
 
     expect(events).toEqual([
+      { type: "started", key: "outline:n1" },
       { type: "delta", key: "outline:n1", delta: "[" },
       { type: "item", key: "outline:n1", item: { title: "Ch1" } },
       { type: "done", key: "outline:n1" },

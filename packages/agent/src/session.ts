@@ -68,6 +68,7 @@ export interface SessionOptions {
 
 export type SessionEvent =
   | { type: "turn_started" }
+  | { type: "skill_started"; skillName: string }
   | { type: "assistant_text"; text: string }
   | { type: "assistant_delta"; text: string }
   | { type: "reasoning_delta"; text: string }
@@ -674,6 +675,7 @@ export class AgentSession {
     );
     const options = skillActivationOptions(skill);
     const task = request.task || userText;
+    this.emit({ type: "skill_started", skillName: skill.name });
 
     if (skill.execution === "subagent") {
       const result = await this.runSkillSubagent(instructions, task, options, [skill.name]);
@@ -746,6 +748,9 @@ export class AgentSession {
       state,
       enqueueInjection: (instructions, task, options) => {
         this.pendingInjections.push({ instructions, task, options });
+      },
+      onSkillStarted: (skillName) => {
+        this.emit({ type: "skill_started", skillName });
       },
       invocationStack,
       runSubagent: async (systemPrompt, task, options, skillName) => {

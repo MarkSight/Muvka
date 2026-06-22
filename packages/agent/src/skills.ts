@@ -125,6 +125,7 @@ export function buildInvokeSkillTool(skills: SkillSource, registry: ToolRegistry
       );
 
       const activation = skillActivationOptions(skill);
+      ctx.onSkillStarted?.(skill.name);
 
       if (skill.execution === "subagent") {
         const result = await ctx.runSubagent(instructions, args.task, activation, skill.name);

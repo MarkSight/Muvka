@@ -111,6 +111,21 @@ export function createAgentDocStreamBridge(
 
   return {
     /**
+     * Start the destination stream as soon as a validated document skill begins,
+     * before the provider emits a tag or a complete tool-call payload.
+     */
+    startSkill(skillName: string): void {
+      try {
+        const key = streamKeyForSkill(skillName, ctx, epIdCache, resolveEpId);
+        if (!key || published.has(key)) return;
+        registry.begin(ctx.projectId, key);
+        published.set(key, 0);
+      } catch (err) {
+        console.error("agent doc stream bridge skill start failed:", err);
+      }
+    },
+
+    /**
      * Feed the cumulative assistant text for the turn so far. This runs inside
      * the session's (un-isolated) emit loop, so it must never throw — a failure
      * to mirror a document must not corrupt the chat turn.
@@ -187,6 +202,30 @@ export function createAgentDocStreamBridge(
       toolCalls.clear();
     },
   };
+}
+
+export function streamKeyForSkill(
+  skillName: string,
+  ctx: AgentDocStreamContext,
+  epIdCache?: Map<number, string>,
+  resolveEpId?: (episode: number, create: boolean) => string | null,
+): string | null {
+  switch (skillName) {
+    case "story-skeleton":
+      return generationStreamKey.skeleton(ctx.projectId);
+    case "adaptation-strategy":
+      return generationStreamKey.strategy(ctx.projectId);
+    case "script-content":
+      return generationStreamKey.episodeScript(
+        episodeRefKey({}, ctx, epIdCache, resolveEpId, false),
+      );
+    case "director-plan":
+      return generationStreamKey.shootingPlan(
+        episodeRefKey({}, ctx, epIdCache, resolveEpId, false),
+      );
+    default:
+      return null;
+  }
 }
 
 export function streamWriteForToolCall(

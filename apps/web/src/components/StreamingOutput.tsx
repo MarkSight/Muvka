@@ -1,9 +1,9 @@
 "use client";
 
-import { MarkdownView } from "@/components/MarkdownView";
-import { useI18n } from "@/lib/i18n/provider";
 import { Loader2 } from "lucide-react";
-import type { ReactNode } from "react";
+import React, { type ReactNode } from "react";
+import { useI18n } from "../lib/i18n/provider";
+import { MarkdownView } from "./MarkdownView";
 
 /** A small "生成中…" badge with a spinner, shown wherever output is streaming. */
 export function StreamingBadge({ label }: { label?: string }) {

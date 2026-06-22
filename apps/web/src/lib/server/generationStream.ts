@@ -24,6 +24,7 @@ export interface GenerationStreamSnapshot {
 }
 
 export type GenerationStreamEvent =
+  | { type: "started"; key: string }
   | { type: "delta"; key: string; delta: string }
   | { type: "item"; key: string; item: unknown }
   | { type: "done"; key: string }
@@ -97,6 +98,7 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
       const prev = ch.streams.get(key);
       if (prev?.evictTimer) clearTimeout(prev.evictTimer);
       ch.streams.set(key, { text: "", items: [], status: "generating", startedAt: Date.now() });
+      emit(ch, { type: "started", key });
     },
 
     appendText(projectId: string, key: string, delta: string): void {

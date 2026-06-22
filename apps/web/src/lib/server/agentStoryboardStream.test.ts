@@ -34,7 +34,7 @@ describe("agent storyboard stream bridge", () => {
         { sceneNo: "1", order: 1, visualPrompt: "close shot" },
       ],
     });
-    expect(events.map((e) => e.type)).toEqual(["item", "item", "done"]);
+    expect(events.map((e) => e.type)).toEqual(["started", "item", "item", "done"]);
   });
 
   it("marks the storyboard stream failed when the write tool reports an error", () => {

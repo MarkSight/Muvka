@@ -200,6 +200,8 @@ Agent 的 `generate_object_prompt` 以及四个旧 route 适配器不得各自�
 
 长文本生成写入进程共享 generation stream。客户端通过项目级 SSE 接收快照和增量；任务完成后发布项目变更事件，项目 shell 使用统一 query invalidation 表刷新相关界面。
 
+generation stream 使用显式生命周期 `started -> delta/item -> done|error`。后台任务在 worker 开始时发布 `started`；Agent 文档由 Skill 激活事件发布 `started`，不能等待 XML 开标签、首个正文或完整工具参数后再推断生成开始。这样故事骨架、改编策略、分集剧本和导演计划在首 token 前即可显示“生成中…”，页面重连也能从 snapshot 恢复空正文的运行状态。Skill 到文档 stream key 的映射由服务端文档桥统一持有，页面不得根据聊天文本或按钮状态重复猜测。
+
 流式 JSON 在顶层结构闭合并通过 schema 后可以提前终止 provider 请求，结束原因记录为 `completed_early`。超限但结构未闭合时返回明确错误，不保存半结构化结果。
 
 ## Usage、调用审计与错误消息
@@ -222,6 +224,8 @@ Agent 的 `generate_object_prompt` 以及四个旧 route 适配器不得各自�
 会话开始时立即持久化用户消息并设为项目活动对话。失败、超时、取消和流中断保留已提交的用户消息和可见文本，清理不完整工具协议。
 
 活动 turn 由共享运行时按项目和会话 ID 隔离。切换页面后可以通过历史基线和活动流缓冲恢复；进程重启后未完成 turn 归档为 interrupted。
+
+Agent 在 Skill 通过存在性、启用状态、递归深度和工具契约校验后发布 `skill_started`。该事件不进入用户可见 transcript，但由 stream route 转交给文档桥，作为目标工作区生成生命周期的开始信号；无效或被拒绝的 Skill 不得发布。
 
 模型选择不属于冻结会话状态。每轮以请求覆盖、项目默认和全局默认重新计算。
 

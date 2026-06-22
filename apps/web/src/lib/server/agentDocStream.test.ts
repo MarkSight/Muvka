@@ -48,6 +48,58 @@ describe("stream key for block", () => {
 });
 
 describe("agent doc stream bridge", () => {
+  it("regression: 故事骨架首个正文到达前界面没有生成状态（2026-06-22）", () => {
+    const reg = createGenerationStreamRegistry();
+    const events: GenerationStreamEvent[] = [];
+    reg.subscribe("p1", (event) => events.push(event));
+    const bridge = createAgentDocStreamBridge({ projectId: "p1" }, reg);
+
+    bridge.startSkill("story-skeleton");
+
+    expect(reg.get("p1", "skeleton:p1")).toMatchObject({
+      text: "",
+      status: "generating",
+    });
+    expect(events).toEqual([{ type: "started", key: "skeleton:p1" }]);
+  });
+
+  it("does not reset text when the document signal repeats after deltas arrive", () => {
+    const reg = createGenerationStreamRegistry();
+    const bridge = createAgentDocStreamBridge({ projectId: "p1" }, reg);
+
+    bridge.startSkill("story-skeleton");
+    bridge.feed("<storySkeleton>第一幕");
+    bridge.startSkill("story-skeleton");
+
+    expect(reg.get("p1", "skeleton:p1")).toMatchObject({
+      text: "第一幕",
+      status: "generating",
+    });
+  });
+
+  it("does not start a document stream for an unrelated skill", () => {
+    const reg = createGenerationStreamRegistry();
+    const bridge = createAgentDocStreamBridge({ projectId: "p1" }, reg);
+
+    bridge.startSkill("generate-assets");
+
+    expect(reg.snapshot("p1")).toEqual([]);
+  });
+
+  it("settles a started stream when the turn fails before the first document token", () => {
+    const reg = createGenerationStreamRegistry();
+    const bridge = createAgentDocStreamBridge({ projectId: "p1" }, reg);
+
+    bridge.startSkill("story-skeleton");
+    bridge.failAll("provider_error");
+
+    expect(reg.get("p1", "skeleton:p1")).toMatchObject({
+      text: "",
+      status: "error",
+      error: "provider_error",
+    });
+  });
+
   it("streams growing inner content as deltas and settles on finishAll", () => {
     const reg = createGenerationStreamRegistry();
     const events: GenerationStreamEvent[] = [];
@@ -62,7 +114,7 @@ describe("agent doc stream bridge", () => {
       text: "Act 1\nAct 2",
       status: "done",
     });
-    expect(events.map((e) => e.type)).toEqual(["delta", "delta", "done"]);
+    expect(events.map((e) => e.type)).toEqual(["started", "delta", "delta", "done"]);
   });
 
   it("only appends the newly arrived characters across feeds", () => {
@@ -97,7 +149,7 @@ describe("agent doc stream bridge", () => {
       text: "骨架正文",
       status: "done",
     });
-    expect(events.map((e) => e.type)).toEqual(["delta", "done"]);
+    expect(events.map((e) => e.type)).toEqual(["started", "delta", "done"]);
   });
 
   it("marks a tool-backed doc stream failed when the write result is an error", () => {

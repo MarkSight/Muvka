@@ -76,6 +76,7 @@ const STREAM_EVENT_ROUTE_DECISIONS: Record<
   "serialize" | "persist" | "buffer" | "ignore"
 > = {
   turn_started: "persist",
+  skill_started: "ignore",
   assistant_delta: "serialize",
   assistant_text: "serialize",
   reasoning_delta: "serialize",
@@ -211,6 +212,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       const storyboardBridge = createAgentStoryboardStreamBridge({ projectId });
       let assistantText = "";
       const handler = (event: SessionEvent) => {
+        if (event.type === "skill_started") {
+          docBridge.startSkill(event.skillName);
+        }
         if (event.type === "assistant_delta") {
           assistantText += event.text;
           // The session emits to listeners WITHOUT isolating their errors

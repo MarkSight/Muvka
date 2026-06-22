@@ -7,7 +7,7 @@ import {
   parseTopics,
   rebuildWithCompression,
 } from "../compressor.js";
-import { AgentSession } from "../session.js";
+import { AgentSession, type SessionEvent } from "../session.js";
 import type { Skill, SkillSource } from "../skills.js";
 import { renderSkillPackageInstructions, renderSkillPackageInstructionsAsync } from "../skills.js";
 import { FrozenPrompt } from "../systemPrompt.js";
@@ -1234,6 +1234,53 @@ describe("AgentSession", () => {
     expect(history[injIdx]?.systemInjected).toBe(true);
   });
 
+  it("regression: 文档 Skill 执行前必须发布激活事件（2026-06-22）", async () => {
+    const skill: Skill = {
+      name: "story-skeleton",
+      description: "Build story skeleton",
+      execution: "inject",
+      instructions: "SKELETON INSTRUCTIONS",
+      enabled: true,
+      version: 1,
+    };
+    const events: SessionEvent[] = [];
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "story-skeleton", task: "build it" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "skeleton built", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+      onEvent: (event) => events.push(event),
+    });
+
+    await session.send("make a skeleton");
+
+    const started = events.findIndex(
+      (event) => event.type === "skill_started" && event.skillName === "story-skeleton",
+    );
+    const writeOrText = events.findIndex(
+      (event) => event.type === "assistant_text" || event.type === "tool_result",
+    );
+    expect(started).toBeGreaterThan(-1);
+    expect(started).toBeLessThan(writeOrText);
+  });
+
   it("injects skill package context for relative resource loading", async () => {
     const skill: Skill = {
       name: "pdf-processing",
@@ -1473,6 +1520,7 @@ describe("AgentSession", () => {
       version: 1,
     };
     const llm = new FakeLlm([{ text: "direct done", toolCalls: [], usage: noUsage }]);
+    const events: SessionEvent[] = [];
     const session = new AgentSession({
       sessionId: "s1",
       projectId: "p1",
@@ -1482,6 +1530,7 @@ describe("AgentSession", () => {
       skills: fakeSkills([skill]),
       state: fakeState(),
       model: "main-model",
+      onEvent: (event) => events.push(event),
     });
 
     await session.send("/direct-skill build this");
@@ -1490,6 +1539,7 @@ describe("AgentSession", () => {
     expect(
       llm.calls[0]?.messages.some((m) => m.content.includes("Direct instructions for build this")),
     ).toBe(true);
+    expect(events).toContainEqual({ type: "skill_started", skillName: "direct-skill" });
   });
 
   it("does not directly invoke skills that opt out of user invocation", async () => {
@@ -1503,6 +1553,7 @@ describe("AgentSession", () => {
       version: 1,
     };
     const llm = new FakeLlm([{ text: "ordinary reply", toolCalls: [], usage: noUsage }]);
+    const events: SessionEvent[] = [];
     const session = new AgentSession({
       sessionId: "s1",
       projectId: "p1",
@@ -1512,6 +1563,7 @@ describe("AgentSession", () => {
       skills: fakeSkills([skill]),
       state: fakeState(),
       model: "main-model",
+      onEvent: (event) => events.push(event),
     });
 
     await session.send("/private-skill build this");
@@ -1520,6 +1572,7 @@ describe("AgentSession", () => {
     expect(llm.calls[0]?.messages.some((m) => m.content.includes("PRIVATE INSTRUCTIONS"))).toBe(
       false,
     );
+    expect(events.some((event) => event.type === "skill_started")).toBe(false);
   });
 
   it("invoke_skill (subagent) isolates skill messages from the main history", async () => {

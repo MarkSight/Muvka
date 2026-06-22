@@ -68,6 +68,8 @@ export function writeAgentStreamEvent(
   };
 
   switch (event.type) {
+    case "skill_started":
+      break;
     case "turn_started":
       safeWrite(() =>
         writer.writeData({

@@ -35,7 +35,8 @@ type ServerSnapshot = {
   error?: string;
 };
 
-type ServerEvent =
+export type ServerEvent =
+  | { type: "started"; key: string }
   | { type: "delta"; key: string; delta: string }
   | { type: "item"; key: string; item: unknown }
   | { type: "done"; key: string }
@@ -47,7 +48,7 @@ export interface KeyedGenerationStreamSlice extends GenerationStreamSlice {
 
 const EMPTY_MATCHES: KeyedGenerationStreamSlice[] = [];
 
-class GenerationStreamStore {
+export class GenerationStreamStore {
   private slices = new Map<string, GenerationStreamSlice>();
   private listeners = new Map<string, Set<() => void>>();
   private globalListeners = new Set<() => void>();
@@ -112,6 +113,9 @@ class GenerationStreamStore {
   applyEvent(event: ServerEvent): void {
     const prev = this.slices.get(event.key) ?? { text: "", items: [], status: "generating" };
     switch (event.type) {
+      case "started":
+        this.slices.set(event.key, { text: "", items: [], status: "generating" });
+        break;
       case "delta":
         // A delta arriving after settle (rare reconnect race) reopens the view.
         this.slices.set(event.key, {
