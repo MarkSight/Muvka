@@ -140,7 +140,7 @@ export function createAgentDocStreamBridge(
         for (const tag of CAPTURED_TAGS) {
           for (const block of extractLiveBlocks(fullAssistantText, tag)) {
             const key = streamKeyForBlock(tag, block.attrs, ctx, epIdCache, resolveEpId);
-            if (key) latest.set(key, block.content.trimStart());
+            if (key) latest.set(key, cleanLiveBlockContent(block.content, tag));
           }
         }
         for (const [key, content] of latest) publish(key, content);
@@ -366,6 +366,29 @@ export function extractLiveBlocks(text: string, tag: string): LiveBlock[] {
     match = open.exec(text);
   }
   return out;
+}
+
+/**
+ * Remove a duplicated same-type opening wrapper from a live block. Models can
+ * emit `<tag><tag attrs>body</tag></tag>`; the completed capture parser already
+ * normalizes that shape, so the live mirror must expose the same visible
+ * content. When the nested opening tag is still split across provider deltas,
+ * hold it back until `>` arrives instead of leaking protocol text into the UI.
+ */
+function cleanLiveBlockContent(content: string, tag: string): string {
+  let cleaned = content.trimStart();
+  const prefix = `<${tag}`;
+
+  while (cleaned.startsWith(prefix)) {
+    const boundary = cleaned[prefix.length];
+    if (boundary !== undefined && boundary !== ">" && !/\s/.test(boundary)) break;
+
+    const openingEnd = cleaned.indexOf(">");
+    if (openingEnd === -1) return "";
+    cleaned = cleaned.slice(openingEnd + 1).trimStart();
+  }
+
+  return cleaned;
 }
 
 function parseTagAttrs(raw: string): Record<string, string> {

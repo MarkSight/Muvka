@@ -1,6 +1,5 @@
 "use client";
 
-import { AssetMentionText } from "@/components/AssetMentionText";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
@@ -15,7 +14,6 @@ import {
 } from "@/lib/client/taskButtons";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
-import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlignStartVertical,
@@ -77,7 +75,6 @@ interface CanvasNode {
   media: { kind: MediaKind; src: string | null };
   candidates?: MediaCandidate[];
   audioCandidates?: MediaCandidate[];
-  assetCatalog: AssetMentionCatalogItem[];
   assetType?: string;
   /** storyboard dialogue line + its generated audio (TTS) */
   dialogue?: string;
@@ -289,11 +286,6 @@ export function InfiniteCanvas({
     for (const c of tracksQ.data?.candidates ?? []) candidateByTrack.set(c.trackId, c);
     const assetCandidates = groupMediaCandidates(assetsQ.data?.mediaCandidates ?? []);
     const storyboardCandidates = groupMediaCandidates(storyboards.data?.mediaCandidates ?? []);
-    const assetCatalog = buildCanvasAssetMentionCatalog(
-      assetsQ.data?.assets ?? [],
-      assetsQ.data?.derivedAssets ?? [],
-    );
-
     for (const a of assetsQ.data?.assets ?? []) {
       nodes.push({
         id: `as:${a.id}`,
@@ -313,7 +305,6 @@ export function InfiniteCanvas({
               : (a.generatedImagePath ?? a.referenceImagePath),
         },
         candidates: assetCandidates.get(`asset:${a.id}:image`) ?? [],
-        assetCatalog,
       });
     }
     for (const d of assetsQ.data?.derivedAssets ?? []) {
@@ -329,7 +320,6 @@ export function InfiniteCanvas({
         state: d.generationState,
         media: { kind: "image", src: d.generatedImagePath },
         candidates: assetCandidates.get(`derived_asset:${d.id}:image`) ?? [],
-        assetCatalog,
       });
     }
     for (const s of storyboards.data?.storyboards ?? []) {
@@ -353,7 +343,6 @@ export function InfiniteCanvas({
         audioPath: s.audioPath,
         audioState: s.audioState,
         sceneNo: s.sceneNo,
-        assetCatalog,
       });
     }
     for (const tr of tracksQ.data?.tracks ?? []) {
@@ -378,7 +367,6 @@ export function InfiniteCanvas({
           ? { kind: "video", src: cand.filePath }
           : { kind: "image", src: tr.storyboardImagePath },
         candidates: trackCandidates,
-        assetCatalog,
       });
     }
 
@@ -1735,26 +1723,6 @@ function groupMediaCandidates(candidates: MediaCandidate[]) {
   return map;
 }
 
-function buildCanvasAssetMentionCatalog(
-  assets: AssetRow[],
-  derivedAssets: DerivedRow[],
-): AssetMentionCatalogItem[] {
-  const catalog: AssetMentionCatalogItem[] = [];
-  const baseById = new Map(assets.map((asset) => [asset.id, asset]));
-  for (const asset of assets) {
-    catalog.push({ assetId: asset.id, assetKind: "asset", name: asset.name, type: asset.type });
-  }
-  for (const derived of derivedAssets) {
-    catalog.push({
-      assetId: derived.id,
-      assetKind: "derived_asset",
-      name: derived.name,
-      type: baseById.get(derived.baseAssetId)?.type ?? derived.kind,
-    });
-  }
-  return catalog;
-}
-
 interface ViewState {
   x: number;
   y: number;
@@ -1926,11 +1894,6 @@ function Inspector({
 
       <div className="block space-y-1">
         <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.prompt}</span>
-        {node.kind !== "asset" && node.kind !== "derived" && prompt.trim() && (
-          <div className="max-h-24 overflow-auto rounded border border-edge bg-surface/70 px-2 py-1.5 font-mono text-[11px] leading-5 text-zinc-400">
-            <AssetMentionText text={prompt} catalog={node.assetCatalog} />
-          </div>
-        )}
         <MentionTextarea
           projectId={projectId}
           className={`input min-h-24 w-full resize-y font-mono ${

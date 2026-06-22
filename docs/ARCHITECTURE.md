@@ -205,6 +205,8 @@ generation stream 使用显式生命周期 `started -> delta/item -> done|error`
 
 流式 JSON 在顶层结构闭合并通过 schema 后可以提前终止 provider 请求，结束原因记录为 `completed_early`。超限但结构未闭合时返回明确错误，不保存半结构化结果。
 
+Agent 文档实时镜像与最终持久化捕获必须采用相同的可见正文边界。同类型捕获标签被模型重复包裹时，实时桥在内层开标签完整到达前不得发布其 token；开标签闭合后剥离协议外壳，只把正文写入 generation stream，避免流式预览短暂暴露 XML 标签。
+
 ## Usage、调用审计与错误消息
 
 每个文本调用记录 token、缓存读写、provider、模型、用途和成本。调用审计还记录：

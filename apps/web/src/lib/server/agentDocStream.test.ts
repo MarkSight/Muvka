@@ -129,6 +129,25 @@ describe("agent doc stream bridge", () => {
     expect(deltas).toEqual(["AB", "CD"]);
   });
 
+  it("regression: 拍摄计划实时预览不得显示重复捕获标签（2026-06-22）", () => {
+    const reg = createGenerationStreamRegistry();
+    const bridge = createAgentDocStreamBridge(
+      { projectId: "p1", surfaceScriptEpisodeId: "sep_6d6b6cebaab74726ad08" },
+      reg,
+    );
+
+    bridge.feed('<scriptPlan><scriptPlan scriptEpisodeId="sep_6d6b6cebaab74726ad08"');
+    expect(reg.get("p1", "shooting_plan:sep_6d6b6cebaab74726ad08")?.text).toBe("");
+
+    bridge.feed(
+      '<scriptPlan><scriptPlan scriptEpisodeId="sep_6d6b6cebaab74726ad08"># EP01：重生与糊糊 — 导演拍摄计划',
+    );
+
+    expect(reg.get("p1", "shooting_plan:sep_6d6b6cebaab74726ad08")?.text).toBe(
+      "# EP01：重生与糊糊 — 导演拍摄计划",
+    );
+  });
+
   it("streams documents from write_project_state tool calls before XML restatement", () => {
     const reg = createGenerationStreamRegistry();
     const events: GenerationStreamEvent[] = [];

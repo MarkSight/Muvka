@@ -29,17 +29,15 @@ describe("InfiniteCanvas media previews", () => {
     );
   });
 
-  it("regression: inspector renders prompt asset mentions with the shared highlighter（2026-06-21）", () => {
+  it("regression: inspector prompt must have one editable surface without a duplicate read-only block（2026-06-22）", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
       "utf8",
     );
     const inspector = source.slice(source.indexOf("function Inspector"));
 
-    expect(source).toContain("buildCanvasAssetMentionCatalog(");
-    expect(source).toContain("assetCatalog: AssetMentionCatalogItem[];");
-    expect(inspector).toContain("<AssetMentionText text={prompt} catalog={node.assetCatalog} />");
     expect(inspector).toContain("MentionTextarea");
+    expect(inspector).not.toContain("<AssetMentionText");
   });
 
   it("regression: canvas nodes suppress native media dragging（2026-06-21）", () => {
