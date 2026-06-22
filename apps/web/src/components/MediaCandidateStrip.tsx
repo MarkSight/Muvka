@@ -156,6 +156,10 @@ function StateDot({ state }: { state: string }) {
     succeeded: "bg-emerald-400",
     failed: "bg-red-400",
     cancelled: "bg-zinc-600",
+    remote_pending: "bg-cyan-400",
+    abandoned_pending: "bg-violet-400",
+    expired: "bg-zinc-500",
+    ignored: "bg-zinc-500",
   };
   return (
     <span

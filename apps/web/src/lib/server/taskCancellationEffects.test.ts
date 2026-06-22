@@ -99,6 +99,50 @@ describe("applyTaskCancellationEffects", () => {
     ).toBeUndefined();
   });
 
+  it("keeps a remote-submitted cancelled video candidate recoverable", () => {
+    const db = makeDb();
+    const timestamp = now();
+    insertProject(db, timestamp);
+    db.insert(videoTracks)
+      .values({
+        id: "trk_1",
+        projectId: "p1",
+        order: 0,
+        state: "generating",
+        failureReason: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+    db.insert(videoCandidates)
+      .values({
+        id: "cnd_1",
+        trackId: "trk_1",
+        projectId: "p1",
+        state: "generating",
+        durationSec: 5,
+        remoteJobId: "remote_1",
+        remoteProviderId: "generic-video",
+        remoteModel: "default",
+        recoveryState: "none",
+        createdAt: timestamp,
+      })
+      .run();
+
+    applyTaskCancellationEffects(db, cancelledTask({}));
+
+    const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
+    const candidate = db
+      .select()
+      .from(videoCandidates)
+      .where(eq(videoCandidates.id, "cnd_1"))
+      .get();
+    expect(track?.state).toBe("idle");
+    expect(candidate?.state).toBe("abandoned_pending");
+    expect(candidate?.recoveryState).toBe("pending");
+    expect(candidate?.remoteJobId).toBe("remote_1");
+  });
+
   it("resets a cancelled storyboard image task owner through the task-change path", () => {
     const db = makeDb();
     const timestamp = now();

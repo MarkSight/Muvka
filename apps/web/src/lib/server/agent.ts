@@ -85,7 +85,7 @@ import {
 } from "./novelOrdering";
 import { enqueueChapterWritingResult } from "./novelTasks";
 import { strategyFallback, summarizeEpisodeRows } from "./projectStateContract";
-import { enqueueObjectPromptGeneration } from "./promptGeneration";
+import { autoEnqueueObjectPrompt, enqueueObjectPromptGeneration } from "./promptGeneration";
 import { skillSource } from "./skills";
 import {
   assetMentionCatalog,
@@ -1114,6 +1114,22 @@ function stateAccess(projectId: string): ProjectStateAccess {
             taskCenter,
           );
           if ("error" in result) return result;
+          // First-creation injection (design gap #4): each written storyboard's
+          // visual prompt is authored through the standard service so it carries
+          // the storyboard technique skill, director_storyboard style section and
+          // the ordered @图N reference contract — best-effort, never blocks the
+          // write. Inline asset refs are already linked by writeEpisodeStoryboardRows
+          // above, so the reference closure resolves. Always "regenerate" so an
+          // agent-written interim prompt is replaced with a style-injected one.
+          for (const storyboardId of result.storyboardIds) {
+            autoEnqueueObjectPrompt(
+              db,
+              taskCenter,
+              projectId,
+              { kind: "storyboard", id: storyboardId },
+              { hasPrompt: true },
+            );
+          }
           return projectChangeResult(
             [projectChange("storyboards", { projectId, scriptEpisodeId: episode.id })],
             {
@@ -1396,6 +1412,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
             : [data];
           const episode = resolveEpisode(db, projectId, data);
           const ids: string[] = [];
+          const createdAssets: { id: string; hasPrompt: boolean }[] = [];
           for (const row of rows) {
             const name = String(row.name ?? "").trim();
             if (!name) continue;
@@ -1436,6 +1453,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
                   updatedAt: timestamp,
                 })
                 .run();
+              createdAssets.push({ id, hasPrompt: prompt.trim().length > 0 });
             }
             if (episode) {
               db.insert(scriptEpisodeAssets)
@@ -1450,6 +1468,18 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 .run();
             }
             ids.push(id);
+          }
+          // First-creation injection (design gaps #2/#3): every newly created
+          // asset is authored through the standard service so its first prompt
+          // carries the project style section — best-effort, never blocks the write.
+          for (const created of createdAssets) {
+            autoEnqueueObjectPrompt(
+              db,
+              taskCenter,
+              projectId,
+              { kind: "asset", id: created.id },
+              { hasPrompt: created.hasPrompt },
+            );
           }
           return projectChangeResult(
             [
@@ -1476,6 +1506,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
             : [data];
           const episode = resolveEpisode(db, projectId, data);
           const ids: string[] = [];
+          const createdDerived: { id: string; hasPrompt: boolean }[] = [];
           for (const row of rows) {
             const name = String(row.name ?? "").trim();
             let baseAssetId = typeof row.baseAssetId === "string" ? row.baseAssetId : "";
@@ -1525,6 +1556,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
                   createdAt: timestamp,
                 })
                 .run();
+              createdDerived.push({ id, hasPrompt: prompt.trim().length > 0 });
             }
             if (episode) {
               db.insert(scriptEpisodeAssets)
@@ -1540,6 +1572,18 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 .run();
             }
             ids.push(id);
+          }
+          // First-creation injection (design gap #3): newly created derived assets
+          // are authored through the standard service so the first prompt carries
+          // the derivative style section — best-effort, never blocks the write.
+          for (const created of createdDerived) {
+            autoEnqueueObjectPrompt(
+              db,
+              taskCenter,
+              projectId,
+              { kind: "derived_asset", id: created.id },
+              { hasPrompt: created.hasPrompt },
+            );
           }
           return projectChangeResult(
             [

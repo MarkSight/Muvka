@@ -586,17 +586,19 @@ function EpisodeAssetsPanel({
                     <div className="flex shrink-0 items-center gap-2">
                       <span className="chip bg-zinc-800 text-zinc-400">{asset.type}</span>
                       <StateChip state={asset.generationState} />
-                      {media.kind === "image" && (
-                        <button
-                          type="button"
-                          className="btn-ghost bg-surface px-2 py-1 text-xs"
-                          disabled={promptState.disabled}
-                          onClick={() => runPrompt("asset", asset.id, Boolean(asset.prompt.trim()))}
-                        >
-                          {promptState.busy && <Loader2 size={12} className="animate-spin" />}
-                          {promptState.label}
-                        </button>
-                      )}
+                      {/* Prompt authoring is supported for every asset type
+                          (character/scene/prop image prompts, clip shot prompts,
+                          audio voice/sfx prompts) — all route through the standard
+                          service, so the button is not gated by media kind. */}
+                      <button
+                        type="button"
+                        className="btn-ghost bg-surface px-2 py-1 text-xs"
+                        disabled={promptState.disabled}
+                        onClick={() => runPrompt("asset", asset.id, Boolean(asset.prompt.trim()))}
+                      >
+                        {promptState.busy && <Loader2 size={12} className="animate-spin" />}
+                        {promptState.label}
+                      </button>
                       {media.kind === "image" && (
                         <button
                           type="button"
@@ -2119,6 +2121,10 @@ function StateChip({ state }: { state: string }) {
     succeeded: "bg-emerald-900 text-emerald-300",
     failed: "bg-red-900 text-red-300",
     cancelled: "bg-zinc-800 text-zinc-500",
+    remote_pending: "bg-cyan-950 text-cyan-300",
+    abandoned_pending: "bg-violet-950 text-violet-300",
+    expired: "bg-zinc-800 text-zinc-400",
+    ignored: "bg-zinc-800 text-zinc-400",
   };
   const label = (t as Record<string, string>)[`state_${state}`] ?? state;
   return <span className={`chip ${colors[state] ?? colors.idle}`}>{label}</span>;

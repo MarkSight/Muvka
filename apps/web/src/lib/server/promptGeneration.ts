@@ -6,6 +6,7 @@ import {
   derivedAssets,
   episodeProductionWorkspaces,
   eq,
+  imageFlows,
   projects,
   providerConfigs,
   scriptEpisodes,
@@ -33,10 +34,12 @@ import { defaultModelRefForKind } from "./defaultModels";
 import { buildRecordingLlmClient, resolveTextLlm } from "./llm";
 import { skillSource } from "./skills";
 import {
+  artStyleAnchors,
   artStyleVideoTags,
   directorStyleFragment,
   extractArtManualSection,
   extractNamedStyleSection,
+  projectVideoRatio,
   styleManualForProject,
 } from "./styleManual";
 
@@ -123,6 +126,42 @@ export function enqueueObjectPromptGeneration(
     dependencyFingerprint: resolved.manifest.fingerprint,
   });
   return result;
+}
+
+/**
+ * Best-effort first-creation hook: when the agent (or any extractor) creates a
+ * new object, route its prompt through the SAME standard service used for
+ * regeneration so the first prompt already carries the project style section,
+ * model profile, reference closure and validation (design gaps #2/#3/#4).
+ *
+ * - `mode "generate"` for objects created without a prompt; `mode "regenerate"`
+ *   to overwrite an interim agent-written prompt with a style-injected one.
+ * - Failures (e.g. project has no style skill yet, no text model) must NOT break
+ *   the caller's fact-write — they are swallowed; the user can trigger
+ *   generation manually later. This is an observer of the write, never its owner.
+ */
+export function autoEnqueueObjectPrompt(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  projectId: string,
+  target: Target,
+  opts?: { hasPrompt?: boolean },
+): void {
+  try {
+    enqueueObjectPromptGeneration(db, taskCenter, projectId, {
+      target,
+      mode: opts?.hasPrompt ? "regenerate" : "generate",
+      authoringModel: null,
+    });
+  } catch (error) {
+    promptTrace({
+      operationId: `${target.kind}:${target.id}`,
+      operation: "auto_enqueue_skip",
+      projectId,
+      target,
+      decision: error instanceof PromptGenerationError ? error.code : "auto_enqueue_error",
+    });
+  }
 }
 
 export async function runObjectPromptGeneration(
@@ -221,7 +260,10 @@ export async function runObjectPromptGeneration(
 
 export function recordPromptGenerationFailure(task: TaskRow, error: unknown): void {
   const target = task.relatedObject;
-  if (!target || !["asset", "derived_asset", "storyboard", "video_track"].includes(target.kind)) {
+  if (
+    !target ||
+    !["asset", "derived_asset", "storyboard", "video_track", "image_flow"].includes(target.kind)
+  ) {
     return;
   }
   promptTrace({
@@ -323,34 +365,71 @@ export function resolveObjectPrompt(
       .where(and(eq(assets.projectId, projectId), eq(assets.id, target.id)))
       .get();
     if (!row) throw new PromptGenerationError("prompt_target_not_found", "基础资产不存在。");
-    if (!["character", "scene", "prop"].includes(row.type)) {
+    if (["character", "scene", "prop"].includes(row.type)) {
+      const section = extractArtManualSection(
+        style.pack,
+        row.type as "character" | "scene" | "prop",
+        false,
+      );
+      if (!section)
+        throw new PromptGenerationError(
+          "prompt_style_section_missing",
+          "风格 Skill 缺少该基础资产的小节。",
+        );
+      const profile = imagePromptProfile(db, projectId);
+      add("target", "assets", "required", pickAsset(row), ["emit", "validate"], "基础资产事实");
+      add(
+        "style_section",
+        `style:${row.type}`,
+        "required",
+        section,
+        ["constrain"],
+        "对象专属风格小节",
+      );
+      add("target_profile", "model:image", "required", profile, ["format"], "图片模型提示词能力");
+      currentPrompt = row.prompt;
+      assetType = row.type as "character" | "scene" | "prop";
+      system = promptSystem(section, profile);
+      source = `为以下可复用${row.type}资产生成图片提示词。不得加入任何剧集剧情、使用场景或衍生变化。\n${stableJson(pickAsset(row))}`;
+    } else if (row.type === "clip") {
+      // clip = 单分镜级视频片段资产；落点 assets.prompt。无专属 pack 小节，
+      // 用每个 pack 必有的视频风格标签作风格约束，走 LLM 生成镜头级视频提示词。
+      const tags = artStyleVideoTags(db, projectId);
+      const tagText = tags.english ?? tags.seedanceCn ?? "";
+      const profile = clipPromptProfile(db, projectId);
+      add("target", "assets", "required", pickAsset(row), ["emit", "validate"], "视频片段事实");
+      add("style_video_tags", style.name, "required", tags, ["constrain"], "视频风格标签");
+      add("target_profile", "model:clip", "required", profile, ["format"], "片段提示词格式");
+      currentPrompt = row.prompt;
+      assetType = null;
+      system = promptSystem(`视频/镜头风格约束：${tagText}`, profile);
+      source = `为以下可复用视频片段(clip)生成镜头级视频提示词。基于片段事实并遵循项目视频风格；不得输出对白正文、字幕、水印或解释。\n${stableJson(pickAsset(row))}`;
+    } else if (row.type === "audio") {
+      // audio = 语音/音效资产；落点 assets.prompt。无视觉风格小节，由全局
+      // style_skill 节点承载项目身份；voiceId 仅作绑定审计，不写入正文。
+      const profile = audioPromptProfile();
+      add("target", "assets", "required", pickAsset(row), ["emit", "validate"], "音频事实");
+      add("target_profile", "model:audio", "required", profile, ["format"], "音频提示词格式");
+      if (row.voiceId)
+        add(
+          "voice_binding",
+          "assets.voiceId",
+          "optional",
+          row.voiceId,
+          ["bind", "audit"],
+          "已绑定音色",
+        );
+      currentPrompt = row.prompt;
+      assetType = null;
+      system = promptSystem(
+        "为语音/音效合成生成描述：刻画音色、情绪、语气、节奏或音效特征。",
+        profile,
+      );
+      // 绑定的 voiceId 仅作审计（voice_binding 节点），不进入 LLM 生成正文。
+      source = `为以下音频资产生成语音/音效提示词。描述音色、情绪、语气或音效特征；不得输出台词正文、字幕或解释。\n${stableJson(pickAsset(row))}`;
+    } else {
       throw new PromptGenerationError("prompt_target_unsupported", "该资产类型不支持生成提示词。");
     }
-    const section = extractArtManualSection(
-      style.pack,
-      row.type as "character" | "scene" | "prop",
-      false,
-    );
-    if (!section)
-      throw new PromptGenerationError(
-        "prompt_style_section_missing",
-        "风格 Skill 缺少该基础资产的小节。",
-      );
-    const profile = imagePromptProfile(db, projectId);
-    add("target", "assets", "required", pickAsset(row), ["emit", "validate"], "基础资产事实");
-    add(
-      "style_section",
-      `style:${row.type}`,
-      "required",
-      section,
-      ["constrain"],
-      "对象专属风格小节",
-    );
-    add("target_profile", "model:image", "required", profile, ["format"], "图片模型提示词能力");
-    currentPrompt = row.prompt;
-    assetType = row.type as "character" | "scene" | "prop";
-    system = promptSystem(section, profile);
-    source = `为以下可复用${row.type}资产生成图片提示词。不得加入任何剧集剧情、使用场景或衍生变化。\n${stableJson(pickAsset(row))}`;
   } else if (target.kind === "derived_asset") {
     const row = db
       .select()
@@ -584,6 +663,33 @@ export function resolveObjectPrompt(
     system = promptSystem(`${general.instructions}\n\n${styleSection}`, profile);
     const refsText = referenceMap.map((ref) => `${ref.token}=${ref.name}`).join("；");
     source = `只生成当前分镜的图片提示词，不得加入父剧本或其他镜头中当前行没有的事件。不得输出对白、字幕、水印、音乐或解释。关联对象必须在引用前缀和正文使用相同标记，正文不得用名称替代标记。\n引用映射：${refsText || "无"}\n当前分镜：${stableJson(storyboardFacts(row, desc))}\n同场连续性：${stableJson(siblings)}\n父剧本仅用于一致性校验：${stableJson({ content: episode.content, structured: episode.structured })}`;
+  } else if (target.kind === "image_flow") {
+    const row = db
+      .select()
+      .from(imageFlows)
+      .where(and(eq(imageFlows.projectId, projectId), eq(imageFlows.id, target.id)))
+      .get();
+    if (!row) throw new PromptGenerationError("prompt_target_not_found", "图片流不存在。");
+    const anchors = artStyleAnchors(db, projectId);
+    const profile = imagePromptProfile(db, projectId);
+    const facts = pickImageFlow(row);
+    add("target", "image_flows", "required", facts, ["emit", "validate"], "图片流事实");
+    add(
+      "style_anchor",
+      style.name,
+      "required",
+      anchors.positive ?? "",
+      ["constrain"],
+      "图片风格锚定",
+    );
+    add("target_profile", "model:image", "required", profile, ["format"], "图片模型提示词能力");
+    currentPrompt = row.prompt;
+    assetType = null;
+    system = promptSystem(
+      `图片风格锚定：${anchors.positive ?? ""}${row.styleNote ? `\n风格备注：${row.styleNote}` : ""}`,
+      profile,
+    );
+    source = `为以下图片流(image flow)生成图片提示词。结合参考图与用途并遵循项目图片风格；不得输出解释或 Markdown 围栏。\n${stableJson(facts)}`;
   } else {
     const row = db
       .select()
@@ -878,6 +984,11 @@ function writePrompt(db: MarkArtLandDb, projectId: string, target: Target, promp
       .set({ visualPrompt: prompt, updatedAt: now() })
       .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, target.id)))
       .run();
+  } else if (target.kind === "image_flow") {
+    db.update(imageFlows)
+      .set({ prompt })
+      .where(and(eq(imageFlows.projectId, projectId), eq(imageFlows.id, target.id)))
+      .run();
   }
 }
 
@@ -944,6 +1055,32 @@ function storyboardFacts(
 
 function pickAsset(row: typeof assets.$inferSelect) {
   return { id: row.id, type: row.type, name: row.name, description: row.description };
+}
+
+function pickImageFlow(row: typeof imageFlows.$inferSelect) {
+  return {
+    id: row.id,
+    name: row.name,
+    styleNote: row.styleNote,
+    aspectRatio: row.aspectRatio,
+    quality: row.quality,
+    referenceCount: Array.isArray(row.referenceImagePaths) ? row.referenceImagePaths.length : 0,
+    targetKind: row.targetKind ?? null,
+    targetId: row.targetId ?? null,
+  };
+}
+
+/** Static prompt profile for a clip asset — clip's consuming-model semantics are
+ * not yet finalized, so the profile carries only the project's delivery aspect.
+ * Keeps the dependency closure closable without a fragile external model lookup. */
+function clipPromptProfile(db: MarkArtLandDb, projectId: string) {
+  return { kind: "clip" as const, aspect: projectVideoRatio(db, projectId) };
+}
+
+/** Static prompt profile for an audio asset — voice/sfx prompts are plain text;
+ * no image/video model lookup applies. */
+function audioPromptProfile() {
+  return { kind: "audio" as const, format: "voice_or_sfx_description" };
 }
 
 function pickDerived(row: typeof derivedAssets.$inferSelect) {

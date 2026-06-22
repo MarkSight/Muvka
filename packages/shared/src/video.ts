@@ -1,6 +1,15 @@
 import { z } from "zod";
 import { GenerationState, VideoTrackReferenceKind } from "./enums.js";
 
+export const VideoCandidateState = z.enum([
+  ...GenerationState.options,
+  "remote_pending",
+  "abandoned_pending",
+  "expired",
+  "ignored",
+]);
+export type VideoCandidateState = z.infer<typeof VideoCandidateState>;
+
 export const VideoCandidateSchema = z.object({
   id: z.string(),
   trackId: z.string(),
@@ -8,7 +17,7 @@ export const VideoCandidateSchema = z.object({
   filePath: z.string().nullable().default(null),
   /** provider-side job id while generating */
   remoteJobId: z.string().nullable().default(null),
-  state: GenerationState.default("idle"),
+  state: VideoCandidateState.default("idle"),
   errorReason: z.string().nullable().default(null),
   durationSec: z.number().nonnegative().default(0),
   createdAt: z.number(),

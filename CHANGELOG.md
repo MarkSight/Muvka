@@ -11,6 +11,9 @@
 - 修复制作页拍摄计划生成期间错误显示 `<scriptPlan scriptEpisodeId="…">` 标签：Agent 文档实时镜像现在与最终持久化捕获使用相同的可见正文边界，遇到重复同类型标签时等待内层开标签完整到达后再剥离协议外壳，避免 token 分片把半截 XML 当正文发布；正常单层标签、首 token 前“生成中…”、失败隔离和最终数据库写入保持不变。设计见 `docs/designs/2026-06-22-agent-document-stream-tag-boundary-design.md`。
 - 修复无限画布属性栏重复显示提示词：删除与可编辑输入框并列的只读副本，只保留支持资产提及高亮、编辑和保存的 `MentionTextarea`。同步移除仅供重复展示使用的画布资产目录派生状态；横向核查资产页、制作页与媒体预览后确认其提示词分别属于互斥编辑态、只读摘要或预览上下文，不存在同屏重复编辑展示。设计见 `docs/designs/2026-06-22-canvas-prompt-editor-single-surface-design.md`。
 - 修复制作页与画布页分集选择项显示为 `EP1 EP01` 的重复名称：两个页面统一复用分集选择组件，只显示记录中的正式名称，名称为空时才按分集号回退为两位 EP 名称；分集 ID、查询、排序与切换逻辑保持不变。设计见 `docs/designs/2026-06-22-episode-selector-label-design.md`。
+- 统一提示词注入链，收编标准服务此前主动排除的全部入口（改变 `docs/designs/2026-06-22-unified-prompt-authoring-design.md` 的范围决策）：Agent 新建基础资产、衍生资产、分镜后自动经标准服务授权提示词，首次产物即注入项目风格小节、模型 profile 与有序 `@图N` 引用闭包（修复「风格没注入、首次裸描述」）；视频轨道在确定性五格式层之前新增 LLM 叙事合成层，基于有序分镜 `videoDesc`、时长、资产与项目视频风格合成连贯故事情节（修复「视频不讲故事、剧本白写」，叙事失败即任务失败不降级）；多轨批量视频与单轨统一走 `enqueueObjectPromptGeneration` 的依赖闭包、指纹覆盖保护与启用校验，单轨失败隔离不影响整批（修复批量绕过）；`clip`/`audio`（`assets.type`）与 `image_flow` 全部纳入标准服务分类与生成，杜绝「有 prompt 字段无注入链」的静默漏点。新增覆盖测试锁定 clip/audio/image_flow 闭包、首次创建自动注入与 skill 引用契约。设计见 `docs/designs/2026-06-22-prompt-injection-chain-unification-design.md`。
+- 完成视频远端结果回收：本地轮询超时、取消或进程重启不再等同于外部视频 API 失败；视频候选现在持久化远端任务 ID、provider/model、远端状态、回收状态、提交/轮询时间和输入指纹，独立 recovery loop 可按远端 ID 继续查询并把晚到成功结果保存为候选。无已选候选且输入未变化时自动选中；已有更新候选、取消后晚到或输入变化时只保留为未选候选，避免覆盖用户后来选择。取消清理不再删除已提交远端的候选，制作页/资产页补齐远端待回收、取消后待回收、过期和忽略状态文案。设计见 `docs/designs/2026-06-22-video-remote-result-recovery-design.md`，修复记录见 `docs/fixlog/20260622-视频远端结果超时回收.md`。
+- 修复批量生成的远端排队边界：generic async 图片/视频和内置视频 provider 现在都只在外部 API 返回远端任务 ID 后释放本地 provider 提交槽，并从该边界进入轮询超时窗口；本地排队和 payload 准备阶段不再被误算成远端生成等待。ComfyUI 既有 `/prompt` 返回 `prompt_id` 后释放槽行为保持不变。设计见 `docs/designs/2026-06-22-api-submission-timeout-boundary-design.md`。
 
 ## 2026-06-21
 

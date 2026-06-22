@@ -12,6 +12,7 @@ import {
 } from "@markartland/db";
 import { now } from "@markartland/shared";
 import type { TaskRow } from "@markartland/tasks";
+import { isNotNull, isNull } from "drizzle-orm";
 
 export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): void {
   if (task.state !== "cancelled") return;
@@ -80,12 +81,30 @@ export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): 
           ),
         )
         .run();
+      db.update(videoCandidates)
+        .set({
+          state: "abandoned_pending",
+          remoteState: "running",
+          recoveryState: "pending",
+          errorReason: "Local task was cancelled after the remote API accepted the video job.",
+          recoverAfter: timestamp,
+        })
+        .where(
+          and(
+            eq(videoCandidates.projectId, task.projectId),
+            eq(videoCandidates.trackId, id),
+            eq(videoCandidates.state, "generating"),
+            isNotNull(videoCandidates.remoteJobId),
+          ),
+        )
+        .run();
       db.delete(videoCandidates)
         .where(
           and(
             eq(videoCandidates.projectId, task.projectId),
             eq(videoCandidates.trackId, id),
             eq(videoCandidates.state, "generating"),
+            isNull(videoCandidates.remoteJobId),
           ),
         )
         .run();

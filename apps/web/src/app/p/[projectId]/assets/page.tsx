@@ -871,6 +871,10 @@ function StateChip({ state }: { state: string }) {
     succeeded: "bg-emerald-900 text-emerald-300",
     failed: "bg-red-900 text-red-300",
     cancelled: "bg-zinc-800 text-zinc-500",
+    remote_pending: "bg-cyan-950 text-cyan-300",
+    abandoned_pending: "bg-violet-950 text-violet-300",
+    expired: "bg-zinc-800 text-zinc-400",
+    ignored: "bg-zinc-800 text-zinc-400",
   };
   const label = (t as Record<string, string>)[`state_${state}`] ?? state;
   return <span className={`chip ${colors[state] ?? colors.idle}`}>{label}</span>;

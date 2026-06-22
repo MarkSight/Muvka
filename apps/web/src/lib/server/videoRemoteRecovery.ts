@@ -1,0 +1,346 @@
+import { createHash } from "node:crypto";
+import {
+  type MarkArtLandDb,
+  and,
+  comfyApiFiles,
+  eq,
+  providerConfigs,
+  videoCandidates,
+  videoTracks,
+} from "@markartland/db";
+import {
+  BUILTIN_PROVIDERS,
+  createAsyncJobTransport,
+  isVendorVideoTransport,
+  pollVendorVideoJob,
+} from "@markartland/providers";
+import type { ProviderConfig } from "@markartland/shared";
+import { now } from "@markartland/shared";
+import { desc, inArray, isNotNull } from "drizzle-orm";
+import { pollComfyJobResult } from "./comfyClient";
+import { storeRemoteAsset } from "./storage";
+
+type Candidate = typeof videoCandidates.$inferSelect;
+type Track = typeof videoTracks.$inferSelect;
+
+const RECOVERABLE_STATES = ["remote_pending", "abandoned_pending", "generating"];
+const RECOVERY_INTERVAL_MS = 30_000;
+
+export function videoTrackInputFingerprint(input: {
+  prompt: string;
+  durationSec: number;
+  model: string | null | undefined;
+}): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        prompt: input.prompt.trim(),
+        durationSec: input.durationSec,
+        model: input.model ?? "",
+      }),
+    )
+    .digest("hex");
+}
+
+export function markVideoRemoteSubmitted(
+  db: MarkArtLandDb,
+  input: {
+    candidateId: string;
+    taskId: string;
+    providerId: string;
+    model: string;
+    remoteJobId: string;
+    inputFingerprint: string;
+    timestamp?: number;
+  },
+): void {
+  const timestamp = input.timestamp ?? now();
+  db.update(videoCandidates)
+    .set({
+      taskId: input.taskId,
+      remoteProviderId: input.providerId,
+      remoteModel: input.model,
+      remoteJobId: input.remoteJobId,
+      remoteState: "running",
+      recoveryState: "none",
+      remoteSubmittedAt: timestamp,
+      lastPolledAt: timestamp,
+      recoverAfter: null,
+      inputFingerprint: input.inputFingerprint,
+    })
+    .where(eq(videoCandidates.id, input.candidateId))
+    .run();
+}
+
+export function markVideoRemoteAwaitingRecovery(
+  db: MarkArtLandDb,
+  input: {
+    candidateId: string;
+    state: "remote_pending" | "abandoned_pending";
+    reason: string;
+    timestamp?: number;
+  },
+): void {
+  const timestamp = input.timestamp ?? now();
+  db.update(videoCandidates)
+    .set({
+      state: input.state,
+      remoteState: "running",
+      recoveryState: "pending",
+      errorReason: input.reason,
+      recoverAfter: timestamp,
+    })
+    .where(eq(videoCandidates.id, input.candidateId))
+    .run();
+}
+
+export interface VideoRemoteRecoveryResult {
+  checked: number;
+  recovered: number;
+  pending: number;
+  failed: number;
+  blocked: number;
+  ignored: number;
+}
+
+export async function recoverVideoRemoteResults(
+  db: MarkArtLandDb,
+  options: {
+    nowMs?: number;
+    limit?: number;
+    onCandidateChange?: (event: { projectId: string; trackId: string }) => void;
+  } = {},
+): Promise<VideoRemoteRecoveryResult> {
+  const timestamp = options.nowMs ?? now();
+  const rows = db
+    .select()
+    .from(videoCandidates)
+    .where(
+      and(
+        isNotNull(videoCandidates.remoteJobId),
+        inArray(videoCandidates.state, RECOVERABLE_STATES),
+      ),
+    )
+    .all()
+    .filter((row) => row.recoverAfter == null || row.recoverAfter <= timestamp)
+    .slice(0, options.limit ?? 25);
+
+  const result: VideoRemoteRecoveryResult = {
+    checked: rows.length,
+    recovered: 0,
+    pending: 0,
+    failed: 0,
+    blocked: 0,
+    ignored: 0,
+  };
+
+  for (const row of rows) {
+    const outcome = await recoverOneVideoCandidate(db, row, timestamp);
+    result[outcome] += 1;
+    if (outcome !== "pending") {
+      options.onCandidateChange?.({ projectId: row.projectId, trackId: row.trackId });
+    }
+  }
+  return result;
+}
+
+export function startVideoRemoteRecoveryLoop(
+  db: MarkArtLandDb,
+  options: {
+    intervalMs?: number;
+    onCandidateChange?: (event: { projectId: string; trackId: string }) => void;
+  } = {},
+): () => void {
+  const intervalMs = options.intervalMs ?? RECOVERY_INTERVAL_MS;
+  let stopped = false;
+  let running = false;
+  const tick = async () => {
+    if (stopped || running) return;
+    running = true;
+    try {
+      await recoverVideoRemoteResults(db, { onCandidateChange: options.onCandidateChange });
+    } catch (error) {
+      console.warn("[video-remote-recovery] recovery tick failed", error);
+    } finally {
+      running = false;
+      if (!stopped) setTimeout(tick, intervalMs);
+    }
+  };
+  setTimeout(tick, intervalMs);
+  return () => {
+    stopped = true;
+  };
+}
+
+async function recoverOneVideoCandidate(
+  db: MarkArtLandDb,
+  candidate: Candidate,
+  timestamp: number,
+): Promise<"recovered" | "pending" | "failed" | "blocked" | "ignored"> {
+  const track = db.select().from(videoTracks).where(eq(videoTracks.id, candidate.trackId)).get();
+  if (!track) {
+    db.update(videoCandidates)
+      .set({
+        state: "ignored",
+        recoveryState: "ignored",
+        errorReason: "Video track no longer exists; remote result ignored.",
+        lastPolledAt: timestamp,
+      })
+      .where(eq(videoCandidates.id, candidate.id))
+      .run();
+    return "ignored";
+  }
+
+  const providerId = candidate.remoteProviderId;
+  const remoteJobId = candidate.remoteJobId;
+  if (!providerId || !remoteJobId) {
+    blockCandidate(db, candidate.id, "Missing provider or remote job id.", timestamp);
+    return "blocked";
+  }
+  const polled = await pollRemoteCandidate(db, providerId, candidate.remoteModel, remoteJobId);
+  if (polled.state === "running") {
+    db.update(videoCandidates)
+      .set({
+        remoteState: "running",
+        recoveryState: "pending",
+        lastPolledAt: timestamp,
+        recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
+      })
+      .where(eq(videoCandidates.id, candidate.id))
+      .run();
+    return "pending";
+  }
+  if (polled.state !== "succeeded") {
+    db.update(videoCandidates)
+      .set({
+        state: polled.state === "expired" ? "expired" : "failed",
+        remoteState: polled.state,
+        recoveryState: polled.state === "expired" ? "ignored" : "recovered",
+        errorReason: polled.error ?? `Remote video job ${polled.state}`,
+        lastPolledAt: timestamp,
+      })
+      .where(eq(videoCandidates.id, candidate.id))
+      .run();
+    return "failed";
+  }
+  if (!polled.resultUrl) {
+    blockCandidate(db, candidate.id, "Remote video succeeded without a result URL.", timestamp);
+    return "blocked";
+  }
+
+  const filePath = await storeRemoteAsset(db, polled.resultUrl, "videos");
+  const currentFingerprint = videoTrackInputFingerprint({
+    prompt: track.prompt,
+    durationSec: track.durationSec,
+    model: track.model,
+  });
+  const staleInput =
+    !!candidate.inputFingerprint && candidate.inputFingerprint !== currentFingerprint;
+  const mayAutoSelect =
+    !track.selectedCandidateId && candidate.state !== "abandoned_pending" && !staleInput;
+
+  db.update(videoCandidates)
+    .set({
+      state: "succeeded",
+      filePath,
+      remoteState: "succeeded",
+      recoveryState: "recovered",
+      errorReason: staleInput ? "Recovered from an older prompt or model." : null,
+      lastPolledAt: timestamp,
+    })
+    .where(eq(videoCandidates.id, candidate.id))
+    .run();
+  if (mayAutoSelect) {
+    db.update(videoTracks)
+      .set({
+        state: "succeeded",
+        failureReason: null,
+        selectedCandidateId: candidate.id,
+        updatedAt: timestamp,
+      })
+      .where(eq(videoTracks.id, track.id))
+      .run();
+  }
+  return "recovered";
+}
+
+async function pollRemoteCandidate(
+  db: MarkArtLandDb,
+  providerId: string,
+  model: string | null,
+  remoteJobId: string,
+): Promise<{
+  state: "running" | "succeeded" | "failed" | "cancelled" | "expired";
+  resultUrl?: string;
+  error?: string;
+}> {
+  const def = BUILTIN_PROVIDERS.find((provider) => provider.id === providerId);
+  const config = db
+    .select()
+    .from(providerConfigs)
+    .where(and(eq(providerConfigs.providerId, providerId), eq(providerConfigs.enabled, true)))
+    .get();
+  if (!def || !config) {
+    return { state: "failed", error: "Provider is not enabled for remote recovery." };
+  }
+  const providerConfig = {
+    ...config,
+    lastTestAt: null,
+    lastTestOk: null,
+  } satisfies ProviderConfig;
+  if (def.transport === "generic_async_job") {
+    return createAsyncJobTransport(def, providerConfig).poll(remoteJobId);
+  }
+  if (isVendorVideoTransport(def.transport)) {
+    return pollVendorVideoJob(def.transport, def, providerConfig, remoteJobId);
+  }
+  if (def.transport === "comfyui") {
+    const workflow = resolveComfyWorkflowForRecovery(db, model);
+    return pollComfyJobResult(
+      providerConfig.inputValues.baseUrl || def.endpoints.baseUrl,
+      workflow.json,
+      remoteJobId,
+    );
+  }
+  return { state: "failed", error: "Provider transport is not recoverable." };
+}
+
+function blockCandidate(
+  db: MarkArtLandDb,
+  candidateId: string,
+  reason: string,
+  timestamp: number,
+): void {
+  db.update(videoCandidates)
+    .set({
+      recoveryState: "blocked",
+      errorReason: reason,
+      lastPolledAt: timestamp,
+      recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
+    })
+    .where(eq(videoCandidates.id, candidateId))
+    .run();
+}
+
+function resolveComfyWorkflowForRecovery(
+  db: MarkArtLandDb,
+  modelRef?: string | null,
+): { json: string } {
+  const workflowFileId = modelRef?.match(/^comfyui-video:(.+)$/)?.[1];
+  if (workflowFileId) {
+    const selected = db
+      .select({ json: comfyApiFiles.json })
+      .from(comfyApiFiles)
+      .where(eq(comfyApiFiles.id, workflowFileId))
+      .get();
+    if (selected) return selected;
+  }
+  const latest = db
+    .select({ json: comfyApiFiles.json })
+    .from(comfyApiFiles)
+    .where(eq(comfyApiFiles.kind, "video"))
+    .orderBy(desc(comfyApiFiles.createdAt))
+    .get();
+  if (!latest) throw new Error("No ComfyUI video workflow registered for remote recovery.");
+  return latest;
+}

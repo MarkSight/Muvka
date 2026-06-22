@@ -1,6 +1,12 @@
 import { z } from "zod";
 
-export const PromptTargetKind = z.enum(["asset", "derived_asset", "storyboard", "video_track"]);
+export const PromptTargetKind = z.enum([
+  "asset",
+  "derived_asset",
+  "storyboard",
+  "video_track",
+  "image_flow",
+]);
 export type PromptTargetKind = z.infer<typeof PromptTargetKind>;
 
 export const PromptGenerationMode = z.enum(["generate", "regenerate"]);

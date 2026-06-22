@@ -1,3 +1,4 @@
+import type { ProviderConfig } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import {
@@ -6,6 +7,7 @@ import {
   buildViduRequest,
   buildWanBody,
   isVendorVideoTransport,
+  runVendorVideoJob,
 } from "../vendorVideo.js";
 
 const base = {
@@ -70,5 +72,52 @@ describe("vendor video body builders", () => {
     expect(vendorIds).toEqual(
       expect.arrayContaining(["seedance-volcengine", "hailuo-minimax", "vidu", "wan-dashscope"]),
     );
+  });
+
+  it("regression: reports vendor API submission after receiving the remote task id (2026-06-22)", async () => {
+    const def = BUILTIN_PROVIDERS.find((provider) => provider.id === "vidu");
+    if (!def) throw new Error("missing Vidu provider fixture");
+    const events: string[] = [];
+    const config: ProviderConfig = {
+      id: "cfg_vidu",
+      providerId: "vidu",
+      enabled: true,
+      inputValues: { apiKey: "key", baseUrl: "https://video.test" },
+      enabledModels: ["vidu-q1"],
+      concurrency: null,
+      rateLimitPerMin: null,
+      lastTestAt: null,
+      lastTestOk: null,
+    };
+
+    const fetchImpl = async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://video.test/text2video") {
+        events.push("submit");
+        return Response.json({ task_id: "remote-1" });
+      }
+      if (url === "https://video.test/tasks/remote-1/creations") {
+        events.push("poll");
+        return Response.json({
+          state: "success",
+          creations: [{ url: "https://cdn.test/out.mp4" }],
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    };
+
+    await expect(
+      runVendorVideoJob("vidu_video", def, config, base, {
+        fetchImpl: fetchImpl as typeof fetch,
+        pollIntervalMs: 1,
+        pollTimeoutMs: 100,
+        sleep: async () => {
+          events.push("sleep");
+        },
+        onSubmitted: (jobId) => events.push(`submitted:${jobId}`),
+      }),
+    ).resolves.toBe("https://cdn.test/out.mp4");
+
+    expect(events).toEqual(["submit", "submitted:remote-1", "sleep", "poll"]);
   });
 });

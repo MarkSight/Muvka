@@ -17,6 +17,41 @@ export interface AsyncJobTransport {
   poll(jobId: string): Promise<AsyncJobResult>;
 }
 
+export interface RunAsyncJobOptions {
+  signal?: AbortSignal;
+  onSubmitted?: (jobId: string) => void;
+  pollIntervalMs?: number;
+  pollTimeoutMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const DEFAULT_POLL_INTERVAL_MS = 2000;
+const DEFAULT_POLL_TIMEOUT_MS = 5 * 60_000;
+
+export async function runAsyncJobTransport(
+  transport: AsyncJobTransport,
+  payload: Record<string, unknown>,
+  options: RunAsyncJobOptions = {},
+): Promise<string> {
+  const { jobId } = await transport.submit(payload);
+  options.onSubmitted?.(jobId);
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const intervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+  const timeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (options.signal?.aborted) throw new Error("cancelled");
+    await sleep(intervalMs);
+    const result = await transport.poll(jobId);
+    if (result.state === "succeeded") {
+      if (!result.resultUrl) throw new Error("Provider reported success without a result URL");
+      return result.resultUrl;
+    }
+    if (result.state === "failed") throw new Error(result.error ?? "generation failed");
+  }
+  throw new Error(`Generation timed out after ${Math.round(timeoutMs / 60_000)} minutes`);
+}
+
 export function createAsyncJobTransport(
   def: ProviderDef,
   config: ProviderConfig,

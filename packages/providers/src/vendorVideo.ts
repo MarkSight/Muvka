@@ -35,9 +35,16 @@ export interface VideoJobParams {
 export interface VendorJobDeps {
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  onSubmitted?: (jobId: string) => void;
   pollIntervalMs?: number;
   pollTimeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
+}
+
+export interface VendorPollResult {
+  state: "running" | "succeeded" | "failed" | "cancelled" | "expired";
+  resultUrl?: string;
+  error?: string;
 }
 
 const DEFAULT_POLL_INTERVAL = 3000;
@@ -48,6 +55,7 @@ interface Resolved {
   apiKey: string;
   fetchImpl: typeof fetch;
   signal?: AbortSignal;
+  onSubmitted?: (jobId: string) => void;
   sleep: (ms: number) => Promise<void>;
   intervalMs: number;
   timeoutMs: number;
@@ -61,6 +69,7 @@ function resolve(def: ProviderDef, config: ProviderConfig, deps: VendorJobDeps):
     apiKey: (config.inputValues.apiKey ?? "").replace(/^Bearer\s+/i, "").trim(),
     fetchImpl: deps.fetchImpl ?? fetch,
     signal: deps.signal,
+    onSubmitted: deps.onSubmitted,
     sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     intervalMs: deps.pollIntervalMs ?? DEFAULT_POLL_INTERVAL,
     timeoutMs: deps.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT,
@@ -142,6 +151,7 @@ async function runSeedance(r: Resolved, p: VideoJobParams): Promise<string> {
   const created = await postJson(r, "/contents/generations/tasks", buildSeedanceBody(p), headers);
   const id = str(created.id);
   if (!id) throw new Error("Seedance: submit returned no task id");
+  r.onSubmitted?.(id);
   return pollUntil(r, async () => {
     const t = await getJson(r, `/contents/generations/tasks/${encodeURIComponent(id)}`, headers);
     const status = str(t.status);
@@ -178,6 +188,7 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
     throw new Error(`Hailuo: ${str(obj(created.base_resp).status_msg) ?? "submit failed"}`);
   const taskId = str(created.task_id);
   if (!taskId) throw new Error("Hailuo: submit returned no task id");
+  r.onSubmitted?.(taskId);
   const fileId = await pollUntil(r, async () => {
     const t = await getJson(
       r,
@@ -229,6 +240,7 @@ async function runVidu(r: Resolved, p: VideoJobParams): Promise<string> {
   const created = await postJson(r, path, body, headers);
   const id = str(created.task_id);
   if (!id) throw new Error("Vidu: submit returned no task id");
+  r.onSubmitted?.(id);
   return pollUntil(r, async () => {
     const t = await getJson(r, `/tasks/${encodeURIComponent(id)}/creations`, headers);
     const state = str(t.state);
@@ -274,6 +286,7 @@ async function runWan(r: Resolved, p: VideoJobParams): Promise<string> {
   );
   const id = str(obj(created.output).task_id);
   if (!id) throw new Error("Wan: submit returned no task id");
+  r.onSubmitted?.(id);
   const headers = { Authorization: `Bearer ${r.apiKey}` };
   return pollUntil(r, async () => {
     const t = await getJson(r, `/tasks/${encodeURIComponent(id)}`, headers);
@@ -292,6 +305,82 @@ const RUNNERS: Record<VendorVideoTransport, (r: Resolved, p: VideoJobParams) => 
   dashscope_video: runWan,
 };
 
+async function pollSeedance(r: Resolved, id: string): Promise<VendorPollResult> {
+  const t = await getJson(r, `/contents/generations/tasks/${encodeURIComponent(id)}`, {
+    Authorization: `Bearer ${r.apiKey}`,
+  });
+  const status = str(t.status);
+  if (status === "succeeded") {
+    return { state: "succeeded", resultUrl: str(obj(t.content).video_url) };
+  }
+  if (status === "failed") {
+    return { state: "failed", error: str(obj(t.error).message) ?? "Seedance task failed" };
+  }
+  if (status === "expired") return { state: "expired", error: "Seedance task expired" };
+  if (status === "cancelled") return { state: "cancelled", error: "Seedance task cancelled" };
+  return { state: "running" };
+}
+
+async function pollHailuo(r: Resolved, taskId: string): Promise<VendorPollResult> {
+  const headers = { Authorization: `Bearer ${r.apiKey}` };
+  const t = await getJson(
+    r,
+    `/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`,
+    headers,
+  );
+  const status = str(t.status);
+  if (status === "Success") {
+    const fileId = str(t.file_id);
+    if (!fileId) return { state: "failed", error: "Hailuo: success returned no file id" };
+    const file = await getJson(
+      r,
+      `/v1/files/retrieve?file_id=${encodeURIComponent(fileId)}`,
+      headers,
+    );
+    return { state: "succeeded", resultUrl: str(obj(file.file).download_url) };
+  }
+  if (status === "Fail") return { state: "failed", error: "Hailuo: video generation failed" };
+  return { state: "running" };
+}
+
+async function pollVidu(r: Resolved, id: string): Promise<VendorPollResult> {
+  const t = await getJson(r, `/tasks/${encodeURIComponent(id)}/creations`, {
+    Authorization: `Token ${r.apiKey}`,
+  });
+  const state = str(t.state);
+  if (state === "success") {
+    const creations = Array.isArray(t.creations) ? t.creations : [];
+    return { state: "succeeded", resultUrl: str(obj(creations[0]).url) };
+  }
+  if (state === "failed") return { state: "failed", error: "Vidu: video generation failed" };
+  return { state: "running" };
+}
+
+async function pollWan(r: Resolved, id: string): Promise<VendorPollResult> {
+  const t = await getJson(r, `/tasks/${encodeURIComponent(id)}`, {
+    Authorization: `Bearer ${r.apiKey}`,
+  });
+  const status = str(obj(t.output).task_status);
+  if (status === "SUCCEEDED")
+    return { state: "succeeded", resultUrl: str(obj(t.output).video_url) };
+  if (status === "FAILED") {
+    return { state: "failed", error: str(obj(t.output).message) ?? "Wan task failed" };
+  }
+  if (status === "CANCELED") return { state: "cancelled", error: "Wan task cancelled" };
+  if (status === "UNKNOWN") return { state: "expired", error: "Wan task status unknown" };
+  return { state: "running" };
+}
+
+const POLLERS: Record<
+  VendorVideoTransport,
+  (r: Resolved, remoteJobId: string) => Promise<VendorPollResult>
+> = {
+  seedance_ark: pollSeedance,
+  minimax_video: pollHailuo,
+  vidu_video: pollVidu,
+  dashscope_video: pollWan,
+};
+
 export function isVendorVideoTransport(t: string): t is VendorVideoTransport {
   return t in RUNNERS;
 }
@@ -305,4 +394,15 @@ export function runVendorVideoJob(
   deps: VendorJobDeps = {},
 ): Promise<string> {
   return RUNNERS[transport](resolve(def, config, deps), params);
+}
+
+/** Poll an already-submitted vendor video job by remote id without re-submitting. */
+export function pollVendorVideoJob(
+  transport: VendorVideoTransport,
+  def: ProviderDef,
+  config: ProviderConfig,
+  remoteJobId: string,
+  deps: Pick<VendorJobDeps, "fetchImpl" | "signal"> = {},
+): Promise<VendorPollResult> {
+  return POLLERS[transport](resolve(def, config, deps), remoteJobId);
 }

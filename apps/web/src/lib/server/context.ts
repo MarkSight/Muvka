@@ -1,4 +1,5 @@
 import { type MarkArtLandDb, createDb, runMigrations } from "@markartland/db";
+import { projectChange } from "@markartland/shared";
 import { TaskCenter } from "@markartland/tasks";
 import { startBackgroundWarmup } from "./backgroundWarmup";
 import { repairInvalidDefaultModelBindings } from "./defaultModels";
@@ -7,6 +8,7 @@ import { publishProjectChanges } from "./projectChangeEvents";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
 import { applyTaskCancellationEffects } from "./taskCancellationEffects";
 import { taskProjectChanges } from "./taskProjectChanges";
+import { startVideoRemoteRecoveryLoop } from "./videoRemoteRecovery";
 import { registerWorkers } from "./workers";
 
 /**
@@ -55,6 +57,22 @@ export function serverContext(): ServerContext {
   registerWorkers(db, taskCenter);
   measured("startup:task-center", () => taskCenter.start());
   measured("startup:health-loop", () => startHealthLoop(db));
+  if (!process.env.VITEST) {
+    measured("startup:video-remote-recovery", () =>
+      startVideoRemoteRecoveryLoop(db, {
+        onCandidateChange: (event) =>
+          publishProjectChanges({
+            projectId: event.projectId,
+            changes: [
+              projectChange("video_tracks", {
+                projectId: event.projectId,
+                objectId: event.trackId,
+              }),
+            ],
+          }),
+      }),
+    );
+  }
   if (!process.env.VITEST) startBackgroundWarmup(db);
 
   globalRef.__markartland = { db, taskCenter };

@@ -7,6 +7,8 @@ import {
   deleteStoryboardRows,
   deleteVideoTrackRows,
 } from "@/lib/server/mediaMutations";
+import { autoEnqueueObjectPrompt } from "@/lib/server/promptGeneration";
+import type { PromptTargetKind } from "@markartland/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -43,10 +45,31 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const parsed = CreateBody.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   try {
-    const { db } = serverContext();
-    return NextResponse.json(createConnectedCanvasNode(db, { projectId, ...parsed.data }), {
-      status: 201,
-    });
+    const { db, taskCenter } = serverContext();
+    const created = createConnectedCanvasNode(db, { projectId, ...parsed.data });
+    // First-creation injection: a canvas-created derived asset copies the base
+    // prompt and a canvas-created storyboard/track starts blank — route each new
+    // authored object through the standard service so its prompt gets the style
+    // section and reference closure. Best-effort; runs after the create txn
+    // commits so it never rolls the node creation back.
+    const targetKind: PromptTargetKind | null =
+      created.nodeKind === "derived"
+        ? "derived_asset"
+        : created.nodeKind === "track"
+          ? "video_track"
+          : created.nodeKind === "storyboard"
+            ? "storyboard"
+            : null;
+    if (targetKind) {
+      autoEnqueueObjectPrompt(
+        db,
+        taskCenter,
+        projectId,
+        { kind: targetKind, id: created.nodeId },
+        { hasPrompt: created.nodeKind === "derived" },
+      );
+    }
+    return NextResponse.json(created, { status: 201 });
   } catch (error) {
     if (error instanceof CanvasNodeCreationError) {
       return NextResponse.json(

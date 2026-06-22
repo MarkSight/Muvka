@@ -193,3 +193,33 @@ export async function runComfyJob(
   const ref = await pollHistory(baseUrl, promptId, mapping.outputNodeId, signal);
   return comfyViewUrl(baseUrl, ref);
 }
+
+export async function pollComfyJobResult(
+  baseUrl: string,
+  workflowJson: string,
+  promptId: string,
+  signal?: AbortSignal,
+): Promise<{ state: "running" | "succeeded" | "failed"; resultUrl?: string; error?: string }> {
+  if (!baseUrl) throw new Error("ComfyUI base URL is not configured");
+  let graph: ComfyGraph;
+  try {
+    graph = JSON.parse(workflowJson) as ComfyGraph;
+  } catch {
+    throw new Error("Stored ComfyUI workflow is not valid JSON");
+  }
+  const mapping = analyzeComfyWorkflow(graph);
+  throwIfAborted(signal);
+  const res = await fetch(`${trimBase(baseUrl)}/history/${encodeURIComponent(promptId)}`, {
+    signal,
+  });
+  if (!res.ok) return { state: "running" };
+  const history = (await res.json()) as Record<string, unknown>;
+  const entry = history[promptId] as { status?: { status_str?: string } } | undefined;
+  if (!entry) return { state: "running" };
+  if (entry.status?.status_str === "error") {
+    return { state: "failed", error: "ComfyUI generation failed" };
+  }
+  const ref = extractComfyOutput(history, promptId, mapping.outputNodeId);
+  if (!ref) return { state: "running" };
+  return { state: "succeeded", resultUrl: comfyViewUrl(baseUrl, ref) };
+}

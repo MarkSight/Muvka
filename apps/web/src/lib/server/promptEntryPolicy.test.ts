@@ -22,6 +22,27 @@ describe("单对象提示词入口 policy tripwire", () => {
     }
   });
 
+  it("批量视频提示词不再绕过标准服务创建 video_prompt_generation 任务", () => {
+    const source = read("src/app/api/projects/[projectId]/tracks/prompt/route.ts");
+    // 单轨与批量都必须走 enqueueObjectPromptGeneration（依赖闭包 + 指纹 + 启用校验）；
+    // 退役的旁路 task 类型不得再被创建。
+    expect(source).toContain("enqueueObjectPromptGeneration");
+    expect(source).not.toContain("video_prompt_generation");
+  });
+
+  it("所有首次创建对象的入口都经标准服务注入提示词（autoEnqueueObjectPrompt）", () => {
+    // 每个会新建带 prompt 字段对象的 owner 都必须把首次产物交给标准服务授权，
+    // 否则风格注入会在该入口静默缺失（gap #2/#3/#4 的复发面）。
+    const owners = [
+      "src/lib/server/agent.ts", // write_project_state: 资产/衍生/分镜
+      "src/lib/server/workers.ts", // asset_extraction worker
+      "src/app/api/projects/[projectId]/canvas/node/route.ts", // 画布建节点
+    ];
+    for (const path of owners) {
+      expect(read(path)).toContain("autoEnqueueObjectPrompt");
+    }
+  });
+
   it("制作页和无限画布的单对象动作都请求标准 API", () => {
     const production = read("src/app/p/[projectId]/production/page.tsx");
     const canvas = read("src/components/canvas/InfiniteCanvas.tsx");

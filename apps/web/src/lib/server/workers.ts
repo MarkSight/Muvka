@@ -34,6 +34,7 @@ import {
   isVendorVideoTransport,
   matchVoice,
   project,
+  runAsyncJobTransport,
   runVendorVideoJob,
   specializeDefForModel,
 } from "@markartland/providers";
@@ -85,7 +86,11 @@ import {
   synopsisNeedsCompression,
 } from "./novelMemory";
 import { replaceChapterEventsForChapter, selectChapterEventsInStoryOrder } from "./novelOrdering";
-import { recordPromptGenerationFailure, runObjectPromptGeneration } from "./promptGeneration";
+import {
+  autoEnqueueObjectPrompt,
+  recordPromptGenerationFailure,
+  runObjectPromptGeneration,
+} from "./promptGeneration";
 import {
   type GenerationTargetKind,
   buildGenerationEnvelope,
@@ -96,6 +101,11 @@ import { storeBytes, storeRemoteAsset } from "./storage";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
 import { recordUnitUsage } from "./usage";
+import {
+  markVideoRemoteAwaitingRecovery,
+  markVideoRemoteSubmitted,
+  videoTrackInputFingerprint,
+} from "./videoRemoteRecovery";
 
 /**
  * Task-center workers. This is the missing half of the execution chain:
@@ -120,7 +130,7 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
     runChapterEventExtraction(db, task, signal),
   );
   taskCenter.registerWorker("asset_extraction", (task, signal) =>
-    runAssetExtraction(db, task, signal),
+    runAssetExtraction(db, taskCenter, task, signal),
   );
   taskCenter.registerWorker("prompt_generation", async (task) => {
     try {
@@ -133,20 +143,27 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
     }
   });
   taskCenter.registerWorker("asset_image_generation", (task, signal, controls) =>
-    runImageGeneration(db, task, "asset", signal, controls.releaseSchedulingSlot),
+    runImageGeneration(db, task, "asset", signal, () => controls.releaseSchedulingSlot()),
   );
   taskCenter.registerWorker("derived_asset_generation", (task, signal, controls) =>
-    runImageGeneration(db, task, "derived_asset", signal, controls.releaseSchedulingSlot),
+    runImageGeneration(db, task, "derived_asset", signal, () => controls.releaseSchedulingSlot()),
   );
   taskCenter.registerWorker("storyboard_image_generation", (task, signal, controls) =>
-    runImageGeneration(db, task, "storyboard", signal, controls.releaseSchedulingSlot),
+    runImageGeneration(db, task, "storyboard", signal, () => controls.releaseSchedulingSlot()),
   );
   taskCenter.registerWorker("image_flow_generation", (task, signal, controls) =>
-    runImageGeneration(db, task, "image_flow", signal, controls.releaseSchedulingSlot),
+    runImageGeneration(db, task, "image_flow", signal, () => controls.releaseSchedulingSlot()),
   );
   taskCenter.registerWorker("video_generation", (task, signal, controls) =>
-    runVideoGeneration(db, task, signal, controls.releaseSchedulingSlot),
+    runVideoGeneration(db, task, signal, () => controls.releaseSchedulingSlot()),
   );
+  // RETIRED entry — no code creates `video_prompt_generation` anymore; the
+  // `tracks/prompt` route routes every track (single or batch) through the
+  // guarded standard `prompt_generation` service. Kept ONLY so a task persisted
+  // by an older build still drains on restart. Do NOT enqueue new tasks of this
+  // type — use `enqueueObjectPromptGeneration` so the dependency closure,
+  // fingerprint overwrite protection and enabled-skill checks apply (the
+  // promptEntryPolicy tripwire enforces the route no longer creates it).
   taskCenter.registerWorker("video_prompt_generation", (task) =>
     runVideoPromptGeneration(db, task),
   );
@@ -1077,6 +1094,7 @@ const EXTRACTION_SOURCE_LIMIT = 12_000;
  */
 async function runAssetExtraction(
   db: MarkArtLandDb,
+  taskCenter: TaskCenter,
   task: TaskRow,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -1174,6 +1192,7 @@ async function runAssetExtraction(
         .map((a) => [a.name, a.id]),
     );
     const timestamp = now();
+    const createdAssetIds: string[] = [];
     for (const row of rows) {
       const name = String(row.name ?? "").trim();
       const type = String(row.type ?? "");
@@ -1200,6 +1219,7 @@ async function runAssetExtraction(
           })
           .run();
         existing.set(name, assetId);
+        createdAssetIds.push(assetId);
       }
 
       // Episode usage joins — also for assets that already existed.
@@ -1224,6 +1244,21 @@ async function runAssetExtraction(
           .onConflictDoNothing()
           .run();
       }
+    }
+    // First-creation injection (design gap #2): the deterministic
+    // compileAssetImagePrompt above only scaffolds structure — it carries no
+    // project style section. Route every newly extracted asset through the
+    // standard service so its stored prompt gets the style section, model
+    // profile and validation. Best-effort: a missing style skill must not fail
+    // the extraction (the assets still exist; the user can regenerate later).
+    for (const assetId of createdAssetIds) {
+      autoEnqueueObjectPrompt(
+        db,
+        taskCenter,
+        task.projectId,
+        { kind: "asset", id: assetId },
+        { hasPrompt: true },
+      );
     }
     markExtract("succeeded", null);
     generationStream.finish(task.projectId, streamKey);
@@ -1338,13 +1373,11 @@ function resolveJobProvider(
   return first;
 }
 
-const POLL_INTERVAL_MS = 2000;
-const POLL_TIMEOUT_MS = 5 * 60_000;
-
 async function submitAndPoll(
   resolved: ResolvedJobProvider,
   payload: Record<string, unknown>,
   signal?: AbortSignal,
+  onProviderSubmitted?: (remoteJobId: string) => void,
 ): Promise<string> {
   if (resolved.def.transport === "comfyui") {
     throw new Error(
@@ -1359,19 +1392,7 @@ async function submitAndPoll(
     lastTestAt: null,
     lastTestOk: null,
   });
-  const { jobId } = await transport.submit(payload);
-  const deadline = Date.now() + POLL_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    if (signal?.aborted) throw new Error("cancelled");
-    await sleep(POLL_INTERVAL_MS);
-    const result = await transport.poll(jobId);
-    if (result.state === "succeeded") {
-      if (!result.resultUrl) throw new Error("Provider reported success without a result URL");
-      return result.resultUrl;
-    }
-    if (result.state === "failed") throw new Error(result.error ?? "generation failed");
-  }
-  throw new Error("Generation timed out after 5 minutes");
+  return runAsyncJobTransport(transport, payload, { signal, onSubmitted: onProviderSubmitted });
 }
 
 /**
@@ -1454,6 +1475,7 @@ async function dispatchVendorVideo(
   resolved: ResolvedJobProvider,
   intent: GenerationIntent,
   signal?: AbortSignal,
+  onProviderSubmitted?: (remoteJobId: string) => void,
 ): Promise<string> {
   const model = resolved.def.models.find(
     (m): m is Extract<ModelDef, { kind: "video" }> =>
@@ -1482,7 +1504,7 @@ async function dispatchVendorVideo(
     resolved.def,
     { ...resolved.config, lastTestAt: null, lastTestOk: null },
     params,
-    { signal },
+    { signal, onSubmitted: onProviderSubmitted },
   );
 }
 
@@ -1492,11 +1514,11 @@ async function dispatchJob(
   kind: "image" | "video",
   intent: GenerationIntent,
   signal?: AbortSignal,
-  onProviderSubmitted?: () => void,
+  onProviderSubmitted?: (remoteJobId: string) => void,
 ): Promise<string> {
   const providerIntent = materializeIntentForProvider(intent);
   if (isVendorVideoTransport(resolved.def.transport)) {
-    const url = await dispatchVendorVideo(resolved, providerIntent, signal);
+    const url = await dispatchVendorVideo(resolved, providerIntent, signal, onProviderSubmitted);
     return storeRemoteAsset(db, url, "videos", signal);
   }
   const remoteUrl =
@@ -1508,7 +1530,12 @@ async function dispatchJob(
           signal,
           onProviderSubmitted,
         )
-      : await submitAndPoll(resolved, buildJobPayload(resolved, kind, providerIntent), signal);
+      : await submitAndPoll(
+          resolved,
+          buildJobPayload(resolved, kind, providerIntent),
+          signal,
+          onProviderSubmitted,
+        );
   // Pull the result off the remote server into local object storage so previews
   // never depend on the provider staying up. Already-local paths pass through.
   return storeRemoteAsset(db, remoteUrl, kind === "video" ? "videos" : "images", signal);
@@ -1532,7 +1559,7 @@ async function runImageGeneration(
   task: TaskRow,
   targetKind: ImageTargetKind,
   signal?: AbortSignal,
-  onProviderSubmitted?: () => void,
+  onProviderSubmitted?: (remoteJobId: string) => void,
 ): Promise<void> {
   const id = task.relatedObject?.id;
   if (!id) throw new Error("Task has no related object");
@@ -1775,7 +1802,7 @@ async function runVideoGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
   signal?: AbortSignal,
-  onProviderSubmitted?: () => void,
+  onProviderSubmitted?: (remoteJobId: string) => void,
 ): Promise<void> {
   const trackId = task.relatedObject?.id;
   if (!trackId) throw new Error("Task has no related video track");
@@ -1795,6 +1822,7 @@ async function runVideoGeneration(
       id: candidateId,
       trackId,
       projectId: task.projectId,
+      taskId: task.id,
       state: "generating",
       durationSec: track.durationSec,
       createdAt: now(),
@@ -1803,6 +1831,12 @@ async function runVideoGeneration(
 
   try {
     const resolved = resolveJobProvider(db, "video", task.model ?? track.model);
+    const modelRef = task.model ?? track.model ?? resolved.modelName;
+    const inputFingerprint = videoTrackInputFingerprint({
+      prompt: track.prompt,
+      durationSec: track.durationSec,
+      model: modelRef,
+    });
     // Normalized track references first (ordered, deduplicated); legacy
     // direct keyframe fields only when no references exist yet.
     let images = resolveTrackReferenceImages(db, trackId);
@@ -1820,10 +1854,28 @@ async function runVideoGeneration(
       aspect: envelope.aspect,
       resolution: envelope.resolution,
     });
-    const resultUrl = await dispatchJob(db, resolved, "video", intent, signal, onProviderSubmitted);
+    let remoteSubmitted = false;
+    const resultUrl = await dispatchJob(db, resolved, "video", intent, signal, (remoteJobId) => {
+      remoteSubmitted = true;
+      markVideoRemoteSubmitted(db, {
+        candidateId,
+        taskId: task.id,
+        providerId: resolved.def.id,
+        model: modelRef,
+        remoteJobId,
+        inputFingerprint,
+      });
+      onProviderSubmitted?.(remoteJobId);
+    });
 
     db.update(videoCandidates)
-      .set({ state: "succeeded", filePath: resultUrl })
+      .set({
+        state: "succeeded",
+        filePath: resultUrl,
+        remoteState: remoteSubmitted ? "succeeded" : null,
+        recoveryState: "none",
+        errorReason: null,
+      })
       .where(eq(videoCandidates.id, candidateId))
       .run();
     db.update(videoTracks)
@@ -1844,8 +1896,21 @@ async function runVideoGeneration(
       units: track.durationSec,
     });
   } catch (err) {
+    const currentCandidate = db
+      .select({ remoteJobId: videoCandidates.remoteJobId })
+      .from(videoCandidates)
+      .where(eq(videoCandidates.id, candidateId))
+      .get();
     if (signal?.aborted) {
-      db.delete(videoCandidates).where(eq(videoCandidates.id, candidateId)).run();
+      if (currentCandidate?.remoteJobId) {
+        markVideoRemoteAwaitingRecovery(db, {
+          candidateId,
+          state: "abandoned_pending",
+          reason: "Local task was cancelled after the remote API accepted the video job.",
+        });
+      } else {
+        db.delete(videoCandidates).where(eq(videoCandidates.id, candidateId)).run();
+      }
       db.update(videoTracks)
         .set({ state: "idle", failureReason: null, updatedAt: now() })
         .where(eq(videoTracks.id, trackId))
@@ -1853,10 +1918,18 @@ async function runVideoGeneration(
       throw err;
     }
     const reason = err instanceof Error ? err.message : String(err);
-    db.update(videoCandidates)
-      .set({ state: "failed", errorReason: reason })
-      .where(eq(videoCandidates.id, candidateId))
-      .run();
+    if (currentCandidate?.remoteJobId && /timed out/i.test(reason)) {
+      markVideoRemoteAwaitingRecovery(db, {
+        candidateId,
+        state: "remote_pending",
+        reason,
+      });
+    } else {
+      db.update(videoCandidates)
+        .set({ state: "failed", errorReason: reason, remoteState: "failed" })
+        .where(eq(videoCandidates.id, candidateId))
+        .run();
+    }
     db.update(videoTracks)
       .set({ state: "failed", failureReason: reason, updatedAt: now() })
       .where(eq(videoTracks.id, trackId))
@@ -1935,7 +2008,7 @@ async function runVideoPromptGeneration(db: MarkArtLandDb, task: TaskRow): Promi
     .where(eq(videoTracks.id, trackId))
     .run();
   try {
-    buildTrackVideoPrompt(db, task, track);
+    await buildTrackVideoPrompt(db, task, track);
     db.update(videoTracks)
       .set({ state: "idle", failureReason: null, updatedAt: now() })
       .where(eq(videoTracks.id, trackId))
@@ -1953,14 +2026,85 @@ async function runVideoPromptGeneration(db: MarkArtLandDb, task: TaskRow): Promi
   }
 }
 
-/** Reformat a track's storyboard rows into a model-specific video prompt and
- * persist the gathered references. Pure data work — no LLM, no state changes
- * (the caller owns the track's busy/idle/failed state). */
-function buildTrackVideoPrompt(
+type TrackShotFact = {
+  desc: ReturnType<typeof VideoDescSchema.parse>;
+  assetNames: string[];
+  durationSec: number;
+};
+
+/** Formats that consume the LLM narrative layer. Every format is on by default;
+ * list a format here only to opt it out of narrative synthesis (none today). */
+function formatRequiresNarrative(_format: VideoPromptFormat): boolean {
+  return true;
+}
+
+/** Compact, story-relevant facts for one shot — structured fields only, never
+ * raw dialogue lines (no on-screen dialogue text leaks into the prompt). */
+function shotFactLine(index: number, fact: TrackShotFact): string {
+  const d = fact.desc;
+  const parts = [
+    fact.assetNames.length ? `subjects: ${fact.assetNames.join(", ")}` : "",
+    d.scene ? `scene: ${d.scene}` : "",
+    d.visual ? `visual: ${d.visual}` : "",
+    d.shotSize ? `shot: ${d.shotSize}` : "",
+    d.cameraMovement ? `camera: ${d.cameraMovement}` : "",
+    d.characterAction ? `action: ${d.characterAction}` : "",
+    d.emotion ? `emotion: ${d.emotion}` : "",
+    d.lighting ? `lighting: ${d.lighting}` : "",
+    d.soundEffects.length ? `sfx: ${d.soundEffects.join(", ")}` : "",
+  ].filter(Boolean);
+  return `Shot ${index + 1} (${fact.durationSec}s): ${parts.join("; ")}`;
+}
+
+/** Synthesize a coherent, fact-faithful narrative across a track's ordered
+ * shots, anchored to the project's video visual style. Uses the project text
+ * model; throws (does not degrade) when no text model is available or the model
+ * returns nothing — the deterministic format layer alone is the regression we
+ * are fixing, so a missing narrative must surface as a task failure. */
+async function synthesizeTrackNarrative(
+  db: MarkArtLandDb,
+  projectId: string,
+  input: { shots: TrackShotFact[]; styleText: string | null; totalDurationSec: number },
+): Promise<string> {
+  if (input.shots.length === 0) throw new Error("视频叙事合成缺少有序分镜事实");
+  const model = defaultTextModelName(db, projectId);
+  if (!model) throw new Error("视频叙事合成缺少可用文本模型，请先配置文本模型");
+
+  const system = [
+    "你是视频分镜叙事合成器。基于按顺序给出的分镜结构化事实，合成一段连贯、忠于事实的视频画面叙事，用于驱动视频模型。",
+    "硬规则：严格按分镜顺序串联；只使用所给事实，不得新增分镜没有的角色、道具或情节；不得输出对白/字幕正文、水印、音乐或解释；输出纯文本叙事，不要 Markdown 围栏。",
+  ].join("\n");
+  const facts = input.shots.map((shot, i) => shotFactLine(i, shot)).join("\n");
+  const messages: LlmCallInput["messages"] = [];
+  if (input.styleText)
+    messages.push({ role: "assistant", content: `视频视觉风格约束：${input.styleText}` });
+  messages.push({
+    role: "user",
+    content: `总时长约 ${input.totalDurationSec}s。按顺序合成连贯画面叙事：\n${facts}`,
+  });
+
+  const llm = buildRecordingLlmClient(db, projectId, "task:video_prompt:narrative");
+  const response = await llm.call({ system, messages, tools: [], model, purpose: "worker_text" });
+  const text = response.text
+    .trim()
+    .replace(/^```[^\n]*\n?|\n?```$/g, "")
+    .trim();
+  if (!text) throw new Error("视频叙事合成返回空文本");
+  return text;
+}
+
+/** Build a track's model-specific video prompt and persist gathered references.
+ * Two layers: (1) an LLM narrative-synthesis pass turns the ordered storyboard
+ * facts + project video style into a coherent, story-aware description (so the
+ * video carries the plot the script/storyboard produced — design gap #5); then
+ * (2) the deterministic per-row {@link buildVideoPrompt} format layer (the five
+ * VideoPromptFormat contracts) is preserved verbatim. The caller owns the
+ * track's busy/idle/failed state. */
+async function buildTrackVideoPrompt(
   db: MarkArtLandDb,
   task: TaskRow,
   track: typeof videoTracks.$inferSelect,
-): void {
+): Promise<void> {
   const trackId = track.id;
 
   // A track aggregates the ordered storyboard rows of its group; tracks
@@ -2011,6 +2155,7 @@ function buildTrackVideoPrompt(
   const segments: string[] = [];
   const referenceImagePaths: string[] = [];
   const referencedAssetIds: string[] = [];
+  const shotFacts: TrackShotFact[] = [];
   for (const row of rows) {
     const desc = VideoDescSchema.parse(row.videoDesc);
     const linkedAssetRefs =
@@ -2032,6 +2177,7 @@ function buildTrackVideoPrompt(
     for (const ref of storyboardReferenceMaterial(db, row.id).material) {
       if (!referenceImagePaths.includes(ref.value)) referenceImagePaths.push(ref.value);
     }
+    shotFacts.push({ desc, assetNames, durationSec: row.durationSec || durationSec });
     const built = buildVideoPrompt(format, {
       desc,
       assetNames,
@@ -2047,7 +2193,24 @@ function buildTrackVideoPrompt(
         : built.prompt,
     );
   }
-  const prompt = segments.join("\n");
+
+  // Layer 1: LLM narrative synthesis — give the video the plot the storyboard
+  // produced. On by default for every format (formatRequiresNarrative can opt a
+  // format out). A configuration ABSENCE (no text model) cleanly falls back to
+  // the deterministic format layer — video-only projects keep working. But once
+  // a text model IS configured, a synthesis FAILURE throws: we do not silently
+  // degrade a working setup back to plotless concatenation (design gap #5).
+  const narrative =
+    formatRequiresNarrative(format) && defaultTextModelName(db, task.projectId)
+      ? await synthesizeTrackNarrative(db, task.projectId, {
+          shots: shotFacts,
+          styleText: styleFragment ?? null,
+          totalDurationSec: durationSec,
+        })
+      : null;
+  const prompt = [narrative ? `Story: ${narrative}` : "", segments.join("\n")]
+    .filter(Boolean)
+    .join("\n\n");
 
   db.update(videoTracks)
     .set({

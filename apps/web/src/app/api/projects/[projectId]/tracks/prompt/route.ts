@@ -1,7 +1,9 @@
 import { serverContext } from "@/lib/server/context";
-import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
-import { enqueueObjectPromptGeneration } from "@/lib/server/promptGeneration";
+import {
+  PromptGenerationError,
+  enqueueObjectPromptGeneration,
+} from "@/lib/server/promptGeneration";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { videoTracks } from "@markartland/db";
 import { now } from "@markartland/shared";
@@ -15,9 +17,12 @@ const Body = z.object({
 });
 
 /**
- * Single or batch video-prompt generation — one task per track. The worker
- * reformats each track's storyboard rows into a model-specific video prompt;
- * it does not call an LLM. Run this before `tracks/generate`.
+ * Single or batch video-prompt generation — one task per track. Every track,
+ * batch or single, runs through the standard {@link enqueueObjectPromptGeneration}
+ * service so it gets the same dependency closure, fingerprint overwrite
+ * protection and enabled-skill checks. A single track failing its closure does
+ * not abort the rest of the batch; per-track failures are reported back.
+ * Run this before `tracks/generate`.
  */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
@@ -28,7 +33,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db, taskCenter } = serverContext();
-  const defaultModel = defaultModelRefForKind(db, projectId, "video");
   const rows = db
     .select({ id: videoTracks.id, order: videoTracks.order, model: videoTracks.model })
     .from(videoTracks)
@@ -36,29 +40,33 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     .all();
 
   const submission = emptyTaskSubmission();
+  const failures: Array<{ trackId: string; code: string; message: string }> = [];
   for (const row of rows) {
-    const result =
-      rows.length === 1
-        ? enqueueObjectPromptGeneration(db, taskCenter, projectId, {
-            target: { kind: "video_track", id: row.id },
-            mode: "regenerate",
-            authoringModel: null,
-          })
-        : taskCenter.createOrReuseActive({
-            projectId,
-            type: "video_prompt_generation",
-            relatedObject: { kind: "video_track", id: row.id },
-            model: parsed.data.model ?? row.model ?? defaultModel,
-            description: `Generate video prompt for track #${row.order + 1}`,
-          });
-    if (!result.reused) {
+    try {
+      const result = enqueueObjectPromptGeneration(db, taskCenter, projectId, {
+        target: { kind: "video_track", id: row.id },
+        mode: "regenerate",
+        authoringModel: null,
+      });
+      if (!result.reused) {
+        db.update(videoTracks)
+          .set({ state: "queued", failureReason: null, updatedAt: now() })
+          .where(eq(videoTracks.id, row.id))
+          .run();
+      }
+      addTaskSubmission(submission, result);
+    } catch (error) {
+      // Per-track isolation: one track's missing/invalid dependency closure must
+      // not abort the whole batch (design gap #6).
+      const code = error instanceof PromptGenerationError ? error.code : "prompt_generation_failed";
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push({ trackId: row.id, code, message });
       db.update(videoTracks)
-        .set({ state: "queued", failureReason: null, updatedAt: now() })
+        .set({ state: "failed", failureReason: message, updatedAt: now() })
         .where(eq(videoTracks.id, row.id))
         .run();
     }
-    addTaskSubmission(submission, result);
   }
 
-  return NextResponse.json(submission);
+  return NextResponse.json({ ...submission, failures });
 }
