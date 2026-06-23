@@ -34,6 +34,7 @@ import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { asc } from "drizzle-orm";
 import { compileAssetImagePrompt, promptLooksPolished } from "./assetPrompt";
 import { defaultModelRefForKind } from "./defaultModels";
+import { assertPromptPrerequisites } from "./flowGuardConfig";
 import { buildRecordingLlmClient, resolveTextLlm } from "./llm";
 import { skillSource } from "./skills";
 import {
@@ -202,6 +203,7 @@ export async function runObjectPromptGeneration(
       ? task.payload.dependencyFingerprint
       : undefined;
   const before = resolveObjectPrompt(db, task.projectId, target, task.model);
+  assertPromptPrerequisites(before);
   assertManifestClosed(before.manifest);
   // The ONE thing we must not clobber: a prompt independently AUTHORED for this
   // same object since enqueue. That is unrelated to dependency drift.

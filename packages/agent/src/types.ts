@@ -100,6 +100,25 @@ export interface SkillActivationOptions {
   completion?: "model_response" | "tool_commit";
 }
 
+export interface FlowGuardHook {
+  evaluateLlmCall(
+    input: LlmCallInput,
+    context: {
+      userText?: string | null;
+      invokedSkills?: Iterable<string>;
+      appliedRewriteRuleIds?: ReadonlySet<string>;
+    },
+  ):
+    | { action: "pass"; matchedRules: string[] }
+    | {
+        action: "rewrite";
+        matchedRules: string[];
+        injectedMessage: AgentMessage;
+        reasons: string[];
+      }
+    | { action: "block"; matchedRules: string[]; code: string; reasons: string[] };
+}
+
 /**
  * The agent reads/writes large creative content through this interface
  * instead of carrying it in the conversation — the heart of the

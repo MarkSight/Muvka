@@ -32,6 +32,8 @@ import { runToolLoop } from "./toolLoop.js";
 import type { ToolRegistry } from "./toolRegistry.js";
 import type {
   AgentMessage,
+  FlowGuardHook,
+  LlmCallInput,
   LlmClient,
   LlmPurpose,
   LlmResponse,
@@ -64,6 +66,8 @@ export interface SessionOptions {
   maxToolRounds?: number;
   /** Upper bound for one provider request so a hung local model cannot hold the session forever. */
   llmTimeoutMs?: number;
+  /** Optional configurable pre-send guard that can rewrite or block malformed task routing. */
+  flowGuard?: FlowGuardHook;
   onEvent?: (event: SessionEvent) => void;
 }
 
@@ -116,6 +120,7 @@ export class AgentSession {
   private readonly archiveChunk?: (markdown: string) => Promise<string>;
   private readonly maxToolRounds: number;
   private readonly llmTimeoutMs: number;
+  private readonly flowGuard?: FlowGuardHook;
   /**
    * Event sink. Mutable on purpose: the host attaches a per-request handler
    * to stream one turn (deltas, tool steps, usage) and detaches afterwards.
@@ -132,6 +137,8 @@ export class AgentSession {
   private turnScriptEpisodeId: string | null = null;
   private turnSignal?: AbortSignal;
   private turnBudget?: LlmExecutionBudget;
+  private turnInvokedSkills = new Set<string>();
+  private turnFlowGuardRewrites = new Set<string>();
   private stateReadCache = new Map<string, { fingerprint: string }>();
   private maintenance: { controller: AbortController; settled: Promise<void> } | null = null;
 
@@ -152,6 +159,7 @@ export class AgentSession {
     this.archiveChunk = opts.archiveChunk;
     this.maxToolRounds = opts.maxToolRounds ?? 24;
     this.llmTimeoutMs = opts.llmTimeoutMs ?? 300_000;
+    this.flowGuard = opts.flowGuard;
     this.onEvent = opts.onEvent;
 
     if (this.skills.index().length > 0 && !this.tools.get("invoke_skill")) {
@@ -254,6 +262,8 @@ export class AgentSession {
     this.turnUserText = userText;
     this.turnScriptEpisodeId = opts.scriptEpisodeId?.trim() || null;
     this.turnSignal = opts.signal;
+    this.turnInvokedSkills.clear();
+    this.turnFlowGuardRewrites.clear();
     this.messages.push({ role: "user", content: userText });
     this.emit({ type: "turn_started" });
 
@@ -458,6 +468,8 @@ export class AgentSession {
       this.turnScriptEpisodeId = null;
       this.turnSignal = undefined;
       this.turnBudget = undefined;
+      this.turnInvokedSkills.clear();
+      this.turnFlowGuardRewrites.clear();
       this.activeSkillOptions = undefined;
     }
   }
@@ -614,7 +626,7 @@ export class AgentSession {
         this.turnBudget,
       );
     }
-    const input = {
+    let input: LlmCallInput = {
       system: this.prompt.text,
       messages: applyCacheMarkers(messages),
       tools: forceNoTools ? [] : this.tools.serialize(this.activeSkillOptions?.tools),
@@ -623,6 +635,7 @@ export class AgentSession {
       abortSignal: timeout.signal,
       purpose,
     };
+    input = this.applyFlowGuard(input);
     let active = true;
     try {
       const providerCall =
@@ -781,6 +794,7 @@ export class AgentSession {
         this.pendingInjections.push({ instructions, task, options });
       },
       onSkillStarted: (skillName) => {
+        this.turnInvokedSkills.add(skillName);
         this.emit({ type: "skill_started", skillName });
       },
       invocationStack,
@@ -800,6 +814,23 @@ export class AgentSession {
   private emit(event: SessionEvent): void {
     this.onEvent?.(event);
     for (const listener of this.eventSubscribers) listener(event);
+  }
+
+  private applyFlowGuard(input: LlmCallInput): LlmCallInput {
+    const decision = this.flowGuard?.evaluateLlmCall(input, {
+      userText: this.turnUserText,
+      invokedSkills: this.turnInvokedSkills,
+      appliedRewriteRuleIds: this.turnFlowGuardRewrites,
+    });
+    if (!decision || decision.action === "pass") return input;
+    if (decision.action === "block") {
+      throw new Error(`${decision.code}: ${decision.reasons.join("; ")}`);
+    }
+    for (const ruleId of decision.matchedRules) this.turnFlowGuardRewrites.add(ruleId);
+    return {
+      ...input,
+      messages: applyCacheMarkers([decision.injectedMessage, ...input.messages]),
+    };
   }
 
   private stateForTurn(): ProjectStateAccess {
