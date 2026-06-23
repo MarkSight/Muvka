@@ -3,17 +3,19 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { BrowserWindow, Menu, app, nativeImage, shell } from "electron";
 import { resolveAppIconPath } from "./icon";
+import { packagedServerCommand } from "./serverCommand";
 
 /**
  * Electron shell: hosts the Next.js app (the workspace UI + API + agent
  * runtime all live in the Next server). In development it attaches to the
- * already-running dev server; packaged builds spawn `next start`.
+ * already-running dev server; packaged builds spawn the bundled Next standalone server.
  */
 
 const PORT = Number(process.env.MARKARTLAND_PORT ?? 4520);
 const DEV = !app.isPackaged;
 
 let server: ChildProcess | null = null;
+let serverError = "";
 
 function appIcon() {
   const iconPath = resolveAppIconPath({
@@ -26,19 +28,32 @@ function appIcon() {
 
 function startServer(): void {
   if (DEV) return; // `pnpm dev` runs the Next dev server separately
-  const webDir = join(process.resourcesPath, "web");
-  server = spawn(
-    process.execPath,
-    [join(webDir, "node_modules/next/dist/bin/next"), "start", "-p", String(PORT)],
-    {
-      cwd: webDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: "1",
-      },
-      stdio: "inherit",
-    },
-  );
+  const command = packagedServerCommand({
+    resourcesPath: process.resourcesPath,
+    execPath: process.execPath,
+    port: PORT,
+  });
+  server = spawn(command.command, command.args, {
+    cwd: command.cwd,
+    env: command.env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  server.stdout?.on("data", (chunk) => {
+    process.stdout.write(chunk);
+  });
+  server.stderr?.on("data", (chunk) => {
+    const text = String(chunk);
+    serverError = `${serverError}${text}`.slice(-4000);
+    process.stderr.write(chunk);
+  });
+  server.on("error", (error) => {
+    serverError = error.message;
+  });
+  server.on("exit", (code, signal) => {
+    if (code || signal) {
+      serverError = serverError || `UI server exited (${signal ?? code})`;
+    }
+  });
 }
 
 function stopServer(): void {
@@ -55,6 +70,9 @@ function stopServer(): void {
 async function waitForServer(timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (server && server.exitCode !== null) {
+      throw new Error(serverError || `UI server exited with code ${server.exitCode}`);
+    }
     try {
       const res = await fetch(`http://127.0.0.1:${PORT}/api/auth/me`);
       if (res.ok) return;
@@ -64,6 +82,33 @@ async function waitForServer(timeoutMs = 30_000): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
   throw new Error("UI server did not start in time");
+}
+
+function errorHtml(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const details = serverError.trim();
+  const escaped = (value: string) =>
+    value
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  return `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>MarkArtLand startup error</title>
+    <style>
+      body { margin: 0; padding: 32px; background: #101014; color: #f5f5f5; font-family: Segoe UI, sans-serif; }
+      pre { white-space: pre-wrap; background: #1f1f27; padding: 16px; border-radius: 8px; }
+    </style>
+  </head>
+  <body>
+    <h1>MarkArtLand 启动失败</h1>
+    <p>${escaped(message)}</p>
+    ${details ? `<pre>${escaped(details)}</pre>` : ""}
+  </body>
+</html>`;
 }
 
 async function createWindow(): Promise<void> {
@@ -94,8 +139,12 @@ async function createWindow(): Promise<void> {
     return { action: "deny" };
   });
 
-  await waitForServer();
-  await win.loadURL(`http://127.0.0.1:${PORT}`);
+  try {
+    await waitForServer();
+    await win.loadURL(`http://127.0.0.1:${PORT}`);
+  } catch (error) {
+    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(errorHtml(error))}`);
+  }
 }
 
 /** True for the local Next server's own pages (so they never escape to a browser). */
@@ -108,18 +157,24 @@ function isAppUrl(url: string): boolean {
   }
 }
 
-app.whenReady().then(async () => {
-  Menu.setApplicationMenu(null);
-  const icon = appIcon();
-  if (process.platform === "darwin" && app.dock && icon && !icon.isEmpty()) {
-    app.dock.setIcon(icon);
-  }
-  startServer();
-  await createWindow();
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+app
+  .whenReady()
+  .then(async () => {
+    Menu.setApplicationMenu(null);
+    const icon = appIcon();
+    if (process.platform === "darwin" && app.dock && icon && !icon.isEmpty()) {
+      app.dock.setIcon(icon);
+    }
+    startServer();
+    await createWindow();
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+    });
+  })
+  .catch((error) => {
+    console.error(error);
+    app.quit();
   });
-});
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

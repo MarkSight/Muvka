@@ -5,11 +5,14 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+  assertPreparedWebPackage,
   electronInstallEnv,
   electronInstallState,
+  findLocalElectronRebuildCli,
   installShellExitCleanup,
   pnpmSpawnOptions,
   pushPrAndMerge,
+  registryEnv,
   resolvePnpmCommand,
   shouldSkipWebStart,
   terminateProcessTree,
@@ -125,6 +128,65 @@ test("adds system CA support when repairing Electron on Windows", () => {
 
   assert.match(env.NODE_OPTIONS, /--max-old-space-size=4096/);
   assert.match(env.NODE_OPTIONS, /--use-system-ca/);
+});
+
+test("uses paired npm and Electron mirrors for dependency install fallback", () => {
+  const env = registryEnv(
+    {
+      name: "mirror",
+      registry: "https://registry.example.test/",
+      electronMirror: "https://electron.example.test/",
+    },
+    { NODE_ENV: "test" },
+  );
+
+  assert.equal(env.NODE_ENV, "test");
+  assert.equal(env.npm_config_registry, "https://registry.example.test/");
+  assert.equal(env.ELECTRON_MIRROR, "https://electron.example.test/");
+  assert.equal(env.npm_config_electron_mirror, "https://electron.example.test/");
+});
+
+test("regression: packaged web staging rejects source, cache, and turbo directories（2026-06-23）", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-packaged-web-"));
+  await mkdir(join(rootDir, "node_modules"), { recursive: true });
+  await mkdir(join(rootDir, "apps", "web", ".next", "static"), { recursive: true });
+  await mkdir(join(rootDir, "apps", "web", ".next", "cache"), { recursive: true });
+  await writeFile(join(rootDir, "apps", "web", "server.js"), "");
+  await writeFile(join(rootDir, "apps", "web", "package.json"), "{}");
+
+  assert.throws(
+    () => assertPreparedWebPackage(rootDir),
+    /forbidden path: apps\/web\/\.next\/cache/,
+  );
+});
+
+test("accepts a minimal Next standalone staging directory", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-standalone-web-"));
+  await mkdir(join(rootDir, "node_modules"), { recursive: true });
+  await mkdir(join(rootDir, "apps", "web", ".next", "static"), { recursive: true });
+  await writeFile(join(rootDir, "apps", "web", "server.js"), "");
+  await writeFile(join(rootDir, "apps", "web", "package.json"), "{}");
+
+  assert.doesNotThrow(() => assertPreparedWebPackage(rootDir));
+});
+
+test("finds the local electron-rebuild cli from the workspace lockfile install", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-electron-rebuild-"));
+  const cliDir = join(
+    rootDir,
+    "node_modules",
+    ".pnpm",
+    "@electron+rebuild@3.6.1",
+    "node_modules",
+    "@electron",
+    "rebuild",
+    "lib",
+  );
+  const cli = join(cliDir, "cli.js");
+  await mkdir(cliDir, { recursive: true });
+  await writeFile(cli, "");
+
+  assert.equal(findLocalElectronRebuildCli(rootDir), cli);
 });
 
 test("does not duplicate the system CA flag for Electron repair", () => {

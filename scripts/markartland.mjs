@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
 import {
-  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
-  realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -22,6 +21,30 @@ import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_PORT = process.env.MARKARTLAND_PORT ?? "4520";
+const BIOME_VERSION = "1.9.4";
+const ELECTRON_REBUILD_VERSION = "3.6.1";
+const INSTALL_REGISTRIES = [
+  {
+    name: "npmjs",
+    registry: "https://registry.npmjs.org/",
+    electronMirror: "https://github.com/electron/electron/releases/download/",
+  },
+  {
+    name: "aliyun",
+    registry: "https://registry.npmmirror.com/",
+    electronMirror: "https://npmmirror.com/mirrors/electron/",
+  },
+  {
+    name: "tsinghua",
+    registry: "https://mirrors.tuna.tsinghua.edu.cn/npm/",
+    electronMirror: "https://mirrors.tuna.tsinghua.edu.cn/electron/",
+  },
+  {
+    name: "tencent",
+    registry: "https://mirrors.cloud.tencent.com/npm/",
+    electronMirror: "https://mirrors.cloud.tencent.com/electron/",
+  },
+];
 
 const MENU = [
   ["1", "安装或修复依赖", installWorkspace],
@@ -140,6 +163,39 @@ export function resolvePnpmCommand(
 function pnpm(args) {
   const [command, commandArgs, options] = resolvePnpmCommand(args);
   run(command, commandArgs, options);
+}
+
+export function registryEnv(registry = INSTALL_REGISTRIES[0], baseEnv = process.env) {
+  return {
+    ...baseEnv,
+    npm_config_registry: registry.registry,
+    ELECTRON_MIRROR: registry.electronMirror,
+    electron_mirror: registry.electronMirror,
+    ELECTRON_CUSTOM_DIR: "",
+    npm_config_electron_mirror: registry.electronMirror,
+  };
+}
+
+export function pnpmWithRegistryFallback(
+  args,
+  { cwd = ROOT_DIR, label = "pnpm command", registries = INSTALL_REGISTRIES } = {},
+) {
+  let lastError = null;
+  for (const registry of registries) {
+    const [command, commandArgs, options] = resolvePnpmCommand(args, {
+      env: registryEnv(registry),
+    });
+    console.log(`${label}: trying ${registry.name} mirror (${registry.registry})`);
+    const result = run(command, commandArgs, {
+      ...options,
+      cwd,
+      env: registryEnv(registry),
+      allowFailure: true,
+    });
+    if (result.status === 0) return;
+    lastError = new Error(`${label} failed with ${registry.name} mirror`);
+  }
+  throw lastError ?? new Error(`${label} failed`);
 }
 
 function spawnPnpm(args) {
@@ -375,9 +431,10 @@ async function askReleaseTag() {
 
 function installWorkspace() {
   requireCommand("node", "Install Node.js 20 or newer.");
-  pnpm(["install"]);
+  pnpmWithRegistryFallback(["install"], { label: "Install dependencies" });
   pnpm(["--filter", "@markartland/db", "generate"]);
   pnpm(["build"]);
+  ensureElectronInstalled();
 }
 
 async function startWeb() {
@@ -490,10 +547,10 @@ function autoFixBiome() {
 
   if (result.status !== 0 && result.status !== null) {
     // pnpm exec couldn't find biome; fall back to pnpm dlx (downloads on demand)
-    console.log("Local Biome not found; trying pnpm dlx @biomejs/biome …");
+    console.log(`Local Biome not found; trying pnpm dlx @biomejs/biome@${BIOME_VERSION} …`);
     const [dlxCmd, dlxArgs, dlxOpts] = resolvePnpmCommand([
       "dlx",
-      "@biomejs/biome",
+      `@biomejs/biome@${BIOME_VERSION}`,
       "check",
       "--write",
       ".",
@@ -757,151 +814,165 @@ After rebase finishes, choose option 5 again.`);
   pushPrAndMerge(branch);
 }
 
+function dirSizeBytes(dir) {
+  if (!existsSync(dir)) return 0;
+  const stats = statSync(dir);
+  if (!stats.isDirectory()) return stats.size;
+  let total = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    total += dirSizeBytes(join(dir, entry.name));
+  }
+  return total;
+}
+
+function copyDirectory(src, dest) {
+  cpSync(src, dest, {
+    recursive: true,
+    dereference: true,
+    force: true,
+    errorOnExist: false,
+  });
+}
+
+function removePath(path) {
+  if (!existsSync(path)) return;
+  try {
+    rmSync(path, {
+      recursive: true,
+      force: true,
+      maxRetries: 3,
+      retryDelay: 300,
+    });
+    return;
+  } catch (error) {
+    const staleParent = resolve(ROOT_DIR, ".tmp", "stale-packaging");
+    mkdirSync(staleParent, { recursive: true });
+    const stalePath = join(staleParent, `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    try {
+      renameSync(path, stalePath);
+      console.warn(`Moved undeletable packaging directory aside: ${stalePath}`);
+      return;
+    } catch {
+      throw error;
+    }
+  }
+}
+
+function assertNoPackagedPath(desktopWebDir, relativePath) {
+  const fullPath = resolve(desktopWebDir, relativePath);
+  if (existsSync(fullPath)) {
+    throw new Error(`Packaged Web directory contains forbidden path: ${relativePath}`);
+  }
+}
+
+export function assertPreparedWebPackage(desktopWebDir) {
+  for (const required of ["server.js", "package.json", "node_modules", ".next/static"]) {
+    const requiredPath =
+      required === "node_modules"
+        ? join(desktopWebDir, required)
+        : join(desktopWebDir, "apps", "web", required);
+    if (!existsSync(requiredPath)) {
+      throw new Error(`Prepared Web package is missing ${required}`);
+    }
+  }
+  for (const forbidden of [
+    "apps/web/src",
+    "apps/web/.turbo",
+    "apps/web/.next/cache",
+    "apps/web/tsconfig.tsbuildinfo",
+  ]) {
+    assertNoPackagedPath(desktopWebDir, forbidden);
+  }
+  const sizeMb = Math.round((dirSizeBytes(desktopWebDir) / 1024 / 1024) * 10) / 10;
+  console.log(`Prepared Web package size: ${sizeMb} MB`);
+}
+
+export function findLocalElectronRebuildCli(rootDir = ROOT_DIR) {
+  const candidates = [
+    resolve(
+      rootDir,
+      "node_modules",
+      ".pnpm",
+      `@electron+rebuild@${ELECTRON_REBUILD_VERSION}`,
+      "node_modules",
+      "@electron",
+      "rebuild",
+      "lib",
+      "cli.js",
+    ),
+    resolve(
+      rootDir,
+      "apps",
+      "desktop",
+      "node_modules",
+      ".pnpm",
+      `@electron+rebuild@${ELECTRON_REBUILD_VERSION}`,
+      "node_modules",
+      "@electron",
+      "rebuild",
+      "lib",
+      "cli.js",
+    ),
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+}
+
+function rebuildWebNativeModules(desktopWebDir) {
+  let electronVersion = "35.1.4";
+  const electronPkgPath = resolve(
+    ROOT_DIR,
+    "apps",
+    "desktop",
+    "node_modules",
+    "electron",
+    "package.json",
+  );
+  if (existsSync(electronPkgPath)) {
+    electronVersion = JSON.parse(readFileSync(electronPkgPath, "utf8")).version;
+  }
+
+  console.log(`Rebuilding Web native dependencies for Electron v${electronVersion}...`);
+  const args = ["-v", electronVersion, "-m", desktopWebDir];
+  const localCli = findLocalElectronRebuildCli();
+  if (localCli) {
+    run(process.execPath, [localCli, ...args], { cwd: desktopWebDir });
+    return;
+  }
+  pnpmWithRegistryFallback(["dlx", `@electron/rebuild@${ELECTRON_REBUILD_VERSION}`, ...args], {
+    cwd: desktopWebDir,
+    label: "Rebuild Electron native modules",
+  });
+}
+
 function prepareWebPackage() {
   const desktopWebDir = resolve(ROOT_DIR, "apps", "desktop", "web");
   console.log(`Preparing production Web package deployment at: ${desktopWebDir}`);
 
-  // Custom recursive copy to avoid Windows junction/symlink bugs in cpSync
-  function copyRecursiveSync(src, dest) {
-    const stats = statSync(src);
-    if (stats.isDirectory()) {
-      if (!existsSync(dest)) {
-        mkdirSync(dest, { recursive: true });
-      }
-      for (const child of readdirSync(src)) {
-        copyRecursiveSync(join(src, child), join(dest, child));
-      }
-    } else {
-      if (existsSync(dest)) {
-        try {
-          rmSync(dest, { force: true });
-        } catch {
-          // ignore
-        }
-      }
-      copyFileSync(src, dest);
-    }
+  removePath(desktopWebDir);
+
+  const standaloneDir = resolve(ROOT_DIR, "apps", "web", ".next", "standalone");
+  if (!existsSync(join(standaloneDir, "server.js"))) {
+    throw new Error("Next standalone output is missing. Run the Web build before packaging.");
   }
+  copyDirectory(standaloneDir, desktopWebDir);
 
-  // Helper to retry copy on Windows sharing violations (ERROR_SHARING_VIOLATION)
-  function copyDirWithRetry(src, dest, retries = 5, delayMs = 300) {
-    for (let i = 0; i < retries; i++) {
-      try {
-        copyRecursiveSync(src, dest);
-        return;
-      } catch (err) {
-        if (i === retries - 1) {
-          throw err;
-        }
-        console.warn(
-          `Copy failed (attempt ${i + 1}/${retries}), retrying in ${delayMs}ms: ${err.message}`,
-        );
-        spawnSync(process.execPath, ["-e", `setTimeout(() => {}, ${delayMs})`]);
-      }
-    }
-  }
+  const staticDir = resolve(ROOT_DIR, "apps", "web", ".next", "static");
+  copyDirectory(staticDir, join(desktopWebDir, "apps", "web", ".next", "static"));
 
-  // 1. Clean destination directory
-  rmSync(desktopWebDir, { recursive: true, force: true });
+  const publicDir = resolve(ROOT_DIR, "apps", "web", "public");
+  if (existsSync(publicDir)) copyDirectory(publicDir, join(desktopWebDir, "apps", "web", "public"));
 
-  // 2. Deploy Next.js web application with production dependencies
-  // In pnpm v10, deploy requires --legacy if workspace packages are not injected.
-  pnpm(["--filter", "@markartland/web", "--prod", "--legacy", "deploy", "apps/desktop/web"]);
-
-  // 3. Copy gitignored built files
-  console.log("Copying Next.js built resources...");
-
-  // Copy .next build output
-  const webNextDir = resolve(ROOT_DIR, "apps", "web", ".next");
-  if (existsSync(webNextDir)) {
-    copyDirWithRetry(webNextDir, join(desktopWebDir, ".next"));
-  }
-
-  // Copy public static folder
-  const webPublicDir = resolve(ROOT_DIR, "apps", "web", "public");
-  if (existsSync(webPublicDir)) {
-    copyDirWithRetry(webPublicDir, join(desktopWebDir, "public"));
-  }
-
-  // Copy packages' dist and drizzle migrations
-  const packages = ["agent", "db", "providers", "shared", "skills", "tasks"];
-  for (const pkg of packages) {
-    const pkgSrc = resolve(ROOT_DIR, "packages", pkg);
-    const pkgDest = join(desktopWebDir, "node_modules", "@markartland", pkg);
-    if (existsSync(pkgSrc)) {
-      let isSamePkg = false;
-      try {
-        if (
-          existsSync(pkgDest) &&
-          realpathSync(pkgSrc).toLowerCase() === realpathSync(pkgDest).toLowerCase()
-        ) {
-          isSamePkg = true;
-        }
-      } catch {
-        // ignore
-      }
-
-      if (isSamePkg) {
-        console.log(`Skipping copy for ${pkg} files: package is junctioned directly to source.`);
-      } else {
-        const pkgSrcDist = join(pkgSrc, "dist");
-        const pkgDestDist = join(pkgDest, "dist");
-        if (existsSync(pkgSrcDist)) {
-          copyDirWithRetry(pkgSrcDist, pkgDestDist);
-        }
-        if (pkg === "db") {
-          const dbDrizzleSrc = join(pkgSrc, "drizzle");
-          const dbDrizzleDest = join(pkgDest, "drizzle");
-          if (existsSync(dbDrizzleSrc)) {
-            copyDirWithRetry(dbDrizzleSrc, dbDrizzleDest);
-          }
-        }
-      }
-    }
-  }
-
-  // 4. Rebuild native modules (better-sqlite3) for Electron
-  let electronVersion = "35.1.4"; // fallback
-  try {
-    const electronPkgPath = resolve(
-      ROOT_DIR,
-      "apps",
-      "desktop",
-      "node_modules",
-      "electron",
-      "package.json",
-    );
-    if (existsSync(electronPkgPath)) {
-      const electronPkg = JSON.parse(readFileSync(electronPkgPath, "utf8"));
-      electronVersion = electronPkg.version;
-    }
-  } catch (err) {
-    console.warn("Could not read Electron version, using fallback:", err);
-  }
-
-  console.log(`Rebuilding native dependencies for Electron v${electronVersion}...`);
-  const rebuildResult = spawnSync(
-    "npx",
-    ["--yes", "@electron/rebuild", "-v", electronVersion, "-m", "."],
-    {
-      cwd: desktopWebDir,
-      shell: true,
-      stdio: "inherit",
-    },
-  );
-  if (rebuildResult.status !== 0) {
-    throw new Error("Failed to rebuild native dependencies for Electron.");
-  }
-
+  rebuildWebNativeModules(desktopWebDir);
+  assertPreparedWebPackage(desktopWebDir);
   console.log("Web package preparation completed.");
 }
 
 function packageInstaller() {
   process.env.MARKARTLAND_NO_GIT = "true";
   const desktopWebDir = resolve(ROOT_DIR, "apps", "desktop", "web");
-  rmSync(desktopWebDir, { recursive: true, force: true });
+  removePath(desktopWebDir);
   const desktopReleaseDir = resolve(ROOT_DIR, "apps", "desktop", "release");
-  rmSync(desktopReleaseDir, { recursive: true, force: true });
+  removePath(desktopReleaseDir);
 
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();

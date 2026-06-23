@@ -24,7 +24,16 @@
   "build": {
     "appId": "land.markart.app",
     "productName": "MarkArtLand",
-    "files": ["dist/**", "assets/**"],
+    "files": [
+      "dist/**",
+      "assets/**",
+      "!**/*.map",
+      "!**/*.test.*",
+      "!release/**",
+      "!web/src/**",
+      "!web/.turbo/**",
+      "!web/.next/cache/**"
+    ],
     "extraResources": [
       {
         "from": "./web",
@@ -39,6 +48,16 @@
     },
     "win": {
       "icon": "assets/app-icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "allowElevation": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MarkArtLand"
     },
     "linux": {
       "icon": "assets/app-icon.png"
