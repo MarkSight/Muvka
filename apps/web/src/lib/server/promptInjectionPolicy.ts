@@ -101,13 +101,16 @@ export function compileImageGenerationIntent(
           ...target.material.filter((ref) => ref.value !== target.currentImage),
         ]
       : target.material;
+  const dedupedMaterial = material.filter(
+    (ref, index, refs) => refs.findIndex((candidate) => candidate.value === ref.value) === index,
+  );
 
   return GenerationIntentSchema.parse({
     modality: "image",
     content: { text, negative: envelope.negativeStyle ?? "" },
     aspect: envelope.aspect,
     resolution: envelope.resolution,
-    material: material.map((ref) => ({
+    material: dedupedMaterial.map((ref) => ({
       role: "identity_ref",
       value: ref.value,
       ...(ref.label ? { label: ref.label } : {}),
@@ -173,15 +176,23 @@ function imageIntentTarget(
     case "derived_asset": {
       const row = db.select().from(derivedAssets).where(eq(derivedAssets.id, id)).get();
       if (!row) throw new Error(`Derived asset not found: ${id}`);
-      const baseType =
-        db.select({ type: assets.type }).from(assets).where(eq(assets.id, row.baseAssetId)).get()
-          ?.type ?? "character";
+      const base = db
+        .select({
+          type: assets.type,
+          name: assets.name,
+          generated: assets.generatedImagePath,
+          reference: assets.referenceImagePath,
+        })
+        .from(assets)
+        .where(eq(assets.id, row.baseAssetId))
+        .get();
+      const baseReference = row.referenceImagePath ?? base?.generated ?? base?.reference ?? null;
       return {
         prompt: normalizeVisualAssetPromptCanvas(row.prompt),
-        aspect: assetSheetAspectForType(baseType),
+        aspect: assetSheetAspectForType(base?.type ?? "character"),
         resolution: null,
-        material: [],
-        currentImage: row.generatedImagePath ?? row.referenceImagePath,
+        material: baseReference ? [{ value: baseReference, label: base?.name }] : [],
+        currentImage: row.generatedImagePath ?? baseReference,
       };
     }
     case "storyboard": {

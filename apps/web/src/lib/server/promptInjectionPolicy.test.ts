@@ -120,6 +120,7 @@ describe("prompt injection policy", () => {
         name: "Lead",
         description: "Female lead, concise design notes",
         prompt: "character design sheet, aspect ratio 4:1, front side back views",
+        generatedImagePath: "storage/images/lead-main.png",
         createdAt: 1,
         updatedAt: 1,
       })
@@ -156,6 +157,94 @@ describe("prompt injection policy", () => {
     expect(derivedIntent.content.text).toContain("16:9 canvas");
     expect(derivedIntent.content.text).not.toContain("1:1");
     expect(derivedIntent.content.negative).toContain("no 3D render");
+  });
+
+  it("regression: derived asset generation uses the base main image as identity reference（2026-06-23）", () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "Lead",
+        description: "Female lead",
+        prompt: "character design sheet",
+        generatedImagePath: "storage/images/lead-main.png",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(derivedAssets)
+      .values({
+        id: "drv_1",
+        projectId: "prj_1",
+        baseAssetId: "ast_1",
+        kind: "costume",
+        name: "Lead - rain coat",
+        prompt: "same character wearing a yellow rain coat",
+        referenceImagePath: "storage/images/lead-main.png",
+        generatedImagePath: "storage/images/old-rain-coat.png",
+        createdAt: 1,
+      })
+      .run();
+
+    const generateIntent = compileImageGenerationIntent(db, {
+      projectId: "prj_1",
+      targetKind: "derived_asset",
+      targetId: "drv_1",
+    });
+    const editIntent = compileImageGenerationIntent(db, {
+      projectId: "prj_1",
+      targetKind: "derived_asset",
+      targetId: "drv_1",
+      instruction: "make the rain coat darker",
+    });
+
+    expect(generateIntent.material).toEqual([
+      { role: "identity_ref", value: "storage/images/lead-main.png", label: "Lead" },
+    ]);
+    expect(editIntent.material.map((item) => item.value)).toEqual([
+      "storage/images/old-rain-coat.png",
+      "storage/images/lead-main.png",
+    ]);
+  });
+
+  it("regression: legacy derived assets fall back to the base main image when reference is missing（2026-06-23）", () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "Lead",
+        description: "Female lead",
+        prompt: "character design sheet",
+        generatedImagePath: "storage/images/lead-main.png",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(derivedAssets)
+      .values({
+        id: "drv_1",
+        projectId: "prj_1",
+        baseAssetId: "ast_1",
+        kind: "costume",
+        name: "Lead - rain coat",
+        prompt: "same character wearing a yellow rain coat",
+        createdAt: 1,
+      })
+      .run();
+
+    const intent = compileImageGenerationIntent(db, {
+      projectId: "prj_1",
+      targetKind: "derived_asset",
+      targetId: "drv_1",
+    });
+
+    expect(intent.material).toEqual([
+      { role: "identity_ref", value: "storage/images/lead-main.png", label: "Lead" },
+    ]);
   });
 
   it("applies project style policy to image-flow generations without overriding explicit aspect", () => {
