@@ -76,8 +76,40 @@ export const flowGuardRules: FlowGuardRule[] = [
   },
 ];
 
-export function createProjectFlowGuard() {
-  return createFlowGuard({ rules: flowGuardRules });
+export type ProjectFlowGuardOptions = {
+  genre?: string | null;
+  artStyle?: string | null;
+};
+
+export function createProjectFlowGuard(options: ProjectFlowGuardOptions = {}) {
+  return createFlowGuard({ rules: buildFlowGuardRules(options) });
+}
+
+export function buildFlowGuardRules(options: ProjectFlowGuardOptions = {}): FlowGuardRule[] {
+  const genreSkills = genreSkillCandidates(options.genre ?? "");
+  const styleSkills = artStyleSkillCandidates(options.artStyle ?? "");
+  return flowGuardRules.map((rule) => {
+    if (rule.id === "agent.story_skeleton" && genreSkills.length > 0) {
+      return {
+        ...rule,
+        requireSkillGroups: [["story-skeleton"], genreSkills],
+      };
+    }
+    if (rule.id === "agent.director_plan" && styleSkills.length > 0) {
+      return {
+        ...rule,
+        requireSkillGroups: [["director-plan"], styleSkills],
+        rejectSkillPatterns: [
+          {
+            pattern: "^style-",
+            allowed: styleSkills,
+            reason: `wrong style skill for this project: expected one of ${styleSkills.join(", ")}`,
+          },
+        ],
+      };
+    }
+    return rule;
+  });
 }
 
 export function assertPromptPrerequisites(resolved: PromptLike): void {
@@ -116,4 +148,16 @@ function requireSourcePrefix(sources: Set<string>, prefix: string, reasons: stri
 
 function requireFragment(text: string, fragment: string, reasons: string[]) {
   if (!text.includes(fragment)) reasons.push(`missing prompt fragment: ${fragment}`);
+}
+
+function genreSkillCandidates(genre: string): string[] {
+  if (!genre.trim()) return [];
+  return [`genre-${genre.replaceAll("_", "-")}`];
+}
+
+function artStyleSkillCandidates(artStyle: string): string[] {
+  if (!artStyle.trim()) return [];
+  const normalized = artStyle.replaceAll("_", "-");
+  const spacedFamily = normalized.replace(/^2d-/, "2-d-").replace(/^3d-/, "3-d-");
+  return [...new Set([`style-${spacedFamily}`, `style-${normalized}`])];
 }

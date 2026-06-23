@@ -81,6 +81,7 @@ const STREAM_EVENT_ROUTE_DECISIONS: Record<
 > = {
   turn_started: "persist",
   skill_started: "ignore",
+  flow_guard: "persist",
   assistant_delta: "serialize",
   assistant_text: "serialize",
   reasoning_delta: "serialize",

@@ -1,8 +1,10 @@
 import { NoSuchToolError } from "ai";
 import { describe, expect, it } from "vitest";
 import {
+  createTextProtocolDeltaFilter,
   extractCacheUsageFromMetadata,
   normalizeFinishReason,
+  normalizeTextProtocolToolCalls,
   recoverableToolNameFromError,
   selectCompleteStreamText,
   skillEffortOptions,
@@ -35,6 +37,56 @@ describe("selectCompleteStreamText", () => {
 
   it("keeps streamed text when the final response text is unavailable", () => {
     expect(selectCompleteStreamText("partial answer", "")).toBe("partial answer");
+  });
+});
+
+describe("normalizeTextProtocolToolCalls", () => {
+  it("regression: DSML 工具调用文本不会作为用户可见回复泄露（20260623-agent-dsml-tool-call-leak.md）", () => {
+    const raw = `<｜｜DSML｜｜tool_calls> <｜｜DSML｜｜invoke name="write_project_state"> <｜｜DSML｜｜parameter name="kind" string="true">episode_production_workspace</｜｜DSML｜｜parameter> <｜｜DSML｜｜parameter name="action" string="true">upsert</｜｜DSML｜｜parameter> <｜｜DSML｜｜parameter name="data" string="false">{"scriptEpisodeId":"sep_a614d7880f0a442b91f6","kind":"shooting_plan","content":"# EP01 导演拍摄计划"}</｜｜DSML｜｜parameter> </｜｜DSML｜｜invoke> </｜｜DSML｜｜tool_calls>`;
+
+    const normalized = normalizeTextProtocolToolCalls(raw, []);
+
+    expect(normalized.text).toBe("");
+    expect(normalized.toolCalls).toEqual([
+      {
+        id: "dsml_0_0",
+        name: "write_project_state",
+        arguments: {
+          kind: "episode_production_workspace",
+          action: "upsert",
+          data: {
+            scriptEpisodeId: "sep_a614d7880f0a442b91f6",
+            kind: "shooting_plan",
+            content: "# EP01 导演拍摄计划",
+          },
+        },
+      },
+    ]);
+  });
+
+  it("strips DSML protocol text even when native tool calls already exist", () => {
+    const existing = [{ id: "native_1", name: "write_project_state", arguments: { kind: "x" } }];
+    const normalized = normalizeTextProtocolToolCalls(
+      `visible<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="write_project_state"></｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>`,
+      existing,
+    );
+
+    expect(normalized.text).toBe("visible");
+    expect(normalized.toolCalls).toBe(existing);
+  });
+});
+
+describe("createTextProtocolDeltaFilter", () => {
+  it("regression: split DSML marker is buffered instead of streamed to the chat UI（20260623-agent-dsml-tool-call-leak.md）", () => {
+    const visible: string[] = [];
+    const filter = createTextProtocolDeltaFilter((text) => visible.push(text));
+
+    filter.push("准备写入");
+    filter.push("<｜｜DS");
+    filter.push('ML｜｜tool_calls><｜｜DSML｜｜invoke name="write_project_state">');
+    filter.flush();
+
+    expect(visible.join("")).toBe("准备写入");
   });
 });
 

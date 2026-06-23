@@ -114,6 +114,27 @@ describe("skills: available vs invoked diff", () => {
   });
 });
 
+describe("FlowGuard audit events", () => {
+  it("regression: FlowGuard session 事件写入 guard 审计事件（20260623-flowguard-direct-skill-state-and-audit）", () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
+    const { listener } = createAuditTurnListener(owner, trace);
+    listener({
+      type: "flow_guard",
+      action: "rewrite",
+      matchedRules: ["agent.storyboard_table"],
+      reasons: ["missing required skill: one of storyboard-table"],
+    });
+    owner.closeTrace(trace, { status: "completed" });
+
+    const event = owner.getEvents(trace.id).find((item) => item.category === "guard_rewrite");
+    expect(event?.payload).toEqual({
+      matchedRules: ["agent.storyboard_table"],
+      code: null,
+      reasons: ["missing required skill: one of storyboard-table"],
+    });
+  });
+});
+
 describe("non-blocking writes", () => {
   it("does not write to disk until flushed (request path stays I/O-free)", () => {
     const path = join(dir, "async.db");

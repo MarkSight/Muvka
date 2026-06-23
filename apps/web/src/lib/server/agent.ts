@@ -2105,7 +2105,11 @@ export function getAgentSession(
   const agentSettings = readAgentSettings();
   const { db } = serverContext();
   const projectRow = db
-    .select({ projectType: projects.projectType })
+    .select({
+      projectType: projects.projectType,
+      genre: projects.genre,
+      artStyle: projects.artStyle,
+    })
     .from(projects)
     .where(eq(projects.id, projectId))
     .get();
@@ -2140,7 +2144,10 @@ export function getAgentSession(
     compressionThreshold: agentSettings.compressionThreshold,
     keepRecent: agentSettings.keepRecent,
     maxToolRounds: agentSettings.maxToolRounds,
-    flowGuard: createProjectFlowGuard(),
+    flowGuard: createProjectFlowGuard({
+      genre: projectRow?.genre,
+      artStyle: projectRow?.artStyle,
+    }),
     archiveChunk: async (markdown) => {
       mkdirSync(chunkDir, { recursive: true });
       const path = join(chunkDir, `chunk-${Date.now()}.md`);

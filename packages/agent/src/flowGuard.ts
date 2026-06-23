@@ -9,6 +9,12 @@ export type FlowGuardRule = {
     messagePattern?: string;
   };
   requireAnySkill?: string[];
+  requireSkillGroups?: string[][];
+  rejectSkillPatterns?: Array<{
+    pattern: string;
+    allowed: string[];
+    reason?: string;
+  }>;
   requireAnyTool?: string[];
   requireAllPromptFragments?: string[];
   onMissing: "rewrite" | "block";
@@ -78,14 +84,6 @@ function evaluateLlmCall(
     matchedRules.push(rule.id);
     const reasons = missingReasons(rule, input, context);
     if (reasons.length === 0) continue;
-    if (context.appliedRewriteRuleIds?.has(rule.id)) {
-      return {
-        action: "block",
-        matchedRules,
-        code: "flowguard_rewrite_limit",
-        reasons: [`Rule ${rule.id} already rewrote this turn but prerequisites are still missing.`],
-      };
-    }
     if (rule.onMissing === "rewrite") {
       return {
         action: "rewrite",
@@ -107,7 +105,7 @@ function evaluateLlmCall(
     return {
       action: "block",
       matchedRules,
-      code: "flowguard_missing_required_condition",
+      code: missingCode(reasons),
       reasons,
     };
   }
@@ -138,6 +136,24 @@ function missingReasons(
   if (rule.requireAnySkill?.length && !rule.requireAnySkill.some((skill) => skills.has(skill))) {
     reasons.push(`missing required skill: one of ${rule.requireAnySkill.join(", ")}`);
   }
+  for (const group of rule.requireSkillGroups ?? []) {
+    if (group.length > 0 && !group.some((skill) => skills.has(skill))) {
+      reasons.push(`missing required skill group: one of ${group.join(", ")}`);
+    }
+  }
+  for (const rejection of rule.rejectSkillPatterns ?? []) {
+    const pattern = new RegExp(rejection.pattern, "i");
+    const wrong = [...skills].filter(
+      (skill) => pattern.test(skill) && !rejection.allowed.includes(skill),
+    );
+    const hasAllowed = rejection.allowed.some((skill) => skills.has(skill));
+    if (wrong.length > 0 && !hasAllowed) {
+      reasons.push(
+        rejection.reason ??
+          `wrong skill route: ${wrong.join(", ")}; expected one of ${rejection.allowed.join(", ")}`,
+      );
+    }
+  }
   if (rule.requireAnyTool?.length && !rule.requireAnyTool.some((tool) => toolNames.has(tool))) {
     reasons.push(`missing required tool route: one of ${rule.requireAnyTool.join(", ")}`);
   }
@@ -148,4 +164,22 @@ function missingReasons(
     if (!combinedPrompt.includes(fragment)) reasons.push(`missing prompt fragment: ${fragment}`);
   }
   return reasons;
+}
+
+function missingCode(reasons: string[]): string {
+  if (reasons.some((reason) => reason.startsWith("missing prompt fragment:"))) {
+    return "flowguard_missing_prompt_dependency";
+  }
+  if (
+    reasons.some(
+      (reason) =>
+        reason.startsWith("missing required skill:") ||
+        reason.startsWith("missing required skill group:") ||
+        reason.startsWith("wrong skill route:") ||
+        reason.startsWith("missing required tool route:"),
+    )
+  ) {
+    return "flowguard_missing_required_skill";
+  }
+  return "flowguard_invalid_artifact";
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createFlowGuard } from "../flowGuard.js";
-import { AgentSession } from "../session.js";
+import { AgentSession, type SessionEvent } from "../session.js";
 import type { Skill, SkillSource } from "../skills.js";
 import { FrozenPrompt } from "../systemPrompt.js";
 import { ToolRegistry, buildCoreTools } from "../toolRegistry.js";
@@ -98,5 +98,133 @@ describe("AgentSession FlowGuard integration", () => {
     expect(firstMessage.systemInjected).toBe(true);
     expect(firstMessage.content).toContain("[FLOWGUARD REQUIRED ROUTING]");
     expect(firstMessage.content).toContain("storyboard-table");
+  });
+
+  it("regression: 直接激活 storyboard-table 后 FlowGuard 不再重复要求 invoke_skill（20260623-flowguard-direct-skill-state-and-audit）", async () => {
+    const llm = new FakeLlm([{ text: "ok", toolCalls: [], usage: noUsage }]);
+    const guard = createFlowGuard({
+      rules: [
+        {
+          id: "agent.storyboard_table",
+          scope: "llm_call",
+          when: { purpose: "agent_turn", userTextPattern: "分镜表|storyboard" },
+          requireAnySkill: ["storyboard-table"],
+          onMissing: "rewrite",
+          instruction:
+            'Call invoke_skill with skill_name="storyboard-table" before producing storyboard rows.',
+        },
+      ],
+    });
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([
+        {
+          name: "storyboard-table",
+          description: "Build storyboard tables",
+          execution: "inject",
+          instructions: "Write structured storyboard rows.",
+          enabled: true,
+          version: 1,
+        },
+      ]),
+      state: fakeState(),
+      flowGuard: guard,
+    });
+
+    await expect(session.send("/storyboard-table 生成分镜表")).resolves.toBe("ok");
+
+    expect(llm.calls).toHaveLength(1);
+    expect(llm.calls[0]!.messages.some((message) => message.content.includes("FLOWGUARD"))).toBe(
+      false,
+    );
+  });
+
+  it("regression: FlowGuard rewrite 决策进入 session 事件流（20260623-flowguard-direct-skill-state-and-audit）", async () => {
+    const llm = new FakeLlm([{ text: "ok", toolCalls: [], usage: noUsage }]);
+    const events: SessionEvent[] = [];
+    const guard = createFlowGuard({
+      rules: [
+        {
+          id: "agent.storyboard_table",
+          scope: "llm_call",
+          when: { purpose: "agent_turn", userTextPattern: "分镜表" },
+          requireAnySkill: ["storyboard-table"],
+          onMissing: "rewrite",
+          instruction: "Use storyboard-table.",
+        },
+      ],
+    });
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills(),
+      state: fakeState(),
+      flowGuard: guard,
+      onEvent: (event) => {
+        if (event.type === "flow_guard") events.push(event);
+      },
+    });
+
+    await expect(session.send("生成分镜表")).resolves.toBe("ok");
+
+    expect(events).toEqual([
+      {
+        type: "flow_guard",
+        action: "rewrite",
+        matchedRules: ["agent.storyboard_table"],
+        reasons: ["missing required skill: one of storyboard-table"],
+      },
+    ]);
+  });
+
+  it("regression: FlowGuard 二次补救不再用 rewrite_limit 中断会话（20260623-flowguard-repair-not-abort）", async () => {
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [{ id: "c1", name: "read_project_state", arguments: { kind: "projects" } }],
+        usage: noUsage,
+      },
+      { text: "继续补齐故事骨架所需信息。", toolCalls: [], usage: noUsage },
+    ]);
+    const guard = createFlowGuard({
+      rules: [
+        {
+          id: "agent.story_skeleton",
+          scope: "llm_call",
+          when: { purpose: "agent_turn", userTextPattern: "故事骨架|skeleton" },
+          requireAnySkill: ["story-skeleton"],
+          onMissing: "rewrite",
+          instruction: 'Call invoke_skill with skill_name="story-skeleton".',
+        },
+      ],
+    });
+    const events: SessionEvent[] = [];
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills(),
+      state: fakeState(),
+      flowGuard: guard,
+      onEvent: (event) => {
+        if (event.type === "flow_guard") events.push(event);
+      },
+    });
+
+    await expect(session.send("生成故事骨架")).resolves.toBe("继续补齐故事骨架所需信息。");
+
+    expect(events.filter((event) => event.type === "flow_guard")).toHaveLength(2);
+    expect(events.every((event) => event.type === "flow_guard" && event.action === "rewrite")).toBe(
+      true,
+    );
   });
 });

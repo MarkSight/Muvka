@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import {
   FlowGuardPromptPrerequisiteError,
   assertPromptPrerequisites,
+  buildFlowGuardRules,
   flowGuardRules,
 } from "./flowGuardConfig";
 import { resolveObjectPrompt } from "./promptGeneration";
@@ -72,6 +73,19 @@ describe("FlowGuard prompt prerequisite config", () => {
     expect(flowGuardRules.map((rule) => rule.id)).toEqual(
       expect.arrayContaining(["agent.storyboard_table", "prompt.asset.character"]),
     );
+  });
+
+  it("adds project genre and art style skill expectations to agent FlowGuard rules", () => {
+    const rules = buildFlowGuardRules({
+      genre: "sweet_romance_novel",
+      artStyle: "realpeople_modern_city",
+    });
+    const skeleton = rules.find((rule) => rule.id === "agent.story_skeleton");
+    const director = rules.find((rule) => rule.id === "agent.director_plan");
+
+    expect(skeleton?.requireSkillGroups).toContainEqual(["genre-sweet-romance-novel"]);
+    expect(director?.requireSkillGroups).toContainEqual(["style-realpeople-modern-city"]);
+    expect(director?.rejectSkillPatterns?.[0]?.allowed).toContain("style-realpeople-modern-city");
   });
 
   it("passes a character asset prompt only when style skill, character section, and image profile are present", () => {

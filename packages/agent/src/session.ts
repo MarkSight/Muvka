@@ -10,6 +10,7 @@ import {
   recentTail,
 } from "./compressor.js";
 import { CONTINUATION_NUDGE, REQUIRED_TOOL_NUDGE, isStalledAnnouncement } from "./continuation.js";
+import { FlowGuardError } from "./flowGuard.js";
 import {
   DEFAULT_LLM_POLICIES,
   type LlmExecutionBudget,
@@ -74,6 +75,13 @@ export interface SessionOptions {
 export type SessionEvent =
   | { type: "turn_started" }
   | { type: "skill_started"; skillName: string }
+  | {
+      type: "flow_guard";
+      action: "pass" | "rewrite" | "block";
+      matchedRules: string[];
+      code?: string;
+      reasons?: string[];
+    }
   | { type: "assistant_text"; text: string }
   | { type: "assistant_delta"; text: string }
   | { type: "reasoning_delta"; text: string }
@@ -710,6 +718,7 @@ export class AgentSession {
     );
     const options = skillActivationOptions(skill);
     const task = request.task || userText;
+    this.turnInvokedSkills.add(skill.name);
     this.emit({ type: "skill_started", skillName: skill.name });
 
     if (skill.execution === "subagent") {
@@ -822,11 +831,30 @@ export class AgentSession {
       invokedSkills: this.turnInvokedSkills,
       appliedRewriteRuleIds: this.turnFlowGuardRewrites,
     });
-    if (!decision || decision.action === "pass") return input;
+    if (!decision) return input;
+    if (decision.action === "pass") {
+      if (decision.matchedRules.length > 0) {
+        this.emit({ type: "flow_guard", action: "pass", matchedRules: decision.matchedRules });
+      }
+      return input;
+    }
     if (decision.action === "block") {
-      throw new Error(`${decision.code}: ${decision.reasons.join("; ")}`);
+      this.emit({
+        type: "flow_guard",
+        action: "block",
+        matchedRules: decision.matchedRules,
+        code: decision.code,
+        reasons: decision.reasons,
+      });
+      throw new FlowGuardError(decision.code, decision.reasons, decision.matchedRules);
     }
     for (const ruleId of decision.matchedRules) this.turnFlowGuardRewrites.add(ruleId);
+    this.emit({
+      type: "flow_guard",
+      action: "rewrite",
+      matchedRules: decision.matchedRules,
+      reasons: decision.reasons,
+    });
     return {
       ...input,
       messages: applyCacheMarkers([decision.injectedMessage, ...input.messages]),

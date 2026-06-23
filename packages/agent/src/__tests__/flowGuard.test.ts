@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FlowGuardError, createFlowGuard } from "../flowGuard.js";
+import { createFlowGuard } from "../flowGuard.js";
 import type { LlmCallInput } from "../types.js";
 
 const baseInput = (overrides: Partial<LlmCallInput> = {}): LlmCallInput => ({
@@ -76,7 +76,7 @@ describe("FlowGuard", () => {
     expect(decision).toEqual({ action: "pass", matchedRules: ["agent.storyboard_table"] });
   });
 
-  it("blocks after a rewrite rule has already been applied once in the same turn", () => {
+  it("keeps rewriting instead of aborting after a repair nudge has already been applied", () => {
     const guard = createFlowGuard({
       rules: [
         {
@@ -90,12 +90,88 @@ describe("FlowGuard", () => {
       ],
     });
 
+    const decision = guard.assertLlmCallAllowed(baseInput(), {
+      userText: "生成分镜表",
+      invokedSkills: [],
+      appliedRewriteRuleIds: new Set(["agent.storyboard_table"]),
+    });
+
+    expect(decision.action).toBe("rewrite");
+  });
+
+  it("regression: FlowGuard 缺 skill 硬拦截使用设计错误码（20260623-flowguard-direct-skill-state-and-audit）", () => {
+    const guard = createFlowGuard({
+      rules: [
+        {
+          id: "agent.storyboard_table",
+          scope: "llm_call",
+          when: { purpose: "agent_turn", userTextPattern: "分镜表" },
+          requireAnySkill: ["storyboard-table"],
+          onMissing: "block",
+          instruction: "Use storyboard-table.",
+        },
+      ],
+    });
+
     expect(() =>
       guard.assertLlmCallAllowed(baseInput(), {
         userText: "生成分镜表",
         invokedSkills: [],
-        appliedRewriteRuleIds: new Set(["agent.storyboard_table"]),
       }),
-    ).toThrow(FlowGuardError);
+    ).toThrow(/flowguard_missing_required_skill/);
+  });
+
+  it("regression: FlowGuard 缺 prompt 依赖使用设计错误码（20260623-flowguard-direct-skill-state-and-audit）", () => {
+    const guard = createFlowGuard({
+      rules: [
+        {
+          id: "prompt.asset.character",
+          scope: "llm_call",
+          when: { purpose: "asset_prompt" },
+          requireAllPromptFragments: ["[OUTPUT CONTRACT]"],
+          onMissing: "block",
+          instruction: "Include the prompt contract.",
+        },
+      ],
+    });
+
+    expect(() => guard.assertLlmCallAllowed(baseInput({ purpose: "asset_prompt" }), {})).toThrow(
+      /flowguard_missing_prompt_dependency/,
+    );
+  });
+
+  it("detects a skill route that does not match the expected project style", () => {
+    const guard = createFlowGuard({
+      rules: [
+        {
+          id: "agent.director_plan",
+          scope: "llm_call",
+          when: { purpose: "agent_turn", userTextPattern: "导演" },
+          requireSkillGroups: [["director-plan"], ["style-realpeople-modern-city"]],
+          rejectSkillPatterns: [
+            {
+              pattern: "^style-",
+              allowed: ["style-realpeople-modern-city"],
+            },
+          ],
+          onMissing: "rewrite",
+          instruction: "Use the project's configured style skill.",
+        },
+      ],
+    });
+
+    const decision = guard.evaluateLlmCall(
+      baseInput({ messages: [{ role: "user", content: "做导演计划" }] }),
+      {
+        userText: "做导演计划",
+        invokedSkills: ["director-plan", "style-realpeople-ancient-chinese"],
+      },
+    );
+
+    expect(decision.action).toBe("rewrite");
+    if (decision.action !== "rewrite") throw new Error("expected rewrite");
+    expect(decision.reasons).toContain(
+      "wrong skill route: style-realpeople-ancient-chinese; expected one of style-realpeople-modern-city",
+    );
   });
 });

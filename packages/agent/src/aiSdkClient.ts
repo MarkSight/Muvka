@@ -56,20 +56,21 @@ export class AiSdkClient implements LlmClient {
       name: c.toolName,
       arguments: (c.args ?? {}) as Record<string, unknown>,
     }));
+    const normalized = normalizeTextProtocolToolCalls(result.text, toolCalls);
 
     const cache = extractCacheUsageFromMetadata(result.providerMetadata);
     return {
-      text: result.text,
+      text: normalized.text,
       reasoning: result.reasoning,
       reasoningDetails: normalizeReasoningDetails(result.reasoningDetails),
-      toolCalls,
+      toolCalls: normalized.toolCalls,
       usage: {
         promptTokens: result.usage.promptTokens,
         completionTokens: result.usage.completionTokens,
         cacheReadTokens: cache.cacheReadTokens,
         cacheWriteTokens: cache.cacheWriteTokens,
       },
-      finishReason: normalizeFinishReason(result.finishReason, toolCalls.length),
+      finishReason: normalizeFinishReason(result.finishReason, normalized.toolCalls.length),
     };
   }
 
@@ -93,10 +94,13 @@ export class AiSdkClient implements LlmClient {
 
     let streamedText = "";
     const toolCalls: ToolCall[] = [];
+    const textDeltaFilter = createTextProtocolDeltaFilter((text) => {
+      handlers.onTextDelta?.(text);
+    });
     for await (const part of result.fullStream) {
       if (part.type === "text-delta") {
         streamedText += part.textDelta;
-        handlers.onTextDelta?.(part.textDelta);
+        textDeltaFilter.push(part.textDelta);
       } else if (part.type === "reasoning") {
         handlers.onReasoningDelta?.(part.textDelta);
       } else if (part.type === "tool-call") {
@@ -121,8 +125,10 @@ export class AiSdkClient implements LlmClient {
         throw part.error instanceof Error ? part.error : new Error(String(part.error));
       }
     }
+    textDeltaFilter.flush();
 
     const finalText = selectCompleteStreamText(streamedText, await result.text.catch(() => ""));
+    const normalized = normalizeTextProtocolToolCalls(finalText, toolCalls);
     const usage = await result.usage;
     const reasoning = await result.reasoning;
     const reasoningDetails = normalizeReasoningDetails(await result.reasoningDetails);
@@ -130,18 +136,136 @@ export class AiSdkClient implements LlmClient {
     const finishReason = await result.finishReason;
     const cache = extractCacheUsageFromMetadata(providerMetadata);
     return {
-      text: finalText,
+      text: normalized.text,
       reasoning,
       reasoningDetails,
-      toolCalls,
+      toolCalls: normalized.toolCalls,
       usage: {
         promptTokens: usage.promptTokens,
         completionTokens: usage.completionTokens,
         cacheReadTokens: cache.cacheReadTokens,
         cacheWriteTokens: cache.cacheWriteTokens,
       },
-      finishReason: normalizeFinishReason(finishReason, toolCalls.length),
+      finishReason: normalizeFinishReason(finishReason, normalized.toolCalls.length),
     };
+  }
+}
+
+const DSML_TOOL_CALLS_START = "<｜｜DSML｜｜tool_calls>";
+const DSML_TOOL_CALLS_END = "</｜｜DSML｜｜tool_calls>";
+
+export function normalizeTextProtocolToolCalls(
+  text: string,
+  existingToolCalls: ToolCall[],
+): { text: string; toolCalls: ToolCall[] } {
+  if (!text.includes(DSML_TOOL_CALLS_START)) return { text, toolCalls: existingToolCalls };
+
+  const parsed: ToolCall[] = [];
+  let visibleText = "";
+  let cursor = 0;
+  let blockIndex = 0;
+
+  while (cursor < text.length) {
+    const start = text.indexOf(DSML_TOOL_CALLS_START, cursor);
+    if (start < 0) {
+      visibleText += text.slice(cursor);
+      break;
+    }
+    visibleText += text.slice(cursor, start);
+    const contentStart = start + DSML_TOOL_CALLS_START.length;
+    const end = text.indexOf(DSML_TOOL_CALLS_END, contentStart);
+    if (end < 0) break;
+
+    const block = text.slice(contentStart, end);
+    parsed.push(...parseTextProtocolToolCalls(block, blockIndex));
+    blockIndex += 1;
+    cursor = end + DSML_TOOL_CALLS_END.length;
+  }
+
+  return {
+    text: visibleText.trim(),
+    toolCalls: existingToolCalls.length > 0 ? existingToolCalls : parsed,
+  };
+}
+
+export function createTextProtocolDeltaFilter(onVisibleText: (text: string) => void): {
+  push(delta: string): void;
+  flush(): void;
+} {
+  let pending = "";
+  let suppressingToolProtocol = false;
+  const maxMarkerTail = DSML_TOOL_CALLS_START.length - 1;
+
+  return {
+    push(delta: string) {
+      if (suppressingToolProtocol) return;
+      pending += delta;
+      const markerIndex = pending.indexOf(DSML_TOOL_CALLS_START);
+      if (markerIndex >= 0) {
+        const visible = pending.slice(0, markerIndex);
+        if (visible) onVisibleText(visible);
+        pending = "";
+        suppressingToolProtocol = true;
+        return;
+      }
+
+      if (pending.length > maxMarkerTail) {
+        const visibleLength = pending.length - maxMarkerTail;
+        const visible = pending.slice(0, visibleLength);
+        pending = pending.slice(visibleLength);
+        if (visible) onVisibleText(visible);
+      }
+    },
+    flush() {
+      if (!suppressingToolProtocol && pending) onVisibleText(pending);
+      pending = "";
+    },
+  };
+}
+
+function parseTextProtocolToolCalls(block: string, blockIndex: number): ToolCall[] {
+  const calls: ToolCall[] = [];
+  const invokePattern = /<｜｜DSML｜｜invoke\s+name="([^"]+)">([\s\S]*?)<\/｜｜DSML｜｜invoke>/g;
+  let invokeMatch: RegExpExecArray | null;
+  let callIndex = 0;
+  while (true) {
+    invokeMatch = invokePattern.exec(block);
+    if (!invokeMatch) break;
+    const name = invokeMatch[1];
+    const body = invokeMatch[2] ?? "";
+    if (!name) continue;
+    calls.push({
+      id: `dsml_${blockIndex}_${callIndex}`,
+      name,
+      arguments: parseTextProtocolArguments(body),
+    });
+    callIndex += 1;
+  }
+  return calls;
+}
+
+function parseTextProtocolArguments(body: string): Record<string, unknown> {
+  const args: Record<string, unknown> = {};
+  const parameterPattern =
+    /<｜｜DSML｜｜parameter\s+name="([^"]+)"(?:\s+string="([^"]+)")?>([\s\S]*?)<\/｜｜DSML｜｜parameter>/g;
+  let match: RegExpExecArray | null;
+  while (true) {
+    match = parameterPattern.exec(body);
+    if (!match) break;
+    const name = match[1];
+    if (!name) continue;
+    const stringAttr = match[2];
+    const rawValue = (match[3] ?? "").trim();
+    args[name] = stringAttr === "false" ? parseProtocolJsonValue(rawValue) : rawValue;
+  }
+  return args;
+}
+
+function parseProtocolJsonValue(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
   }
 }
 

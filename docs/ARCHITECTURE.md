@@ -91,6 +91,8 @@ Agent、subagent 和所有文本 worker 必须共享统一执行层。每次调�
 
 无效的用户或项目 Skill 仍可在管理界面查看诊断，但在契约修复前不得参与模型发现和调用。嵌套隔离调用携带 Skill 栈，拒绝循环和超过深度四的调用。
 
+兼容 provider 若把工具调用以文本协议返回，provider 归一化层必须先把协议块还原为内部 `ToolCall`，并在流式输出中从协议 marker 开始屏蔽后续原始字符。主 Agent、隔离 Skill 和 UI 只消费统一后的 `toolCalls`、普通文本和工具结果；用户可见 transcript、generation stream 和聊天 delta 不得保存或展示工具协议原文。
+
 ### Agent 循环状态机
 
 主 turn 依次经过：
