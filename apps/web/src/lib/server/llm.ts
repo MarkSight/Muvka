@@ -27,6 +27,7 @@ import {
 import type { LanguageModel } from "ai";
 import { and, eq, isNull } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
+import { recordLlmTimeoutDiagnostic, recordLongLlmOutput } from "./llmDiagnostics";
 import { providerPolicyFetch } from "./outboundPolicy";
 import {
   type ProviderSkillSourceForUpload,
@@ -294,6 +295,20 @@ export function buildRecordingLlmClient(
       timing: telemetry,
       lifecyclePerformance,
     });
+    recordLongLlmOutput({
+      projectId,
+      source,
+      providerId: resolved.providerId,
+      modelName: resolved.modelName,
+      input,
+      maxOutputTokens: clampOutputTokens(
+        input.maxOutputTokens,
+        resolved.maxOutputTokens,
+        input.purpose ?? "worker_text",
+      ),
+      receivedText: response.text,
+      response,
+    });
   };
   const recordFailure = (
     resolved: ResolvedText,
@@ -365,6 +380,7 @@ export function buildRecordingLlmClient(
           (prepared) => inner.call(prepared),
           (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
           (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
+          { projectId, source, partialText: () => "" },
         ),
       );
       response.performance = mergePerformance(collector.snapshot(), timing.snapshot());
@@ -376,8 +392,10 @@ export function buildRecordingLlmClient(
       const collector = createLifecyclePerformanceCollector();
       const audited = withLifecycleAudit(prepared, resolved, source, collector);
       const timing = createModelTelemetryTiming();
+      let partialText = "";
       const observedHandlers: LlmStreamHandlers = {
         onTextDelta(delta) {
+          partialText += delta;
           timing.markFirstOutput();
           handlers.onTextDelta?.(delta);
         },
@@ -393,6 +411,7 @@ export function buildRecordingLlmClient(
           (prepared) => inner.stream(prepared, observedHandlers),
           (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
           (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
+          { projectId, source, partialText: () => partialText },
         ),
       );
       response.performance = mergePerformance(collector.snapshot(), timing.snapshot());
@@ -619,6 +638,7 @@ async function executeTextCall(
   invoke: (input: LlmCallInput) => Promise<LlmResponse>,
   onResponse: (response: LlmResponse) => void,
   onFailure: (error: LlmExecutionError) => void,
+  failureContext: { projectId: string; source: string; partialText: () => string },
 ): Promise<LlmResponse> {
   const purpose = input.purpose ?? "worker_text";
   const policy = DEFAULT_LLM_POLICIES[purpose];
@@ -675,6 +695,16 @@ async function executeTextCall(
         "timeout",
         `Model request timed out after ${policy.timeoutMs}ms for ${purpose}.`,
       );
+      recordLlmTimeoutDiagnostic({
+        projectId: failureContext.projectId,
+        source: failureContext.source,
+        providerId: resolved.providerId,
+        modelName: resolved.modelName,
+        input,
+        maxOutputTokens: clampOutputTokens(input.maxOutputTokens, resolved.maxOutputTokens, purpose),
+        partialText: failureContext.partialText(),
+        error: executionError,
+      });
       onFailure(executionError);
       throw executionError;
     }
