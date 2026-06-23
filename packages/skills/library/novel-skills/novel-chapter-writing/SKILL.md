@@ -34,5 +34,5 @@ Any abbreviated examples later in this document describe intent only; issue the 
 
 ## 输出
 
-只输出**本章正文**（可分段）。不要写章节标题、不要旁白说明、不要任何 JSON 或元信息——
+只输出**本章正文**（可分段）。不要写章节标题、不要旁白说明、不要任何 JSON、思考过程、自检说明或元信息；禁止输出 `<think>...</think>`；完成本章最后一段后立即停止，不要继续写下一章——
 本章的记忆更新由系统在写完后单独提取。

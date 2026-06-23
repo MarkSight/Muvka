@@ -22,7 +22,7 @@ Any abbreviated examples later in this document describe intent only; issue the 
 
 ## 输出格式
 
-只输出**一个 JSON 数组**，不要解释或代码块。每个元素：
+只输出**一个 JSON 数组**，不要解释、思考过程、自检说明或代码块。禁止输出 `<think>...</think>`；JSON 数组结束后立即停止。每个元素：
 
 ```
 { "title": string, "outline": string }

@@ -22,7 +22,7 @@ Any abbreviated examples later in this document describe intent only; issue the 
 
 ## 输出格式
 
-只输出**一个 JSON 对象**，不要任何解释、前言或 markdown 代码块。字段：
+只输出**一个 JSON 对象**，不要任何解释、前言、思考过程、自检说明或 markdown 代码块。禁止输出 `<think>...</think>`；JSON 对象结束后立即停止。字段：
 
 ```
 {

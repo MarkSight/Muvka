@@ -14,7 +14,10 @@ export function parseJsonObjectWithSchema<T>(text: string, schema: z.ZodType<T>,
 
 export function buildChapterLengthInstruction(targetWords: number): string {
   const { min, max } = targetWordRange(targetWords);
-  return `请写出本章正文，目标 ${targetWords} 字，允许范围 ${min}-${max} 字；不要明显超出或短于该范围。`;
+  return [
+    `请写出本章正文，目标 ${targetWords} 字，允许范围 ${min}-${max} 字；不要明显超出或短于该范围。`,
+    "只写这一章，完成本章最后一段后立即停止；不要继续写下一章、不要复述大纲、不要输出思考过程或自检说明。",
+  ].join("\n");
 }
 
 export function isChapterLengthOutsideTarget(content: string, targetWords: number): boolean {
@@ -27,7 +30,41 @@ export function buildChapterRewriteInstruction(content: string, targetWords: num
   return [
     `上一版正文长度为 ${content.length} 字，不符合目标 ${targetWords} 字（允许范围 ${min}-${max} 字）。`,
     "请在不改变本章关键情节、连续性和设定的前提下重写本章正文，使长度落入允许范围。",
+    "只输出重写后的本章正文；不要解释、不要继续写下一章、不要输出思考过程。",
   ].join("\n");
+}
+
+export function chapterOutputTokenBudget(targetWords: number): number {
+  const { max } = targetWordRange(targetWords);
+  return Math.max(1024, Math.min(32768, Math.ceil(max * 2.2 + 768)));
+}
+
+export function chapterRewriteSourceExcerpt(content: string, targetWords: number): string {
+  const target = Number.isFinite(targetWords) && targetWords > 0 ? Math.round(targetWords) : 2000;
+  const maxChars = Math.max(2400, Math.min(8000, Math.ceil(target * 1.8)));
+  if (content.length <= maxChars) return content;
+  const headChars = Math.floor(maxChars * 0.65);
+  const tailChars = maxChars - headChars;
+  return [
+    content.slice(0, headChars),
+    `[...上一版正文过长，中间 ${content.length - maxChars} 字已省略，请依据本章任务重写而不是续写...]`,
+    content.slice(-tailChars),
+  ].join("\n\n");
+}
+
+export function storyBibleOutputTokenBudget(targetChapters: number): number {
+  const chapters =
+    Number.isFinite(targetChapters) && targetChapters > 0 ? Math.round(targetChapters) : 12;
+  return Math.max(4096, Math.min(16384, 3072 + chapters * 96));
+}
+
+export function chapterOutlineOutputTokenBudget(chapterCount: number): number {
+  const count = Number.isFinite(chapterCount) && chapterCount > 0 ? Math.round(chapterCount) : 12;
+  return Math.max(2048, Math.min(32768, 768 + count * 180));
+}
+
+export function memoryDeltaOutputTokenBudget(): number {
+  return 4096;
 }
 
 function targetWordRange(targetWords: number): { min: number; max: number } {

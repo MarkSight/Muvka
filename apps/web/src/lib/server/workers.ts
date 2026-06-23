@@ -73,9 +73,14 @@ import { recordMediaCandidate } from "./mediaCandidates";
 import {
   buildChapterLengthInstruction,
   buildChapterRewriteInstruction,
+  chapterOutlineOutputTokenBudget,
+  chapterOutputTokenBudget,
+  chapterRewriteSourceExcerpt,
   isChapterLengthOutsideTarget,
+  memoryDeltaOutputTokenBudget,
   parseJsonArrayWithSchema,
   parseJsonObjectWithSchema,
+  storyBibleOutputTokenBudget,
 } from "./novelGeneration";
 import {
   type NovelMemoryState,
@@ -427,7 +432,8 @@ const BIBLE_FALLBACK_SYSTEM = `你是资深小说总策划。根据用户的创�
   "synopsis": string,         // 整体故事梗概
   "styleNotes": string        // 文风/叙事基调
 }
-要求：内部自洽、可支撑用户给定的章节数；人物动机清晰、冲突可持续推进。`;
+要求：内部自洽、可支撑用户给定的章节数；人物动机清晰、冲突可持续推进。
+禁止输出思考过程、草稿、自检、计划或 <think> 内容；JSON 对象结束后立即停止。`;
 
 async function runStoryBibleGeneration(
   db: MarkArtLandDb,
@@ -452,6 +458,7 @@ async function runStoryBibleGeneration(
       novelPromptStyleIds(db, novel.projectId, novel.styleId),
     );
     const setup = (novel.setup ?? {}) as Record<string, unknown>;
+    const targetChapters = Number(setup.targetChapters) || 12;
     // Authored novels seed from the idea; imported (or idea-less) novels seed
     // by reverse-engineering the bible from the existing manuscript.
     const source = novel.idea.trim()
@@ -476,6 +483,7 @@ async function runStoryBibleGeneration(
         tools: [],
         model: model ?? undefined,
         purpose: "structured_generation",
+        maxOutputTokens: storyBibleOutputTokenBudget(targetChapters),
         abortSignal: signal,
       },
       generationHandlers(generationStream, task.projectId, streamKey),
@@ -502,6 +510,7 @@ async function runStoryBibleGeneration(
         tools: [],
         model: model ?? undefined,
         purpose: "structured_repair",
+        maxOutputTokens: storyBibleOutputTokenBudget(targetChapters),
         abortSignal: signal,
       });
       structured = parseJsonObjectWithSchema(repaired.text, StoryBibleSchema, "story bible");
@@ -530,7 +539,8 @@ async function runStoryBibleGeneration(
 const OUTLINE_FALLBACK_SYSTEM = `你是小说分章大纲设计师。基于"故事设定圣经"，把主线拆解为指定数量的章节。
 仅输出一个 JSON 数组，不要解释或代码块。每个元素：
 { "title": string, "outline": string }   // outline 是该章要写到的关键情节/节拍，2-5 句
-要求：章节之间因果连贯、节奏有起伏；伏笔的埋设与回收分布合理；最后一章收束主线。`;
+要求：章节之间因果连贯、节奏有起伏；伏笔的埋设与回收分布合理；最后一章收束主线。
+禁止输出思考过程、草稿、自检、计划或 <think> 内容；JSON 数组结束后立即停止。`;
 
 async function runChapterOutlineGeneration(
   db: MarkArtLandDb,
@@ -591,6 +601,7 @@ async function runChapterOutlineGeneration(
         tools: [],
         model: model ?? undefined,
         purpose: "structured_generation",
+        maxOutputTokens: chapterOutlineOutputTokenBudget(target),
         abortSignal: signal,
       },
       generationHandlers(
@@ -622,6 +633,7 @@ async function runChapterOutlineGeneration(
         tools: [],
         model: model ?? undefined,
         purpose: "structured_repair",
+        maxOutputTokens: chapterOutlineOutputTokenBudget(target),
         abortSignal: signal,
       });
       outlines = parseJsonArrayWithSchema(repaired.text, ChapterOutlineSchema, "chapter outline");
@@ -678,7 +690,8 @@ const WRITER_FALLBACK_SYSTEM = `你是专业小说写手。依据"故事设定�
 要求：
 - 严格遵守设定圣经与关键事实记忆，不得与既有设定/已发生情节矛盾。
 - 推进本章大纲指定的情节；自然衔接上一章结尾的语感。
-- 只输出本章正文（可含分段），不要标题、不要旁白说明、不要 JSON。`;
+- 只输出本章正文（可含分段），不要标题、不要旁白说明、不要 JSON。
+- 禁止输出思考过程、草稿、自检、计划或 <think> 内容；不要继续写下一章，完成本章最后一段后立即停止。`;
 
 const MEMORY_DELTA_SYSTEM = `你是小说连续性记录员。读完本章正文后，输出一个 JSON 对象（不要解释/代码块）记录其对全书记忆的更新：
 {
@@ -766,6 +779,7 @@ async function runChapterWriting(
         tools: [],
         model: model ?? undefined,
         purpose: "worker_text",
+        maxOutputTokens: chapterOutputTokenBudget(targetWords),
         abortSignal: signal,
       },
       generationHandlers(generationStream, task.projectId, streamKey),
@@ -784,13 +798,14 @@ async function runChapterWriting(
               content: [
                 chapterPrompt,
                 `## 长度返修\n${buildChapterRewriteInstruction(content, targetWords)}`,
-                `## 上一版正文\n${content}`,
+                `## 上一版正文样本\n${chapterRewriteSourceExcerpt(content, targetWords)}`,
               ].join("\n\n"),
             },
           ],
           tools: [],
           model: model ?? undefined,
           purpose: "worker_text",
+          maxOutputTokens: chapterOutputTokenBudget(targetWords),
           abortSignal: signal,
         },
         generationHandlers(generationStream, task.projectId, streamKey),
@@ -817,6 +832,7 @@ async function runChapterWriting(
         tools: [],
         model: model ?? undefined,
         purpose: "structured_generation",
+        maxOutputTokens: memoryDeltaOutputTokenBudget(),
         abortSignal: signal,
       });
       const delta = parseMemoryDelta(deltaResp.text);

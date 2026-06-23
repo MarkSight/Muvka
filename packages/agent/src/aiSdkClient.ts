@@ -42,7 +42,7 @@ export class AiSdkClient implements LlmClient {
     const tools = this.buildTools(input);
     const result = await generateText({
       model: this.resolveModel(input.model),
-      system: input.system,
+      system: withVisibleAnswerGuard(input.system),
       messages: toCoreMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
       ...skillEffortOptions(input.effort),
@@ -60,7 +60,7 @@ export class AiSdkClient implements LlmClient {
 
     const cache = extractCacheUsageFromMetadata(result.providerMetadata);
     return {
-      text: normalized.text,
+      text: stripInlineReasoningBlocks(normalized.text),
       reasoning: result.reasoning,
       reasoningDetails: normalizeReasoningDetails(result.reasoningDetails),
       toolCalls: normalized.toolCalls,
@@ -83,7 +83,7 @@ export class AiSdkClient implements LlmClient {
     const tools = this.buildTools(input);
     const result = streamText({
       model: this.resolveModel(input.model),
-      system: input.system,
+      system: withVisibleAnswerGuard(input.system),
       messages: toCoreMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
       ...skillEffortOptions(input.effort),
@@ -94,9 +94,21 @@ export class AiSdkClient implements LlmClient {
 
     let streamedText = "";
     const toolCalls: ToolCall[] = [];
+    const inlineReasoningFilter = createInlineReasoningDeltaFilter(
+      (text) => {
+        handlers.onTextDelta?.(text);
+      },
+      (text) => {
+        handlers.onReasoningDelta?.(text);
+      },
+    );
     const textDeltaFilter = createTextProtocolDeltaFilter((text) => {
-      handlers.onTextDelta?.(text);
+      inlineReasoningFilter.push(text);
     });
+    const flushTextFilters = () => {
+      textDeltaFilter.flush();
+      inlineReasoningFilter.flush();
+    };
     for await (const part of result.fullStream) {
       if (part.type === "text-delta") {
         streamedText += part.textDelta;
@@ -125,9 +137,11 @@ export class AiSdkClient implements LlmClient {
         throw part.error instanceof Error ? part.error : new Error(String(part.error));
       }
     }
-    textDeltaFilter.flush();
+    flushTextFilters();
 
-    const finalText = selectCompleteStreamText(streamedText, await result.text.catch(() => ""));
+    const finalText = stripInlineReasoningBlocks(
+      selectCompleteStreamText(streamedText, await result.text.catch(() => "")),
+    );
     const normalized = normalizeTextProtocolToolCalls(finalText, toolCalls);
     const usage = await result.usage;
     const reasoning = await result.reasoning;
@@ -136,7 +150,7 @@ export class AiSdkClient implements LlmClient {
     const finishReason = await result.finishReason;
     const cache = extractCacheUsageFromMetadata(providerMetadata);
     return {
-      text: normalized.text,
+      text: stripInlineReasoningBlocks(normalized.text),
       reasoning,
       reasoningDetails,
       toolCalls: normalized.toolCalls,
@@ -153,6 +167,14 @@ export class AiSdkClient implements LlmClient {
 
 const DSML_TOOL_CALLS_START = "<｜｜DSML｜｜tool_calls>";
 const DSML_TOOL_CALLS_END = "</｜｜DSML｜｜tool_calls>";
+const VISIBLE_ANSWER_SYSTEM_GUARD =
+  "Visible output contract: never include hidden reasoning, chain-of-thought, draft notes, self-checks, or <think>...</think> blocks in the visible answer. Return only the final requested content.";
+
+export function withVisibleAnswerGuard(system: string): string {
+  return system.includes(VISIBLE_ANSWER_SYSTEM_GUARD)
+    ? system
+    : `${system}\n\n${VISIBLE_ANSWER_SYSTEM_GUARD}`;
+}
 
 export function normalizeTextProtocolToolCalls(
   text: string,
@@ -185,6 +207,81 @@ export function normalizeTextProtocolToolCalls(
   return {
     text: visibleText.trim(),
     toolCalls: existingToolCalls.length > 0 ? existingToolCalls : parsed,
+  };
+}
+
+export function stripInlineReasoningBlocks(text: string): string {
+  return text
+    .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think\b[^>]*>[\s\S]*$/i, "")
+    .trim();
+}
+
+export function createInlineReasoningDeltaFilter(
+  onVisibleText: (text: string) => void,
+  onReasoningText?: (text: string) => void,
+): {
+  push(delta: string): void;
+  flush(): void;
+} {
+  let pending = "";
+  let suppressingReasoning = false;
+  const startNeedle = "<think";
+  const endNeedle = "</think>";
+  const startTail = startNeedle.length - 1;
+  const endTail = endNeedle.length - 1;
+
+  const indexOfLower = (needle: string) => pending.toLowerCase().indexOf(needle);
+
+  return {
+    push(delta: string) {
+      pending += delta;
+      while (pending) {
+        if (suppressingReasoning) {
+          const end = indexOfLower(endNeedle);
+          if (end < 0) {
+            const emitLength = Math.max(0, pending.length - endTail);
+            if (emitLength > 0) {
+              onReasoningText?.(pending.slice(0, emitLength));
+              pending = pending.slice(emitLength);
+            }
+            return;
+          }
+          if (end > 0) onReasoningText?.(pending.slice(0, end));
+          pending = pending.slice(end + endNeedle.length);
+          suppressingReasoning = false;
+          continue;
+        }
+
+        const start = indexOfLower(startNeedle);
+        if (start < 0) {
+          const emitLength = Math.max(0, pending.length - startTail);
+          if (emitLength > 0) {
+            onVisibleText(pending.slice(0, emitLength));
+            pending = pending.slice(emitLength);
+          }
+          return;
+        }
+
+        const tagEnd = pending.indexOf(">", start);
+        if (tagEnd < 0) {
+          if (start > 0) onVisibleText(pending.slice(0, start));
+          pending = pending.slice(start);
+          return;
+        }
+
+        if (start > 0) onVisibleText(pending.slice(0, start));
+        pending = pending.slice(tagEnd + 1);
+        suppressingReasoning = true;
+      }
+    },
+    flush() {
+      if (pending) {
+        if (suppressingReasoning) onReasoningText?.(pending);
+        else if (!pending.toLowerCase().startsWith(startNeedle)) onVisibleText(pending);
+      }
+      pending = "";
+    },
   };
 }
 

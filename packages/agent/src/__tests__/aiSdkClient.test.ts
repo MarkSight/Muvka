@@ -1,6 +1,7 @@
 import { NoSuchToolError } from "ai";
 import { describe, expect, it } from "vitest";
 import {
+  createInlineReasoningDeltaFilter,
   createTextProtocolDeltaFilter,
   extractCacheUsageFromMetadata,
   normalizeFinishReason,
@@ -8,7 +9,9 @@ import {
   recoverableToolNameFromError,
   selectCompleteStreamText,
   skillEffortOptions,
+  stripInlineReasoningBlocks,
   toCoreMessages,
+  withVisibleAnswerGuard,
 } from "../aiSdkClient.js";
 import { applyCacheMarkers } from "../cacheMarkers.js";
 import type { AgentMessage } from "../types.js";
@@ -37,6 +40,38 @@ describe("selectCompleteStreamText", () => {
 
   it("keeps streamed text when the final response text is unavailable", () => {
     expect(selectCompleteStreamText("partial answer", "")).toBe("partial answer");
+  });
+});
+
+describe("inline reasoning visibility guard", () => {
+  it("strips inline think blocks from completed text", () => {
+    expect(stripInlineReasoningBlocks("<think>先分析</think>\n最终正文")).toBe("最终正文");
+    expect(stripInlineReasoningBlocks("最终正文\n<think>未闭合")).toBe("最终正文");
+  });
+
+  it("buffers split think markers so streaming UI only receives final content", () => {
+    const visible: string[] = [];
+    const reasoning: string[] = [];
+    const filter = createInlineReasoningDeltaFilter(
+      (text) => visible.push(text),
+      (text) => reasoning.push(text),
+    );
+
+    filter.push("<thi");
+    filter.push("nk>先分析一下");
+    filter.push("</thi");
+    filter.push("nk>第一段正文。");
+    filter.flush();
+
+    expect(visible.join("")).toBe("第一段正文。");
+    expect(reasoning.join("")).toBe("先分析一下");
+  });
+
+  it("adds the visible-answer guard only once", () => {
+    const guarded = withVisibleAnswerGuard("system prompt");
+
+    expect(guarded).toContain("Visible output contract");
+    expect(withVisibleAnswerGuard(guarded)).toBe(guarded);
   });
 });
 
