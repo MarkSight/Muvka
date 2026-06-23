@@ -7,8 +7,18 @@ import {
   videoTracks,
 } from "@markartland/db";
 import type { VideoDesc } from "@markartland/shared";
-import { newId } from "@markartland/shared";
-import { and, eq, inArray } from "drizzle-orm";
+import { canonicalizeStoryboardReferences, newId } from "@markartland/shared";
+import { and, asc, eq, inArray } from "drizzle-orm";
+
+/**
+ * A whole line that is nothing but the delivery-only label run
+ * (`@图1 为背包版角色 @图2 为夜景版场景,`, or its self-corrupted form
+ * `@图1 为@图1角色 ...`). The label always closes each group with an asset-type
+ * word, so a line built only of such groups is the leaked label — body lines
+ * use `@图N 从/内/…`, never `@图N 为…类型`.
+ */
+const LEGACY_STORYBOARD_LABEL_LINE_RE =
+  /^(?:@图\d+\s*为[^\n]*?(?:角色|场景|道具|片段|音频)[ \t，,]*)+$/;
 
 type StoryboardRow = typeof storyboards.$inferSelect;
 let repairedThisProcess = false;
@@ -89,6 +99,7 @@ export function upsertStoryboardRowBySlot(
 export function repairStoryboardRows(db: MarkArtLandDb): {
   repairedPrompts: number;
   removedDuplicates: number;
+  canonicalizedReferences: number;
 } {
   const rows = db.select().from(storyboards).all();
   let repairedPrompts = 0;
@@ -102,6 +113,45 @@ export function repairStoryboardRows(db: MarkArtLandDb): {
       .run();
     row.visualPrompt = repaired;
     repairedPrompts += 1;
+  }
+
+  // Legacy prompts stored delivery-only `@图N` positional tokens (and the
+  // self-corrupted `@图1 为@图1角色` label). Rewrite them into the canonical
+  // `@[asset:ID]` owner so the prompt cell highlights/links them like every
+  // other surface. Deterministic per row from its ordered storyboard_assets;
+  // rows without links are left for regeneration.
+  let canonicalizedReferences = 0;
+  for (const row of rows) {
+    const prompt = row.visualPrompt;
+    if (typeof prompt !== "string" || !prompt.includes("@图") || prompt.includes("@[asset:")) {
+      continue;
+    }
+    const links = db
+      .select({ assetId: storyboardAssets.assetId })
+      .from(storyboardAssets)
+      .where(eq(storyboardAssets.storyboardId, row.id))
+      .orderBy(asc(storyboardAssets.order))
+      .all();
+    if (links.length === 0) continue;
+    const aliases = links.map((link, index) => ({
+      token: `@图${index + 1}`,
+      assetId: link.assetId,
+      names: [] as string[],
+    }));
+    const stripped = prompt
+      .split("\n")
+      .filter((line) => !LEGACY_STORYBOARD_LABEL_LINE_RE.test(line.trim()))
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    const migrated = canonicalizeStoryboardReferences(stripped, aliases);
+    if (migrated === prompt) continue;
+    db.update(storyboards)
+      .set({ visualPrompt: migrated, updatedAt: row.updatedAt })
+      .where(eq(storyboards.id, row.id))
+      .run();
+    row.visualPrompt = migrated;
+    canonicalizedReferences += 1;
   }
 
   const bySlot = new Map<string, StoryboardRow[]>();
@@ -127,7 +177,7 @@ export function repairStoryboardRows(db: MarkArtLandDb): {
     }
   }
   if (duplicateIds.length === 0) {
-    return { repairedPrompts, removedDuplicates: 0 };
+    return { repairedPrompts, removedDuplicates: 0, canonicalizedReferences };
   }
 
   // The legacy video_tracks.storyboardId is a plain pointer (no FK). Repoint it
@@ -147,7 +197,7 @@ export function repairStoryboardRows(db: MarkArtLandDb): {
   db.delete(videoTrackReferences).where(inArray(videoTrackReferences.sourceId, duplicateIds)).run();
   db.delete(storyboards).where(inArray(storyboards.id, duplicateIds)).run();
 
-  return { repairedPrompts, removedDuplicates: duplicateIds.length };
+  return { repairedPrompts, removedDuplicates: duplicateIds.length, canonicalizedReferences };
 }
 
 export function ensureStoryboardRowsRepaired(db: MarkArtLandDb): void {

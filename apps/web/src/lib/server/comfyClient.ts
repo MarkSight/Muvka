@@ -22,6 +22,14 @@ import { type GenerationIntent, calculateVideoDimensions } from "@markartland/sh
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_TIMEOUT_MS = 10 * 60_000;
+/** Per-request ceiling: a submit/upload/poll request that gets no response in
+ * this long is treated as a stuck connection and aborted — so a dead keep-alive
+ * socket can never hang the (concurrency-1) ComfyUI pool forever. */
+const REQUEST_TIMEOUT_MS = Number(process.env.MARKARTLAND_COMFY_REQUEST_TIMEOUT_MS ?? 30_000);
+/** Transient connection failures (stale keep-alive socket, brief network blip)
+ * are retried before the job is failed, so a healthy server is never reported
+ * as "offline" over one flaky packet. */
+const MAX_CONNECT_RETRIES = 2;
 
 function trimBase(baseUrl: string): string {
   return baseUrl.replace(/\/$/, "");
@@ -31,9 +39,100 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new Error("cancelled");
 }
 
+/**
+ * A connection-level failure reaching ComfyUI. Carries a clear, actionable
+ * Chinese message that surfaces directly as the task failure reason — never the
+ * cryptic undici "fetch failed". `cause` keeps the original error for logs.
+ */
+export class ComfyConnectionError extends Error {
+  constructor(baseUrl: string, cause: unknown) {
+    super(
+      `无法连接到生成服务（ComfyUI ${baseUrl}）：请检查服务是否在线、网络/Tailscale 连接是否正常，然后重试。`,
+    );
+    this.name = "ComfyConnectionError";
+    (this as { cause?: unknown }).cause = cause;
+  }
+}
+
+/** Undici surfaces connection-level failures as a generic TypeError("fetch
+ * failed"); the real reason is in `.cause.code`. These are transient and worth
+ * a retry — distinct from an HTTP error (which the caller handles via res.ok). */
+function isTransientConnectionError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const code = String((err as { cause?: { code?: string } }).cause?.code ?? "").toLowerCase();
+  const msg = `${err.message} ${code}`.toLowerCase();
+  return (
+    msg.includes("fetch failed") ||
+    msg.includes("econnreset") ||
+    msg.includes("econnrefused") ||
+    msg.includes("etimedout") ||
+    msg.includes("socket hang up") ||
+    msg.includes("other side closed") ||
+    msg.includes("terminated") ||
+    msg.includes("und_err")
+  );
+}
+
+/**
+ * Fetch a ComfyUI endpoint with a per-request timeout, cooperative cancellation,
+ * and bounded retry on transient connection failures. Guarantees: (1) a request
+ * is sent immediately and either responds, fails fast, or times out — it never
+ * hangs the pool; (2) a flaky socket against a live server is retried, not
+ * fatal; (3) a genuine connection failure throws a clear {@link ComfyConnectionError}.
+ */
+async function comfyFetch(
+  baseUrl: string,
+  url: string,
+  init: RequestInit,
+  signal?: AbortSignal,
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= MAX_CONNECT_RETRIES; attempt++) {
+    throwIfAborted(signal);
+    const ctrl = new AbortController();
+    const onAbort = () => ctrl.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      return await fetch(url, { ...init, signal: ctrl.signal });
+    } catch (err) {
+      // A genuine user/scheduler cancel is not a connection failure.
+      if (signal?.aborted) throw new Error("cancelled");
+      lastErr = err;
+      // Our timeout fired (AbortError but the job signal is NOT aborted), or a
+      // transient socket error — retry with small backoff, else surface clearly.
+      const retryable =
+        isTransientConnectionError(err) || (err instanceof Error && err.name === "AbortError");
+      if (retryable && attempt < MAX_CONNECT_RETRIES) {
+        await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+        continue;
+      }
+      throw new ComfyConnectionError(baseUrl, err);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+  throw new ComfyConnectionError(baseUrl, lastErr);
+}
+
 async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name: string }> {
   if (/^https?:\/\//i.test(pathOrUrl)) {
-    const res = await fetch(pathOrUrl);
+    // A reference image fetched over the network MUST be time-bounded — a
+    // hanging download here blocks the worker before it ever reaches ComfyUI
+    // (the job sits "running" while the remote never receives a request).
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetch(pathOrUrl, { signal: ctrl.signal });
+    } catch (err) {
+      throw new Error(
+        `参考图下载失败或超时（${pathOrUrl}）：请检查该资源是否可访问。${err instanceof Error ? err.message : ""}`,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
     if (!res.ok) throw new Error(`Could not fetch reference image (${res.status})`);
     const name = basename(new URL(pathOrUrl).pathname) || "ref.png";
     return { bytes: await res.arrayBuffer(), name };
@@ -56,10 +155,18 @@ async function uploadImage(
   const form = new FormData();
   form.append("image", new Blob([bytes]), name);
   form.append("overwrite", "true");
-  const res = await fetch(`${trimBase(baseUrl)}/upload/image`, {
-    method: "POST",
-    body: form,
-  });
+  // The job's cancellation signal is deliberately NOT attached to the multipart
+  // upload (aborting mid-stream corrupts the body — regression 1c1ec45); job
+  // cancellation is enforced by the throwIfAborted checkpoints around it.
+  // We DO pass a timeout-only signal (via comfyFetch with no job signal) so a
+  // hung upload can't block the worker before it reaches /prompt — bounded
+  // send, not an indefinite "running" with the remote receiving nothing.
+  const res = await comfyFetch(
+    baseUrl,
+    `${trimBase(baseUrl)}/upload/image`,
+    { method: "POST", body: form },
+    undefined,
+  );
   throwIfAborted(signal);
   if (!res.ok) throw new Error(`ComfyUI image upload failed (${res.status})`);
   const data = (await res.json()) as { name?: string; subfolder?: string };
@@ -75,12 +182,16 @@ async function queuePrompt(
   signal?: AbortSignal,
 ): Promise<string> {
   throwIfAborted(signal);
-  const res = await fetch(`${trimBase(baseUrl)}/prompt`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt: graph, client_id: clientId }),
+  const res = await comfyFetch(
+    baseUrl,
+    `${trimBase(baseUrl)}/prompt`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: graph, client_id: clientId }),
+    },
     signal,
-  });
+  );
   if (!res.ok)
     throw new Error(`ComfyUI rejected the workflow (${res.status}): ${await res.text()}`);
   const data = (await res.json()) as { prompt_id?: string; node_errors?: Record<string, unknown> };
@@ -103,9 +214,21 @@ async function pollHistory(
   while (Date.now() < deadline) {
     throwIfAborted(signal);
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-    const res = await fetch(`${trimBase(baseUrl)}/history/${encodeURIComponent(promptId)}`, {
-      signal,
-    });
+    // A transient connection blip while the job is still generating must NOT
+    // fail the job — keep polling until the deadline. comfyFetch already
+    // retries within one poll; a final connection error just skips this tick.
+    let res: Response;
+    try {
+      res = await comfyFetch(
+        baseUrl,
+        `${trimBase(baseUrl)}/history/${encodeURIComponent(promptId)}`,
+        {},
+        signal,
+      );
+    } catch (err) {
+      if (signal?.aborted) throw err; // genuine cancel
+      continue; // transient connection error mid-generation → retry next tick
+    }
     if (!res.ok) continue;
     const history = (await res.json()) as Record<string, unknown>;
     const entry = history[promptId] as { status?: { status_str?: string } } | undefined;
@@ -114,7 +237,9 @@ async function pollHistory(
     const ref = extractComfyOutput(history, promptId, outputNodeId);
     if (ref) return ref;
   }
-  throw new Error("ComfyUI generation timed out");
+  throw new Error(
+    "ComfyUI 生成超时：长时间未返回结果，已释放生成槽位，请重试或检查 ComfyUI 任务队列。",
+  );
 }
 
 /**
@@ -209,9 +334,18 @@ export async function pollComfyJobResult(
   }
   const mapping = analyzeComfyWorkflow(graph);
   throwIfAborted(signal);
-  const res = await fetch(`${trimBase(baseUrl)}/history/${encodeURIComponent(promptId)}`, {
-    signal,
-  });
+  let res: Response;
+  try {
+    res = await comfyFetch(
+      baseUrl,
+      `${trimBase(baseUrl)}/history/${encodeURIComponent(promptId)}`,
+      {},
+      signal,
+    );
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { state: "running" }; // transient connection error → still in flight, retry later
+  }
   if (!res.ok) return { state: "running" };
   const history = (await res.json()) as Record<string, unknown>;
   const entry = history[promptId] as { status?: { status_str?: string } } | undefined;

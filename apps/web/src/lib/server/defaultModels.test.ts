@@ -225,3 +225,67 @@ describe("defaultModelRefForKind — single global source of truth", () => {
     expect(defaultModelRefForKind(db, "prj_1", "text")).toBe("deepseek::deepseek-v4-flash");
   });
 });
+
+describe("regression: 图片/视频生成必须始终解析出可发送的模型（2026-06-22）", () => {
+  // 用户报告：图片/视频生成本来秒发给 API，某次改动后发不出去/发送失败。该路径
+  // 一直没有测试拦截。生成 route 在 defaultModelRefForKind 返回 null 时会 409
+  // model_not_configured，于是"发送失败"。因此只要 enabled 的 image/video provider
+  // 存在，解析就必须返回非空模型，否则发送被永久卡死。
+  //
+  // 复刻真实线上配置：只有一条 text 全局 binding（deepseek），没有任何 image/video
+  // binding，项目也没有项目级图/视模型，但 ComfyUI 已启用。此前/此后解析都必须经
+  // "第一个可用 provider" 回退到 comfyui。任何模型解析改动若打破这点，本测试变红。
+  function seedLiveConfig() {
+    const db = makeDb();
+    db.insert(users).values({ id: "u", name: "u", passwordHash: "x", createdAt: 0 }).run();
+    db.insert(projects)
+      .values({ id: "p", userId: "u", name: "P", createdAt: 0, updatedAt: 0 })
+      .run();
+    db.insert(providerConfigs)
+      .values([
+        {
+          id: "c_deepseek",
+          providerId: "deepseek",
+          enabled: true,
+          inputValues: { apiKey: "x" },
+          enabledModels: [],
+          concurrency: null,
+          rateLimitPerMin: null,
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+        {
+          id: "c_comfyui",
+          providerId: "comfyui",
+          enabled: true,
+          inputValues: { baseUrl: "http://comfy:8188" },
+          enabledModels: [],
+          concurrency: null,
+          rateLimitPerMin: null,
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+      ])
+      .run();
+    // 唯一的全局 binding 是 text；没有 image/video binding。
+    db.insert(modelBindings)
+      .values({
+        id: "b_text",
+        projectId: null,
+        kind: "text",
+        slot: "default",
+        providerId: "deepseek",
+        modelName: "deepseek-v4-flash",
+      })
+      .run();
+    return db;
+  }
+
+  it("image 解析为启用的 ComfyUI 图片模型（非 null，route 不会 409）", () => {
+    expect(defaultModelRefForKind(seedLiveConfig(), "p", "image")).toBe("comfyui::comfyui-image");
+  });
+
+  it("video 解析为启用的 ComfyUI 视频模型（非 null，route 不会 409）", () => {
+    expect(defaultModelRefForKind(seedLiveConfig(), "p", "video")).toBe("comfyui::comfyui-video");
+  });
+});

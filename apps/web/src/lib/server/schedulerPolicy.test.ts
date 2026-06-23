@@ -39,6 +39,17 @@ function task(type: string): TaskRow {
 }
 
 describe("buildPoolPolicy", () => {
+  it("never gates dispatch on a health probe (禁止内部空转, 2026-06-23)", () => {
+    // Regression: a flaky /system_stats ping could mark a live provider
+    // "disconnected" and HOLD its pool, so submitted jobs sat in queue
+    // "spinning" though the backend was fine. Dispatch must always be eligible;
+    // a real connection failure surfaces from the send, not a preemptive gate.
+    const db = makeDb();
+    const policy = buildPoolPolicy(db);
+    expect(policy.healthy?.("comfyui")).toBe(true);
+    expect(policy.healthy?.("any-provider-id")).toBe(true);
+  });
+
   it("routes novel text generation tasks through the configured text provider pool", () => {
     const db = makeDb();
     db.insert(providerConfigs)

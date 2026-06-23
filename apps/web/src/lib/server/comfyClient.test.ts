@@ -82,9 +82,19 @@ describe("runComfyJob", () => {
       rmSync(dir, { recursive: true, force: true });
     }
 
-    expect(uploadSignal).toBeUndefined();
-    expect(promptSignal).toBe(controller.signal);
-    expect(historySignal).toBe(controller.signal);
+    // The multipart upload carries a TIMEOUT-only signal, never the job
+    // controller: aborting the job must not abort the upload mid-stream
+    // (that corrupts the body — regression 1c1ec45). Job cancellation is
+    // enforced by throwIfAborted checkpoints around the upload instead.
+    expect(uploadSignal).toBeInstanceOf(AbortSignal);
+    expect(uploadSignal).not.toBe(controller.signal);
+    controller.abort();
+    expect((uploadSignal as AbortSignal).aborted).toBe(false);
+    // /prompt and /history are wrapped with a per-request timeout+retry signal,
+    // so the request carries an AbortSignal (still cancellable / time-bounded),
+    // just no longer the raw job controller identity.
+    expect(promptSignal).toBeInstanceOf(AbortSignal);
+    expect(historySignal).toBeInstanceOf(AbortSignal);
   });
 
   it("stops before queueing a workflow when cancellation arrives during upload", async () => {
@@ -251,5 +261,125 @@ describe("runComfyJob", () => {
     }
 
     expect(events).toEqual(["upload", "prompt", "submitted:prompt-1", "history"]);
+  });
+
+  // ── Robustness: a healthy ComfyUI must never look "offline" over a flaky
+  // packet, and a truly unreachable one must fail FAST with a clear message —
+  // never spin. Regression for 图片视频生成 转半天发不出去/发送失败（2026-06-23）.
+  it("retries a transient 'fetch failed' on submit and still sends the job", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const imagePath = join(dir, "ref.png");
+    writeFileSync(imagePath, Buffer.from("png-bytes"));
+    let promptAttempts = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/upload/image")) return Response.json({ name: "ref.png" });
+        if (url.endsWith("/prompt")) {
+          promptAttempts += 1;
+          // First attempt: undici-style transient connection failure.
+          if (promptAttempts === 1) throw new TypeError("fetch failed");
+          return Response.json({ prompt_id: "prompt-1" });
+        }
+        if (url.endsWith("/history/prompt-1")) {
+          return Response.json({
+            "prompt-1": {
+              status: { status_str: "success" },
+              outputs: {
+                "110": { videos: [{ filename: "out.mp4", subfolder: "", type: "output" }] },
+              },
+            },
+          });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    try {
+      await expect(
+        runComfyJob(
+          "http://workflow.test",
+          JSON.stringify(videoGraph),
+          GenerationIntentSchema.parse({
+            modality: "video",
+            content: { text: "move" },
+            material: [{ role: "identity_ref", value: imagePath }],
+          }),
+        ),
+      ).resolves.toContain("out.mp4");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    // It retried the submit rather than failing the whole job on one blip.
+    expect(promptAttempts).toBe(2);
+  });
+
+  it("fails fast with a clear error when a reference image can't be fetched, instead of hanging before /prompt", async () => {
+    // Regression for 单条生成请求点击发送后数分钟远端没有收到任何请求（2026-06-23）:
+    // the worker was blocking on an un-timed-out reference-image download, so it
+    // sat "running" forever and ComfyUI never received the upload/prompt. A bad
+    // reference must surface a clear error fast — never hang the worker/pool.
+    const seen: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.startsWith("http://ref.test/")) {
+          seen.push("ref-fetch");
+          throw new TypeError("fetch failed"); // remote ref unreachable
+        }
+        seen.push(url.replace("http://workflow.test", ""));
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    await expect(
+      runComfyJob(
+        "http://workflow.test",
+        JSON.stringify(videoGraph),
+        GenerationIntentSchema.parse({
+          modality: "video",
+          content: { text: "move" },
+          material: [{ role: "identity_ref", value: "http://ref.test/missing.png" }],
+        }),
+      ),
+    ).rejects.toThrow(/参考图下载失败/);
+    // It died on the reference fetch and never proceeded to queue the prompt.
+    expect(seen).toContain("ref-fetch");
+    expect(seen).not.toContain("/prompt");
+  });
+
+  it("surfaces a clear Chinese connection error (not raw 'fetch failed') when the backend is unreachable", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const imagePath = join(dir, "ref.png");
+    writeFileSync(imagePath, Buffer.from("png-bytes"));
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/upload/image")) return Response.json({ name: "ref.png" });
+        if (url.endsWith("/prompt")) throw new TypeError("fetch failed");
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    try {
+      await expect(
+        runComfyJob(
+          "http://workflow.test",
+          JSON.stringify(videoGraph),
+          GenerationIntentSchema.parse({
+            modality: "video",
+            content: { text: "move" },
+            material: [{ role: "identity_ref", value: imagePath }],
+          }),
+        ),
+      ).rejects.toThrow(/无法连接到生成服务/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

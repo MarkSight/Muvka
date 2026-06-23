@@ -24,8 +24,11 @@ import {
   type PromptDependencyNode,
   type PromptDependencyReceipt,
   type PromptTargetKind,
+  type StoryboardReferenceAlias,
   VideoDescSchema,
+  canonicalizeStoryboardReferences,
   now,
+  parseAssetMentions,
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { asc } from "drizzle-orm";
@@ -51,7 +54,13 @@ type ResolvedPrompt = {
   manifest: PromptDependencyManifest;
   system: string;
   source: string;
-  referenceMap: Array<{ token: string; id: string; name: string }>;
+  referenceMap: Array<{
+    token: string;
+    id: string;
+    assetKind: "asset" | "derived_asset";
+    name: string;
+    aliases: string[];
+  }>;
   assetType: "character" | "scene" | "prop" | null;
   storyboardFacts: string[];
   forbiddenTexts: string[];
@@ -545,7 +554,7 @@ export function resolveObjectPrompt(
       links.length > 0
         ? links.map((link) => ({ id: link.assetId, kind: link.assetKind, order: link.order }))
         : legacyIds.map((id, order) => ({ id, kind: "legacy", order }));
-    referenceMap = refs.map((ref, index) => {
+    const resolvedRefs = refs.map((ref, index) => {
       const resolved = resolveAssetDependency(db, projectId, ref.id, ref.kind);
       add(
         `reference:${index + 1}`,
@@ -564,7 +573,39 @@ export function resolveObjectPrompt(
           ["constrain", "validate"],
           "衍生资产基础身份",
         );
-      return { token: `@图${index + 1}`, id: ref.id, name: resolved.name };
+      return {
+        token: `@图${index + 1}`,
+        id: ref.id,
+        assetKind: (resolved.source === "derived_assets" ? "derived_asset" : "asset") as
+          | "asset"
+          | "derived_asset",
+        name: resolved.name,
+        baseName: resolved.base?.name,
+      };
+    });
+    // A derived variant ("背包版") is bound to the script's base identity name
+    // ("王大锤") too, so a character mentioned by name in the facts/body still
+    // canonicalizes to its linked reference instead of leaking as plain text.
+    // But when the SAME row links two variants of one base (背包版 + 公服版),
+    // the base name is ambiguous — keep only the unique derived name then, and
+    // let the LLM's @图N token disambiguate.
+    const baseNameCounts = new Map<string, number>();
+    for (const ref of resolvedRefs) {
+      if (ref.baseName)
+        baseNameCounts.set(ref.baseName, (baseNameCounts.get(ref.baseName) ?? 0) + 1);
+    }
+    referenceMap = resolvedRefs.map((ref) => {
+      const aliases = [ref.name];
+      if (ref.baseName && ref.baseName !== ref.name && baseNameCounts.get(ref.baseName) === 1) {
+        aliases.push(ref.baseName);
+      }
+      return {
+        token: ref.token,
+        id: ref.id,
+        assetKind: ref.assetKind,
+        name: ref.name,
+        aliases: aliases.filter((value): value is string => Boolean(value)),
+      };
     });
     const siblings = db
       .select()
@@ -669,8 +710,15 @@ export function resolveObjectPrompt(
     add("target_profile", "model:image", "required", profile, ["format"], "图片模型提示词能力");
     currentPrompt = row.visualPrompt;
     system = promptSystem(`${general.instructions}\n\n${styleSection}`, profile);
-    const refsText = referenceMap.map((ref) => `${ref.token}=${ref.name}`).join("；");
-    source = `只生成当前分镜的图片提示词，不得加入父剧本或其他镜头中当前行没有的事件。不得输出对白、字幕、水印、音乐或解释。关联对象必须在引用前缀和正文使用相同标记，正文不得用名称替代标记。\n引用映射：${refsText || "无"}\n当前分镜：${stableJson(storyboardFacts(row, desc))}\n同场连续性：${stableJson(siblings)}\n父剧本仅用于一致性校验：${stableJson({ content: episode.content, structured: episode.structured })}`;
+    const refsText = referenceMap
+      .map((ref) => {
+        const extra = ref.aliases.filter((alias) => alias !== ref.name);
+        return extra.length
+          ? `${ref.token}=${ref.name}（即${extra.join("、")}）`
+          : `${ref.token}=${ref.name}`;
+      })
+      .join("；");
+    source = `只生成当前分镜的图片提示词，不得加入父剧本或其他镜头中当前行没有的事件。不得输出对白、字幕、水印、音乐或解释。关联对象必须在引用前缀和正文使用相同的 @图N 标记，正文不得用名称替代标记；脚本里出现引用映射中的角色名（含其基础身份名）时，一律改用对应 @图N。\n引用映射：${refsText || "无"}\n当前分镜：${stableJson(storyboardFacts(row, desc))}\n同场连续性：${stableJson(siblings)}\n父剧本仅用于一致性校验：${stableJson({ content: episode.content, structured: episode.structured })}`;
   } else if (target.kind === "image_flow") {
     const row = db
       .select()
@@ -939,27 +987,48 @@ function validatePromptOutput(resolved: ResolvedPrompt, output: string) {
         throw new PromptGenerationError("prompt_dialogue_leak", "分镜提示词包含对白或字幕正文。");
       }
     }
+    // References are validated against the canonical `@[asset:ID]` owner, not the
+    // delivery-only `@图N` token. Each linked asset must be referenced, no asset
+    // name may leak as plain text, and no unknown asset mention may appear.
+    const allowedIds = new Set(resolved.referenceMap.map((ref) => ref.id));
     for (const ref of resolved.referenceMap) {
-      const count = output.split(ref.token).length - 1;
-      if (count < 2)
+      if (!output.includes(`@[asset:${ref.id}]`))
         throw new PromptGenerationError(
           "prompt_reference_missing",
-          `关联引用 ${ref.token} 未同时写入前缀和正文。`,
+          `关联引用 ${ref.token}（${ref.name}）未写入提示词。`,
         );
-      if (ref.name && output.includes(ref.name))
-        throw new PromptGenerationError(
-          "prompt_reference_name_leak",
-          `关联对象 ${ref.name} 必须使用 ${ref.token}。`,
-        );
+      for (const alias of ref.aliases) {
+        if (alias && output.includes(alias))
+          throw new PromptGenerationError(
+            "prompt_reference_name_leak",
+            `关联对象 ${alias} 必须使用引用标记。`,
+          );
+      }
     }
-    const allowed = new Set(resolved.referenceMap.map((ref) => ref.token));
-    for (const token of output.match(/@图\d+/g) ?? []) {
-      if (!allowed.has(token))
+    const catalog = resolved.referenceMap.map((ref) => ({
+      assetId: ref.id,
+      assetKind: ref.assetKind,
+      name: ref.name,
+      type: "",
+    }));
+    const { refs: usedRefs, unresolved } = parseAssetMentions(output, catalog);
+    if (unresolved.length > 0)
+      throw new PromptGenerationError(
+        "prompt_reference_unknown",
+        `提示词包含未关联引用 ${unresolved.join("、")}。`,
+      );
+    for (const ref of usedRefs) {
+      if (!allowedIds.has(ref.assetId))
         throw new PromptGenerationError(
           "prompt_reference_unknown",
-          `提示词包含未关联引用 ${token}。`,
+          `提示词包含未关联引用 ${ref.assetId}。`,
         );
     }
+    if ((output.match(/@图\d+/g) ?? []).length > 0)
+      throw new PromptGenerationError(
+        "prompt_reference_unknown",
+        "分镜提示词不得直接存储 @图N 位置标记。",
+      );
   }
 }
 
@@ -971,22 +1040,25 @@ function containsLegacyAssetAspectInstruction(output: string): boolean {
 }
 
 function compileStoryboardPromptOutput(resolved: ResolvedPrompt, modelOutput: string): string {
-  const replaceNames = (value: string) => {
-    let result = value;
-    for (const ref of resolved.referenceMap) {
-      if (ref.name) result = result.split(ref.name).join(ref.token);
-    }
-    return result;
-  };
-  const references = resolved.referenceMap.map((ref) => ref.token);
+  // Store the ONE canonical reference format (`@[asset:ID]`) — the same owner
+  // the UI highlight, link resolution and image-delivery compiler all consume.
+  // The positional `@图N` token is delivery-only and is re-derived from these
+  // links by `compileStoryboardImagePrompt` when the prompt reaches the model.
+  const aliases: StoryboardReferenceAlias[] = resolved.referenceMap.map((ref) => ({
+    token: ref.token,
+    assetId: ref.id,
+    names: ref.aliases,
+  }));
+  const canonical = (value: string) => canonicalizeStoryboardReferences(value, aliases);
+  const references = resolved.referenceMap.map((ref) => `@[asset:${ref.id}]`);
   return [
     references.length ? `参考图：${references.join("、")}` : "",
     resolved.storyboardFacts.length
-      ? `画面事实：${resolved.storyboardFacts.map(replaceNames).join("；")}${
+      ? `画面事实：${resolved.storyboardFacts.map(canonical).join("；")}${
           references.length ? `；关联对象：${references.join("、")}` : ""
         }`
       : "",
-    replaceNames(modelOutput),
+    canonical(modelOutput),
   ]
     .filter(Boolean)
     .join("\n");

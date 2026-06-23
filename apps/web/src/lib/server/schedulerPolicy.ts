@@ -2,7 +2,6 @@ import { type MarkArtLandDb, chapters, modelBindings, providerConfigs } from "@m
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import type { PoolPolicy, TaskRow } from "@markartland/tasks";
 import { and, eq, isNull } from "drizzle-orm";
-import { cachedCheckConnection } from "./healthCache";
 
 /**
  * Builds the scheduler's PoolPolicy from the live provider registry + configs,
@@ -140,37 +139,17 @@ export function effectiveRateLimit(db: MarkArtLandDb, providerId: string): numbe
   return cfg?.rateLimitPerMin ?? def?.defaultRateLimitPerMin ?? 0;
 }
 
-/** providerId → healthy. Absent = healthy (don't block before the first probe). */
-const healthCache = new Map<string, boolean>();
-
-/** Periodically probe enabled providers so the scheduler can gate unhealthy pools. */
-export function startHealthLoop(db: MarkArtLandDb, intervalMs = 15_000): () => void {
-  let stopped = false;
-  const tick = async () => {
-    const configs = db
-      .select()
-      .from(providerConfigs)
-      .where(eq(providerConfigs.enabled, true))
-      .all();
-    await Promise.all(
-      configs.map(async (cfg) => {
-        const def = BUILTIN_PROVIDERS.find((p) => p.id === cfg.providerId);
-        if (!def) return;
-        const status = await cachedCheckConnection(def, {
-          ...cfg,
-          lastTestAt: null,
-          lastTestOk: null,
-        });
-        // "disconnected" → hold the pool; "connected"/"unknown" → eligible.
-        healthCache.set(cfg.providerId, status.state !== "disconnected");
-      }),
-    ).catch(() => undefined);
-    if (!stopped) setTimeout(tick, intervalMs);
-  };
-  void tick();
-  return () => {
-    stopped = true;
-  };
+/**
+ * Health probing no longer gates dispatch (see `healthy` in buildPoolPolicy):
+ * a flaky probe must never hold the pool and make submitted jobs spin. Kept as
+ * an exported no-op so the startup wiring (context.ts) is unchanged; the sidebar
+ * connection indicators have their own live probe via /api/status/connections.
+ *
+ * @param _db unused — retained for call-site compatibility
+ * @param _intervalMs unused
+ */
+export function startHealthLoop(_db: MarkArtLandDb, _intervalMs = 15_000): () => void {
+  return () => {};
 }
 
 export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
@@ -208,7 +187,15 @@ export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
     poolKey,
     concurrency: (providerId) => effectiveConcurrency(db, providerId),
     rateLimitPerMin: (providerId) => effectiveRateLimit(db, providerId),
-    healthy: (providerId) => healthCache.get(providerId) ?? true,
+    // Dispatch is NEVER gated on a health probe. A periodic /system_stats ping
+    // can transiently time out (e.g. ComfyUI busy on the GPU, or a slow
+    // Tailscale hop) and would otherwise HOLD the whole pool — the job sits in
+    // queue "spinning" although the server is fine. Per product requirement, a
+    // submitted generation is dispatched immediately; a genuinely unreachable
+    // backend now fails fast with a clear ComfyConnectionError (comfyClient),
+    // which is the honest signal — not a silent hold. Concurrency + rate limit
+    // remain the only real dispatch constraints.
+    healthy: () => true,
     priority: (task) => TYPE_PRIORITY[task.type] ?? 2,
     serialKey,
   };

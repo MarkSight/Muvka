@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canonicalizeStoryboardReferences,
   compileStoryboardImagePrompt,
   parseAssetMentions,
   renderAssetMentionParts,
@@ -106,5 +107,29 @@ describe("asset mention helpers", () => {
       "@图1 为林晚角色 @图2 为病房场景 @图3 为林晚·染血角色, @图2 内 @图1 扶住 @图3",
     );
     expect(compiled.labels).toEqual(["林晚", "病房", "林晚·染血"]);
+  });
+
+  it("canonicalizes @图N tokens and alias names into the single @[asset:ID] owner", () => {
+    const out = canonicalizeStoryboardReferences(
+      "@图10 远景，@图1 王大锤 从俯卧坐起，背包版 撑地",
+      [
+        { token: "@图1", assetId: "dst_bag", names: ["背包版", "王大锤"] },
+        { token: "@图10", assetId: "ast_scene", names: ["石室"] },
+      ],
+    );
+    // @图10 must not be clipped by @图1; the base identity name "王大锤" and the
+    // derived name "背包版" both bind to the same canonical reference.
+    expect(out).toBe(
+      "@[asset:ast_scene] 远景，@[asset:dst_bag] @[asset:dst_bag] 从俯卧坐起，@[asset:dst_bag] 撑地",
+    );
+  });
+
+  it("is idempotent on already-canonical text", () => {
+    const text = "@[asset:dst_bag] 撑地";
+    expect(
+      canonicalizeStoryboardReferences(text, [
+        { token: "@图1", assetId: "dst_bag", names: ["背包版"] },
+      ]),
+    ).toBe(text);
   });
 });

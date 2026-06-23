@@ -192,7 +192,11 @@ describe("storyboard row maintenance", () => {
 
     const result = repairStoryboardRows(db);
 
-    expect(result).toEqual({ repairedPrompts: 1, removedDuplicates: 1 });
+    expect(result).toEqual({
+      repairedPrompts: 1,
+      removedDuplicates: 1,
+      canonicalizedReferences: 0,
+    });
     const rows = db
       .select()
       .from(storyboards)
@@ -232,5 +236,67 @@ describe("storyboard row maintenance", () => {
         )
         .all(),
     ).toEqual([]);
+  });
+
+  it("regression: 旧分镜提示词的 @图N 与自损标签迁移为规范 @[asset:ID]（20260623-分镜提示词引用格式归口）", () => {
+    const db = makeDb();
+    seedEpisode(db);
+    // Exactly the corrupted shape found in the live DB: @图N positional tokens,
+    // the self-corrupted "@图1 为@图1角色" label, and a leading 参考图 scaffold.
+    const legacy = [
+      "参考图：@图1、@图2",
+      "画面事实：王大锤坐起；关联对象：@图1、@图2",
+      "@图1 为@图1角色 @图2 为@图2场景,",
+      "",
+      "【画面】@图2 内 @图1 从俯卧坐起",
+    ].join("\n");
+    db.insert(storyboards)
+      .values({
+        id: "sb_legacy",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        episode: 1,
+        sceneNo: 0,
+        order: 0,
+        visualPrompt: legacy,
+        videoDesc: { visual: "王大锤坐起" },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(storyboardAssets)
+      .values([
+        {
+          id: "sba_1",
+          projectId: "prj_1",
+          storyboardId: "sb_legacy",
+          assetId: "dst_bag",
+          assetKind: "derived_asset",
+          order: 0,
+        },
+        {
+          id: "sba_2",
+          projectId: "prj_1",
+          storyboardId: "sb_legacy",
+          assetId: "ast_scene",
+          assetKind: "asset",
+          order: 1,
+        },
+      ])
+      .run();
+
+    const result = repairStoryboardRows(db);
+    expect(result.canonicalizedReferences).toBe(1);
+
+    const saved = db.select().from(storyboards).get()?.visualPrompt ?? "";
+    expect(saved).not.toMatch(/@图\d/);
+    expect(saved).not.toContain("为@");
+    expect(saved).toContain("@[asset:dst_bag]");
+    expect(saved).toContain("@[asset:ast_scene]");
+    // Body and scaffold references resolve to the ordered links.
+    expect(saved).toContain("参考图：@[asset:dst_bag]、@[asset:ast_scene]");
+
+    // Idempotent: a second pass changes nothing.
+    expect(repairStoryboardRows(db).canonicalizedReferences).toBe(0);
   });
 });

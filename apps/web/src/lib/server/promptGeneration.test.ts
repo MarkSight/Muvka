@@ -507,9 +507,85 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     await runObjectPromptGeneration(db, result.task, async () => undefined);
     const saved = db.select().from(storyboards).get()?.visualPrompt ?? "";
     expect(saved).toContain("画面事实：");
-    expect(saved).toContain("@图1走入大厅");
-    expect(saved.split("@图1").length - 1).toBeGreaterThanOrEqual(2);
+    // Stored in the canonical @[asset:ID] owner, NOT the delivery-only @图N token.
+    expect(saved).toContain("@[asset:ast_1]走入大厅");
+    expect(saved).not.toMatch(/@图\d/);
+    expect(saved.split("@[asset:ast_1]").length - 1).toBeGreaterThanOrEqual(2);
     expect(saved).not.toContain("林岚");
+  });
+
+  it("regression: 关联衍生角色时按基础身份名绑定引用，正文不泄漏角色名、不残留@图N（20260623-分镜提示词引用格式归口）", async () => {
+    // Real-data shape: the row links a DERIVED variant ("背包版", base "王大锤")
+    // while the facts mention the character by base name "王大锤". The stored
+    // prompt must bind that name to the canonical @[asset:ID], never leak the
+    // plain name, and never store the delivery-only @图N token nor the corrupted
+    // "@图1 为@图1角色" label.
+    const db = makeDb();
+    insertEpisode(db);
+    db.insert(assets)
+      .values({
+        id: "ast_wang",
+        projectId: "prj_1",
+        type: "character",
+        name: "王大锤",
+        description: "落魄推官",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(derivedAssets)
+      .values({
+        id: "dst_bag",
+        projectId: "prj_1",
+        baseAssetId: "ast_wang",
+        kind: "variant",
+        name: "背包版",
+        usageScenario: "背包出行",
+        createdAt: 1,
+      })
+      .run();
+    db.insert(storyboards)
+      .values({
+        id: "sb_1",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        sceneNo: 1,
+        order: 0,
+        visualPrompt: "原提示词",
+        videoDesc: { visual: "王大锤从俯卧状态猛然坐起", characterAction: "撑地坐起" },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(storyboardAssets)
+      .values({
+        id: "sba_1",
+        projectId: "prj_1",
+        storyboardId: "sb_1",
+        assetId: "dst_bag",
+        assetKind: "derived_asset",
+        order: 0,
+      })
+      .run();
+    const center = new TaskCenter(db);
+    const result = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "storyboard", id: "sb_1" },
+      mode: "regenerate",
+    });
+    // The model references the character by its base name — exactly the leak the
+    // old @图N + name-string scheme could not bind.
+    llmCall.mockResolvedValue({
+      text: "medium close, 王大锤 从俯卧状态猛然坐起",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+
+    await runObjectPromptGeneration(db, result.task, async () => undefined);
+    const saved = db.select().from(storyboards).get()?.visualPrompt ?? "";
+    expect(saved).toContain("@[asset:dst_bag]");
+    expect(saved).not.toContain("王大锤");
+    expect(saved).not.toMatch(/@图\d/);
+    expect(saved).not.toContain("为@[asset");
   });
 
   it("视频轨道闭包使用有序成员关系和目标模型格式，执行仍复用确定性 formatter", async () => {

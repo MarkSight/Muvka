@@ -80,6 +80,49 @@ export function resolveStoryboardAssetRefs(
   };
 }
 
+/**
+ * A storyboard reference as the authoring layer knows it: the LLM-facing
+ * positional token (`@图1`) plus every plain-text name that should resolve to
+ * the same linked asset — the asset's own catalog name AND, for a derived
+ * variant, its base identity name (so a script that writes the character name
+ * "王大锤" binds to its linked derived "背包版").
+ */
+export interface StoryboardReferenceAlias {
+  token: string;
+  assetId: string;
+  names: string[];
+}
+
+const POSITIONAL_TOKEN_RE = /@图\d+/g;
+
+/**
+ * Rewrite a storyboard prompt fragment into the ONE canonical reference format
+ * (`@[asset:ID]`) used everywhere else in the product. Deterministic, never
+ * LLM-dependent: positional `@图N` tokens map by exact token; plain-text asset
+ * names (and derived base names) map by longest-first replacement so a
+ * character mentioned by name becomes a real, highlightable reference. Idempotent
+ * — text already in `@[asset:ID]` form is left untouched (the ID carries no
+ * asset name, so the name pass cannot re-hit it).
+ */
+export function canonicalizeStoryboardReferences(
+  text: string,
+  refs: StoryboardReferenceAlias[],
+): string {
+  if (!text) return text;
+  const tokenToId = new Map(refs.filter((ref) => ref.token).map((ref) => [ref.token, ref.assetId]));
+  let result = text.replace(POSITIONAL_TOKEN_RE, (match) => {
+    const id = tokenToId.get(match);
+    return id ? `@[asset:${id}]` : match;
+  });
+  const nameEntries = refs
+    .flatMap((ref) => ref.names.filter(Boolean).map((name) => ({ name, assetId: ref.assetId })))
+    .sort((a, b) => b.name.length - a.name.length);
+  for (const { name, assetId } of nameEntries) {
+    result = result.split(name).join(`@[asset:${assetId}]`);
+  }
+  return result;
+}
+
 export function compileStoryboardImagePrompt({
   prompt,
   refs,
