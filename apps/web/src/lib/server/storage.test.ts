@@ -1,9 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDb } from "@markartland/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { storageStats, storeBytes } from "./storage";
+import { storageStats, storeBytes, validateDataRootCandidate } from "./storage";
 
 describe("local object storage", () => {
   let root: string;
@@ -40,5 +40,32 @@ describe("local object storage", () => {
 
     expect(stats.root).toBe(root);
     expect(stats.categories.find((c) => c.category === "images")?.files).toBe(1);
+  });
+
+  it("accepts complete or empty Data Root candidates and rejects storage-only folders", () => {
+    const complete = join(root, "complete");
+    mkdirSync(join(complete, "storage"), { recursive: true });
+    writeFileSync(join(complete, "markartland.sqlite"), "");
+
+    const empty = join(root, "empty");
+    mkdirSync(empty);
+
+    const storageOnly = join(root, "storage-only");
+    mkdirSync(join(storageOnly, "images"), { recursive: true });
+
+    expect(validateDataRootCandidate(complete)).toEqual({
+      ok: true,
+      root: complete,
+      kind: "complete",
+    });
+    expect(validateDataRootCandidate(empty)).toEqual({
+      ok: true,
+      root: empty,
+      kind: "empty",
+    });
+    expect(validateDataRootCandidate(storageOnly)).toMatchObject({
+      ok: false,
+      code: "missing_database",
+    });
   });
 });

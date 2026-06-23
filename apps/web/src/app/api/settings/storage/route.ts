@@ -20,6 +20,13 @@ export async function PUT(req: Request) {
   const parsed = Body.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();
-  const root = setStorageRoot(db, parsed.data.root);
-  return NextResponse.json({ ...storageStats(db), root, default: defaultDataDir() });
+  try {
+    const root = setStorageRoot(db, parsed.data.root);
+    return NextResponse.json({ ...storageStats(db), root, default: defaultDataDir() });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "invalid_storage_root" },
+      { status: 400 },
+    );
+  }
 }

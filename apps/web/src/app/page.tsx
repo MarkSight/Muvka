@@ -1,5 +1,6 @@
 "use client";
 
+import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { DEFAULT_SCENARIO_ID, listScenarios } from "@/lib/scenarios/registry";
@@ -14,6 +15,7 @@ import {
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { LogOut, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactElement, cloneElement, useEffect, useId, useState } from "react";
 
@@ -35,6 +37,7 @@ export default function ProjectsPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [projectType, setProjectType] = useState(DEFAULT_SCENARIO_ID);
   const [name, setName] = useState("");
   const [intro, setIntro] = useState("");
@@ -102,174 +105,200 @@ export default function ProjectsPage() {
   }
 
   return (
-    <main className="mx-auto max-w-4xl space-y-6 p-8">
-      <header className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold text-white">{t.projects}</h1>
-        <div className="flex gap-2">
-          <button type="button" className="btn" onClick={() => setShowCreate(true)}>
-            {t.newProject}
-          </button>
-          <button type="button" className="btn-ghost" onClick={logout}>
-            {t.logout}
-          </button>
-        </div>
-      </header>
-
-      {showCreate && (
-        <div className="panel space-y-3 p-4">
-          <div className="space-y-1">
-            <span className="text-xs text-zinc-400">{t.scenarioLabel}</span>
-            <div className="grid grid-cols-3 gap-2">
-              {listScenarios().map((scenario) => {
-                const selected = projectType === scenario.id;
-                return (
-                  <button
-                    type="button"
-                    key={scenario.id}
-                    disabled={!scenario.available}
-                    onClick={() => setProjectType(scenario.id)}
-                    className={`rounded-md border p-2 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50 ${
-                      selected
-                        ? "border-accent bg-accent/20 text-white"
-                        : "border-edge text-zinc-300 hover:border-accent"
-                    }`}
-                  >
-                    <span className="block font-medium">
-                      {t[scenario.nameKey as keyof typeof t]}
-                    </span>
-                    <span className="mt-0.5 block text-[11px] text-zinc-500">
-                      {scenario.available
-                        ? t[scenario.descriptionKey as keyof typeof t]
-                        : t.comingSoon}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <Field label={t.projectName}>
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
-          </Field>
-          <Field label={t.projectIntro}>
-            <textarea
-              className="input min-h-24 resize-y"
-              value={intro}
-              onChange={(e) => setIntro(e.target.value)}
-            />
-          </Field>
-          <div className="flex gap-3">
-            <Field label={t.genre}>
-              <select
-                className="input"
-                value={genre}
-                onChange={(e) => setGenre(e.target.value as typeof genre)}
-              >
-                {PROJECT_GENRE_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {t[`genre_${option}` as keyof typeof t]}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={t.artStyle}>
-              <select
-                className="input"
-                value={artStyle}
-                onChange={(e) => setArtStyle(e.target.value as typeof artStyle)}
-              >
-                {PROJECT_ART_STYLE_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {t[`artStyle_${option}` as keyof typeof t]}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Field label={t.episodeCount}>
-              <input
-                className="input"
-                type="number"
-                min={1}
-                value={episodeCount}
-                onChange={(e) => setEpisodeCount(Number(e.target.value))}
-              />
-            </Field>
-            <Field label={t.episodeDurationSec}>
-              <input
-                className="input"
-                type="number"
-                min={1}
-                value={episodeDurationSec}
-                onChange={(e) => setEpisodeDurationSec(Number(e.target.value))}
-              />
-            </Field>
-            <Field label={t.videoRatio}>
-              <select
-                className="input"
-                value={videoRatio}
-                onChange={(e) => setVideoRatio(e.target.value)}
-              >
-                {VIDEO_RATIO_OPTIONS.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={t.resolution}>
-              <select
-                className="input"
-                value={normalizeResolution(imageQuality)}
-                onChange={(e) => setImageQuality(e.target.value)}
-              >
-                {RESOLUTION_OPTIONS.map((q) => (
-                  <option key={q} value={q}>
-                    {q}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          <p className="text-xs text-zinc-500">
-            {t.outputSize}: {formatDimensions(videoRatio, imageQuality)}
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="btn"
-              disabled={!name || createProject.isPending}
-              onClick={() => createProject.mutate()}
-            >
-              {t.create}
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => setShowCreate(false)}>
-              {t.cancel}
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 gap-4">
-        {projects.data?.projects.map((project) => (
+    <div className="flex h-screen overflow-hidden">
+      <aside className="flex h-screen w-52 shrink-0 flex-col border-r border-edge bg-panel p-3">
+        <div className="mb-4 px-2 text-sm font-semibold text-white">{t.appName}</div>
+        <nav className="flex-1 space-y-1">
           <button
             type="button"
-            key={project.id}
-            className="panel cursor-pointer p-4 text-left hover:border-accent"
-            onClick={() => router.push(`/p/${project.id}/novel`)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200"
+            onClick={() => setSettingsOpen(true)}
           >
-            <h2 className="font-medium text-white">{project.name}</h2>
-            <p className="mt-1 text-sm text-zinc-400">
-              {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
-              {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
-            </p>
+            <Settings size={15} />
+            {t.settings}
           </button>
-        ))}
-        {projects.data?.projects.length === 0 && (
-          <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>
-        )}
-      </div>
-    </main>
+        </nav>
+        <button
+          type="button"
+          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200"
+          onClick={logout}
+        >
+          <LogOut size={15} />
+          {t.logout}
+        </button>
+      </aside>
+      <main className="min-w-0 flex-1 overflow-y-auto p-8">
+        <div className="mx-auto max-w-4xl space-y-6">
+          <header className="flex items-center justify-between">
+            <h1 className="text-xl font-semibold text-white">{t.projects}</h1>
+            <div className="flex gap-2">
+              <button type="button" className="btn" onClick={() => setShowCreate(true)}>
+                {t.newProject}
+              </button>
+              <button type="button" className="btn-ghost" onClick={logout}>
+                {t.logout}
+              </button>
+            </div>
+          </header>
+
+          {showCreate && (
+            <div className="panel space-y-3 p-4">
+              <div className="space-y-1">
+                <span className="text-xs text-zinc-400">{t.scenarioLabel}</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {listScenarios().map((scenario) => {
+                    const selected = projectType === scenario.id;
+                    return (
+                      <button
+                        type="button"
+                        key={scenario.id}
+                        disabled={!scenario.available}
+                        onClick={() => setProjectType(scenario.id)}
+                        className={`rounded-md border p-2 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50 ${
+                          selected
+                            ? "border-accent bg-accent/20 text-white"
+                            : "border-edge text-zinc-300 hover:border-accent"
+                        }`}
+                      >
+                        <span className="block font-medium">
+                          {t[scenario.nameKey as keyof typeof t]}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] text-zinc-500">
+                          {scenario.available
+                            ? t[scenario.descriptionKey as keyof typeof t]
+                            : t.comingSoon}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <Field label={t.projectName}>
+                <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+              </Field>
+              <Field label={t.projectIntro}>
+                <textarea
+                  className="input min-h-24 resize-y"
+                  value={intro}
+                  onChange={(e) => setIntro(e.target.value)}
+                />
+              </Field>
+              <div className="flex gap-3">
+                <Field label={t.genre}>
+                  <select
+                    className="input"
+                    value={genre}
+                    onChange={(e) => setGenre(e.target.value as typeof genre)}
+                  >
+                    {PROJECT_GENRE_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {t[`genre_${option}` as keyof typeof t]}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={t.artStyle}>
+                  <select
+                    className="input"
+                    value={artStyle}
+                    onChange={(e) => setArtStyle(e.target.value as typeof artStyle)}
+                  >
+                    {PROJECT_ART_STYLE_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {t[`artStyle_${option}` as keyof typeof t]}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <Field label={t.episodeCount}>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={episodeCount}
+                    onChange={(e) => setEpisodeCount(Number(e.target.value))}
+                  />
+                </Field>
+                <Field label={t.episodeDurationSec}>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={episodeDurationSec}
+                    onChange={(e) => setEpisodeDurationSec(Number(e.target.value))}
+                  />
+                </Field>
+                <Field label={t.videoRatio}>
+                  <select
+                    className="input"
+                    value={videoRatio}
+                    onChange={(e) => setVideoRatio(e.target.value)}
+                  >
+                    {VIDEO_RATIO_OPTIONS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={t.resolution}>
+                  <select
+                    className="input"
+                    value={normalizeResolution(imageQuality)}
+                    onChange={(e) => setImageQuality(e.target.value)}
+                  >
+                    {RESOLUTION_OPTIONS.map((q) => (
+                      <option key={q} value={q}>
+                        {q}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <p className="text-xs text-zinc-500">
+                {t.outputSize}: {formatDimensions(videoRatio, imageQuality)}
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!name || createProject.isPending}
+                  onClick={() => createProject.mutate()}
+                >
+                  {t.create}
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setShowCreate(false)}>
+                  {t.cancel}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-4">
+            {projects.data?.projects.map((project) => (
+              <button
+                type="button"
+                key={project.id}
+                className="panel cursor-pointer p-4 text-left hover:border-accent"
+                onClick={() => router.push(`/p/${project.id}/novel`)}
+              >
+                <h2 className="font-medium text-white">{project.name}</h2>
+                <p className="mt-1 text-sm text-zinc-400">
+                  {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
+                  {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
+                </p>
+              </button>
+            ))}
+            {projects.data?.projects.length === 0 && (
+              <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>
+            )}
+          </div>
+        </div>
+      </main>
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+    </div>
   );
 }
 

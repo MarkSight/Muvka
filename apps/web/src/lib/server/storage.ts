@@ -40,8 +40,39 @@ export function storageRoot(_db: MarkArtLandDb): string {
   return defaultStorageRoot();
 }
 
+export type DataRootCandidate =
+  | { ok: true; root: string; kind: "complete" | "empty" }
+  | { ok: false; root: string; code: "inaccessible" | "not_directory" | "missing_database" };
+
+/**
+ * Validate a Data Root before persisting it in bootstrap config. A migrated
+ * root is expected to be either a complete app data directory
+ * (`markartland.sqlite` plus peers) or an empty directory for a fresh install.
+ */
+export function validateDataRootCandidate(root: string): DataRootCandidate {
+  const resolved = resolve(root.trim());
+  try {
+    if (!existsSync(resolved)) mkdirSync(resolved, { recursive: true });
+    if (!statSync(resolved).isDirectory()) {
+      return { ok: false, root: resolved, code: "not_directory" };
+    }
+    const entries = readdirSync(resolved);
+    if (entries.includes("markartland.sqlite")) {
+      return { ok: true, root: resolved, kind: "complete" };
+    }
+    if (entries.length === 0) {
+      return { ok: true, root: resolved, kind: "empty" };
+    }
+    return { ok: false, root: resolved, code: "missing_database" };
+  } catch {
+    return { ok: false, root: resolved, code: "inaccessible" };
+  }
+}
+
 export function setStorageRoot(_db: MarkArtLandDb, root: string): string {
-  return writeBootstrapDataRoot(root.trim() || dataRoot());
+  const candidate = validateDataRootCandidate(root.trim() || dataRoot());
+  if (!candidate.ok) throw new Error(candidate.code);
+  return writeBootstrapDataRoot(candidate.root);
 }
 
 function categoryDir(db: MarkArtLandDb, category: StorageCategory): string {

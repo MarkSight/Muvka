@@ -39,21 +39,22 @@ export function SettingsModal({
   open,
   onClose,
 }: {
-  projectId: string;
+  projectId?: string;
   open: boolean;
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const [section, setSection] = useState<Section>("project");
+  const [section, setSection] = useState<Section>(projectId ? "project" : "storage");
   if (!open) return null;
 
   const sections: { id: Section; label: string; icon: typeof FolderCog }[] = [
-    { id: "project", label: t.projectSettings, icon: FolderCog },
+    ...(projectId ? [{ id: "project" as const, label: t.projectSettings, icon: FolderCog }] : []),
     { id: "connections", label: t.modelConnections, icon: Plug },
     { id: "services", label: t.modelServices, icon: Server },
     { id: "storage", label: t.storage, icon: HardDrive },
-    { id: "usage", label: t.usage, icon: BarChart3 },
+    ...(projectId ? [{ id: "usage" as const, label: t.usage, icon: BarChart3 }] : []),
   ];
+  const activeSection = sections.some((item) => item.id === section) ? section : "storage";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -77,7 +78,9 @@ export function SettingsModal({
               type="button"
               key={id}
               className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
-                section === id ? "bg-accent/20 text-white" : "text-zinc-400 hover:text-zinc-200"
+                activeSection === id
+                  ? "bg-accent/20 text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
               }`}
               onClick={() => setSection(id)}
             >
@@ -95,11 +98,11 @@ export function SettingsModal({
           >
             <X size={16} />
           </button>
-          {section === "project" && <ProjectSection projectId={projectId} />}
-          {section === "connections" && <ConnectionsSection />}
-          {section === "services" && <ServicesSection />}
-          {section === "storage" && <StorageSection />}
-          {section === "usage" && <UsageSection projectId={projectId} />}
+          {activeSection === "project" && projectId && <ProjectSection projectId={projectId} />}
+          {activeSection === "connections" && <ConnectionsSection />}
+          {activeSection === "services" && <ServicesSection />}
+          {activeSection === "storage" && <StorageSection />}
+          {activeSection === "usage" && projectId && <UsageSection projectId={projectId} />}
         </div>
       </dialog>
     </div>

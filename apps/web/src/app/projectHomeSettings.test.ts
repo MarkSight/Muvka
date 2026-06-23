@@ -1,0 +1,27 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const root = join(__dirname, "..", "..");
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+
+describe("project home global settings access", () => {
+  it("exposes SettingsModal on the project list page", () => {
+    const source = read("src/app/page.tsx");
+
+    expect(source).toContain('import { SettingsModal } from "@/components/settings/SettingsModal"');
+    expect(source).toContain("setSettingsOpen(true)");
+    expect(source).toContain("<SettingsModal");
+  });
+
+  it("allows SettingsModal to render without project-bound sections", () => {
+    const source = read("src/components/settings/SettingsModal.tsx");
+
+    expect(source).toContain("projectId?: string");
+    expect(source).toContain('projectId ? "project" : "storage"');
+    expect(source).toContain('id: "project" as const');
+    expect(source).toContain('id: "usage" as const');
+    expect(source).toContain('activeSection === "project" && projectId');
+    expect(source).toContain('activeSection === "usage" && projectId');
+  });
+});
