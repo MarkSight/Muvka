@@ -68,6 +68,43 @@ describe("taskButtons", () => {
 });
 
 describe("latestObjectPromptFailure", () => {
+  it("regression: 同一对象提示词成功生成后清除旧错误，执行中和取消不提前清除（2026-06-23）", () => {
+    const relatedObject = { kind: "asset", id: "a1" };
+    const tasks = [
+      {
+        type: "prompt_generation",
+        state: "failed",
+        relatedObject,
+        failureReason: "依赖已变化",
+        createdAt: 2,
+      },
+      {
+        type: "prompt_generation",
+        state: "running",
+        relatedObject,
+        failureReason: null,
+        createdAt: 3,
+      },
+      {
+        type: "prompt_generation",
+        state: "cancelled",
+        relatedObject,
+        failureReason: null,
+        createdAt: 4,
+      },
+    ];
+
+    expect(latestObjectPromptFailure(tasks, relatedObject)).toBe("依赖已变化");
+    tasks.push({
+      type: "prompt_generation",
+      state: "succeeded",
+      relatedObject,
+      failureReason: null,
+      createdAt: 5,
+    });
+    expect(latestObjectPromptFailure(tasks, relatedObject)).toBeNull();
+  });
+
   it("returns only the newest failed prompt task for the exact object", () => {
     expect(
       latestObjectPromptFailure(

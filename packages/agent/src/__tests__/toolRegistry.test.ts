@@ -172,6 +172,57 @@ describe("ToolRegistry catalog", () => {
     });
   });
 
+  it("regression: Agent cannot persist generic image tasks for derived assets (20260623-agent生成任务类型错误.md)", async () => {
+    const calls: unknown[] = [];
+    const ctx = context();
+    ctx.state.createTask = async (input) => {
+      calls.push(input);
+      return { taskId: "tsk_derived" };
+    };
+    const tools = buildAgentToolRegistry();
+
+    await expect(
+      tools.execute(
+        "create_generation_task",
+        {
+          type: "image",
+          description: "生成衍生资产：白色无菌室·送餐口视角",
+        },
+        ctx,
+      ),
+    ).resolves.toMatchObject({
+      error: {
+        code: "invalid_tool_arguments",
+        tool: "create_generation_task",
+        retry: expect.stringContaining('"derived_asset_generation"'),
+      },
+    });
+    expect(calls).toEqual([]);
+
+    await expect(
+      tools.execute(
+        "create_generation_task",
+        {
+          type: "derived_asset_generation",
+          relatedObject: { kind: "derived_asset", id: "drv_1" },
+          model: null,
+          description: "生成衍生资产：白色无菌室·送餐口视角",
+          payload: {},
+        },
+        ctx,
+      ),
+    ).resolves.toEqual({ taskId: "tsk_derived" });
+    expect(calls).toEqual([
+      {
+        type: "derived_asset_generation",
+        relatedObject: { kind: "derived_asset", id: "drv_1" },
+        model: null,
+        description: "生成衍生资产：白色无菌室·送餐口视角",
+        payload: {},
+      },
+    ]);
+  });
+
   it("returns a structured unknown-tool result with the available names", async () => {
     await expect(registry().execute("missing_tool", {}, context())).resolves.toEqual({
       error: {

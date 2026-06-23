@@ -1,4 +1,8 @@
-import { StoryboardRowInputSchema, storyboardRowInputToWriteRow } from "@markartland/shared";
+import {
+  StoryboardRowInputSchema,
+  TaskType,
+  storyboardRowInputToWriteRow,
+} from "@markartland/shared";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { type SkillSource, buildInvokeSkillTool, buildReadSkillResourceTool } from "./skills.js";
@@ -123,6 +127,9 @@ function toolArgumentRetryHint(name: string): string {
   }
   if (name === "invoke_skill") {
     return 'Retry with {"skill_name":"<skill name>","task":"<concrete task>","arguments":"<optional string>"}.';
+  }
+  if (name === "create_generation_task") {
+    return 'Retry with a task type from expectedSchema. For a derived asset image use {"type":"derived_asset_generation","relatedObject":{"kind":"derived_asset","id":"<derived asset id>"},"model":null,"description":"Generate derived image","payload":{}}. Do not use "image" as the task type.';
   }
   return "Retry with a JSON object that satisfies expectedSchema.";
 }
@@ -282,7 +289,7 @@ export function buildCoreTools(): ToolDef<any>[] {
       description:
         "Enqueue an asynchronous media generation task (asset image, derived asset image, storyboard image, image flow, video, voice binding, export). Prompt authoring must use generate_object_prompt. Returns the task id; poll via read_project_state kind=tasks.",
       parameters: z.object({
-        type: z.string(),
+        type: TaskType,
         relatedObject: z.object({ kind: z.string(), id: z.string() }).nullable().default(null),
         model: z.string().nullable().default(null),
         description: z.string().default(""),

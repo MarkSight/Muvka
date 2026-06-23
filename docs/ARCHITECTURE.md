@@ -156,6 +156,8 @@ Provider 配置是声明式且经过 Zod 校验的，不执行用户提供的任
 
 任务执行属于当前应用进程。启动时将旧进程遗留的 pending/running 行归档为 cancelled，而不是静默恢复外部调用。需要恢复的长任务通过持久化步骤检查点重新进入。
 
+任务类型以共享 `TaskType` 枚举为唯一契约。Agent 的 `create_generation_task` 工具在调用宿主前按该枚举校验，任务中心在数据库写入前再次校验；`image`、`video` 等模型类别不能作为任务类型持久化。参数错误通过结构化工具结果反馈给模型修正，不能产生没有对应 worker、模型为空并永久等待的任务。
+
 ### 去重、并发和串行
 
 - `createOrReuseActive` 对项目、类型、对象、模型和 payload 相同的活动任务去重。
@@ -204,6 +206,8 @@ Agent 的 `generate_object_prompt` 以及四个旧 route 适配器不得各自�
 长文本生成写入进程共享 generation stream。客户端通过项目级 SSE 接收快照和增量；任务完成后发布项目变更事件，项目 shell 使用统一 query invalidation 表刷新相关界面。
 
 generation stream 使用显式生命周期 `started -> delta/item -> done|error`。后台任务在 worker 开始时发布 `started`；Agent 文档由 Skill 激活事件发布 `started`，不能等待 XML 开标签、首个正文或完整工具参数后再推断生成开始。这样故事骨架、改编策略、分集剧本和导演计划在首 token 前即可显示“生成中…”，页面重连也能从 snapshot 恢复空正文的运行状态。Skill 到文档 stream key 的映射由服务端文档桥统一持有，页面不得根据聊天文本或按钮状态重复猜测。
+
+除 Chatbox 和任务中心各自保留的消息历史外，对象生成界面的错误遵循统一生命周期：失败原因属于该对象最近一次尚未被成功覆盖的失败；排队、生成中、取消和中断只改变运行状态，不清除错误；再次失败用新原因覆盖；同一对象对应生成成功后才清除。对象表错误字段和从任务历史推导的提示词错误必须遵守同一规则。
 
 流式 JSON 在顶层结构闭合并通过 schema 后可以提前终止 provider 请求，结束原因记录为 `completed_early`。超限但结构未闭合时返回明确错误，不保存半结构化结果。
 

@@ -54,10 +54,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       instruction,
     });
     if (!result.reused) {
-      db.update(chapters)
-        .set({ writeState: "queued", writeError: null })
-        .where(eq(chapters.id, id))
-        .run();
+      db.update(chapters).set({ writeState: "queued" }).where(eq(chapters.id, id)).run();
     }
     return result;
   };

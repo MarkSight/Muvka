@@ -22,12 +22,12 @@ describe("media mutation architecture", () => {
     expect(agent).toContain('from "./mediaMutations"');
   });
 
-  it("does not persist failure candidates after cooperative cancellation", () => {
+  it("does not persist failure candidates or clear prior object errors after cancellation", () => {
     const workers = source("./workers.ts");
 
     expect(workers.match(/if \(signal\?\.aborted\) \{/g)).toHaveLength(3);
-    expect(workers).toContain('target.setState("idle", null)');
-    expect(workers).toContain('.set({ audioState: "idle", audioError: null');
+    expect(workers).toContain('target.setState("idle")');
+    expect(workers).toContain('.set({ audioState: "idle", updatedAt: now() })');
     expect(workers).toContain(
       "db.delete(videoCandidates).where(eq(videoCandidates.id, candidateId)).run()",
     );

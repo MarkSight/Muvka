@@ -110,7 +110,7 @@ function markStoryBibleQueued(db: MarkArtLandDb, projectId: string, novelId: str
   const existing = db.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
   if (existing) {
     db.update(storyBible)
-      .set({ state: "queued", errorReason: null, version: existing.version + 1, updatedAt: now() })
+      .set({ state: "queued", version: existing.version + 1, updatedAt: now() })
       .where(eq(storyBible.id, existing.id))
       .run();
     return;

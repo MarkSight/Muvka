@@ -173,6 +173,6 @@ describe("applyTaskCancellationEffects", () => {
 
     const storyboard = db.select().from(storyboards).where(eq(storyboards.id, "sb_1")).get();
     expect(storyboard?.generationState).toBe("idle");
-    expect(storyboard?.failureReason).toBeNull();
+    expect(storyboard?.failureReason).toBe("old");
   });
 });

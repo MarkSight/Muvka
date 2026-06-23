@@ -312,10 +312,7 @@ async function runChapterEventExtraction(
   const chapter = db.select().from(chapters).where(eq(chapters.id, chapterId)).get();
   if (!chapter) throw new Error(`Chapter not found: ${chapterId}`);
 
-  db.update(chapters)
-    .set({ eventState: "generating", eventError: null })
-    .where(eq(chapters.id, chapterId))
-    .run();
+  db.update(chapters).set({ eventState: "generating" }).where(eq(chapters.id, chapterId)).run();
 
   const streamKey = generationStreamKey.events(chapterId);
   generationStream.begin(task.projectId, streamKey);
@@ -445,7 +442,7 @@ async function runStoryBibleGeneration(
   const novel = db.select().from(novels).where(eq(novels.id, novelId)).get();
   if (!novel) throw new Error(`Novel not found: ${novelId}`);
 
-  upsertBible(db, novel.projectId, novelId, { state: "generating", errorReason: null });
+  upsertBible(db, novel.projectId, novelId, { state: "generating" });
 
   const streamKey = generationStreamKey.bible(novelId);
   generationStream.begin(task.projectId, streamKey);
@@ -720,10 +717,7 @@ async function runChapterWriting(
   if (!novel) throw new Error("Novel not found for chapter");
   const bible = db.select().from(storyBible).where(eq(storyBible.novelId, chapter.novelId)).get();
 
-  db.update(chapters)
-    .set({ writeState: "generating", writeError: null })
-    .where(eq(chapters.id, chapterId))
-    .run();
+  db.update(chapters).set({ writeState: "generating" }).where(eq(chapters.id, chapterId)).run();
 
   try {
     const model = task.model ?? defaultTextModelName(db, task.projectId);
@@ -1225,15 +1219,15 @@ async function runAssetExtraction(
   }
 
   const episodeByNumber = new Map(episodes.map((ep) => [ep.episode, ep]));
-  const markExtract = (state: string, error: string | null) => {
+  const markExtract = (state: string, error?: string | null) => {
     for (const ep of episodes) {
       db.update(scriptEpisodes)
-        .set({ extractState: state, errorReason: error })
+        .set({ extractState: state, ...(error !== undefined ? { errorReason: error } : {}) })
         .where(eq(scriptEpisodes.id, ep.id))
         .run();
     }
   };
-  markExtract("generating", null);
+  markExtract("generating");
 
   const streamKey = generationStreamKey.assets(task.projectId);
   generationStream.begin(task.projectId, streamKey);
@@ -1657,7 +1651,7 @@ async function runImageGeneration(
   const prompt = intent.content.text;
   if (!prompt.trim()) throw new Error("Target has no image prompt yet");
 
-  target.setState("generating", null);
+  target.setState("generating");
   try {
     const resolved = resolveJobProvider(db, "image", task.model);
     const resultUrl = await dispatchJob(db, resolved, "image", intent, signal, onProviderSubmitted);
@@ -1683,7 +1677,7 @@ async function runImageGeneration(
     });
   } catch (err) {
     if (signal?.aborted) {
-      target.setState("idle", null);
+      target.setState("idle");
       throw err;
     }
     const reason = err instanceof Error ? err.message : String(err);
@@ -1704,7 +1698,7 @@ async function runImageGeneration(
 }
 
 interface ImageTargetHandle {
-  setState: (state: string, error: string | null) => unknown;
+  setState: (state: string, error?: string | null) => unknown;
   finish: (url: string) => unknown;
 }
 
@@ -1715,10 +1709,14 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       const row = db.select().from(assets).where(eq(assets.id, id)).get();
       if (!row) throw new Error(`Asset not found: ${id}`);
       return {
-        setState: (state: string, error: string | null) =>
+        setState: (state: string, error?: string | null) =>
           db
             .update(assets)
-            .set({ generationState: state, errorReason: error, updatedAt: now() })
+            .set({
+              generationState: state,
+              ...(error !== undefined ? { errorReason: error } : {}),
+              updatedAt: now(),
+            })
             .where(eq(assets.id, id))
             .run(),
         finish: (url: string) =>
@@ -1738,10 +1736,13 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       const row = db.select().from(derivedAssets).where(eq(derivedAssets.id, id)).get();
       if (!row) throw new Error(`Derived asset not found: ${id}`);
       return {
-        setState: (state: string, error: string | null) =>
+        setState: (state: string, error?: string | null) =>
           db
             .update(derivedAssets)
-            .set({ generationState: state, errorReason: error })
+            .set({
+              generationState: state,
+              ...(error !== undefined ? { errorReason: error } : {}),
+            })
             .where(eq(derivedAssets.id, id))
             .run(),
         finish: (url: string) =>
@@ -1756,10 +1757,14 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       const row = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
       if (!row) throw new Error(`Storyboard not found: ${id}`);
       return {
-        setState: (state: string, error: string | null) =>
+        setState: (state: string, error?: string | null) =>
           db
             .update(storyboards)
-            .set({ generationState: state, failureReason: error, updatedAt: now() })
+            .set({
+              generationState: state,
+              ...(error !== undefined ? { failureReason: error } : {}),
+              updatedAt: now(),
+            })
             .where(eq(storyboards.id, id))
             .run(),
         finish: (url: string) => {
@@ -1788,10 +1793,10 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       const row = db.select().from(imageFlows).where(eq(imageFlows.id, id)).get();
       if (!row) throw new Error(`Image flow not found: ${id}`);
       return {
-        setState: (state: string, error: string | null) =>
+        setState: (state: string, error?: string | null) =>
           db
             .update(imageFlows)
-            .set({ state, errorReason: error })
+            .set({ state, ...(error !== undefined ? { errorReason: error } : {}) })
             .where(eq(imageFlows.id, id))
             .run(),
         finish: (url: string) =>
@@ -1890,7 +1895,7 @@ async function runVideoGeneration(
     throw new Error("Track has no video prompt — generate the prompt first");
 
   db.update(videoTracks)
-    .set({ state: "generating", failureReason: null, updatedAt: now() })
+    .set({ state: "generating", updatedAt: now() })
     .where(eq(videoTracks.id, trackId))
     .run();
 
@@ -1990,7 +1995,7 @@ async function runVideoGeneration(
         db.delete(videoCandidates).where(eq(videoCandidates.id, candidateId)).run();
       }
       db.update(videoTracks)
-        .set({ state: "idle", failureReason: null, updatedAt: now() })
+        .set({ state: "idle", updatedAt: now() })
         .where(eq(videoTracks.id, trackId))
         .run();
       throw err;
@@ -2082,7 +2087,7 @@ async function runVideoPromptGeneration(db: MarkArtLandDb, task: TaskRow): Promi
   // "failed" on error) — otherwise the track would stay busy forever and the
   // video-generation step could never start.
   db.update(videoTracks)
-    .set({ state: "generating", failureReason: null, updatedAt: now() })
+    .set({ state: "generating", updatedAt: now() })
     .where(eq(videoTracks.id, trackId))
     .run();
   try {
@@ -2424,7 +2429,7 @@ async function runTtsGeneration(
   if (!text) throw new Error("Storyboard has no subtitle line to voice");
 
   db.update(storyboards)
-    .set({ audioState: "generating", audioError: null, updatedAt: now() })
+    .set({ audioState: "generating", updatedAt: now() })
     .where(eq(storyboards.id, storyboardId))
     .run();
 
@@ -2482,7 +2487,7 @@ async function runTtsGeneration(
   } catch (err) {
     if (signal?.aborted) {
       db.update(storyboards)
-        .set({ audioState: "idle", audioError: null, updatedAt: now() })
+        .set({ audioState: "idle", updatedAt: now() })
         .where(eq(storyboards.id, storyboardId))
         .run();
       throw err;

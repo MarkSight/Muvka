@@ -1,5 +1,11 @@
 import { type MarkArtLandDb, and, eq, inArray, tasks } from "@markartland/db";
-import { type TaskState, type TaskType, newId, now } from "@markartland/shared";
+import {
+  type TaskState,
+  type TaskType,
+  TaskType as TaskTypeSchema,
+  newId,
+  now,
+} from "@markartland/shared";
 
 export type TaskRow = typeof tasks.$inferSelect;
 
@@ -133,10 +139,11 @@ export class TaskCenter {
   }
 
   create(input: CreateTaskInput): TaskRow {
+    const type = TaskTypeSchema.parse(input.type);
     const row: typeof tasks.$inferInsert = {
       id: newId("tsk"),
       projectId: input.projectId,
-      type: input.type,
+      type,
       relatedObject: input.relatedObject ?? null,
       model: input.model ?? null,
       description: input.description ?? "",

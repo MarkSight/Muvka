@@ -50,7 +50,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       });
       if (!result.reused) {
         db.update(videoTracks)
-          .set({ state: "queued", failureReason: null, updatedAt: now() })
+          .set({ state: "queued", updatedAt: now() })
           .where(eq(videoTracks.id, row.id))
           .run();
       }

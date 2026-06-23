@@ -13,17 +13,15 @@ export function latestObjectPromptFailure(
   tasks: TaskLike[],
   relatedObject: { kind: string; id: string },
 ): string | null {
-  return (
-    tasks
-      .filter(
-        (task) =>
-          task.type === "prompt_generation" &&
-          task.state === "failed" &&
-          relatedObjectKey(task.relatedObject) === relatedObjectKey(relatedObject) &&
-          Boolean(task.failureReason),
-      )
-      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0]?.failureReason ?? null
-  );
+  const terminal = tasks
+    .filter(
+      (task) =>
+        task.type === "prompt_generation" &&
+        (task.state === "failed" || task.state === "succeeded") &&
+        relatedObjectKey(task.relatedObject) === relatedObjectKey(relatedObject),
+    )
+    .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
+  return terminal?.state === "failed" ? (terminal.failureReason ?? null) : null;
 }
 
 export interface TaskMatch {

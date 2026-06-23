@@ -46,7 +46,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     });
     if (!result.reused) {
       db.update(storyboards)
-        .set({ audioState: "queued", audioError: null, updatedAt: now() })
+        .set({ audioState: "queued", updatedAt: now() })
         .where(eq(storyboards.id, row.id))
         .run();
     }

@@ -52,6 +52,20 @@ describe("TaskCenter", () => {
     expect(done?.endTime).not.toBeNull();
   });
 
+  it("regression: persistence rejects unsupported task types before they can wait forever (20260623-agent生成任务类型错误.md)", () => {
+    const center = new TaskCenter(makeDb());
+
+    expect(() =>
+      center.create({
+        projectId: "p1",
+        type: "image" as "derived_asset_generation",
+        relatedObject: { kind: "derived_asset", id: "drv_1" },
+        description: "生成衍生资产：白色无菌室·送餐口视角",
+      }),
+    ).toThrow();
+    expect(center.list("p1")).toEqual([]);
+  });
+
   it("notifies when task state changes after worker completion", async () => {
     const events: { type: string; task: TaskRow }[] = [];
     const center = new TaskCenter(makeDb(), {

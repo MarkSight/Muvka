@@ -76,6 +76,55 @@ describe("enqueueStoryBibleGeneration", () => {
       errorReason: null,
     });
   });
+
+  it("regression: 故事圣经重新生成排队时保留旧错误直到成功（2026-06-23）", () => {
+    const db = makeDb();
+    db.insert(users)
+      .values({ id: "usr_1", name: "Mark", passwordHash: "hash", locale: "zh", createdAt: 1 })
+      .run();
+    db.insert(projects)
+      .values({
+        id: "prj_1",
+        userId: "usr_1",
+        name: "Novel",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    const novel = {
+      id: "nvl_1",
+      projectId: "prj_1",
+      title: "Novel",
+      author: "",
+      sourcePath: null,
+      mode: "authored",
+      idea: "Idea",
+      styleId: "",
+      setup: {},
+      status: "draft",
+      createdAt: 1,
+    };
+    db.insert(novels).values(novel).run();
+    db.insert(storyBible)
+      .values({
+        id: "bib_1",
+        projectId: "prj_1",
+        novelId: "nvl_1",
+        structured: {},
+        content: "",
+        state: "failed",
+        errorReason: "旧错误",
+        version: 1,
+        updatedAt: 1,
+      })
+      .run();
+
+    enqueueStoryBibleGeneration(db, new TaskCenter(db), "prj_1", novel);
+
+    expect(
+      db.select().from(storyBible).where(eq(storyBible.projectId, "prj_1")).get(),
+    ).toMatchObject({ state: "queued", errorReason: "旧错误" });
+  });
 });
 
 describe("novel text task enqueuing", () => {

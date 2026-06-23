@@ -23,7 +23,7 @@ export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): 
   switch (task.type) {
     case "asset_image_generation":
       db.update(assets)
-        .set({ generationState: "idle", errorReason: null, updatedAt: timestamp })
+        .set({ generationState: "idle", updatedAt: timestamp })
         .where(
           and(
             eq(assets.projectId, task.projectId),
@@ -35,7 +35,7 @@ export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): 
       break;
     case "derived_asset_generation":
       db.update(derivedAssets)
-        .set({ generationState: "idle", errorReason: null })
+        .set({ generationState: "idle" })
         .where(
           and(
             eq(derivedAssets.projectId, task.projectId),
@@ -47,7 +47,7 @@ export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): 
       break;
     case "storyboard_image_generation":
       db.update(storyboards)
-        .set({ generationState: "idle", failureReason: null, updatedAt: timestamp })
+        .set({ generationState: "idle", updatedAt: timestamp })
         .where(
           and(
             eq(storyboards.projectId, task.projectId),
@@ -59,7 +59,7 @@ export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): 
       break;
     case "image_flow_generation":
       db.update(imageFlows)
-        .set({ state: "idle", errorReason: null })
+        .set({ state: "idle" })
         .where(
           and(
             eq(imageFlows.projectId, task.projectId),
@@ -72,7 +72,7 @@ export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): 
     case "video_prompt_generation":
     case "video_generation":
       db.update(videoTracks)
-        .set({ state: "idle", failureReason: null, updatedAt: timestamp })
+        .set({ state: "idle", updatedAt: timestamp })
         .where(
           and(
             eq(videoTracks.projectId, task.projectId),
@@ -111,7 +111,7 @@ export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): 
       break;
     case "tts_generation":
       db.update(storyboards)
-        .set({ audioState: "idle", audioError: null, updatedAt: timestamp })
+        .set({ audioState: "idle", updatedAt: timestamp })
         .where(
           and(
             eq(storyboards.projectId, task.projectId),

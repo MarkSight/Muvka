@@ -37,7 +37,7 @@ export async function POST(_req: Request, ctx: Params) {
   });
   if (!result.reused) {
     db.update(scriptEpisodes)
-      .set({ extractState: "queued", errorReason: null })
+      .set({ extractState: "queued" })
       .where(eq(scriptEpisodes.id, episodeId))
       .run();
   }
