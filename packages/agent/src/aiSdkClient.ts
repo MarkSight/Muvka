@@ -54,7 +54,7 @@ export class AiSdkClient implements LlmClient {
     const toolCalls: ToolCall[] = result.toolCalls.map((c) => ({
       id: c.toolCallId,
       name: c.toolName,
-      arguments: (c.args ?? {}) as Record<string, unknown>,
+      arguments: normalizeToolCallArguments(c.args),
     }));
     const normalized = normalizeTextProtocolToolCalls(result.text, toolCalls);
 
@@ -119,7 +119,7 @@ export class AiSdkClient implements LlmClient {
         toolCalls.push({
           id: part.toolCallId,
           name: part.toolName,
-          arguments: (part.args ?? {}) as Record<string, unknown>,
+          arguments: normalizeToolCallArguments(part.args),
         });
       } else if (part.type === "error") {
         // A call to a tool outside the current (policy-filtered) set must not
@@ -355,7 +355,7 @@ function parseTextProtocolArguments(body: string): Record<string, unknown> {
     const rawValue = (match[3] ?? "").trim();
     args[name] = stringAttr === "false" ? parseProtocolJsonValue(rawValue) : rawValue;
   }
-  return args;
+  return Object.keys(args).length > 0 ? args : normalizeToolCallArguments(body);
 }
 
 function parseProtocolJsonValue(value: string): unknown {
@@ -364,6 +364,91 @@ function parseProtocolJsonValue(value: string): unknown {
   } catch {
     return value;
   }
+}
+
+export function normalizeToolCallArguments(value: unknown): Record<string, unknown> {
+  const object = parseToolCallArgumentObject(value);
+  return object ? unwrapToolCallArguments(object) : {};
+}
+
+function parseToolCallArgumentObject(value: unknown): Record<string, unknown> | null {
+  if (isPlainRecord(value)) return value;
+  if (typeof value !== "string") return null;
+
+  const trimmed = stripJsonCodeFence(value.trim());
+  if (!trimmed) return null;
+
+  const direct = parseJsonObject(trimmed);
+  if (direct) return direct;
+
+  const extracted = extractFirstJsonObject(trimmed);
+  return extracted ? parseJsonObject(extracted) : null;
+}
+
+function stripJsonCodeFence(value: string): string {
+  const match = value.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return (match?.[1] ?? value).trim();
+}
+
+function parseJsonObject(value: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(value);
+    return isPlainRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractFirstJsonObject(value: string): string | null {
+  const start = value.indexOf("{");
+  if (start < 0) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < value.length; i += 1) {
+    const char = value[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === "\\") {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+    } else if (char === "{") {
+      depth += 1;
+    } else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) return value.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+function unwrapToolCallArguments(object: Record<string, unknown>): Record<string, unknown> {
+  const keys = Object.keys(object);
+  if (keys.length !== 1) return object;
+
+  for (const key of ["arguments", "args", "parameters"]) {
+    if (keys[0] !== key) continue;
+    const nested = object[key];
+    if (isPlainRecord(nested)) return nested;
+    if (typeof nested === "string") {
+      const parsed = parseToolCallArgumentObject(nested);
+      if (parsed) return unwrapToolCallArguments(parsed);
+    }
+  }
+  return object;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
 export function normalizeFinishReason(reason: string | undefined, toolCallCount = 0) {

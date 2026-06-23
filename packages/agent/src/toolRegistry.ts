@@ -82,7 +82,7 @@ export class ToolRegistry {
       };
     }
     const parsed = tool.parameters.safeParse(args);
-    if (!parsed.success) return { error: `Invalid arguments for ${name}: ${parsed.error.message}` };
+    if (!parsed.success) return invalidToolArgumentsResult(name, args, parsed.error, tool);
     try {
       return await tool.execute(parsed.data, ctx);
     } catch (err) {
@@ -90,6 +90,41 @@ export class ToolRegistry {
       return { error: err instanceof Error ? err.message : String(err) };
     }
   }
+}
+
+function invalidToolArgumentsResult(
+  name: string,
+  received: Record<string, unknown>,
+  error: z.ZodError,
+  tool: ToolDef<any>,
+): unknown {
+  return {
+    error: {
+      code: "invalid_tool_arguments",
+      tool: name,
+      message: `Invalid arguments for ${name}: ${error.message}`,
+      received,
+      issues: error.issues.map((issue) => ({
+        path: issue.path.join("."),
+        message: issue.message,
+      })),
+      expectedSchema: zodToJsonSchema(tool.parameters, { $refStrategy: "none" }),
+      retry: toolArgumentRetryHint(name),
+    },
+  };
+}
+
+function toolArgumentRetryHint(name: string): string {
+  if (name === "read_project_state") {
+    return 'Retry with a JSON object like {"kind":"script_workspace","query":{"kind":"strategy"}} or {"kind":"assets"}. The "kind" field is required.';
+  }
+  if (name === "write_project_state") {
+    return 'Retry with a JSON object like {"kind":"script_workspace","action":"upsert","data":{"kind":"strategy","content":"..."}}. The "kind" and "data" fields are required.';
+  }
+  if (name === "invoke_skill") {
+    return 'Retry with {"skill_name":"<skill name>","task":"<concrete task>","arguments":"<optional string>"}.';
+  }
+  return "Retry with a JSON object that satisfies expectedSchema.";
 }
 
 /**

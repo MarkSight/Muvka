@@ -1145,6 +1145,78 @@ describe("AgentSession", () => {
     ).toBe(true);
   });
 
+  it("feeds structured repair hints back after an empty project-state read", async () => {
+    const skill: Skill = {
+      name: "story-skeleton",
+      description: "Build story skeleton",
+      execution: "inject",
+      instructions: "Read current state, then write the story skeleton.",
+      allowedTools: ["read_project_state", "write_project_state"],
+      requiredTools: ["write_project_state"],
+      completion: "tool_commit",
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "story-skeleton", task: "write skeleton" },
+          },
+        ],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [{ id: "c2", name: "read_project_state", arguments: {} }],
+        usage: noUsage,
+      },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c3",
+            name: "write_project_state",
+            arguments: {
+              kind: "script_workspace",
+              data: { kind: "skeleton", content: "故事骨架正文" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+    ]);
+    const writes: unknown[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      write: async (kind, data, action) => {
+        writes.push({ kind, data, action });
+        return { ok: true };
+      },
+    };
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state,
+    });
+
+    await expect(session.send("build story skeleton")).resolves.toBe("已完成并保存。");
+
+    const repairMessages = llm.calls[2]?.messages.filter(
+      (message) => message.role === "tool" && message.toolName === "read_project_state",
+    );
+    expect(repairMessages?.[0]?.content).toContain('"code":"invalid_tool_arguments"');
+    expect(repairMessages?.[0]?.content).toContain("script_workspace");
+    expect(writes).toHaveLength(1);
+  });
+
   it("nudges a state-writing skill even when it asks a plain-text question", async () => {
     const skill: Skill = {
       name: "script-content",

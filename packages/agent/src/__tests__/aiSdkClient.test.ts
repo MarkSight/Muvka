@@ -6,6 +6,7 @@ import {
   extractCacheUsageFromMetadata,
   normalizeFinishReason,
   normalizeTextProtocolToolCalls,
+  normalizeToolCallArguments,
   recoverableToolNameFromError,
   selectCompleteStreamText,
   skillEffortOptions,
@@ -108,6 +109,62 @@ describe("normalizeTextProtocolToolCalls", () => {
 
     expect(normalized.text).toBe("visible");
     expect(normalized.toolCalls).toBe(existing);
+  });
+
+  it("regression: JSON-only DSML tool arguments do not become empty write calls (20260623-tool-call-empty-args.md)", () => {
+    const raw = `<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="write_project_state">
+{"kind":"assets","action":"upsert","data":{"name":"asset_hero","assetType":"character"}}
+</｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>`;
+
+    const normalized = normalizeTextProtocolToolCalls(raw, []);
+
+    expect(normalized.text).toBe("");
+    expect(normalized.toolCalls).toEqual([
+      {
+        id: "dsml_0_0",
+        name: "write_project_state",
+        arguments: {
+          kind: "assets",
+          action: "upsert",
+          data: {
+            name: "asset_hero",
+            assetType: "character",
+          },
+        },
+      },
+    ]);
+  });
+
+  it("regression: wrapped DSML tool arguments do not become empty write calls (20260623-tool-call-empty-args.md)", () => {
+    const raw = `<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="write_project_state">
+{"arguments":{"kind":"assets","data":{"name":"asset_location","assetType":"location"}}}
+</｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>`;
+
+    const normalized = normalizeTextProtocolToolCalls(raw, []);
+
+    expect(normalized.toolCalls[0]?.arguments).toEqual({
+      kind: "assets",
+      data: {
+        name: "asset_location",
+        assetType: "location",
+      },
+    });
+  });
+});
+
+describe("normalizeToolCallArguments", () => {
+  it("normalizes native string tool arguments into an object", () => {
+    expect(
+      normalizeToolCallArguments(
+        '```json\n{"kind":"assets","data":{"name":"asset_prop","assetType":"prop"}}\n```',
+      ),
+    ).toEqual({
+      kind: "assets",
+      data: {
+        name: "asset_prop",
+        assetType: "prop",
+      },
+    });
   });
 });
 

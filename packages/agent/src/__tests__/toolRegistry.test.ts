@@ -111,7 +111,24 @@ describe("ToolRegistry catalog", () => {
         context(),
       ),
     ).resolves.toMatchObject({
-      error: expect.stringContaining('"code": "too_small"'),
+      error: {
+        code: "invalid_tool_arguments",
+        tool: "write_storyboard_rows",
+        message: expect.stringContaining('"code": "too_small"'),
+      },
+    });
+  });
+
+  it("returns a structured repair hint when read_project_state receives empty arguments", async () => {
+    await expect(
+      buildAgentToolRegistry().execute("read_project_state", {}, context()),
+    ).resolves.toMatchObject({
+      error: {
+        code: "invalid_tool_arguments",
+        tool: "read_project_state",
+        received: {},
+        retry: expect.stringContaining('"kind":"script_workspace"'),
+      },
     });
   });
 
@@ -146,7 +163,13 @@ describe("ToolRegistry catalog", () => {
         },
         context(),
       ),
-    ).resolves.toMatchObject({ error: expect.stringContaining("Invalid arguments") });
+    ).resolves.toMatchObject({
+      error: {
+        code: "invalid_tool_arguments",
+        tool: "generate_object_prompt",
+        message: expect.stringContaining("Invalid arguments"),
+      },
+    });
   });
 
   it("returns a structured unknown-tool result with the available names", async () => {
