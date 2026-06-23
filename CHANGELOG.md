@@ -3,6 +3,7 @@
 ## 2026-06-23
 
 - 修复资产图片比例契约错误：角色、道具、场景和衍生资产的图片生成 intent 统一使用 16:9，并继续读取项目 `imageQuality` 计算实际像素大小；资产提示词创作声明 16:9 并拒绝保存旧画幅指令，旧 prompt 中的旧画幅片段在发送生成前替换为 16:9 canvas；资产页、制作页资产清单和无限画布的基础资产、衍生资产与候选图预览框同步改为 16:9。角色四视图、道具多视角等仍属于提示词内容，不再作为 provider 请求比例；clip、分镜和视频轨道继续按项目视频比例。设计见 `docs/designs/2026-06-23-asset-image-16-9-ratio-contract-design.md`。
+- 新增根目录 `repo-stats.cmd` 与统计 owner `scripts/repository-stats.mjs`：开发者可在 Windows 直接统计 Git 已跟踪文件的代码、文档、配置、资产和其他分类数量，输出文件数、文本文件数、二进制文件数、总行数、非空行数和字节数；统计口径基于 `git ls-files`，天然排除 `.gitignore` 忽略且未跟踪的本地生成物；双击执行后窗口会停留等待按键，避免结果闪退；统计表压缩到默认命令窗口宽度内，确保最后的字节列可见。设计见 `docs/designs/2026-06-23-repository-statistics-script-design.md`，修复记录见 `docs/fixlog/20260623-repo-stats-cmd-window-flash-exit.md`。
 
 ## 2026-06-22
 
