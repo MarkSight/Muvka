@@ -390,7 +390,7 @@ export function resolveObjectPrompt(
       currentPrompt = row.prompt;
       assetType = row.type as "character" | "scene" | "prop";
       system = promptSystem(section, profile);
-      source = `为以下可复用${row.type}资产生成图片提示词。不得加入任何剧集剧情、使用场景或衍生变化。\n${stableJson(pickAsset(row))}`;
+      source = `为以下可复用${row.type}资产生成图片提示词。不得加入任何剧集剧情、使用场景或衍生变化。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n${stableJson(pickAsset(row))}`;
     } else if (row.type === "clip") {
       // clip = 单分镜级视频片段资产；落点 assets.prompt。无专属 pack 小节，
       // 用每个 pack 必有的视频风格标签作风格约束，走 LLM 生成镜头级视频提示词。
@@ -489,7 +489,7 @@ export function resolveObjectPrompt(
     currentPrompt = row.prompt;
     assetType = base.type as "character" | "scene" | "prop";
     system = promptSystem(section, profile);
-    source = `基于基础资产生成衍生资产提示词。保持未声明变化的身份、材质、比例和风格不变。\n基础资产：${stableJson(pickAsset(base))}\n衍生变化：${stableJson(pickDerived(row))}`;
+    source = `基于基础资产生成衍生资产提示词。保持未声明变化的身份、材质和风格不变。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n基础资产：${stableJson(pickAsset(base))}\n衍生变化：${stableJson(pickDerived(row))}`;
   } else if (target.kind === "storyboard") {
     const row = db
       .select()
@@ -916,6 +916,15 @@ function validatePromptOutput(resolved: ResolvedPrompt, output: string) {
     throw new PromptGenerationError("prompt_empty_response", "生成器没有返回有效提示词。");
   if (/```|^\s*(?:prompt|提示词)\s*[:：]/i.test(output))
     throw new PromptGenerationError("prompt_invalid_output", "生成结果包含说明或 Markdown 包装。");
+  if (
+    (resolved.target.kind === "asset" || resolved.target.kind === "derived_asset") &&
+    containsLegacyAssetAspectInstruction(output)
+  ) {
+    throw new PromptGenerationError(
+      "prompt_invalid_asset_aspect",
+      "资产图片提示词包含旧画幅指令。",
+    );
+  }
   if (resolved.target.kind === "storyboard") {
     for (const forbidden of resolved.forbiddenTexts) {
       if (forbidden && output.includes(forbidden)) {
@@ -944,6 +953,13 @@ function validatePromptOutput(resolved: ResolvedPrompt, output: string) {
         );
     }
   }
+}
+
+function containsLegacyAssetAspectInstruction(output: string): boolean {
+  const legacyRatio = /(?<![\d.])(?:4:1|3:1|16:4|1:1)(?![\d.])/;
+  return output
+    .split(/\n|[。；;]/)
+    .some((part) => /画面比例|画幅|画布|aspect ratio|canvas/i.test(part) && legacyRatio.test(part));
 }
 
 function compileStoryboardPromptOutput(resolved: ResolvedPrompt, modelOutput: string): string {

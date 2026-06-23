@@ -16,6 +16,7 @@ import {
   videoTracks,
 } from "@markartland/db";
 import { TaskCenter } from "@markartland/tasks";
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const llmCall = vi.fn();
@@ -134,6 +135,7 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     expect(ids).toContain("style_section");
     expect(ids).toContain("target_profile");
     expect(ids).not.toContain("base_asset");
+    expect(resolved.source).toContain("图片画布必须是 16:9");
     expect(resolved.source).not.toContain("第二集暴雨");
   });
 
@@ -171,6 +173,7 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     );
     expect(resolved.source).toContain("短发，深色风衣");
     expect(resolved.source).toContain("左臂包扎");
+    expect(resolved.source).toContain("图片画布必须是 16:9");
 
     db.insert(assets)
       .values({
@@ -187,6 +190,63 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     expect(() =>
       resolveObjectPrompt(db, "prj_1", { kind: "derived_asset", id: "drv_1" }),
     ).toThrowError(PromptGenerationError);
+  });
+
+  it("regression: 资产和衍生资产提示词拒绝保存旧画幅指令（2026-06-23）", async () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "林岚",
+        description: "短发，深色风衣",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(derivedAssets)
+      .values({
+        id: "drv_1",
+        projectId: "prj_1",
+        baseAssetId: "ast_1",
+        kind: "outfit",
+        name: "雨衣状态",
+        usageScenario: "黄色雨衣",
+        createdAt: 1,
+      })
+      .run();
+    const center = new TaskCenter(db);
+
+    const assetTask = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "asset", id: "ast_1" },
+      mode: "generate",
+    });
+    llmCall.mockResolvedValueOnce({
+      text: "character design sheet, aspect ratio 4:1, front side back views, no text",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+    await expect(
+      runObjectPromptGeneration(db, assetTask.task, async () => undefined),
+    ).rejects.toMatchObject({ code: "prompt_invalid_asset_aspect" });
+    expect(db.select().from(assets).where(eq(assets.id, "ast_1")).get()?.prompt).toBe("");
+
+    const derivedTask = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "derived_asset", id: "drv_1" },
+      mode: "generate",
+    });
+    llmCall.mockResolvedValueOnce({
+      text: "character design sheet, 画面比例 1:1, yellow rain coat, no text",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+    await expect(
+      runObjectPromptGeneration(db, derivedTask.task, async () => undefined),
+    ).rejects.toMatchObject({ code: "prompt_invalid_asset_aspect" });
+    expect(db.select().from(derivedAssets).where(eq(derivedAssets.id, "drv_1")).get()?.prompt).toBe(
+      "",
+    );
   });
 
   it("分镜闭包吸收当前剧情事实、父剧本、同场连续性、工作区、风格和全部有序引用", () => {

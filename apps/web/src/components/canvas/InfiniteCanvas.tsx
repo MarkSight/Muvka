@@ -14,6 +14,7 @@ import {
 } from "@/lib/client/taskButtons";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
+import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlignStartVertical,
@@ -111,6 +112,12 @@ interface AssetConnectionDisplay {
   assetType?: string;
 }
 
+interface CanvasLightboxItem {
+  kind: MediaKind;
+  src: string;
+  ratio: string;
+}
+
 const NODE_W = 168;
 const COL_X: Record<"left" | "mid" | "right", number> = { left: 40, mid: 360, right: 680 };
 const ROW_GAP = 60;
@@ -119,6 +126,13 @@ const activeCanvasTasksRefetch = activeOnlyQueryRefetchInterval<{ tasks: TaskLik
   1500,
   (data) => data?.tasks,
 );
+
+function nodePreviewRatio(node: CanvasNode, projectRatio: string): string {
+  if (node.kind === "asset" && node.assetType !== "clip" && node.assetType !== "audio")
+    return assetSheetAspectForType(node.assetType);
+  if (node.kind === "derived") return assetSheetAspectForType(null);
+  return projectRatio;
+}
 
 interface AssetRow {
   id: string;
@@ -490,7 +504,7 @@ export function InfiniteCanvas({
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [pointer, setPointer] = useState<XY | null>(null);
   const [marquee, setMarquee] = useState<{ a: XY; b: XY } | null>(null);
-  const [lightbox, setLightbox] = useState<{ kind: MediaKind; src: string } | null>(null);
+  const [lightbox, setLightbox] = useState<CanvasLightboxItem | null>(null);
   const inputTargetRef = useRef<string | null>(null);
   const [connectTarget, setConnectTarget] = useState<{ id: string; valid: boolean } | null>(null);
   const [createMenu, setCreateMenu] = useState<{
@@ -1360,6 +1374,7 @@ export function InfiniteCanvas({
               active: isNodeGenerationTaskActive(taskRows, node),
               submitting: generate.isPending,
             });
+            const previewRatio = nodePreviewRatio(node, ratio);
             return (
               <div
                 key={node.id}
@@ -1412,14 +1427,19 @@ export function InfiniteCanvas({
                   className="block w-full"
                   onDoubleClick={(e) => {
                     e.stopPropagation();
-                    if (node.media.src) setLightbox({ kind: node.media.kind, src: node.media.src });
+                    if (node.media.src)
+                      setLightbox({
+                        kind: node.media.kind,
+                        src: node.media.src,
+                        ratio: previewRatio,
+                      });
                   }}
                 >
                   <MediaPreview
                     projectId={projectId}
                     src={node.media.src}
                     kind={node.media.kind}
-                    ratio={ratio}
+                    ratio={previewRatio}
                     state={node.state}
                     alt={node.title}
                     className="w-full rounded-none border-x-0"
@@ -1515,7 +1535,7 @@ export function InfiniteCanvas({
           edges={nodeEdges}
           nodeById={nodeById}
           projectId={projectId}
-          ratio={ratio}
+          ratio={nodePreviewRatio(soleNode, ratio)}
           busy={busy}
           generationActive={isNodeGenerationTaskActive(taskRows, soleNode)}
           generationSubmitting={generate.isPending}
@@ -1550,7 +1570,11 @@ export function InfiniteCanvas({
           onSave={(prompt, name) => savePrompt.mutate({ node: soleNode, prompt, name })}
           onPreview={() =>
             soleNode.media.src &&
-            setLightbox({ kind: soleNode.media.kind, src: soleNode.media.src })
+            setLightbox({
+              kind: soleNode.media.kind,
+              src: soleNode.media.src,
+              ratio: nodePreviewRatio(soleNode, ratio),
+            })
           }
           onEdit={(instruction) =>
             editImage.mutate({ kind: soleNode.kind, id: soleNode.refId, instruction })
@@ -1631,7 +1655,7 @@ export function InfiniteCanvas({
               projectId={projectId}
               src={lightbox.src}
               kind={lightbox.kind}
-              ratio={ratio}
+              ratio={lightbox.ratio}
               state="succeeded"
               className="max-h-full max-w-2xl"
             />

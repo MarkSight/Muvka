@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-06-23
+
+- 修复资产图片比例契约错误：角色、道具、场景和衍生资产的图片生成 intent 统一使用 16:9，并继续读取项目 `imageQuality` 计算实际像素大小；资产提示词创作声明 16:9 并拒绝保存旧画幅指令，旧 prompt 中的旧画幅片段在发送生成前替换为 16:9 canvas；资产页、制作页资产清单和无限画布的基础资产、衍生资产与候选图预览框同步改为 16:9。角色四视图、道具多视角等仍属于提示词内容，不再作为 provider 请求比例；clip、分镜和视频轨道继续按项目视频比例。设计见 `docs/designs/2026-06-23-asset-image-16-9-ratio-contract-design.md`。
+
 ## 2026-06-22
 
 - 修复制作页分镜表列宽、操作区、滚动高度和资产引用展示不一致的问题：表格改为由制作页剩余高度驱动的可收缩布局，移除固定 `100vh` 减值造成的底部空白；通过统一列宽契约压缩短字段列并为操作列保留完整宽度，提示词、重绘和配音按钮保持单行；关联资产列不再自行绘制灰色标签，统一交给 `AssetMentionText` 显示蓝色 `@资产名`。设计见 `docs/designs/2026-06-22-storyboard-table-compact-layout-design.md`。
@@ -195,7 +199,7 @@
 
 - Added task cancellation from the task center through the agent, API, and Tasks page: agents can cancel one task or all unfinished project tasks, and the UI now exposes per-task Stop plus "Stop all unfinished" actions.
 - Reconnected project visual style manuals to asset, storyboard, and video generation: base and derived assets are polished through type-specific character/scene/prop manuals, storyboard frames append the style quality-lock anchor, and video prompts include art-style tags while stripping dialogue text into action-only cues to avoid burned-in subtitles.
-- Threaded negative/suppression prompts and project delivery ratios through the generation pipeline, including ComfyUI negative CLIP injection, vendor video negative-prompt fields, closest aspect-ratio snapping, 4:1 character sheets, 1:1 prop sheets, and project-ratio storyboard/video output.
+- Threaded negative/suppression prompts and project delivery ratios through the generation pipeline, including ComfyUI negative CLIP injection, vendor video negative-prompt fields, closest aspect-ratio snapping, visual asset image sizing, and project-ratio storyboard/video output.
 - Improved media and navigation performance by streaming local media with range/ETag support, lazy-decoding thumbnails, reducing canvas pan re-renders with a direct transform layer, and showing a localized project-stage loading state instead of a blank pane.
 - Changed local web/desktop startup to build once and run the production Next.js server by default, preserving direct `pnpm --filter @markartland/web dev` for hot-reload development.
 - Refined production UI media controls: global scrollbars are lighter and more rounded, storyboard/video candidate thumbnails can open the same enlarged preview as primary media, video previews use custom play/pause and full-width bottom progress controls instead of native browser controls, and enlarged previews only play after user interaction.

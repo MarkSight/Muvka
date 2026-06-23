@@ -62,12 +62,6 @@ function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
 }
 
-/**
- * Assets are the one exception to the project ratio: design sheets need their
- * own canvas (character turnarounds 4:1, props 1:1, scenes 16:9) so the
- * multi-view layout isn't cropped. Generated clips are real video and follow
- * the project ratio; audio has no frame so the value is unused.
- */
 function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
   if (asset.type === "clip") return projectRatio;
   return assetSheetAspectForType(asset.type);
@@ -644,7 +638,7 @@ function AssetCard({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(asset.prompt);
   const media = assetMedia(asset);
-  // Base asset and its derived assets share the type's sheet aspect.
+  // Base asset and its derived assets share the visual asset image aspect.
   const ratio = assetPreviewRatio(asset, projectRatio);
 
   function startEdit() {

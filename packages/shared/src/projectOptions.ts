@@ -32,8 +32,8 @@ export const RESOLUTION_OPTIONS = ["1080p", "720p", "480p"] as const;
 export const DEFAULT_VIDEO_RATIO = "9:16";
 export const DEFAULT_RESOLUTION = "720p";
 export const ASSET_SHEET_ASPECTS = {
-  character: "4:1",
-  prop: "1:1",
+  character: "16:9",
+  prop: "16:9",
   scene: "16:9",
 } as const;
 
@@ -65,9 +65,9 @@ export function normalizeResolution(value: string | null | undefined): Resolutio
 }
 
 /**
- * Reference design-sheet canvas per asset type. Character sheets need room for
- * multi-view turnarounds, props are square, and every other visual asset uses a
- * landscape scene sheet.
+ * Generation and preview canvas for all visual asset images. Prompts can still
+ * describe multi-view sheets, but the media request and UI frame stay on a
+ * provider-safe 16:9 canvas.
  */
 export function assetSheetAspectForType(type: string | null | undefined): string {
   if (type === "character") return ASSET_SHEET_ASPECTS.character;

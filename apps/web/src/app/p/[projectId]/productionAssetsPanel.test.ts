@@ -67,6 +67,16 @@ describe("episode assets panel operations", () => {
     expect(panel).not.toContain('className="w-20 shrink-0"');
   });
 
+  it("regression: production asset and derived previews share the 16:9 asset frame（2026-06-23）", () => {
+    const panel = assetsPanelSource();
+
+    expect(panel).toContain("const assetRatio = assetPreviewRatio(asset, ratio)");
+    expect(panel).toContain("derivedAssetPreviewItem(derived, assetRatio)");
+    expect(panel).toContain("ratio={assetRatio}");
+    expect(panel).not.toContain('"4:1"');
+    expect(panel).not.toContain('"1:1"');
+  });
+
   it("regression: production asset thumbnails open descriptions instead of prompts（2026-06-21）", () => {
     const panel = assetsPanelSource();
 

@@ -133,6 +133,20 @@ function appendPhraseOnce(prompt: string, phrase: string | null): string {
   return cleanPrompt ? `${cleanPrompt}, ${cleanPhrase}` : cleanPhrase;
 }
 
+function normalizeVisualAssetPromptCanvas(prompt: string): string {
+  const cleaned = prompt
+    .replace(
+      /(?:画面比例|画幅|画布)\s*[:：]?\s*(?:建议|默认|固定|强制)?\s*(?:4:1|3:1|16:4|1:1)(?:\s*或\s*(?:4:1|3:1|16:4|1:1))?[^,，。；;\n]*/gi,
+      "画面比例 16:9",
+    )
+    .replace(
+      /(?:aspect ratio|canvas)\s*[:：]?\s*(?:4:1|3:1|16:4|1:1)[^,，。；;\n]*/gi,
+      "16:9 canvas",
+    )
+    .trim();
+  return appendPhraseOnce(cleaned, "16:9 canvas");
+}
+
 function imageIntentTarget(
   db: MarkArtLandDb,
   kind: GenerationTargetKind,
@@ -149,7 +163,7 @@ function imageIntentTarget(
       const row = db.select().from(assets).where(eq(assets.id, id)).get();
       if (!row) throw new Error(`Asset not found: ${id}`);
       return {
-        prompt: row.prompt || row.description,
+        prompt: normalizeVisualAssetPromptCanvas(row.prompt || row.description),
         aspect: assetSheetAspectForType(row.type),
         resolution: null,
         material: [],
@@ -163,7 +177,7 @@ function imageIntentTarget(
         db.select({ type: assets.type }).from(assets).where(eq(assets.id, row.baseAssetId)).get()
           ?.type ?? "character";
       return {
-        prompt: row.prompt,
+        prompt: normalizeVisualAssetPromptCanvas(row.prompt),
         aspect: assetSheetAspectForType(baseType),
         resolution: null,
         material: [],

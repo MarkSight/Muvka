@@ -64,4 +64,19 @@ describe("InfiniteCanvas media previews", () => {
     expect(source.match(/<CanvasAssetConnectionLabel/g)).toHaveLength(2);
     expect(source).not.toContain("formatAssetLinkLabel");
   });
+
+  it("regression: asset and derived canvas previews do not inherit the project video ratio（2026-06-23）", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain('from "@markartland/shared/projectOptions"');
+    expect(source).toContain("function nodePreviewRatio");
+    expect(source).toContain('node.kind === "asset"');
+    expect(source).toContain('node.kind === "derived"');
+    expect(source).toContain("assetSheetAspectForType");
+    expect(source).toContain("const previewRatio = nodePreviewRatio(node, ratio)");
+    expect(source).toContain("ratio={lightbox.ratio}");
+  });
 });

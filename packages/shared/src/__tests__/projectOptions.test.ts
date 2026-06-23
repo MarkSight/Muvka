@@ -9,11 +9,11 @@ import {
 } from "../projectOptions.js";
 
 describe("project production options", () => {
-  it("exposes canonical media defaults and asset sheet aspect policy", () => {
+  it("regression: all visual asset images use provider-safe 16:9 frames（2026-06-23）", () => {
     expect(DEFAULT_VIDEO_RATIO).toBe("9:16");
     expect(DEFAULT_RESOLUTION).toBe("720p");
-    expect(assetSheetAspectForType("character")).toBe("4:1");
-    expect(assetSheetAspectForType("prop")).toBe("1:1");
+    expect(assetSheetAspectForType("character")).toBe("16:9");
+    expect(assetSheetAspectForType("prop")).toBe("16:9");
     expect(assetSheetAspectForType("scene")).toBe("16:9");
     expect(assetSheetAspectForType("clip")).toBe("16:9");
   });

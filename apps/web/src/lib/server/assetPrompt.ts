@@ -50,6 +50,7 @@ export function compileAssetImagePrompt(type: string, source: string): string {
     return [
       "character design sheet, character turnaround",
       cleaned,
+      "16:9 canvas",
       "portrait close-up + front view + side view + back view in one image",
       "full body head to toe, complete head and feet, consistent face, hair, outfit and proportions",
       "neutral clean background, soft cinematic lighting",
@@ -63,6 +64,7 @@ export function compileAssetImagePrompt(type: string, source: string): string {
     return [
       "prop design sheet, object design sheet, isolated pure still life",
       cleaned,
+      "16:9 canvas",
       "2x2 layout: hero view, front view, side/back view, detail close-up",
       "clear silhouette, material, color and scale cues, neutral clean background",
       "no characters, no hands, no text, no labels, no subtitles, no watermark, no UI",
@@ -75,6 +77,7 @@ export function compileAssetImagePrompt(type: string, source: string): string {
     return [
       "scene concept art, environment key visual, single representative wide view",
       cleaned,
+      "16:9 canvas",
       "foreground midground background depth, architecture and atmosphere clearly shown",
       "cinematic lighting, coherent color palette",
       "no text, no labels, no subtitles, no watermark, no UI",

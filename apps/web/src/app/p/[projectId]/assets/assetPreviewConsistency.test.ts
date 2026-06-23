@@ -97,7 +97,7 @@ describe("assets media preview consistency", () => {
     expect(card).not.toContain("line-clamp-2");
   });
 
-  it("uses the asset-ratio frame for derived asset thumbnails too", () => {
+  it("regression: derived asset thumbnails use the shared 16:9 asset frame（2026-06-23）", () => {
     const card = source.slice(
       source.indexOf("function AssetCard"),
       source.indexOf("function StateChip"),
@@ -119,6 +119,17 @@ describe("assets media preview consistency", () => {
     expect(helper).toContain('width = "13.333rem"');
     expect(helper).not.toContain("ratio.split");
     expect(helper).not.toContain("--asset-preview-base-height");
+  });
+
+  it("regression: visual asset previews no longer branch to character or prop ratios（2026-06-23）", () => {
+    const helper = source.slice(
+      source.indexOf("function assetPreviewRatio"),
+      source.indexOf("function assetPreviewFrameStyle"),
+    );
+
+    expect(helper).toContain("assetSheetAspectForType(asset.type)");
+    expect(helper).not.toContain('"4:1"');
+    expect(helper).not.toContain('"1:1"');
   });
 
   it("wires base and derived candidates into the same lightbox preview path", () => {

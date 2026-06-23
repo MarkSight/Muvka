@@ -110,7 +110,7 @@ describe("prompt injection policy", () => {
     expect(intent.resolution).toBe("1080p");
   });
 
-  it("keeps object design-sheet aspects while applying shared project envelope", () => {
+  it("regression: asset and derived asset image requests stay 16:9 with project resolution（2026-06-23）", () => {
     const db = makeDb();
     db.insert(assets)
       .values({
@@ -119,7 +119,7 @@ describe("prompt injection policy", () => {
         type: "character",
         name: "Lead",
         description: "Female lead, concise design notes",
-        prompt: "character design sheet, front side back views",
+        prompt: "character design sheet, aspect ratio 4:1, front side back views",
         createdAt: 1,
         updatedAt: 1,
       })
@@ -131,7 +131,7 @@ describe("prompt injection policy", () => {
         baseAssetId: "ast_1",
         kind: "costume",
         name: "Lead - rain coat",
-        prompt: "same character wearing a yellow rain coat",
+        prompt: "same character wearing a yellow rain coat, 画面比例 1:1",
         createdAt: 1,
       })
       .run();
@@ -147,9 +147,14 @@ describe("prompt injection policy", () => {
       targetId: "drv_1",
     });
 
-    expect(assetIntent.aspect).toBe("4:1");
-    expect(derivedIntent.aspect).toBe("4:1");
+    expect(assetIntent.aspect).toBe("16:9");
+    expect(derivedIntent.aspect).toBe("16:9");
     expect(assetIntent.resolution).toBe("1080p");
+    expect(derivedIntent.resolution).toBe("1080p");
+    expect(assetIntent.content.text).toContain("16:9 canvas");
+    expect(assetIntent.content.text).not.toContain("4:1");
+    expect(derivedIntent.content.text).toContain("16:9 canvas");
+    expect(derivedIntent.content.text).not.toContain("1:1");
     expect(derivedIntent.content.negative).toContain("no 3D render");
   });
 
