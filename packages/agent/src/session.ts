@@ -14,6 +14,7 @@ import {
   DEFAULT_LLM_POLICIES,
   type LlmExecutionBudget,
   LlmExecutionError,
+  type LlmExecutionPolicy,
   assertBudget,
   errorCodeForFinishReason,
 } from "./llmExecution.js";
@@ -362,10 +363,22 @@ export class AgentSession {
           })),
         );
         if (toolRoundFingerprint === lastToolRoundFingerprint) {
-          throw new LlmExecutionError(
-            "stalled",
-            "Agent repeated the same tool calls with unchanged results and made no progress.",
+          // A genuine loop: identical calls, arguments AND results two rounds
+          // running (a weak local model re-reading the same state forever). If a
+          // hard completion contract is still unmet, this is a real failure —
+          // surface it. Otherwise DON'T roll the whole turn back: break to the
+          // final no-tools call below so the user keeps the work produced so far
+          // and gets a closing answer instead of "执行失败".
+          const stalledMissingRequired = requiredCompletionTools(this.activeSkillOptions).filter(
+            (toolName) => !successfulToolsThisTurn.has(toolName),
           );
+          if (stalledMissingRequired.length > 0) {
+            throw new LlmExecutionError(
+              "stalled",
+              "Agent repeated the same tool calls with unchanged results and made no progress.",
+            );
+          }
+          break;
         }
         lastToolRoundFingerprint = toolRoundFingerprint;
 
@@ -590,7 +603,16 @@ export class AgentSession {
     const timeout = createTurnTimeout(this.llmTimeoutMs, signal);
     const policy = DEFAULT_LLM_POLICIES[purpose];
     if (purpose === "agent_turn" && this.turnBudget) {
-      assertBudget(policy, this.turnBudget);
+      // The call-count budget must never undercut the round cap — each round is
+      // one call, so a maxCalls smaller than maxToolRounds makes the turn
+      // hard-fail with budget_exhausted ("临时预算限制") long before the graceful
+      // round-limit finalize can run. Keep the round cap (+ headroom for the
+      // final no-tools call) the binding guard; output tokens and wall-clock
+      // time remain the real runaway protections.
+      assertBudget(
+        { ...policy, maxCalls: Math.max(policy.maxCalls, this.maxToolRounds + 2) },
+        this.turnBudget,
+      );
     }
     const input = {
       system: this.prompt.text,
@@ -699,7 +721,14 @@ export class AgentSession {
   ): Promise<string> {
     const timeout = createTurnTimeout(this.llmTimeoutMs, this.turnSignal);
     const budget: LlmExecutionBudget = { calls: 0, repairCalls: 0, outputTokens: 0 };
-    const policy = DEFAULT_LLM_POLICIES.isolated_skill;
+    // Align the call-count ceiling with the round cap (+ headroom for the final
+    // no-tools call). A static maxCalls (8) smaller than maxToolRounds (24) made
+    // multi-step skills hard-fail with budget_exhausted before the graceful
+    // round-limit finalize — surfaced to the user as "技能调用遇到临时预算限制".
+    const policy: LlmExecutionPolicy = {
+      ...DEFAULT_LLM_POLICIES.isolated_skill,
+      maxCalls: Math.max(DEFAULT_LLM_POLICIES.isolated_skill.maxCalls, this.maxToolRounds + 2),
+    };
     let result: { text: string; messages: AgentMessage[] };
     try {
       result = await runToolLoop({

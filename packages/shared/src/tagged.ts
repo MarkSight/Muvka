@@ -57,11 +57,40 @@ function stripBoundaryNoiseLines(content: string): string {
   const lines = content.trim().split("\n");
   while (lines.length > 0 && isBoundaryNoiseLine(lines[0] ?? "")) lines.shift();
   while (lines.length > 0 && isBoundaryNoiseLine(lines[lines.length - 1] ?? "")) lines.pop();
-  return lines.join("\n").trim();
+  return stripTrailingHandoff(lines.join("\n").trim());
 }
 
 function isBoundaryNoiseLine(line: string): boolean {
   return /^[\s`*_：:，,\-–—#>]+$/.test(line);
+}
+
+/** A user-directed question the model appends after a document ("请问您想继续推进哪个环节？"). */
+const HANDOFF_QUESTION = /[?？]\s*$/;
+const HANDOFF_HINT =
+  /(请问|请选择|接下来|下一步|想(?:推进|继续|了解)|要不要|需要我|是否(?:需要|继续|要)|哪个环节|继续推进|您想|你想|还需要|可以(?:继续|开始)吗)/;
+
+/**
+ * Trim a trailing conversational handoff from a captured document. The markdown
+ * heading fallback slices to end-of-message, so a closing line like "请问您想
+ * 继续推进哪个环节？" gets swallowed into the stored story skeleton. We only drop
+ * trailing lines that are clearly user-directed questions (end with ？/? AND
+ * carry a handoff phrase), so real document content is never eaten.
+ */
+function stripTrailingHandoff(content: string): string {
+  const lines = content.split("\n");
+  while (lines.length > 0) {
+    const last = (lines[lines.length - 1] ?? "").trim();
+    if (last === "") {
+      lines.pop();
+      continue;
+    }
+    if (HANDOFF_QUESTION.test(last) && HANDOFF_HINT.test(last)) {
+      lines.pop();
+      continue;
+    }
+    break;
+  }
+  return lines.join("\n").trim();
 }
 
 function parseAttrs(raw: string): Record<string, string> {
@@ -166,7 +195,9 @@ function parseMarkdownPlanningDocuments(text: string): {
   };
   for (const [index, marker] of markers.entries()) {
     const next = markers[index + 1]?.offset ?? text.length;
-    const content = text.slice(marker.offset, next).trim();
+    // The last heading's block runs to end-of-message, so trim any trailing
+    // conversational handoff the model appended after the document.
+    const content = stripTrailingHandoff(text.slice(marker.offset, next).trim());
     if (!content) continue;
     if (marker.kind === "storySkeleton") docs.storySkeleton = content;
     if (marker.kind === "adaptationStrategy") docs.adaptationStrategy = content;

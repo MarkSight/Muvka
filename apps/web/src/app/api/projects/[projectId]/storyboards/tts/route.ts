@@ -24,6 +24,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db, taskCenter } = serverContext();
   const model = parsed.data.model ?? defaultModelRefForKind(db, projectId, "tts");
+  if (!model) {
+    return NextResponse.json({ error: "model_not_configured", kind: "tts" }, { status: 409 });
+  }
   const rows = db
     .select({ id: storyboards.id, sceneNo: storyboards.sceneNo, order: storyboards.order })
     .from(storyboards)

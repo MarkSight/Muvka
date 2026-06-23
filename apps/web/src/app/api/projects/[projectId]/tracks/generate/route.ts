@@ -29,6 +29,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.id, parsed.data.trackIds)))
     .all();
 
+  // Preflight: if any selected track has no model source (request → per-track →
+  // global video default), don't queue a doomed task that just spins.
+  if (rows.some((row) => !(parsed.data.model ?? row.model ?? defaultModel))) {
+    return NextResponse.json({ error: "model_not_configured", kind: "video" }, { status: 409 });
+  }
+
   const submission = emptyTaskSubmission();
   for (const row of rows) {
     const result = taskCenter.createOrReuseActive({

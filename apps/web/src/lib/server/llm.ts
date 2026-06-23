@@ -8,7 +8,7 @@ import {
   clampOutputTokens,
   errorCodeForFinishReason,
 } from "@markartland/agent";
-import { type MarkArtLandDb, modelBindings, projects, providerConfigs } from "@markartland/db";
+import { type MarkArtLandDb, modelBindings, providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS, resolveTextModel } from "@markartland/providers";
 import {
   type ProviderConfig,
@@ -156,14 +156,17 @@ export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): Re
 }
 
 /**
- * Preferred text model, resolved through the two-tier hierarchy:
- * project override → global default binding → first enabled provider.
+ * Preferred text model — a SINGLE global source of truth:
+ * global default binding (Settings → Model Services) → first enabled provider.
  *
- * There is intentionally no separate "agent text model" tier — the agent
- * shares the same text model as every other text task so the choice stays in
- * one place (Project settings, or the global Model Services default).
+ * The former project-level `projects.defaultTextModel` tier was removed: it
+ * silently shadowed the global default, so switching the global text model had
+ * no effect and conversations could flip provider mid-stream. `projectId` is
+ * retained only for call-site compatibility. A per-conversation override lives
+ * solely in the agent dialog picker and is threaded as an explicit per-turn
+ * model, never persisted as a project default.
  */
-export function defaultTextModelName(db: MarkArtLandDb, projectId: string): string | undefined {
+export function defaultTextModelName(db: MarkArtLandDb, _projectId: string): string | undefined {
   const configs = db
     .select()
     .from(providerConfigs)
@@ -174,14 +177,6 @@ export function defaultTextModelName(db: MarkArtLandDb, projectId: string): stri
     const match = resolveTextModelCandidate(configs, BUILTIN_PROVIDERS, modelRef);
     return match ? encodeModelRef(match.providerId, match.modelName) : undefined;
   };
-
-  const project = db
-    .select({ defaultTextModel: projects.defaultTextModel })
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .get();
-  const projectDefault = resolveEnabledRef(project?.defaultTextModel);
-  if (projectDefault) return projectDefault;
 
   const binding = db
     .select()

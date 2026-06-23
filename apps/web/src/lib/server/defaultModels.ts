@@ -1,4 +1,4 @@
-import { type MarkArtLandDb, modelBindings, projects, providerConfigs } from "@markartland/db";
+import { type MarkArtLandDb, modelBindings, providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { and, eq, isNull } from "drizzle-orm";
@@ -14,18 +14,10 @@ interface DefaultBinding {
 
 interface ResolveDefaultModelRefInput {
   kind: TaskModelKind;
-  projectModel?: string | null;
   bindings: DefaultBinding[];
   configs: ProviderConfig[];
   defs: ProviderDef[];
 }
-
-const PROJECT_MODEL_COLUMN = {
-  text: projects.defaultTextModel,
-  image: projects.defaultImageModel,
-  video: projects.defaultVideoModel,
-  tts: projects.defaultTtsModel,
-} as const;
 
 const TASK_MODEL_KIND: Record<string, TaskModelKind | null> = {
   story_bible_generation: "text",
@@ -50,8 +42,12 @@ export function modelKindForTaskType(type: string): TaskModelKind | null {
 }
 
 export function resolveDefaultModelRef(input: ResolveDefaultModelRefInput): string | null {
-  if (input.projectModel) return input.projectModel;
-
+  // Single source of truth: the global default binding for this kind, then a
+  // first-enabled-provider fallback. There is intentionally NO project-level
+  // model tier — a per-project default used to silently override the global
+  // binding (changing the global model had no effect; conversations even
+  // flipped provider mid-stream). Per-conversation overrides live in the agent
+  // dialog picker, not here.
   const binding = input.bindings.find((row) => row.kind === input.kind);
   if (binding) return encodeModelRef(binding.providerId, binding.modelName);
 
@@ -116,16 +112,13 @@ export function repairInvalidDefaultModelBindings(db: MarkArtLandDb): void {
 
 export function defaultModelRefForKind(
   db: MarkArtLandDb,
-  projectId: string,
+  // Resolution is global-only; projectId is kept for call-site compatibility
+  // but no longer selects a project-scoped model.
+  _projectId: string,
   kind: TaskModelKind,
 ): string | null {
-  const project = db
-    .select({ model: PROJECT_MODEL_COLUMN[kind] })
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .get();
   if (kind === "text") {
-    const textModel = defaultTextModelName(db, projectId);
+    const textModel = defaultTextModelName(db, _projectId);
     if (textModel) return textModel;
   }
   const bindings = db
@@ -146,7 +139,6 @@ export function defaultModelRefForKind(
 
   return resolveDefaultModelRef({
     kind,
-    projectModel: project?.model,
     bindings,
     configs,
     defs: BUILTIN_PROVIDERS,

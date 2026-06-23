@@ -25,6 +25,7 @@ import { auditOwner } from "@/lib/server/audit/auditOwner";
 import { createAuditTurnListener } from "@/lib/server/audit/auditTurn";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { defaultTextModelName } from "@/lib/server/llm";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
 import { listSkills } from "@/lib/server/skills";
 import type { SessionEvent } from "@markartland/agent";
@@ -61,7 +62,7 @@ const Body = z.object({
       }),
     )
     .min(1),
-  /** per-chat text-model override (encoded "provider::model"); falls back to the project default */
+  /** per-conversation text-model override (encoded "provider::model"); when absent the single global default is used */
   model: z.string().nullable().optional(),
   sessionId: z.string().optional(),
   context: z
@@ -111,6 +112,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   }
 
   const { db } = serverContext();
+  // Resolve the model for THIS turn once, at the route, so the audit trace
+  // records exactly what runs: per-conversation dialog override → single global
+  // default. Threaded explicitly into session.send (resolveModel inside the
+  // session remains only a last-resort fallback) so audit == runtime.
+  const effectiveModel = parsed.data.model ?? defaultTextModelName(db, projectId);
+  // Preflight: no enabled text provider → don't open a doomed turn that just
+  // errors mid-stream. Tell the user to configure/connect a model service.
+  if (!effectiveModel) {
+    return NextResponse.json({ error: "model_not_configured", kind: "text" }, { status: 409 });
+  }
   const { text, transcriptAttachments } = buildAgentMessage(
     db,
     projectId,
@@ -163,7 +174,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         projectId,
         sessionId: session.sessionId,
         userText: last.content,
-        model: parsed.data.model ?? undefined,
+        model: effectiveModel ?? undefined,
         skillsAvailable: safeListSkillNames(),
       });
       const auditTurn = createAuditTurnListener(auditOwner, auditTrace);
@@ -271,7 +282,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       const persistUsage = () => {
         if (usagePersisted) return;
         usagePersisted = true;
-        const usage = agentUsageAnnotation(state, db, projectId, parsed.data.model ?? undefined);
+        const usage = agentUsageAnnotation(state, db, projectId, effectiveModel ?? undefined);
         transcriptPersistence.record({ type: "usage", usage: state.totals }, { usage });
       };
 
@@ -280,7 +291,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           session.send(text, {
             signal: turn.signal,
             context: projectContext,
-            model: parsed.data.model ?? undefined,
+            model: effectiveModel ?? undefined,
             scriptEpisodeId: parsed.data.context?.scriptEpisodeId,
           }),
         );
@@ -291,7 +302,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         } else {
           transcriptPersistence.finish({ state: "completed", finishedAt: Date.now() });
         }
-        writeAgentTurnFinish(writer, state, db, projectId, parsed.data.model ?? undefined);
+        writeAgentTurnFinish(writer, state, db, projectId, effectiveModel ?? undefined);
         // Capture has persisted the documents; settle their live streams so
         // panels swap from the stream buffer to the committed content.
         docBridge.finishAll();

@@ -181,18 +181,21 @@ export async function runObjectPromptGeneration(
     task.payload.expectedPromptFingerprint,
     "prompt_expected_fingerprint_missing",
   );
-  const dependencyFingerprint = requiredString(
-    task.payload.dependencyFingerprint,
-    "prompt_dependency_fingerprint_missing",
-  );
+  // The enqueue-time dependency fingerprint is captured for the audit trail but
+  // is intentionally NOT a gate: during batch storyboard authoring every new
+  // same-scene sibling shifts a row's dependency manifest, so the manifest
+  // almost always differs by the time the worker runs. We always (re)generate
+  // against the CURRENT dependencies (`before`), so that drift is normal, not a
+  // failure. Treating it as fatal with maxRetries:0 silently dropped whole
+  // batches of storyboard prompts ("提示词依赖已在其他位置更新").
+  const dependencyFingerprint =
+    typeof task.payload.dependencyFingerprint === "string"
+      ? task.payload.dependencyFingerprint
+      : undefined;
   const before = resolveObjectPrompt(db, task.projectId, target, task.model);
   assertManifestClosed(before.manifest);
-  if (before.manifest.fingerprint !== dependencyFingerprint) {
-    throw new PromptGenerationError(
-      "prompt_dependency_changed",
-      "提示词依赖已在其他位置更新，本次生成结果未覆盖。",
-    );
-  }
+  // The ONE thing we must not clobber: a prompt independently AUTHORED for this
+  // same object since enqueue. That is unrelated to dependency drift.
   if (promptFingerprint(before.currentPrompt) !== expectedPromptFingerprint) {
     throw new PromptGenerationError(
       "prompt_changed",
@@ -237,13 +240,18 @@ export async function runObjectPromptGeneration(
   db.transaction((tx) => {
     const transactionDb = tx as unknown as MarkArtLandDb;
     const latest = resolveObjectPrompt(transactionDb, task.projectId, target, task.model);
+    // Guard only against a TORN READ — the object's own prompt being authored,
+    // or its dependencies shifting, DURING our generation (compared to
+    // generation start `before`, not the much older enqueue snapshot). Drift
+    // before generation started is fine: `output` was already computed from the
+    // current `before` dependencies.
     if (
-      promptFingerprint(latest.currentPrompt) !== expectedPromptFingerprint ||
-      latest.manifest.fingerprint !== dependencyFingerprint
+      promptFingerprint(latest.currentPrompt) !== promptFingerprint(before.currentPrompt) ||
+      latest.manifest.fingerprint !== before.manifest.fingerprint
     ) {
       throw new PromptGenerationError(
         "prompt_concurrent_change",
-        "提示词或关联依赖已在其他位置更新，本次生成结果未覆盖。",
+        "提示词或关联依赖在生成期间发生变化，本次生成结果未覆盖。",
       );
     }
     writePrompt(transactionDb, task.projectId, target, output);

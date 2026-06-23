@@ -29,14 +29,6 @@ export function buildProjectTurnContext(db: MarkArtLandDb, projectId: string): s
 
   const novel = novelRows[0];
   const workspaceKinds = workspaceRows.map((row) => row.kind).join(", ") || "none";
-  const defaultModels = [
-    project.defaultTextModel ? `text=${project.defaultTextModel}` : null,
-    project.defaultImageModel ? `image=${project.defaultImageModel}` : null,
-    project.defaultVideoModel ? `video=${project.defaultVideoModel}` : null,
-    project.defaultTtsModel ? `tts=${project.defaultTtsModel}` : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
 
   return [
     "[SYSTEM PROJECT CONTEXT]",
@@ -61,7 +53,7 @@ export function buildProjectTurnContext(db: MarkArtLandDb, projectId: string): s
     `- target duration: ${project.episodeDurationSec}s per episode`,
     `- video ratio: ${project.videoRatio}`,
     `- image quality: ${project.imageQuality}`,
-    `- default models: ${defaultModels || "(global defaults)"}`,
+    "- models: single global default per kind (Settings → Model Services); not project-scoped",
     "",
     "Current content counts:",
     `- source novels: ${novelRows.length}${novel ? ` (${novel.title})` : ""}`,

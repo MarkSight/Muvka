@@ -215,6 +215,8 @@ const en = {
   slot_tts: "TTS model",
   projectModels: "Project models",
   projectModelsHint: "Leave a model blank to use the global default from Model Services.",
+  projectModelsMovedHint:
+    "Model selection now lives in Settings → Model Services as a single global default for the whole app.",
   modelServicesHint: "Global default models, used whenever a project doesn't set its own.",
   agentModelHint:
     "The agent uses the project's text model (or the global default). Change it in Project settings or Model Services.",
@@ -648,6 +650,7 @@ const zh: Dict = {
   slot_tts: "语音模型",
   projectModels: "项目模型",
   projectModelsHint: "留空则使用「模型服务」中的全局默认模型。",
+  projectModelsMovedHint: "模型选择已统一到「设置 → 模型服务」，全应用使用同一个全局默认模型。",
   modelServicesHint: "全局默认模型，项目未单独指定时使用。",
   agentModelHint: "智能体使用项目的文本模型（或全局默认）。请在「项目设置」或「模型服务」中修改。",
   subagentModel: "子智能体模型",
@@ -1074,6 +1077,8 @@ const ja: Dict = {
   slot_tts: "音声モデル",
   projectModels: "プロジェクトモデル",
   projectModelsHint: "空欄の場合は「モデルサービス」の全体既定モデルを使用します。",
+  projectModelsMovedHint:
+    "モデル選択は「設定 → モデルサービス」に統一され、アプリ全体で単一のグローバル既定モデルを使用します。",
   modelServicesHint: "全体の既定モデル。プロジェクトで個別指定がない場合に使用されます。",
   agentModelHint:
     "エージェントはプロジェクトのテキストモデル（または全体既定）を使用します。「プロジェクト設定」または「モデルサービス」で変更してください。",

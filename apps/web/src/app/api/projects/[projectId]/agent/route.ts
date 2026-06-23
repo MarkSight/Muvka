@@ -11,6 +11,7 @@ import { auditOwner } from "@/lib/server/audit/auditOwner";
 import { createAuditTurnListener } from "@/lib/server/audit/auditTurn";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { defaultTextModelName } from "@/lib/server/llm";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -81,6 +82,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     projectId,
     sessionId: session.sessionId,
     userText: parsed.data.message,
+    // Record the single global default this turn resolves to (matches the model
+    // session.send resolves via resolveModel) so audit == runtime.
+    model: defaultTextModelName(db, projectId) ?? undefined,
   });
   const auditTurn = createAuditTurnListener(auditOwner, auditTrace);
   const unsubscribeAudit = session.subscribe(auditTurn.listener);

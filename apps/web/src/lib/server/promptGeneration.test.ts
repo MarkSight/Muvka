@@ -409,6 +409,43 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     expect(db.select().from(assets).get()?.prompt).toBe("用户手工修改");
   });
 
+  it("regression: 入队后依赖发生漂移仍按当前依赖重新生成，不再因依赖指纹不一致而整批失败（2026-06-22）", async () => {
+    // Batch storyboard authoring shifts each row's dependency manifest (a new
+    // same-scene sibling changes siblings' fingerprints). The worker generates
+    // against the CURRENT dependencies, so enqueue-time dependency drift must
+    // NOT abort the task. Previously it threw prompt_dependency_changed with
+    // maxRetries:0, silently dropping whole batches.
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_drift",
+        projectId: "prj_1",
+        type: "prop",
+        name: "油灯",
+        description: "锈迹斑斑的铜油灯",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    const center = new TaskCenter(db);
+    const result = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "asset", id: "ast_drift" },
+      mode: "generate",
+    });
+    // A dependency (the asset's own source description) changes AFTER enqueue —
+    // the dependency manifest fingerprint no longer matches the enqueue snapshot.
+    db.update(assets).set({ description: "崭新的黄铜油灯，灯芯雪白" }).run();
+    llmCall.mockResolvedValue({
+      text: "prop design sheet, polished brass oil lamp, white wick, no text",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+
+    await runObjectPromptGeneration(db, result.task, async () => undefined);
+    // It regenerated against the CURRENT dependency rather than failing.
+    expect(db.select().from(assets).get()?.prompt).toContain("white wick");
+  });
+
   it("分镜输出出现未关联引用时拒绝保存并保留原提示词", async () => {
     const db = makeDb();
     insertEpisode(db);

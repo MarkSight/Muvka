@@ -12,7 +12,7 @@ import {
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Bot, FolderCog, HardDrive, Plug, Server, X } from "lucide-react";
+import { BarChart3, FolderCog, HardDrive, Plug, Server, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ModelPicker } from "./ModelPicker";
 import { UsageSection } from "./UsageSection";
@@ -25,13 +25,14 @@ import {
 import { pickerValueToStoredTextModel, storedTextModelToPickerValue } from "./modelPickerState";
 import { providerInputAttributes } from "./providerInputState";
 
-type Section = "project" | "connections" | "services" | "agent" | "storage" | "usage";
+type Section = "project" | "connections" | "services" | "storage" | "usage";
 
 /**
  * Unified settings entry point, shown as a popup with internal left-side
  * section navigation. Project-bound comic-drama settings live under
- * "Project"; everything else (connections, services, agent orchestration)
- * is global.
+ * "Project"; everything else (connections, model services) is global. Model
+ * selection — including the sub-agent model — lives ONLY in "Model Services"
+ * so there is a single global source of truth (no project/agent model tiers).
  */
 export function SettingsModal({
   projectId,
@@ -50,7 +51,6 @@ export function SettingsModal({
     { id: "project", label: t.projectSettings, icon: FolderCog },
     { id: "connections", label: t.modelConnections, icon: Plug },
     { id: "services", label: t.modelServices, icon: Server },
-    { id: "agent", label: t.agentSettings, icon: Bot },
     { id: "storage", label: t.storage, icon: HardDrive },
     { id: "usage", label: t.usage, icon: BarChart3 },
   ];
@@ -98,7 +98,6 @@ export function SettingsModal({
           {section === "project" && <ProjectSection projectId={projectId} />}
           {section === "connections" && <ConnectionsSection />}
           {section === "services" && <ServicesSection />}
-          {section === "agent" && <AgentSection />}
           {section === "storage" && <StorageSection />}
           {section === "usage" && <UsageSection projectId={projectId} />}
         </div>
@@ -145,10 +144,6 @@ function ProjectSection({ projectId }: { projectId: string }) {
         json: {
           name: form.name,
           intro: form.intro,
-          defaultTextModel: form.defaultTextModel,
-          defaultImageModel: form.defaultImageModel,
-          defaultVideoModel: form.defaultVideoModel,
-          defaultTtsModel: form.defaultTtsModel,
         },
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["project", projectId] }),
@@ -157,13 +152,6 @@ function ProjectSection({ projectId }: { projectId: string }) {
   function set<K extends keyof Project>(key: K, value: Project[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
   }
-
-  const modelSlots = [
-    { key: "defaultTextModel" as const, kind: "text" as const, label: t.slot_text },
-    { key: "defaultImageModel" as const, kind: "image" as const, label: t.slot_image },
-    { key: "defaultVideoModel" as const, kind: "video" as const, label: t.slot_video },
-    { key: "defaultTtsModel" as const, kind: "tts" as const, label: t.slot_tts },
-  ];
 
   return (
     <div className="space-y-4">
@@ -257,36 +245,7 @@ function ProjectSection({ projectId }: { projectId: string }) {
       <p className="text-xs text-zinc-500">
         {t.lockedAfterCreate} {t.outputSize}: {formatDimensions(form.videoRatio, form.imageQuality)}
       </p>
-
-      <h3 className="pt-2 text-sm font-medium text-zinc-300">{t.projectModels}</h3>
-      <p className="text-xs text-zinc-500">{t.projectModelsHint}</p>
-      <div className="space-y-2">
-        {modelSlots.map(({ key, kind, label }) => (
-          <div key={key} className="flex items-center gap-3">
-            <span className="w-28 shrink-0 text-xs text-zinc-400">{label}</span>
-            <div className="flex-1">
-              <ModelPicker
-                kind={kind}
-                value={
-                  key === "defaultTextModel"
-                    ? storedTextModelToPickerValue(form[key])
-                    : form[key]
-                      ? { providerId: "", modelName: form[key] ?? "" }
-                      : null
-                }
-                onChange={(next) =>
-                  set(
-                    key,
-                    (key === "defaultTextModel"
-                      ? pickerValueToStoredTextModel(next)
-                      : next.modelName) as Project[typeof key],
-                  )
-                }
-              />
-            </div>
-          </div>
-        ))}
-      </div>
+      <p className="text-xs text-zinc-500">{t.projectModelsMovedHint}</p>
 
       <button type="button" className="btn" disabled={save.isPending} onClick={() => save.mutate()}>
         {t.save}
@@ -735,6 +694,14 @@ interface Binding {
   modelName: string;
 }
 
+interface AgentSettings {
+  subagentModel: string | null;
+  compressionThreshold: number;
+  keepRecent: number;
+  idleAfterMs: number;
+  maxToolRounds: number;
+}
+
 function ServicesSection() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -745,6 +712,19 @@ function ServicesSection() {
   const save = useMutation({
     mutationFn: (body: Binding) => api("/api/settings/bindings", { method: "PUT", json: body }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["bindings"] }),
+  });
+
+  // The sub-agent model is the ONLY other model knob; it lives here too so all
+  // model selection is on one page. Persisted via the agent settings endpoint
+  // (a partial PUT that merges — orchestration params keep their values).
+  const agentSettings = useQuery({
+    queryKey: ["agent-settings"],
+    queryFn: () => api<{ settings: AgentSettings }>("/api/settings/agent"),
+  });
+  const saveSubagent = useMutation({
+    mutationFn: (subagentModel: string | null) =>
+      api("/api/settings/agent", { method: "PUT", json: { subagentModel } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["agent-settings"] }),
   });
 
   const kinds = [
@@ -787,83 +767,18 @@ function ServicesSection() {
             </div>
           );
         })}
-      </div>
-    </div>
-  );
-}
-
-/* ── Agent orchestration (global) ─────────────────────────────────────── */
-
-interface AgentSettings {
-  subagentModel: string | null;
-  compressionThreshold: number;
-  keepRecent: number;
-  idleAfterMs: number;
-  maxToolRounds: number;
-}
-
-function AgentSection() {
-  const { t } = useI18n();
-  const queryClient = useQueryClient();
-  const [form, setForm] = useState<Partial<AgentSettings>>({});
-
-  const settings = useQuery({
-    queryKey: ["agent-settings"],
-    queryFn: () => api<{ settings: AgentSettings }>("/api/settings/agent"),
-  });
-  useEffect(() => {
-    if (settings.data) setForm(settings.data.settings);
-  }, [settings.data]);
-
-  const save = useMutation({
-    mutationFn: () => api("/api/settings/agent", { method: "PUT", json: form }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["agent-settings"] }),
-  });
-
-  return (
-    <div className="space-y-4">
-      <h2 className="text-base font-semibold text-white">{t.agentSettings}</h2>
-      <p className="text-xs text-zinc-500">{t.agentModelHint}</p>
-      <div className="space-y-2">
         <div className="flex items-center gap-3">
-          <span className="w-44 shrink-0 text-xs text-zinc-400">{t.subagentModel}</span>
+          <span className="w-28 shrink-0 text-xs text-zinc-400">{t.subagentModel}</span>
           <div className="flex-1">
             <ModelPicker
               kind="text"
-              value={storedTextModelToPickerValue(form.subagentModel)}
-              onChange={(next) =>
-                setForm((prev) => ({
-                  ...prev,
-                  subagentModel: pickerValueToStoredTextModel(next),
-                }))
-              }
+              value={storedTextModelToPickerValue(agentSettings.data?.settings.subagentModel)}
+              onChange={(next) => saveSubagent.mutate(pickerValueToStoredTextModel(next))}
             />
           </div>
         </div>
-        <p className="pl-44 text-xs text-zinc-500">{t.subagentModelHint}</p>
-        {(
-          [
-            ["compressionThreshold", t.compressionThreshold],
-            ["keepRecent", t.keepRecent],
-            ["idleAfterMs", t.idleDelay],
-            ["maxToolRounds", t.maxToolRounds],
-          ] as const
-        ).map(([key, label]) => (
-          <div key={key} className="flex items-center gap-3">
-            <span className="w-44 shrink-0 text-xs text-zinc-400">{label}</span>
-            <input
-              className="input w-40"
-              type="number"
-              min={1}
-              value={form[key] ?? 0}
-              onChange={(e) => setForm((prev) => ({ ...prev, [key]: Number(e.target.value) }))}
-            />
-          </div>
-        ))}
       </div>
-      <button type="button" className="btn" disabled={save.isPending} onClick={() => save.mutate()}>
-        {t.save}
-      </button>
+      <p className="text-xs text-zinc-500">{t.subagentModelHint}</p>
     </div>
   );
 }

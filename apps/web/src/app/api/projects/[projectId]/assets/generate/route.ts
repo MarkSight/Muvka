@@ -24,6 +24,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db, taskCenter } = serverContext();
   const model = parsed.data.model ?? defaultModelRefForKind(db, projectId, "image");
+  // Preflight: no enabled image provider → don't create doomed tasks that spin
+  // and fail. Tell the user to configure/connect a model service first.
+  if (!model) {
+    return NextResponse.json({ error: "model_not_configured", kind: "image" }, { status: 409 });
+  }
   const submission = emptyTaskSubmission();
 
   if (parsed.data.assetIds.length > 0) {

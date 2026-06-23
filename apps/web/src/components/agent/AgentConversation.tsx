@@ -536,12 +536,16 @@ function ChatSession({
             {visibleError.message}
           </div>
         )}
-        {pendingQuestion && (
+        {pendingQuestion && !streaming && (
           <UserQuestionCard
             question={pendingQuestion}
             onAnswer={(answer) => {
               setInput(answer);
               setPendingQuestion(null);
+              // Advance the scan cursor past the answered question so the
+              // post-answer turn's effect can't re-scan it and pop the card
+              // back up while the agent is already executing.
+              processedDataCount.current = data?.length ?? processedDataCount.current;
               window.setTimeout(() => {
                 const form = document.querySelector<HTMLFormElement>("[data-agent-chat-form]");
                 form?.requestSubmit();

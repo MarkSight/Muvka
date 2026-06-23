@@ -239,18 +239,45 @@ function setFinalOrders(db: NovelDb, ids: string[]): void {
   });
 }
 
+/**
+ * Chapters eligible for event extraction, in story order. Only chapters whose
+ * writing has SUCCEEDED and whose content is non-empty qualify — extracting
+ * from an unwritten/in-progress chapter yields "no extractable events" and
+ * pollutes the timeline with spurious tasks. `skipped` carries the requested
+ * chapters that are not ready so the caller can tell the user instead of
+ * silently spinning a doomed task.
+ */
 export function selectChaptersForExtractionInStoryOrder(
   db: MarkArtLandDb,
   projectId: string,
   chapterIds: string[],
-): { id: string; title: string; index: number }[] {
-  if (chapterIds.length === 0) return [];
-  return db
-    .select({ id: chapters.id, title: chapters.title, index: chapters.index })
+): {
+  eligible: { id: string; title: string; index: number }[];
+  skipped: { id: string; title: string; writeState: string }[];
+} {
+  if (chapterIds.length === 0) return { eligible: [], skipped: [] };
+  const rows = db
+    .select({
+      id: chapters.id,
+      title: chapters.title,
+      index: chapters.index,
+      writeState: chapters.writeState,
+      content: chapters.content,
+    })
     .from(chapters)
     .where(and(eq(chapters.projectId, projectId), inArray(chapters.id, chapterIds)))
     .orderBy(asc(chapters.index))
     .all();
+  const eligible: { id: string; title: string; index: number }[] = [];
+  const skipped: { id: string; title: string; writeState: string }[] = [];
+  for (const row of rows) {
+    if (row.writeState === "succeeded" && row.content.trim().length > 0) {
+      eligible.push({ id: row.id, title: row.title, index: row.index });
+    } else {
+      skipped.push({ id: row.id, title: row.title, writeState: row.writeState });
+    }
+  }
+  return { eligible, skipped };
 }
 
 export function selectProjectChaptersInStoryOrder(

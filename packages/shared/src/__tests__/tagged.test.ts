@@ -157,4 +157,29 @@ describe("parseTaggedOutputs", () => {
     expect(parsed.storySkeleton).toBe("# 烤鸭穿越2050 - 故事骨架\n\n骨架正文");
     expect(parsed.adaptationStrategy).toBe("# 烤鸭穿越2050 - 改编策略\n\n策略正文");
   });
+
+  it("不把结尾的对话式追问吞进故事骨架（markdown 回退路径）", () => {
+    // Regression: the last heading's block runs to end-of-message, so the
+    // model's closing "请问您想继续推进哪个环节？" leaked into the stored skeleton.
+    const parsed = parseTaggedOutputs(
+      [
+        "## 故事骨架",
+        "",
+        "第一幕：开端……",
+        "第三幕：高潮与收束。",
+        "",
+        "请问您想继续推进哪个环节？",
+      ].join("\n"),
+    );
+
+    expect(parsed.storySkeleton).toBe("## 故事骨架\n\n第一幕：开端……\n第三幕：高潮与收束。");
+    expect(parsed.storySkeleton).not.toContain("请问");
+  });
+
+  it("不把结尾的对话式追问吞进带标签的故事骨架", () => {
+    const parsed = parseTaggedOutputs(
+      "<storySkeleton>骨架正文\n\n接下来您想推进哪个环节？</storySkeleton>",
+    );
+    expect(parsed.storySkeleton).toBe("骨架正文");
+  });
 });

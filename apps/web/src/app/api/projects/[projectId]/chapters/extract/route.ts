@@ -21,10 +21,17 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db, taskCenter } = serverContext();
   const model = defaultModelRefForKind(db, projectId, "text");
-  const rows = selectChaptersForExtractionInStoryOrder(db, projectId, parsed.data.chapterIds);
+  if (!model) {
+    return NextResponse.json({ error: "model_not_configured", kind: "text" }, { status: 409 });
+  }
+  const { eligible, skipped } = selectChaptersForExtractionInStoryOrder(
+    db,
+    projectId,
+    parsed.data.chapterIds,
+  );
 
   const submission = emptyTaskSubmission();
-  for (const chapter of rows) {
+  for (const chapter of eligible) {
     const result = taskCenter.createOrReuseActive({
       projectId,
       type: "chapter_event_extraction",
@@ -37,5 +44,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     }
     addTaskSubmission(submission, result);
   }
-  return NextResponse.json(submission);
+  // Chapters not yet written are reported back, never silently queued — the UI
+  // surfaces them so the user knows extraction was skipped (not failing).
+  return NextResponse.json({ ...submission, skipped });
 }

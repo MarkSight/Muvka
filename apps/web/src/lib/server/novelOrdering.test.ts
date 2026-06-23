@@ -122,15 +122,34 @@ describe("novel ordering helpers", () => {
     ]);
   });
 
-  it("returns selected chapters for extraction in chapter order", () => {
+  it("returns only written (succeeded) chapters for extraction in chapter order", () => {
     const db = makeDb();
-    seedChapter(db, "chp_1", 0);
-    seedChapter(db, "chp_2", 1);
-    seedChapter(db, "chp_3", 2);
+    seedChapter(db, "chp_1", 0, "succeeded");
+    seedChapter(db, "chp_2", 1, "succeeded");
+    seedChapter(db, "chp_3", 2, "succeeded");
 
-    const rows = selectChaptersForExtractionInStoryOrder(db, "prj_1", ["chp_3", "chp_1"]);
+    const { eligible } = selectChaptersForExtractionInStoryOrder(db, "prj_1", ["chp_3", "chp_1"]);
 
-    expect(rows.map((row) => row.id)).toEqual(["chp_1", "chp_3"]);
+    expect(eligible.map((row) => row.id)).toEqual(["chp_1", "chp_3"]);
+  });
+
+  it("skips unwritten chapters instead of queuing doomed extractions", () => {
+    // Regression: extraction used to enqueue for any chapter id, so an unwritten
+    // chapter produced "Model returned no extractable events" and polluted the
+    // timeline. Unwritten chapters are now reported as skipped, never queued.
+    const db = makeDb();
+    seedChapter(db, "chp_1", 0, "succeeded");
+    seedChapter(db, "chp_2", 1, "idle"); // not yet written
+    seedChapter(db, "chp_3", 2, "generating"); // mid-write
+
+    const { eligible, skipped } = selectChaptersForExtractionInStoryOrder(db, "prj_1", [
+      "chp_1",
+      "chp_2",
+      "chp_3",
+    ]);
+
+    expect(eligible.map((row) => row.id)).toEqual(["chp_1"]);
+    expect(skipped.map((row) => row.id).sort()).toEqual(["chp_2", "chp_3"]);
   });
 
   it("returns all project chapters in story order for downstream imports", () => {

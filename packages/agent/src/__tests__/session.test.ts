@@ -528,7 +528,10 @@ describe("AgentSession", () => {
     expect(toolMsg?.content).toContain("ok");
   });
 
-  it("仍会阻断连续两轮参数与结果均不变的工具调用", async () => {
+  it("连续两轮相同工具调用时打断死循环并带现有进展收尾，而非整轮失败", async () => {
+    // A plain chat turn (no skill completion contract) that loops on identical
+    // tool calls must not hard-fail "执行失败" and roll everything back. The
+    // loop is broken and the turn finalizes with a closing answer.
     const repeatedCall = (id: string): LlmResponse => ({
       text: "",
       toolCalls: [
@@ -544,19 +547,25 @@ describe("AgentSession", () => {
       ],
       usage: noUsage,
     });
+    const llm = new FakeLlm([
+      repeatedCall("call-1"),
+      repeatedCall("call-2"),
+      // Forced final no-tools call after the loop is broken.
+      { text: "已根据现有进展收尾。", toolCalls: [], usage: noUsage },
+    ]);
     const session = new AgentSession({
       sessionId: "s1",
       projectId: "p1",
       prompt: makePrompt(),
-      llm: new FakeLlm([repeatedCall("call-1"), repeatedCall("call-2")]),
+      llm,
       tools: makeRegistry(),
       skills: fakeSkills([]),
       state: fakeState(),
     });
 
-    await expect(session.send("write EP2")).rejects.toThrow(
-      "Agent repeated the same tool calls with unchanged results and made no progress.",
-    );
+    await expect(session.send("write EP2")).resolves.toBe("已根据现有进展收尾。");
+    // The closing call was made with no tools.
+    expect(llm.calls.at(-1)?.tools).toEqual([]);
   });
 
   it("keeps provider reasoning on assistant tool-call history for the next round", async () => {
