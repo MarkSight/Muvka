@@ -21,9 +21,12 @@ import {
 } from "@/lib/server/agentStreamWriter";
 import { beginAgentTranscriptTurn } from "@/lib/server/agentTranscript";
 import { createAgentTranscriptPersistence } from "@/lib/server/agentTranscriptStore";
+import { auditOwner } from "@/lib/server/audit/auditOwner";
+import { createAuditTurnListener } from "@/lib/server/audit/auditTurn";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
+import { listSkills } from "@/lib/server/skills";
 import type { SessionEvent } from "@markartland/agent";
 import {
   assets,
@@ -152,6 +155,20 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         release();
         return;
       }
+      // Open the audit trace for this turn. Everything the turn does (model
+      // rounds via llm.ts, state reads/writes via the audited state access, and
+      // the session events below) funnels into this single traceId.
+      const auditTrace = auditOwner.openTrace({
+        kind: "chat_turn",
+        projectId,
+        sessionId: session.sessionId,
+        userText: last.content,
+        model: parsed.data.model ?? undefined,
+        skillsAvailable: safeListSkillNames(),
+      });
+      const auditTurn = createAuditTurnListener(auditOwner, auditTrace);
+      const unsubscribeAudit = session.subscribe(auditTurn.listener);
+
       const state = createAgentStreamWriterState();
       const persistTurn = () => {
         saveAgentSession(projectId, session.sessionId, {
@@ -259,12 +276,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       };
 
       try {
-        await session.send(text, {
-          signal: turn.signal,
-          context: projectContext,
-          model: parsed.data.model ?? undefined,
-          scriptEpisodeId: parsed.data.context?.scriptEpisodeId,
-        });
+        await auditOwner.runInTrace(auditTrace, () =>
+          session.send(text, {
+            signal: turn.signal,
+            context: projectContext,
+            model: parsed.data.model ?? undefined,
+            scriptEpisodeId: parsed.data.context?.scriptEpisodeId,
+          }),
+        );
         persistTurn();
         persistUsage();
         if (transcriptPersistence.snapshot().turn?.state === "waiting_input") {
@@ -276,9 +295,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         // Capture has persisted the documents; settle their live streams so
         // panels swap from the stream buffer to the committed content.
         docBridge.finishAll();
+        auditTurn.finalizeStreamedText();
+        auditOwner.closeTrace(auditTrace, { status: "completed" });
       } catch (err) {
         persistTurn();
         persistUsage();
+        // Flush whatever streamed before the failure so truncated/aborted
+        // output is never lost.
+        auditTurn.finalizeStreamedText();
         if (isAbortError(err)) {
           const reason = turn.signal.reason;
           const cancelled =
@@ -290,6 +314,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           // A superseded/cancelled turn still leaves whatever it wrote; settle.
           docBridge.finishAll();
           storyboardBridge.failAll("turn_interrupted");
+          auditOwner.closeTrace(auditTrace, {
+            status: cancelled ? "cancelled" : "interrupted",
+          });
         } else {
           transcriptPersistence.finish({
             state: "failed",
@@ -298,11 +325,19 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           });
           docBridge.failAll(err instanceof Error ? err.message : "agent_error");
           storyboardBridge.failAll(err instanceof Error ? err.message : "agent_error");
+          auditOwner.closeTrace(auditTrace, {
+            status: "failed",
+            error: err instanceof Error ? err.message : "agent_error",
+          });
           throw err;
         }
       } finally {
         transcriptPersistence.flush();
         unsubscribe();
+        unsubscribeAudit();
+        // Safety net: if no branch closed the trace, mark it interrupted so it
+        // never lingers as "running".
+        auditOwner.closeTrace(auditTrace, { status: "interrupted" });
         agentTurnRegistry.finish(projectId, session.sessionId, turn);
         idle.touch();
         release();
@@ -399,6 +434,17 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ projectId: 
   }
   agentTurnRegistry.cancel(projectId, sessionId);
   return NextResponse.json({ ok: true });
+}
+
+/** Enabled skill names for the audit "available vs invoked" diff; never throws. */
+function safeListSkillNames(): string[] {
+  try {
+    return listSkills()
+      .filter((s) => s.enabled !== false)
+      .map((s) => s.name);
+  } catch {
+    return [];
+  }
 }
 
 function isAbortError(err: unknown): boolean {

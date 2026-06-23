@@ -65,6 +65,8 @@ import {
   normalizeAgentTranscript,
   persistedAgentTranscript,
 } from "./agentTranscript";
+import { auditOwner } from "./audit/auditOwner";
+import { auditedStateAccess } from "./audit/auditTurn";
 import { serverContext } from "./context";
 import { defaultModelRefForTaskType } from "./defaultModels";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
@@ -2128,7 +2130,9 @@ export function getAgentSession(
     llm: buildRecordingLlmClient(db, projectId, "agent_chat"),
     tools,
     skills,
-    state: stateAccess(projectId),
+    // Audited so every system-state read/write the agent performs lands on the
+    // active turn's trace (attributed via the ambient AsyncLocalStorage trace).
+    state: auditedStateAccess(auditOwner, stateAccess(projectId)),
     model,
     resolveModel: () => defaultTextModelName(serverContext().db, projectId),
     subagentModel: agentSettings.subagentModel ?? undefined,

@@ -7,6 +7,8 @@ import {
 } from "@/lib/server/agent";
 import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
 import { finishAgentTranscriptTurn } from "@/lib/server/agentTranscript";
+import { auditOwner } from "@/lib/server/audit/auditOwner";
+import { createAuditTurnListener } from "@/lib/server/audit/auditTurn";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
@@ -72,21 +74,37 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const parsed = Body.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
+  const { db } = serverContext();
+  const { session, idle } = getAgentSession(projectId);
+  const auditTrace = auditOwner.openTrace({
+    kind: "chat_turn",
+    projectId,
+    sessionId: session.sessionId,
+    userText: parsed.data.message,
+  });
+  const auditTurn = createAuditTurnListener(auditOwner, auditTrace);
+  const unsubscribeAudit = session.subscribe(auditTurn.listener);
   try {
-    const { db } = serverContext();
-    const { session, idle } = getAgentSession(projectId);
-    const reply = await session.send(parsed.data.message, {
-      context: buildProjectAgentTurnContext(db, projectId),
-    });
+    const reply = await auditOwner.runInTrace(auditTrace, () =>
+      session.send(parsed.data.message, {
+        context: buildProjectAgentTurnContext(db, projectId),
+      }),
+    );
     saveAgentSession(projectId, session.sessionId, {
       makeActive: true,
       firstUserText: parsed.data.message,
     });
     idle.touch(); // reset idle clock → compression/pre-warm happens during quiet time
+    auditTurn.finalizeStreamedText();
+    auditOwner.closeTrace(auditTrace, { status: "completed" });
     return NextResponse.json({ reply });
   } catch (err) {
     console.error("agent turn failed:", err);
     const message = err instanceof Error ? err.message : "agent_error";
+    auditTurn.finalizeStreamedText();
+    auditOwner.closeTrace(auditTrace, { status: "failed", error: message });
     return NextResponse.json({ error: message }, { status: 500 });
+  } finally {
+    unsubscribeAudit();
   }
 }

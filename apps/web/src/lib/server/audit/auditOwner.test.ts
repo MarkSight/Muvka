@@ -1,0 +1,193 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ProjectStateAccess, SessionEvent } from "@markartland/agent";
+import Database from "better-sqlite3";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type AuditOwner, auditOwner, createAuditOwner } from "./auditOwner";
+import { auditedStateAccess, createAuditTurnListener } from "./auditTurn";
+
+let dir: string;
+let owner: AuditOwner;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "audit-test-"));
+  owner = createAuditOwner({ dbPath: join(dir, "audit.db"), sync: true });
+});
+
+afterEach(() => {
+  owner.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("AuditOwner trace lifecycle", () => {
+  it("records a completed trace with ordered events", () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1", sessionId: "s1" });
+    owner.event("user_message", { text: "hi" }, { trace });
+    owner.event("assistant_text", { text: "hello" }, { trace });
+    owner.closeTrace(trace, { status: "completed" });
+
+    const rollup = owner.getTrace(trace.id);
+    expect(rollup?.status).toBe("completed");
+    expect(rollup?.project_id).toBe("p1");
+
+    const events = owner.getEvents(trace.id);
+    // seq is strictly increasing and starts at 1 (trace_open)
+    expect(events.map((e) => e.seq)).toEqual([...events.keys()].map((i) => i + 1));
+    expect(events[0]?.category).toBe("trace_open");
+    expect(events.at(-1)?.category).toBe("trace_close");
+    expect(events.map((e) => e.category)).toContain("user_message");
+  });
+
+  it("keeps a trace open as 'running' until closed", () => {
+    const trace = owner.openTrace({ kind: "task", projectId: "p1", taskId: "t1" });
+    expect(owner.getTrace(trace.id)?.status).toBe("running");
+    owner.closeTrace(trace, { status: "completed" });
+    expect(owner.getTrace(trace.id)?.status).toBe("completed");
+  });
+});
+
+describe("truncation & failure never lose data", () => {
+  it("flags truncation and preserves the produced output text", () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
+    owner.event(
+      "model_call",
+      { finishReason: "length", truncated: true, outputText: "partial answer before cutoff" },
+      { trace },
+    );
+    owner.closeTrace(trace, { status: "failed", error: "output_limit" });
+
+    expect(owner.getTrace(trace.id)?.truncated).toBe(true);
+    expect(owner.getTrace(trace.id)?.status).toBe("failed");
+    const modelCall = owner.getEvents(trace.id).find((e) => e.category === "model_call");
+    expect((modelCall?.payload as Record<string, unknown>)?.outputText).toBe(
+      "partial answer before cutoff",
+    );
+  });
+
+  it("captures streamed deltas in full even when the turn fails mid-stream", () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
+    const { listener, finalizeStreamedText } = createAuditTurnListener(owner, trace);
+    listener({ type: "assistant_delta", text: "Once " });
+    listener({ type: "assistant_delta", text: "upon " });
+    listener({ type: "assistant_delta", text: "a time" });
+    // simulate failure: finalize is called from the error path before close
+    finalizeStreamedText();
+    owner.closeTrace(trace, { status: "interrupted" });
+
+    const finalText = owner.getEvents(trace.id).find((e) => e.category === "assistant_text") as
+      | Record<string, unknown>
+      | undefined;
+    expect((finalText?.payload as Record<string, unknown>)?.text).toBe("Once upon a time");
+    expect((finalText?.payload as Record<string, unknown>)?.streamed).toBe(true);
+  });
+});
+
+describe("tool results are stored in full (not the transcript's truncated copy)", () => {
+  it("keeps a >2000 char tool result intact", () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
+    const { listener } = createAuditTurnListener(owner, trace);
+    const big = "x".repeat(5000);
+    listener({ type: "tool_result", callId: "c1", result: big });
+    owner.closeTrace(trace, { status: "completed" });
+
+    const toolResult = owner.getEvents(trace.id).find((e) => e.category === "tool_result");
+    expect((toolResult?.payload as Record<string, unknown>)?.result).toBe(big);
+  });
+});
+
+describe("skills: available vs invoked diff", () => {
+  it("derives skills not invoked from the available set minus the invoked set", () => {
+    const trace = owner.openTrace({
+      kind: "chat_turn",
+      projectId: "p1",
+      skillsAvailable: ["markgate", "novel", "storyboard"],
+    });
+    const { listener } = createAuditTurnListener(owner, trace);
+    listener({ type: "skill_started", skillName: "markgate" });
+    owner.closeTrace(trace, { status: "completed" });
+
+    const close = owner.getEvents(trace.id).find((e) => e.category === "trace_close");
+    const payload = close?.payload as Record<string, unknown>;
+    expect(payload.skillsInvoked).toEqual(["markgate"]);
+    expect(payload.skillsNotInvoked).toEqual(["novel", "storyboard"]);
+  });
+});
+
+describe("non-blocking writes", () => {
+  it("does not write to disk until flushed (request path stays I/O-free)", () => {
+    const path = join(dir, "async.db");
+    const asyncOwner = createAuditOwner({ dbPath: path, sync: false, flushMs: 60_000 });
+    const trace = asyncOwner.openTrace({ kind: "chat_turn", projectId: "p1" });
+    asyncOwner.event("assistant_text", { text: "x" }, { trace });
+
+    // A second, independent connection sees nothing yet — the events are still
+    // only in the in-memory queue, proving emit() did no disk I/O.
+    const probe = new Database(path);
+    probe.exec(
+      "CREATE TABLE IF NOT EXISTS audit_events (id TEXT, trace_id TEXT, seq INT, ts INT, project_id TEXT, session_id TEXT, task_id TEXT, category TEXT, phase TEXT, payload TEXT)",
+    );
+    const before = probe.prepare("SELECT COUNT(*) AS n FROM audit_events").get() as { n: number };
+    expect(before.n).toBe(0);
+
+    asyncOwner.flush();
+    const after = probe.prepare("SELECT COUNT(*) AS n FROM audit_events").get() as { n: number };
+    expect(after.n).toBeGreaterThan(0);
+    probe.close();
+    asyncOwner.close();
+  });
+});
+
+describe("observer isolation", () => {
+  it("auditedStateAccess returns the underlying value and never throws on read", async () => {
+    const base: ProjectStateAccess = {
+      read: async () => ({ rows: [1, 2, 3] }),
+      write: async () => ({ ok: true }),
+      searchMemory: async () => [],
+      createTask: async () => ({}),
+      cancelTask: async () => ({}),
+      cancelAllTasks: async () => ({}),
+    };
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
+    const audited = owner.runInTrace(trace, () => auditedStateAccess(owner, base));
+    const result = await owner.runInTrace(trace, () => audited.read("script_episodes"));
+    expect(result).toEqual({ rows: [1, 2, 3] });
+    owner.closeTrace(trace, { status: "completed" });
+
+    const read = owner.getEvents(trace.id).find((e) => e.category === "state_read");
+    expect((read?.payload as Record<string, unknown>)?.kind).toBe("script_episodes");
+  });
+
+  it("event() with no ambient trace is a no-op (does not throw)", () => {
+    expect(() => owner.event("assistant_text", { text: "orphan" })).not.toThrow();
+  });
+
+  it("a malformed session event does not throw out of the listener", () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
+    const { listener } = createAuditTurnListener(owner, trace);
+    expect(() => listener({ type: "definitely_unknown" } as unknown as SessionEvent)).not.toThrow();
+    owner.closeTrace(trace, { status: "completed" });
+  });
+});
+
+describe("AsyncLocalStorage attribution", () => {
+  it("attributes events emitted inside runInTrace to that trace without an explicit handle", () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
+    owner.runInTrace(trace, () => {
+      expect(owner.currentTrace()?.id).toBe(trace.id);
+      owner.event("model_call", { outputText: "ambient" });
+    });
+    owner.closeTrace(trace, { status: "completed" });
+    const call = owner.getEvents(trace.id).find((e) => e.category === "model_call");
+    expect((call?.payload as Record<string, unknown>)?.outputText).toBe("ambient");
+    expect(owner.getTrace(trace.id)?.rounds).toBe(1);
+  });
+});
+
+describe("process-wide singleton", () => {
+  it("pins the global audit owner to globalThis", () => {
+    expect((globalThis as { __markartlandAuditOwner?: unknown }).__markartlandAuditOwner).toBe(
+      auditOwner,
+    );
+  });
+});

@@ -60,6 +60,7 @@ import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { compileAssetImagePrompt, isArtManualAssetType } from "./assetPrompt";
+import { auditOwner } from "./audit/auditOwner";
 import { runComfyJob } from "./comfyClient";
 import { defaultModelRefForKind } from "./defaultModels";
 import {
@@ -115,24 +116,83 @@ import {
  * task can ever sit in the queue forever; capabilities that genuinely aren't
  * available fail fast with an actionable reason instead.
  */
+/**
+ * Register a worker wrapped in an audit trace: every task EXECUTION opens one
+ * `traceId` so its model rounds (recorded in llm.ts under the ambient
+ * AsyncLocalStorage trace), state changes, and terminal status are captured —
+ * the same full-chain audit chat turns get. Each retry is its own execution and
+ * therefore its own trace. The wrap never alters worker behavior or swallows
+ * errors (the center still owns retries/cancellation).
+ */
+function registerAuditedWorker(
+  taskCenter: TaskCenter,
+  type: Parameters<TaskCenter["registerWorker"]>[0],
+  worker: Parameters<TaskCenter["registerWorker"]>[1],
+): void {
+  const register = taskCenter.registerWorker.bind(taskCenter);
+  register(type, async (task, signal, controls) => {
+    const trace = auditOwner.openTrace({
+      kind: "task",
+      projectId: task.projectId,
+      taskId: task.id,
+      taskType: task.type,
+      model: task.model ?? undefined,
+    });
+    auditOwner.event(
+      "task_state",
+      {
+        taskId: task.id,
+        type: task.type,
+        state: "running",
+        retryCount: task.retryCount,
+        relatedObject: task.relatedObject,
+        payload: task.payload,
+      },
+      { trace },
+    );
+    try {
+      await auditOwner.runInTrace(trace, () => worker(task, signal, controls));
+      auditOwner.event(
+        "task_state",
+        { taskId: task.id, state: signal.aborted ? "cancelled" : "succeeded" },
+        { trace },
+      );
+      auditOwner.closeTrace(trace, { status: signal.aborted ? "cancelled" : "completed" });
+    } catch (err) {
+      const aborted = signal.aborted;
+      const message = err instanceof Error ? err.message : String(err);
+      auditOwner.event(
+        "task_state",
+        { taskId: task.id, state: aborted ? "cancelled" : "failed", error: message },
+        { trace },
+      );
+      auditOwner.closeTrace(trace, {
+        status: aborted ? "cancelled" : "failed",
+        error: message,
+      });
+      throw err;
+    }
+  });
+}
+
 export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void {
-  taskCenter.registerWorker("story_bible_generation", (task, signal) =>
+  registerAuditedWorker(taskCenter, "story_bible_generation", (task, signal) =>
     runStoryBibleGeneration(db, task, signal),
   );
-  taskCenter.registerWorker("chapter_outline_generation", (task, signal) =>
+  registerAuditedWorker(taskCenter, "chapter_outline_generation", (task, signal) =>
     runChapterOutlineGeneration(db, task, signal),
   );
   // chapter_writing may chain the next chapter — it needs the taskCenter handle.
-  taskCenter.registerWorker("chapter_writing", (task, signal) =>
+  registerAuditedWorker(taskCenter, "chapter_writing", (task, signal) =>
     runChapterWriting(db, taskCenter, task, signal),
   );
-  taskCenter.registerWorker("chapter_event_extraction", (task, signal) =>
+  registerAuditedWorker(taskCenter, "chapter_event_extraction", (task, signal) =>
     runChapterEventExtraction(db, task, signal),
   );
-  taskCenter.registerWorker("asset_extraction", (task, signal) =>
+  registerAuditedWorker(taskCenter, "asset_extraction", (task, signal) =>
     runAssetExtraction(db, taskCenter, task, signal),
   );
-  taskCenter.registerWorker("prompt_generation", async (task) => {
+  registerAuditedWorker(taskCenter, "prompt_generation", async (task) => {
     try {
       await runObjectPromptGeneration(db, task, (videoTask) =>
         runVideoPromptGeneration(db, videoTask),
@@ -142,19 +202,19 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
       throw error;
     }
   });
-  taskCenter.registerWorker("asset_image_generation", (task, signal, controls) =>
+  registerAuditedWorker(taskCenter, "asset_image_generation", (task, signal, controls) =>
     runImageGeneration(db, task, "asset", signal, () => controls.releaseSchedulingSlot()),
   );
-  taskCenter.registerWorker("derived_asset_generation", (task, signal, controls) =>
+  registerAuditedWorker(taskCenter, "derived_asset_generation", (task, signal, controls) =>
     runImageGeneration(db, task, "derived_asset", signal, () => controls.releaseSchedulingSlot()),
   );
-  taskCenter.registerWorker("storyboard_image_generation", (task, signal, controls) =>
+  registerAuditedWorker(taskCenter, "storyboard_image_generation", (task, signal, controls) =>
     runImageGeneration(db, task, "storyboard", signal, () => controls.releaseSchedulingSlot()),
   );
-  taskCenter.registerWorker("image_flow_generation", (task, signal, controls) =>
+  registerAuditedWorker(taskCenter, "image_flow_generation", (task, signal, controls) =>
     runImageGeneration(db, task, "image_flow", signal, () => controls.releaseSchedulingSlot()),
   );
-  taskCenter.registerWorker("video_generation", (task, signal, controls) =>
+  registerAuditedWorker(taskCenter, "video_generation", (task, signal, controls) =>
     runVideoGeneration(db, task, signal, () => controls.releaseSchedulingSlot()),
   );
   // RETIRED entry — no code creates `video_prompt_generation` anymore; the
@@ -164,12 +224,14 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
   // type — use `enqueueObjectPromptGeneration` so the dependency closure,
   // fingerprint overwrite protection and enabled-skill checks apply (the
   // promptEntryPolicy tripwire enforces the route no longer creates it).
-  taskCenter.registerWorker("video_prompt_generation", (task) =>
+  registerAuditedWorker(taskCenter, "video_prompt_generation", (task) =>
     runVideoPromptGeneration(db, task),
   );
-  taskCenter.registerWorker("voice_binding", (task) => runVoiceBinding(db, task));
-  taskCenter.registerWorker("tts_generation", (task, signal) => runTtsGeneration(db, task, signal));
-  taskCenter.registerWorker("export", async () => {
+  registerAuditedWorker(taskCenter, "voice_binding", (task) => runVoiceBinding(db, task));
+  registerAuditedWorker(taskCenter, "tts_generation", (task, signal) =>
+    runTtsGeneration(db, task, signal),
+  );
+  registerAuditedWorker(taskCenter, "export", async () => {
     throw new Error(
       "Export is not available in this build yet — select clips in the video tracks workspace and export manually.",
     );

@@ -117,7 +117,7 @@ describe("agent stream lifecycle", () => {
 
     expect(execute).toContain("persistUsage()");
     expect(execute.indexOf("const persistUsage")).toBeLessThan(
-      execute.indexOf("try {\n        await session.send"),
+      execute.indexOf("await auditOwner.runInTrace(auditTrace, () =>"),
     );
     const catchBlock = execute.slice(execute.indexOf("} catch (err)"));
     expect(catchBlock.indexOf("persistUsage()")).toBeGreaterThanOrEqual(0);

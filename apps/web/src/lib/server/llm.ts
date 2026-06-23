@@ -17,6 +17,7 @@ import {
 } from "@markartland/shared";
 import type { LanguageModel } from "ai";
 import { and, eq, isNull } from "drizzle-orm";
+import { auditOwner } from "./audit/auditOwner";
 import { recordTextUsage } from "./usage";
 
 export interface ResolvedText {
@@ -232,6 +233,24 @@ export function buildRecordingLlmClient(
     } catch {
       // usage accounting must never break the call path
     }
+    // Full-fidelity audit of one model round: complete input AND output, so a
+    // `length` truncation keeps every produced token rather than losing it.
+    auditOwner.event("model_call", {
+      source,
+      providerId: resolved.providerId,
+      model: resolved.modelName,
+      purpose: input.purpose ?? "worker_text",
+      finishReason: response.finishReason ?? null,
+      errorCode: response.finishReason ? errorCodeForFinishReason(response.finishReason) : null,
+      truncated: response.finishReason === "length",
+      usage: response.usage,
+      inputSystem: input.system,
+      inputMessages: input.messages,
+      inputToolNames: input.tools.map((t) => t.name),
+      outputText: response.text,
+      outputReasoning: response.reasoning ?? null,
+      outputToolCalls: response.toolCalls,
+    });
   };
   const recordFailure = (resolved: ResolvedText, input: LlmCallInput, error: LlmExecutionError) => {
     try {
@@ -255,6 +274,22 @@ export function buildRecordingLlmClient(
     } catch {
       // failure auditing must never replace the original execution error
     }
+    // Audit the failed round so the input that triggered the failure (and any
+    // partial truncation reported via error.code === "output_limit") is kept.
+    auditOwner.event("model_call", {
+      source,
+      providerId: resolved.providerId,
+      model: resolved.modelName,
+      purpose: input.purpose ?? "worker_text",
+      finishReason: null,
+      errorCode: error.code,
+      truncated: error.code === "output_limit",
+      error: error.message,
+      inputSystem: input.system,
+      inputMessages: input.messages,
+      inputToolNames: input.tools.map((t) => t.name),
+      outputText: null,
+    });
   };
 
   return {
