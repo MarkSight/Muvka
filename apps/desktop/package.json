@@ -25,6 +25,12 @@
     "appId": "land.markart.app",
     "productName": "MarkArtLand",
     "files": ["dist/**", "assets/**"],
+    "extraResources": [
+      {
+        "from": "./web",
+        "to": "web"
+      }
+    ],
     "directories": {
       "output": "release"
     },

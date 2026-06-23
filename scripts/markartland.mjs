@@ -1,6 +1,17 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
@@ -495,8 +506,12 @@ function autoFixBiome() {
     run("git", ["diff", "--quiet"], { allowFailure: true }).status !== 0 ||
     run("git", ["diff", "--cached", "--quiet"], { allowFailure: true }).status !== 0;
   if (dirty) {
-    console.log("Auto-fixed Biome formatting/import issues; re-staging files.");
-    git(["add", "-A"]);
+    if (process.env.MARKARTLAND_NO_GIT) {
+      console.log("Auto-fixed Biome formatting/import issues (skipping git add in local mode).");
+    } else {
+      console.log("Auto-fixed Biome formatting/import issues; re-staging files.");
+      git(["add", "-A"]);
+    }
   }
 }
 
@@ -742,11 +757,157 @@ After rebase finishes, choose option 5 again.`);
   pushPrAndMerge(branch);
 }
 
+function prepareWebPackage() {
+  const desktopWebDir = resolve(ROOT_DIR, "apps", "desktop", "web");
+  console.log(`Preparing production Web package deployment at: ${desktopWebDir}`);
+
+  // Custom recursive copy to avoid Windows junction/symlink bugs in cpSync
+  function copyRecursiveSync(src, dest) {
+    const stats = statSync(src);
+    if (stats.isDirectory()) {
+      if (!existsSync(dest)) {
+        mkdirSync(dest, { recursive: true });
+      }
+      for (const child of readdirSync(src)) {
+        copyRecursiveSync(join(src, child), join(dest, child));
+      }
+    } else {
+      if (existsSync(dest)) {
+        try {
+          rmSync(dest, { force: true });
+        } catch {
+          // ignore
+        }
+      }
+      copyFileSync(src, dest);
+    }
+  }
+
+  // Helper to retry copy on Windows sharing violations (ERROR_SHARING_VIOLATION)
+  function copyDirWithRetry(src, dest, retries = 5, delayMs = 300) {
+    for (let i = 0; i < retries; i++) {
+      try {
+        copyRecursiveSync(src, dest);
+        return;
+      } catch (err) {
+        if (i === retries - 1) {
+          throw err;
+        }
+        console.warn(
+          `Copy failed (attempt ${i + 1}/${retries}), retrying in ${delayMs}ms: ${err.message}`,
+        );
+        spawnSync(process.execPath, ["-e", `setTimeout(() => {}, ${delayMs})`]);
+      }
+    }
+  }
+
+  // 1. Clean destination directory
+  rmSync(desktopWebDir, { recursive: true, force: true });
+
+  // 2. Deploy Next.js web application with production dependencies
+  // In pnpm v10, deploy requires --legacy if workspace packages are not injected.
+  pnpm(["--filter", "@markartland/web", "--prod", "--legacy", "deploy", "apps/desktop/web"]);
+
+  // 3. Copy gitignored built files
+  console.log("Copying Next.js built resources...");
+
+  // Copy .next build output
+  const webNextDir = resolve(ROOT_DIR, "apps", "web", ".next");
+  if (existsSync(webNextDir)) {
+    copyDirWithRetry(webNextDir, join(desktopWebDir, ".next"));
+  }
+
+  // Copy public static folder
+  const webPublicDir = resolve(ROOT_DIR, "apps", "web", "public");
+  if (existsSync(webPublicDir)) {
+    copyDirWithRetry(webPublicDir, join(desktopWebDir, "public"));
+  }
+
+  // Copy packages' dist and drizzle migrations
+  const packages = ["agent", "db", "providers", "shared", "skills", "tasks"];
+  for (const pkg of packages) {
+    const pkgSrc = resolve(ROOT_DIR, "packages", pkg);
+    const pkgDest = join(desktopWebDir, "node_modules", "@markartland", pkg);
+    if (existsSync(pkgSrc)) {
+      let isSamePkg = false;
+      try {
+        if (
+          existsSync(pkgDest) &&
+          realpathSync(pkgSrc).toLowerCase() === realpathSync(pkgDest).toLowerCase()
+        ) {
+          isSamePkg = true;
+        }
+      } catch {
+        // ignore
+      }
+
+      if (isSamePkg) {
+        console.log(`Skipping copy for ${pkg} files: package is junctioned directly to source.`);
+      } else {
+        const pkgSrcDist = join(pkgSrc, "dist");
+        const pkgDestDist = join(pkgDest, "dist");
+        if (existsSync(pkgSrcDist)) {
+          copyDirWithRetry(pkgSrcDist, pkgDestDist);
+        }
+        if (pkg === "db") {
+          const dbDrizzleSrc = join(pkgSrc, "drizzle");
+          const dbDrizzleDest = join(pkgDest, "drizzle");
+          if (existsSync(dbDrizzleSrc)) {
+            copyDirWithRetry(dbDrizzleSrc, dbDrizzleDest);
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Rebuild native modules (better-sqlite3) for Electron
+  let electronVersion = "35.1.4"; // fallback
+  try {
+    const electronPkgPath = resolve(
+      ROOT_DIR,
+      "apps",
+      "desktop",
+      "node_modules",
+      "electron",
+      "package.json",
+    );
+    if (existsSync(electronPkgPath)) {
+      const electronPkg = JSON.parse(readFileSync(electronPkgPath, "utf8"));
+      electronVersion = electronPkg.version;
+    }
+  } catch (err) {
+    console.warn("Could not read Electron version, using fallback:", err);
+  }
+
+  console.log(`Rebuilding native dependencies for Electron v${electronVersion}...`);
+  const rebuildResult = spawnSync(
+    "npx",
+    ["--yes", "@electron/rebuild", "-v", electronVersion, "-m", "."],
+    {
+      cwd: desktopWebDir,
+      shell: true,
+      stdio: "inherit",
+    },
+  );
+  if (rebuildResult.status !== 0) {
+    throw new Error("Failed to rebuild native dependencies for Electron.");
+  }
+
+  console.log("Web package preparation completed.");
+}
+
 function packageInstaller() {
+  process.env.MARKARTLAND_NO_GIT = "true";
+  const desktopWebDir = resolve(ROOT_DIR, "apps", "desktop", "web");
+  rmSync(desktopWebDir, { recursive: true, force: true });
+  const desktopReleaseDir = resolve(ROOT_DIR, "apps", "desktop", "release");
+  rmSync(desktopReleaseDir, { recursive: true, force: true });
+
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
   ensureElectronInstalled();
   validateWorkspace();
+  prepareWebPackage();
 
   if (process.platform === "darwin") {
     pnpm(["--filter", "@markartland/desktop", "package:mac"]);
