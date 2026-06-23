@@ -1,5 +1,6 @@
 "use client";
 
+import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
@@ -65,6 +66,7 @@ export function WorkspaceTabs({
   const stream = useGenerationStream(
     isWorkspaceTab && STREAMED_WORKSPACE_KINDS.has(active) ? `${active}:${projectId}` : null,
   );
+  const content = workspace.data?.workspace?.content ?? "";
 
   return (
     <div className="space-y-3">
@@ -86,12 +88,21 @@ export function WorkspaceTabs({
         ) : (
           <MarkdownEditor
             key={`${projectId}-${active}`}
-            content={workspace.data?.workspace?.content ?? ""}
+            content={content}
             heading={activeTab?.label}
             saving={save.isPending}
             onSave={({ content }) => save.mutateAsync(content)}
             heightClass="min-h-[60vh]"
             streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
+            viewToolbar={
+              !content.trim() &&
+              !isStreaming(stream) && (
+                <CreativeDocumentGenerateButton
+                  projectId={projectId}
+                  target={active as "skeleton" | "strategy"}
+                />
+              )
+            }
             toolbar={
               <span className="text-xs text-zinc-500">
                 v{workspace.data?.workspace?.version ?? 0}

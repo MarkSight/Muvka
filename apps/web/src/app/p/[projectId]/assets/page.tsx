@@ -1,5 +1,6 @@
 "use client";
 
+import { AssetCardProcessing } from "@/components/AssetCardProcessing";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import {
   type MediaKind,
@@ -15,7 +16,7 @@ import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/cl
 import { useI18n } from "@/lib/i18n/provider";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Eye, Loader2, Pencil, Plus, RefreshCw, X } from "lucide-react";
+import { Eye, Loader2, Plus, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { type CSSProperties, useMemo, useState } from "react";
 
@@ -172,22 +173,6 @@ export default function AssetsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
   });
 
-  // Regenerate = persist the (possibly edited) prompt, then queue generation so
-  // the run uses the user's latest prompt.
-  const regenerate = useMutation({
-    mutationFn: async ({ assetId, prompt: text }: { assetId: string; prompt: string }) => {
-      await api(`/api/projects/${projectId}/assets/${assetId}`, {
-        method: "PATCH",
-        json: { prompt: text },
-      });
-      await api(`/api/projects/${projectId}/assets/generate`, {
-        method: "POST",
-        json: { assetIds: [assetId] },
-      });
-    },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
-  });
-
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
       api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
@@ -336,12 +321,9 @@ export default function AssetsPage() {
               derivedCandidatesById={candidatesByTarget}
               selected={selected.has(asset.id)}
               onToggle={() => toggle(asset.id)}
-              onGenerate={() => generate.mutate([asset.id])}
-              onRegenerate={(text) => regenerate.mutate({ assetId: asset.id, prompt: text })}
               onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
               onOpenPreview={(item) => setPreview(item ?? assetLightboxPreview(asset, ratio))}
               active={isAssetImageTaskActive(taskRows, asset.id)}
-              busy={regenerate.isPending || generate.isPending}
             />
           ))}
           {filtered.length === 0 && <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>}
@@ -612,12 +594,9 @@ function AssetCard({
   derivedCandidatesById,
   selected,
   onToggle,
-  onGenerate,
-  onRegenerate,
   onSelectCandidate,
   onOpenPreview,
   active,
-  busy,
 }: {
   projectId: string;
   asset: Asset;
@@ -627,43 +606,16 @@ function AssetCard({
   derivedCandidatesById: Map<string, MediaCandidate[]>;
   selected: boolean;
   onToggle: () => void;
-  onGenerate: () => void;
-  onRegenerate: (prompt: string) => void;
   onSelectCandidate: (candidateId: string) => void;
   onOpenPreview: (preview?: AssetPreviewItem) => void;
   active: boolean;
-  busy: boolean;
 }) {
   const { t } = useI18n();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(asset.prompt);
   const media = assetMedia(asset);
   // Base asset and its derived assets share the visual asset image aspect.
   const ratio = assetPreviewRatio(asset, projectRatio);
 
-  function startEdit() {
-    setDraft(asset.prompt);
-    setEditing(true);
-  }
-  function saveAndRegenerate() {
-    onRegenerate(draft);
-    setEditing(false);
-  }
   const taskActive = active || isActiveGenerationState(asset.generationState);
-  const regenerateState = taskButtonState({
-    label: t.regenerate,
-    activeLabel: t.generating,
-    submittingLabel: t.generating,
-    active: taskActive,
-    submitting: busy,
-  });
-  const generateState = taskButtonState({
-    label: t.generateImage,
-    activeLabel: t.generating,
-    submittingLabel: t.generating,
-    active: taskActive,
-    submitting: busy,
-  });
 
   return (
     <div className="panel result-surface result-structured flex items-stretch gap-3 p-3">
@@ -685,101 +637,24 @@ function AssetCard({
         </div>
       )}
       <div className="min-w-0 flex-1 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <input
-              type="checkbox"
-              className="shrink-0"
-              checked={selected}
-              onChange={onToggle}
-              aria-label={asset.name}
-            />
-            <h3 className="truncate font-medium text-white">{asset.name}</h3>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <StateChip state={asset.generationState} />
-            <button
-              type="button"
-              className="btn-ghost px-1.5 py-1 text-xs"
-              title={t.editPrompt}
-              onClick={editing ? () => setEditing(false) : startEdit}
-            >
-              <Pencil size={13} />
-            </button>
-            <button
-              type="button"
-              className="btn-ghost px-1.5 py-1 text-xs"
-              title={regenerateState.label}
-              disabled={regenerateState.disabled}
-              onClick={() => onRegenerate(asset.prompt)}
-            >
-              {regenerateState.busy ? (
-                <Loader2 size={13} className="animate-spin" />
-              ) : (
-                <RefreshCw size={13} />
-              )}
-            </button>
-            <button
-              type="button"
-              className="btn-ghost px-2 py-1 text-xs"
-              title={generateState.label}
-              disabled={generateState.disabled}
-              onClick={onGenerate}
-            >
-              {generateState.busy ? <Loader2 size={13} className="animate-spin" /> : "▶"}
-            </button>
-          </div>
-        </div>
-        {asset.description && (
-          <p className="result-content text-xs">
-            <span className="font-medium text-zinc-300">{t.assetDescriptionLabel}</span>
-            {asset.description}
-          </p>
-        )}
-
-        {editing ? (
-          <div className="space-y-1">
-            <MentionTextarea
-              projectId={projectId}
-              className="input min-h-16 w-full resize-y font-mono text-[11px]"
-              value={draft}
-              onChange={setDraft}
-              placeholder={t.prompt}
-            />
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                className="btn flex items-center gap-1 px-2 py-1 text-xs"
-                disabled={regenerateState.disabled}
-                onClick={saveAndRegenerate}
-              >
-                {regenerateState.busy ? (
-                  <Loader2 size={12} className="animate-spin" />
-                ) : (
-                  <Check size={12} />
-                )}
-                {regenerateState.label}
-              </button>
-              <button
-                type="button"
-                className="btn-ghost flex items-center gap-1 px-2 py-1 text-xs"
-                onClick={() => setEditing(false)}
-              >
-                <X size={12} />
-                {t.cancel}
-              </button>
+        <AssetCardProcessing
+          projectId={projectId}
+          asset={asset}
+          active={taskActive}
+          headerLeading={
+            <div className="flex min-w-0 items-center gap-2">
+              <input
+                type="checkbox"
+                className="shrink-0"
+                checked={selected}
+                onChange={onToggle}
+                aria-label={asset.name}
+              />
+              <h3 className="truncate font-medium text-white">{asset.name}</h3>
             </div>
-          </div>
-        ) : (
-          asset.prompt && (
-            <p className="line-clamp-4 font-mono text-[11px] text-zinc-500">
-              <span className="font-sans font-medium text-zinc-400">{t.assetPromptLabel}</span>
-              {asset.prompt}
-            </p>
-          )
-        )}
-
-        {asset.errorReason && <p className="text-xs text-red-400">{asset.errorReason}</p>}
+          }
+          headerMeta={<StateChip state={asset.generationState} />}
+        />
         {media.kind === "image" && assetCandidates.length > 0 && (
           <MediaCandidateStrip
             projectId={projectId}

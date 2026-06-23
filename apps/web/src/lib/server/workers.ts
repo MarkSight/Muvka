@@ -62,6 +62,7 @@ import { z } from "zod";
 import { compileAssetImagePrompt, isArtManualAssetType } from "./assetPrompt";
 import { auditOwner } from "./audit/auditOwner";
 import { runComfyJob } from "./comfyClient";
+import { runCreativeDocumentGeneration } from "./creativeDocumentTasks";
 import { defaultModelRefForKind } from "./defaultModels";
 import {
   type GenerationStreamRegistry,
@@ -181,6 +182,15 @@ function registerAuditedWorker(
 }
 
 export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void {
+  registerAuditedWorker(taskCenter, "creative_document_generation", (task, signal) =>
+    runCreativeDocumentGeneration(db, task, signal, async (input) => {
+      // Dynamic import avoids making serverContext -> workers -> agent ->
+      // serverContext a module-initialization cycle. Tasks run only after the
+      // context singleton and worker registry are fully initialized.
+      const { runBackgroundAgentSkill } = await import("./agent");
+      return runBackgroundAgentSkill(input);
+    }),
+  );
   registerAuditedWorker(taskCenter, "story_bible_generation", (task, signal) =>
     runStoryBibleGeneration(db, task, signal),
   );

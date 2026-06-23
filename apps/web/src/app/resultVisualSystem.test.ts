@@ -14,6 +14,7 @@ const episodeWorkspaceEditor = read("../components/EpisodeWorkspaceEditor.tsx");
 const episodeScriptsPanel = read("../components/EpisodeScriptsPanel.tsx");
 const productionPage = read("./p/[projectId]/production/page.tsx");
 const assetsPage = read("./p/[projectId]/assets/page.tsx");
+const assetCardProcessing = read("../components/AssetCardProcessing.tsx");
 const canvas = read("../components/canvas/InfiniteCanvas.tsx");
 const settings = read("../components/settings/SettingsModal.tsx");
 const tasksPage = read("./p/[projectId]/tasks/page.tsx");
@@ -113,7 +114,7 @@ describe("script and production generated results", () => {
     expect(productionPage).toContain(
       'className="panel result-surface result-structured flex items-stretch gap-3 p-3"',
     );
-    expect(productionPage).toContain('className="result-content text-xs"');
+    expect(assetCardProcessing).toContain('className="result-content text-xs"');
     // The storyboard shots now render as a structured table rather than a
     // result-surface panel; the track cards and the lightbox keep the role marks.
     expect(productionPage).toContain("panel result-surface result-structured flex gap-3 p-3");
@@ -130,7 +131,7 @@ describe("script and production generated results", () => {
 describe("asset and canvas generated results", () => {
   it("marks asset cards and enlarged previews by semantic role", () => {
     expect(assetsPage).toContain("panel result-surface result-structured flex items-stretch");
-    expect(assetsPage).toContain('className="result-content text-xs"');
+    expect(assetCardProcessing).toContain('className="result-content text-xs"');
     expect(assetsPage).toContain("panel result-surface result-structured relative z-10");
   });
 

@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest";
 
 describe("assets media preview consistency", () => {
   const source = readFileSync(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8");
+  const processingSource = readFileSync(
+    fileURLToPath(new URL("../../../../components/AssetCardProcessing.tsx", import.meta.url)),
+    "utf8",
+  );
 
   it("shows lightbox images without a project-ratio preview frame", () => {
     const lightbox = source.slice(
@@ -91,10 +95,22 @@ describe("assets media preview consistency", () => {
       source.indexOf("function StateChip"),
     );
 
-    expect(card).toContain("t.assetDescriptionLabel");
-    expect(card).toContain("t.assetPromptLabel");
-    expect(card).toContain("line-clamp-4");
-    expect(card).not.toContain("line-clamp-2");
+    expect(card).toContain("<AssetCardProcessing");
+    expect(processingSource).toContain("t.assetDescriptionLabel");
+    expect(processingSource).toContain("t.assetPromptLabel");
+    expect(processingSource).toContain("line-clamp-4");
+    expect(processingSource).not.toContain("line-clamp-2");
+  });
+
+  it("uses the shared asset-card processing owner", () => {
+    const card = source.slice(
+      source.indexOf("function AssetCard"),
+      source.indexOf("function StateChip"),
+    );
+
+    expect(card).toContain("<AssetCardProcessing");
+    expect(card).not.toContain("saveAndRegenerate");
+    expect(card).not.toContain("assets/generate");
   });
 
   it("regression: derived asset thumbnails use the shared 16:9 asset frame（2026-06-23）", () => {

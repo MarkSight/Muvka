@@ -1,5 +1,6 @@
 "use client";
 
+import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
@@ -105,17 +106,29 @@ export function EpisodeWorkspaceEditor({
   if (workspace.isLoading) {
     return <LoadingPanel label={t.loading} className="min-h-[55vh]" />;
   }
+  const content = workspace.data?.workspace?.content ?? "";
 
   return (
     <MarkdownEditor
       key={`${episodeId}-${kind}`}
-      content={workspace.data?.workspace?.content ?? ""}
+      content={content}
       heading={workspaceHeading(kind, t)}
       saving={save.isPending}
       onSave={({ content }) => save.mutateAsync(content)}
       heightClass="min-h-[55vh]"
       mentionProjectId={projectId}
       streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
+      viewToolbar={
+        kind === "shooting_plan" &&
+        !content.trim() &&
+        !isStreaming(stream) && (
+          <CreativeDocumentGenerateButton
+            projectId={projectId}
+            episodeId={episodeId}
+            target="shooting_plan"
+          />
+        )
+      }
       toolbar={
         <span className="text-xs text-zinc-500">v{workspace.data?.workspace?.version ?? 0}</span>
       }

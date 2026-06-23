@@ -2,6 +2,8 @@
 
 ## 2026-06-23
 
+- 统一故事骨架、改编策略、分集剧本、导演计划和分镜表的空缺首次生成入口：五类页面现在显示一致的一键生成按钮，分集剧本改为通过 LLM 后台任务生成最早空分集或下一集，不再把手动新建当作自动生成；任务复用现有 Agent Skill 与写入 owner，支持活动去重、任务栏状态、失败/取消恢复和完成后自动刷新，并在提交、执行和写入边界重复检查目标仍为空，防止等待期间的手动或 Agent 内容被覆盖。暂不提供重新生成。设计见 `docs/designs/2026-06-23-empty-creative-document-generation-design.md`，修复记录见 `docs/fixlog/20260623-空缺创作文档一键生成.md`。
+- 统一资产页与制作页基础资产卡片右上角处理入口：两页现在共同复用资产卡片处理组件，保持“编辑提示词、按当前提示词重新生成、直接生成图片”的按钮、禁用状态和调用顺序一致；制作页不再为基础资产单独进入提示词生成服务，避免两套主要处理函数继续漂移。设计见 `docs/designs/2026-06-23-production-asset-card-processing-unification-design.md`，修复记录见 `docs/fixlog/20260623-制作页资产卡片处理入口不一致.md`。
 - 统一非 Chatbox、非任务中心的对象生成错误生命周期：提示词、图片、视频、语音、小说正文、事件与资产提取失败后持续保留错误，重新排队、执行中、取消或中断不再提前清除；同一对象下一次成功生成后才清除。提示词界面改为按对象最近一次成功/失败终态计算，不再在成功后继续显示历史失败。设计见 `docs/designs/2026-06-23-object-generation-error-lifecycle-design.md`，修复记录见 `docs/fixlog/20260623-对象生成错误成功后未清除.md`。
 - 修复 Agent 对话生成衍生资产时把模型类别 `image` 当成任务类型写入、导致模型为空且永久等待的问题：`create_generation_task` 现在直接暴露共享 `TaskType` 枚举，非法类型在工具执行前返回结构化修复提示；任务中心在数据库写入前再次校验，绕过工具层的非法调用也不能形成无 worker 的 pending 行。无限画布既有 `derived_asset_generation` 路径不变。设计见 `docs/designs/2026-06-23-agent-generation-task-type-contract-design.md`，修复记录见 `docs/fixlog/20260623-agent生成任务类型错误.md`。
 - 修复兼容文本接口在资产生成、状态读取等工具场景中把有效工具参数变成 `{}` 或发出空包后难以恢复的问题：`AiSdkClient` 现在统一归一化原生 tool-call 和 DSML 文本协议参数，支持 parameter 标签、JSON 参数体、常见参数 wrapper 与字符串化 JSON 参数，再交给工具注册表做 schema 校验；工具参数无效时返回结构化 `invalid_tool_arguments`、原始入参、schema issues 和可直接重试的参数模板，`read_project_state` / `write_project_state` 不再因为参数协议形态不同或空包错误而连续卡住。设计见 `docs/designs/2026-06-23-agent-dsml-tool-call-boundary-design.md`，修复记录见 `docs/fixlog/20260623-tool-call-empty-args.md`。

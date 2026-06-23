@@ -1,7 +1,9 @@
 "use client";
 
+import { AssetCardProcessing } from "@/components/AssetCardProcessing";
 import { AssetMentionText } from "@/components/AssetMentionText";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { EpisodeSelect } from "@/components/EpisodeSelect";
 import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
@@ -278,6 +280,7 @@ interface Asset {
   description: string;
   prompt: string;
   generationState: string;
+  errorReason: string | null;
   generatedImagePath: string | null;
   referenceImagePath: string | null;
   filePath: string | null;
@@ -524,23 +527,9 @@ function EpisodeAssetsPanel({
         <div className="grid grid-cols-2 gap-3">
           {assets.map((asset) => {
             const media = assetMedia(asset);
-            const hasImage = !isUngeneratedAsset(asset);
             const active =
               isActiveGenerationState(asset.generationState) ||
               isAssetImageTaskActive(taskRows, asset.id);
-            const genState = taskButtonState({
-              label: hasImage ? t.regenerate : t.generateImage,
-              activeLabel: t.generating,
-              submittingLabel: t.generating,
-              active,
-              submitting: generate.isPending,
-            });
-            const promptState = taskButtonState({
-              label: promptButtonLabel(t, Boolean(asset.prompt.trim())),
-              activeLabel: t.generating,
-              active: isObjectPromptTaskActive(taskRows, "asset", asset.id),
-              submitting: generatePrompt.isPending,
-            });
             const assetRatio = assetPreviewRatio(asset, ratio);
             return (
               <div
@@ -572,65 +561,29 @@ function EpisodeAssetsPanel({
                   </div>
                 )}
                 <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <input
-                        type="checkbox"
-                        className="h-4 w-4 shrink-0 accent-accent"
-                        checked={selected.has(asset.id)}
-                        onChange={() => toggle(asset.id)}
-                        aria-label={asset.name}
-                      />
-                      <h3 className="truncate font-medium text-white">{asset.name}</h3>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="chip bg-zinc-800 text-zinc-400">{asset.type}</span>
-                      <StateChip state={asset.generationState} />
-                      {/* Prompt authoring is supported for every asset type
-                          (character/scene/prop image prompts, clip shot prompts,
-                          audio voice/sfx prompts) — all route through the standard
-                          service, so the button is not gated by media kind. */}
-                      <button
-                        type="button"
-                        className="btn-ghost bg-surface px-2 py-1 text-xs"
-                        disabled={promptState.disabled}
-                        onClick={() => runPrompt("asset", asset.id, Boolean(asset.prompt.trim()))}
-                      >
-                        {promptState.busy && <Loader2 size={12} className="animate-spin" />}
-                        {promptState.label}
-                      </button>
-                      {media.kind === "image" && (
-                        <button
-                          type="button"
-                          className="btn-ghost bg-surface px-2 py-1 text-xs"
-                          disabled={genState.disabled}
-                          onClick={() => runGenerate([asset.id], hasImage)}
-                        >
-                          {genState.busy && <Loader2 size={12} className="animate-spin" />}
-                          {genState.label}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {asset.description && (
-                    <p className="result-content text-xs">
-                      <span className="font-medium text-zinc-300">{t.assetDescriptionLabel}</span>
-                      {asset.description}
-                    </p>
-                  )}
-                  {asset.prompt && (
-                    <p className="line-clamp-4 font-mono text-[11px] text-zinc-500">
-                      <span className="font-sans font-medium text-zinc-400">
-                        {t.assetPromptLabel}
-                      </span>
-                      {asset.prompt}
-                    </p>
-                  )}
-                  {latestObjectPromptFailure(taskRows, { kind: "asset", id: asset.id }) && (
-                    <p className="text-xs text-red-400">
-                      {latestObjectPromptFailure(taskRows, { kind: "asset", id: asset.id })}
-                    </p>
-                  )}
+                  <AssetCardProcessing
+                    projectId={projectId}
+                    asset={asset}
+                    active={active}
+                    headerLeading={
+                      <div className="flex min-w-0 items-center gap-2">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 shrink-0 accent-accent"
+                          checked={selected.has(asset.id)}
+                          onChange={() => toggle(asset.id)}
+                          aria-label={asset.name}
+                        />
+                        <h3 className="truncate font-medium text-white">{asset.name}</h3>
+                      </div>
+                    }
+                    headerMeta={
+                      <>
+                        <span className="chip bg-zinc-800 text-zinc-400">{asset.type}</span>
+                        <StateChip state={asset.generationState} />
+                      </>
+                    }
+                  />
                   {media.kind === "audio" && (
                     <MediaPreview
                       projectId={projectId}
@@ -1031,7 +984,16 @@ function EpisodeStoryboardTable({
     return (
       <div className="space-y-3">
         {storyboardStreamPreview}
-        {!storyboardStreamPreview && <p className="text-sm text-zinc-500">{t.empty}</p>}
+        {!storyboardStreamPreview && (
+          <div className="flex flex-col items-start gap-2">
+            <p className="text-sm text-zinc-500">{t.empty}</p>
+            <CreativeDocumentGenerateButton
+              projectId={projectId}
+              episodeId={episodeId}
+              target="storyboard_table"
+            />
+          </div>
+        )}
         {dialog}
       </div>
     );

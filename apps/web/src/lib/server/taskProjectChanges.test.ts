@@ -44,6 +44,30 @@ function task(overrides: Partial<TaskRow>): TaskRow {
 }
 
 describe("taskProjectChanges", () => {
+  it("maps creative document terminal tasks to their real page owners", () => {
+    const db = makeDb();
+
+    expect(
+      taskProjectChanges(
+        db,
+        task({
+          type: "creative_document_generation",
+          relatedObject: { kind: "storyboard_table", id: "ep_1" },
+          payload: { target: "storyboard_table", episodeId: "ep_1" },
+        }),
+      ),
+    ).toEqual([
+      { domain: "tasks", projectId: "p1" },
+      { domain: "storyboards", projectId: "p1", scriptEpisodeId: "ep_1" },
+      {
+        domain: "episode_workspace",
+        projectId: "p1",
+        scriptEpisodeId: "ep_1",
+        workspaceKind: "storyboard_table",
+      },
+    ]);
+  });
+
   it("maps completed text tasks to novel page changes", () => {
     const db = makeDb();
 

@@ -13,6 +13,7 @@ import { and, eq, isNull } from "drizzle-orm";
 
 /** Which capability a task type consumes (null → no provider pool). */
 const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
+  creative_document_generation: "text",
   story_bible_generation: "text",
   chapter_outline_generation: "text",
   chapter_writing: "text",
@@ -32,6 +33,7 @@ const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
 
 /** Lower dispatches sooner: unblock cheap text first, then images, then long video. */
 const TYPE_PRIORITY: Record<string, number> = {
+  creative_document_generation: 0,
   story_bible_generation: 0,
   chapter_outline_generation: 0,
   chapter_writing: 0,
@@ -162,6 +164,9 @@ export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
     return resolveProviderId(db, kind, task.model);
   };
   const serialKey = (task: TaskRow): string | null => {
+    if (task.type === "creative_document_generation" && task.relatedObject) {
+      return `creative_document:${task.projectId}:${task.relatedObject.kind}:${task.relatedObject.id}`;
+    }
     if (task.type === "prompt_generation" && task.relatedObject) {
       return `prompt:${task.projectId}:${task.relatedObject.kind}:${task.relatedObject.id}`;
     }

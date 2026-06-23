@@ -1,0 +1,458 @@
+import {
+  type MarkArtLandDb,
+  and,
+  chapterEvents,
+  episodeProductionWorkspaces,
+  eq,
+  scriptEpisodeAssets,
+  scriptEpisodes,
+  scriptWorkspaces,
+  storyboards,
+} from "@markartland/db";
+import { nextAvailableEpisode } from "@markartland/shared";
+import type { CreateTaskResult, TaskCenter, TaskRow } from "@markartland/tasks";
+import { asc } from "drizzle-orm";
+import { z } from "zod";
+import { defaultModelRefForKind } from "./defaultModels";
+
+export const CreativeDocumentTarget = z.enum([
+  "skeleton",
+  "strategy",
+  "episode_script",
+  "shooting_plan",
+  "storyboard_table",
+]);
+export type CreativeDocumentTarget = z.infer<typeof CreativeDocumentTarget>;
+
+export interface EnqueueCreativeDocumentInput {
+  target: CreativeDocumentTarget;
+  episodeId?: string;
+}
+
+export class CreativeDocumentTaskError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+  ) {
+    super(code);
+    this.name = "CreativeDocumentTaskError";
+  }
+}
+
+interface ResolvedCreativeDocumentTarget {
+  target: CreativeDocumentTarget;
+  episodeId?: string;
+  episodeNumber?: number;
+  relatedObject: { kind: string; id: string };
+  skill: string;
+  task: string;
+  description: string;
+}
+
+export function enqueueCreativeDocumentGeneration(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  projectId: string,
+  input: EnqueueCreativeDocumentInput,
+): CreateTaskResult {
+  const resolved = resolveCreativeDocumentTarget(db, projectId, input);
+  assertCreativeDocumentPrerequisites(db, projectId, resolved);
+  if (!isCreativeDocumentEmpty(db, projectId, resolved)) {
+    throw new CreativeDocumentTaskError("content_exists", 409);
+  }
+  const activeEpisodeTask =
+    resolved.target === "episode_script"
+      ? taskCenter
+          .list(projectId, ["pending", "running"])
+          .find(
+            (task) =>
+              task.type === "creative_document_generation" &&
+              task.payload?.target === "episode_script" &&
+              task.payload?.episodeNumber === resolved.episodeNumber,
+          )
+      : undefined;
+  if (activeEpisodeTask) return { task: activeEpisodeTask, reused: true };
+  return taskCenter.createOrReuseActive({
+    projectId,
+    type: "creative_document_generation",
+    relatedObject: resolved.relatedObject,
+    model: defaultModelRefForKind(db, projectId, "text"),
+    description: resolved.description,
+    payload: {
+      target: resolved.target,
+      skill: resolved.skill,
+      task: resolved.task,
+      ...(resolved.episodeId ? { episodeId: resolved.episodeId } : {}),
+      ...(resolved.episodeNumber ? { episodeNumber: resolved.episodeNumber } : {}),
+    },
+    maxRetries: 0,
+  });
+}
+
+export async function runCreativeDocumentGeneration(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal: AbortSignal,
+  runSkill: (input: {
+    projectId: string;
+    taskId: string;
+    skill: string;
+    task: string;
+    signal: AbortSignal;
+    episodeId?: string;
+    writeGuard: (kind: string, data: Record<string, unknown>, action?: string) => string | null;
+  }) => Promise<unknown>,
+): Promise<void> {
+  const resolved = resolvedTargetFromTask(task);
+  assertCreativeDocumentPrerequisites(db, task.projectId, resolved);
+  if (!isCreativeDocumentEmpty(db, task.projectId, resolved)) return;
+
+  await runSkill({
+    projectId: task.projectId,
+    taskId: task.id,
+    skill: resolved.skill,
+    task: resolved.task,
+    signal,
+    episodeId: resolved.episodeId,
+    writeGuard: (kind, data) =>
+      creativeDocumentWriteGuard(db, task.projectId, resolved, kind, data),
+  });
+
+  if (!isCreativeDocumentComplete(db, task.projectId, resolved)) {
+    throw new CreativeDocumentTaskError("generated_content_missing", 500);
+  }
+}
+
+export function creativeDocumentTargetFromTask(task: TaskRow): CreativeDocumentTarget | undefined {
+  const parsed = CreativeDocumentTarget.safeParse(task.payload?.target);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function resolveCreativeDocumentTarget(
+  db: MarkArtLandDb,
+  projectId: string,
+  input: EnqueueCreativeDocumentInput,
+): ResolvedCreativeDocumentTarget {
+  if (input.target === "skeleton") {
+    return {
+      target: input.target,
+      relatedObject: { kind: "script_workspace", id: `${projectId}:skeleton` },
+      skill: "story-skeleton",
+      task: "生成当前项目的故事骨架。目标工作区为空，只执行首次生成并保存。",
+      description: "生成故事骨架",
+    };
+  }
+  if (input.target === "strategy") {
+    return {
+      target: input.target,
+      relatedObject: { kind: "script_workspace", id: `${projectId}:strategy` },
+      skill: "adaptation-strategy",
+      task: "生成当前项目的改编策略。目标工作区为空，只执行首次生成并保存。",
+      description: "生成改编策略",
+    };
+  }
+  if (input.target === "episode_script") {
+    const episodes = db
+      .select()
+      .from(scriptEpisodes)
+      .where(eq(scriptEpisodes.projectId, projectId))
+      .orderBy(asc(scriptEpisodes.episode), asc(scriptEpisodes.createdAt))
+      .all();
+    const empty = episodes.find((episode) => episode.content.trim().length === 0);
+    const episodeNumber =
+      empty?.episode ?? nextAvailableEpisode(episodes.map((episode) => episode.episode));
+    return {
+      target: input.target,
+      episodeId: empty?.id,
+      episodeNumber,
+      relatedObject: {
+        kind: "script_episode",
+        id: empty?.id ?? `${projectId}:ep#${episodeNumber}`,
+      },
+      skill: "script-content",
+      task: `生成并保存 EP${episodeNumber} 分集剧本。只生成这一集，不修改已有剧本。`,
+      description: `生成 EP${episodeNumber} 分集剧本`,
+    };
+  }
+
+  const episode = input.episodeId
+    ? db
+        .select()
+        .from(scriptEpisodes)
+        .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, input.episodeId)))
+        .get()
+    : undefined;
+  if (!episode) throw new CreativeDocumentTaskError("episode_not_found", 404);
+
+  if (input.target === "shooting_plan") {
+    return {
+      target: input.target,
+      episodeId: episode.id,
+      episodeNumber: episode.episode,
+      relatedObject: { kind: "episode_workspace", id: `${episode.id}:shooting_plan` },
+      skill: "director-plan",
+      task: `为 EP${episode.episode} 生成并保存导演计划。只处理 scriptEpisodeId=${episode.id}。`,
+      description: `生成 EP${episode.episode} 导演计划`,
+    };
+  }
+  return {
+    target: "storyboard_table",
+    episodeId: episode.id,
+    episodeNumber: episode.episode,
+    relatedObject: { kind: "storyboard_table", id: episode.id },
+    skill: "storyboard-table",
+    task: `为 EP${episode.episode} 生成并保存完整分镜表。只处理 scriptEpisodeId=${episode.id}。`,
+    description: `生成 EP${episode.episode} 分镜表`,
+  };
+}
+
+function resolvedTargetFromTask(task: TaskRow): ResolvedCreativeDocumentTarget {
+  const target = CreativeDocumentTarget.safeParse(task.payload?.target);
+  const skill = typeof task.payload?.skill === "string" ? task.payload.skill : "";
+  const taskText = typeof task.payload?.task === "string" ? task.payload.task : "";
+  const episodeId =
+    typeof task.payload?.episodeId === "string" ? task.payload.episodeId : undefined;
+  const episodeNumber =
+    typeof task.payload?.episodeNumber === "number" ? task.payload.episodeNumber : undefined;
+  if (!target.success || !skill || !taskText || !task.relatedObject) {
+    throw new CreativeDocumentTaskError("invalid_creative_document_task", 400);
+  }
+  return {
+    target: target.data,
+    episodeId,
+    episodeNumber,
+    relatedObject: task.relatedObject,
+    skill,
+    task: taskText,
+    description: task.description,
+  };
+}
+
+function assertCreativeDocumentPrerequisites(
+  db: MarkArtLandDb,
+  projectId: string,
+  target: ResolvedCreativeDocumentTarget,
+): void {
+  if (target.target === "skeleton") {
+    if (
+      !db
+        .select({ id: chapterEvents.id })
+        .from(chapterEvents)
+        .where(eq(chapterEvents.projectId, projectId))
+        .get()
+    ) {
+      throw new CreativeDocumentTaskError("chapter_events_required", 409);
+    }
+    return;
+  }
+  if (target.target === "strategy") {
+    if (!workspaceContent(db, projectId, "skeleton")) {
+      throw new CreativeDocumentTaskError("story_skeleton_required", 409);
+    }
+    if (
+      !db
+        .select({ id: chapterEvents.id })
+        .from(chapterEvents)
+        .where(eq(chapterEvents.projectId, projectId))
+        .get()
+    ) {
+      throw new CreativeDocumentTaskError("chapter_events_required", 409);
+    }
+    return;
+  }
+  if (target.target === "episode_script") {
+    if (!workspaceContent(db, projectId, "skeleton")) {
+      throw new CreativeDocumentTaskError("story_skeleton_required", 409);
+    }
+    if (!workspaceContent(db, projectId, "strategy")) {
+      throw new CreativeDocumentTaskError("adaptation_strategy_required", 409);
+    }
+    return;
+  }
+  const episode = target.episodeId
+    ? db
+        .select()
+        .from(scriptEpisodes)
+        .where(
+          and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, target.episodeId)),
+        )
+        .get()
+    : undefined;
+  if (!episode) throw new CreativeDocumentTaskError("episode_not_found", 404);
+  if (!episode.content.trim()) {
+    throw new CreativeDocumentTaskError("episode_script_required", 409);
+  }
+  if (target.target === "storyboard_table") {
+    if (!episodeWorkspaceContent(db, projectId, episode.id, "shooting_plan")) {
+      throw new CreativeDocumentTaskError("shooting_plan_required", 409);
+    }
+    if (
+      !db
+        .select({ id: scriptEpisodeAssets.id })
+        .from(scriptEpisodeAssets)
+        .where(
+          and(
+            eq(scriptEpisodeAssets.projectId, projectId),
+            eq(scriptEpisodeAssets.scriptEpisodeId, episode.id),
+          ),
+        )
+        .get()
+    ) {
+      throw new CreativeDocumentTaskError("episode_assets_required", 409);
+    }
+  }
+}
+
+function isCreativeDocumentEmpty(
+  db: MarkArtLandDb,
+  projectId: string,
+  target: ResolvedCreativeDocumentTarget,
+): boolean {
+  switch (target.target) {
+    case "skeleton":
+    case "strategy":
+      return !workspaceContent(db, projectId, target.target);
+    case "episode_script":
+      return !episodeContent(db, projectId, target.episodeId, target.episodeNumber);
+    case "shooting_plan":
+      return !episodeWorkspaceContent(db, projectId, target.episodeId, "shooting_plan");
+    case "storyboard_table":
+      return storyboardCount(db, projectId, target.episodeId) === 0;
+  }
+}
+
+function isCreativeDocumentComplete(
+  db: MarkArtLandDb,
+  projectId: string,
+  target: ResolvedCreativeDocumentTarget,
+): boolean {
+  if (target.target !== "storyboard_table") {
+    return !isCreativeDocumentEmpty(db, projectId, target);
+  }
+  return (
+    storyboardCount(db, projectId, target.episodeId) > 0 &&
+    Boolean(episodeWorkspaceContent(db, projectId, target.episodeId, "storyboard_table"))
+  );
+}
+
+function creativeDocumentWriteGuard(
+  db: MarkArtLandDb,
+  projectId: string,
+  target: ResolvedCreativeDocumentTarget,
+  kind: string,
+  data: Record<string, unknown>,
+): string | null {
+  const dataEpisodeId = typeof data.scriptEpisodeId === "string" ? data.scriptEpisodeId : undefined;
+  if (target.target === "skeleton" && kind === "script_workspace" && data.kind === "skeleton") {
+    return workspaceContent(db, projectId, "skeleton") ? "content_exists" : null;
+  }
+  if (target.target === "strategy" && kind === "script_workspace" && data.kind === "strategy") {
+    return workspaceContent(db, projectId, "strategy") ? "content_exists" : null;
+  }
+  if (target.target === "episode_script" && kind === "script_episode") {
+    const dataEpisode = Number(data.episode);
+    if (dataEpisode !== target.episodeNumber) return "background_generation_write_out_of_scope";
+    return episodeContent(db, projectId, target.episodeId, target.episodeNumber)
+      ? "content_exists"
+      : null;
+  }
+  if (
+    target.target === "shooting_plan" &&
+    kind === "episode_production_workspace" &&
+    dataEpisodeId === target.episodeId &&
+    data.kind === "shooting_plan"
+  ) {
+    return episodeWorkspaceContent(db, projectId, target.episodeId, "shooting_plan")
+      ? "content_exists"
+      : null;
+  }
+  if (
+    target.target === "storyboard_table" &&
+    kind === "storyboards" &&
+    dataEpisodeId === target.episodeId
+  ) {
+    return storyboardCount(db, projectId, target.episodeId) > 0 ? "content_exists" : null;
+  }
+  if (
+    target.target === "storyboard_table" &&
+    kind === "episode_production_workspace" &&
+    dataEpisodeId === target.episodeId &&
+    data.kind === "storyboard_table"
+  ) {
+    return episodeWorkspaceContent(db, projectId, target.episodeId, "storyboard_table")
+      ? "content_exists"
+      : null;
+  }
+  return "background_generation_write_out_of_scope";
+}
+
+function workspaceContent(db: MarkArtLandDb, projectId: string, kind: string): string {
+  return (
+    db
+      .select({ content: scriptWorkspaces.content })
+      .from(scriptWorkspaces)
+      .where(and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, kind)))
+      .get()
+      ?.content.trim() ?? ""
+  );
+}
+
+function episodeContent(
+  db: MarkArtLandDb,
+  projectId: string,
+  episodeId?: string,
+  episodeNumber?: number,
+): string {
+  const row = episodeId
+    ? db
+        .select({ content: scriptEpisodes.content })
+        .from(scriptEpisodes)
+        .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, episodeId)))
+        .get()
+    : episodeNumber
+      ? db
+          .select({ content: scriptEpisodes.content })
+          .from(scriptEpisodes)
+          .where(
+            and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.episode, episodeNumber)),
+          )
+          .get()
+      : undefined;
+  return row?.content.trim() ?? "";
+}
+
+function episodeWorkspaceContent(
+  db: MarkArtLandDb,
+  projectId: string,
+  episodeId: string | undefined,
+  kind: string,
+): string {
+  if (!episodeId) return "";
+  return (
+    db
+      .select({ content: episodeProductionWorkspaces.content })
+      .from(episodeProductionWorkspaces)
+      .where(
+        and(
+          eq(episodeProductionWorkspaces.projectId, projectId),
+          eq(episodeProductionWorkspaces.scriptEpisodeId, episodeId),
+          eq(episodeProductionWorkspaces.kind, kind),
+        ),
+      )
+      .get()
+      ?.content.trim() ?? ""
+  );
+}
+
+function storyboardCount(
+  db: MarkArtLandDb,
+  projectId: string,
+  episodeId: string | undefined,
+): number {
+  if (!episodeId) return 0;
+  return db
+    .select({ id: storyboards.id })
+    .from(storyboards)
+    .where(and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, episodeId)))
+    .all().length;
+}

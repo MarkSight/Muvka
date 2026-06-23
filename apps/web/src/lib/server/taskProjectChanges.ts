@@ -10,6 +10,7 @@ import {
 } from "@markartland/db";
 import { type ProjectChange, projectChange } from "@markartland/shared";
 import type { TaskRow } from "@markartland/tasks";
+import { creativeDocumentTargetFromTask } from "./creativeDocumentTasks";
 
 export function taskProjectChanges(db: MarkArtLandDb, task: TaskRow): ProjectChange[] {
   const changes: ProjectChange[] = [projectChange("tasks", { projectId: task.projectId })];
@@ -19,6 +20,47 @@ export function taskProjectChanges(db: MarkArtLandDb, task: TaskRow): ProjectCha
 
   const objectId = task.relatedObject?.id;
   switch (task.type) {
+    case "creative_document_generation": {
+      const target = creativeDocumentTargetFromTask(task);
+      const episodeId =
+        typeof task.payload?.episodeId === "string" ? task.payload.episodeId : undefined;
+      if (target === "skeleton" || target === "strategy") {
+        changes.push(
+          projectChange("script_workspace", {
+            projectId: task.projectId,
+            workspaceKind: target,
+          }),
+        );
+      } else if (target === "episode_script") {
+        changes.push(
+          projectChange("script_episodes", {
+            projectId: task.projectId,
+            scriptEpisodeId: episodeId,
+          }),
+        );
+      } else if (target === "shooting_plan") {
+        changes.push(
+          projectChange("episode_workspace", {
+            projectId: task.projectId,
+            scriptEpisodeId: episodeId,
+            workspaceKind: "shooting_plan",
+          }),
+        );
+      } else if (target === "storyboard_table") {
+        changes.push(
+          projectChange("storyboards", {
+            projectId: task.projectId,
+            scriptEpisodeId: episodeId,
+          }),
+          projectChange("episode_workspace", {
+            projectId: task.projectId,
+            scriptEpisodeId: episodeId,
+            workspaceKind: "storyboard_table",
+          }),
+        );
+      }
+      break;
+    }
     case "story_bible_generation":
       changes.push(projectChange("story_bible", { projectId: task.projectId }));
       changes.push(projectChange("novels", { projectId: task.projectId }));

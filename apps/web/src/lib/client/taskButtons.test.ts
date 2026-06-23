@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isEquivalentTaskActive, latestObjectPromptFailure, taskButtonState } from "./taskButtons";
+import {
+  isEquivalentTaskActive,
+  latestCreativeDocumentFailure,
+  latestObjectPromptFailure,
+  taskButtonState,
+} from "./taskButtons";
 
 describe("taskButtons", () => {
   it("detects an active equivalent task by type and related object", () => {
@@ -64,6 +69,37 @@ describe("taskButtons", () => {
       disabled: true,
       label: "Generate",
     });
+  });
+});
+
+describe("latestCreativeDocumentFailure", () => {
+  it("新一次成功会清除同一文档的旧失败，其他分集不互相影响", () => {
+    const tasks = [
+      {
+        type: "creative_document_generation",
+        state: "failed",
+        payload: { target: "shooting_plan", episodeId: "ep_1" },
+        failureReason: "old failure",
+        createdAt: 1,
+      },
+      {
+        type: "creative_document_generation",
+        state: "succeeded",
+        payload: { target: "shooting_plan", episodeId: "ep_1" },
+        failureReason: null,
+        createdAt: 2,
+      },
+      {
+        type: "creative_document_generation",
+        state: "failed",
+        payload: { target: "shooting_plan", episodeId: "ep_2" },
+        failureReason: "other episode",
+        createdAt: 3,
+      },
+    ];
+
+    expect(latestCreativeDocumentFailure(tasks, "shooting_plan", "ep_1")).toBeNull();
+    expect(latestCreativeDocumentFailure(tasks, "shooting_plan", "ep_2")).toBe("other episode");
   });
 });
 

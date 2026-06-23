@@ -20,6 +20,7 @@ interface ResolveDefaultModelRefInput {
 }
 
 const TASK_MODEL_KIND: Record<string, TaskModelKind | null> = {
+  creative_document_generation: "text",
   story_bible_generation: "text",
   chapter_outline_generation: "text",
   chapter_writing: "text",

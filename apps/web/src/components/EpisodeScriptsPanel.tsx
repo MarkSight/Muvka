@@ -1,5 +1,6 @@
 "use client";
 
+import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StreamingTextView } from "@/components/StreamingOutput";
@@ -111,14 +112,23 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-medium text-white">{t.episodeScripts}</h2>
-        <button
-          type="button"
-          className="btn"
-          disabled={create.isPending}
-          onClick={() => create.mutate()}
-        >
-          {t.newEpisode}
-        </button>
+        <div className="flex items-start gap-2">
+          {incoming.length === 0 && (
+            <CreativeDocumentGenerateButton
+              projectId={projectId}
+              target="episode_script"
+              label={t.generateNextEpisode}
+            />
+          )}
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={create.isPending}
+            onClick={() => create.mutate()}
+          >
+            {t.newEpisode}
+          </button>
+        </div>
       </div>
 
       {incoming.map((s) => (

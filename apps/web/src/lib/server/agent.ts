@@ -89,6 +89,7 @@ import {
 import { enqueueChapterWritingResult } from "./novelTasks";
 import { strategyFallback, summarizeEpisodeRows } from "./projectStateContract";
 import { autoEnqueueObjectPrompt, enqueueObjectPromptGeneration } from "./promptGeneration";
+import { buildProjectAgentTurnContext } from "./promptInjectionPolicy";
 import { skillSource } from "./skills";
 import {
   assetMentionCatalog,
@@ -2097,6 +2098,17 @@ export function getAgentSession(
     return existing;
   }
 
+  const entry = createProjectAgentSession(projectId, resolvedSessionId, persisted);
+  sessions.set(entry.session.sessionId, entry);
+  return entry;
+}
+
+function createProjectAgentSession(
+  projectId: string,
+  resolvedSessionId: string,
+  persisted?: AgentSessionRow,
+  writeGuard?: (kind: string, data: Record<string, unknown>, action?: string) => string | null,
+): { session: AgentSession; idle: IdleManager } {
   const skills = skillSource();
   const tools = buildAgentToolRegistry(skills);
 
@@ -2128,6 +2140,20 @@ export function getAgentSession(
     skillsIndex: skills.index(),
   });
   const chunkDir = dataPath("projects", projectId, "chunks");
+  const baseState = auditedStateAccess(auditOwner, stateAccess(projectId));
+  const guardedState: ProjectStateAccess = writeGuard
+    ? {
+        ...baseState,
+        write: async (kind, data, action) => {
+          const error = writeGuard(kind, data, action);
+          if (error) return { error };
+          return baseState.write(kind, data, action);
+        },
+        // Background generation must commit through its guarded tools. It must
+        // never persist a second copy through legacy tagged-text capture.
+        captureStructured: undefined,
+      }
+    : baseState;
   const session = new AgentSession({
     sessionId: resolvedSessionId,
     projectId,
@@ -2137,7 +2163,7 @@ export function getAgentSession(
     skills,
     // Audited so every system-state read/write the agent performs lands on the
     // active turn's trace (attributed via the ambient AsyncLocalStorage trace).
-    state: auditedStateAccess(auditOwner, stateAccess(projectId)),
+    state: guardedState,
     model,
     resolveModel: () => defaultTextModelName(serverContext().db, projectId),
     subagentModel: agentSettings.subagentModel ?? undefined,
@@ -2165,9 +2191,34 @@ export function getAgentSession(
   }
 
   const idle = new IdleManager(session, agentSettings.idleAfterMs);
-  const entry = { session, idle };
-  sessions.set(session.sessionId, entry);
-  return entry;
+  return { session, idle };
+}
+
+export async function runBackgroundAgentSkill(input: {
+  projectId: string;
+  taskId: string;
+  skill: string;
+  task: string;
+  signal: AbortSignal;
+  episodeId?: string;
+  writeGuard: (kind: string, data: Record<string, unknown>, action?: string) => string | null;
+}): Promise<string> {
+  const { db } = serverContext();
+  const { session } = createProjectAgentSession(
+    input.projectId,
+    `background-${input.taskId}`,
+    undefined,
+    input.writeGuard,
+  );
+  return session.send(`/${input.skill} ${input.task}`, {
+    signal: input.signal,
+    context: buildProjectAgentTurnContext(db, input.projectId, {
+      stage: input.episodeId ? "production" : "script",
+      activeTab: input.skill,
+      ...(input.episodeId ? { scriptEpisodeId: input.episodeId } : {}),
+    }),
+    ...(input.episodeId ? { scriptEpisodeId: input.episodeId } : {}),
+  });
 }
 
 export function saveAgentSession(

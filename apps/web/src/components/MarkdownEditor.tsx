@@ -47,6 +47,7 @@ export function MarkdownEditor({
   titlePlaceholder,
   heightClass = "min-h-[55vh]",
   toolbar,
+  viewToolbar,
   mentionProjectId,
   streaming,
 }: {
@@ -62,6 +63,8 @@ export function MarkdownEditor({
   heightClass?: string;
   /** extra controls rendered in the header row (version chip, delete, etc.) */
   toolbar?: ReactNode;
+  /** controls available only in saved-content view mode, never beside an unsaved draft */
+  viewToolbar?: ReactNode;
   /** when provided, typing @ opens project asset mention suggestions */
   mentionProjectId?: string;
   /** when active, render live streaming text read-only instead of the saved doc */
@@ -130,6 +133,7 @@ export function MarkdownEditor({
               <Pencil size={12} />
               {t.edit}
             </button>
+            {viewToolbar}
             {toolbar}
           </div>
         </div>

@@ -6,6 +6,10 @@ const source = readFileSync(
   fileURLToPath(new URL("./production/page.tsx", import.meta.url)),
   "utf8",
 );
+const processingSource = readFileSync(
+  fileURLToPath(new URL("../../../components/AssetCardProcessing.tsx", import.meta.url)),
+  "utf8",
+);
 
 function assetsPanelSource(): string {
   return source.slice(
@@ -61,10 +65,22 @@ describe("episode assets panel operations", () => {
     expect(panel).toContain('className="asset-preview-rail');
     expect(panel).toContain("assetPreviewFrameStyle()");
     expect(panel).toContain('className="h-full min-h-16 w-full"');
-    expect(panel).toContain("t.assetDescriptionLabel");
-    expect(panel).toContain("t.assetPromptLabel");
-    expect(panel).toContain("line-clamp-4");
+    expect(panel).toContain("<AssetCardProcessing");
+    expect(processingSource).toContain("t.assetDescriptionLabel");
+    expect(processingSource).toContain("t.assetPromptLabel");
+    expect(processingSource).toContain("line-clamp-4");
     expect(panel).not.toContain('className="w-20 shrink-0"');
+  });
+
+  it("regression: production asset card processing differs from the asset page（2026-06-23）", () => {
+    const panel = assetsPanelSource();
+
+    expect(panel).toContain("<AssetCardProcessing");
+    expect(panel).not.toContain('runPrompt("asset"');
+    expect(processingSource).toContain("runAssetCardProcessing(api, projectId, asset.id");
+    expect(processingSource).toContain("t.editPrompt");
+    expect(processingSource).toContain("t.regenerate");
+    expect(processingSource).toContain("t.generateImage");
   });
 
   it("regression: production asset and derived previews share the 16:9 asset frame（2026-06-23）", () => {

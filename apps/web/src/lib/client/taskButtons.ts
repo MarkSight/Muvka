@@ -24,6 +24,37 @@ export function latestObjectPromptFailure(
   return terminal?.state === "failed" ? (terminal.failureReason ?? null) : null;
 }
 
+export function isCreativeDocumentTaskActive(
+  tasks: TaskLike[],
+  target: string,
+  episodeId?: string,
+): boolean {
+  return tasks.some(
+    (task) =>
+      ACTIVE_TASK_STATES.has(task.state) &&
+      task.type === "creative_document_generation" &&
+      task.payload?.target === target &&
+      (episodeId === undefined || task.payload?.episodeId === episodeId),
+  );
+}
+
+export function latestCreativeDocumentFailure(
+  tasks: TaskLike[],
+  target: string,
+  episodeId?: string,
+): string | null {
+  const task = tasks
+    .filter(
+      (candidate) =>
+        candidate.type === "creative_document_generation" &&
+        candidate.payload?.target === target &&
+        (candidate.state === "failed" || candidate.state === "succeeded") &&
+        (episodeId === undefined || candidate.payload?.episodeId === episodeId),
+    )
+    .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
+  return task?.state === "failed" ? (task.failureReason ?? null) : null;
+}
+
 export interface TaskMatch {
   type: string;
   relatedObject?: { kind: string; id: string } | null;
