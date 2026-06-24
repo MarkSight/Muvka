@@ -8,9 +8,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm build && node --test dist/*.test.js",
     "dev": "node ../../scripts/run-electron.mjs dist/main.js",
-    "package": "pnpm build && electron-builder --dir",
-    "package:mac": "pnpm build && electron-builder --mac",
-    "package:win": "pnpm build && electron-builder --win"
+    "stage-web": "node ../../scripts/stage-desktop-web.mjs",
+    "package": "pnpm build && pnpm stage-web && electron-builder --dir",
+    "package:mac": "pnpm build && pnpm stage-web && electron-builder --mac",
+    "package:win": "pnpm build && pnpm stage-web && electron-builder --win"
   },
   "dependencies": {
     "@markartland/shared": "workspace:*"
@@ -24,7 +25,14 @@
   "build": {
     "appId": "land.markart.app",
     "productName": "MarkArtLand",
-    "files": ["dist/**", "assets/**"],
+    "files": ["dist/**", "assets/**", "!**/*.map", "!**/*.test.*"],
+    "extraResources": [
+      {
+        "from": "web",
+        "to": "web",
+        "filter": ["**/*", "!**/.next/cache/**", "!**/*.map"]
+      }
+    ],
     "directories": {
       "output": "release"
     },
@@ -33,6 +41,16 @@
     },
     "win": {
       "icon": "assets/app-icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "allowElevation": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MarkArtLand"
     },
     "linux": {
       "icon": "assets/app-icon.png"

@@ -10,6 +10,7 @@ import {
   installShellExitCleanup,
   pnpmSpawnOptions,
   pushPrAndMerge,
+  registryEnv,
   resolvePnpmCommand,
   shouldSkipWebStart,
   terminateProcessTree,
@@ -125,6 +126,22 @@ test("adds system CA support when repairing Electron on Windows", () => {
 
   assert.match(env.NODE_OPTIONS, /--max-old-space-size=4096/);
   assert.match(env.NODE_OPTIONS, /--use-system-ca/);
+});
+
+test("uses paired npm and Electron mirrors for dependency install fallback", () => {
+  const env = registryEnv(
+    {
+      name: "mirror",
+      registry: "https://registry.example.test/",
+      electronMirror: "https://electron.example.test/",
+    },
+    { NODE_ENV: "test" },
+  );
+
+  assert.equal(env.NODE_ENV, "test");
+  assert.equal(env.npm_config_registry, "https://registry.example.test/");
+  assert.equal(env.ELECTRON_MIRROR, "https://electron.example.test/");
+  assert.equal(env.npm_config_electron_mirror, "https://electron.example.test/");
 });
 
 test("does not duplicate the system CA flag for Electron repair", () => {

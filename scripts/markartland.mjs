@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
@@ -11,6 +11,29 @@ import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_PORT = process.env.MARKARTLAND_PORT ?? "4520";
+const BIOME_VERSION = "1.9.4";
+const INSTALL_REGISTRIES = [
+  {
+    name: "npmjs",
+    registry: "https://registry.npmjs.org/",
+    electronMirror: "https://github.com/electron/electron/releases/download/",
+  },
+  {
+    name: "aliyun",
+    registry: "https://registry.npmmirror.com/",
+    electronMirror: "https://npmmirror.com/mirrors/electron/",
+  },
+  {
+    name: "tsinghua",
+    registry: "https://mirrors.tuna.tsinghua.edu.cn/npm/",
+    electronMirror: "https://mirrors.tuna.tsinghua.edu.cn/electron/",
+  },
+  {
+    name: "tencent",
+    registry: "https://mirrors.cloud.tencent.com/npm/",
+    electronMirror: "https://mirrors.cloud.tencent.com/electron/",
+  },
+];
 
 const MENU = [
   ["1", "安装或修复依赖", installWorkspace],
@@ -129,6 +152,39 @@ export function resolvePnpmCommand(
 function pnpm(args) {
   const [command, commandArgs, options] = resolvePnpmCommand(args);
   run(command, commandArgs, options);
+}
+
+export function registryEnv(registry = INSTALL_REGISTRIES[0], baseEnv = process.env) {
+  return {
+    ...baseEnv,
+    npm_config_registry: registry.registry,
+    ELECTRON_MIRROR: registry.electronMirror,
+    electron_mirror: registry.electronMirror,
+    ELECTRON_CUSTOM_DIR: "",
+    npm_config_electron_mirror: registry.electronMirror,
+  };
+}
+
+export function pnpmWithRegistryFallback(
+  args,
+  { cwd = ROOT_DIR, label = "pnpm command", registries = INSTALL_REGISTRIES } = {},
+) {
+  let lastError = null;
+  for (const registry of registries) {
+    const [command, commandArgs, options] = resolvePnpmCommand(args, {
+      env: registryEnv(registry),
+    });
+    console.log(`${label}: trying ${registry.name} mirror (${registry.registry})`);
+    const result = run(command, commandArgs, {
+      ...options,
+      cwd,
+      env: registryEnv(registry),
+      allowFailure: true,
+    });
+    if (result.status === 0) return;
+    lastError = new Error(`${label} failed with ${registry.name} mirror`);
+  }
+  throw lastError ?? new Error(`${label} failed`);
 }
 
 function spawnPnpm(args) {
@@ -364,9 +420,10 @@ async function askReleaseTag() {
 
 function installWorkspace() {
   requireCommand("node", "Install Node.js 20 or newer.");
-  pnpm(["install"]);
+  pnpmWithRegistryFallback(["install"], { label: "Install dependencies" });
   pnpm(["--filter", "@markartland/db", "generate"]);
   pnpm(["build"]);
+  ensureElectronInstalled();
 }
 
 async function startWeb() {
@@ -479,10 +536,10 @@ function autoFixBiome() {
 
   if (result.status !== 0 && result.status !== null) {
     // pnpm exec couldn't find biome; fall back to pnpm dlx (downloads on demand)
-    console.log("Local Biome not found; trying pnpm dlx @biomejs/biome …");
+    console.log(`Local Biome not found; trying pnpm dlx @biomejs/biome@${BIOME_VERSION} …`);
     const [dlxCmd, dlxArgs, dlxOpts] = resolvePnpmCommand([
       "dlx",
-      "@biomejs/biome",
+      `@biomejs/biome@${BIOME_VERSION}`,
       "check",
       "--write",
       ".",
@@ -495,8 +552,12 @@ function autoFixBiome() {
     run("git", ["diff", "--quiet"], { allowFailure: true }).status !== 0 ||
     run("git", ["diff", "--cached", "--quiet"], { allowFailure: true }).status !== 0;
   if (dirty) {
-    console.log("Auto-fixed Biome formatting/import issues; re-staging files.");
-    git(["add", "-A"]);
+    if (process.env.MARKARTLAND_NO_GIT) {
+      console.log("Auto-fixed Biome formatting/import issues (skipping git add in local mode).");
+    } else {
+      console.log("Auto-fixed Biome formatting/import issues; re-staging files.");
+      git(["add", "-A"]);
+    }
   }
 }
 
@@ -742,12 +803,48 @@ After rebase finishes, choose option 5 again.`);
   pushPrAndMerge(branch);
 }
 
+function removePath(path) {
+  if (!existsSync(path)) return;
+  try {
+    rmSync(path, {
+      recursive: true,
+      force: true,
+      maxRetries: 3,
+      retryDelay: 300,
+    });
+    return;
+  } catch (error) {
+    const staleParent = resolve(ROOT_DIR, ".tmp", "stale-packaging");
+    mkdirSync(staleParent, { recursive: true });
+    const stalePath = join(staleParent, `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    try {
+      renameSync(path, stalePath);
+      console.warn(`Moved undeletable packaging directory aside: ${stalePath}`);
+      return;
+    } catch {
+      throw error;
+    }
+  }
+}
+
 function packageInstaller() {
+  // 打包期 biome 自动修复后不要 git add（避免污染用户工作树）。
+  process.env.MARKARTLAND_NO_GIT = "true";
+
+  // 清理上一次打包残留：staging 的 web 运行时与 electron-builder 的 release 产物。
+  // removePath 在 Windows 上若目录被占用删不掉，会改名搬到 .tmp/stale-packaging，
+  // 不让残留阻塞本次打包。
+  removePath(resolve(ROOT_DIR, "apps", "desktop", "web"));
+  removePath(resolve(ROOT_DIR, "apps", "desktop", "release"));
+
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
   ensureElectronInstalled();
   validateWorkspace();
 
+  // web 运行时 staging 由 desktop 包的 package:mac / package:win 里的 `stage-web`
+  // （scripts/stage-desktop-web.mjs：pnpm deploy --prod + 同步 .next + 落地 next.config.mjs）
+  // 负责，保证打包用的 staging 与 main.ts 启动消费的 Resources/web 是同一条契约。
   if (process.platform === "darwin") {
     pnpm(["--filter", "@markartland/desktop", "package:mac"]);
     return;

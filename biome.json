@@ -1,6 +1,15 @@
 {
   "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
   "files": {
+    "ignore": [
+      ".worktrees",
+      "node_modules",
+      "dist",
+      ".next",
+      ".turbo",
+      "apps/desktop/web",
+      "apps/desktop/release"
+    ]
   },
   "formatter": {
     "enabled": true,

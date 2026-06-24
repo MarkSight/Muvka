@@ -7,6 +7,7 @@ dist/
 out/
 coverage/
 apps/desktop/release/
+apps/desktop/web/
 *.tsbuildinfo
 .DS_Store
 *.log
@@ -20,7 +21,10 @@ apps/desktop/release/
 
 # Local data
 .markartland/
+.tmp/
 *.sqlite
 *.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
 .env*
 !.env.example
