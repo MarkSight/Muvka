@@ -53,13 +53,20 @@ function pnpm(args) {
   run(command, commandArgs, options);
 }
 
-// 在 staged 的 .pnpm 虚拟 store 里按前缀定位包内文件（不硬编码版本号，避免升级即失效）。
-function findInStagedPnpm(prefix, ...rest) {
-  const pnpmDir = join(STAGE_DIR, "node_modules", ".pnpm");
+// 在 staged 目录里定位某个包/包内文件的绝对路径，兼容两种 pnpm node-linker 布局：
+//   - hoisted：依赖直接铺在 node_modules/<pkg>（真实目录）
+//   - isolated（默认）：依赖在 node_modules/.pnpm/<pkg>@<ver>/node_modules/<pkg>
+// 先查 hoisted 顶层，再回退 .pnpm 虚拟 store（按版本前缀匹配，不硬编码版本号，升级不失效）。
+function findInStaged(pkg, ...rest) {
+  const nm = join(STAGE_DIR, "node_modules");
+  const top = join(nm, pkg, ...rest);
+  if (existsSync(top)) return top;
+  const pnpmDir = join(nm, ".pnpm");
   if (!existsSync(pnpmDir)) return null;
+  const prefix = `${pkg}@`;
   const dir = readdirSync(pnpmDir).find((name) => name.startsWith(prefix));
   if (!dir) return null;
-  const full = join(pnpmDir, dir, "node_modules", ...rest);
+  const full = join(pnpmDir, dir, "node_modules", pkg, ...rest);
   return existsSync(full) ? full : null;
 }
 
@@ -71,8 +78,8 @@ function findInStagedPnpm(prefix, ...rest) {
 // （better-sqlite3 包目录）为界，只往该包的 build/Release 写入下载来的预编译二进制，绝不外溢；
 // 且走预编译、无需本机 C++ 工具链（对没有 VS Build Tools 的 Windows 友好）。
 function rebuildStagedNativeForElectron(electronVersion) {
-  const sqlitePkgDir = findInStagedPnpm("better-sqlite3@", "better-sqlite3");
-  const prebuildBin = findInStagedPnpm("prebuild-install@", "prebuild-install", "bin.js");
+  const sqlitePkgDir = findInStaged("better-sqlite3");
+  const prebuildBin = findInStaged("prebuild-install", "bin.js");
   if (!sqlitePkgDir || !prebuildBin) {
     throw new Error(
       `找不到 staged 的 better-sqlite3 或 prebuild-install（sqlite=${sqlitePkgDir}, prebuild=${prebuildBin}）`,
@@ -130,11 +137,20 @@ if (!existsSync(join(builtNext, "BUILD_ID"))) {
 // 2. 生成自洽运行时副本：真实 node_modules（含 workspace 包的数据文件与原生 better-sqlite3）。
 //    pnpm 10 默认要求 inject-workspace-packages；本仓库未启用，故用 --legacy。
 //    关键：强制 package-import-method=copy。否则 pnpm 默认从内容寻址 store 硬链接/reflink
-//    原生模块的 `.node`，下一步 @electron/rebuild **就地重建** staged 副本会改写到被共享的 store
+//    原生模块的 `.node`，下一步 prebuild-install **就地重建** staged 副本会改写到被共享的 store
 //    inode，把仓库根 node_modules 的 better-sqlite3 一起变成 Electron ABI（133），导致开发态
 //    vitest（系统 Node ABI 141）反过来加载失败。copy 让 staged 副本是独立文件，重建只动它自己。
+//
+//    关键：强制 node-linker=hoisted。pnpm 默认用符号链接把每个依赖挂在 .pnpm 虚拟 store 里，
+//    顶层 node_modules 只放软链。这套软链在本地能跑，但 electron-builder 用 extraResources 把
+//    apps/desktop/web 拷进安装包时——尤其在 Windows 的 NSIS 打包路径上——会跟随/丢弃部分相对软链，
+//    导致安装后 .pnpm 内部的 peer 软链断裂。最直接的受害者是
+//    next/dist/server/require-hook.js:39，它在加载期无条件 resolve('styled-jsx/package.json')，
+//    一旦 styled-jsx 的软链断裂就抛 MODULE_NOT_FOUND，应用一启动即崩（本次 Windows 安装包翻车根因）。
+//    hoisted 让 pnpm 把每个依赖铺平成真实目录、不产软链，从根上消除打包时软链断裂的风险。
 rmSync(STAGE_DIR, { recursive: true, force: true });
 process.env.npm_config_package_import_method = "copy";
+process.env.npm_config_node_linker = "hoisted";
 pnpm(["deploy", "--filter=@markartland/web", "--prod", "--legacy", STAGE_DIR]);
 
 // 3. 用刚构建的 .next 覆盖暂存目录里的 .next，确保产物与当前源码一致（不依赖 deploy 对
