@@ -19,7 +19,8 @@ import { resolvePnpmCommand } from "./markartland.mjs";
 //   2. better-sqlite3 是原生模块，按构建机 Node 的 ABI 预编译（NODE_MODULE_VERSION），
 //      和 Electron 内置 Node 的 ABI 不同（系统 Node 141 vs Electron 35 的 133）。electron-builder
 //      只重建桌面壳自身 node_modules 的原生依赖，**不碰 extraResources 里的 staged web**，
-//      所以必须在这里用 @electron/rebuild 把 staged web 的 better-sqlite3 重抓/重建成 Electron ABI，
+//      所以必须在这里把 staged web 的 better-sqlite3 换成 Electron ABI 的预编译二进制（用
+//      prebuild-install，cwd 限定在该包目录，只动 staged 副本、不外溢到仓库根的开发态 node_modules），
 //      否则安装版加载 better_sqlite3.node 会 ERR_DLOPEN_FAILED → 登录时 500 server_error。
 //   3. `next start` 解析 next.config 时，若是 .ts 配置会尝试加载 typescript；--prod 部署
 //      已剥离 devDependencies，会触发自动安装并失败。故落地时换成纯 JS 的 next.config.mjs。
@@ -52,40 +53,44 @@ function pnpm(args) {
   run(command, commandArgs, options);
 }
 
-// 在虚拟 store 里按前缀找 @electron/rebuild 的 CLI（不硬编码版本号，避免升级即失效）。
-function findElectronRebuildCli() {
-  for (const base of [
-    join(ROOT, "node_modules", ".pnpm"),
-    join(ROOT, "apps", "desktop", "node_modules", ".pnpm"),
-  ]) {
-    if (!existsSync(base)) continue;
-    const dir = readdirSync(base).find((name) => name.startsWith("@electron+rebuild@"));
-    if (!dir) continue;
-    const cli = join(base, dir, "node_modules", "@electron", "rebuild", "lib", "cli.js");
-    if (existsSync(cli)) return cli;
-  }
-  return null;
+// 在 staged 的 .pnpm 虚拟 store 里按前缀定位包内文件（不硬编码版本号，避免升级即失效）。
+function findInStagedPnpm(prefix, ...rest) {
+  const pnpmDir = join(STAGE_DIR, "node_modules", ".pnpm");
+  if (!existsSync(pnpmDir)) return null;
+  const dir = readdirSync(pnpmDir).find((name) => name.startsWith(prefix));
+  if (!dir) return null;
+  const full = join(pnpmDir, dir, "node_modules", ...rest);
+  return existsSync(full) ? full : null;
 }
 
-function rebuildNativeForElectron(moduleDir, electronVersion) {
-  // --only better-sqlite3：只重建用到的原生模块，省时。@electron/rebuild 会优先下载该模块对应
-  // Electron ABI 的预编译包（better-sqlite3 发布 electron prebuilds），多数情况下无需本机 C++ 工具链。
-  const args = [
-    "--version",
-    electronVersion,
-    "--module-dir",
-    moduleDir,
-    "--only",
-    "better-sqlite3",
-    "--force",
-  ];
-  const cli = findElectronRebuildCli();
-  if (cli) {
-    run(process.execPath, [cli, ...args]);
-    return;
+// 用 prebuild-install 把 staged better-sqlite3 换成 Electron ABI 的预编译二进制。
+//
+// 为什么不用 @electron/rebuild：它的 `--module-dir` 语义是「项目根」，给 staged 目录时会向上
+// 走到仓库根 node_modules，把**开发态**的 better-sqlite3 一起改成 Electron ABI（133），导致
+// 之后 `pnpm test`/`pnpm dev`（系统 Node ABI 141）反过来加载失败。prebuild-install 以 cwd
+// （better-sqlite3 包目录）为界，只往该包的 build/Release 写入下载来的预编译二进制，绝不外溢；
+// 且走预编译、无需本机 C++ 工具链（对没有 VS Build Tools 的 Windows 友好）。
+function rebuildStagedNativeForElectron(electronVersion) {
+  const sqlitePkgDir = findInStagedPnpm("better-sqlite3@", "better-sqlite3");
+  const prebuildBin = findInStagedPnpm("prebuild-install@", "prebuild-install", "bin.js");
+  if (!sqlitePkgDir || !prebuildBin) {
+    throw new Error(
+      `找不到 staged 的 better-sqlite3 或 prebuild-install（sqlite=${sqlitePkgDir}, prebuild=${prebuildBin}）`,
+    );
   }
-  // 本地没装时按镜像源回退到 pnpm dlx。
-  pnpm(["dlx", "@electron/rebuild", ...args]);
+  const result = spawnSync(
+    process.execPath,
+    [prebuildBin, "--runtime=electron", `--target=${electronVersion}`, "--force"],
+    { cwd: sqlitePkgDir, stdio: "inherit", env: process.env },
+  );
+  if (result.error) {
+    throw new Error(`prebuild-install 启动失败：${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `为 Electron v${electronVersion} 下载 better-sqlite3 预编译包失败（prebuild-install 退出 ${result.status}）。若网络受限，请配置 better-sqlite3 二进制镜像（npm_config_better_sqlite3_binary_host_mirror）后重试。`,
+    );
+  }
 }
 
 function electronBinaryPath() {
@@ -124,7 +129,12 @@ if (!existsSync(join(builtNext, "BUILD_ID"))) {
 
 // 2. 生成自洽运行时副本：真实 node_modules（含 workspace 包的数据文件与原生 better-sqlite3）。
 //    pnpm 10 默认要求 inject-workspace-packages；本仓库未启用，故用 --legacy。
+//    关键：强制 package-import-method=copy。否则 pnpm 默认从内容寻址 store 硬链接/reflink
+//    原生模块的 `.node`，下一步 @electron/rebuild **就地重建** staged 副本会改写到被共享的 store
+//    inode，把仓库根 node_modules 的 better-sqlite3 一起变成 Electron ABI（133），导致开发态
+//    vitest（系统 Node ABI 141）反过来加载失败。copy 让 staged 副本是独立文件，重建只动它自己。
 rmSync(STAGE_DIR, { recursive: true, force: true });
+process.env.npm_config_package_import_method = "copy";
 pnpm(["deploy", "--filter=@markartland/web", "--prod", "--legacy", STAGE_DIR]);
 
 // 3. 用刚构建的 .next 覆盖暂存目录里的 .next，确保产物与当前源码一致（不依赖 deploy 对
@@ -179,7 +189,7 @@ const electronVersion = JSON.parse(
   readFileSync(join(ROOT, "apps", "desktop", "node_modules", "electron", "package.json"), "utf8"),
 ).version;
 console.log(`为 Electron v${electronVersion} 重建 staged web 的原生模块（better-sqlite3）…`);
-rebuildNativeForElectron(STAGE_DIR, electronVersion);
+rebuildStagedNativeForElectron(electronVersion);
 
 // 7. 实测 staged better-sqlite3 能在 Electron ABI 下加载——加载不了就大声失败，
 //    绝不产出「登录即 server_error」的安装包。

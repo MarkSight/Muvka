@@ -76,10 +76,18 @@ test("暂存脚本必须为 Electron ABI 重建原生模块并做加载实测", 
   // 根因 3：staged better-sqlite3 的 ABI（NODE_MODULE_VERSION）与 Electron 不匹配会让安装版登录时
   // ERR_DLOPEN_FAILED → 500 server_error。electron-builder 不重建 extraResources，必须在 staging 自己做。
   const stage = read("scripts/stage-desktop-web.mjs");
+  // 必须用 prebuild-install（cwd 限定在 staged 包目录，不外溢到仓库根开发态 node_modules）。
+  // 不能用 @electron/rebuild：其 --module-dir 会向上走到仓库根、把开发态 better-sqlite3 也改成
+  // Electron ABI，导致随后 pnpm test/dev 反向 ERR_DLOPEN_FAILED。
   assert.match(
     stage,
-    /@electron\/rebuild/,
-    "stage-desktop-web.mjs 必须用 @electron/rebuild 重建 staged web 的原生模块",
+    /prebuild-install/,
+    "stage-desktop-web.mjs 必须用 prebuild-install 为 Electron 重抓 staged 原生模块",
+  );
+  assert.match(
+    stage,
+    /runtime=electron/,
+    "prebuild-install 必须以 runtime=electron 取 Electron ABI 包",
   );
   assert.match(stage, /better-sqlite3/, "stage-desktop-web.mjs 必须针对 better-sqlite3 重建");
   assert.match(
