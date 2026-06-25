@@ -30,7 +30,7 @@ export const flowGuardRules: FlowGuardRule[] = [
     scope: "llm_call",
     when: {
       purpose: "agent_turn",
-      userTextPattern: "分镜表|故事板|storyboard",
+      userTextPattern: "分镜表|故事板|storyboard|shot\\s*list|镜头列表",
     },
     requireAnySkill: ["storyboard-table"],
     requireAnyTool: ["write_storyboard_rows"],
@@ -46,7 +46,7 @@ export const flowGuardRules: FlowGuardRule[] = [
     scope: "llm_call",
     when: {
       purpose: "agent_turn",
-      userTextPattern: "故事骨架|skeleton",
+      userTextPattern: "故事骨架|剧情结构|story\\s*skeleton|plot\\s*structure",
     },
     requireAnySkill: ["story-skeleton"],
     onMissing: "rewrite",
@@ -58,7 +58,7 @@ export const flowGuardRules: FlowGuardRule[] = [
     scope: "llm_call",
     when: {
       purpose: "agent_turn",
-      userTextPattern: "导演|拍摄计划|director",
+      userTextPattern: "(导演|拍摄计划|director|shooting\\s*plan).*(做|写|创建|生成|create|generate|make|plan)",
     },
     requireAnySkill: ["director-plan"],
     onMissing: "rewrite",

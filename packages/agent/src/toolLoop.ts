@@ -1,5 +1,6 @@
 import { REQUIRED_TOOL_NUDGE } from "./continuation.js";
 import { LlmExecutionError } from "./llmExecution.js";
+import { isToolResultError } from "./toolResult.js";
 import type { ToolRegistry } from "./toolRegistry.js";
 import type {
   AgentMessage,
@@ -9,6 +10,9 @@ import type {
   ToolContext,
   ToolVisibilityPolicy,
 } from "./types.js";
+
+/** Maximum number of times the required-tool nudge may be injected per sub-loop. */
+const MAX_REQUIRED_TOOL_NUDGES = 2;
 
 export interface ToolLoopOptions {
   system: string;
@@ -32,6 +36,7 @@ export async function runToolLoop(
   const successfulTools = new Set<string>();
   const requiredTools = [...new Set(options.requiredTools ?? [])];
   let lastToolRoundFingerprint = "";
+  let requiredToolNudgeCount = 0;
 
   for (let round = 0; round < options.maxRounds; round++) {
     const response = await options.call({
@@ -54,12 +59,16 @@ export async function runToolLoop(
         (toolName) => !successfulTools.has(toolName),
       );
       if (missingRequiredTools.length > 0) {
-        messages.push({
-          role: "user",
-          content: `${REQUIRED_TOOL_NUDGE}\nMissing required tool(s): ${missingRequiredTools.join(", ")}`,
-          systemInjected: true,
-        });
-        continue;
+        if (requiredToolNudgeCount < MAX_REQUIRED_TOOL_NUDGES) {
+          requiredToolNudgeCount++;
+          messages.push({
+            role: "user",
+            content: `${REQUIRED_TOOL_NUDGE}\nMissing required tool(s): ${missingRequiredTools.join(", ")}`,
+            systemInjected: true,
+          });
+          continue;
+        }
+        // Nudge budget exhausted — fall through to normal completion.
       }
       return { text: response.text, messages };
     }
@@ -147,12 +156,6 @@ export async function runToolLoop(
 
 function normalizeToolResult(result: unknown): unknown {
   return result === undefined ? null : result;
-}
-
-function isToolResultError(result: unknown): boolean {
-  return (
-    !!result && typeof result === "object" && Object.prototype.hasOwnProperty.call(result, "error")
-  );
 }
 
 function stableStringify(value: unknown): string {

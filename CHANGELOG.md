@@ -1,5 +1,6 @@
 # Changelog
 
+<<<<<<< HEAD
 ## 2026-08-13
 
 ### New
@@ -206,6 +207,7 @@
 ## 2026-06-26
 
 - 修复 Agent loop 的上下文缓存和观察者隔离边界：`read_project_state` 的 unchanged 优化现在只在单个用户 turn 内生效，下一轮首次读取会重新返回完整当前状态，不再把上一轮工具结果当成当前上下文；`AgentSession.emit()` 对 `onEvent` 与每个订阅者逐个自包，审计、transcript、文档流或 SSE 监听器失败不会中断主 turn；隔离 skill loop 补齐与主 agent 一致的重复工具轮次检测，无硬提交契约时转入无工具收尾，硬提交未满足时按 stalled 失败。设计见 `docs/designs/2026-06-26-agent-loop-context-observer-isolation-design.md`，修复记录见 `docs/fixlog/20260626-agent-loop-context-observer-isolation.md`。
+- 修复 Agent Loop 核心稳定性问题（skill 注入遗漏、上下文混乱、工具指纹振荡等 12 项）：（1）`activeSkillOptions` 全局单例改为 `currentTurnScope` + `compositeScope` 合并，多技能注入不再互相覆盖；工具集、模型、effort 统一绑定到当前 scope，轮次中间不再静默切换。（2）`requiredToolNudge` 增加每轮最多 2 次上限，子代理 `toolLoop` 同步加固，避免无限循环浪费 token。（3）工具轮指纹检测从 1 层扩展到 2 层深度，识别 A→B→A→B 振荡模式。（4）压缩 `recentTail` 新增 assistant(toolCalls)/tool(results) 配对完整性保护，避免压缩后 provider 拒绝孤立消息。（5）`stateReadCache` 写入失效从全量清空改为按 `kind` 粒度失效，减少无关状态重复读取。（6）`isToolResultError` 提取到共享 `toolResult.ts`，消除主循环与子循环重复定义。（7）清理死代码 `failedTurnHistory`。（8）User Question 提前返回前先 flush pending injections，防止技能指令被静默丢弃。（9）多技能并发调用时在 3 轮后注入“已调用技能”提醒，防止模型重复调用。（10）FlowGuard 规则模式扩展：分镜表匹配增加 shot list/镜头列表，故事骨架增加剧情结构/plot structure，导演计划改为需要动作动词才触发，减少闲聊误触发。（11）`toolLoop.ts` 子代理循环同步使用共享 `isToolResultError` 并增加 nudge 上限。（12）新增单元测试覆盖 `isToolResultError`、FlowGuard 重写持久化、`recentTail` 配对保护等关键修复路径。
 
 ## 2026-06-23
 
