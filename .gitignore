@@ -18,6 +18,7 @@ apps/desktop/web/
 .codex-bin/
 .codex-manual-cache/
 .worktrees/
+.qoder/
 
 # Local data
 .markartland/

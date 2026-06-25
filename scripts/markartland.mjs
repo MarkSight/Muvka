@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
@@ -308,20 +308,72 @@ export function electronInstallEnv(baseEnv = process.env, platform = process.pla
 
 function ensureElectronInstalled() {
   const state = electronInstallState();
-  if (state.installed) return;
+  if (state.installed) return state;
   if (!existsSync(state.installScript)) {
-    throw new Error("Electron is missing. Choose option 1 to install dependencies first.");
+    throw new Error(
+      "Electron package is incomplete (install.js missing). " +
+        "Choose option 1 to repair dependencies.",
+    );
   }
   console.log("Repairing Electron install...");
   run(process.execPath, [state.installScript], {
     cwd: dirname(state.installScript),
     env: electronInstallEnv(),
   });
-  if (!electronInstallState().installed) {
+  const after = electronInstallState();
+  if (!after.installed) {
     throw new Error(
       "Electron failed to install correctly. Re-run option 1 to reinstall dependencies.",
     );
   }
+  return after;
+}
+
+function repairElectronInstall() {
+  if (electronInstallState().installed) return;
+
+  const electronDir = resolve(ROOT_DIR, "apps", "desktop", "node_modules", "electron");
+
+  // Step 1: Force reinstall — re-extracts packages from pnpm store
+  console.log("Electron is incomplete, forcing reinstall...");
+  pnpmWithRegistryFallback(["install", "--force"], { label: "Repair Electron (force)" });
+  if (electronInstallState().installed) {
+    console.log("Electron repaired successfully.");
+    return;
+  }
+
+  // Step 2: Delete corrupted electron from pnpm virtual store and retry
+  const pnpmDir = resolve(ROOT_DIR, "node_modules", ".pnpm");
+  if (existsSync(pnpmDir)) {
+    for (const entry of readdirSync(pnpmDir, { withFileTypes: true })) {
+      if (
+        entry.isDirectory() &&
+        entry.name.startsWith("electron@") &&
+        !entry.name.startsWith("electron-builder")
+      ) {
+        const pnpmElectronDir = resolve(pnpmDir, entry.name, "node_modules", "electron");
+        if (existsSync(pnpmElectronDir)) {
+          console.log(`Deleting corrupted electron from pnpm store (${entry.name})...`);
+          rmSync(pnpmElectronDir, { recursive: true, force: true });
+        }
+      }
+    }
+  }
+  if (existsSync(electronDir)) {
+    rmSync(electronDir, { recursive: true, force: true });
+  }
+
+  console.log("Reinstalling electron from scratch...");
+  pnpmWithRegistryFallback(["install", "--force"], { label: "Repair Electron (clean)" });
+  if (electronInstallState().installed) {
+    console.log("Electron repaired successfully.");
+    return;
+  }
+
+  throw new Error(
+    "Failed to repair Electron installation. " +
+      "Try deleting node_modules and running option 1 again.",
+  );
 }
 
 function currentBranch() {
@@ -423,6 +475,9 @@ function installWorkspace() {
   pnpmWithRegistryFallback(["install"], { label: "Install dependencies" });
   pnpm(["--filter", "@markartland/db", "generate"]);
   pnpm(["build"]);
+  if (!electronInstallState().installed) {
+    repairElectronInstall();
+  }
   ensureElectronInstalled();
 }
 
@@ -463,6 +518,9 @@ async function waitForWeb() {
 async function startDesktop() {
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
+  if (!electronInstallState().installed) {
+    repairElectronInstall();
+  }
   ensureElectronInstalled();
   // Build everything for production first (turbo-cached: only real work on the
   // first run or after changes), then host it with `next start`. This is the
@@ -839,6 +897,9 @@ function packageInstaller() {
 
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
+  if (!electronInstallState().installed) {
+    repairElectronInstall();
+  }
   ensureElectronInstalled();
   validateWorkspace();
 
