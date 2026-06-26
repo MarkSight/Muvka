@@ -1224,7 +1224,9 @@ export class AgentSession {
    * unrelated kinds like "script_episodes".
    */
   private invalidateStateReadCache(kind: string): void {
-    const prefix = `{"kind":${JSON.stringify(kind)}`;
+    // Include the trailing comma so "storyboard_rows" does NOT match
+    // "storyboard_rows_extended" or any other kind that shares a prefix.
+    const prefix = `{"kind":${JSON.stringify(kind)},`;
     for (const key of this.stateReadCache.keys()) {
       if (key.startsWith(prefix)) this.stateReadCache.delete(key);
     }
@@ -1328,11 +1330,6 @@ function normalizeToolResult(result: unknown): unknown {
 
 function requiredCompletionTools(options: SkillActivationOptions | undefined): string[] {
   return [...new Set(options?.requiredTools ?? [])];
-}
-
-function isQuestionLike(text: string): boolean {
-  const trimmed = text.trim();
-  return /[?？]\s*$/.test(trimmed) || /request_user_feedback|需要.*确认|请.*确认/i.test(trimmed);
 }
 
 function fingerprintProjectState(value: unknown): string {

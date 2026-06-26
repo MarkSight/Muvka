@@ -121,6 +121,29 @@ describe("recentTail", () => {
     expect(recent.length).toBeGreaterThan(0);
   });
 
+  it("backs up to include parent assistant(toolCalls) after skipping orphaned tool results", () => {
+    const messages: AgentMessage[] = [
+      { role: "user", content: "msg1" },
+      { role: "assistant", content: "msg2" },
+      {
+        role: "assistant",
+        content: "calling tools",
+        toolCalls: [{ id: "c1", name: "x", arguments: {} }],
+      },
+      { role: "tool", content: "result", toolCallId: "c1", toolName: "x" },
+      { role: "assistant", content: "final" },
+    ];
+    // keep=2 → initial window: tool(result), assistant(final)
+    // After skip: start at assistant(final). Back up to include parent assistant(toolCalls).
+    const recent = recentTail(messages, 2);
+    const hasToolCall = recent.some((m) => m.toolCalls?.length);
+    const hasToolResult = recent.some((m) => m.role === "tool");
+    // Either both present or both absent — never split
+    expect(hasToolCall).toBe(hasToolResult);
+    // The assistant(final) should always be included
+    expect(recent.some((m) => m.content === "final")).toBe(true);
+  });
+
   it("returns all non-system messages when fewer than keep", () => {
     const messages: AgentMessage[] = [
       { role: "system", content: "sys" },

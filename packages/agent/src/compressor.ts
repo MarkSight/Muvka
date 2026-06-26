@@ -139,6 +139,17 @@ export function recentTail(messages: AgentMessage[], keep: number): AgentMessage
   let start = Math.max(0, nonSystem.length - keep);
   // Don't start on a tool result whose call is outside the window.
   while (start < nonSystem.length && nonSystem[start]?.role === "tool") start++;
+  // After skipping orphaned tool results, check whether the message just
+  // before the boundary is an assistant(toolCalls) whose results we skipped
+  // past. If so, back up to include it — otherwise the transcript would
+  // contain an assistant with toolCalls but no matching tool results, which
+  // every major provider rejects.
+  if (start > 0) {
+    const parent = nonSystem[start - 1];
+    if (parent?.role === "assistant" && parent.toolCalls?.length) {
+      start = start - 1;
+    }
+  }
   // If the first message is an assistant with toolCalls, its tool results may
   // have been pushed past the window boundary. Back up to include them only if
   // ALL of its tool results are inside the window; otherwise drop the entire
