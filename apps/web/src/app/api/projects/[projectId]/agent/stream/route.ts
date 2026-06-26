@@ -246,9 +246,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         }
         if (event.type === "assistant_delta") {
           assistantText += event.text;
-          // The session emits to listeners WITHOUT isolating their errors
-          // (session.ts emit()), so a throw here would abort the turn and drop
-          // text. The doc-stream mirror is best-effort: never let it break a turn.
+          // The doc-stream mirror is best-effort: never let it break a turn.
           try {
             docBridge.feed(assistantText);
           } catch (err) {

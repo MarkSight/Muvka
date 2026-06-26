@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-06-26
+
+- 修复 Agent loop 的上下文缓存和观察者隔离边界：`read_project_state` 的 unchanged 优化现在只在单个用户 turn 内生效，下一轮首次读取会重新返回完整当前状态，不再把上一轮工具结果当成当前上下文；`AgentSession.emit()` 对 `onEvent` 与每个订阅者逐个自包，审计、transcript、文档流或 SSE 监听器失败不会中断主 turn；隔离 skill loop 补齐与主 agent 一致的重复工具轮次检测，无硬提交契约时转入无工具收尾，硬提交未满足时按 stalled 失败。设计见 `docs/designs/2026-06-26-agent-loop-context-observer-isolation-design.md`，修复记录见 `docs/fixlog/20260626-agent-loop-context-observer-isolation.md`。
+
 ## 2026-06-23
 
 - 桌面打包后续加固（CI 出 Windows 安装包）：①修复跨平台 `pnpm test`——根 `test` 脚本原依赖 shell 展开 `scripts/*.test.mjs`，Windows cmd 不展开导致 `pnpm test`（进而 `validateWorkspace` → 打包）在 Windows 上失败；改为 `node scripts/run-script-tests.mjs` 在 JS 里枚举测试文件。②原生模块重抓改用 `prebuild-install`（cwd 限定在 staged 包目录）替换 `@electron/rebuild`——后者的 `--module-dir` 会向上污染仓库根的开发态 better-sqlite3、让打完包后 `pnpm test`/`pnpm dev` 反向 `ERR_DLOPEN_FAILED`；已用「打包后根 db 测试仍全绿」证明 prebuild-install 不外溢。③`release.yml` 的 package job 新增 `actions/upload-artifact`，把 macOS/Windows 安装包作为 Actions artifact 上传（存 Actions 存储、30 天过期、不进 git 仓库、不影响 clone 体积），可在运行页或 `gh run download` 下载。修复记录见 `docs/fixlog/20260623-windows安装包运行时边界.md`。

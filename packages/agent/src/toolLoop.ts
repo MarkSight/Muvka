@@ -1,4 +1,5 @@
 import { REQUIRED_TOOL_NUDGE } from "./continuation.js";
+import { LlmExecutionError } from "./llmExecution.js";
 import type { ToolRegistry } from "./toolRegistry.js";
 import type {
   AgentMessage,
@@ -30,6 +31,7 @@ export async function runToolLoop(
   const messages = [...options.messages];
   const successfulTools = new Set<string>();
   const requiredTools = [...new Set(options.requiredTools ?? [])];
+  let lastToolRoundFingerprint = "";
 
   for (let round = 0; round < options.maxRounds; round++) {
     const response = await options.call({
@@ -69,11 +71,13 @@ export async function runToolLoop(
       reasoningDetails: response.reasoningDetails,
       toolCalls: response.toolCalls,
     });
+    const roundResults: Array<{ call: (typeof response.toolCalls)[number]; result: unknown }> = [];
     for (const toolCall of response.toolCalls) {
       const result = normalizeToolResult(
         await options.registry.execute(toolCall.name, toolCall.arguments, options.context),
       );
       if (!isToolResultError(result)) successfulTools.add(toolCall.name);
+      roundResults.push({ call: toolCall, result });
       messages.push({
         role: "tool",
         content: typeof result === "string" ? result : JSON.stringify(result),
@@ -81,6 +85,26 @@ export async function runToolLoop(
         toolName: toolCall.name,
       });
     }
+    const toolRoundFingerprint = stableStringify(
+      roundResults.map(({ call, result }) => ({
+        name: call.name,
+        arguments: call.arguments,
+        result,
+      })),
+    );
+    if (toolRoundFingerprint === lastToolRoundFingerprint) {
+      const missingRequiredTools = requiredTools.filter(
+        (toolName) => !successfulTools.has(toolName),
+      );
+      if (missingRequiredTools.length > 0) {
+        throw new LlmExecutionError(
+          "stalled",
+          `Isolated skill repeated the same tool calls with unchanged results and made no progress: ${options.scope}.`,
+        );
+      }
+      break;
+    }
+    lastToolRoundFingerprint = toolRoundFingerprint;
     if (
       options.completion === "tool_commit" &&
       requiredTools.length > 0 &&
@@ -126,4 +150,14 @@ function isToolResultError(result: unknown): boolean {
   return (
     !!result && typeof result === "object" && Object.prototype.hasOwnProperty.call(result, "error")
   );
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
+    .join(",")}}`;
 }

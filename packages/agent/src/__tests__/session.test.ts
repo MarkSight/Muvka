@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { applyCacheMarkers } from "../cacheMarkers.js";
 import {
@@ -237,6 +237,36 @@ describe("agent session event subscriptions", () => {
       "usage",
       "assistant_text",
     ]);
+  });
+
+  it("regression: 旁路事件监听器失败不再中断 agent turn（20260626-agent-loop-context-observer-isolation.md）", async () => {
+    const llm = new FakeLlm([{ text: "done", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      onEvent: () => {
+        throw new Error("observer failed");
+      },
+    });
+    const seen: string[] = [];
+    session.subscribe((event) => seen.push(event.type));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      await expect(session.send("hello")).resolves.toBe("done");
+      expect(seen).toEqual(["turn_started", "usage", "assistant_text"]);
+      expect(consoleError).toHaveBeenCalledWith(
+        "agent session event handler failed:",
+        expect.any(Error),
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });
 
@@ -926,6 +956,60 @@ describe("AgentSession", () => {
     ]);
   });
 
+  it("regression: 隔离 skill 重复相同工具结果后无硬提交契约时转入无工具收尾（20260626-agent-loop-context-observer-isolation.md）", async () => {
+    const skill: Skill = {
+      name: "inspect-skill",
+      description: "Inspect state",
+      execution: "subagent",
+      instructions: "Inspect project state and answer.",
+      allowedTools: ["stable_echo"],
+      enabled: true,
+      version: 1,
+    };
+    const repeatedRead = (id: string): LlmResponse => ({
+      text: "",
+      toolCalls: [{ id, name: "stable_echo", arguments: { value: "same" } }],
+      usage: noUsage,
+    });
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "main-1",
+            name: "invoke_skill",
+            arguments: { skill_name: "inspect-skill", task: "inspect assets" },
+          },
+        ],
+        usage: noUsage,
+      },
+      repeatedRead("sub-1"),
+      repeatedRead("sub-2"),
+      { text: "资产检查收尾。", toolCalls: [], usage: noUsage },
+      { text: "主流程完成。", toolCalls: [], usage: noUsage },
+    ]);
+    const registry = makeRegistry();
+    registry.register({
+      name: "stable_echo",
+      description: "Return a stable result.",
+      parameters: z.object({ value: z.string() }),
+      execute: async (args) => ({ echoed: args.value }),
+    });
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: registry,
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("inspect assets")).resolves.toBe("主流程完成。");
+
+    expect(llm.calls[3]?.tools).toEqual([]);
+  });
+
   it("分集剧本写入失败时允许修正后重试", async () => {
     const skill: Skill = {
       name: "script-content",
@@ -1373,6 +1457,66 @@ describe("AgentSession", () => {
     const secondTool = session.history.find((message) => message.toolCallId === "c2");
     expect(secondTool?.content).toContain('"cached":true');
     expect(secondTool?.content).not.toContain("long shooting plan");
+  });
+
+  it("regression: 新用户轮次第一次读取项目状态不复用上一轮 unchanged 标记（20260626-agent-loop-context-observer-isolation.md）", async () => {
+    const reads: unknown[] = [];
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      read: async (kind, query) => {
+        reads.push({ kind, query });
+        return { content: "current shooting plan", version: 1 };
+      },
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "turn1-read",
+            name: "read_project_state",
+            arguments: {
+              kind: "episode_production_workspace",
+              query: { scriptEpisodeId: "sep_1", kind: "shooting_plan" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "turn one done", toolCalls: [], usage: noUsage },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "turn2-read",
+            name: "read_project_state",
+            arguments: {
+              kind: "episode_production_workspace",
+              query: { scriptEpisodeId: "sep_1", kind: "shooting_plan" },
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "turn two done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state,
+    });
+
+    await expect(session.send("read current plan")).resolves.toBe("turn one done");
+    await expect(session.send("read current plan again")).resolves.toBe("turn two done");
+
+    expect(reads).toHaveLength(2);
+    const secondTurnTool = session.history.find((message) => message.toolCallId === "turn2-read");
+    expect(secondTurnTool?.content).toContain("current shooting plan");
+    expect(secondTurnTool?.content).not.toContain('"cached":true');
   });
 
   it("normalizes undefined tool results before emitting and storing them", async () => {

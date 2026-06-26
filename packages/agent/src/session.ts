@@ -263,6 +263,7 @@ export class AgentSession {
     // after this long-lived session was created.
     this.model = opts.model ?? this.resolveModel?.() ?? this.defaultModel;
     await this.maybeCompress(opts.signal);
+    this.stateReadCache.clear();
     this.turnBudget = { calls: 0, repairCalls: 0, outputTokens: 0 };
     this.turnContext = opts.context?.trim()
       ? { role: "user", content: opts.context.trim(), systemInjected: true }
@@ -478,6 +479,7 @@ export class AgentSession {
       this.turnBudget = undefined;
       this.turnInvokedSkills.clear();
       this.turnFlowGuardRewrites.clear();
+      this.stateReadCache.clear();
       this.activeSkillOptions = undefined;
     }
   }
@@ -821,8 +823,18 @@ export class AgentSession {
   }
 
   private emit(event: SessionEvent): void {
-    this.onEvent?.(event);
-    for (const listener of this.eventSubscribers) listener(event);
+    try {
+      this.onEvent?.(event);
+    } catch (error) {
+      console.error("agent session event handler failed:", error);
+    }
+    for (const listener of this.eventSubscribers) {
+      try {
+        listener(event);
+      } catch (error) {
+        console.error("agent session event subscriber failed:", error);
+      }
+    }
   }
 
   private applyFlowGuard(input: LlmCallInput): LlmCallInput {
