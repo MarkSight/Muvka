@@ -1,0 +1,319 @@
+import {
+  type TaskType,
+  type WorkflowRole,
+  type WorkflowStageId,
+  assertTaskCreatable,
+  workflowStage,
+} from "@markartland/shared";
+import type { Skill } from "./skills.js";
+
+export type WorkflowSurface =
+  | "chat"
+  | "novel"
+  | "script"
+  | "production"
+  | "assets"
+  | "canvas"
+  | "tasks";
+
+export type WorkflowCompletionContract =
+  | "answer"
+  | "state_write"
+  | "task_enqueue"
+  | "review_report";
+
+export type WorkflowSkillKind =
+  | "router"
+  | "constraint"
+  | "planner"
+  | "executor"
+  | "generator"
+  | "supervisor";
+
+export interface ResolveWorkflowIntentInput {
+  text: string;
+  surface?: WorkflowSurface;
+  target?: { kind: string; id?: string } | null;
+  taskType?: TaskType | null;
+}
+
+export interface WorkflowRoute {
+  stage: WorkflowStageId;
+  surface: WorkflowSurface;
+  role: WorkflowRole;
+  allowedTaskTypes: readonly TaskType[];
+  missingPrerequisites: readonly string[];
+  completionContract: WorkflowCompletionContract;
+  taskCreatableByAgent: boolean;
+}
+
+export interface SkillWorkflowMetadata {
+  stage?: WorkflowStageId | "all";
+  roles?: readonly WorkflowRole[];
+  role?: WorkflowRole;
+  skillKind?: WorkflowSkillKind;
+  completion?: WorkflowCompletionContract;
+}
+
+export type SkillPolicyErrorCode =
+  | "skill_disabled"
+  | "overview_skill"
+  | "model_invocation_disabled"
+  | "wrong_stage"
+  | "wrong_role"
+  | "missing_generator_tool"
+  | "missing_executor_tool"
+  | "completion_contract_mismatch";
+
+export type SkillInvocablePolicy =
+  | { ok: true; metadata: SkillWorkflowMetadata }
+  | { ok: false; error: { code: SkillPolicyErrorCode; skillName: string } };
+
+const SURFACE_STAGE: Partial<Record<WorkflowSurface, WorkflowStageId>> = {
+  novel: "novel",
+  script: "script",
+  production: "production",
+  assets: "asset",
+  canvas: "canvas",
+};
+
+export function resolveWorkflowIntent(input: ResolveWorkflowIntentInput): WorkflowRoute {
+  const surface = input.surface ?? "chat";
+  const stage =
+    targetStage(input.target?.kind) ??
+    (input.taskType
+      ? stageForTask(input.taskType)
+      : (SURFACE_STAGE[surface] ?? textStage(input.text)));
+  const routeStage = workflowStage(stage);
+  const role = roleFor(input.text, input.taskType);
+  const missingPrerequisites = missingFor(stage, input);
+  const taskCreatableByAgent = input.taskType
+    ? assertTaskCreatable({ type: input.taskType, entrypoint: "agent_tool" }).ok
+    : false;
+
+  return {
+    stage,
+    surface,
+    role,
+    allowedTaskTypes: routeStage.allowedTaskTypes,
+    missingPrerequisites,
+    completionContract: completionFor(role, input.taskType),
+    taskCreatableByAgent,
+  };
+}
+
+export function visibleTasksForRoute(route: WorkflowRoute): readonly TaskType[] {
+  return route.allowedTaskTypes.filter(
+    (type) => assertTaskCreatable({ type, entrypoint: "agent_tool" }).ok,
+  );
+}
+
+export function visibleSkillsForRoute<T extends Skill>(
+  route: WorkflowRoute,
+  skills: readonly T[],
+): { name: string; description: string }[] {
+  return skills
+    .filter((skill) => skillVisibleForRoute(route, skill))
+    .map((skill) => ({ name: skill.name, description: skill.description }));
+}
+
+export function assertSkillInvocable(route: WorkflowRoute, skill: Skill): SkillInvocablePolicy {
+  if (!skill.enabled) return skillError(skill, "skill_disabled");
+  if (skill.disableModelInvocation) return skillError(skill, "model_invocation_disabled");
+  if ((skill as { isOverview?: boolean }).isOverview) return skillError(skill, "overview_skill");
+
+  const metadata = explicitSkillWorkflowMetadata(skill);
+  if (!metadata) return { ok: true, metadata: inferSkillWorkflowMetadata(skill) };
+  if (metadata.stage && metadata.stage !== "all" && metadata.stage !== route.stage) {
+    return skillError(skill, "wrong_stage");
+  }
+  const roles = metadata.roles ?? (metadata.role ? [metadata.role] : undefined);
+  if (roles?.length && !roles.includes(route.role)) return skillError(skill, "wrong_role");
+
+  if (
+    metadata.skillKind === "generator" &&
+    !skillAllowsAnyTool(skill, ["create_generation_task", "generate_object_prompt"])
+  ) {
+    return skillError(skill, "missing_generator_tool");
+  }
+  if (
+    metadata.skillKind === "executor" &&
+    !skillAllowsAnyTool(skill, ["write_project_state", "write_storyboard_rows"])
+  ) {
+    return skillError(skill, "missing_executor_tool");
+  }
+  if (metadata.completion && !completionCompatible(route.completionContract, metadata.completion)) {
+    return skillError(skill, "completion_contract_mismatch");
+  }
+
+  return { ok: true, metadata };
+}
+
+export function renderWorkflowRouteInstructions(
+  route: WorkflowRoute,
+  skills: readonly { name: string; description: string }[],
+): string {
+  const visibleTasks = visibleTasksForRoute(route);
+  const lines = [
+    "[Workflow route]",
+    `stage: ${route.stage}`,
+    `surface: ${route.surface}`,
+    `role: ${route.role}`,
+    `completion: ${route.completionContract}`,
+    `agentCreatableTasks: ${visibleTasks.length ? visibleTasks.join(", ") : "(none)"}`,
+    `visibleSkills: ${skills.length ? skills.map((skill) => skill.name).join(", ") : "(none)"}`,
+  ];
+  if (route.missingPrerequisites.length > 0) {
+    lines.push(`missingPrerequisites: ${route.missingPrerequisites.join(", ")}`);
+    lines.push(
+      "Do not guess missing target ids. Ask the user to choose the target before writing state or creating tasks.",
+    );
+  }
+  return lines.join("\n");
+}
+
+function stageForTask(type: TaskType): WorkflowStageId {
+  for (const stage of [
+    "project",
+    "novel",
+    "script",
+    "production",
+    "asset",
+    "storyboard",
+    "canvas",
+    "video",
+    "audio",
+    "delivery",
+  ] as const) {
+    if (workflowStage(stage).allowedTaskTypes.includes(type)) return stage;
+  }
+  return "review";
+}
+
+function targetStage(kind: string | undefined): WorkflowStageId | null {
+  if (!kind) return null;
+  if (kind === "asset" || kind === "derived_asset" || kind === "image_flow") return "asset";
+  if (kind === "storyboard") return "storyboard";
+  if (kind === "video_track") return "video";
+  if (kind === "audio_binding") return "audio";
+  if (kind === "script_episode") return "production";
+  return null;
+}
+
+function textStage(text: string): WorkflowStageId {
+  if (/导出|交付|成片/.test(text)) return "delivery";
+  if (/配音|声音|音色|tts/i.test(text)) return "audio";
+  if (/视频|轨道|成片/.test(text)) return "video";
+  if (/分镜|镜头|storyboard/i.test(text)) return "storyboard";
+  if (/资产|角色|道具|场景|图片/.test(text)) return "asset";
+  if (/剧本|改编|故事骨架|分集/.test(text)) return "script";
+  if (/章节|原著|小说/.test(text)) return "novel";
+  return "project";
+}
+
+function roleFor(text: string, taskType: TaskType | null | undefined): WorkflowRole {
+  if (/审校|检查|质检|返修/.test(text)) return "supervisor";
+  if (taskType || /生成|创建|写入|提交|绑定/.test(text)) return "executor";
+  return "planner";
+}
+
+function completionFor(
+  role: WorkflowRole,
+  taskType: TaskType | null | undefined,
+): WorkflowCompletionContract {
+  if (role === "supervisor") return "review_report";
+  if (taskType) return "task_enqueue";
+  if (role === "executor") return "state_write";
+  return "answer";
+}
+
+function missingFor(stage: WorkflowStageId, input: ResolveWorkflowIntentInput): readonly string[] {
+  if ((stage === "production" || stage === "storyboard") && !input.target?.id) {
+    return ["scriptEpisodeId"];
+  }
+  if ((stage === "video" || stage === "audio") && !input.target?.id && !input.taskType) {
+    return [stage === "video" ? "video_track" : "audio_binding"];
+  }
+  return [];
+}
+
+function explicitSkillWorkflowMetadata(skill: Skill): SkillWorkflowMetadata | undefined {
+  const direct = (skill as { markartland?: SkillWorkflowMetadata }).markartland;
+  if (direct) return direct;
+  return (skill.metadata?.markartland ?? undefined) as SkillWorkflowMetadata | undefined;
+}
+
+function skillVisibleForRoute(route: WorkflowRoute, skill: Skill): boolean {
+  if (
+    !skill.enabled ||
+    skill.disableModelInvocation ||
+    (skill as { isOverview?: boolean }).isOverview
+  ) {
+    return false;
+  }
+  const metadata = explicitSkillWorkflowMetadata(skill) ?? inferSkillWorkflowMetadata(skill);
+  if (metadata.stage && metadata.stage !== "all" && metadata.stage !== route.stage) return false;
+  const roles = metadata.roles ?? (metadata.role ? [metadata.role] : undefined);
+  if (roles?.length && !roles.includes(route.role)) return false;
+  return true;
+}
+
+function inferSkillWorkflowMetadata(skill: Skill): SkillWorkflowMetadata {
+  const text = `${skill.name} ${skill.description}`.toLowerCase();
+  if (text.includes("supervision") || text.includes("review")) {
+    return {
+      stage: text.includes("script") ? "script" : "production",
+      role: "supervisor",
+      skillKind: "supervisor",
+      completion: "review_report",
+    };
+  }
+  if (text.includes("storyboard")) {
+    return {
+      stage: "storyboard",
+      roles: ["planner", "executor", "supervisor"],
+      skillKind: skillAllowsAnyTool(skill, ["create_generation_task"]) ? "generator" : "executor",
+    };
+  }
+  if (text.includes("asset") || text.includes("style")) {
+    return {
+      stage: text.includes("style") ? "all" : "asset",
+      roles: ["planner", "executor", "supervisor"],
+      skillKind: text.includes("style") ? "constraint" : "generator",
+    };
+  }
+  if (text.includes("script") || text.includes("adaptation") || text.includes("skeleton")) {
+    return {
+      stage: "script",
+      roles: ["planner", "executor", "supervisor"],
+      skillKind: skillAllowsAnyTool(skill, ["write_project_state"]) ? "executor" : "planner",
+    };
+  }
+  if (text.includes("novel") || text.includes("chapter")) {
+    return {
+      stage: "novel",
+      roles: ["planner", "executor"],
+      skillKind: skillAllowsAnyTool(skill, ["write_project_state"]) ? "executor" : "planner",
+    };
+  }
+  return { stage: "all", roles: ["planner", "executor", "supervisor"], skillKind: "constraint" };
+}
+
+function skillAllowsAnyTool(skill: Skill, tools: readonly string[]): boolean {
+  if (!skill.allowedTools?.length) return false;
+  return tools.some((tool) => skill.allowedTools?.includes(tool));
+}
+
+function completionCompatible(
+  routeCompletion: WorkflowCompletionContract,
+  skillCompletion: WorkflowCompletionContract,
+): boolean {
+  if (routeCompletion === skillCompletion) return true;
+  if (routeCompletion === "state_write" && skillCompletion === "answer") return true;
+  if (routeCompletion === "review_report" && skillCompletion === "answer") return true;
+  return false;
+}
+
+function skillError(skill: Skill, code: SkillPolicyErrorCode): SkillInvocablePolicy {
+  return { ok: false, error: { code, skillName: skill.name } };
+}

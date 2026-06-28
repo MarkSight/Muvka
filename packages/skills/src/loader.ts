@@ -2,7 +2,13 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Skill, SkillResources, SkillSource, ToolCatalogEntry } from "@markartland/agent";
+import type {
+  Skill,
+  SkillResources,
+  SkillSource,
+  SkillWorkflowMetadata,
+  ToolCatalogEntry,
+} from "@markartland/agent";
 import { z } from "zod";
 import { validateSkillToolContracts } from "./contracts.js";
 
@@ -34,6 +40,36 @@ const SkillNameSchema = z
   });
 
 const StringListSchema = z.union([z.string(), z.array(z.string())]);
+const WorkflowRoleListSchema = z.union([
+  z.enum(["planner", "executor", "supervisor"]),
+  z.array(z.enum(["planner", "executor", "supervisor"])),
+]);
+const MarkArtLandSkillSchema = z
+  .object({
+    stage: z
+      .enum([
+        "project",
+        "novel",
+        "script",
+        "production",
+        "asset",
+        "storyboard",
+        "canvas",
+        "video",
+        "audio",
+        "review",
+        "delivery",
+        "all",
+      ])
+      .optional(),
+    role: z.enum(["planner", "executor", "supervisor"]).optional(),
+    roles: WorkflowRoleListSchema.optional(),
+    skillKind: z
+      .enum(["router", "constraint", "planner", "executor", "generator", "supervisor"])
+      .optional(),
+    completion: z.enum(["answer", "state_write", "task_enqueue", "review_report"]).optional(),
+  })
+  .optional();
 
 const FrontmatterSchema = z.object({
   name: SkillNameSchema,
@@ -41,6 +77,7 @@ const FrontmatterSchema = z.object({
   license: z.string().min(1).optional(),
   compatibility: z.string().min(1).max(500).optional(),
   metadata: z.record(z.unknown()).default({}),
+  markartland: MarkArtLandSkillSchema,
   "allowed-tools": StringListSchema.optional(),
   "required-tools": StringListSchema.optional(),
   "disallowed-tools": StringListSchema.optional(),
@@ -311,6 +348,7 @@ function loadedSkillFromParsed(
     license: parsed.license,
     compatibility: parsed.compatibility,
     metadata: parsed.metadata,
+    markartland: normalizeMarkArtLandSkill(parsed.markartland),
     allowedTools: normalizeToolList(parsed["allowed-tools"]),
     requiredTools: normalizeToolList(parsed["required-tools"]),
     disallowedTools: normalizeToolList(parsed["disallowed-tools"]),
@@ -340,6 +378,16 @@ function loadedSkillFromParsed(
     isOverview: candidate.hasChildSkills,
     hasChildSkills: candidate.hasChildSkills,
     md5: createHash("md5").update(raw).digest("hex"),
+  };
+}
+
+function normalizeMarkArtLandSkill(
+  value: z.infer<typeof MarkArtLandSkillSchema>,
+): SkillWorkflowMetadata | undefined {
+  if (!value) return undefined;
+  return {
+    ...value,
+    roles: normalizePlainList(value.roles) as SkillWorkflowMetadata["roles"],
   };
 }
 

@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { Skill } from "./skills.js";
+import type { WorkflowRoute } from "./workflowPolicy.js";
 
 /**
  * Canonical internal message format. Internal flags (systemInjected,
@@ -149,6 +150,8 @@ export interface ToolContext {
   ) => Promise<string>;
   /** isolated skill names currently executing, outermost first */
   invocationStack?: string[];
+  /** current turn's workflow route, used by runtime skill/task policy */
+  workflowRoute?: WorkflowRoute;
   /** optional host-provided executor for skill dynamic context placeholders */
   runSkillShellCommand?: (
     command: string,

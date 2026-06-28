@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { ToolRegistry } from "./toolRegistry.js";
 import type { ToolCatalogEntry, ToolDef, ToolVisibilityPolicy } from "./types.js";
+import { assertSkillInvocable } from "./workflowPolicy.js";
+import type { SkillWorkflowMetadata } from "./workflowPolicy.js";
 
 /**
  * Skill model. Skills are markdown files (SKILL.md) with frontmatter:
@@ -21,6 +23,7 @@ export interface Skill {
   license?: string;
   compatibility?: string;
   metadata?: Record<string, unknown>;
+  markartland?: SkillWorkflowMetadata;
   allowedTools?: string[];
   /** Tools that must succeed before this skill may be considered complete. */
   requiredTools?: string[];
@@ -43,6 +46,7 @@ export interface Skill {
   completion?: "model_response" | "tool_commit";
   instructions: string;
   enabled: boolean;
+  isOverview?: boolean;
   version: number;
   /** Optional file-backed metadata used by hosts that can upload provider skills. */
   md5?: string;
@@ -61,6 +65,7 @@ export interface SkillSource {
   find(name: string): Skill | undefined;
   /** enabled skills only — feeds the system prompt skills index */
   index(): { name: string; description: string }[];
+  all?(): Skill[];
   readResource?(name: string, path: string): Promise<SkillResourceRead | undefined>;
 }
 
@@ -119,6 +124,10 @@ export function buildInvokeSkillTool(skills: SkillSource, registry: ToolRegistry
         };
       }
       assertSkillToolContract(skill, registry);
+      if (ctx.workflowRoute) {
+        const policy = assertSkillInvocable(ctx.workflowRoute, skill);
+        if (!policy.ok) return { error: policy.error };
+      }
 
       const instructions = await renderSkillPackageInstructionsAsync(
         skill,

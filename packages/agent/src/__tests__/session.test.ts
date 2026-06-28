@@ -102,6 +102,7 @@ function fakeSkills(skills: Skill[]): SkillSource {
     find: (name) => skills.find((s) => s.name === name),
     index: () =>
       skills.filter((s) => s.enabled).map((s) => ({ name: s.name, description: s.description })),
+    all: () => skills,
     readResource: async (name, resourcePath) => {
       const skill = skills.find((s) => s.name === name);
       if (!skill) return undefined;
@@ -2517,6 +2518,115 @@ describe("AgentSession", () => {
       "request_user_feedback",
       "invoke_skill",
     ]);
+  });
+
+  it("injects the resolved workflow route before the first model call", async () => {
+    const productionSkill: Skill = {
+      name: "production-plan",
+      description: "Plan production",
+      execution: "inject",
+      instructions: "Plan production.",
+      markartland: {
+        stage: "production",
+        roles: ["planner", "executor"],
+        skillKind: "planner",
+        completion: "answer",
+      },
+      enabled: true,
+      version: 1,
+    };
+    const scriptSkill: Skill = {
+      name: "script-only",
+      description: "Write script",
+      execution: "inject",
+      instructions: "Write script.",
+      markartland: {
+        stage: "script",
+        roles: ["planner", "executor"],
+        skillKind: "executor",
+      },
+      allowedTools: ["write_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([{ text: "routed", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([productionSkill, scriptSkill]),
+      state: fakeState(),
+    });
+
+    await expect(
+      session.send("plan this episode", { surface: "production", scriptEpisodeId: "ep_1" }),
+    ).resolves.toBe("routed");
+
+    const workflowMessage = llm.calls[0]?.messages.find((message) =>
+      message.content.includes("[Workflow route]"),
+    );
+    expect(workflowMessage).toMatchObject({ role: "user", systemInjected: true });
+    expect(workflowMessage?.content).toContain("stage: production");
+    expect(workflowMessage?.content).toContain("visibleSkills: production-plan");
+    expect(workflowMessage?.content).not.toContain("script-only");
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "plan this episode" },
+      { id: "history-2", role: "assistant", content: "routed" },
+    ]);
+  });
+
+  it("blocks model-invoked skills that do not match the current workflow route", async () => {
+    const scriptSkill: Skill = {
+      name: "script-only",
+      description: "Write script",
+      execution: "inject",
+      instructions: "Write script.",
+      markartland: {
+        stage: "script",
+        roles: ["planner", "executor"],
+        skillKind: "executor",
+      },
+      allowedTools: ["write_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const events: SessionEvent[] = [];
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "invoke-wrong-stage",
+            name: "invoke_skill",
+            arguments: { skill_name: "script-only", task: "write" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "asked for the right production target", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([scriptSkill]),
+      state: fakeState(),
+    });
+    session.subscribe((event) => events.push(event));
+
+    await expect(
+      session.send("make the production plan", { surface: "production", scriptEpisodeId: "ep_1" }),
+    ).resolves.toBe("asked for the right production target");
+
+    const toolMessage = llm.calls[1]?.messages.find(
+      (message) => message.role === "tool" && message.toolCallId === "invoke-wrong-stage",
+    );
+    expect(toolMessage?.content).toContain("wrong_stage");
+    expect(events.some((event) => event.type === "skill_started")).toBe(false);
   });
 
   it("restores conversations without restoring a stale skill tool policy", async () => {

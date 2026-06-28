@@ -30,7 +30,7 @@ import { defaultTextModelName, resolveTextModelCandidate } from "@/lib/server/ll
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
 import { resolveProviderFileReference } from "@/lib/server/providerReferences";
 import { listSkills } from "@/lib/server/skills";
-import type { AgentMessageFile, SessionEvent } from "@markartland/agent";
+import type { AgentMessageFile, SessionEvent, WorkflowSurface } from "@markartland/agent";
 import { dataPath, providerConfigs, toDataRef } from "@markartland/db";
 import type { MarkArtLandDb } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
@@ -90,6 +90,20 @@ const STREAM_EVENT_ROUTE_DECISIONS: Record<
   compressed: "ignore",
   prewarmed: "ignore",
 };
+
+function workflowSurfaceFromStage(stage: string | undefined): WorkflowSurface | undefined {
+  if (
+    stage === "novel" ||
+    stage === "script" ||
+    stage === "production" ||
+    stage === "assets" ||
+    stage === "canvas" ||
+    stage === "tasks"
+  ) {
+    return stage;
+  }
+  return undefined;
+}
 
 /**
  * Streaming agent turn in the AI SDK data-stream protocol: reasoning and text
@@ -293,6 +307,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
             context: projectContext,
             files: agentFiles,
             model: effectiveModel ?? undefined,
+            surface: workflowSurfaceFromStage(parsed.data.context?.stage),
             scriptEpisodeId: parsed.data.context?.scriptEpisodeId,
           }),
         );

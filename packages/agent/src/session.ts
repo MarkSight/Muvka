@@ -46,6 +46,13 @@ import type {
   ToolContext,
   UserQuestion,
 } from "./types.js";
+import {
+  type WorkflowRoute,
+  type WorkflowSurface,
+  renderWorkflowRouteInstructions,
+  resolveWorkflowIntent,
+  visibleSkillsForRoute,
+} from "./workflowPolicy.js";
 
 export interface SessionOptions {
   sessionId: string;
@@ -147,6 +154,7 @@ export class AgentSession {
   private turnContext: AgentMessage | null = null;
   private turnUserText: string | null = null;
   private turnScriptEpisodeId: string | null = null;
+  private turnWorkflowRoute: WorkflowRoute | null = null;
   private turnSignal?: AbortSignal;
   private turnBudget?: LlmExecutionBudget;
   private turnInvokedSkills = new Set<string>();
@@ -260,6 +268,8 @@ export class AgentSession {
       files?: AgentMessage["files"];
       model?: string;
       scriptEpisodeId?: string;
+      surface?: WorkflowSurface;
+      target?: { kind: string; id?: string } | null;
     } = {},
   ): Promise<string> {
     await this.stopMaintenance();
@@ -275,6 +285,7 @@ export class AgentSession {
       : null;
     this.turnUserText = userText;
     this.turnScriptEpisodeId = opts.scriptEpisodeId?.trim() || null;
+    this.turnWorkflowRoute = this.resolveTurnWorkflowRoute(userText, opts);
     this.turnSignal = opts.signal;
     this.turnInvokedSkills.clear();
     this.turnFlowGuardRewrites.clear();
@@ -282,6 +293,11 @@ export class AgentSession {
       role: "user",
       content: userText,
       ...(opts.files?.length ? { files: opts.files } : {}),
+    });
+    this.messages.push({
+      role: "user",
+      content: this.renderTurnWorkflowInstructions(),
+      systemInjected: true,
     });
     this.emit({ type: "turn_started" });
 
@@ -820,6 +836,32 @@ export class AgentSession {
     return result.text;
   }
 
+  private resolveTurnWorkflowRoute(
+    userText: string,
+    opts: {
+      surface?: WorkflowSurface;
+      target?: { kind: string; id?: string } | null;
+      scriptEpisodeId?: string;
+    },
+  ): WorkflowRoute {
+    const target =
+      opts.target ??
+      (opts.scriptEpisodeId?.trim()
+        ? { kind: "script_episode", id: opts.scriptEpisodeId.trim() }
+        : null);
+    return resolveWorkflowIntent({
+      text: userText,
+      surface: opts.surface,
+      target,
+    });
+  }
+
+  private renderTurnWorkflowInstructions(): string {
+    if (!this.turnWorkflowRoute) return "";
+    const visibleSkills = visibleSkillsForRoute(this.turnWorkflowRoute, this.skills.all?.() ?? []);
+    return renderWorkflowRouteInstructions(this.turnWorkflowRoute, visibleSkills);
+  }
+
   private toolContext(invocationStack: string[] = []): ToolContext {
     const state = this.stateForTurn();
     return {
@@ -835,6 +877,7 @@ export class AgentSession {
         this.emit({ type: "skill_started", skillName });
       },
       invocationStack,
+      workflowRoute: this.turnWorkflowRoute ?? undefined,
       runSubagent: async (systemPrompt, task, options, skillName) => {
         // Isolated sub-session: fresh history, no core tools beyond state
         // reads, nothing leaks back into the main conversation.

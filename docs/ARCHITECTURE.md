@@ -93,6 +93,18 @@ Agent、subagent 和所有文本 worker 必须共享统一执行层。每次调�
 
 兼容 provider 若把工具调用以文本协议返回，provider 归一化层必须先把协议块还原为内部 `ToolCall`，并在流式输出中从协议 marker 开始屏蔽后续原始字符。协议参数可来自 DSML parameter 标签、完整 JSON 参数对象、常见参数 wrapper 或原生 `tool-call` 的字符串化参数，归一化后再交给工具注册表做 schema 校验。工具参数无效时，注册表必须返回结构化 `invalid_tool_arguments`，包含收到的参数、schema issues 和可重试模板，让下一轮模型能修正而不是只收到不可操作的错误字符串。主 Agent、隔离 Skill 和 UI 只消费统一后的 `toolCalls`、普通文本和工具结果；用户可见 transcript、generation stream 和聊天 delta 不得保存或展示工具协议原文。
 
+### Agent workflow router 与能力策略
+
+工作流阶段和任务可用性不由 `TaskType`、worker 注册或页面按钮各自推导。`packages/shared/src/workflowStage.ts` 定义小说、剧本、制作、资产、画布和任务等阶段的角色与允许任务；`packages/shared/src/taskCapabilities.ts` 定义每类任务的可用性、可创建入口和是否允许 agent 直接创建。`TaskCenter` 只消费已通过业务策略的任务，负责调度、去重、串行和重试，不再承担业务可创建性判断。
+
+`packages/agent/src/workflowPolicy.ts` 是 agent runtime 的工作流路由 owner。每个 live `AgentSession` turn 会结合用户文本、页面 surface、目标对象和显式 task type 解析 `WorkflowRoute`，并注入一条用户不可见的 route 指令。缺少分集、资产、轨道等前置目标时，路由必须返回可恢复缺口，不得猜测最近对象。
+
+Skill catalog 按 route 收窄。`visibleSkillsForRoute` 只把当前阶段、角色和完成契约兼容的 skill 暴露给模型；`invoke_skill` 在执行前调用 `assertSkillInvocable`，对声明了显式 `markartland` 或 `metadata.markartland` 的 skill 做错误阶段、错误角色、完成契约不兼容和 disabled/overview 拦截。未迁移的 legacy skill 只参与可见性推断，不作为硬拦截依据，以保留迁移窗口。
+
+文件型 Skill 的 `markartland` frontmatter 支持 `stage`、`role`/`roles`、`skillKind` 和 `completion`。loader 会解析该显式 metadata，同时保留旧 `metadata` 字段。`allowed-tools` 和 `required-tools` 仍是工具权限与完成提交的硬契约，workflow metadata 只能进一步收窄业务语义，不能放宽工具权限。
+
+新建任务入口必须在进入 `TaskCenter` 前通过 `assertTaskCreatable` 或 `assertTaskEntrypoint`。`prompt_generation` 只能经标准提示词服务创建；`video_prompt_generation` 只允许旧 worker 排空，不允许新入口创建；`export` 在 worker 真正可用前保持 disabled。Agent 工具、web host、页面 route、批量入口和 worker 内部续写链路共用同一套 policy。
+
 ### Agent 循环状态机
 
 主 turn 依次经过：

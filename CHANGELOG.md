@@ -321,3 +321,15 @@
 - Injected dynamic project context into each agent turn without storing that context in user-visible chat history.
 - Improved project and episode production UI behavior around script workspaces, production panels, skills, markdown editing, storyboard routing, and localized labels.
 - Added parsing and test coverage for storyboard input and tagged structured output edge cases.
+
+## 2026-06-28
+
+- 完成 Agent workflow router 未接入项的开发落地：live `AgentSession` 每轮根据页面 surface、目标对象、用户文本和 task type 解析 `WorkflowRoute`，注入用户不可见的路由指令，并将 route 传给工具上下文；`invoke_skill` 在执行前按显式 `markartland`/`metadata.markartland` 进行阶段、角色、完成契约和禁用状态拦截，legacy skill 保留兼容窗口；`visibleSkillsForRoute` 与 `visibleTasksForRoute` 收窄模型可见能力，避免把内部任务或错误阶段技能暴露为当前可执行动作。
+- 补齐文件型 Skill 工作流 metadata 支持：loader 解析 `markartland.stage`、`role`/`roles`、`skillKind` 和 `completion`，同时保留旧 `metadata` 字段；web agent stream route 透传页面 surface，确保制作、资产、画布等业务入口进入同一套 workflow policy。同步更新 `docs/designs/2026-06-27-agent-workflow-capability-redesign.md` 与 `docs/ARCHITECTURE.md`，并新增 agent session、workflow policy、skills loader 的回归测试。
+
+## 2026-06-27
+
+- 同步远端 `main` 并统一历史设计资料目录：原历史规格与计划资料全部迁入 `docs/designs/*`，移除旧目录，并修正迁移文档中的旧路径引用；同时将旧参考资料退役文档改为中性文件名与表述，避免历史标识继续出现在新设计目录。
+- 完成 Agent 能力体系逻辑审计与重设计记录：明确 specs、steering、hooks、skills、commands、MCP、tasks 的真实 owner、漂移问题和 AI 漫剧/视频制作业务阶段模型，设计见 `docs/designs/2026-06-27-agent-workflow-capability-redesign.md`。
+- 完善 Agent 能力体系设计：补齐入口可用性矩阵、系统影响面、状态写入语义、行为 Harness、逻辑分支、任务入口 guard 和分阶段迁移要求，避免把 `TaskType`、worker 注册、页面入口和 agent 工具入口混为同一能力。
+- 落地 Agent 能力体系第一阶段代码契约：新增共享 workflow stage 和 task capability 表，`create_generation_task`、web host `createTask`、页面 route、标准 prompt 服务、批量操作入口和章节续写 worker 内部链在进入 `TaskCenter` 前统一拒绝 `prompt_generation`、`video_prompt_generation`、`export` 等错误入口；新增 workflow policy 正反例、任务能力、agent 工具、web 入口 guard 和内置 skill hooks/overview 语义测试。

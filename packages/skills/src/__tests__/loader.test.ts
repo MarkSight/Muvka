@@ -109,6 +109,38 @@ describe("parseSkillFile", () => {
     expect(skill.disableModelInvocation).toBe(true);
   });
 
+  it("parses MarkArtLand workflow metadata without changing legacy metadata", () => {
+    const skill = parseSkillFile(
+      `---
+name: workflow-skill
+description: Stage-aware production planning.
+allowed-tools: [read_project_state]
+markartland:
+  stage: production
+  roles: [planner, supervisor]
+  skillKind: planner
+  completion: answer
+metadata:
+  author: local
+  markartland:
+    legacy: true
+---
+
+# Instructions
+
+Plan the production stage.`,
+      "/x/workflow-skill/SKILL.md",
+    );
+
+    expect(skill.markartland).toEqual({
+      stage: "production",
+      roles: ["planner", "supervisor"],
+      skillKind: "planner",
+      completion: "answer",
+    });
+    expect(skill.metadata).toEqual({ author: "local", markartland: { legacy: true } });
+  });
+
   it("maps Claude Code fork context to isolated subagent execution", () => {
     const raw = `---
 name: fork-skill
