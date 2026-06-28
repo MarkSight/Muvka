@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-06-28
+
+- 修复视频轨道输入引用显示再次分叉的问题：轨道引用此前虽然显示为蓝色 `@名称`，但由制作页本地 `TrackReferenceChips` 自己拼字符串和样式，绕开了统一的 `AssetMentionText`，后续容易和分镜表、无限画布连接标签漂移。现在新增 `TrackReferenceMentionChips` 作为轨道引用展示 owner，资产、衍生资产和已登记音频统一交给 `AssetMentionText` 渲染，分镜图与无登记音频保留普通标签且不暴露内部 ID。设计见 `docs/designs/2026-06-21-video-track-reference-display-design.md`，修复记录见 `docs/fixlog/20260628-视频轨道输入引用高亮统一.md`。
+
 ## 2026-06-26
 
 - 修复 Agent loop 的上下文缓存和观察者隔离边界：`read_project_state` 的 unchanged 优化现在只在单个用户 turn 内生效，下一轮首次读取会重新返回完整当前状态，不再把上一轮工具结果当成当前上下文；`AgentSession.emit()` 对 `onEvent` 与每个订阅者逐个自包，审计、transcript、文档流或 SSE 监听器失败不会中断主 turn；隔离 skill loop 补齐与主 agent 一致的重复工具轮次检测，无硬提交契约时转入无工具收尾，硬提交未满足时按 stalled 失败。设计见 `docs/designs/2026-06-26-agent-loop-context-observer-isolation-design.md`，修复记录见 `docs/fixlog/20260626-agent-loop-context-observer-isolation.md`。

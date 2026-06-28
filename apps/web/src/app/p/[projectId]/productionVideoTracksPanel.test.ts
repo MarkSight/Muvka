@@ -60,7 +60,7 @@ describe("video tracks panel batch controls", () => {
     expect(panel).toContain("trackReferences: TrackReference[];");
     expect(panel).toContain("const assetCatalog = buildAssetMentionCatalog(");
     expect(panel).toContain("<AssetMentionText text={track.prompt} catalog={assetCatalog} />");
-    expect(panel).toContain("<TrackReferenceChips");
+    expect(panel).toContain("<TrackReferenceMentionChips");
     expect(panel).toContain("model={track.model}");
   });
 });

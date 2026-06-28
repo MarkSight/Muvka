@@ -16,6 +16,7 @@ import {
 } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
+import { TrackReferenceMentionChips } from "@/components/TrackReferenceMentionChips";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { api } from "@/lib/api";
 import {
@@ -34,7 +35,7 @@ import {
 } from "@/lib/client/taskButtons";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
-import { type AssetMentionCatalogItem, resolveAssetLabel } from "@markartland/shared/assetMentions";
+import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, X } from "lucide-react";
@@ -1528,7 +1529,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     <AssetMentionText text={track.prompt} catalog={assetCatalog} />
                   </p>
                 )}
-                <TrackReferenceChips
+                <TrackReferenceMentionChips
                   refs={refsByTrack.get(track.id) ?? []}
                   catalog={assetCatalog}
                   t={t}
@@ -1707,73 +1708,6 @@ function TrackSourceChips({
       {model && <span className="chip bg-zinc-800/80 text-zinc-400">{model}</span>}
     </>
   );
-}
-
-function TrackReferenceChips({
-  refs,
-  catalog,
-  t,
-}: {
-  refs: TrackReference[];
-  catalog: AssetMentionCatalogItem[];
-  t: Dict;
-}) {
-  if (refs.length === 0) return null;
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {refs.map((ref) => {
-        const label = trackReferenceLabel(ref, catalog, t);
-        if (!label) return null;
-        return (
-          <span
-            key={`${ref.sourceKind}:${ref.sourceId}:${ref.role}:${ref.order}`}
-            className="chip bg-sky-950/60 text-sky-300"
-            title={label}
-          >
-            {referenceRoleLabel(ref.role, t)} {label}
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
-function trackReferenceLabel(
-  ref: TrackReference,
-  catalog: AssetMentionCatalogItem[],
-  t: Dict,
-): string | null {
-  if (ref.sourceKind === "asset" || ref.sourceKind === "derived_asset") {
-    const item = resolveAssetLabel(ref.sourceId, ref.sourceKind, catalog);
-    return item ? `@${item.name}` : null;
-  }
-  if (ref.sourceKind === "storyboard_image") {
-    if (ref.role === "first_frame") return t.refFirstFrame;
-    if (ref.role === "last_frame") return t.refLastFrame;
-    return t.refStoryboardImage;
-  }
-  if (ref.sourceKind === "audio") {
-    const item = resolveAssetLabel(ref.sourceId, "asset", catalog);
-    return item ? `@${item.name}` : t.audio;
-  }
-  return null;
-}
-
-function referenceRoleLabel(role: string, t: Dict): string {
-  switch (role) {
-    case "first_frame":
-      return t.refFirstFrame;
-    case "last_frame":
-      return t.refLastFrame;
-    case "voice":
-      return t.refVoice;
-    case "bgm":
-      return t.refBgm;
-    case "audio":
-      return t.audio;
-    default:
-      return t.reference;
-  }
 }
 
 /**
