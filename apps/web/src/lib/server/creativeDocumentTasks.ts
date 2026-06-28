@@ -14,6 +14,7 @@ import type { CreateTaskResult, TaskCenter, TaskRow } from "@markartland/tasks";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
 import { defaultModelRefForKind } from "./defaultModels";
+import { assertTaskEntrypoint } from "./taskCreationPolicy";
 
 export const CreativeDocumentTarget = z.enum([
   "skeleton",
@@ -80,6 +81,7 @@ export function enqueueCreativeDocumentGeneration(
           )
       : undefined;
   if (activeEpisodeTask) return { task: activeEpisodeTask, reused: true };
+  assertTaskEntrypoint("creative_document_generation", "page_route");
   return taskCenter.createOrReuseActive({
     projectId,
     type: "creative_document_generation",

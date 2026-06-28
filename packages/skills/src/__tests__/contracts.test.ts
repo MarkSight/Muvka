@@ -179,6 +179,21 @@ describe("skill tool contract validation", () => {
     expect(skill?.instructions).toContain("scriptEpisodeId: string");
   });
 
+  it("keeps built-in hooks out of runtime skills and overview packages out of model invocation", () => {
+    const source = new FileSkillSource([builtinLibraryDir()]);
+    const modelFacingNames = new Set(source.index().map((item) => item.name));
+
+    for (const skill of source.all()) {
+      expect(skill.hooks, `${skill.name} must not declare runtime hooks`).toBeUndefined();
+      if (skill.isOverview) {
+        expect(
+          modelFacingNames.has(skill.name),
+          `${skill.name} overview must not be invocable`,
+        ).toBe(false);
+      }
+    }
+  });
+
   it("regression: 状态写入 Skill 不再因双提交诱发重复 Tool Call（20260622-分集剧本重复工具调用.md）", () => {
     const source = new FileSkillSource([builtinLibraryDir()]);
     const legacyCaptureTags = [

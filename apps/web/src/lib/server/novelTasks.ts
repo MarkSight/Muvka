@@ -3,6 +3,7 @@ import { newId, now } from "@markartland/shared";
 import type { CreateTaskResult, TaskCenter, TaskRow } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
 import { defaultModelRefForKind } from "./defaultModels";
+import { assertTaskEntrypoint } from "./taskCreationPolicy";
 
 interface StoryBibleNovel {
   id: string;
@@ -40,6 +41,7 @@ export function enqueueStoryBibleGenerationResult(
   projectId: string,
   novel: StoryBibleNovel,
 ): CreateTaskResult {
+  assertTaskEntrypoint("story_bible_generation", "page_route");
   const result = taskCenter.createOrReuseActive({
     projectId,
     type: "story_bible_generation",
@@ -66,6 +68,7 @@ export function enqueueChapterOutlineGenerationResult(
   projectId: string,
   novel: ChapterOutlineNovel,
 ): CreateTaskResult {
+  assertTaskEntrypoint("chapter_outline_generation", "page_route");
   return taskCenter.createOrReuseActive({
     projectId,
     type: "chapter_outline_generation",
@@ -92,6 +95,7 @@ export function enqueueChapterWritingResult(
   projectId: string,
   chapter: ChapterWritingTarget,
 ): CreateTaskResult {
+  assertTaskEntrypoint("chapter_writing", "page_route");
   return taskCenter.createOrReuseActive({
     projectId,
     type: "chapter_writing",

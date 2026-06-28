@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { storyboards } from "@markartland/db";
 import { now } from "@markartland/shared";
@@ -36,6 +37,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     .all();
 
   const submission = emptyTaskSubmission();
+  assertTaskEntrypoint("tts_generation", "page_route");
   for (const row of rows) {
     const result = taskCenter.createOrReuseActive({
       projectId,

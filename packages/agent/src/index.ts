@@ -10,3 +10,4 @@ export * from "./aiSdkClient.js";
 export * from "./llmExecution.js";
 export * from "./idle.js";
 export * from "./flowGuard.js";
+export * from "./workflowPolicy.js";

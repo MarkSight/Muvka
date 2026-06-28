@@ -287,6 +287,77 @@ describe("ToolRegistry catalog", () => {
     ]);
   });
 
+  it("rejects task types that are not creatable through the agent task tool", async () => {
+    const calls: unknown[] = [];
+    const ctx = context();
+    ctx.state.createTask = async (input) => {
+      calls.push(input);
+      return { taskId: "tsk_unexpected" };
+    };
+    const tools = buildAgentToolRegistry();
+
+    await expect(
+      tools.execute(
+        "create_generation_task",
+        {
+          type: "prompt_generation",
+          relatedObject: { kind: "storyboard", id: "sb_1" },
+          model: null,
+          description: "wrong entrypoint",
+          payload: {},
+        },
+        ctx,
+      ),
+    ).resolves.toEqual({
+      error: {
+        code: "wrong_entrypoint",
+        type: "prompt_generation",
+        expected: ["standard_prompt_service"],
+      },
+    });
+
+    await expect(
+      tools.execute(
+        "create_generation_task",
+        {
+          type: "video_prompt_generation",
+          relatedObject: { kind: "video_track", id: "trk_1" },
+          model: null,
+          description: "legacy task",
+          payload: {},
+        },
+        ctx,
+      ),
+    ).resolves.toEqual({
+      error: {
+        code: "legacy_task_type",
+        type: "video_prompt_generation",
+        replacement: "generate_object_prompt",
+      },
+    });
+
+    await expect(
+      tools.execute(
+        "create_generation_task",
+        {
+          type: "export",
+          relatedObject: null,
+          model: null,
+          description: "disabled task",
+          payload: {},
+        },
+        ctx,
+      ),
+    ).resolves.toMatchObject({
+      error: {
+        code: "disabled_task_type",
+        type: "export",
+      },
+    });
+
+    expect(calls).toEqual([]);
+  });
+
   it("returns a structured unknown-tool result with the available names", async () => {
     await expect(registry().execute("missing_tool", {}, context())).resolves.toEqual({
       error: {

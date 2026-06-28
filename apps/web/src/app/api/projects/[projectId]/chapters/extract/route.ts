@@ -2,6 +2,7 @@ import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { selectChaptersForExtractionInStoryOrder } from "@/lib/server/novelOrdering";
+import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { chapters } from "@markartland/db";
 import { eq } from "drizzle-orm";
@@ -31,6 +32,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   );
 
   const submission = emptyTaskSubmission();
+  assertTaskEntrypoint("chapter_event_extraction", "page_route");
   for (const chapter of eligible) {
     const result = taskCenter.createOrReuseActive({
       projectId,

@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { assets, derivedAssets } from "@markartland/db";
 import { and, eq, inArray } from "drizzle-orm";
@@ -32,6 +33,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const submission = emptyTaskSubmission();
 
   if (parsed.data.assetIds.length > 0) {
+    assertTaskEntrypoint("asset_image_generation", "page_route");
     const rows = db
       .select({ id: assets.id, name: assets.name })
       .from(assets)
@@ -53,6 +55,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   }
 
   if (parsed.data.derivedAssetIds.length > 0) {
+    assertTaskEntrypoint("derived_asset_generation", "page_route");
     const rows = db
       .select({ id: derivedAssets.id, name: derivedAssets.name })
       .from(derivedAssets)

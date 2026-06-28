@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { assets, derivedAssets, storyboards } from "@markartland/db";
 import { now } from "@markartland/shared";
@@ -66,6 +67,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
 
+  assertTaskEntrypoint(TASK_TYPE[kind], "page_route");
   const result = taskCenter.createOrReuseActive({
     projectId,
     type: TASK_TYPE[kind],

@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   StoryboardRowInputSchema,
   TaskType,
+  assertTaskCreatable,
   storyboardRowInputToWriteRow,
 } from "@markartland/shared";
 import { z } from "zod";
@@ -422,7 +423,11 @@ export function buildCoreTools(): ToolDef<any>[] {
         description: z.string().default(""),
         payload: z.record(z.unknown()).default({}),
       }),
-      execute: (args, ctx) => ctx.state.createTask(args),
+      execute: async (args, ctx) => {
+        const policy = assertTaskCreatable({ type: args.type, entrypoint: "agent_tool" });
+        if (!policy.ok) return { error: policy.error };
+        return ctx.state.createTask(args);
+      },
     },
     {
       name: "cancel_task",

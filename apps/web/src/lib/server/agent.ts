@@ -46,6 +46,7 @@ import {
   ProductionWorkspaceKind,
   ScriptWorkspaceKind,
   type TaskType,
+  assertTaskCreatable,
   newId,
   nextAvailableEpisode,
   normalizeScriptEpisodeInput,
@@ -1923,9 +1924,8 @@ function stateAccess(projectId: string): ProjectStateAccess {
 
     async createTask(input) {
       const type = input.type as TaskType;
-      if (type === "prompt_generation") {
-        return { error: "use_generate_object_prompt" };
-      }
+      const policy = assertTaskCreatable({ type, entrypoint: "agent_tool" });
+      if (!policy.ok) return { error: policy.error };
       const relatedObject = (input.relatedObject as { kind: string; id: string } | null) ?? null;
       const payload = (input.payload as Record<string, unknown>) ?? {};
       if (type === "chapter_writing" && relatedObject?.kind === "chapter") {

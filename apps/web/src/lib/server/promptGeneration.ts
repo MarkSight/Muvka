@@ -46,6 +46,7 @@ import {
   projectVideoRatio,
   styleManualForProject,
 } from "./styleManual";
+import { assertTaskEntrypoint } from "./taskCreationPolicy";
 
 type Target = { kind: PromptTargetKind; id: string };
 
@@ -106,6 +107,7 @@ export function enqueueObjectPromptGeneration(
     throw new PromptGenerationError("prompt_changed", "提示词已在其他位置更新，请刷新后重试。");
   }
 
+  assertTaskEntrypoint("prompt_generation", "standard_prompt_service");
   const result = taskCenter.createOrReuseActive({
     projectId,
     type: "prompt_generation",

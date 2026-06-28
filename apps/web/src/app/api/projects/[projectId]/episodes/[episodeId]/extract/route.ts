@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { scriptEpisodes } from "@markartland/db";
 import { and, eq } from "drizzle-orm";
@@ -26,6 +27,7 @@ export async function POST(_req: Request, ctx: Params) {
   }
 
   const submission = emptyTaskSubmission();
+  assertTaskEntrypoint("asset_extraction", "page_route");
   const result = taskCenter.createOrReuseActive({
     projectId,
     type: "asset_extraction",

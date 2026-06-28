@@ -108,6 +108,7 @@ import { skillSource } from "./skills";
 import { storeBytes, storeRemoteAsset } from "./storage";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
+import { assertTaskEntrypoint } from "./taskCreationPolicy";
 import { recordUnitUsage } from "./usage";
 import {
   markVideoRemoteAwaitingRecovery,
@@ -899,6 +900,7 @@ async function runChapterWriting(
         .orderBy(asc(chapters.index))
         .get();
       if (nextChapter) {
+        assertTaskEntrypoint("chapter_writing", "worker_internal");
         taskCenter.createOrReuseActive({
           projectId: task.projectId,
           type: "chapter_writing",

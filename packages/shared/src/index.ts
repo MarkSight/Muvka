@@ -8,6 +8,8 @@ export * from "./storyboard.js";
 export * from "./storyboardColumns.js";
 export * from "./video.js";
 export * from "./task.js";
+export * from "./taskCapabilities.js";
+export * from "./workflowStage.js";
 export * from "./provider.js";
 export * from "./contract.js";
 export * from "./generationIntent.js";

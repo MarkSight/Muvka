@@ -11,7 +11,8 @@ import {
 } from "../comfy.js";
 import { project } from "../project.js";
 
-/* Fixtures mirror the structure of the real sample workflows (LTX23 i2v,
+/* Fixtures mirror the structure of real sample workflows without depending on
+   local reference files. */
 
 const videoGraph: ComfyGraph = {
   "10": {
@@ -126,7 +127,7 @@ describe("inputContractFromComfy — capacity follows LoadImage count", () => {
   });
 });
 
-/* A Flux2-style ReferenceLatent ladder (the "三图参考" topology): a text→image
+/* A three-reference ReferenceLatent ladder: a text-to-image
    base (108 positive / 109 negative) extended by three additive image groups,
    the sampler consuming the deepest rung. Mirrors the imported sample. */
 const ladderGraph: ComfyGraph = {
@@ -142,7 +143,7 @@ const ladderGraph: ComfyGraph = {
     _meta: { title: "CLIP Text Encode (Negative Prompt)" },
   },
   "110": { class_type: "VAELoader", inputs: { vae_name: "v" } },
-  "128": { class_type: "EmptyFlux2LatentImage", inputs: { width: 1280, height: 720 } },
+  "128": { class_type: "EmptyReferenceLatentImage", inputs: { width: 1280, height: 720 } },
   "197": { class_type: "UNETLoader", inputs: { unet_name: "u" } },
   "76": { class_type: "LoadImage", inputs: { image: "stale1.jpg" }, _meta: { title: "加载图像" } },
   "112": { class_type: "ImageScaleToTotalPixels", inputs: { image: ["76", 0], megapixels: 1 } },

@@ -58,7 +58,7 @@ describe("单对象提示词入口 policy tripwire", () => {
     const workers = read("src/lib/server/workers.ts");
 
     expect(agent).toContain("async generateObjectPrompt(input)");
-    expect(agent).toContain('return { error: "use_generate_object_prompt" }');
+    expect(agent).toContain('assertTaskCreatable({ type, entrypoint: "agent_tool" })');
     expect(agent).not.toContain("agent_asset_prompt_polish");
     expect(workers).not.toContain("ensureAssetPromptPolished");
     expect(workers).not.toContain("ensureDerivedAssetPromptPolished");
