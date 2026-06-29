@@ -124,9 +124,11 @@ describe("assets media preview consistency", () => {
 
     expect(source).toContain('from "@/components/AssetDerivedRows"');
     expect(card).toContain("<AssetDerivedRows");
+    expect(sharedSource).toContain('className="asset-derived-card');
     expect(sharedSource).toContain('className="asset-derived-preview-frame');
-    expect(sharedSource).toContain('assetPreviewFrameStyle("8rem")');
-    expect(sharedSource).toContain('className="h-full w-full"');
+    expect(sharedSource).toContain("assetPreviewFrameStyle()");
+    expect(sharedSource).toContain('className="w-full rounded-none border-0"');
+    expect(sharedSource).not.toContain('assetPreviewFrameStyle("8rem")');
     expect(card).not.toContain("derived.map((d)");
     expect(card).not.toContain('className="w-10 shrink-0"');
   });

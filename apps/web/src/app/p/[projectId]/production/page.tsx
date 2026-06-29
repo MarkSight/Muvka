@@ -625,7 +625,7 @@ function EpisodeAssetsPanel({
                       <>
                         <button
                           type="button"
-                          className="btn-ghost bg-surface px-2 py-1 text-xs"
+                          className="btn-ghost w-full justify-center bg-surface px-2 py-1 text-xs"
                           disabled={
                             isObjectPromptTaskActive(taskRows, "derived_asset", derived.id) ||
                             generatePrompt.isPending
@@ -644,7 +644,7 @@ function EpisodeAssetsPanel({
                           kind: "derived_asset",
                           id: derived.id,
                         }) && (
-                          <span className="basis-full text-xs text-red-400">
+                          <span className="block text-xs text-red-400">
                             {latestObjectPromptFailure(taskRows, {
                               kind: "derived_asset",
                               id: derived.id,

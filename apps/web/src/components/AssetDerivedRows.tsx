@@ -8,12 +8,13 @@ import {
   type DerivedAssetPreviewItem,
   type DerivedAssetRow,
   derivedAssetPreviewItem,
+  derivedAssetPromptText,
   derivedCandidatePreviewItem,
 } from "./assetDerivedRowsModel";
 
 export type { DerivedAssetPreviewItem, DerivedAssetRow } from "./assetDerivedRowsModel";
 
-function assetPreviewFrameStyle(width = "13.333rem"): CSSProperties {
+function assetPreviewFrameStyle(width = "8rem"): CSSProperties {
   return { width };
 }
 
@@ -39,41 +40,59 @@ export function AssetDerivedRows({
 
   return (
     <div className="border-t border-edge pt-2">
-      <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">{t.derived}</p>
-      {derived.map((d) => {
-        const candidates = candidatesById.get(`derived_asset:${d.id}:image`) ?? [];
-        return (
-          <div key={d.id} className="flex flex-wrap items-center gap-2 py-1 text-xs text-zinc-300">
+      <div className="mb-2 flex items-center gap-2">
+        <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.derived}</span>
+        <span className="text-[11px] text-zinc-600">{derived.length}</span>
+      </div>
+      <div className="space-y-2">
+        {derived.map((d) => {
+          const candidates = candidatesById.get(`derived_asset:${d.id}:image`) ?? [];
+          const actions = renderActions?.(d);
+          return (
             <div
-              className="asset-derived-preview-frame h-8 max-w-[45%] shrink-0"
-              style={assetPreviewFrameStyle("8rem")}
+              key={d.id}
+              className="asset-derived-card rounded-md border border-edge bg-zinc-950/20 p-2 text-xs text-zinc-300"
             >
-              <MediaPreview
-                projectId={projectId}
-                src={d.generatedImagePath}
-                kind="image"
-                ratio={ratio}
-                state={d.generationState}
-                alt={d.name}
-                className="h-full w-full"
-                onClick={
-                  d.generatedImagePath
-                    ? () => {
-                        const item = derivedAssetPreviewItem(d, ratio);
-                        if (item) onOpenPreview(item);
-                      }
-                    : undefined
-                }
-              />
-            </div>
-            <span className="chip bg-zinc-800 text-zinc-400">{d.kind}</span>
-            <span className="truncate">{d.name}</span>
-            <span className="ml-auto">
-              <StateChip state={d.generationState} />
-            </span>
-            {renderActions?.(d)}
-            {candidates.length > 0 && (
-              <div className="basis-full pl-12">
+              <div className="flex min-w-0 items-start gap-2">
+                <div
+                  className="asset-derived-preview-frame shrink-0 overflow-hidden rounded-md border border-edge"
+                  style={assetPreviewFrameStyle()}
+                >
+                  <MediaPreview
+                    projectId={projectId}
+                    src={d.generatedImagePath}
+                    kind="image"
+                    ratio={ratio}
+                    state={d.generationState}
+                    alt={d.name}
+                    className="w-full rounded-none border-0"
+                    onClick={
+                      d.generatedImagePath
+                        ? () => {
+                            const item = derivedAssetPreviewItem(d, ratio);
+                            if (item) onOpenPreview(item);
+                          }
+                        : undefined
+                    }
+                  />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="chip shrink-0 bg-zinc-800 text-zinc-400">{d.kind}</span>
+                    <span className="truncate font-medium text-zinc-200">{d.name}</span>
+                    <span className="ml-auto shrink-0">
+                      <StateChip state={d.generationState} />
+                    </span>
+                  </div>
+                  {derivedAssetPromptText(d) && (
+                    <p className="line-clamp-2 whitespace-pre-wrap font-mono text-[11px] leading-4 text-zinc-500">
+                      {derivedAssetPromptText(d)}
+                    </p>
+                  )}
+                  {actions && <div className="pt-0.5">{actions}</div>}
+                </div>
+              </div>
+              {candidates.length > 0 && (
                 <MediaCandidateStrip
                   projectId={projectId}
                   candidates={candidates}
@@ -84,12 +103,13 @@ export function AssetDerivedRows({
                     const item = derivedCandidatePreviewItem(candidate, d, ratio);
                     if (item) onOpenPreview(item);
                   }}
+                  size="sm"
                 />
-              </div>
-            )}
-          </div>
-        );
-      })}
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
