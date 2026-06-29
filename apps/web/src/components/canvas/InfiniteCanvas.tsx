@@ -18,7 +18,6 @@ import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlignStartVertical,
-  ArrowDown,
   ArrowUp,
   Film,
   Image as ImageIcon,
@@ -121,6 +120,7 @@ interface CanvasLightboxItem {
 
 const COL_X: Record<"left" | "mid" | "right", number> = { left: 40, mid: 460, right: 780 };
 const ROW_GAP = 60;
+const NODE_CLICK_MOVE_THRESHOLD = 4;
 
 const activeCanvasTasksRefetch = activeOnlyQueryRefetchInterval<{ tasks: TaskLike[] }>(
   1500,
@@ -634,23 +634,31 @@ export function InfiniteCanvas({
     );
     if (control && control !== e.currentTarget) return;
     setCreateMenu(null);
-    // Modifier-click toggles membership without starting a drag.
-    if (e.shiftKey || e.metaKey || e.ctrlKey) {
-      setSelected((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      });
-      return;
-    }
+    const modifier = e.shiftKey || e.metaKey || e.ctrlKey;
     // Drag the whole current selection if the grabbed node is part of it.
-    const group = selected.has(id) && selected.size > 1 ? [...selected] : [id];
-    if (!(selected.has(id) && selected.size > 1)) setSelected(new Set([id]));
+    const group = !modifier && selected.has(id) && selected.size > 1 ? [...selected] : [id];
+    const startScreen = { x: e.clientX, y: e.clientY };
     const startWorld = screenToWorld(e.clientX, e.clientY);
     const origins = new Map(group.map((nid) => [nid, posOf(nid)]));
     const latest = new Map(origins);
+    let moved = false;
+    const finishClick = () => {
+      if (modifier) {
+        setSelected((prev) => {
+          const next = new Set(prev);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        });
+        return;
+      }
+      setSelected(new Set([id]));
+    };
     const finishDrag = () => {
+      if (!moved) {
+        finishClick();
+        return;
+      }
       setOverrides((p) => {
         const merged = { ...saved, ...p };
         for (const [nid, pos] of latest) merged[nid] = pos;
@@ -660,6 +668,10 @@ export function InfiniteCanvas({
     };
     beginPointerSession(e, {
       onMove: (ev) => {
+        const screenDx = ev.clientX - startScreen.x;
+        const screenDy = ev.clientY - startScreen.y;
+        if (!moved && Math.hypot(screenDx, screenDy) < NODE_CLICK_MOVE_THRESHOLD) return;
+        moved = true;
         const w = screenToWorld(ev.clientX, ev.clientY);
         const dx = w.x - startWorld.x;
         const dy = w.y - startWorld.y;
@@ -1087,26 +1099,6 @@ export function InfiniteCanvas({
     onSuccess: invalidate,
   });
 
-  const reorderLinks = useMutation({
-    mutationFn: (body: Record<string, unknown>) =>
-      api(`/api/projects/${projectId}/canvas/link`, { method: "PATCH", json: body }),
-    onSuccess: invalidate,
-  });
-
-  const storyboardLinks = useMemo(() => {
-    const byBoard = new Map<string, StoryboardAssetLink[]>();
-    for (const link of storyboards.data?.storyboardAssets ?? []) {
-      byBoard.set(link.storyboardId, [...(byBoard.get(link.storyboardId) ?? []), link]);
-    }
-    for (const [key, value] of byBoard.entries()) {
-      byBoard.set(
-        key,
-        [...value].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
-      );
-    }
-    return byBoard;
-  }, [storyboards.data]);
-
   const deleteNodes = useMutation({
     mutationFn: async (ids: string[]) => {
       for (const id of ids) {
@@ -1189,8 +1181,7 @@ export function InfiniteCanvas({
     generateAudio.isPending ||
     editImage.isPending ||
     link.isPending ||
-    unlink.isPending ||
-    reorderLinks.isPending;
+    unlink.isPending;
   const selectedGeneratableNodes = selectedList
     .map((id) => nodeById.get(id))
     .filter((node): node is CanvasNode => Boolean(node))
@@ -1488,28 +1479,6 @@ export function InfiniteCanvas({
                       )}
                       {nodeGenerateState.label}
                     </button>
-                    {node.kind === "storyboard" && (
-                      <StoryboardAssetLinks
-                        links={storyboardLinks.get(node.refId) ?? []}
-                        nodeById={nodeById}
-                        busy={unlink.isPending || reorderLinks.isPending}
-                        onRemove={(assetId, assetKind) =>
-                          unlink.mutate({
-                            type: "storyboard_asset",
-                            storyboardId: node.refId,
-                            assetId,
-                            assetKind,
-                          })
-                        }
-                        onReorder={(refs) =>
-                          reorderLinks.mutate({
-                            type: "storyboard_asset_order",
-                            storyboardId: node.refId,
-                            refs,
-                          })
-                        }
-                      />
-                    )}
                   </div>
                 )}
                 {ports.output && (
@@ -1683,85 +1652,6 @@ export function InfiniteCanvas({
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function StoryboardAssetLinks({
-  links,
-  nodeById,
-  busy,
-  onRemove,
-  onReorder,
-}: {
-  links: StoryboardAssetLink[];
-  nodeById: Map<string, CanvasNode>;
-  busy: boolean;
-  onRemove: (assetId: string, assetKind: "asset" | "derived_asset") => void;
-  onReorder: (refs: { assetId: string; assetKind: "asset" | "derived_asset" }[]) => void;
-}) {
-  if (links.length === 0) return null;
-
-  const refs = links.map((link) => ({
-    assetId: link.assetId,
-    assetKind: link.assetKind === "derived_asset" ? ("derived_asset" as const) : ("asset" as const),
-  }));
-  const move = (from: number, to: number) => {
-    const next = [...refs];
-    const item = next[from];
-    if (!item || to < 0 || to >= next.length) return;
-    next.splice(from, 1);
-    next.splice(to, 0, item);
-    onReorder(next);
-  };
-
-  return (
-    <div className="space-y-1 border-t border-edge pt-1">
-      {links.map((link, index) => {
-        const kind = link.assetKind === "derived_asset" ? "derived_asset" : "asset";
-        const nodeId = `${kind === "derived_asset" ? "da" : "as"}:${link.assetId}`;
-        const asset = resolveAssetConnectionDisplay(nodeId, nodeById);
-        return (
-          <div key={`${kind}:${link.assetId}`} className="flex items-center gap-1 text-[11px]">
-            <span className="min-w-0 flex-1 truncate text-zinc-400">
-              {index + 1}. {asset ? <CanvasAssetConnectionLabel {...asset} /> : link.assetId}
-            </span>
-            <button
-              type="button"
-              className="btn-ghost p-0.5"
-              disabled={busy || index === 0}
-              onClick={(e) => {
-                e.stopPropagation();
-                move(index, index - 1);
-              }}
-            >
-              <ArrowUp size={10} />
-            </button>
-            <button
-              type="button"
-              className="btn-ghost p-0.5"
-              disabled={busy || index === links.length - 1}
-              onClick={(e) => {
-                e.stopPropagation();
-                move(index, index + 1);
-              }}
-            >
-              <ArrowDown size={10} />
-            </button>
-            <button
-              type="button"
-              className="btn-ghost p-0.5 text-red-300"
-              disabled={busy}
-              onClick={(e) => {
-                e.stopPropagation();
-                onRemove(link.assetId, kind);
-              }}
-            >
-              <X size={10} />
-            </button>
-          </div>
-        );
-      })}
     </div>
   );
 }

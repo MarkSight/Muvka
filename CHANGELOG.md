@@ -4,6 +4,7 @@
 
 - 统一衍生资产展示入口：资产页与制作页不再各自手写衍生资产缩略图、状态、候选图和预览提示词逻辑，改为共享 `AssetDerivedRows` 与纯 preview 契约。多条衍生资产逐条显示，点击生成图或候选图时统一显示 `usageScenario + prompt`，制作页的衍生资产提示词生成按钮和失败提示通过插槽保留。设计见 `docs/designs/2026-06-29-衍生资产展示归口.md`。
 - 修复无限画布资产节点尺寸与连线定位：资产和衍生资产改为按分镜媒体面积反推 16:9 预览宽度，竖屏项目中不再因为同宽横图显得明显小于分镜；输入/输出端口、边锚点、框选命中、适配视图和自动布局统一消费节点真实几何，连线落在组件中线而不是旧竖屏高度的空白位置。设计见 `docs/designs/2026-06-29-canvas-node-geometry-port-alignment-design.md`，修复记录见 `docs/fixlog/20260629-无限画布资产尺寸与连线定位.md`。
+- 修复无限画布拖动误开属性与分镜卡片技术控件外露：节点 pointerdown 不再立即选中，只有未超过移动阈值的真实 click 才打开 Inspector，拖动只移动和保存位置；分镜节点卡片底部移除连接序号、上移、下移和叉号控件，不再把 `storyboard_asset_order` 这类技术管理入口暴露在分镜预览里。设计见 `docs/designs/2026-06-29-canvas-click-drag-and-storyboard-link-surface-design.md`，修复记录见 `docs/fixlog/20260629-无限画布拖动误开属性与分镜连接控件.md`。
 
 ## 2026-06-28
 

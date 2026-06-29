@@ -19,7 +19,7 @@ describe("InfiniteCanvas media previews", () => {
     );
     const lightbox = source.slice(
       source.indexOf("{/* media lightbox */}"),
-      source.indexOf("function StoryboardAssetLinks"),
+      source.indexOf("function groupMediaCandidates"),
     );
 
     expect(lightbox).toContain('className="absolute inset-0 h-full w-full bg-black/80"');
@@ -55,14 +55,47 @@ describe("InfiniteCanvas media previews", () => {
     expect(nodes).not.toContain("onMouseDown={(e) => startDrag(e, node.id)}");
   });
 
-  it("regression: 两处资产连接都复用蓝色资产名称组件（2026-06-22）", () => {
+  it("regression: Inspector 连接列表复用蓝色资产名称组件（2026-06-22）", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
       "utf8",
     );
 
-    expect(source.match(/<CanvasAssetConnectionLabel/g)).toHaveLength(2);
+    expect(source.match(/<CanvasAssetConnectionLabel/g)).toHaveLength(1);
     expect(source).not.toContain("formatAssetLinkLabel");
+  });
+
+  it("regression: dragging a node does not select it before click-vs-drag is known（2026-06-29）", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
+      "utf8",
+    );
+    const startDrag = source.slice(
+      source.indexOf("const startDrag ="),
+      source.indexOf("const startConnect ="),
+    );
+
+    expect(startDrag).toContain("NODE_CLICK_MOVE_THRESHOLD");
+    expect(startDrag).toContain("let moved = false");
+    expect(startDrag).toContain("const finishClick = () =>");
+    expect(startDrag).toContain("if (!moved)");
+    expect(startDrag).not.toContain("if (!(selected.has(id) && selected.size > 1))");
+  });
+
+  it("regression: storyboard cards do not expose technical link order controls（2026-06-29）", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
+      "utf8",
+    );
+    const nodes = source.slice(
+      source.indexOf("{/* nodes */}"),
+      source.indexOf("{createMenu && nodeById.has(createMenu.sourceId)"),
+    );
+
+    expect(source).not.toContain("function StoryboardAssetLinks");
+    expect(source).not.toContain("storyboard_asset_order");
+    expect(nodes).not.toContain("<ArrowDown");
+    expect(nodes).not.toContain("onReorder");
   });
 
   it("regression: asset and derived canvas previews do not inherit the project video ratio（2026-06-23）", () => {
