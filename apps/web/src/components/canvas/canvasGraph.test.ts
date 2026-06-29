@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canvasEdgePath,
+  canvasNodeDimensions,
   compatibleCreateKinds,
   connectionPayload,
   nodePortCapabilities,
@@ -58,5 +59,26 @@ describe("canvas graph contract", () => {
     expect(canvasEdgePath({ x: 210, y: 20 }, { x: 10, y: 120 })).toBe(
       "M 210 20 C 310 20, -90 120, 10 120",
     );
+  });
+
+  it("regression: 16:9 asset nodes keep storyboard-like media area in portrait projects（2026-06-29）", () => {
+    const storyboard = canvasNodeDimensions({ previewRatio: "9:16", projectRatio: "9:16" });
+    const asset = canvasNodeDimensions({ previewRatio: "16:9", projectRatio: "9:16" });
+
+    expect(storyboard).toEqual({ width: 168, mediaHeight: 299, height: 363 });
+    expect(asset).toEqual({ width: 299, mediaHeight: 168, height: 232 });
+    expect(asset.width).toBeGreaterThan(storyboard.width);
+    expect(asset.width * asset.mediaHeight).toBe(storyboard.width * storyboard.mediaHeight);
+  });
+
+  it("regression: node port anchors can use each node's real center（2026-06-29）", () => {
+    const asset = canvasNodeDimensions({ previewRatio: "16:9", projectRatio: "9:16" });
+    const oldGlobalPortraitHeight = canvasNodeDimensions({
+      previewRatio: "9:16",
+      projectRatio: "9:16",
+    }).height;
+
+    expect(asset.height / 2).toBe(116);
+    expect(asset.height / 2).not.toBe(oldGlobalPortraitHeight / 2);
   });
 });

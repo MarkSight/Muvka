@@ -40,6 +40,7 @@ import {
   type CanvasCreateNodeKind,
   type CanvasNodeKind,
   canvasEdgePath,
+  canvasNodeDimensions,
   compatibleCreateKinds,
   connectionPayload,
   nodePortCapabilities,
@@ -118,8 +119,7 @@ interface CanvasLightboxItem {
   ratio: string;
 }
 
-const NODE_W = 168;
-const COL_X: Record<"left" | "mid" | "right", number> = { left: 40, mid: 360, right: 680 };
+const COL_X: Record<"left" | "mid" | "right", number> = { left: 40, mid: 460, right: 780 };
 const ROW_GAP = 60;
 
 const activeCanvasTasksRefetch = activeOnlyQueryRefetchInterval<{ tasks: TaskLike[] }>(
@@ -132,6 +132,13 @@ function nodePreviewRatio(node: CanvasNode, projectRatio: string): string {
     return assetSheetAspectForType(node.assetType);
   if (node.kind === "derived") return assetSheetAspectForType(null);
   return projectRatio;
+}
+
+function nodeDimensions(node: CanvasNode, projectRatio: string) {
+  return canvasNodeDimensions({
+    previewRatio: nodePreviewRatio(node, projectRatio),
+    projectRatio,
+  });
 }
 
 interface AssetRow {
@@ -523,8 +530,6 @@ export function InfiniteCanvas({
     [flushPersist],
   );
 
-  const nodeH = NODE_W * aspectH(ratio) + 64;
-
   const beginPointerSession = (
     event: React.PointerEvent<HTMLElement>,
     handlers: {
@@ -577,7 +582,13 @@ export function InfiniteCanvas({
           const hit = new Set<string>();
           for (const n of nodes) {
             const p = posOf(n.id);
-            if (p.x + NODE_W >= minX && p.x <= maxX && p.y + nodeH >= minY && p.y <= maxY)
+            const dimensions = nodeDimensions(n, ratio);
+            if (
+              p.x + dimensions.width >= minX &&
+              p.x <= maxX &&
+              p.y + dimensions.height >= minY &&
+              p.y <= maxY
+            )
               hit.add(n.id);
           }
           setSelected(hit);
@@ -741,10 +752,11 @@ export function InfiniteCanvas({
     let maxY = Number.NEGATIVE_INFINITY;
     for (const n of nodes) {
       const p = posOf(n.id);
+      const dimensions = nodeDimensions(n, ratio);
       minX = Math.min(minX, p.x);
       minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x + NODE_W);
-      maxY = Math.max(maxY, p.y + nodeH);
+      maxX = Math.max(maxX, p.x + dimensions.width);
+      maxY = Math.max(maxY, p.y + dimensions.height);
     }
     const rect = surfaceRef.current?.getBoundingClientRect();
     const cw = rect?.width ?? 800;
@@ -1149,11 +1161,19 @@ export function InfiniteCanvas({
 
   const inputAnchor = (id: string): XY => {
     const p = posOf(id);
-    return { x: p.x, y: p.y + nodeH / 2 };
+    const node = nodeById.get(id);
+    const dimensions = node
+      ? nodeDimensions(node, ratio)
+      : canvasNodeDimensions({ previewRatio: ratio, projectRatio: ratio });
+    return { x: p.x, y: p.y + dimensions.height / 2 };
   };
   const outputAnchor = (id: string): XY => {
     const p = posOf(id);
-    return { x: p.x + NODE_W, y: p.y + nodeH / 2 };
+    const node = nodeById.get(id);
+    const dimensions = node
+      ? nodeDimensions(node, ratio)
+      : canvasNodeDimensions({ previewRatio: ratio, projectRatio: ratio });
+    return { x: p.x + dimensions.width, y: p.y + dimensions.height / 2 };
   };
   const busy =
     generate.isPending ||
@@ -1375,13 +1395,14 @@ export function InfiniteCanvas({
               submitting: generate.isPending,
             });
             const previewRatio = nodePreviewRatio(node, ratio);
+            const dimensions = nodeDimensions(node, ratio);
             return (
               <div
                 key={node.id}
                 className={`absolute select-none rounded-md border result-surface result-structured shadow-sm ${
                   isSel ? "border-accent ring-1 ring-accent" : "border-edge"
                 }`}
-                style={{ left: p.x, top: p.y, width: NODE_W }}
+                style={{ left: p.x, top: p.y, width: dimensions.width }}
                 onPointerDown={(event) => startDrag(event, node.id)}
                 onDragStart={(event) => event.preventDefault()}
               >
@@ -1398,7 +1419,7 @@ export function InfiniteCanvas({
                           : "scale-125 bg-red-500 ring-2 ring-red-500/40"
                         : "bg-emerald-600"
                     }`}
-                    style={{ top: nodeH / 2 }}
+                    style={{ top: dimensions.height / 2 }}
                   />
                 )}
                 <div className="flex items-center gap-1 px-2 py-1">
@@ -1497,7 +1518,7 @@ export function InfiniteCanvas({
                     aria-label={t.canvasOutputPort}
                     title={t.canvasOutputPort}
                     className="absolute -right-2 z-10 h-3 w-3 -translate-y-1/2 rotate-45 rounded-sm border border-panel bg-accent transition hover:scale-125"
-                    style={{ top: nodeH / 2 }}
+                    style={{ top: dimensions.height / 2 }}
                     onPointerDown={(event) => startConnect(event, node.id)}
                   />
                 )}
@@ -2132,8 +2153,6 @@ function computeAutoLayout(
   ratio: string,
   mode: LayoutMode,
 ): Record<string, XY> {
-  const nodeH = NODE_W * aspectH(ratio) + 64;
-  const step = nodeH + ROW_GAP;
   const pos: Record<string, XY> = {};
 
   // Variations grouped by their base, preserving node (creation) order.
@@ -2151,11 +2170,11 @@ function computeAutoLayout(
   const placeAssetCluster = (base: CanvasNode, y: number): number => {
     pos[base.id] = { x: COL_X.left, y };
     placed.add(base.id);
-    let next = y + step;
+    let next = y + nodeDimensions(base, ratio).height + ROW_GAP;
     for (const v of variationsByBase.get(base.refId) ?? []) {
       pos[v.id] = { x: COL_X.left + VAR_INDENT, y: next };
       placed.add(v.id);
-      next += step;
+      next += nodeDimensions(v, ratio).height + ROW_GAP;
     }
     return next;
   };
@@ -2168,17 +2187,17 @@ function computeAutoLayout(
       if (placed.has(n.id) || colForKind(n.kind) !== "left") continue;
       pos[n.id] = { x: COL_X.left + (n.kind === "derived" ? VAR_INDENT : 0), y: leftY };
       placed.add(n.id);
-      leftY += step;
+      leftY += nodeDimensions(n, ratio).height + ROW_GAP;
     }
     let midY = top;
     let rightY = top;
     for (const n of scope) {
       if (n.kind === "storyboard") {
         pos[n.id] = { x: COL_X.mid, y: midY };
-        midY += step;
+        midY += nodeDimensions(n, ratio).height + ROW_GAP;
       } else if (n.kind === "track") {
         pos[n.id] = { x: COL_X.right, y: rightY };
-        rightY += step;
+        rightY += nodeDimensions(n, ratio).height + ROW_GAP;
       }
     }
     return Math.max(leftY, midY, rightY);
@@ -2227,11 +2246,6 @@ function buildSceneMap(nodes: CanvasNode[], edges: Edge[]): Map<string, number> 
     }
   }
   return sceneByNode;
-}
-
-function aspectH(ratio: string): number {
-  const [w, h] = ratio.split(":").map(Number);
-  return w && h && w > 0 && h > 0 ? h / w : 16 / 9;
 }
 
 /** Variation types a derived asset can represent (mirrors the derive route). */

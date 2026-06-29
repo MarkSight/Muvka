@@ -79,4 +79,19 @@ describe("InfiniteCanvas media previews", () => {
     expect(source).toContain("const previewRatio = nodePreviewRatio(node, ratio)");
     expect(source).toContain("ratio={lightbox.ratio}");
   });
+
+  it("regression: canvas ports and hit boxes use per-node geometry after 16:9 asset resizing（2026-06-29）", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("function nodeDimensions");
+    expect(source).toContain("const dimensions = nodeDimensions(node, ratio)");
+    expect(source).toContain("p.x + dimensions.width >= minX");
+    expect(source).toContain("p.y + dimensions.height >= minY");
+    expect(source).toContain("p.x + dimensions.width");
+    expect(source).toContain("dimensions.height / 2");
+    expect(source).not.toContain("const nodeH =");
+  });
 });

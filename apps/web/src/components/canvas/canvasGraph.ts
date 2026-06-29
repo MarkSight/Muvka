@@ -6,6 +6,22 @@ export interface CanvasPoint {
   y: number;
 }
 
+export interface CanvasNodeDimensionsInput {
+  previewRatio: string;
+  projectRatio: string;
+  baseWidth?: number;
+  chromeHeight?: number;
+}
+
+export interface CanvasNodeDimensions {
+  width: number;
+  mediaHeight: number;
+  height: number;
+}
+
+export const CANVAS_NODE_BASE_WIDTH = 168;
+export const CANVAS_NODE_CHROME_HEIGHT = 64;
+
 export function nodePortCapabilities(kind: CanvasNodeKind) {
   return {
     input: kind === "derived" || kind === "storyboard" || kind === "track",
@@ -45,4 +61,23 @@ export function connectionPayload(
 export function canvasEdgePath(from: CanvasPoint, to: CanvasPoint): string {
   const controlOffset = Math.max(48, Math.abs(to.x - from.x) * 0.5);
   return `M ${from.x} ${from.y} C ${from.x + controlOffset} ${from.y}, ${to.x - controlOffset} ${to.y}, ${to.x} ${to.y}`;
+}
+
+export function canvasNodeDimensions({
+  previewRatio,
+  projectRatio,
+  baseWidth = CANVAS_NODE_BASE_WIDTH,
+  chromeHeight = CANVAS_NODE_CHROME_HEIGHT,
+}: CanvasNodeDimensionsInput): CanvasNodeDimensions {
+  const previewAspect = aspectHeight(previewRatio);
+  const projectAspect = aspectHeight(projectRatio);
+  const projectMediaArea = baseWidth * (baseWidth * projectAspect);
+  const width = Math.max(baseWidth, Math.round(Math.sqrt(projectMediaArea / previewAspect)));
+  const mediaHeight = Math.round(width * previewAspect);
+  return { width, mediaHeight, height: mediaHeight + chromeHeight };
+}
+
+function aspectHeight(ratio: string): number {
+  const [w, h] = ratio.split(":").map(Number);
+  return w && h && w > 0 && h > 0 ? h / w : 9 / 16;
 }
