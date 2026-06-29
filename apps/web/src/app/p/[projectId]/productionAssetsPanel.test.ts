@@ -10,6 +10,10 @@ const processingSource = readFileSync(
   fileURLToPath(new URL("../../../components/AssetCardProcessing.tsx", import.meta.url)),
   "utf8",
 );
+const derivedRowsSource = readFileSync(
+  fileURLToPath(new URL("../../../components/AssetDerivedRows.tsx", import.meta.url)),
+  "utf8",
+);
 
 function assetsPanelSource(): string {
   return source.slice(
@@ -87,8 +91,10 @@ describe("episode assets panel operations", () => {
     const panel = assetsPanelSource();
 
     expect(panel).toContain("const assetRatio = assetPreviewRatio(asset, ratio)");
-    expect(panel).toContain("derivedAssetPreviewItem(derived, assetRatio)");
+    expect(source).toContain('from "@/components/AssetDerivedRows"');
+    expect(panel).toContain("<AssetDerivedRows");
     expect(panel).toContain("ratio={assetRatio}");
+    expect(panel).not.toContain("derivedAssetPreviewItem(derived, assetRatio)");
     expect(panel).not.toContain('"4:1"');
     expect(panel).not.toContain('"1:1"');
   });
@@ -99,9 +105,20 @@ describe("episode assets panel operations", () => {
     expect(panel).toContain("assetPreviewItem(asset, ratio)");
     expect(source).toContain("prompt: asset.prompt");
     expect(panel).not.toContain("prompt: asset.description");
-    expect(panel).toContain("derivedAssetPreviewItem(derived, assetRatio)");
+    expect(panel).toContain("<AssetDerivedRows");
+    expect(derivedRowsSource).toContain("derivedCandidatePreviewItem(candidate, d, ratio)");
     expect(panel).toContain("candidatePreviewItem(");
-    expect(panel).toContain("onPreview={(candidate) =>");
+    expect(derivedRowsSource).toContain("onPreview={(candidate) =>");
+  });
+
+  it("regression: production derived asset actions stay in the shared derived rows（2026-06-29）", () => {
+    const panel = assetsPanelSource();
+
+    expect(panel).toContain("renderActions={(derived) =>");
+    expect(panel).toContain(
+      'runPrompt("derived_asset", derived.id, Boolean(derived.prompt.trim()))',
+    );
+    expect(panel).not.toContain("(derivedByBase.get(asset.id) ?? []).map((derived)");
   });
 
   it("regression: production asset lightbox crops full images in a ratio frame（2026-06-21）", () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
+import { AssetDerivedRows, type DerivedAssetPreviewItem } from "@/components/AssetDerivedRows";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import {
   type MediaKind,
@@ -83,15 +84,6 @@ function assetLightboxPreview(asset: Asset, projectRatio: string): AssetPreviewI
   };
 }
 
-function derivedLightboxPreview(derived: DerivedAsset, ratio: string): AssetPreviewItem {
-  return {
-    name: derived.name,
-    prompt: [derived.usageScenario, derived.prompt].filter(Boolean).join("\n\n"),
-    media: { kind: "image", src: derived.generatedImagePath },
-    ratio,
-  };
-}
-
 function candidateLightboxPreview(
   candidate: MediaCandidate,
   name: string,
@@ -109,6 +101,15 @@ function candidateLightboxPreview(
 /** An asset still needs generating when it has no generated/result media yet. */
 function isUngenerated(asset: Asset): boolean {
   return asset.generatedImagePath == null && asset.filePath == null;
+}
+
+function fromDerivedPreviewItem(item: DerivedAssetPreviewItem): AssetPreviewItem {
+  return {
+    name: item.title,
+    prompt: item.prompt,
+    media: { kind: item.kind, src: item.src },
+    ratio: item.ratio,
+  };
 }
 
 function isActiveTask(task: TaskLike): boolean {
@@ -610,7 +611,6 @@ function AssetCard({
   onOpenPreview: (preview?: AssetPreviewItem) => void;
   active: boolean;
 }) {
-  const { t } = useI18n();
   const media = assetMedia(asset);
   // Base asset and its derived assets share the visual asset image aspect.
   const ratio = assetPreviewRatio(asset, projectRatio);
@@ -676,56 +676,14 @@ function AssetCard({
             state={asset.generationState}
           />
         )}
-        {derived.length > 0 && (
-          <div className="border-t border-edge pt-2">
-            <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">{t.derived}</p>
-            {derived.map((d) => (
-              <div
-                key={d.id}
-                className="flex flex-wrap items-center gap-2 py-1 text-xs text-zinc-300"
-              >
-                <div
-                  className="asset-derived-preview-frame h-8 max-w-[45%] shrink-0"
-                  style={assetPreviewFrameStyle("8rem")}
-                >
-                  <MediaPreview
-                    projectId={projectId}
-                    src={d.generatedImagePath}
-                    kind="image"
-                    ratio={ratio}
-                    state={d.generationState}
-                    alt={d.name}
-                    className="h-full w-full"
-                    onClick={
-                      d.generatedImagePath
-                        ? () => onOpenPreview(derivedLightboxPreview(d, ratio))
-                        : undefined
-                    }
-                  />
-                </div>
-                <span className="chip bg-zinc-800 text-zinc-400">{d.kind}</span>
-                <span className="truncate">{d.name}</span>
-                <span className="ml-auto">
-                  <StateChip state={d.generationState} />
-                </span>
-                {(derivedCandidatesById.get(`derived_asset:${d.id}:image`) ?? []).length > 0 && (
-                  <div className="basis-full pl-12">
-                    <MediaCandidateStrip
-                      projectId={projectId}
-                      candidates={derivedCandidatesById.get(`derived_asset:${d.id}:image`) ?? []}
-                      kind="image"
-                      ratio={ratio}
-                      onSelect={onSelectCandidate}
-                      onPreview={(candidate) =>
-                        onOpenPreview(candidateLightboxPreview(candidate, d.name, "image", ratio))
-                      }
-                    />
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        <AssetDerivedRows
+          projectId={projectId}
+          derived={derived}
+          candidatesById={derivedCandidatesById}
+          ratio={ratio}
+          onSelectCandidate={onSelectCandidate}
+          onOpenPreview={(item) => onOpenPreview(fromDerivedPreviewItem(item))}
+        />
       </div>
     </div>
   );

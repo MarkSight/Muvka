@@ -63,13 +63,12 @@ describe("assets media preview consistency", () => {
   });
 
   it("includes derived asset prompts in the shared lightbox text", () => {
-    const helper = source.slice(
-      source.indexOf("function derivedLightboxPreview"),
-      source.indexOf("function candidateLightboxPreview"),
+    const modelSource = readFileSync(
+      fileURLToPath(new URL("../../../../components/assetDerivedRowsModel.ts", import.meta.url)),
+      "utf8",
     );
-
     expect(source).toContain("prompt: string;");
-    expect(helper).toContain("[derived.usageScenario, derived.prompt].filter(Boolean).join");
+    expect(modelSource).toContain("[derived.usageScenario, derived.prompt].filter(Boolean).join");
   });
 
   it("keeps asset card media in a fixed-width left preview rail", () => {
@@ -118,11 +117,17 @@ describe("assets media preview consistency", () => {
       source.indexOf("function AssetCard"),
       source.indexOf("function StateChip"),
     );
+    const sharedSource = readFileSync(
+      fileURLToPath(new URL("../../../../components/AssetDerivedRows.tsx", import.meta.url)),
+      "utf8",
+    );
 
-    expect(card).toContain('className="asset-derived-preview-frame');
-    expect(card).toContain('assetPreviewFrameStyle("8rem")');
-    expect(card).toContain('className="h-full w-full"');
-    expect(card).toContain("derivedLightboxPreview(d, ratio)");
+    expect(source).toContain('from "@/components/AssetDerivedRows"');
+    expect(card).toContain("<AssetDerivedRows");
+    expect(sharedSource).toContain('className="asset-derived-preview-frame');
+    expect(sharedSource).toContain('assetPreviewFrameStyle("8rem")');
+    expect(sharedSource).toContain('className="h-full w-full"');
+    expect(card).not.toContain("derived.map((d)");
     expect(card).not.toContain('className="w-10 shrink-0"');
   });
 
@@ -155,7 +160,8 @@ describe("assets media preview consistency", () => {
     );
 
     expect(card).toContain('candidateLightboxPreview(candidate, asset.name, "image", ratio)');
-    expect(card).toContain('candidateLightboxPreview(candidate, d.name, "image", ratio)');
+    expect(card).toContain("<AssetDerivedRows");
+    expect(card).not.toContain('candidateLightboxPreview(candidate, d.name, "image", ratio)');
   });
 
   it("applies the same AssetCard preview contract to every asset tab", () => {

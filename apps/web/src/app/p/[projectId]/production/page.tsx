@@ -1,6 +1,7 @@
 "use client";
 
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
+import { AssetDerivedRows, type DerivedAssetPreviewItem } from "@/components/AssetDerivedRows";
 import { AssetMentionText } from "@/components/AssetMentionText";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
@@ -326,17 +327,6 @@ function assetPreviewItem(asset: Asset, projectRatio: string): PreviewItem | nul
   };
 }
 
-function derivedAssetPreviewItem(derived: DerivedAsset, ratio: string): PreviewItem | null {
-  if (!derived.generatedImagePath) return null;
-  return {
-    kind: "image",
-    src: derived.generatedImagePath,
-    ratio,
-    title: derived.name,
-    prompt: [derived.usageScenario, derived.prompt].filter(Boolean).join("\n\n"),
-  };
-}
-
 function candidatePreviewItem(
   candidate: MediaCandidate,
   title: string,
@@ -351,6 +341,16 @@ function candidatePreviewItem(
     ratio,
     title,
     prompt,
+  };
+}
+
+function fromDerivedPreviewItem(item: DerivedAssetPreviewItem): PreviewItem {
+  return {
+    kind: item.kind,
+    src: item.src,
+    ratio: item.ratio,
+    title: item.title,
+    prompt: item.prompt,
   };
 }
 
@@ -614,101 +614,46 @@ function EpisodeAssetsPanel({
                         }}
                       />
                     )}
-                  {(derivedByBase.get(asset.id) ?? []).length > 0 && (
-                    <div className="border-t border-edge pt-2">
-                      <p className="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
-                        {t.derived}
-                      </p>
-                      {(derivedByBase.get(asset.id) ?? []).map((derived) => (
-                        <div
-                          key={derived.id}
-                          className="flex flex-wrap items-center gap-2 py-1 text-xs text-zinc-300"
+                  <AssetDerivedRows
+                    projectId={projectId}
+                    derived={derivedByBase.get(asset.id) ?? []}
+                    candidatesById={candidatesByTarget}
+                    ratio={assetRatio}
+                    onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
+                    onOpenPreview={(item) => setPreview(fromDerivedPreviewItem(item))}
+                    renderActions={(derived) => (
+                      <>
+                        <button
+                          type="button"
+                          className="btn-ghost bg-surface px-2 py-1 text-xs"
+                          disabled={
+                            isObjectPromptTaskActive(taskRows, "derived_asset", derived.id) ||
+                            generatePrompt.isPending
+                          }
+                          onClick={() =>
+                            runPrompt("derived_asset", derived.id, Boolean(derived.prompt.trim()))
+                          }
                         >
-                          <div
-                            className="asset-derived-preview-frame h-8 max-w-[45%] shrink-0"
-                            style={assetPreviewFrameStyle("8rem")}
-                          >
-                            <MediaPreview
-                              projectId={projectId}
-                              src={derived.generatedImagePath}
-                              kind="image"
-                              ratio={assetRatio}
-                              state={derived.generationState}
-                              alt={derived.name}
-                              className="h-full w-full"
-                              onClick={
-                                derived.generatedImagePath
-                                  ? () => {
-                                      const item = derivedAssetPreviewItem(derived, assetRatio);
-                                      if (item) setPreview(item);
-                                    }
-                                  : undefined
-                              }
-                            />
-                          </div>
-                          <span className="chip bg-zinc-800 text-zinc-400">{derived.kind}</span>
-                          <span className="truncate">{derived.name}</span>
-                          <span className="ml-auto">
-                            <StateChip state={derived.generationState} />
+                          {isObjectPromptTaskActive(taskRows, "derived_asset", derived.id) ||
+                          generatePrompt.isPending ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : null}
+                          {promptButtonLabel(t, Boolean(derived.prompt.trim()))}
+                        </button>
+                        {latestObjectPromptFailure(taskRows, {
+                          kind: "derived_asset",
+                          id: derived.id,
+                        }) && (
+                          <span className="basis-full text-xs text-red-400">
+                            {latestObjectPromptFailure(taskRows, {
+                              kind: "derived_asset",
+                              id: derived.id,
+                            })}
                           </span>
-                          <button
-                            type="button"
-                            className="btn-ghost bg-surface px-2 py-1 text-xs"
-                            disabled={
-                              isObjectPromptTaskActive(taskRows, "derived_asset", derived.id) ||
-                              generatePrompt.isPending
-                            }
-                            onClick={() =>
-                              runPrompt("derived_asset", derived.id, Boolean(derived.prompt.trim()))
-                            }
-                          >
-                            {isObjectPromptTaskActive(taskRows, "derived_asset", derived.id) ||
-                            generatePrompt.isPending ? (
-                              <Loader2 size={12} className="animate-spin" />
-                            ) : null}
-                            {promptButtonLabel(t, Boolean(derived.prompt.trim()))}
-                          </button>
-                          {latestObjectPromptFailure(taskRows, {
-                            kind: "derived_asset",
-                            id: derived.id,
-                          }) && (
-                            <span className="basis-full text-xs text-red-400">
-                              {latestObjectPromptFailure(taskRows, {
-                                kind: "derived_asset",
-                                id: derived.id,
-                              })}
-                            </span>
-                          )}
-                          {(candidatesByTarget.get(`derived_asset:${derived.id}:image`) ?? [])
-                            .length > 0 && (
-                            <div className="basis-full pl-12">
-                              <MediaCandidateStrip
-                                projectId={projectId}
-                                candidates={
-                                  candidatesByTarget.get(`derived_asset:${derived.id}:image`) ?? []
-                                }
-                                kind="image"
-                                ratio={assetRatio}
-                                onSelect={(candidateId) => selectCandidate.mutate(candidateId)}
-                                onPreview={(candidate) => {
-                                  const item = candidatePreviewItem(
-                                    candidate,
-                                    derived.name,
-                                    "image",
-                                    assetRatio,
-                                    [derived.usageScenario, derived.prompt]
-                                      .filter(Boolean)
-                                      .join("\n\n"),
-                                  );
-                                  if (item) setPreview(item);
-                                }}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                        )}
+                      </>
+                    )}
+                  />
                 </div>
               </div>
             );

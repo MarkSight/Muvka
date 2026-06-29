@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import {
+  type DerivedAssetRow,
+  derivedAssetPreviewItem,
+  derivedCandidatePreviewItem,
+} from "./assetDerivedRowsModel";
+
+const derived: DerivedAssetRow = {
+  id: "drv_1",
+  kind: "costume",
+  name: "雨夜披风版",
+  prompt: "深蓝披风，湿润布料，高对比轮廓",
+  usageScenario: "第三集雨夜追逐",
+  generationState: "succeeded",
+  generatedImagePath: "media/derived.png",
+};
+
+describe("AssetDerivedRows preview contract", () => {
+  it("regression: derived image previews include usage scenario and prompt（2026-06-29）", () => {
+    expect(derivedAssetPreviewItem(derived, "16:9")).toEqual({
+      kind: "image",
+      src: "media/derived.png",
+      ratio: "16:9",
+      title: "雨夜披风版",
+      prompt: "第三集雨夜追逐\n\n深蓝披风，湿润布料，高对比轮廓",
+    });
+  });
+
+  it("regression: derived candidate previews reuse the same prompt text（2026-06-29）", () => {
+    expect(
+      derivedCandidatePreviewItem({ filePath: "media/candidate.png" }, derived, "16:9"),
+    ).toMatchObject({
+      src: "media/candidate.png",
+      title: "雨夜披风版",
+      prompt: "第三集雨夜追逐\n\n深蓝披风，湿润布料，高对比轮廓",
+    });
+  });
+
+  it("regression: missing derived images do not open empty previews（2026-06-29）", () => {
+    expect(derivedAssetPreviewItem({ ...derived, generatedImagePath: null }, "16:9")).toBeNull();
+    expect(derivedCandidatePreviewItem({ filePath: null }, derived, "16:9")).toBeNull();
+  });
+});

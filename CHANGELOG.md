@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-06-29
+
+- 统一衍生资产展示入口：资产页与制作页不再各自手写衍生资产缩略图、状态、候选图和预览提示词逻辑，改为共享 `AssetDerivedRows` 与纯 preview 契约。多条衍生资产逐条显示，点击生成图或候选图时统一显示 `usageScenario + prompt`，制作页的衍生资产提示词生成按钮和失败提示通过插槽保留。设计见 `docs/designs/2026-06-29-衍生资产展示归口.md`。
+
 ## 2026-06-28
 
 - 修复视频轨道输入引用显示再次分叉的问题：轨道引用此前虽然显示为蓝色 `@名称`，但由制作页本地 `TrackReferenceChips` 自己拼字符串和样式，绕开了统一的 `AssetMentionText`，后续容易和分镜表、无限画布连接标签漂移。现在新增 `TrackReferenceMentionChips` 作为轨道引用展示 owner，资产、衍生资产和已登记音频统一交给 `AssetMentionText` 渲染，分镜图与无登记音频保留普通标签且不暴露内部 ID。设计见 `docs/designs/2026-06-21-video-track-reference-display-design.md`，修复记录见 `docs/fixlog/20260628-视频轨道输入引用高亮统一.md`。
