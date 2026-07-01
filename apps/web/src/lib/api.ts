@@ -6,12 +6,18 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
   const activityKind = activityKindForRequest(path, method);
   const endActivity = activityKind ? beginActivity(activityKind) : undefined;
   try {
-    const res = await fetch(path, {
-      ...rest,
-      method,
-      headers: { "Content-Type": "application/json", ...rest.headers },
-      ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
-    });
+    let res: Response;
+    try {
+      res = await fetch(path, {
+        ...rest,
+        method,
+        headers: { "Content-Type": "application/json", ...rest.headers },
+        ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
+      });
+    } catch {
+      // Server unreachable / network failure — fetch rejected without a Response.
+      throw new Error("network_error");
+    }
     const data = (await res.json()) as T & { error?: string };
     if (!res.ok) throw new Error(data.error ?? `request_failed_${res.status}`);
     return data;
