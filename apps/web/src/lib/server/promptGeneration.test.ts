@@ -222,7 +222,8 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
       target: { kind: "asset", id: "ast_1" },
       mode: "generate",
     });
-    llmCall.mockResolvedValueOnce({
+    // 违约输出会触发一次修复轮（20260701），两次都违约才允许整任务失败。
+    llmCall.mockResolvedValue({
       text: "character design sheet, aspect ratio 4:1, front side back views, no text",
       toolCalls: [],
       usage: { promptTokens: 1, completionTokens: 1 },
@@ -236,7 +237,7 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
       target: { kind: "derived_asset", id: "drv_1" },
       mode: "generate",
     });
-    llmCall.mockResolvedValueOnce({
+    llmCall.mockResolvedValue({
       text: "character design sheet, 画面比例 1:1, yellow rain coat, no text",
       toolCalls: [],
       usage: { promptTokens: 1, completionTokens: 1 },
@@ -672,5 +673,133 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     expect(db.select().from(videoTracks).get()?.prompt).toBe(
       "deterministic formatted video prompt",
     );
+  });
+});
+
+describe("regression: 单发提示词违约整任务硬失败，无修复轮（20260701-提示词与技能注入稳定性）", () => {
+  beforeEach(() => {
+    llmCall.mockReset();
+  });
+
+  function makeStoryboardFixture() {
+    const db = makeDb();
+    insertEpisode(db);
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "林岚",
+        description: "短发调查员",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(storyboards)
+      .values({
+        id: "sb_1",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        sceneNo: 1,
+        order: 0,
+        visualPrompt: "原提示词",
+        videoDesc: {
+          visual: "林岚走入大厅",
+          characterAction: "向前走",
+          dialogue: [{ speaker: "林岚", line: "你终于来了" }],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(storyboardAssets)
+      .values({
+        id: "sba_1",
+        projectId: "prj_1",
+        storyboardId: "sb_1",
+        assetId: "ast_1",
+        assetKind: "asset",
+        order: 0,
+      })
+      .run();
+    return db;
+  }
+
+  it("首次输出泄漏对白正文时，用违规反馈做一次修复轮并保存修复结果", async () => {
+    // 原始失败：单发调用 + maxRetries:0，弱模型把对白写进画面提示词即整任务失败
+    //（用户可见为"生成提示词失败"，或成批分镜提示词丢弃）。修复后必须把违规
+    // 内容反馈给模型重试一次，而不是直接失败。
+    const db = makeStoryboardFixture();
+    const center = new TaskCenter(db);
+    const result = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "storyboard", id: "sb_1" },
+      mode: "regenerate",
+    });
+    llmCall
+      .mockResolvedValueOnce({
+        // 对白正文写进了画面提示词 → prompt_dialogue_leak
+        text: "wide shot, @图1 says 你终于来了 in the hall",
+        toolCalls: [],
+        usage: { promptTokens: 1, completionTokens: 1 },
+      })
+      .mockResolvedValueOnce({
+        text: "wide shot, @图1 walks into the hall",
+        toolCalls: [],
+        usage: { promptTokens: 1, completionTokens: 1 },
+      });
+
+    await runObjectPromptGeneration(db, result.task, async () => undefined);
+
+    const saved = db.select().from(storyboards).get()?.visualPrompt ?? "";
+    expect(saved).toContain("@[asset:ast_1]");
+    expect(saved).not.toMatch(/@图\d/);
+    expect(llmCall).toHaveBeenCalledTimes(2);
+    // 修复轮必须携带：原任务、模型上一次的原始输出、指名违规的反馈。
+    const repairInput = llmCall.mock.calls[1]?.[0] as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(repairInput.messages).toHaveLength(3);
+    expect(repairInput.messages[1]?.role).toBe("assistant");
+    expect(repairInput.messages[1]?.content).toContain("你终于来了");
+    expect(repairInput.messages[2]?.content).toContain("违反了输出契约");
+    expect(repairInput.messages[2]?.content).toContain("@图1=林岚");
+  });
+
+  it("修复轮仍违规时抛出错误且不写库，修复只允许一次（不出现第三次调用）", async () => {
+    const db = makeStoryboardFixture();
+    const center = new TaskCenter(db);
+    const result = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "storyboard", id: "sb_1" },
+      mode: "regenerate",
+    });
+    // 两次都泄漏对白：任务必须失败，且严格只调用两次（1 主 + 1 修复）。
+    llmCall.mockResolvedValue({
+      text: "wide shot, @图1 says 你终于来了 in the hall",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+
+    await expect(
+      runObjectPromptGeneration(db, result.task, async () => undefined),
+    ).rejects.toMatchObject({ code: "prompt_dialogue_leak" });
+    expect(db.select().from(storyboards).get()?.visualPrompt).toBe("原提示词");
+    expect(llmCall).toHaveBeenCalledTimes(2);
+  });
+
+  it("首次输出合规时不触发修复轮，只调用一次", async () => {
+    const db = makeStoryboardFixture();
+    const center = new TaskCenter(db);
+    const result = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "storyboard", id: "sb_1" },
+      mode: "regenerate",
+    });
+    llmCall.mockResolvedValue({
+      text: "wide shot, @图1 walks into the hall",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+
+    await runObjectPromptGeneration(db, result.task, async () => undefined);
+    expect(llmCall).toHaveBeenCalledTimes(1);
   });
 });

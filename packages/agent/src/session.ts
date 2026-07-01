@@ -367,6 +367,12 @@ export class AgentSession {
 
           const question = pendingQuestionFromResult(result, call.id);
           if (question) {
+            // The same round may already have queued a skill injection
+            // (invoke_skill returned "instructions expanded" before this
+            // question tool ran). Flush it NOW so the transcript the user
+            // answers into actually contains those instructions — otherwise
+            // they would leak into an unrelated later turn's first tool round.
+            this.flushPendingInjections();
             this.emit({ type: "user_question", question });
             return "";
           }
@@ -481,6 +487,9 @@ export class AgentSession {
       this.turnFlowGuardRewrites.clear();
       this.stateReadCache.clear();
       this.activeSkillOptions = undefined;
+      // Injections are strictly turn-scoped. Any leftover (stall break, round
+      // limit, question pause) must not surface mid-way through a later turn.
+      this.pendingInjections = [];
     }
   }
 
@@ -804,6 +813,7 @@ export class AgentSession {
       enqueueInjection: (instructions, task, options) => {
         this.pendingInjections.push({ instructions, task, options });
       },
+      hasPendingInjection: () => this.pendingInjections.length > 0,
       onSkillStarted: (skillName) => {
         this.turnInvokedSkills.add(skillName);
         this.emit({ type: "skill_started", skillName });

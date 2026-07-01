@@ -43,7 +43,7 @@ export const DEFAULT_LLM_POLICIES: Record<LlmPurpose, LlmExecutionPolicy> = {
   structured_generation: policy("structured_generation", 300_000, 2, 1),
   structured_repair: policy("structured_repair", 180_000, 1, 0),
   asset_extract: policy("asset_extract", 240_000, 2, 1),
-  asset_prompt: policy("asset_prompt", 120_000, 1, 0),
+  asset_prompt: policy("asset_prompt", 120_000, 1, 1),
   worker_text: policy("worker_text", 300_000, 2, 1),
 };
 

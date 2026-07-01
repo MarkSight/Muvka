@@ -145,6 +145,23 @@ describe("FrozenPrompt", () => {
     expect(Object.isFrozen(p)).toBe(true);
     expect(makePrompt().text).toBe(p.text); // deterministic build
   });
+
+  it("golden: 技能分发契约——匹配技能必须 invoke_skill，禁止裸工具手搓技能产物（20260701）", () => {
+    // 正例：有技能索引时，强制分发规则必须逐字存在（弱模型靠这一条硬约束
+    // 而不是自觉性选择 invoke_skill；真实事故：生成所有衍生资产 0 技能 27 次裸调用）。
+    const withSkills = makePrompt().text;
+    expect(withSkills).toContain("you MUST call invoke_skill");
+    expect(withSkills).toContain("NEVER produce a skill-owned deliverable");
+    expect(withSkills).toContain("Activate one skill at a time");
+    // 反例：没有技能时不得出现技能分发规则块。
+    const withoutSkills = new FrozenPrompt({
+      rolePrompt: "You are the main creative agent.",
+      basePrompt: "Follow the rules.",
+      skillsIndex: [],
+    }).text;
+    expect(withoutSkills).not.toContain("AVAILABLE SKILLS");
+    expect(withoutSkills).not.toContain("invoke_skill");
+  });
 });
 
 describe("core tools", () => {
@@ -3081,6 +3098,161 @@ describe("AgentSession", () => {
       session.history.some(
         (message) => message.systemInjected && message.content.includes("Call the missing tool."),
       ),
+    ).toBe(false);
+  });
+});
+
+describe("regression: 技能注入生命周期不稳定（20260701-提示词与技能注入稳定性）", () => {
+  const skeletonSkill: Skill = {
+    name: "story-skeleton",
+    description: "Build story skeleton",
+    execution: "inject",
+    instructions: "SKELETON INSTRUCTIONS",
+    enabled: true,
+    version: 1,
+  };
+  const planSkill: Skill = {
+    name: "director-plan",
+    description: "Build director plan",
+    execution: "inject",
+    instructions: "DIRECTOR PLAN INSTRUCTIONS",
+    enabled: true,
+    version: 1,
+  };
+
+  it("同轮先激活技能再提问暂停时，技能指令必须已进入历史，等待用户回答", async () => {
+    // 原始失败：invoke_skill 返回"instructions expanded"后同轮出现用户提问，
+    // turn 提前返回，注入停留在 pendingInjections——历史里只有"已展开"的声明，
+    // 指令本体缺失，并会在之后某个无关轮次中途冒出来。
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "story-skeleton", task: "build it" },
+          },
+          {
+            id: "q1",
+            name: "request_user_feedback",
+            arguments: {
+              question: "先从哪一集开始？",
+              choices: [{ label: "EP01", value: "ep01" }],
+            },
+          },
+        ],
+        usage: noUsage,
+      },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skeletonSkill]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("make a skeleton")).resolves.toBe("");
+
+    const injected = session.history.filter((message) =>
+      message.content.includes("SKELETON INSTRUCTIONS"),
+    );
+    expect(injected).toHaveLength(1);
+    expect(injected[0]?.systemInjected).toBe(true);
+  });
+
+  it("停滞打断时未冲刷的注入不得泄漏到下一轮对话中途", async () => {
+    // 原始失败：连续两轮相同 invoke_skill 触发停滞 break，第二次注入仍在队列；
+    // 下一个用户轮次的第一个工具轮之后，这份过期技能指令被冲刷进完全无关的
+    // 对话中——表现为"技能指令随机出现/不生效"。
+    const invokeRound = {
+      text: "",
+      toolCalls: [
+        {
+          id: "c1",
+          name: "invoke_skill",
+          arguments: { skill_name: "story-skeleton", task: "build it" },
+        },
+      ],
+      usage: noUsage,
+    };
+    const llm = new FakeLlm([
+      invokeRound,
+      { ...invokeRound, toolCalls: [{ ...invokeRound.toolCalls[0]!, id: "c2" }] },
+      // 停滞 break 后的无工具收尾
+      { text: "stalled but finished", toolCalls: [], usage: noUsage },
+      // 下一轮：一个普通工具轮 + 收尾——过期注入曾在这里冒出
+      {
+        text: "",
+        toolCalls: [{ id: "c3", name: "read_project_state", arguments: { kind: "assets" } }],
+        usage: noUsage,
+      },
+      { text: "unrelated answer", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skeletonSkill]),
+      state: fakeState(),
+    });
+
+    await session.send("make a skeleton");
+    await session.send("列出资产");
+
+    const injected = session.history.filter((message) =>
+      message.content.includes("SKELETON INSTRUCTIONS"),
+    );
+    // 只保留第一次正常冲刷的那份；停滞轮排队的第二份必须随 turn 结束丢弃。
+    expect(injected).toHaveLength(1);
+  });
+
+  it("同一轮内第二个 inject 技能激活被拒绝，避免双份指令混注与工具策略互踩", async () => {
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "story-skeleton", task: "build skeleton" },
+          },
+          {
+            id: "c2",
+            name: "invoke_skill",
+            arguments: { skill_name: "director-plan", task: "build plan" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skeletonSkill, planSkill]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("skeleton and plan")).resolves.toBe("done");
+
+    const secondResult = session.history.find(
+      (message) => message.role === "tool" && message.toolCallId === "c2",
+    );
+    expect(secondResult?.content).toContain("skill_injection_pending");
+    expect(
+      session.history.filter((message) => message.content.includes("SKELETON INSTRUCTIONS")),
+    ).toHaveLength(1);
+    expect(
+      session.history.some((message) => message.content.includes("DIRECTOR PLAN INSTRUCTIONS")),
     ).toBe(false);
   });
 });

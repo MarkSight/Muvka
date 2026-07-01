@@ -68,6 +68,8 @@ export interface ToolContext {
   state: ProjectStateAccess;
   /** enqueue a deferred skill injection (flushed after the tool result) */
   enqueueInjection: (instructions: string, task: string, options?: SkillActivationOptions) => void;
+  /** true while an inject-mode skill activation is queued but not yet flushed */
+  hasPendingInjection?: () => boolean;
   /** notify the host after a skill is validated and immediately before it executes */
   onSkillStarted?: (skillName: string) => void;
   /** run a task in an isolated subagent and return its final text */

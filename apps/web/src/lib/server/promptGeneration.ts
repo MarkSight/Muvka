@@ -239,14 +239,56 @@ export async function runObjectPromptGeneration(
     model: task.model ?? undefined,
     purpose: "asset_prompt",
   });
-  let output = sanitizePrompt(response.text);
-  if (before.assetType && !promptLooksPolished(before.assetType, output)) {
-    output = compileAssetImagePrompt(before.assetType, output);
+  const rawOutput = response.text;
+  let output = compilePromptOutput(before, rawOutput);
+  try {
+    validatePromptOutput(before, output);
+  } catch (error) {
+    // One bounded repair round (policy asset_prompt maxRepairCalls=1): a model
+    // that deviates from the output contract (markdown wrap, missing reference,
+    // name/dialogue leak…) gets the exact violation fed back ONCE instead of
+    // hard-failing the task with maxRetries:0. Deterministic checks stay the
+    // gate; the repair only re-runs the same single-shot call with feedback.
+    if (!(error instanceof PromptGenerationError)) throw error;
+    promptTrace({
+      operationId: task.id,
+      operation: "repair_attempt",
+      projectId: task.projectId,
+      target,
+      decision: error.code,
+    });
+    const repairResponse = await llm.call({
+      system: before.system,
+      messages: [
+        { role: "user", content: before.source },
+        { role: "assistant", content: rawOutput },
+        { role: "user", content: repairInstruction(before, error) },
+      ],
+      tools: [],
+      model: task.model ?? undefined,
+      purpose: "asset_prompt",
+    });
+    output = compilePromptOutput(before, repairResponse.text);
+    try {
+      validatePromptOutput(before, output);
+    } catch (repairError) {
+      promptTrace({
+        operationId: task.id,
+        operation: "repair_failed",
+        projectId: task.projectId,
+        target,
+        decision: repairError instanceof PromptGenerationError ? repairError.code : "unknown_error",
+      });
+      throw repairError;
+    }
+    promptTrace({
+      operationId: task.id,
+      operation: "repair_succeeded",
+      projectId: task.projectId,
+      target,
+      decision: error.code,
+    });
   }
-  if (target.kind === "storyboard") {
-    output = compileStoryboardPromptOutput(before, output);
-  }
-  validatePromptOutput(before, output);
 
   db.transaction((tx) => {
     const transactionDb = tx as unknown as MarkArtLandDb;
@@ -1032,6 +1074,34 @@ function validatePromptOutput(resolved: ResolvedPrompt, output: string) {
         "分镜提示词不得直接存储 @图N 位置标记。",
       );
   }
+}
+
+/** Post-process one raw model response into the storable prompt body. */
+function compilePromptOutput(resolved: ResolvedPrompt, rawText: string): string {
+  let output = sanitizePrompt(rawText);
+  if (resolved.assetType && !promptLooksPolished(resolved.assetType, output)) {
+    output = compileAssetImagePrompt(resolved.assetType, output);
+  }
+  if (resolved.target.kind === "storyboard") {
+    output = compileStoryboardPromptOutput(resolved, output);
+  }
+  return output;
+}
+
+/** Feedback for the single repair round: name the violated rule concretely. */
+function repairInstruction(resolved: ResolvedPrompt, error: PromptGenerationError): string {
+  const lines = [
+    `上一次输出违反了输出契约（${error.code}）：${error.message}`,
+    "重新输出一次完整提示词正文。严格遵守系统指令中的 [OUTPUT CONTRACT]：只输出提示词正文本身，不输出标题、解释、候选或 Markdown 围栏。",
+  ];
+  if (resolved.target.kind === "storyboard") {
+    const refs = resolved.referenceMap.map((ref) => `${ref.token}=${ref.name}`).join("；");
+    lines.push(
+      `每个关联对象都必须用其 @图N 标记出现在正文中，且正文不得出现这些对象的名称本身。引用映射：${refs || "无"}。`,
+      "不得输出对白、字幕、水印或音乐描述。",
+    );
+  }
+  return lines.join("\n");
 }
 
 function containsLegacyAssetAspectInstruction(output: string): boolean {

@@ -132,6 +132,20 @@ export function buildInvokeSkillTool(skills: SkillSource, registry: ToolRegistry
         return { skill: skill.name, mode: "subagent", result };
       }
 
+      // One inject-mode activation per round. A second one would silently
+      // overwrite the first skill's tool policy (last-wins activation options)
+      // while BOTH instruction sets flush into the same round — the model then
+      // follows a mixture of two contracts. Force sequential execution instead.
+      if (ctx.hasPendingInjection?.()) {
+        return {
+          error: {
+            code: "skill_injection_pending",
+            message:
+              "Another skill's instructions are already queued for this round. Finish that skill's task first, then invoke this skill in a later round.",
+          },
+        };
+      }
+
       ctx.enqueueInjection(instructions, args.task, activation);
       return `Skill '${skill.name}' instructions expanded. Proceed to execute the task.`;
     },
