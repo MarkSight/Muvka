@@ -79,6 +79,7 @@ import {
   chapterRewriteSourceExcerpt,
   isChapterLengthOutsideTarget,
   memoryDeltaOutputTokenBudget,
+  novelStoryBiblePromptStyleIds,
   parseJsonArrayWithSchema,
   parseJsonObjectWithSchema,
   storyBibleOutputTokenBudget,
@@ -462,10 +463,11 @@ async function runStoryBibleGeneration(
     const system = composeSystem(
       "novel-story-bible",
       BIBLE_FALLBACK_SYSTEM,
-      novelPromptStyleIds(db, novel.projectId, novel.styleId),
+      storyBiblePromptStyleIds(db, novel.projectId, novel.styleId),
     );
     const setup = (novel.setup ?? {}) as Record<string, unknown>;
     const targetChapters = Number(setup.targetChapters) || 12;
+    const maxOutputTokens = storyBibleOutputTokenBudget(targetChapters);
     // Authored novels seed from the idea; imported (or idea-less) novels seed
     // by reverse-engineering the bible from the existing manuscript.
     const source = novel.idea.trim()
@@ -490,7 +492,7 @@ async function runStoryBibleGeneration(
         tools: [],
         model: model ?? undefined,
         purpose: "structured_generation",
-        maxOutputTokens: storyBibleOutputTokenBudget(targetChapters),
+        ...(maxOutputTokens ? { maxOutputTokens } : {}),
         abortSignal: signal,
       },
       generationHandlers(generationStream, task.projectId, streamKey),
@@ -517,7 +519,7 @@ async function runStoryBibleGeneration(
         tools: [],
         model: model ?? undefined,
         purpose: "structured_repair",
-        maxOutputTokens: storyBibleOutputTokenBudget(targetChapters),
+        ...(maxOutputTokens ? { maxOutputTokens } : {}),
         abortSignal: signal,
       });
       structured = parseJsonObjectWithSchema(repaired.text, StoryBibleSchema, "story bible");
@@ -977,6 +979,19 @@ function novelPromptStyleIds(
     ...artStyleSkillCandidates(project?.artStyle ?? ""),
     legacyNovelStyleId,
   ].filter(Boolean);
+}
+
+function storyBiblePromptStyleIds(
+  db: MarkArtLandDb,
+  projectId: string,
+  legacyNovelStyleId = "",
+): string[] {
+  const project = db
+    .select({ genre: projects.genre })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get();
+  return novelStoryBiblePromptStyleIds(project?.genre, legacyNovelStyleId);
 }
 
 function projectNovelParameters(db: MarkArtLandDb, projectId: string): Record<string, string> {

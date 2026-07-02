@@ -4,7 +4,11 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
-import { formatTaskStreamItem } from "@/lib/client/taskStreamPreview";
+import {
+  formatTaskStreamItem,
+  isTaskUnfinished,
+  taskLiveStreamKey,
+} from "@/lib/client/taskStreamPreview";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Square } from "lucide-react";
@@ -167,31 +171,12 @@ export default function TasksPage() {
 }
 
 function isUnfinished(task: TaskRow) {
-  return task.state === "pending" || task.state === "running";
-}
-
-/** Map a text-generation task to the live stream key its worker publishes to. */
-function taskStreamKey(task: TaskRow, projectId: string): string | null {
-  const id = task.relatedObject?.id;
-  switch (task.type) {
-    case "chapter_writing":
-      return id ? `chapter:${id}` : null;
-    case "story_bible_generation":
-      return id ? `bible:${id}` : null;
-    case "chapter_outline_generation":
-      return id ? `outline:${id}` : null;
-    case "chapter_event_extraction":
-      return id ? `events:${id}` : null;
-    case "asset_extraction":
-      return `assets:${projectId}`;
-    default:
-      return null;
-  }
+  return isTaskUnfinished(task);
 }
 
 /** A live preview row shown beneath a running long-text task in the queue. */
 function TaskLiveStream({ projectId, task }: { projectId: string; task: TaskRow }) {
-  const stream = useGenerationStream(taskStreamKey(task, projectId));
+  const stream = useGenerationStream(taskLiveStreamKey(task, projectId));
   if (!stream || !isStreaming(stream)) return null;
   return (
     <tr>

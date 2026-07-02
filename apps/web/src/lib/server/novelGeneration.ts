@@ -52,10 +52,16 @@ export function chapterRewriteSourceExcerpt(content: string, targetWords: number
   ].join("\n\n");
 }
 
-export function storyBibleOutputTokenBudget(targetChapters: number): number {
-  const chapters =
-    Number.isFinite(targetChapters) && targetChapters > 0 ? Math.round(targetChapters) : 12;
-  return Math.max(4096, Math.min(16384, 3072 + chapters * 96));
+export function storyBibleOutputTokenBudget(targetChapters: number): number | undefined {
+  void targetChapters;
+  return undefined;
+}
+
+export function novelStoryBiblePromptStyleIds(
+  genre: string | undefined | null,
+  legacyNovelStyleId = "",
+): string[] {
+  return [genre ? `genre-${genre.replaceAll("_", "-")}` : "", legacyNovelStyleId].filter(Boolean);
 }
 
 export function chapterOutlineOutputTokenBudget(chapterCount: number): number {

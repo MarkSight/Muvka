@@ -7,6 +7,7 @@ import {
   chapterRewriteSourceExcerpt,
   isChapterLengthOutsideTarget,
   memoryDeltaOutputTokenBudget,
+  novelStoryBiblePromptStyleIds,
   parseJsonArrayWithSchema,
   parseJsonObjectWithSchema,
   storyBibleOutputTokenBudget,
@@ -48,9 +49,26 @@ describe("novel generation helpers", () => {
     expect(chapterOutputTokenBudget(2000)).toBeGreaterThan(2000);
     expect(chapterOutputTokenBudget(2000)).toBeLessThan(7000);
     expect(chapterOutputTokenBudget(100000)).toBe(32768);
-    expect(storyBibleOutputTokenBudget(12)).toBeGreaterThanOrEqual(4096);
     expect(chapterOutlineOutputTokenBudget(200)).toBe(32768);
     expect(memoryDeltaOutputTokenBudget()).toBe(4096);
+  });
+
+  it("regression: 故事圣经生成不再设置局部输出 token 上限（20260702-故事圣经生成局部上限与视觉包膨胀.md）", () => {
+    expect(storyBibleOutputTokenBudget(5)).toBeUndefined();
+    expect(storyBibleOutputTokenBudget(200)).toBeUndefined();
+  });
+
+  it("regression: 故事圣经只注入小说叙事包而不注入视觉风格包（20260702-故事圣经生成局部上限与视觉包膨胀.md）", () => {
+    expect(novelStoryBiblePromptStyleIds("horror_supernatural")).toEqual([
+      "genre-horror-supernatural",
+    ]);
+    expect(novelStoryBiblePromptStyleIds("horror_supernatural", "novel-custom-style")).toEqual([
+      "genre-horror-supernatural",
+      "novel-custom-style",
+    ]);
+    expect(novelStoryBiblePromptStyleIds("realpeople_modern_city")).not.toContain(
+      "style-realpeople-modern-city",
+    );
   });
 
   it("bounds oversized rewrite source so a looping draft cannot dominate the repair call", () => {

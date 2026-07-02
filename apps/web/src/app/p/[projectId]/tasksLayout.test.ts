@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { formatTaskStreamItem } from "../../../lib/client/taskStreamPreview";
+import {
+  formatTaskStreamItem,
+  taskLiveStreamKey,
+  taskStreamKey,
+} from "../../../lib/client/taskStreamPreview";
 
 describe("tasks page layout", () => {
   it("keeps task action buttons on one line with enough action-column width", () => {
@@ -41,5 +45,21 @@ describe("tasks page layout", () => {
       primary: "主角",
       secondary: "人物资产",
     });
+  });
+
+  it("regression: 终态任务不订阅同一对象的当前流式预览（20260702-task-stream-idempotency.md）", () => {
+    const failed = {
+      type: "chapter_writing",
+      state: "failed",
+      relatedObject: { kind: "chapter", id: "chp_1" },
+    };
+    const running = {
+      ...failed,
+      state: "running",
+    };
+
+    expect(taskStreamKey(failed, "p1")).toBe("chapter:chp_1");
+    expect(taskLiveStreamKey(failed, "p1")).toBeNull();
+    expect(taskLiveStreamKey(running, "p1")).toBe("chapter:chp_1");
   });
 });
