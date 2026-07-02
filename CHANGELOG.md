@@ -2,9 +2,10 @@
 
 ## 2026-07-02
 
-- 修复故事设定圣经生成被局部 4096 token 上限和巨型视觉风格包共同截断的问题：`story_bible_generation` 不再为故事圣经传入任务级 `maxOutputTokens`，改由统一 LLM policy/provider 能力承担上限；故事圣经 prompt 只注入小说叙事题材包，不再把 `style-realpeople-modern-city` 等完整视觉生产手册拼入 system prompt。分章大纲、章节正文和记忆提取的既有局部预算保持不变。设计见 `docs/designs/2026-07-02-story-bible-prompt-budget-design.md`，修复记录见 `docs/fixlog/20260702-故事圣经生成局部上限与视觉包膨胀.md`。
+- 修复小说长文本生成被局部 token 上限和巨型视觉风格包共同截断的问题：`story_bible_generation`、`chapter_outline_generation`、`chapter_writing`、章节长度返修和章节记忆提取不再传入 4096/5696/32768 等任务级 `maxOutputTokens`，改由统一 LLM policy/provider 能力承担上限；小说长文本 prompt 只注入小说叙事题材包，不再把 `style-realpeople-modern-city` 等完整视觉生产手册拼入 system prompt。设计见 `docs/designs/2026-07-02-story-bible-prompt-budget-design.md`，修复记录见 `docs/fixlog/20260702-故事圣经生成局部上限与视觉包膨胀.md`。
 - 衍生资产分析迁入确定性任务入口：`creative_document_generation` 新增 `derived_assets` 目标，制作页资产面板出现「分析衍生资产」一键按钮（有基础资产且本集无衍生资产时显示），后台任务以 `/derive-assets` 强制激活技能、写守卫只放行挂到目标集的衍生资产写入，完成判定支持「写入≥1 条」与「技能显式声明无需衍生资产」两种合法形态；derive-assets SKILL.md 写入契约补 `scriptEpisodeId`（聊天路径写入同样开始建立本集链接）。新增全链路集成回归（真实任务中心 + 真实技能会话 + 真实守卫写路径，仅 LLM 脚本化）与 FlowGuard 误触发契约测试（后台任务文案不得命中要求其他技能的守护规则）。设计见 `docs/designs/2026-07-01-技能工作流确定性入口迁移评估.md`（方案 A），修复记录见 `docs/fixlog/20260702-衍生资产确定性任务入口.md`。
 - 修复视频轨道提示词入队缺关键帧预检、成批产出注定失败任务的问题（audit 中同错误 18 连发）：`resolveObjectPrompt` 的 video_track 依赖闭包新增关键帧预检，`first_frame`/`wan_2_6_single_image` 缺首帧、`first_last_frame` 缺任一帧时在入队时即以中文原因拒绝（`video_track_first_frame_missing`/`video_track_keyframes_missing`），不再创建死任务；worker 起跑复用同一检查，覆盖入队后图片被删除的窗口；`multi_reference`/`seedance_2` 等不消费关键帧的格式不受影响。修复记录见 `docs/fixlog/20260702-视频轨道提示词入队预检缺失.md`。
+- 修复一键入口菜单「拉取最新 main」在本地有未提交修改且远端 main 也有新提交时直接报错、无法同步的问题：`pullLatestMain` 现在会先把未提交修改自动提交到当前分支，再走既有的 `alignMainWithOrigin` 分叉隔离机制同步 main（若提交落在 main 上导致领先 origin，会像既有逻辑一样把它安全搬到 recovery 分支）。修复记录见 `docs/fixlog/20260702-拉取main时未提交修改导致同步失败.md`。
 
 ## 2026-06-29
 

@@ -541,24 +541,45 @@ async function startDesktop() {
   }
 }
 
-function pullLatestMain() {
+export function pullLatestMain({ rootDir = ROOT_DIR, log = console.log } = {}) {
   requireCommand("git", "Install Git.");
-  if (hasWorkingTreeChanges()) {
-    throw new Error("You have uncommitted changes. Commit or stash them before pulling main.");
+  const runGit = (args, options = {}) => run("git", args, { ...options, cwd: rootDir });
+  const captureGit = (args) => runGit(args, { capture: true }).stdout.trim();
+
+  // Local edits must not block syncing main: commit them on whatever branch is
+  // currently checked out (feature branch or main) before switching, so a
+  // concurrent remote update on main never collides with unfinished local work.
+  if (captureGit(["status", "--porcelain"]).length > 0) {
+    runGit(["add", "-A"]);
+    const normalized = normalizeTrackedTextFileLineEndings({ rootDir });
+    if (normalized.length) {
+      log(`Normalized repository line endings: ${normalized.length} file(s)`);
+      runGit(["add", "-A"]);
+    }
+    const hasStaged = runGit(["diff", "--cached", "--quiet"], { allowFailure: true }).status !== 0;
+    if (hasStaged) {
+      const message = `chore: autosave before pull-main (${hostSlug()} ${timestamp()})`;
+      runGit(["commit", "-m", message]);
+      log(`Uncommitted changes were auto-committed so pull-main can proceed safely: ${message}`);
+    }
   }
 
-  git(["fetch", "--prune", "origin"]);
-  git(["switch", "main"]);
-  const before = capture("git", ["rev-parse", "HEAD"]);
-  alignMainWithOrigin();
-  const after = capture("git", ["rev-parse", "HEAD"]);
+  runGit(["fetch", "--prune", "origin"]);
+  runGit(["switch", "main"]);
+  const before = captureGit(["rev-parse", "HEAD"]);
+  // If the autosave commit above landed on main, alignMainWithOrigin already
+  // quarantines any local-only main commits onto a recovery branch before
+  // resetting main to origin/main — the same safety net divergent local main
+  // commits get, so autosaved WIP is never silently discarded.
+  alignMainWithOrigin({ rootDir, log });
+  const after = captureGit(["rev-parse", "HEAD"]);
 
   const lockChanged =
-    run("git", ["diff", "--quiet", before, after, "--", "pnpm-lock.yaml"], {
+    runGit(["diff", "--quiet", before, after, "--", "pnpm-lock.yaml"], {
       allowFailure: true,
     }).status !== 0;
   const packagesChanged =
-    run("git", ["diff", "--quiet", before, after, "--", "packages"], {
+    runGit(["diff", "--quiet", before, after, "--", "packages"], {
       allowFailure: true,
     }).status !== 0;
 

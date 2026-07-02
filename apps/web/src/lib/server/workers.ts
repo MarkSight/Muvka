@@ -79,7 +79,7 @@ import {
   chapterRewriteSourceExcerpt,
   isChapterLengthOutsideTarget,
   memoryDeltaOutputTokenBudget,
-  novelStoryBiblePromptStyleIds,
+  novelNarrativePromptStyleIds,
   parseJsonArrayWithSchema,
   parseJsonObjectWithSchema,
   storyBibleOutputTokenBudget,
@@ -463,7 +463,7 @@ async function runStoryBibleGeneration(
     const system = composeSystem(
       "novel-story-bible",
       BIBLE_FALLBACK_SYSTEM,
-      storyBiblePromptStyleIds(db, novel.projectId, novel.styleId),
+      novelPromptStyleIds(db, novel.projectId, novel.styleId),
     );
     const setup = (novel.setup ?? {}) as Record<string, unknown>;
     const targetChapters = Number(setup.targetChapters) || 12;
@@ -589,6 +589,7 @@ async function runChapterOutlineGeneration(
     OUTLINE_FALLBACK_SYSTEM,
     novelPromptStyleIds(db, novel.projectId, novel.styleId),
   );
+  const maxOutputTokens = chapterOutlineOutputTokenBudget(target);
   const continuation = append
     ? `\n\n已写到的章节（请在其之后继续，不要重复）：\n${chapterContextSoFar(db, novelId)}\n\n请从第 ${
         baseIndex + 1
@@ -610,7 +611,7 @@ async function runChapterOutlineGeneration(
         tools: [],
         model: model ?? undefined,
         purpose: "structured_generation",
-        maxOutputTokens: chapterOutlineOutputTokenBudget(target),
+        ...(maxOutputTokens ? { maxOutputTokens } : {}),
         abortSignal: signal,
       },
       generationHandlers(
@@ -642,7 +643,7 @@ async function runChapterOutlineGeneration(
         tools: [],
         model: model ?? undefined,
         purpose: "structured_repair",
-        maxOutputTokens: chapterOutlineOutputTokenBudget(target),
+        ...(maxOutputTokens ? { maxOutputTokens } : {}),
         abortSignal: signal,
       });
       outlines = parseJsonArrayWithSchema(repaired.text, ChapterOutlineSchema, "chapter outline");
@@ -761,6 +762,7 @@ async function runChapterWriting(
       WRITER_FALLBACK_SYSTEM,
       novelPromptStyleIds(db, novel.projectId, novel.styleId),
     );
+    const maxOutputTokens = chapterOutputTokenBudget(targetWords);
     const chapterPrompt = [
       bibleBlock,
       memoryBlock,
@@ -785,7 +787,7 @@ async function runChapterWriting(
         tools: [],
         model: model ?? undefined,
         purpose: "worker_text",
-        maxOutputTokens: chapterOutputTokenBudget(targetWords),
+        ...(maxOutputTokens ? { maxOutputTokens } : {}),
         abortSignal: signal,
       },
       generationHandlers(generationStream, task.projectId, streamKey),
@@ -811,7 +813,7 @@ async function runChapterWriting(
           tools: [],
           model: model ?? undefined,
           purpose: "worker_text",
-          maxOutputTokens: chapterOutputTokenBudget(targetWords),
+          ...(maxOutputTokens ? { maxOutputTokens } : {}),
           abortSignal: signal,
         },
         generationHandlers(generationStream, task.projectId, streamKey),
@@ -825,6 +827,7 @@ async function runChapterWriting(
     // Structured memory delta — only for a forward (new) chapter.
     let summary = chapter.summary;
     if (isForward) {
+      const memoryMaxOutputTokens = memoryDeltaOutputTokenBudget();
       const deltaResp = await llm.call({
         system: MEMORY_DELTA_SYSTEM,
         messages: [
@@ -838,7 +841,7 @@ async function runChapterWriting(
         tools: [],
         model: model ?? undefined,
         purpose: "structured_generation",
-        maxOutputTokens: memoryDeltaOutputTokenBudget(),
+        ...(memoryMaxOutputTokens ? { maxOutputTokens: memoryMaxOutputTokens } : {}),
         abortSignal: signal,
       });
       const delta = parseMemoryDelta(deltaResp.text);
@@ -970,28 +973,11 @@ function novelPromptStyleIds(
   legacyNovelStyleId = "",
 ): string[] {
   const project = db
-    .select({ genre: projects.genre, artStyle: projects.artStyle })
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .get();
-  return [
-    project?.genre ? `genre-${project.genre.replaceAll("_", "-")}` : "",
-    ...artStyleSkillCandidates(project?.artStyle ?? ""),
-    legacyNovelStyleId,
-  ].filter(Boolean);
-}
-
-function storyBiblePromptStyleIds(
-  db: MarkArtLandDb,
-  projectId: string,
-  legacyNovelStyleId = "",
-): string[] {
-  const project = db
     .select({ genre: projects.genre })
     .from(projects)
     .where(eq(projects.id, projectId))
     .get();
-  return novelStoryBiblePromptStyleIds(project?.genre, legacyNovelStyleId);
+  return novelNarrativePromptStyleIds(project?.genre, legacyNovelStyleId);
 }
 
 function projectNovelParameters(db: MarkArtLandDb, projectId: string): Record<string, string> {
@@ -1015,13 +1001,6 @@ function projectNovelParameters(db: MarkArtLandDb, projectId: string): Record<st
         directorStyleId: project.directorStyleId ?? "",
       }
     : {};
-}
-
-function artStyleSkillCandidates(artStyle: string): string[] {
-  if (!artStyle) return [];
-  const normalized = artStyle.replaceAll("_", "-");
-  const spacedFamily = normalized.replace(/^2d-/, "2-d-").replace(/^3d-/, "3-d-");
-  return [...new Set([`style-${spacedFamily}`, `style-${normalized}`])];
 }
 
 function upsertBible(

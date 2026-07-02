@@ -7,7 +7,7 @@ import {
   chapterRewriteSourceExcerpt,
   isChapterLengthOutsideTarget,
   memoryDeltaOutputTokenBudget,
-  novelStoryBiblePromptStyleIds,
+  novelNarrativePromptStyleIds,
   parseJsonArrayWithSchema,
   parseJsonObjectWithSchema,
   storyBibleOutputTokenBudget,
@@ -45,28 +45,24 @@ describe("novel generation helpers", () => {
     expect(isChapterLengthOutsideTarget("x".repeat(2500), 2500)).toBe(false);
   });
 
-  it("derives bounded output budgets from long-text task size", () => {
-    expect(chapterOutputTokenBudget(2000)).toBeGreaterThan(2000);
-    expect(chapterOutputTokenBudget(2000)).toBeLessThan(7000);
-    expect(chapterOutputTokenBudget(100000)).toBe(32768);
-    expect(chapterOutlineOutputTokenBudget(200)).toBe(32768);
-    expect(memoryDeltaOutputTokenBudget()).toBe(4096);
-  });
-
-  it("regression: 故事圣经生成不再设置局部输出 token 上限（20260702-故事圣经生成局部上限与视觉包膨胀.md）", () => {
+  it("regression: 小说长文本任务不再设置局部输出 token 上限（20260702-故事圣经生成局部上限与视觉包膨胀.md）", () => {
+    expect(chapterOutputTokenBudget(2000)).toBeUndefined();
+    expect(chapterOutputTokenBudget(100000)).toBeUndefined();
+    expect(chapterOutlineOutputTokenBudget(200)).toBeUndefined();
+    expect(memoryDeltaOutputTokenBudget()).toBeUndefined();
     expect(storyBibleOutputTokenBudget(5)).toBeUndefined();
     expect(storyBibleOutputTokenBudget(200)).toBeUndefined();
   });
 
-  it("regression: 故事圣经只注入小说叙事包而不注入视觉风格包（20260702-故事圣经生成局部上限与视觉包膨胀.md）", () => {
-    expect(novelStoryBiblePromptStyleIds("horror_supernatural")).toEqual([
+  it("regression: 小说长文本只注入叙事包而不注入视觉风格包（20260702-故事圣经生成局部上限与视觉包膨胀.md）", () => {
+    expect(novelNarrativePromptStyleIds("horror_supernatural")).toEqual([
       "genre-horror-supernatural",
     ]);
-    expect(novelStoryBiblePromptStyleIds("horror_supernatural", "novel-custom-style")).toEqual([
+    expect(novelNarrativePromptStyleIds("horror_supernatural", "novel-custom-style")).toEqual([
       "genre-horror-supernatural",
       "novel-custom-style",
     ]);
-    expect(novelStoryBiblePromptStyleIds("realpeople_modern_city")).not.toContain(
+    expect(novelNarrativePromptStyleIds("realpeople_modern_city")).not.toContain(
       "style-realpeople-modern-city",
     );
   });

@@ -34,9 +34,9 @@ export function buildChapterRewriteInstruction(content: string, targetWords: num
   ].join("\n");
 }
 
-export function chapterOutputTokenBudget(targetWords: number): number {
-  const { max } = targetWordRange(targetWords);
-  return Math.max(1024, Math.min(32768, Math.ceil(max * 2.2 + 768)));
+export function chapterOutputTokenBudget(targetWords: number): number | undefined {
+  void targetWords;
+  return undefined;
 }
 
 export function chapterRewriteSourceExcerpt(content: string, targetWords: number): string {
@@ -52,25 +52,28 @@ export function chapterRewriteSourceExcerpt(content: string, targetWords: number
   ].join("\n\n");
 }
 
-export function storyBibleOutputTokenBudget(targetChapters: number): number | undefined {
-  void targetChapters;
+export function novelLongTextOutputTokenBudget(sizeHint: number): number | undefined {
+  void sizeHint;
   return undefined;
 }
 
-export function novelStoryBiblePromptStyleIds(
+export function novelNarrativePromptStyleIds(
   genre: string | undefined | null,
   legacyNovelStyleId = "",
 ): string[] {
   return [genre ? `genre-${genre.replaceAll("_", "-")}` : "", legacyNovelStyleId].filter(Boolean);
 }
 
-export function chapterOutlineOutputTokenBudget(chapterCount: number): number {
-  const count = Number.isFinite(chapterCount) && chapterCount > 0 ? Math.round(chapterCount) : 12;
-  return Math.max(2048, Math.min(32768, 768 + count * 180));
+export function storyBibleOutputTokenBudget(targetChapters: number): number | undefined {
+  return novelLongTextOutputTokenBudget(targetChapters);
 }
 
-export function memoryDeltaOutputTokenBudget(): number {
-  return 4096;
+export function chapterOutlineOutputTokenBudget(chapterCount: number): number | undefined {
+  return novelLongTextOutputTokenBudget(chapterCount);
+}
+
+export function memoryDeltaOutputTokenBudget(): number | undefined {
+  return novelLongTextOutputTokenBudget(1);
 }
 
 function targetWordRange(targetWords: number): { min: number; max: number } {
