@@ -21,6 +21,7 @@ export const CreativeDocumentTarget = z.enum([
   "episode_script",
   "shooting_plan",
   "storyboard_table",
+  "derived_assets",
 ]);
 export type CreativeDocumentTarget = z.infer<typeof CreativeDocumentTarget>;
 
@@ -28,6 +29,13 @@ export interface EnqueueCreativeDocumentInput {
   target: CreativeDocumentTarget;
   episodeId?: string;
 }
+
+/**
+ * derive-assets 技能的「本集无需衍生」显式声明短语。SKILL.md 与后台任务指令都
+ * 以它为硬契约：0 次写入 + 该声明 = 合法完成；0 次写入 + 无声明 = 任务失败
+ *（generated_content_missing）。packages/skills 侧有 contract 测试钉住该短语。
+ */
+export const DERIVED_ASSETS_NONE_DECLARATION = "无需衍生资产";
 
 export class CreativeDocumentTaskError extends Error {
   constructor(
@@ -107,18 +115,18 @@ export async function runCreativeDocumentGeneration(
   assertCreativeDocumentPrerequisites(db, task.projectId, resolved);
   if (!isCreativeDocumentEmpty(db, task.projectId, resolved)) return;
 
-  await runSkill({
+  const skillOutcome = await runSkill({
     projectId: task.projectId,
     taskId: task.id,
     skill: resolved.skill,
     task: resolved.task,
     signal,
     episodeId: resolved.episodeId,
-    writeGuard: (kind, data) =>
-      creativeDocumentWriteGuard(db, task.projectId, resolved, kind, data),
+    writeGuard: (kind, data, action) =>
+      creativeDocumentWriteGuard(db, task.projectId, resolved, kind, data, action),
   });
 
-  if (!isCreativeDocumentComplete(db, task.projectId, resolved)) {
+  if (!isCreativeDocumentComplete(db, task.projectId, resolved, skillOutcome)) {
     throw new CreativeDocumentTaskError("generated_content_missing", 500);
   }
 }
@@ -193,6 +201,23 @@ function resolveCreativeDocumentTarget(
       skill: "director-plan",
       task: `为 EP${episode.episode} 生成并保存导演计划。只处理 scriptEpisodeId=${episode.id}。`,
       description: `生成 EP${episode.episode} 导演计划`,
+    };
+  }
+  if (input.target === "derived_assets") {
+    return {
+      target: input.target,
+      episodeId: episode.id,
+      episodeNumber: episode.episode,
+      relatedObject: { kind: "episode_derived_assets", id: episode.id },
+      skill: "derive-assets",
+      // 文案刻意不出现「导演」「拍摄计划」「分镜表」等词——FlowGuard 按 turn 文本
+      // 正则匹配规则，误触会在后台任务中途注入无关技能指令（契约测试钉住）。
+      task: [
+        `为 EP${episode.episode} 执行衍生资产分析：以⑦衍生资产预划清单为硬约束逐条落地。`,
+        `只处理 scriptEpisodeId=${episode.id}；每次 write_project_state（kind="derived_assets"）的 data 必须同时携带 scriptEpisodeId="${episode.id}" 与 baseAssetId。`,
+        `若预划清单为空或明确声明无需衍生，不要写入任何内容，直接返回"${DERIVED_ASSETS_NONE_DECLARATION}"。`,
+      ].join(""),
+      description: `分析 EP${episode.episode} 衍生资产`,
     };
   }
   return {
@@ -301,6 +326,28 @@ function assertCreativeDocumentPrerequisites(
       throw new CreativeDocumentTaskError("episode_assets_required", 409);
     }
   }
+  if (target.target === "derived_assets") {
+    // 技能以导演计划⑦预划清单为硬约束，且写入需要按 baseAssetId 挂到本集
+    // 已链接的基础资产上——两者缺一都会产出幽灵任务，入队时直接 409。
+    if (!episodeWorkspaceContent(db, projectId, episode.id, "shooting_plan")) {
+      throw new CreativeDocumentTaskError("shooting_plan_required", 409);
+    }
+    if (
+      !db
+        .select({ id: scriptEpisodeAssets.id })
+        .from(scriptEpisodeAssets)
+        .where(
+          and(
+            eq(scriptEpisodeAssets.projectId, projectId),
+            eq(scriptEpisodeAssets.scriptEpisodeId, episode.id),
+            eq(scriptEpisodeAssets.assetKind, "asset"),
+          ),
+        )
+        .get()
+    ) {
+      throw new CreativeDocumentTaskError("episode_assets_required", 409);
+    }
+  }
 }
 
 function isCreativeDocumentEmpty(
@@ -318,6 +365,8 @@ function isCreativeDocumentEmpty(
       return !episodeWorkspaceContent(db, projectId, target.episodeId, "shooting_plan");
     case "storyboard_table":
       return storyboardCount(db, projectId, target.episodeId) === 0;
+    case "derived_assets":
+      return episodeDerivedAssetLinkCount(db, projectId, target.episodeId) === 0;
   }
 }
 
@@ -325,7 +374,17 @@ function isCreativeDocumentComplete(
   db: MarkArtLandDb,
   projectId: string,
   target: ResolvedCreativeDocumentTarget,
+  skillOutcome?: unknown,
 ): boolean {
+  if (target.target === "derived_assets") {
+    // 三分支完成契约：写入 ≥1 条并挂到本集 → 完成；0 写入但技能按 SKILL.md
+    // 契约显式返回"无需衍生资产" → 合法完成；0 写入且无声明 → 未完成（由调用
+    // 方抛 generated_content_missing，防止模型只分析不写入还谎称完成）。
+    if (episodeDerivedAssetLinkCount(db, projectId, target.episodeId) > 0) return true;
+    return (
+      typeof skillOutcome === "string" && skillOutcome.includes(DERIVED_ASSETS_NONE_DECLARATION)
+    );
+  }
   if (target.target !== "storyboard_table") {
     return !isCreativeDocumentEmpty(db, projectId, target);
   }
@@ -341,8 +400,18 @@ function creativeDocumentWriteGuard(
   target: ResolvedCreativeDocumentTarget,
   kind: string,
   data: Record<string, unknown>,
+  action?: string,
 ): string | null {
   const dataEpisodeId = typeof data.scriptEpisodeId === "string" ? data.scriptEpisodeId : undefined;
+  if (target.target === "derived_assets") {
+    // 只放行挂到目标集的衍生资产写入；delete 不属于首次生成语义，一律拒绝。
+    // data 缺 scriptEpisodeId 也拒绝——写路径靠它建立本集链接（scriptEpisodeAssets），
+    // 漏掉会产出游离行，完成校验也数不到。
+    if (kind === "derived_assets" && action !== "delete" && dataEpisodeId === target.episodeId) {
+      return null;
+    }
+    return "background_generation_write_out_of_scope";
+  }
   if (target.target === "skeleton" && kind === "script_workspace" && data.kind === "skeleton") {
     return workspaceContent(db, projectId, "skeleton") ? "content_exists" : null;
   }
@@ -442,6 +511,26 @@ function episodeWorkspaceContent(
       .get()
       ?.content.trim() ?? ""
   );
+}
+
+/** 本集已链接的衍生资产条数（写路径在带 scriptEpisodeId 写入时自动建链）。 */
+function episodeDerivedAssetLinkCount(
+  db: MarkArtLandDb,
+  projectId: string,
+  episodeId: string | undefined,
+): number {
+  if (!episodeId) return 0;
+  return db
+    .select({ id: scriptEpisodeAssets.id })
+    .from(scriptEpisodeAssets)
+    .where(
+      and(
+        eq(scriptEpisodeAssets.projectId, projectId),
+        eq(scriptEpisodeAssets.scriptEpisodeId, episodeId),
+        eq(scriptEpisodeAssets.assetKind, "derived_asset"),
+      ),
+    )
+    .all().length;
 }
 
 function storyboardCount(

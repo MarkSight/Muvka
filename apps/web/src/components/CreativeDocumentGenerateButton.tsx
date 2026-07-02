@@ -16,7 +16,8 @@ export type CreativeDocumentTarget =
   | "strategy"
   | "episode_script"
   | "shooting_plan"
-  | "storyboard_table";
+  | "storyboard_table"
+  | "derived_assets";
 
 export function CreativeDocumentGenerateButton({
   projectId,

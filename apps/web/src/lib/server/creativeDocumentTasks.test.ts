@@ -1,8 +1,10 @@
 import { join } from "node:path";
 import {
+  assets,
   chapterEvents,
   chapters,
   createDb,
+  derivedAssets,
   episodeProductionWorkspaces,
   novels,
   projects,
@@ -21,6 +23,7 @@ import {
   enqueueCreativeDocumentGeneration,
   runCreativeDocumentGeneration,
 } from "./creativeDocumentTasks";
+import { flowGuardRules } from "./flowGuardConfig";
 
 function makeDb() {
   const db = createDb(":memory:");
@@ -290,6 +293,277 @@ describe("creative document task contract", () => {
             })
             .run();
         },
+      ),
+    ).rejects.toMatchObject({ code: "generated_content_missing" });
+  });
+});
+
+describe("regression: 衍生资产分析只能靠聊天代理自觉走技能，无确定性入口（20260702-衍生资产确定性任务入口）", () => {
+  /** 一集（剧本+导演计划）+ 一个已链接的基础资产：衍生资产分析的最小前置现场。 */
+  function makeDerivedFixture(db: ReturnType<typeof makeDb>) {
+    insertEpisode(db, "sep_1", 1, "主角进入车站并发现目标。");
+    db.insert(episodeProductionWorkspaces)
+      .values({
+        id: "epw_plan",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        kind: "shooting_plan",
+        content: "⑦衍生资产预划：林岚·夜行装",
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "林岚",
+        description: "调查员",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(scriptEpisodeAssets)
+      .values({
+        id: "sea_base",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        assetId: "ast_1",
+        assetKind: "asset",
+        createdAt: 1,
+      })
+      .run();
+  }
+
+  /** 模拟 agent 写路径落库：衍生行 + 本集链接（写路径带 scriptEpisodeId 时自动建链）。 */
+  function writeDerivedRow(db: ReturnType<typeof makeDb>, id: string) {
+    db.insert(derivedAssets)
+      .values({
+        id,
+        projectId: "prj_1",
+        baseAssetId: "ast_1",
+        kind: "outfit",
+        name: "夜行装",
+        prompt: "深色紧身夜行服 · 黑色兜帽",
+        usageScenario: "",
+        createdAt: 1,
+      })
+      .run();
+    db.insert(scriptEpisodeAssets)
+      .values({
+        id: `sea_${id}`,
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        assetId: id,
+        assetKind: "derived_asset",
+        createdAt: 1,
+      })
+      .run();
+  }
+
+  it("入队指名 derive-assets 技能并复用活动任务，payload 指令钉住集号与声明短语", () => {
+    const db = makeDb();
+    makeDerivedFixture(db);
+    const center = new TaskCenter(db);
+
+    const first = enqueueCreativeDocumentGeneration(db, center, "prj_1", {
+      target: "derived_assets",
+      episodeId: "sep_1",
+    });
+    const second = enqueueCreativeDocumentGeneration(db, center, "prj_1", {
+      target: "derived_assets",
+      episodeId: "sep_1",
+    });
+
+    expect(first.task).toMatchObject({
+      type: "creative_document_generation",
+      state: "pending",
+      maxRetries: 0,
+      relatedObject: { kind: "episode_derived_assets", id: "sep_1" },
+      payload: { target: "derived_assets", skill: "derive-assets", episodeId: "sep_1" },
+    });
+    expect(String(first.task.payload?.task)).toContain("scriptEpisodeId=sep_1");
+    expect(String(first.task.payload?.task)).toContain("无需衍生资产");
+    expect(second).toMatchObject({ reused: true, task: { id: first.task.id } });
+  });
+
+  it("前置缺失逐条 409：剧本为空 / 缺导演计划 / 缺本集基础资产 / 集不存在 404", () => {
+    const missingEpisode = makeDb();
+    expect(() =>
+      enqueueCreativeDocumentGeneration(missingEpisode, new TaskCenter(missingEpisode), "prj_1", {
+        target: "derived_assets",
+        episodeId: "sep_missing",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "episode_not_found", status: 404 }) as Error);
+
+    const emptyScript = makeDb();
+    insertEpisode(emptyScript, "sep_1", 1, "");
+    expect(() =>
+      enqueueCreativeDocumentGeneration(emptyScript, new TaskCenter(emptyScript), "prj_1", {
+        target: "derived_assets",
+        episodeId: "sep_1",
+      }),
+    ).toThrowError(
+      expect.objectContaining({ code: "episode_script_required", status: 409 }) as Error,
+    );
+
+    const noPlan = makeDb();
+    insertEpisode(noPlan, "sep_1", 1, "script");
+    expect(() =>
+      enqueueCreativeDocumentGeneration(noPlan, new TaskCenter(noPlan), "prj_1", {
+        target: "derived_assets",
+        episodeId: "sep_1",
+      }),
+    ).toThrowError(
+      expect.objectContaining({ code: "shooting_plan_required", status: 409 }) as Error,
+    );
+
+    const noAssets = makeDb();
+    insertEpisode(noAssets, "sep_1", 1, "script");
+    noAssets
+      .insert(episodeProductionWorkspaces)
+      .values({
+        id: "epw_plan",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        kind: "shooting_plan",
+        content: "plan",
+        updatedAt: 1,
+      })
+      .run();
+    expect(() =>
+      enqueueCreativeDocumentGeneration(noAssets, new TaskCenter(noAssets), "prj_1", {
+        target: "derived_assets",
+        episodeId: "sep_1",
+      }),
+    ).toThrowError(
+      expect.objectContaining({ code: "episode_assets_required", status: 409 }) as Error,
+    );
+  });
+
+  it("本集已有衍生资产链接时拒绝重复首次生成（content_exists）", () => {
+    const db = makeDb();
+    makeDerivedFixture(db);
+    writeDerivedRow(db, "dst_1");
+
+    expect(() =>
+      enqueueCreativeDocumentGeneration(db, new TaskCenter(db), "prj_1", {
+        target: "derived_assets",
+        episodeId: "sep_1",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "content_exists", status: 409 }) as Error);
+  });
+
+  it("写守卫只放行挂到目标集的衍生资产写入，delete/越权/漏集号一律拒绝", async () => {
+    const db = makeDb();
+    makeDerivedFixture(db);
+    const result = enqueueCreativeDocumentGeneration(db, new TaskCenter(db), "prj_1", {
+      target: "derived_assets",
+      episodeId: "sep_1",
+    });
+
+    await runCreativeDocumentGeneration(
+      db,
+      result.task,
+      new AbortController().signal,
+      async ({ writeGuard }) => {
+        expect(
+          writeGuard(
+            "derived_assets",
+            { scriptEpisodeId: "sep_1", baseAssetId: "ast_1" },
+            "create",
+          ),
+        ).toBeNull();
+        expect(
+          writeGuard("derived_assets", { scriptEpisodeId: "sep_1", ids: ["dst_x"] }, "delete"),
+        ).toBe("background_generation_write_out_of_scope");
+        expect(
+          writeGuard(
+            "derived_assets",
+            { scriptEpisodeId: "sep_2", baseAssetId: "ast_1" },
+            "create",
+          ),
+        ).toBe("background_generation_write_out_of_scope");
+        expect(writeGuard("derived_assets", { baseAssetId: "ast_1" }, "create")).toBe(
+          "background_generation_write_out_of_scope",
+        );
+        expect(writeGuard("script_workspace", { kind: "skeleton" })).toBe(
+          "background_generation_write_out_of_scope",
+        );
+        writeDerivedRow(db, "dst_1");
+        return "已完成衍生资产写入，共 1 条";
+      },
+    );
+
+    expect(db.select().from(derivedAssets).all()).toHaveLength(1);
+  });
+
+  it("0 写入但技能按契约声明「无需衍生资产」时任务合法完成", async () => {
+    const db = makeDb();
+    makeDerivedFixture(db);
+    const result = enqueueCreativeDocumentGeneration(db, new TaskCenter(db), "prj_1", {
+      target: "derived_assets",
+      episodeId: "sep_1",
+    });
+
+    await expect(
+      runCreativeDocumentGeneration(
+        db,
+        result.task,
+        new AbortController().signal,
+        async () => "无需衍生资产",
+      ),
+    ).resolves.toBeUndefined();
+    expect(db.select().from(derivedAssets).all()).toHaveLength(0);
+  });
+
+  it("契约：每类后台任务文案若命中 FlowGuard 规则，该规则必须以本任务技能为满足条件（防误触发注入无关技能指令）", () => {
+    const db = makeDb();
+    insertWorkspace(db, "skeleton", "");
+    makeDerivedFixture(db);
+    insertEpisode(db, "sep_2", 2, "第二集剧本");
+    const center = new TaskCenter(db);
+
+    const tasks = [
+      enqueueCreativeDocumentGeneration(db, center, "prj_1", { target: "skeleton" }).task,
+      enqueueCreativeDocumentGeneration(db, center, "prj_1", {
+        target: "shooting_plan",
+        episodeId: "sep_2",
+      }).task,
+      enqueueCreativeDocumentGeneration(db, center, "prj_1", {
+        target: "derived_assets",
+        episodeId: "sep_1",
+      }).task,
+    ];
+
+    for (const task of tasks) {
+      const skill = String(task.payload?.skill);
+      const turnText = `/${skill} ${String(task.payload?.task)}`;
+      for (const rule of flowGuardRules) {
+        if (!rule.when.userTextPattern || !rule.requireAnySkill) continue;
+        if (!new RegExp(rule.when.userTextPattern).test(turnText)) continue;
+        expect(
+          rule.requireAnySkill,
+          `${skill} 的任务文案命中 ${rule.id}，但该规则不接受本技能，会在后台任务中途注入无关指令`,
+        ).toContain(skill);
+      }
+    }
+  });
+
+  it("0 写入且无声明时不得声称完成（generated_content_missing）", async () => {
+    const db = makeDb();
+    makeDerivedFixture(db);
+    const result = enqueueCreativeDocumentGeneration(db, new TaskCenter(db), "prj_1", {
+      target: "derived_assets",
+      episodeId: "sep_1",
+    });
+
+    await expect(
+      runCreativeDocumentGeneration(
+        db,
+        result.task,
+        new AbortController().signal,
+        async () => "分析完成，本集建议若干衍生资产。",
       ),
     ).rejects.toMatchObject({ code: "generated_content_missing" });
   });

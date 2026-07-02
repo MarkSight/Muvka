@@ -601,6 +601,9 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
           sceneNo: 1,
           order: 0,
           videoDesc: { visual: "入口", characterAction: "进入" },
+          // first_frame 模型的关键帧闭包预检要求首个成员已有分镜图片
+          //（20260702-视频轨道提示词入队预检）
+          imagePath: "objects/sb_1.png",
           createdAt: 1,
           updatedAt: 1,
         },
@@ -801,5 +804,147 @@ describe("regression: 单发提示词违约整任务硬失败，无修复轮（2
 
     await runObjectPromptGeneration(db, result.task, async () => undefined);
     expect(llmCall).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("regression: 视频轨道提示词入队无关键帧预检，成批死任务（20260702-视频轨道提示词入队预检）", () => {
+  /** 一集 + 两个有序分镜 + 一条轨道；关键帧图片与模型可按分支配置。 */
+  function makeTrackFixture(opts: {
+    model: string;
+    firstImagePath?: string | null;
+    lastImagePath?: string | null;
+    trackStoryboardImagePath?: string | null;
+    trackLastFrameImagePath?: string | null;
+  }) {
+    const db = makeDb();
+    insertEpisode(db);
+    db.insert(storyboards)
+      .values([
+        {
+          id: "sb_1",
+          projectId: "prj_1",
+          scriptEpisodeId: "sep_1",
+          sceneNo: 1,
+          order: 0,
+          videoDesc: { visual: "入口", characterAction: "进入" },
+          imagePath: opts.firstImagePath ?? null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "sb_2",
+          projectId: "prj_1",
+          scriptEpisodeId: "sep_1",
+          sceneNo: 1,
+          order: 1,
+          videoDesc: { visual: "大厅", characterAction: "停下" },
+          imagePath: opts.lastImagePath ?? null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ])
+      .run();
+    db.insert(videoTracks)
+      .values({
+        id: "trk_1",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        order: 0,
+        model: opts.model,
+        storyboardImagePath: opts.trackStoryboardImagePath ?? null,
+        lastFrameImagePath: opts.trackLastFrameImagePath ?? null,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(videoTrackStoryboards)
+      .values([
+        { id: "vts_1", projectId: "prj_1", videoTrackId: "trk_1", storyboardId: "sb_1", order: 0 },
+        { id: "vts_2", projectId: "prj_1", videoTrackId: "trk_1", storyboardId: "sb_2", order: 1 },
+      ])
+      .run();
+    return db;
+  }
+
+  it("first_frame 模型缺首帧图片时入队被拒绝，不创建注定失败的任务", () => {
+    const db = makeTrackFixture({ model: "generic-video::first-frame-default" });
+    const center = new TaskCenter(db);
+
+    expect(() =>
+      enqueueObjectPromptGeneration(db, center, "prj_1", {
+        target: { kind: "video_track", id: "trk_1" },
+        mode: "generate",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "video_track_first_frame_missing" }) as Error);
+    expect(center.list("prj_1", ["pending", "running"])).toHaveLength(0);
+  });
+
+  it("首帧来自轨道回退字段（storyboardImagePath）时照常入队", () => {
+    const db = makeTrackFixture({
+      model: "generic-video::first-frame-default",
+      trackStoryboardImagePath: "objects/legacy-first.png",
+    });
+    const center = new TaskCenter(db);
+
+    const result = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "video_track", id: "trk_1" },
+      mode: "generate",
+    });
+    expect(result.task.type).toBe("prompt_generation");
+  });
+
+  it("不消费关键帧的格式（seedance_2）缺图不拦截", () => {
+    const db = makeTrackFixture({ model: "generic-video::seedance-2-0" });
+    const center = new TaskCenter(db);
+
+    const result = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "video_track", id: "trk_1" },
+      mode: "generate",
+    });
+    expect(result.task.type).toBe("prompt_generation");
+  });
+
+  it("first_last_frame 模型缺尾帧时入队被拒绝", () => {
+    const db = makeTrackFixture({
+      model: "hailuo-minimax::MiniMax-Hailuo-02",
+      firstImagePath: "objects/sb_1.png",
+    });
+    db.insert(providerConfigs)
+      .values({
+        id: "pc_hailuo",
+        providerId: "hailuo-minimax",
+        enabled: true,
+        inputValues: { apiKey: "test" },
+        enabledModels: ["MiniMax-Hailuo-02"],
+      })
+      .run();
+    const center = new TaskCenter(db);
+
+    expect(() =>
+      enqueueObjectPromptGeneration(db, center, "prj_1", {
+        target: { kind: "video_track", id: "trk_1" },
+        mode: "generate",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "video_track_keyframes_missing" }) as Error);
+  });
+
+  it("入队后首帧图片被删除时，worker 起跑重查同一闭包并拒绝执行", async () => {
+    const db = makeTrackFixture({
+      model: "generic-video::first-frame-default",
+      firstImagePath: "objects/sb_1.png",
+    });
+    const center = new TaskCenter(db);
+    const result = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "video_track", id: "trk_1" },
+      mode: "generate",
+    });
+    // 本地存储自愈会把已删除文件的对象回退为未生成（imagePath 清空）。
+    db.update(storyboards).set({ imagePath: null }).where(eq(storyboards.id, "sb_1")).run();
+    const videoFormatter = vi.fn();
+
+    await expect(runObjectPromptGeneration(db, result.task, videoFormatter)).rejects.toMatchObject({
+      code: "video_track_first_frame_missing",
+    });
+    expect(videoFormatter).not.toHaveBeenCalled();
   });
 });

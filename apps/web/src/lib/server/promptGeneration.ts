@@ -813,7 +813,7 @@ export function resolveObjectPrompt(
         "prompt_track_storyboards_missing",
         "视频轨道没有有效的有序分镜。",
       );
-    const members = memberIds.map((id) => {
+    const memberRows = memberIds.map((id) => {
       const member = db
         .select()
         .from(storyboards)
@@ -824,15 +824,44 @@ export function resolveObjectPrompt(
           "prompt_storyboard_missing",
           `视频轨道关联的分镜不存在：${id}`,
         );
-      return {
-        id: member.id,
-        videoDesc: member.videoDesc,
-        durationSec: member.durationSec,
-        visualPrompt: member.visualPrompt,
-      };
+      return member;
     });
+    const members = memberRows.map((member) => ({
+      id: member.id,
+      videoDesc: member.videoDesc,
+      durationSec: member.durationSec,
+      visualPrompt: member.visualPrompt,
+    }));
     const model = row.model ?? defaultModelRefForKind(db, projectId, "video");
     const profile = videoPromptProfile(db, model);
+    // Keyframe closure preflight. The format contracts in
+    // packages/providers/src/videoPrompt.ts hard-require keyframe images at
+    // build time; without this check a track whose storyboard images are not
+    // generated yet enqueues a doomed task that only fails inside the worker
+    // ("first_frame format requires a first frame image" — 18 batch failures in
+    // audit, fixlog 20260702-视频轨道提示词入队预检缺失). resolveObjectPrompt runs at
+    // BOTH enqueue and worker start, so this guards enqueue AND re-checks at run
+    // time (images can be deleted between the two). Mirrors the worker's
+    // firstFrame/lastFrame source exactly (buildTrackVideoPrompt in workers.ts).
+    const firstFramePath = memberRows[0]?.imagePath ?? row.storyboardImagePath;
+    const lastFramePath =
+      (memberRows.length > 1 ? memberRows[memberRows.length - 1]?.imagePath : null) ??
+      row.lastFrameImagePath;
+    if (
+      (profile.promptFormat === "first_frame" || profile.promptFormat === "wan_2_6_single_image") &&
+      !firstFramePath
+    ) {
+      throw new PromptGenerationError(
+        "video_track_first_frame_missing",
+        "该视频模型需要首帧图片：请先为该轨道的首个分镜生成图片，再生成视频提示词。",
+      );
+    }
+    if (profile.promptFormat === "first_last_frame" && (!firstFramePath || !lastFramePath)) {
+      throw new PromptGenerationError(
+        "video_track_keyframes_missing",
+        "该视频模型需要首尾帧图片：请先为该轨道的首尾分镜生成图片，再生成视频提示词。",
+      );
+    }
     const refs = db
       .select()
       .from(videoTrackReferences)

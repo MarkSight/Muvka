@@ -463,6 +463,14 @@ function EpisodeAssetsPanel({
             disabledHint={t.extractDisabledHint}
           />
         )}
+        {assets.length > 0 && (data.data?.derivedAssets ?? []).length === 0 && (
+          <CreativeDocumentGenerateButton
+            projectId={projectId}
+            target="derived_assets"
+            episodeId={episodeId}
+            label={t.analyzeDerivedAssets}
+          />
+        )}
         {assets.length > 0 && (
           <>
             <button

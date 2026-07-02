@@ -41,5 +41,38 @@ describe("空缺创作文档按钮可见契约", () => {
       expect(running).toContain(labels.generating);
       expect(running).toContain("disabled");
     });
+
+    it(`${locale} 衍生资产分析按钮文案与活动状态匹配（20260702-衍生资产确定性任务入口）`, () => {
+      const labels = DICTIONARIES[locale];
+      const initial = renderToStaticMarkup(
+        <button type="button">{labels.analyzeDerivedAssets}</button>,
+      );
+      const active = isCreativeDocumentTaskActive(
+        [
+          {
+            type: "creative_document_generation",
+            state: "pending",
+            payload: { target: "derived_assets", episodeId: "sep_1" },
+          },
+        ],
+        "derived_assets",
+        "sep_1",
+      );
+      const otherEpisode = isCreativeDocumentTaskActive(
+        [
+          {
+            type: "creative_document_generation",
+            state: "pending",
+            payload: { target: "derived_assets", episodeId: "sep_2" },
+          },
+        ],
+        "derived_assets",
+        "sep_1",
+      );
+
+      expect(initial).toContain(labels.analyzeDerivedAssets);
+      expect(active).toBe(true);
+      expect(otherEpisode).toBe(false);
+    });
   }
 });

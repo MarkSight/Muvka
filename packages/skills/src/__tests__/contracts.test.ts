@@ -168,6 +168,17 @@ describe("skill tool contract validation", () => {
     }
   });
 
+  it("golden: derive-assets 的「无需衍生资产」声明与 scriptEpisodeId 写入契约在场（20260702-衍生资产确定性任务入口.md）", () => {
+    // 后台任务 worker（apps/web creativeDocumentTasks）以这两条硬契约判定完成：
+    // 0 写入时必须出现该声明短语；写入 data 必须携带 scriptEpisodeId 建立本集链接。
+    // pack 文字漂移会静默破坏完成判定，这里把它们钉死。
+    const source = new FileSkillSource([builtinLibraryDir()]);
+    const skill = source.find("derive-assets");
+    expect(skill).toBeDefined();
+    expect(skill?.instructions).toContain("无需衍生资产");
+    expect(skill?.instructions).toContain("scriptEpisodeId: string");
+  });
+
   it("regression: 状态写入 Skill 不再因双提交诱发重复 Tool Call（20260622-分集剧本重复工具调用.md）", () => {
     const source = new FileSkillSource([builtinLibraryDir()]);
     const legacyCaptureTags = [
