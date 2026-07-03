@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+import { isKnownStageId } from "./catalog";
+import {
+  BUILTIN_SCENARIOS,
+  DEFAULT_ENTRY_STAGE_ID,
+  DEFAULT_SCENARIO_ID,
+  composeScenario,
+  getScenario,
+} from "./registry";
+
+/**
+ * P1 invariant lock: the builtin comic_drama composition must reproduce the
+ * original fixed nav byte-for-byte — stage order, icons, panel set, countKeys.
+ * This is the exact stage list the pre-configurable registry shipped.
+ */
+const ORIGINAL_COMIC_DRAMA_STAGES = [
+  { id: "agent", labelKey: "agent", icon: "bot", panel: false, countKey: undefined },
+  { id: "novel", labelKey: "novel", icon: "book-open", panel: true, countKey: "chapters" },
+  {
+    id: "script",
+    labelKey: "script",
+    icon: "scroll-text",
+    panel: true,
+    countKey: "scriptEpisodes",
+  },
+  {
+    id: "production",
+    labelKey: "production",
+    icon: "clapperboard",
+    panel: true,
+    countKey: "storyboards",
+  },
+  {
+    id: "canvas",
+    labelKey: "canvas",
+    icon: "layout-dashboard",
+    panel: false,
+    countKey: "canvases",
+  },
+  { id: "tasks", labelKey: "tasks", icon: "list-checks", panel: false, countKey: "tasks" },
+  { id: "skills", labelKey: "skills", icon: "sparkles", panel: false, countKey: undefined },
+  { id: "assets", labelKey: "assets", icon: "boxes", panel: false, countKey: "assets" },
+] as const;
+
+describe("builtin comic_drama scenario (P1)", () => {
+  it("reproduces the original fixed nav exactly", () => {
+    const scenario = getScenario(DEFAULT_SCENARIO_ID);
+    expect(scenario.stages).toEqual(ORIGINAL_COMIC_DRAMA_STAGES.map((stage) => ({ ...stage })));
+    expect(scenario.entryStageId).toBe("novel");
+    expect(scenario.available).toBe(true);
+    // Empty skill filter + null rolePrompt keep the frozen agent prompt untouched (P3).
+    expect(scenario.skills).toEqual([]);
+    expect(scenario.rolePrompt).toBeNull();
+  });
+
+  it("keeps i18n display keys for builtin resolution", () => {
+    const scenario = getScenario("comic_drama");
+    expect(scenario.nameKey).toBe("scenario_comic_drama");
+    expect(scenario.descriptionKey).toBe("scenario_comic_drama_desc");
+  });
+});
+
+describe("getScenario fallback (D3)", () => {
+  it("returns comic_drama for unknown, null, and undefined ids", () => {
+    for (const id of ["nope", null, undefined]) {
+      expect(getScenario(id).id).toBe(DEFAULT_SCENARIO_ID);
+    }
+  });
+
+  it("returns preview builtins with no stages (P4)", () => {
+    for (const id of ["video_course", "ad_series"]) {
+      const scenario = getScenario(id);
+      expect(scenario.id).toBe(id);
+      expect(scenario.available).toBe(false);
+      expect(scenario.stages).toEqual([]);
+    }
+  });
+});
+
+describe("composeScenario", () => {
+  it("drops stage ids missing from the catalog (D5)", () => {
+    const scenario = composeScenario({
+      id: "custom_one",
+      name: "Custom",
+      description: "",
+      icon: "boxes",
+      published: true,
+      entryStageId: null,
+      stages: [
+        { id: "assets", panel: false },
+        { id: "gone_stage", panel: true },
+        { id: "tasks", panel: true },
+      ],
+      skills: [],
+      rolePrompt: null,
+    });
+    expect(scenario.stages.map((stage) => stage.id)).toEqual(["assets", "tasks"]);
+    expect(scenario.stages[1]?.panel).toBe(true);
+    expect(scenario.available).toBe(true);
+  });
+
+  it("resolves the entry stage: config entry → first stage → novel fallback (D10)", () => {
+    const base = {
+      id: "custom_two",
+      name: "C",
+      description: "",
+      icon: "boxes",
+      published: true,
+      skills: [],
+      rolePrompt: null,
+    };
+    const stages = [
+      { id: "tasks", panel: false },
+      { id: "assets", panel: false },
+    ];
+    expect(composeScenario({ ...base, entryStageId: "assets", stages }).entryStageId).toBe(
+      "assets",
+    );
+    expect(composeScenario({ ...base, entryStageId: "gone", stages }).entryStageId).toBe("tasks");
+    expect(composeScenario({ ...base, entryStageId: null, stages: [] }).entryStageId).toBe(
+      DEFAULT_ENTRY_STAGE_ID,
+    );
+  });
+});
+
+describe("builtin configs reference only real capabilities", () => {
+  it("every builtin stage id exists in the catalog", () => {
+    for (const scenario of BUILTIN_SCENARIOS) {
+      for (const stage of scenario.stages) {
+        expect(isKnownStageId(stage.id)).toBe(true);
+      }
+    }
+  });
+});

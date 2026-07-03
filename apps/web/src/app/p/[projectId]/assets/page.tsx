@@ -11,9 +11,15 @@ import {
 } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { StateChip } from "@/components/StateChip";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
-import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
+import {
+  type TaskLike,
+  isActiveTask,
+  isEquivalentTaskActive,
+  taskButtonState,
+} from "@/lib/client/taskButtons";
 import { useI18n } from "@/lib/i18n/provider";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -110,10 +116,6 @@ function fromDerivedPreviewItem(item: DerivedAssetPreviewItem): AssetPreviewItem
     media: { kind: item.kind, src: item.src },
     ratio: item.ratio,
   };
-}
-
-function isActiveTask(task: TaskLike): boolean {
-  return task.state === "pending" || task.state === "running";
 }
 
 function isActiveGenerationState(state: string): boolean {
@@ -687,22 +689,4 @@ function AssetCard({
       </div>
     </div>
   );
-}
-
-function StateChip({ state }: { state: string }) {
-  const { t } = useI18n();
-  const colors: Record<string, string> = {
-    idle: "bg-zinc-700 text-zinc-300",
-    queued: "bg-amber-900 text-amber-300",
-    generating: "bg-blue-900 text-blue-300",
-    succeeded: "bg-emerald-900 text-emerald-300",
-    failed: "bg-red-900 text-red-300",
-    cancelled: "bg-zinc-800 text-zinc-500",
-    remote_pending: "bg-cyan-950 text-cyan-300",
-    abandoned_pending: "bg-violet-950 text-violet-300",
-    expired: "bg-zinc-800 text-zinc-400",
-    ignored: "bg-zinc-800 text-zinc-400",
-  };
-  const label = (t as Record<string, string>)[`state_${state}`] ?? state;
-  return <span className={`chip ${colors[state] ?? colors.idle}`}>{label}</span>;
 }

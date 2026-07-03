@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getScenario } from "@/lib/scenarios/registry";
+import { resolveProjectScenario } from "@/lib/server/scenarios";
 import {
   AgentSession,
   DEFAULT_BASE_PROMPT,
@@ -90,7 +90,7 @@ import { enqueueChapterWritingResult } from "./novelTasks";
 import { strategyFallback, summarizeEpisodeRows } from "./projectStateContract";
 import { autoEnqueueObjectPrompt, enqueueObjectPromptGeneration } from "./promptGeneration";
 import { buildProjectAgentTurnContext } from "./promptInjectionPolicy";
-import { skillSource } from "./skills";
+import { scopedSkillSource, skillSource } from "./skills";
 import {
   assetMentionCatalog,
   replaceStoryboardAssets,
@@ -2109,9 +2109,6 @@ function createProjectAgentSession(
   persisted?: AgentSessionRow,
   writeGuard?: (kind: string, data: Record<string, unknown>, action?: string) => string | null,
 ): { session: AgentSession; idle: IdleManager } {
-  const skills = skillSource();
-  const tools = buildAgentToolRegistry(skills);
-
   // Global orchestration settings + per-project model override. Both are read
   // at session start — the prompt itself stays free of them (cache stability).
   const agentSettings = readAgentSettings();
@@ -2127,10 +2124,14 @@ function createProjectAgentSession(
     .get();
   const model = defaultTextModelName(db, projectId);
 
-  // The scenario (projects.projectType) selects the agent's role prompt. The
-  // default comic_drama scenario leaves rolePrompt undefined → DEFAULT_ROLE_PROMPT,
-  // keeping the frozen prompt (and prefix cache) byte-for-byte unchanged.
-  const scenario = getScenario(projectRow?.projectType);
+  // The scenario (projects.projectType, admin-configurable) selects the
+  // agent's role prompt and skill set. The default comic_drama scenario keeps
+  // rolePrompt null and an empty skill filter, so scopedSkillSource returns
+  // the source itself and the frozen prompt (and prefix cache) stays
+  // byte-for-byte unchanged.
+  const scenario = resolveProjectScenario(db, projectRow?.projectType);
+  const skills = scopedSkillSource(skillSource(), scenario.skills);
+  const tools = buildAgentToolRegistry(skills);
 
   // The prompt is frozen here — project titles, styles, and model choices are
   // deliberately NOT part of it (cache stability).

@@ -2,11 +2,17 @@
 
 import { useConfirm } from "@/components/ConfirmDialog";
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
-import { type TaskLike, isEquivalentTaskActive, taskButtonState } from "@/lib/client/taskButtons";
+import {
+  type TaskLike,
+  isActiveTask,
+  isEquivalentTaskActive,
+  taskButtonState,
+} from "@/lib/client/taskButtons";
 import { estimateTextareaRows } from "@/lib/client/textareaRows";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -71,7 +77,6 @@ interface MemoryRow {
 type Tab = "setup" | "bible" | "chapters" | "events";
 
 const isActive = (s: string) => s === "queued" || s === "generating";
-const isActiveTask = (task: TaskLike) => task.state === "pending" || task.state === "running";
 const activeTasksRefetch = activeOnlyQueryRefetchInterval<{ tasks: TaskLike[] }>(
   1500,
   (data) => data?.tasks,
@@ -578,7 +583,7 @@ function BibleSheet({
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <StateChip state={bible.state} error={bible.errorReason} />
+        <StateChip state={bible.state} error={bible.errorReason} showSpinner />
         <button
           type="button"
           className="btn"
@@ -974,8 +979,8 @@ function ChaptersSheet({
                   {c.title}
                 </button>
                 <span className="text-xs text-zinc-500">{c.wordCount || ""}</span>
-                {canWrite && <StateChip state={c.writeState} error={c.writeError} />}
-                <StateChip state={c.eventState} error={c.eventError} />
+                {canWrite && <StateChip state={c.writeState} error={c.writeError} showSpinner />}
+                <StateChip state={c.eventState} error={c.eventError} showSpinner />
                 {canWrite &&
                   (c.writeState === "succeeded" ? (
                     <button
@@ -1232,28 +1237,5 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       <span className="w-28 shrink-0 text-zinc-500">{label}</span>
       <span className="text-zinc-200">{children}</span>
     </div>
-  );
-}
-
-function StateChip({ state, error }: { state: string; error?: string | null }) {
-  const { t } = useI18n();
-  const colors: Record<string, string> = {
-    idle: "bg-zinc-700 text-zinc-300",
-    queued: "bg-amber-900 text-amber-300",
-    generating: "bg-blue-900 text-blue-300",
-    succeeded: "bg-emerald-900 text-emerald-300",
-    failed: "bg-red-900 text-red-300",
-  };
-  const label = (t as Record<string, string>)[`state_${state}`] ?? state;
-  return (
-    <span
-      className={`chip inline-flex items-center gap-1 ${colors[state] ?? colors.idle}`}
-      title={state === "failed" && error ? error : undefined}
-    >
-      {isActive(state) && (
-        <span className="h-2 w-2 animate-spin rounded-full border border-current border-t-transparent" />
-      )}
-      {label}
-    </span>
   );
 }

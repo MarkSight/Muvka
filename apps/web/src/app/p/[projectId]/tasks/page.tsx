@@ -1,9 +1,11 @@
 "use client";
 
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
+import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import {
   formatTaskStreamItem,
   isTaskUnfinished,
@@ -42,13 +44,13 @@ export default function TasksPage() {
   const retry = useMutation({
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/retry`, { method: "POST" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks", projectId] }),
+    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
   });
 
   const cancelTask = useMutation({
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/cancel`, { method: "POST" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks", projectId] }),
+    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
   });
 
   const cancelAll = useMutation({
@@ -57,7 +59,7 @@ export default function TasksPage() {
         method: "POST",
         json: { action: "cancel_unfinished" },
       }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks", projectId] }),
+    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
   });
 
   const hasUnfinished = tasks.data?.tasks.some(isUnfinished) ?? false;
@@ -208,17 +210,4 @@ function TaskStreamItem({ item }: { item: unknown }) {
       {formatted.secondary && <span className="text-zinc-500"> - {formatted.secondary}</span>}
     </span>
   );
-}
-
-function StateChip({ state }: { state: string }) {
-  const { t } = useI18n();
-  const colors: Record<string, string> = {
-    pending: "bg-zinc-700 text-zinc-300",
-    running: "bg-blue-900 text-blue-300",
-    succeeded: "bg-emerald-900 text-emerald-300",
-    failed: "bg-red-900 text-red-300",
-    cancelled: "bg-zinc-800 text-zinc-500",
-  };
-  const label = (t as Record<string, string>)[`state_${state}`] ?? state;
-  return <span className={`chip ${colors[state] ?? colors.pending}`}>{label}</span>;
 }

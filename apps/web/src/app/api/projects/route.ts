@@ -1,5 +1,6 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { resolveCreatableScenario } from "@/lib/server/scenarios";
 import { projects, scriptWorkspaces } from "@markartland/db";
 import { ProjectCreateSchema, newId, now } from "@markartland/shared";
 import { eq } from "drizzle-orm";
@@ -24,6 +25,10 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
+  // Creation gate (D6): only published scenarios with at least one stage.
+  if (!resolveCreatableScenario(db, parsed.data.projectType)) {
+    return NextResponse.json({ error: "invalid_project_type" }, { status: 400 });
+  }
   const timestamp = now();
   const project = {
     id: newId("prj"),

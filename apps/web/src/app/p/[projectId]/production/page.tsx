@@ -16,6 +16,7 @@ import {
   useProjectRatio,
 } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
 import { TrackReferenceMentionChips } from "@/components/TrackReferenceMentionChips";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
@@ -26,9 +27,12 @@ import {
   useGenerationStreamsByPrefix,
 } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
+import { confirmRegenerate, promptGenerationMode } from "@/lib/client/promptGeneration";
+import { invalidateQuery, invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { formatStoryboardStreamItem } from "@/lib/client/storyboardStreamPreview";
 import {
   type TaskLike,
+  isActiveTask,
   isEquivalentTaskActive,
   latestObjectPromptFailure,
   promptButtonLabel,
@@ -50,10 +54,6 @@ interface PreviewItem {
   ratio?: string;
   title?: string;
   prompt?: string;
-}
-
-function isActiveTask(task: TaskLike): boolean {
-  return task.state === "pending" || task.state === "running";
 }
 
 function isActiveGenerationState(state: string): boolean {
@@ -386,8 +386,7 @@ function EpisodeAssetsPanel({
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["episode-assets", projectId, episodeId] });
+  const invalidate = invalidateQuery(queryClient, ["episode-assets", projectId, episodeId]);
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
       api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
@@ -408,16 +407,16 @@ function EpisodeAssetsPanel({
         method: "POST",
         json: {
           target: { kind: input.kind, id: input.id },
-          mode: input.hasPrompt ? "regenerate" : "generate",
+          mode: promptGenerationMode(input.hasPrompt),
         },
       }),
     onSuccess: () => {
       invalidate();
-      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+      invalidateTasksQuery(queryClient, projectId);
     },
   });
   const runPrompt = async (kind: "asset" | "derived_asset", id: string, hasPrompt: boolean) => {
-    if (hasPrompt && !(await confirm(t.regenerateConfirm))) return;
+    if (!(await confirmRegenerate(hasPrompt, () => confirm(t.regenerateConfirm)))) return;
     generatePrompt.mutate({ kind, id, hasPrompt });
   };
 
@@ -753,10 +752,11 @@ function EpisodeStoryboardTable({
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
   const { confirm, dialog } = useConfirm();
-  const invalidate = () =>
-    queryClient.invalidateQueries({
-      queryKey: ["episode-storyboard-table", projectId, episodeId],
-    });
+  const invalidate = invalidateQuery(queryClient, [
+    "episode-storyboard-table",
+    projectId,
+    episodeId,
+  ]);
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
       api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
@@ -784,16 +784,17 @@ function EpisodeStoryboardTable({
         method: "POST",
         json: {
           target: { kind: "storyboard", id: row.id },
-          mode: row.visualPrompt.trim() ? "regenerate" : "generate",
+          mode: promptGenerationMode(!!row.visualPrompt.trim()),
         },
       }),
     onSuccess: () => {
       invalidate();
-      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+      invalidateTasksQuery(queryClient, projectId);
     },
   });
   const runPrompt = async (row: StoryboardRow) => {
-    if (row.visualPrompt.trim() && !(await confirm(t.regenerateConfirm))) return;
+    if (!(await confirmRegenerate(!!row.visualPrompt.trim(), () => confirm(t.regenerateConfirm))))
+      return;
     generatePrompt.mutate(row);
   };
 
@@ -1239,8 +1240,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   });
 
   const { confirm, dialog } = useConfirm();
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["episode-tracks", projectId, episodeId] });
+  const invalidate = invalidateQuery(queryClient, ["episode-tracks", projectId, episodeId]);
 
   const generatePrompt = useMutation({
     mutationFn: (trackIds: string[]) =>
@@ -1249,7 +1249,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
             method: "POST",
             json: {
               target: { kind: "video_track", id: trackIds[0] },
-              mode: trackById.get(trackIds[0] ?? "")?.prompt.trim() ? "regenerate" : "generate",
+              mode: promptGenerationMode(!!trackById.get(trackIds[0] ?? "")?.prompt.trim()),
             },
           })
         : api(`/api/projects/${projectId}/tracks/prompt`, {
@@ -1258,7 +1258,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           }),
     onSuccess: () => {
       invalidate();
-      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+      invalidateTasksQuery(queryClient, projectId);
     },
   });
 
@@ -1327,12 +1327,8 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const trackById = new Map(tracks.map((tr) => [tr.id, tr]));
   const runPrompt = async (ids: string[]) => {
     if (ids.length === 0) return;
-    if (
-      ids.some((id) => trackById.get(id)?.prompt.trim()) &&
-      !(await confirm(t.regenerateConfirm))
-    ) {
-      return;
-    }
+    const hasExisting = ids.some((id) => trackById.get(id)?.prompt.trim());
+    if (!(await confirmRegenerate(hasExisting, () => confirm(t.regenerateConfirm)))) return;
     generatePrompt.mutate(ids);
   };
 
@@ -1959,24 +1955,6 @@ function ExtractAssetsButton({
       {state.label}
     </button>
   );
-}
-
-function StateChip({ state }: { state: string }) {
-  const { t } = useI18n();
-  const colors: Record<string, string> = {
-    idle: "bg-zinc-700 text-zinc-300",
-    queued: "bg-amber-900 text-amber-300",
-    generating: "bg-blue-900 text-blue-300",
-    succeeded: "bg-emerald-900 text-emerald-300",
-    failed: "bg-red-900 text-red-300",
-    cancelled: "bg-zinc-800 text-zinc-500",
-    remote_pending: "bg-cyan-950 text-cyan-300",
-    abandoned_pending: "bg-violet-950 text-violet-300",
-    expired: "bg-zinc-800 text-zinc-400",
-    ignored: "bg-zinc-800 text-zinc-400",
-  };
-  const label = (t as Record<string, string>)[`state_${state}`] ?? state;
-  return <span className={`chip ${colors[state] ?? colors.idle}`}>{label}</span>;
 }
 
 function shotSizeLabel(value: string | undefined, t: Dict) {

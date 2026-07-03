@@ -9,6 +9,10 @@ export interface TaskLike {
   createdAt?: number;
 }
 
+export function isActiveTask(task: TaskLike): boolean {
+  return task.state === "pending" || task.state === "running";
+}
+
 export function latestObjectPromptFailure(
   tasks: TaskLike[],
   relatedObject: { kind: string; id: string },

@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, normalize } from "node:path";
-import { buildAgentToolRegistry } from "@markartland/agent";
+import { type SkillSource, buildAgentToolRegistry } from "@markartland/agent";
 import { dataRoot, normalizeStoredRef, skillRegistry } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import {
@@ -75,6 +75,30 @@ function storedSkillPath(path: string | undefined): string {
   if (!path) return "";
   const normalized = normalizeStoredRef(path) ?? "";
   return isAbsolute(normalized) ? "" : normalized;
+}
+
+/**
+ * Scenario-scoped view over a skill source. An empty allowlist returns the
+ * source object itself — identity, not a copy — so the default scenario's
+ * frozen prompt (built from index()) stays byte-for-byte identical and the
+ * prefix cache is untouched. A non-empty allowlist restricts find/index/
+ * readResource to the listed skills; names that don't exist (skill deleted
+ * after the scenario was saved) are simply never matched, they don't error.
+ */
+export function scopedSkillSource(source: SkillSource, allowedNames: string[]): SkillSource {
+  if (allowedNames.length === 0) return source;
+  const allowed = new Set(allowedNames);
+  return {
+    find: (name) => (allowed.has(name) ? source.find(name) : undefined),
+    index: () => source.index().filter((entry) => allowed.has(entry.name)),
+    readResource: source.readResource
+      ? (name, path) =>
+          allowed.has(name)
+            ? // biome-ignore lint/style/noNonNullAssertion: guarded by the outer ternary
+              source.readResource!(name, path)
+            : Promise.resolve(undefined)
+      : undefined,
+  };
 }
 
 export function skillSource(): FileSkillSource {

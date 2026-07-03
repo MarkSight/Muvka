@@ -22,6 +22,7 @@ apps/desktop/web/
 
 # Local data
 .markartland/
+.pptx-workspace/
 .tmp/
 *.sqlite
 *.sqlite-journal

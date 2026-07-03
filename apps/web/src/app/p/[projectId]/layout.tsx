@@ -11,7 +11,7 @@ import { projectWarmupTargets } from "@/lib/client/projectWarmup";
 import { LOCALES } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
-import { getScenario } from "@/lib/scenarios/registry";
+import { type Scenario, getScenario } from "@/lib/scenarios/registry";
 import { useTheme } from "@/lib/theme/provider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Home, Moon, Settings, Sun } from "lucide-react";
@@ -62,13 +62,17 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     queryClient.prefetchQuery({ queryKey: entry.queryKey, queryFn: () => api(entry.url) });
   };
 
-  // The project's scenario (projects.projectType) drives the workflow stages.
-  // Defaults to comic_drama, which reproduces the original fixed nav.
+  // The project's scenario drives the workflow stages. The server resolves it
+  // (admin override → builtin) and ships it with the project; while loading we
+  // fall back to the builtin comic_drama composition (original fixed nav).
   const project = useQuery({
     queryKey: ["project", params.projectId],
-    queryFn: () => api<{ project: { projectType: string } }>(`/api/projects/${params.projectId}`),
+    queryFn: () =>
+      api<{ project: { projectType: string }; scenario?: Scenario }>(
+        `/api/projects/${params.projectId}`,
+      ),
   });
-  const scenario = getScenario(project.data?.project.projectType);
+  const scenario = project.data?.scenario ?? getScenario(project.data?.project.projectType);
   const warmupTargets = useMemo(
     () =>
       projectWarmupTargets(

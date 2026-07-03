@@ -797,6 +797,28 @@ export const skillRegistry = sqliteTable("skill_registry", {
   updatedAt: integer("updated_at").notNull(),
 });
 
+/**
+ * Admin-configured scenario compositions. Rows shadow the code-defined builtin
+ * scenarios by id (same pattern as user skills shadowing the builtin library);
+ * deleting a row resets a builtin to its code default. `id` is the value
+ * stored in projects.projectType.
+ */
+export const scenarioConfigs = sqliteTable("scenario_configs", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  icon: text("icon").notNull().default("boxes"),
+  /** 放出 — controls visibility at the project-creation entry only. */
+  published: integer("published", { mode: "boolean" }).notNull().default(false),
+  entryStageId: text("entry_stage_id"),
+  /** JSON: { id, panel }[] referencing the stage capability catalog. */
+  stages: text("stages", { mode: "json" }).notNull().$type<{ id: string; panel: boolean }[]>(),
+  /** JSON: skill names injected for this scenario; empty = all enabled skills. */
+  skills: text("skills", { mode: "json" }).notNull().$type<string[]>(),
+  rolePrompt: text("role_prompt"),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 export const usageRecords = sqliteTable(
   "usage_records",
   {

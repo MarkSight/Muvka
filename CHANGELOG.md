@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-07-03
+
+- 模块化场景配置体系：系统从"小说→漫剧"固定流程升级为管理员可配置的场景/能力组合。新增能力目录唯一 owner `apps/web/src/lib/scenarios/catalog.ts`（8 个 stage 页面能力的五元组唯一定义点）与服务端场景解析唯一 owner `apps/web/src/lib/server/scenarios.ts`（DB 覆盖行 → 内置默认 → comic_drama 兜底，first-hit，解析永不落空）；新表 `scenario_configs`（迁移 `0014_scenario_configs`）按 id shadow 内置场景，删除覆盖行即重置为出厂默认。设置面板新增「场景配置」：可新建/编辑/删除/重置场景，配置菜单组合与顺序、每页是否挂载 Agent 面板、入口页面、注入技能集（空=全部启用技能）、Agent 角色提示词，并用「放出」开关控制项目创建入口的可见性（放出只作用于创建入口，下架不影响既有项目）。首页创建入口改由 `GET /api/scenarios` 驱动，`POST /api/projects` 服务端校验 projectType 必须已放出且有 stage；项目导航/挂载面板/入口跳转按服务端解析的场景渲染；agent 会话按场景注入 rolePrompt 与技能过滤（`scopedSkillSource`，空过滤恒等返回原技能源，comic_drama 冻结提示词与前缀缓存逐字节不变）。漫剧默认体验完全保留：导航 8 项、创建后落在小说页、预览场景以"敬请期待"禁用呈现。三语言（en/zh/ja）管理界面文案齐备。设计见 `docs/designs/2026-07-03-模块化场景配置体系.md`。
+- 仓库级功能 owner 统一审计与收敛：只读审计 `apps/web/src`、`apps/desktop/src`、`packages/*/src`，定位当前仍分散、尚未收敛的重复实现（不重复标记历史已收敛项），发现 7 类重复并全部收敛。状态色块渲染新增唯一 owner `apps/web/src/components/StateChip.tsx`（`tasks`/`novel`/`production`/`assets` 四页删除各自本地 `StateChip` 定义并复用，颜色映射取历史四份实现并集，novel 页面独有的 spinner/error tooltip 通过显式 `showSpinner` prop 保留）；任务活跃态判定 `isActiveTask` 收敛进 `@/lib/client/taskButtons.ts` 共享导出。新增 `@/lib/client/promptGeneration.ts` 收敛四处（资产/衍生资产、分镜、视频轨道、无限画布）`generatePrompt` mutation 里各自重复的生成/重生成模式判定（`promptGenerationMode`）与"有旧内容才问"的确认分支逻辑（`confirmRegenerate`，各调用点原有的确认弹窗机制——自定义 dialog 或浏览器原生 `window.confirm`——保持不变，未强行统一 UI）；新增 `@/lib/client/queryInvalidation.ts` 收敛各页面本地 `invalidate()` 闭包与重复的 `tasks` 查询失效调用。设计见 `docs/designs/2026-07-03-功能owner统一审计与收敛设计.md`，修复记录见 `docs/fixlog/20260703-功能owner统一审计与收敛.md`。
+
 ## 2026-07-02
 
 - 修复小说长文本生成被局部 token 上限和巨型视觉风格包共同截断的问题：`story_bible_generation`、`chapter_outline_generation`、`chapter_writing`、章节长度返修和章节记忆提取不再传入 4096/5696/32768 等任务级 `maxOutputTokens`，改由统一 LLM policy/provider 能力承担上限；小说长文本 prompt 只注入小说叙事题材包，不再把 `style-realpeople-modern-city` 等完整视觉生产手册拼入 system prompt。设计见 `docs/designs/2026-07-02-story-bible-prompt-budget-design.md`，修复记录见 `docs/fixlog/20260702-故事圣经生成局部上限与视觉包膨胀.md`。

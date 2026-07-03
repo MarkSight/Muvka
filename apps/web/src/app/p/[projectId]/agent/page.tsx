@@ -3,8 +3,9 @@
 import { AgentConversation, type AgentConversationApi } from "@/components/agent/AgentConversation";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
+import { scenarioDisplayDescription, scenarioDisplayName } from "@/lib/scenarios/display";
 import { stageIcon } from "@/lib/scenarios/icons";
-import { type OverviewCountKey, getScenario } from "@/lib/scenarios/registry";
+import { type OverviewCountKey, type Scenario, getScenario } from "@/lib/scenarios/registry";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, Plus, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
@@ -85,7 +86,7 @@ function ConsoleRail({
   const [conversationLimit, setConversationLimit] = useState(5);
   const project = useQuery({
     queryKey: ["project", projectId],
-    queryFn: () => api<{ project: ProjectInfo }>(`/api/projects/${projectId}`),
+    queryFn: () => api<{ project: ProjectInfo; scenario?: Scenario }>(`/api/projects/${projectId}`),
   });
   const overview = useQuery({
     queryKey: ["overview", projectId],
@@ -126,7 +127,7 @@ function ConsoleRail({
     },
   });
 
-  const scenario = getScenario(project.data?.project.projectType);
+  const scenario = project.data?.scenario ?? getScenario(project.data?.project.projectType);
   const counts = overview.data?.counts;
   const base = `/p/${projectId}`;
 
@@ -202,8 +203,12 @@ function ConsoleRail({
 
       <div className="panel space-y-1 p-3">
         <span className="text-[10px] uppercase tracking-wide text-zinc-500">{t.scenarioLabel}</span>
-        <p className="text-sm font-semibold text-white">{t[scenario.nameKey as keyof typeof t]}</p>
-        <p className="text-xs text-zinc-400">{t[scenario.descriptionKey as keyof typeof t]}</p>
+        <p className="text-sm font-semibold text-white">
+          {scenarioDisplayName(scenario, t as Record<string, string>)}
+        </p>
+        <p className="text-xs text-zinc-400">
+          {scenarioDisplayDescription(scenario, t as Record<string, string>)}
+        </p>
       </div>
 
       <div className="panel space-y-2 p-3">

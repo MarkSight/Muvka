@@ -5,6 +5,8 @@ import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
+import { confirmRegenerate, promptGenerationMode } from "@/lib/client/promptGeneration";
+import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import {
   type TaskLike,
   isEquivalentTaskActive,
@@ -793,7 +795,7 @@ export function InfiniteCanvas({
     queryClient.invalidateQueries({ queryKey: ["canvas-storyboards", projectId, episodeId] });
     queryClient.invalidateQueries({ queryKey: ["canvas-assets", projectId, episodeId] });
     queryClient.invalidateQueries({ queryKey: ["canvas-tracks", projectId, episodeId] });
-    queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+    invalidateTasksQuery(queryClient, projectId);
   };
 
   const generateOne = useCallback(
@@ -859,14 +861,15 @@ export function InfiniteCanvas({
         method: "POST",
         json: {
           target: { kind, id: node.refId },
-          mode: node.prompt.trim() ? "regenerate" : "generate",
+          mode: promptGenerationMode(!!node.prompt.trim()),
         },
       });
     },
     onSuccess: invalidate,
   });
-  const runGeneratePrompt = (node: CanvasNode) => {
-    if (node.prompt.trim() && !window.confirm(t.regenerateConfirm)) return;
+  const runGeneratePrompt = async (node: CanvasNode) => {
+    if (!(await confirmRegenerate(!!node.prompt.trim(), () => window.confirm(t.regenerateConfirm))))
+      return;
     generatePrompt.mutate(node);
   };
 

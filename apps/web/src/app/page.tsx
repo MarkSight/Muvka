@@ -3,7 +3,13 @@
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
-import { DEFAULT_SCENARIO_ID, listScenarios } from "@/lib/scenarios/registry";
+import {
+  type ScenarioSummaryDto,
+  scenarioDisplayDescription,
+  scenarioDisplayName,
+  summaryDisplay,
+} from "@/lib/scenarios/display";
+import { DEFAULT_ENTRY_STAGE_ID, DEFAULT_SCENARIO_ID } from "@/lib/scenarios/registry";
 import {
   DEFAULT_RESOLUTION,
   DEFAULT_VIDEO_RATIO,
@@ -23,6 +29,7 @@ interface Project {
   id: string;
   name: string;
   intro: string;
+  projectType: string;
   genre: string;
   artStyle: string;
   episodeCount: number;
@@ -67,6 +74,29 @@ export default function ProjectsPage() {
     enabled: !!me.data?.user,
   });
 
+  // Admin-configured scenario list. The creation picker shows published ones;
+  // unpublished scenarios only exist in Settings → Scenarios.
+  const scenarios = useQuery({
+    queryKey: ["scenarios"],
+    queryFn: () => api<{ scenarios: ScenarioSummaryDto[] }>("/api/scenarios"),
+    enabled: !!me.data?.user,
+  });
+  const publishedScenarios = (scenarios.data?.scenarios ?? []).filter((s) => s.published);
+  const selectable = publishedScenarios.filter((s) => s.available);
+
+  // Keep the selection valid as the list loads/changes: prefer comic_drama,
+  // otherwise the first selectable scenario (D12: none → create stays blocked).
+  useEffect(() => {
+    if (!scenarios.data) return;
+    if (selectable.some((s) => s.id === projectType)) return;
+    const fallback = selectable.find((s) => s.id === DEFAULT_SCENARIO_ID) ?? selectable[0];
+    if (fallback) setProjectType(fallback.id);
+  }, [scenarios.data, selectable, projectType]);
+
+  /** Landing stage for a project's scenario (deleted/custom types → novel). */
+  const entryStageFor = (type: string): string =>
+    scenarios.data?.scenarios.find((s) => s.id === type)?.entryStage ?? DEFAULT_ENTRY_STAGE_ID;
+
   const createProject = useMutation({
     mutationFn: () =>
       api<{ project: Project }>("/api/projects", {
@@ -95,7 +125,7 @@ export default function ProjectsPage() {
       setEpisodeDurationSec(90);
       setVideoRatio(DEFAULT_VIDEO_RATIO);
       setImageQuality(DEFAULT_RESOLUTION);
-      router.push(`/p/${data.project.id}/novel`);
+      router.push(`/p/${data.project.id}/${entryStageFor(data.project.projectType)}`);
     },
   });
 
@@ -146,8 +176,9 @@ export default function ProjectsPage() {
               <div className="space-y-1">
                 <span className="text-xs text-zinc-400">{t.scenarioLabel}</span>
                 <div className="grid grid-cols-3 gap-2">
-                  {listScenarios().map((scenario) => {
+                  {publishedScenarios.map((scenario) => {
                     const selected = projectType === scenario.id;
+                    const display = summaryDisplay(scenario);
                     return (
                       <button
                         type="button"
@@ -161,16 +192,19 @@ export default function ProjectsPage() {
                         }`}
                       >
                         <span className="block font-medium">
-                          {t[scenario.nameKey as keyof typeof t]}
+                          {scenarioDisplayName(display, t as Record<string, string>)}
                         </span>
                         <span className="mt-0.5 block text-[11px] text-zinc-500">
                           {scenario.available
-                            ? t[scenario.descriptionKey as keyof typeof t]
+                            ? scenarioDisplayDescription(display, t as Record<string, string>)
                             : t.comingSoon}
                         </span>
                       </button>
                     );
                   })}
+                  {scenarios.data && selectable.length === 0 && (
+                    <p className="col-span-3 text-xs text-zinc-500">{t.noScenarioAvailable}</p>
+                  )}
                 </div>
               </div>
               <Field label={t.projectName}>
@@ -264,7 +298,11 @@ export default function ProjectsPage() {
                 <button
                   type="button"
                   className="btn"
-                  disabled={!name || createProject.isPending}
+                  disabled={
+                    !name ||
+                    createProject.isPending ||
+                    !selectable.some((s) => s.id === projectType)
+                  }
                   onClick={() => createProject.mutate()}
                 >
                   {t.create}
@@ -282,7 +320,9 @@ export default function ProjectsPage() {
                 type="button"
                 key={project.id}
                 className="panel cursor-pointer p-4 text-left hover:border-accent"
-                onClick={() => router.push(`/p/${project.id}/novel`)}
+                onClick={() =>
+                  router.push(`/p/${project.id}/${entryStageFor(project.projectType)}`)
+                }
               >
                 <h2 className="font-medium text-white">{project.name}</h2>
                 <p className="mt-1 text-sm text-zinc-400">

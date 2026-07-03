@@ -12,9 +12,10 @@ import {
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, FolderCog, HardDrive, Plug, Server, X } from "lucide-react";
+import { BarChart3, FolderCog, HardDrive, Layers, Plug, Server, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ModelPicker } from "./ModelPicker";
+import { ScenariosSection } from "./ScenariosSection";
 import { UsageSection } from "./UsageSection";
 import {
   modelDisplayName,
@@ -25,7 +26,7 @@ import {
 import { pickerValueToStoredTextModel, storedTextModelToPickerValue } from "./modelPickerState";
 import { providerInputAttributes } from "./providerInputState";
 
-type Section = "project" | "connections" | "services" | "storage" | "usage";
+type Section = "project" | "connections" | "services" | "scenarios" | "storage" | "usage";
 
 /**
  * Unified settings entry point, shown as a popup with internal left-side
@@ -51,6 +52,7 @@ export function SettingsModal({
     ...(projectId ? [{ id: "project" as const, label: t.projectSettings, icon: FolderCog }] : []),
     { id: "connections", label: t.modelConnections, icon: Plug },
     { id: "services", label: t.modelServices, icon: Server },
+    { id: "scenarios", label: t.scenariosSection, icon: Layers },
     { id: "storage", label: t.storage, icon: HardDrive },
     ...(projectId ? [{ id: "usage" as const, label: t.usage, icon: BarChart3 }] : []),
   ];
@@ -101,6 +103,7 @@ export function SettingsModal({
           {activeSection === "project" && projectId && <ProjectSection projectId={projectId} />}
           {activeSection === "connections" && <ConnectionsSection />}
           {activeSection === "services" && <ServicesSection />}
+          {activeSection === "scenarios" && <ScenariosSection />}
           {activeSection === "storage" && <StorageSection />}
           {activeSection === "usage" && projectId && <UsageSection projectId={projectId} />}
         </div>
