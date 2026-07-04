@@ -573,10 +573,31 @@ const CACHE_OPTIONS = {
 
 type CoreProviderOptions = NonNullable<ModelMessage["providerOptions"]>;
 
+type SdkReasoningEffort =
+  | "provider-default"
+  | "none"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh";
+
+const SDK_REASONING_EFFORTS = new Set<string>([
+  "provider-default",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+]);
+
 export function skillEffortOptions(effort?: string) {
   if (!effort) return {};
   const anthropicBudget = anthropicThinkingBudget(effort);
+  const reasoning = sdkReasoningEffort(effort);
   return {
+    ...(reasoning ? { reasoning } : {}),
     providerOptions: {
       openai: { reasoningEffort: effort },
       ...(anthropicBudget
@@ -584,6 +605,10 @@ export function skillEffortOptions(effort?: string) {
         : {}),
     },
   };
+}
+
+function sdkReasoningEffort(effort: string): SdkReasoningEffort | null {
+  return SDK_REASONING_EFFORTS.has(effort) ? (effort as SdkReasoningEffort) : null;
 }
 
 function anthropicThinkingBudget(effort: string): number | null {

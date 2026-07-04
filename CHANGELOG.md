@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-07-05
+
+- 加固一键安装依赖的 registry 超时恢复链路：`scripts/markartland.mjs` 现在只在 npm registry/tarball 下载出现 `ETIMEDOUT`、`ERR_SOCKET_TIMEOUT`、`ECONNRESET` 等网络类错误时切换到下一镜像源，锁文件或版本冲突会立即失败，避免把依赖契约错误误判成网络问题；切源前会隔离缺少 `.modules.yaml` 的半安装 `node_modules`，安装成功后清理 `.tmp/stale-install` 和 pnpm 临时残留。镜像源仍只通过当次进程环境传入，不写 `.npmrc` / `.pnpmrc`。
+
 ## 2026-07-04
 
 - Improved 文本模型运行时升级到 7.x:更新依赖、Node 运行环境和核心生成/流式 API 适配,保留 agent 对话、工具调用、reasoning、重连流和用量统计行为;新增后续增强规划 `docs/designs/2026-07-04-ai-sdk-7新能力落地规划.md`。
