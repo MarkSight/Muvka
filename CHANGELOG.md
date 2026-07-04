@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-07-04
+
+- Improved 文本模型运行时升级到 7.x:更新依赖、Node 运行环境和核心生成/流式 API 适配,保留 agent 对话、工具调用、reasoning、重连流和用量统计行为;新增后续增强规划 `docs/designs/2026-07-04-ai-sdk-7新能力落地规划.md`。
+
 ## 2026-07-03
 
 - 模块化场景配置体系：系统从"小说→漫剧"固定流程升级为管理员可配置的场景/能力组合。新增能力目录唯一 owner `apps/web/src/lib/scenarios/catalog.ts`（8 个 stage 页面能力的五元组唯一定义点）与服务端场景解析唯一 owner `apps/web/src/lib/server/scenarios.ts`（DB 覆盖行 → 内置默认 → comic_drama 兜底，first-hit，解析永不落空）；新表 `scenario_configs`（迁移 `0014_scenario_configs`）按 id shadow 内置场景，删除覆盖行即重置为出厂默认。设置面板新增「场景配置」：可新建/编辑/删除/重置场景，配置菜单组合与顺序、每页是否挂载 Agent 面板、入口页面、注入技能集（空=全部启用技能）、Agent 角色提示词，并用「放出」开关控制项目创建入口的可见性（放出只作用于创建入口，下架不影响既有项目）。首页创建入口改由 `GET /api/scenarios` 驱动，`POST /api/projects` 服务端校验 projectType 必须已放出且有 stage；项目导航/挂载面板/入口跳转按服务端解析的场景渲染；agent 会话按场景注入 rolePrompt 与技能过滤（`scopedSkillSource`，空过滤恒等返回原技能源，comic_drama 冻结提示词与前缀缓存逐字节不变）。漫剧默认体验完全保留：导航 8 项、创建后落在小说页、预览场景以"敬请期待"禁用呈现。三语言（en/zh/ja）管理界面文案齐备。设计见 `docs/designs/2026-07-03-模块化场景配置体系.md`。
