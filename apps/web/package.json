@@ -10,7 +10,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@ai-sdk/react": "^1.2.12",
+    "@ai-sdk/react": "^2.0.0",
     "@markartland/agent": "workspace:*",
     "@markartland/db": "workspace:*",
     "@markartland/providers": "workspace:*",
@@ -18,7 +18,7 @@
     "@markartland/skills": "workspace:*",
     "@markartland/tasks": "workspace:*",
     "@tanstack/react-query": "^5.71.5",
-    "ai": "^4.3.4",
+    "ai": "^5.0.0",
     "better-sqlite3": "^12.10.1",
     "drizzle-orm": "^0.41.0",
     "lucide-react": "^0.487.0",
@@ -27,7 +27,7 @@
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "zod": "^3.24.2",
+    "zod": "^3.25.0",
     "zustand": "^5.0.3"
   },
   "devDependencies": {

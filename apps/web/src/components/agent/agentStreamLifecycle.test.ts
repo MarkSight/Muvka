@@ -53,13 +53,13 @@ describe("agent stream lifecycle", () => {
     const writer = source("src/lib/server/agentStreamWriter.ts");
 
     expect(writer).toContain('case "assistant_text"');
-    expect(writer).toContain('formatDataStreamPart("text", event.text)');
+    expect(writer).toContain("writeTextDelta(writer, state, event.text)");
   });
 
   it("re-attaches to an in-flight turn via a resumable GET stream", () => {
     const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
 
-    // experimental_resume() issues GET ?chatId=<sessionId>; the handler replays
+    // resumeStream() issues GET ?chatId=<sessionId>; the handler replays
     // the live event buffer and tails the rest until the turn settles.
     expect(route).toContain("export async function GET");
     expect(route).toContain('searchParams.get("chatId")');
@@ -70,8 +70,11 @@ describe("agent stream lifecycle", () => {
   it("resumes the chat against the conversation id so it reconnects to the right turn", () => {
     const component = source("src/components/agent/AgentConversation.tsx");
 
-    expect(component).toContain("experimental_resume");
+    expect(component).toContain("resumeStream");
     expect(component).toContain("id: sessionId ?? undefined");
+    // The v5 default reconnect endpoint differs — we must keep GET ?chatId=.
+    expect(component).toContain("prepareReconnectToStreamRequest");
+    expect(component).toContain("?chatId=");
   });
 
   it("keeps an explicit route decision for every agent session event family", () => {
@@ -113,7 +116,10 @@ describe("agent stream lifecycle", () => {
 
   it("persists accumulated usage before every terminal transcript outcome", () => {
     const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
-    const execute = route.slice(route.indexOf("async execute(writer)"), route.indexOf("onError("));
+    const execute = route.slice(
+      route.indexOf("async execute({ writer })"),
+      route.indexOf("onError("),
+    );
 
     expect(execute).toContain("persistUsage()");
     expect(execute.indexOf("const persistUsage")).toBeLessThan(
@@ -128,7 +134,10 @@ describe("agent stream lifecycle", () => {
 
   it("removes a superseded queued turn and settles only after runtime cleanup", () => {
     const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
-    const execute = route.slice(route.indexOf("async execute(writer)"), route.indexOf("onError("));
+    const execute = route.slice(
+      route.indexOf("async execute({ writer })"),
+      route.indexOf("onError("),
+    );
     const abortedBeforeStart = execute.slice(
       execute.indexOf("if (turn.signal.aborted)"),
       execute.indexOf("const state ="),
@@ -171,7 +180,7 @@ describe("agent stream lifecycle", () => {
   it("only applies a durable history revision after local streaming settles", () => {
     const component = source("src/components/agent/AgentConversation.tsx");
 
-    expect(component).toContain("setMessages(initialMessages as Message[])");
+    expect(component).toContain("setMessages(toUIMessages(initialMessages))");
     expect(component).toContain("shouldApplyHistorySnapshot");
     expect(component).toContain("localTurnStartedRevisionRef");
     expect(component).toContain("historyRevision");

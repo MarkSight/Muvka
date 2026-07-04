@@ -11,7 +11,7 @@ import {
   selectCompleteStreamText,
   skillEffortOptions,
   stripInlineReasoningBlocks,
-  toCoreMessages,
+  toModelMessages,
   withVisibleAnswerGuard,
 } from "../aiSdkClient.js";
 import { applyCacheMarkers } from "../cacheMarkers.js";
@@ -240,7 +240,7 @@ describe("extractCacheUsageFromMetadata", () => {
   });
 });
 
-describe("toCoreMessages", () => {
+describe("toModelMessages", () => {
   it("emits Anthropic cache-control provider options on the two durable breakpoints", () => {
     const messages: AgentMessage[] = [
       { role: "user", content: "dynamic project context", systemInjected: true },
@@ -249,7 +249,7 @@ describe("toCoreMessages", () => {
       { role: "user", content: "compression instruction", systemInjected: true },
     ];
 
-    const core = toCoreMessages(applyCacheMarkers(messages));
+    const core = toModelMessages(applyCacheMarkers(messages));
 
     expect(core.map((message) => "providerOptions" in message)).toEqual([false, true, true, false]);
     expect((core[1] as any).providerOptions).toEqual({
@@ -261,7 +261,7 @@ describe("toCoreMessages", () => {
   });
 
   it("maps assistant reasoning into provider-facing content parts", () => {
-    const core = toCoreMessages([
+    const core = toModelMessages([
       {
         role: "assistant",
         content: "",
@@ -279,7 +279,7 @@ describe("toCoreMessages", () => {
             type: "tool-call",
             toolCallId: "c1",
             toolName: "read_project_state",
-            args: { kind: "assets" },
+            input: { kind: "assets" },
           },
         ],
         providerOptions: {
@@ -290,7 +290,7 @@ describe("toCoreMessages", () => {
   });
 
   it("maps assistant reasoning details with signatures and redacted parts", () => {
-    const core = toCoreMessages([
+    const core = toModelMessages([
       {
         role: "assistant",
         content: "",
@@ -306,13 +306,21 @@ describe("toCoreMessages", () => {
     expect(core[0]).toMatchObject({
       role: "assistant",
       content: [
-        { type: "reasoning", text: "signed reasoning", signature: "sig-1" },
-        { type: "redacted-reasoning", data: "opaque-reasoning-data" },
+        {
+          type: "reasoning",
+          text: "signed reasoning",
+          providerOptions: { anthropic: { signature: "sig-1" } },
+        },
+        {
+          type: "reasoning",
+          text: "",
+          providerOptions: { anthropic: { redactedData: "opaque-reasoning-data" } },
+        },
         {
           type: "tool-call",
           toolCallId: "c1",
           toolName: "read_project_state",
-          args: { kind: "assets" },
+          input: { kind: "assets" },
         },
       ],
       providerOptions: {

@@ -5,9 +5,10 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { beginActivity } from "@/lib/client/activity";
 import { useI18n } from "@/lib/i18n/provider";
-import { type Message, useChat } from "@ai-sdk/react";
+import { useChat } from "@ai-sdk/react";
 import type { ProjectChange } from "@markartland/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { DefaultChatTransport, type UIMessage } from "ai";
 import {
   AtSign,
   ChevronDown,
@@ -62,13 +63,79 @@ interface UsageAnnotation {
   costUsd: number | null;
 }
 
+interface HistoryAttachment {
+  name?: string;
+  contentType?: string;
+  url: string;
+}
+
+/** Persisted transcript message — the server keeps the v4 storage shape. */
 interface HistoryMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   parts?: UIPartLike[];
-  experimental_attachments?: Message["experimental_attachments"];
-  annotations?: Message["annotations"];
+  experimental_attachments?: HistoryAttachment[];
+  annotations?: UsageAnnotation[];
+}
+
+/**
+ * Convert persisted transcript messages (v4 storage shape: content +
+ * text/reasoning/tool-invocation parts + annotations/attachments) into v5
+ * UIMessages. Conversion happens at this read boundary so the durable DB
+ * transcript needs no data migration.
+ */
+function toUIMessages(messages: HistoryMessage[]): UIMessage[] {
+  return messages.map((m) => {
+    const parts: UIMessage["parts"] = [];
+    for (const att of m.experimental_attachments ?? []) {
+      parts.push({
+        type: "file",
+        url: att.url,
+        mediaType: att.contentType ?? "application/octet-stream",
+        ...(att.name ? { filename: att.name } : {}),
+      });
+    }
+    const sourceParts: UIPartLike[] =
+      m.parts && m.parts.length > 0
+        ? m.parts
+        : m.content
+          ? [{ type: "text", text: m.content }]
+          : [];
+    for (const part of sourceParts) {
+      if (part.type === "text") {
+        parts.push({ type: "text", text: part.text, state: "done" });
+      } else if (part.type === "reasoning") {
+        parts.push({ type: "reasoning", text: part.reasoning, state: "done" });
+      } else if (part.type === "tool-invocation") {
+        const inv = part.toolInvocation;
+        parts.push(
+          inv.state === "result"
+            ? {
+                type: "dynamic-tool",
+                toolName: inv.toolName,
+                toolCallId: inv.toolCallId,
+                state: "output-available",
+                input: inv.args,
+                output: inv.result,
+              }
+            : {
+                type: "dynamic-tool",
+                toolName: inv.toolName,
+                toolCallId: inv.toolCallId,
+                state: "input-available",
+                input: inv.args,
+              },
+        );
+      }
+    }
+    return {
+      id: m.id,
+      role: m.role,
+      parts,
+      ...(m.annotations?.length ? { metadata: { usages: m.annotations } } : {}),
+    };
+  });
 }
 
 interface AgentTurn {
@@ -107,12 +174,6 @@ export interface AgentSurfaceContext {
   route?: string;
   activeTab?: string;
   scriptEpisodeId?: string;
-}
-
-interface SyncData {
-  type: "sync";
-  changes?: ProjectChange[];
-  tool?: string;
 }
 
 export function AgentConversation({
@@ -249,25 +310,38 @@ function ChatSession({
   const draftKey = `agentDraft:${projectId}:${draftScope}`;
   const draftKeyRef = useRef<string | null>(null);
 
-  const {
-    messages,
-    input,
-    setInput,
-    handleSubmit,
-    append,
-    status,
-    stop,
-    error,
-    data,
-    setMessages,
-    experimental_resume,
-  } = useChat({
-    api: `/api/projects/${projectId}/agent/stream`,
-    // The chat id is the conversation id, so experimental_resume() reconnects
+  // v5 useChat no longer manages the input — it lives here (draft persistence
+  // below keeps it durable across navigation).
+  const [input, setInput] = useState("");
+  const transport = useMemo(
+    () =>
+      new DefaultChatTransport({
+        api: `/api/projects/${projectId}/agent/stream`,
+        // Keep the resume contract: GET the same endpoint with ?chatId=<id>.
+        prepareReconnectToStreamRequest: ({ id }) => ({
+          api: `/api/projects/${projectId}/agent/stream?chatId=${encodeURIComponent(id ?? "")}`,
+        }),
+      }),
+    [projectId],
+  );
+  const { messages, sendMessage, status, stop, error, setMessages, resumeStream } = useChat({
+    // The chat id is the conversation id, so resumeStream() reconnects
     // to the right in-flight turn via GET ?chatId=<sessionId>.
     id: sessionId ?? undefined,
-    initialMessages: initialMessages as Message[],
+    messages: toUIMessages(initialMessages),
+    transport,
     experimental_throttle: CHAT_STREAM_THROTTLE_MS,
+    // Structured outputs land via transient `data-*` parts — refresh the page
+    // live, mid-stream, not only when the turn completes.
+    onData: (dataPart) => {
+      if (dataPart.type === "data-sync") {
+        const changes = syncChangesFromData(dataPart.data);
+        invalidatePageData(changes && changes.length > 0 ? changes : undefined);
+      } else if (dataPart.type === "data-user_question") {
+        const question = questionFromData(dataPart.data);
+        if (question) setPendingQuestion(question);
+      }
+    },
     onFinish: () => {
       setSubmissionError(null);
       invalidatePageData([
@@ -299,7 +373,7 @@ function ChatSession({
     ) {
       return;
     }
-    setMessages(initialMessages as Message[]);
+    setMessages(toUIMessages(initialMessages));
     setPendingQuestion(initialPendingQuestion);
     setTurn(initialTurn);
     localTurnStartedRevisionRef.current = null;
@@ -328,13 +402,13 @@ function ChatSession({
     if (action.type === "restore") setInput(action.value);
     else if (action.type === "save") localStorage.setItem(draftKey, action.value);
     else if (action.type === "clear") localStorage.removeItem(draftKey);
-  }, [draftKey, input, setInput]);
+  }, [draftKey, input]);
 
   // Expose an imperative `ask` to hosts (the console's quick actions / roadmap).
-  // `append` isn't guaranteed stable, so read it through a ref and keep `ask`
-  // itself stable — otherwise onReady would re-fire on every render.
-  const appendRef = useRef(append);
-  appendRef.current = append;
+  // `sendMessage` isn't guaranteed stable, so read it through a ref and keep
+  // `ask` itself stable — otherwise onReady would re-fire on every render.
+  const sendMessageRef = useRef(sendMessage);
+  sendMessageRef.current = sendMessage;
   const contextRef = useRef(context);
   contextRef.current = context;
   const ask = useCallback(
@@ -343,9 +417,9 @@ function ChatSession({
       localTurnStartedRevisionRef.current = historyRevision;
       setPendingQuestion(null);
       setInput("");
-      appendRef
+      sendMessageRef
         .current(
-          { role: "user", content: text },
+          { text },
           {
             body: {
               model: modelRef.current || undefined,
@@ -358,52 +432,11 @@ function ChatSession({
           setSubmissionError(coerceChatError(err));
         });
     },
-    [historyRevision, sessionId, setInput],
+    [historyRevision, sessionId],
   );
   useEffect(() => {
     onReady?.({ ask });
   }, [onReady, ask]);
-
-  // Track how many data items we have already processed so we can slice off
-  // only the new ones each render — avoiding the need for setData(undefined)
-  // which wipes the entire array and can race with concurrent deliveries.
-  const processedDataCount = useRef(0);
-
-  // Structured outputs land via `sync` data items — refresh the page live,
-  // mid-stream, not only when the turn completes.
-  useEffect(() => {
-    if (!data?.length) return;
-    const newItems = data.slice(processedDataCount.current);
-    if (!newItems.length) return;
-    processedDataCount.current = data.length;
-
-    const syncItems = newItems.map(asSyncData).filter((d): d is SyncData => !!d);
-    const question = newItems
-      .map(asUserQuestionData)
-      .find((d): d is UserQuestionData => !!d)?.question;
-    if (question) setPendingQuestion(question);
-    if (syncItems.length > 0) {
-      const changes = syncItems.flatMap((item) => item.changes ?? []);
-      invalidatePageData(changes.length > 0 ? changes : undefined);
-    }
-  }, [data, invalidatePageData]);
-
-  // Advance the processed-count cursor whenever a new turn starts (status
-  // goes from idle → submitted). We set it to the CURRENT data.length so
-  // items already processed in previous turns are NOT re-scanned in this
-  // turn. Resetting to 0 would cause the user_question from the previous
-  // turn to be re-processed, firing setPendingQuestion again and making
-  // the card reappear even after it was dismissed.
-  const prevStatus = useRef(status);
-  const dataLengthRef = useRef(data?.length ?? 0);
-  dataLengthRef.current = data?.length ?? 0;
-  if (prevStatus.current !== status) {
-    if (status === "submitted") {
-      // Anchor the cursor at the current tail: new stream items start here.
-      processedDataCount.current = dataLengthRef.current;
-    }
-    prevStatus.current = status;
-  }
 
   const streaming = localStreaming || remoteActive;
 
@@ -415,8 +448,8 @@ function ChatSession({
   useEffect(() => {
     if (resumedRef.current || !remoteActive || localStreaming) return;
     resumedRef.current = true;
-    experimental_resume();
-  }, [remoteActive, localStreaming, experimental_resume]);
+    resumeStream();
+  }, [remoteActive, localStreaming, resumeStream]);
 
   // Notify the parent so the history query can skip its polling interval
   // while we already have a live stream open.
@@ -500,14 +533,17 @@ function ChatSession({
     const pendingFiles = files;
     setFiles(undefined);
     if (fileRef.current) fileRef.current.value = "";
-    // handleSubmit is fire-and-forget from our perspective: errors land in
+    // sendMessage is fire-and-forget from our perspective: errors land in
     // useChat's onError callback, which calls setSubmissionError(). We must not
     // duplicate that handling here. The "text" activity light is driven by the
     // streaming-state effect, not by this handler.
-    handleSubmit(e, {
-      experimental_attachments: pendingFiles,
-      body: { model: model || undefined, context, sessionId },
+    sendMessage(
+      { text: input, ...(pendingFiles?.length ? { files: pendingFiles } : {}) },
+      { body: { model: model || undefined, context, sessionId } },
+    ).catch(() => {
+      /* surfaced via onError */
     });
+    setInput("");
   }
 
   const visibleError = error ? coerceChatError(error) : submissionError;
@@ -542,10 +578,6 @@ function ChatSession({
             onAnswer={(answer) => {
               setInput(answer);
               setPendingQuestion(null);
-              // Advance the scan cursor past the answered question so the
-              // post-answer turn's effect can't re-scan it and pop the card
-              // back up while the agent is already executing.
-              processedDataCount.current = data?.length ?? processedDataCount.current;
               window.setTimeout(() => {
                 const form = document.querySelector<HTMLFormElement>("[data-agent-chat-form]");
                 form?.requestSubmit();
@@ -581,18 +613,13 @@ function ChatSession({
   );
 }
 
-function asSyncData(value: unknown): SyncData | null {
+/** Payload of a transient `data-sync` part: the project changes to refresh. */
+function syncChangesFromData(value: unknown): ProjectChange[] | null {
   if (!value || typeof value !== "object") return null;
-  const item = value as { type?: unknown; changes?: unknown; tool?: unknown };
-  if (item.type !== "sync") return null;
-  const changes = Array.isArray(item.changes)
+  const item = value as { changes?: unknown };
+  return Array.isArray(item.changes)
     ? item.changes.filter((change): change is ProjectChange => isProjectChange(change))
-    : undefined;
-  return {
-    type: "sync",
-    changes,
-    tool: typeof item.tool === "string" ? item.tool : undefined,
-  };
+    : [];
 }
 
 function isProjectChange(value: unknown): value is ProjectChange {
@@ -601,10 +628,11 @@ function isProjectChange(value: unknown): value is ProjectChange {
   return typeof item.domain === "string" && typeof item.projectId === "string";
 }
 
-function asUserQuestionData(value: unknown): UserQuestionData | null {
+/** Payload of a transient `data-user_question` part. */
+function questionFromData(value: unknown): UserQuestionData["question"] | null {
   if (!value || typeof value !== "object") return null;
-  const item = value as { type?: unknown; question?: unknown };
-  if (item.type !== "user_question" || !item.question || typeof item.question !== "object") {
+  const item = value as { question?: unknown };
+  if (!item.question || typeof item.question !== "object") {
     return null;
   }
   const question = item.question as {
@@ -624,10 +652,7 @@ function asUserQuestionData(value: unknown): UserQuestionData | null {
         )
         .map((choice) => ({ label: choice.label, value: choice.value }))
     : [];
-  return {
-    type: "user_question",
-    question: { id: question.id, question: question.question, choices },
-  };
+  return { id: question.id, question: question.question, choices };
 }
 
 /* ── messages ──────────────────────────────────────────────────────────── */
@@ -657,8 +682,7 @@ function TurnStatus({ turn }: { turn: AgentTurn }) {
   );
 }
 
-type UIMessage = ReturnType<typeof useChat>["messages"][number];
-type UIPart = NonNullable<UIMessage["parts"]>[number];
+type UIPart = UIMessage["parts"][number];
 
 function MessageView({
   message,
@@ -670,14 +694,21 @@ function MessageView({
   streaming: boolean;
 }) {
   if (message.role === "user") {
+    const text = message.parts
+      .filter((part): part is Extract<UIPart, { type: "text" }> => part.type === "text")
+      .map((part) => part.text)
+      .join("");
+    const files = message.parts.filter(
+      (part): part is Extract<UIPart, { type: "file" }> => part.type === "file",
+    );
     return (
       <div className="ml-auto max-w-[85%] space-y-1">
         <div className="whitespace-pre-wrap rounded-lg bg-accent/30 px-3 py-2 text-sm text-white">
-          {message.content}
+          {text}
         </div>
-        {message.experimental_attachments?.map((att) => (
+        {files.map((att) => (
           <div key={att.url.slice(0, 64)} className="truncate text-right text-[11px] text-zinc-500">
-            📎 {att.name ?? att.contentType}
+            📎 {att.filename ?? att.mediaType}
           </div>
         ))}
       </div>
@@ -687,8 +718,8 @@ function MessageView({
   // Fold consecutive tool invocations into one steps block; keep reasoning and
   // text blocks in stream order.
   const groups: ({ kind: "steps"; parts: UIPart[] } | { kind: "part"; part: UIPart })[] = [];
-  for (const part of message.parts ?? []) {
-    if (part.type === "tool-invocation") {
+  for (const part of message.parts) {
+    if (part.type === "dynamic-tool") {
       const tail = groups[groups.length - 1];
       if (tail?.kind === "steps") tail.parts.push(part);
       else groups.push({ kind: "steps", parts: [part] });
@@ -715,7 +746,7 @@ function MessageView({
           return (
             <ReasoningBlock
               key={`reasoning-${message.id}-${i}`}
-              text={group.part.reasoning}
+              text={group.part.text}
               live={live && lastGroup}
             />
           );
@@ -777,9 +808,11 @@ function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
 function StepsBlock({ parts, live }: { parts: UIPart[]; live: boolean }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const invocations = parts.filter((p) => p.type === "tool-invocation");
+  const invocations = parts.filter(
+    (p): p is Extract<UIPart, { type: "dynamic-tool" }> => p.type === "dynamic-tool",
+  );
   const running = invocations.some(
-    (p) => p.type === "tool-invocation" && p.toolInvocation.state !== "result",
+    (p) => p.state !== "output-available" && p.state !== "output-error",
   );
   return (
     <div className="rounded-md border border-edge bg-surface/40">
@@ -800,23 +833,19 @@ function StepsBlock({ parts, live }: { parts: UIPart[]; live: boolean }) {
       </button>
       {open && (
         <div className="space-y-1 border-t border-edge px-2 py-1.5">
-          {invocations.map((part) => {
-            if (part.type !== "tool-invocation") return null;
-            const inv = part.toolInvocation;
-            return (
-              <div key={inv.toolCallId} className="text-xs">
-                <div className="flex items-center gap-1.5 text-zinc-300">
-                  {inv.state !== "result" && (
-                    <Loader2 size={10} className="animate-spin text-accent" />
-                  )}
-                  <span className="font-mono">{inv.toolName}</span>
-                </div>
-                <div className="truncate font-mono text-[10px] text-zinc-600">
-                  {JSON.stringify(inv.args)}
-                </div>
+          {invocations.map((inv) => (
+            <div key={inv.toolCallId} className="text-xs">
+              <div className="flex items-center gap-1.5 text-zinc-300">
+                {inv.state !== "output-available" && inv.state !== "output-error" && (
+                  <Loader2 size={10} className="animate-spin text-accent" />
+                )}
+                <span className="font-mono">{inv.toolName}</span>
               </div>
-            );
-          })}
+              <div className="truncate font-mono text-[10px] text-zinc-600">
+                {JSON.stringify(inv.input)}
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -877,13 +906,14 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
     refetchInterval: 30000,
   });
 
-  // Per-session totals from message annotations, layered over project totals.
+  // Per-session totals from message usage metadata, layered over project totals.
   const session = useMemo(() => {
     let tokens = 0;
     let cost = 0;
     let hits = 0;
     for (const message of messages) {
-      for (const ann of message.annotations ?? []) {
+      const usages = (message.metadata as { usages?: unknown[] } | undefined)?.usages ?? [];
+      for (const ann of usages) {
         const u = ann as Partial<UsageAnnotation>;
         if (u?.type !== "usage") continue;
         tokens += u.totalTokens ?? 0;

@@ -71,7 +71,7 @@ describe("agent history persistence contract", () => {
     expect(handlerBlock).toContain("persistTurn()");
     // …and the shared writer tells the panel to refresh history + conversations.
     expect(writer).toContain('case "turn_started"');
-    expect(writer).toContain('type: "sync"');
+    expect(writer).toContain('type: "data-sync"');
     expect(writer).toContain('domain: "agent_history"');
   });
 

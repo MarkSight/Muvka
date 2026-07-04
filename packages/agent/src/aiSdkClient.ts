@@ -1,9 +1,10 @@
 import {
-  type CoreMessage,
   type LanguageModel,
+  type ModelMessage,
   NoSuchToolError,
   generateText,
   jsonSchema,
+  stepCountIs,
   streamText,
   tool,
 } from "ai";
@@ -32,7 +33,7 @@ export class AiSdkClient implements LlmClient {
     for (const t of input.tools) {
       tools[t.name] = tool({
         description: t.description,
-        parameters: jsonSchema(t.parameters as any),
+        inputSchema: jsonSchema(t.parameters as any),
       });
     }
     return tools;
@@ -43,30 +44,30 @@ export class AiSdkClient implements LlmClient {
     const result = await generateText({
       model: this.resolveModel(input.model),
       system: withVisibleAnswerGuard(input.system),
-      messages: toCoreMessages(input.messages),
+      messages: toModelMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
       ...skillEffortOptions(input.effort),
-      ...(input.maxOutputTokens ? { maxTokens: input.maxOutputTokens } : {}),
-      maxSteps: 1,
+      ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
+      stopWhen: stepCountIs(1),
       abortSignal: input.abortSignal,
     });
 
     const toolCalls: ToolCall[] = result.toolCalls.map((c) => ({
       id: c.toolCallId,
       name: c.toolName,
-      arguments: normalizeToolCallArguments(c.args),
+      arguments: normalizeToolCallArguments(c.input),
     }));
     const normalized = normalizeTextProtocolToolCalls(result.text, toolCalls);
 
-    const cache = extractCacheUsageFromMetadata(result.providerMetadata);
+    const cache = extractCacheUsage(result.usage, result.providerMetadata);
     return {
       text: stripInlineReasoningBlocks(normalized.text),
-      reasoning: result.reasoning,
-      reasoningDetails: normalizeReasoningDetails(result.reasoningDetails),
+      reasoning: result.reasoningText,
+      reasoningDetails: normalizeReasoningDetails(result.reasoning),
       toolCalls: normalized.toolCalls,
       usage: {
-        promptTokens: result.usage.promptTokens,
-        completionTokens: result.usage.completionTokens,
+        promptTokens: result.usage.inputTokens ?? 0,
+        completionTokens: result.usage.outputTokens ?? 0,
         cacheReadTokens: cache.cacheReadTokens,
         cacheWriteTokens: cache.cacheWriteTokens,
       },
@@ -84,11 +85,11 @@ export class AiSdkClient implements LlmClient {
     const result = streamText({
       model: this.resolveModel(input.model),
       system: withVisibleAnswerGuard(input.system),
-      messages: toCoreMessages(input.messages),
+      messages: toModelMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
       ...skillEffortOptions(input.effort),
-      ...(input.maxOutputTokens ? { maxTokens: input.maxOutputTokens } : {}),
-      maxSteps: 1,
+      ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
+      stopWhen: stepCountIs(1),
       abortSignal: input.abortSignal,
     });
 
@@ -111,15 +112,15 @@ export class AiSdkClient implements LlmClient {
     };
     for await (const part of result.fullStream) {
       if (part.type === "text-delta") {
-        streamedText += part.textDelta;
-        textDeltaFilter.push(part.textDelta);
-      } else if (part.type === "reasoning") {
-        handlers.onReasoningDelta?.(part.textDelta);
+        streamedText += part.text;
+        textDeltaFilter.push(part.text);
+      } else if (part.type === "reasoning-delta") {
+        handlers.onReasoningDelta?.(part.text);
       } else if (part.type === "tool-call") {
         toolCalls.push({
           id: part.toolCallId,
           name: part.toolName,
-          arguments: normalizeToolCallArguments(part.args),
+          arguments: normalizeToolCallArguments(part.input),
         });
       } else if (part.type === "error") {
         // A call to a tool outside the current (policy-filtered) set must not
@@ -144,19 +145,19 @@ export class AiSdkClient implements LlmClient {
     );
     const normalized = normalizeTextProtocolToolCalls(finalText, toolCalls);
     const usage = await result.usage;
-    const reasoning = await result.reasoning;
-    const reasoningDetails = normalizeReasoningDetails(await result.reasoningDetails);
+    const reasoning = await result.reasoningText;
+    const reasoningDetails = normalizeReasoningDetails(await result.reasoning);
     const providerMetadata = await result.providerMetadata;
     const finishReason = await result.finishReason;
-    const cache = extractCacheUsageFromMetadata(providerMetadata);
+    const cache = extractCacheUsage(usage, providerMetadata);
     return {
       text: stripInlineReasoningBlocks(normalized.text),
       reasoning,
       reasoningDetails,
       toolCalls: normalized.toolCalls,
       usage: {
-        promptTokens: usage.promptTokens,
-        completionTokens: usage.completionTokens,
+        promptTokens: usage.inputTokens ?? 0,
+        completionTokens: usage.outputTokens ?? 0,
         cacheReadTokens: cache.cacheReadTokens,
         cacheWriteTokens: cache.cacheWriteTokens,
       },
@@ -481,6 +482,22 @@ function numberOrUndefined(v: unknown): number | undefined {
   return typeof v === "number" ? v : undefined;
 }
 
+/**
+ * Cache usage: prefer the SDK's first-class `usage.cachedInputTokens` (v5+),
+ * fall back to scanning provider metadata for the long tail of OpenAI-compatible
+ * providers that only report cache hits through raw wire fields.
+ */
+export function extractCacheUsage(
+  usage: { cachedInputTokens?: number } | undefined,
+  metadata: unknown,
+): { cacheReadTokens?: number; cacheWriteTokens?: number } {
+  const fromMetadata = extractCacheUsageFromMetadata(metadata);
+  return {
+    cacheReadTokens: usage?.cachedInputTokens ?? fromMetadata.cacheReadTokens,
+    cacheWriteTokens: fromMetadata.cacheWriteTokens,
+  };
+}
+
 export function extractCacheUsageFromMetadata(metadata: unknown): {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
@@ -545,7 +562,7 @@ const CACHE_OPTIONS = {
   anthropic: { cacheControl: { type: "ephemeral" as const } },
 };
 
-type CoreProviderOptions = NonNullable<CoreMessage["providerOptions"]>;
+type CoreProviderOptions = NonNullable<ModelMessage["providerOptions"]>;
 
 export function skillEffortOptions(effort?: string) {
   if (!effort) return {};
@@ -568,9 +585,9 @@ function anthropicThinkingBudget(effort: string): number | null {
   return Number.isInteger(parsed) && parsed >= 1024 ? parsed : null;
 }
 
-/** Map internal messages to AI SDK CoreMessages, stripping internal flags. */
-export function toCoreMessages(messages: AgentMessage[]): CoreMessage[] {
-  const out: CoreMessage[] = [];
+/** Map internal messages to AI SDK ModelMessages, stripping internal flags. */
+export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
+  const out: ModelMessage[] = [];
   for (const m of messages) {
     if (m.role === "system") continue; // system is passed separately
     const reasoningPart = reasoningPartsForMessage(m);
@@ -587,7 +604,7 @@ export function toCoreMessages(messages: AgentMessage[]): CoreMessage[] {
             type: "tool-call" as const,
             toolCallId: c.id,
             toolName: c.name,
-            args: c.arguments,
+            input: c.arguments,
           })),
         ],
         ...(providerOptions ? { providerOptions } : {}),
@@ -600,7 +617,7 @@ export function toCoreMessages(messages: AgentMessage[]): CoreMessage[] {
             type: "tool-result",
             toolCallId: m.toolCallId ?? "",
             toolName: m.toolName ?? "",
-            result: safeParse(m.content),
+            output: toToolResultOutput(m.content),
           },
         ],
         ...(providerOptions ? { providerOptions } : {}),
@@ -646,40 +663,80 @@ function openAICompatibleReasoningContent(
   return text || null;
 }
 
-function reasoningPartsForMessage(m: AgentMessage) {
-  if (m.reasoningDetails && m.reasoningDetails.length > 0) {
-    return m.reasoningDetails.map((detail) =>
-      detail.type === "redacted"
-        ? { type: "redacted-reasoning" as const, data: detail.data }
-        : { type: "reasoning" as const, text: detail.text, signature: detail.signature },
-    );
-  }
-  return m.reasoning ? [{ type: "reasoning" as const, text: m.reasoning }] : [];
+/**
+ * Reasoning replay in the v5 message shape: signatures and redacted payloads
+ * ride on the reasoning part's `providerOptions.anthropic` instead of being
+ * distinct part types.
+ */
+interface ReasoningReplayPart {
+  type: "reasoning";
+  text: string;
+  providerOptions?: { anthropic: Record<string, string> };
 }
 
+function reasoningPartsForMessage(m: AgentMessage): ReasoningReplayPart[] {
+  if (m.reasoningDetails && m.reasoningDetails.length > 0) {
+    return m.reasoningDetails.map((detail): ReasoningReplayPart => {
+      if (detail.type === "redacted") {
+        return {
+          type: "reasoning",
+          text: "",
+          providerOptions: { anthropic: { redactedData: detail.data } },
+        };
+      }
+      const part: ReasoningReplayPart = { type: "reasoning", text: detail.text };
+      if (detail.signature) {
+        part.providerOptions = { anthropic: { signature: detail.signature } };
+      }
+      return part;
+    });
+  }
+  return m.reasoning ? [{ type: "reasoning", text: m.reasoning }] : [];
+}
+
+/**
+ * Normalize v5 result reasoning parts ({ type: "reasoning", text,
+ * providerOptions.anthropic.{signature,redactedData} }) into the internal
+ * AgentReasoningDetail contract used for provider-history replay.
+ */
 function normalizeReasoningDetails(details: unknown): AgentReasoningDetail[] | undefined {
   if (!Array.isArray(details)) return undefined;
   const normalized: AgentReasoningDetail[] = [];
   for (const detail of details) {
     if (!detail || typeof detail !== "object") continue;
     const record = detail as Record<string, unknown>;
-    if (record.type === "text" && typeof record.text === "string") {
+    const anthropic =
+      record.providerOptions && typeof record.providerOptions === "object"
+        ? ((record.providerOptions as Record<string, unknown>).anthropic as
+            | Record<string, unknown>
+            | undefined)
+        : undefined;
+    const signature = typeof anthropic?.signature === "string" ? anthropic.signature : undefined;
+    const redactedData =
+      typeof anthropic?.redactedData === "string" ? anthropic.redactedData : undefined;
+    if (redactedData !== undefined) {
+      normalized.push({ type: "redacted", data: redactedData });
+    } else if (typeof record.text === "string" && record.text) {
       normalized.push({
         type: "text",
         text: record.text,
-        ...(typeof record.signature === "string" ? { signature: record.signature } : {}),
+        ...(signature ? { signature } : {}),
       });
-    } else if (record.type === "redacted" && typeof record.data === "string") {
-      normalized.push({ type: "redacted", data: record.data });
     }
   }
   return normalized.length > 0 ? normalized : undefined;
 }
 
-function safeParse(text: string): unknown {
+/**
+ * v5 tool results are typed: JSON payloads go out as `json` output (compatible
+ * transports serialize them back to the same JSON string the v4 code sent),
+ * everything else as plain text.
+ */
+function toToolResultOutput(text: string) {
   try {
-    return JSON.parse(text);
+    // JSON.parse returns `any`, which satisfies the SDK's JSONValue contract.
+    return { type: "json" as const, value: JSON.parse(text) };
   } catch {
-    return text;
+    return { type: "text" as const, value: text };
   }
 }

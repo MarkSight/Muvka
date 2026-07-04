@@ -39,7 +39,7 @@ import {
   toDataRef,
 } from "@markartland/db";
 import type { MarkArtLandDb } from "@markartland/db";
-import { createDataStreamResponse } from "ai";
+import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { and, desc, eq, like } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -52,16 +52,17 @@ const Attachment = z.object({
   url: z.string(),
 });
 
+/**
+ * v5 UI messages arrive as part arrays: text parts carry the prompt, file
+ * parts carry attachments (data URLs). Unknown part types are ignored.
+ */
+const IncomingMessage = z.object({
+  role: z.string(),
+  parts: z.array(z.object({ type: z.string() }).passthrough()).default([]),
+});
+
 const Body = z.object({
-  messages: z
-    .array(
-      z.object({
-        role: z.string(),
-        content: z.string().default(""),
-        experimental_attachments: z.array(Attachment).optional(),
-      }),
-    )
-    .min(1),
+  messages: z.array(IncomingMessage).min(1),
   /** per-conversation text-model override (encoded "provider::model"); when absent the single global default is used */
   model: z.string().nullable().optional(),
   sessionId: z.string().optional(),
@@ -108,7 +109,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const last = [...parsed.data.messages].reverse().find((m) => m.role === "user");
-  if (!last?.content.trim() && !last?.experimental_attachments?.length) {
+  const lastText = last ? messageText(last.parts) : "";
+  const lastAttachments = last ? messageAttachments(last.parts) : [];
+  if (!lastText.trim() && lastAttachments.length === 0) {
     return NextResponse.json({ error: "empty_message" }, { status: 400 });
   }
 
@@ -126,8 +129,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const { text, transcriptAttachments } = buildAgentMessage(
     db,
     projectId,
-    last.content,
-    last.experimental_attachments ?? [],
+    lastText,
+    lastAttachments,
   );
   const projectContext = buildProjectAgentTurnContext(db, projectId, parsed.data.context);
 
@@ -142,8 +145,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   }
   const { session, idle } = agentRuntime;
 
-  return createDataStreamResponse({
-    async execute(writer) {
+  const stream = createUIMessageStream({
+    async execute({ writer }) {
+      writer.write({ type: "start" });
       // A new message aborts the previous in-flight turn for this conversation.
       // Request disconnects are not cancellation: switching pages/windows
       // closes the stream, but the agent turn should still finish and persist.
@@ -174,7 +178,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         kind: "chat_turn",
         projectId,
         sessionId: session.sessionId,
-        userText: last.content,
+        userText: lastText,
         model: effectiveModel ?? undefined,
         skillsAvailable: safeListSkillNames(),
       });
@@ -185,7 +189,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       const persistTurn = () => {
         saveAgentSession(projectId, session.sessionId, {
           makeActive: true,
-          firstUserText: last.content,
+          firstUserText: lastText,
         });
       };
       persistTurn();
@@ -193,7 +197,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         loadAgentTranscript(projectId, session.sessionId, session.visibleHistory()),
         {
           turnId: `${session.sessionId}:${activeTurn.startedAt}`,
-          content: last.content,
+          content: lastText,
           startedAt: activeTurn.startedAt,
           experimental_attachments: transcriptAttachments,
         },
@@ -212,7 +216,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       // Mirror in-progress tagged documents into their destination panels.
       const docBridge = createAgentDocStreamBridge({
         projectId,
-        userText: last.content,
+        userText: lastText,
         surfaceScriptEpisodeId: parsed.data.context?.scriptEpisodeId,
         // When the bridge detects a <scriptItem> opening tag for a new episode
         // number, immediately create a skeleton DB row so the real id (not the
@@ -357,6 +361,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       return error instanceof Error ? error.message : "agent_error";
     },
   });
+  return createUIMessageStreamResponse({ stream });
 }
 
 /**
@@ -377,9 +382,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const sessionId = new URL(req.url).searchParams.get("chatId");
   const turn = sessionId ? agentTurnRegistry.attach(projectId, sessionId) : null;
   if (!sessionId || !turn) {
-    // A body is required (the SDK rejects an empty response), so return a
-    // valid data stream that closes right away.
-    return createDataStreamResponse({ execute() {} });
+    // v5 resume contract: 204 No Content tells the client there is nothing to
+    // resume, so it keeps the committed history it already loaded.
+    return new Response(null, { status: 204 });
   }
 
   const { db } = serverContext();
@@ -393,8 +398,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
     throw error;
   }
 
-  return createDataStreamResponse({
-    async execute(writer) {
+  const stream = createUIMessageStream({
+    async execute({ writer }) {
+      writer.write({ type: "start" });
       const state = createAgentStreamWriterState();
       // `cursor` walks the live, growing events buffer. Subscribing BEFORE the
       // first flush guarantees no event recorded after the snapshot is missed;
@@ -430,6 +436,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
       return error instanceof Error ? error.message : "agent_error";
     },
   });
+  return createUIMessageStreamResponse({ stream });
 }
 
 export async function DELETE(_req: Request, ctx: { params: Promise<{ projectId: string }> }) {
@@ -460,6 +467,32 @@ function safeListSkillNames(): string[] {
 function isAbortError(err: unknown): boolean {
   if (err instanceof DOMException && err.name === "AbortError") return true;
   return err instanceof Error && /abort/i.test(err.name + err.message);
+}
+
+/** Concatenated text of a v5 UI message's text parts. */
+function messageText(parts: { type: string }[]): string {
+  return parts
+    .filter((part): part is { type: "text"; text: string } => {
+      return part.type === "text" && typeof (part as { text?: unknown }).text === "string";
+    })
+    .map((part) => part.text)
+    .join("");
+}
+
+/** File parts of a v5 UI message, mapped to the transcript attachment shape. */
+function messageAttachments(parts: { type: string }[]): z.infer<typeof Attachment>[] {
+  const attachments: z.infer<typeof Attachment>[] = [];
+  for (const part of parts) {
+    if (part.type !== "file") continue;
+    const file = part as { url?: unknown; filename?: unknown; mediaType?: unknown };
+    if (typeof file.url !== "string") continue;
+    attachments.push({
+      ...(typeof file.filename === "string" ? { name: file.filename } : {}),
+      ...(typeof file.mediaType === "string" ? { contentType: file.mediaType } : {}),
+      url: file.url,
+    });
+  }
+  return attachments;
 }
 
 /** Resolve @-mentions and persist attachments, producing the final agent input. */

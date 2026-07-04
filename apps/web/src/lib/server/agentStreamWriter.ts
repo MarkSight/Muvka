@@ -3,11 +3,12 @@ import type { SessionEvent } from "@markartland/agent";
 import type { MarkArtLandDb } from "@markartland/db";
 import { estimateTextCost } from "@markartland/providers";
 import { collectProjectChanges } from "@markartland/shared";
-import { type DataStreamWriter, formatDataStreamPart } from "ai";
+import type { UIMessageStreamWriter } from "ai";
 import type { AgentTranscriptUsage } from "./agentTranscript";
 
 /**
- * Translates the agent session's event stream into AI-SDK data-stream parts.
+ * Translates the agent session's event stream into AI-SDK UI-message-stream
+ * chunks.
  *
  * Both the live POST turn and the GET re-attach (resume) endpoint render the
  * same event families the same way — extracting this keeps the two stream
@@ -32,6 +33,15 @@ export interface AgentStreamWriterState {
    * final text event is suppressed to avoid doubling the output.
    */
   sawAssistantDelta: boolean;
+  /**
+   * Open streaming block ids. The UI message stream merges chunks by block id,
+   * so each contiguous run of text (or reasoning) becomes exactly one UI part;
+   * a tool call (or a family switch) closes the run and the next delta opens a
+   * new part — preserving the v4 part-grouping order in the transcript.
+   */
+  openTextId: string | null;
+  openReasoningId: string | null;
+  blockSeq: number;
   totals: {
     promptTokens: number;
     completionTokens: number;
@@ -44,17 +54,20 @@ export function createAgentStreamWriterState(): AgentStreamWriterState {
   return {
     callNames: new Map(),
     sawAssistantDelta: false,
+    openTextId: null,
+    openReasoningId: null,
+    blockSeq: 0,
     totals: { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
   };
 }
 
 /**
- * Write one session event to the data stream. The writer may already be closed
- * (stop / disconnect) while the agent loop keeps emitting — every write is
- * guarded so a dead stream never breaks the turn or the replay.
+ * Write one session event to the UI message stream. The writer may already be
+ * closed (stop / disconnect) while the agent loop keeps emitting — every write
+ * is guarded so a dead stream never breaks the turn or the replay.
  */
 export function writeAgentStreamEvent(
-  writer: DataStreamWriter,
+  writer: UIMessageStreamWriter,
   event: SessionEvent,
   state: AgentStreamWriterState,
   meta: { projectId: string; sessionId: string },
@@ -72,52 +85,58 @@ export function writeAgentStreamEvent(
       break;
     case "turn_started":
       safeWrite(() =>
-        writer.writeData({
-          type: "sync",
-          changes: [
-            { domain: "agent_history", projectId: meta.projectId, objectId: meta.sessionId },
-          ],
-        } as any),
+        writer.write({
+          type: "data-sync",
+          transient: true,
+          data: {
+            changes: [
+              { domain: "agent_history", projectId: meta.projectId, objectId: meta.sessionId },
+            ],
+          },
+        }),
       );
       break;
     case "assistant_delta":
       state.sawAssistantDelta = true;
-      safeWrite(() => writer.write(formatDataStreamPart("text", event.text)));
+      safeWrite(() => writeTextDelta(writer, state, event.text));
       break;
     case "assistant_text":
       if (!state.sawAssistantDelta) {
-        safeWrite(() => writer.write(formatDataStreamPart("text", event.text)));
+        safeWrite(() => writeTextDelta(writer, state, event.text));
       }
       break;
     case "reasoning_delta":
-      safeWrite(() => writer.write(formatDataStreamPart("reasoning", event.text)));
+      safeWrite(() => writeReasoningDelta(writer, state, event.text));
       break;
     case "tool_call":
       state.callNames.set(event.call.id, event.call.name);
-      safeWrite(() =>
-        writer.write(
-          formatDataStreamPart("tool_call", {
-            toolCallId: event.call.id,
-            toolName: event.call.name,
-            args: event.call.arguments,
-          }),
-        ),
-      );
+      safeWrite(() => {
+        closeOpenStreamBlocks(writer, state);
+        writer.write({
+          type: "tool-input-available",
+          toolCallId: event.call.id,
+          toolName: event.call.name,
+          input: event.call.arguments,
+          dynamic: true,
+        });
+      });
       break;
     case "tool_result": {
       safeWrite(() =>
-        writer.write(
-          formatDataStreamPart("tool_result", {
-            toolCallId: event.callId,
-            result: truncateAgentResult(event.result),
-          }),
-        ),
+        writer.write({
+          type: "tool-output-available",
+          toolCallId: event.callId,
+          output: truncateAgentResult(event.result),
+          dynamic: true,
+        }),
       );
       // Any state-writing tool finished → tell the page to re-pull content.
       const name = state.callNames.get(event.callId);
       if (name && SYNC_TOOLS.has(name)) {
         const changes = collectProjectChanges(event.result);
-        safeWrite(() => writer.writeData({ type: "sync", tool: name, changes } as any));
+        safeWrite(() =>
+          writer.write({ type: "data-sync", transient: true, data: { tool: name, changes } }),
+        );
       }
       break;
     }
@@ -128,19 +147,74 @@ export function writeAgentStreamEvent(
       state.totals.cacheWriteTokens += event.usage.cacheWriteTokens ?? 0;
       break;
     case "state_changed":
-      safeWrite(() => writer.writeData({ type: "sync", changes: event.changes } as any));
+      safeWrite(() =>
+        writer.write({ type: "data-sync", transient: true, data: { changes: event.changes } }),
+      );
       break;
     case "user_question":
-      safeWrite(() => writer.writeData({ type: "user_question", question: event.question } as any));
+      safeWrite(() =>
+        writer.write({
+          type: "data-user_question",
+          transient: true,
+          data: { question: event.question },
+        }),
+      );
       break;
     default:
       break;
   }
 }
 
-/** Emit the per-turn usage annotation and the terminal finish_message part. */
+function writeTextDelta(
+  writer: UIMessageStreamWriter,
+  state: AgentStreamWriterState,
+  text: string,
+): void {
+  if (state.openReasoningId) {
+    writer.write({ type: "reasoning-end", id: state.openReasoningId });
+    state.openReasoningId = null;
+  }
+  if (!state.openTextId) {
+    state.openTextId = `txt-${state.blockSeq++}`;
+    writer.write({ type: "text-start", id: state.openTextId });
+  }
+  writer.write({ type: "text-delta", id: state.openTextId, delta: text });
+}
+
+function writeReasoningDelta(
+  writer: UIMessageStreamWriter,
+  state: AgentStreamWriterState,
+  text: string,
+): void {
+  if (state.openTextId) {
+    writer.write({ type: "text-end", id: state.openTextId });
+    state.openTextId = null;
+  }
+  if (!state.openReasoningId) {
+    state.openReasoningId = `rsn-${state.blockSeq++}`;
+    writer.write({ type: "reasoning-start", id: state.openReasoningId });
+  }
+  writer.write({ type: "reasoning-delta", id: state.openReasoningId, delta: text });
+}
+
+/** Close any open text/reasoning run so the next delta starts a new UI part. */
+export function closeOpenStreamBlocks(
+  writer: UIMessageStreamWriter,
+  state: AgentStreamWriterState,
+): void {
+  if (state.openTextId) {
+    writer.write({ type: "text-end", id: state.openTextId });
+    state.openTextId = null;
+  }
+  if (state.openReasoningId) {
+    writer.write({ type: "reasoning-end", id: state.openReasoningId });
+    state.openReasoningId = null;
+  }
+}
+
+/** Emit the per-turn usage metadata and the terminal finish chunk. */
 export function writeAgentTurnFinish(
-  writer: DataStreamWriter,
+  writer: UIMessageStreamWriter,
   state: AgentStreamWriterState,
   db: MarkArtLandDb,
   projectId: string,
@@ -153,25 +227,16 @@ export function writeAgentTurnFinish(
       /* stream closed */
     }
   };
+  safeWrite(() => closeOpenStreamBlocks(writer, state));
   safeWrite(() =>
-    writer.writeMessageAnnotation(
-      agentUsageAnnotation(state, db, projectId, modelOverride) as unknown as Record<
-        string,
-        string | number | boolean | null
-      >,
-    ),
+    writer.write({
+      type: "message-metadata",
+      messageMetadata: {
+        usages: [agentUsageAnnotation(state, db, projectId, modelOverride)],
+      },
+    }),
   );
-  safeWrite(() =>
-    writer.write(
-      formatDataStreamPart("finish_message", {
-        finishReason: "stop",
-        usage: {
-          promptTokens: state.totals.promptTokens,
-          completionTokens: state.totals.completionTokens,
-        },
-      }),
-    ),
-  );
+  safeWrite(() => writer.write({ type: "finish" }));
 }
 
 export function agentUsageAnnotation(

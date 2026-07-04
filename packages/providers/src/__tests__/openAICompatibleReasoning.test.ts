@@ -43,7 +43,7 @@ describe("openai-compatible reasoning metadata", () => {
               type: "tool-call",
               toolCallId: "c1",
               toolName: "read_project_state",
-              args: { kind: "assets" },
+              input: { kind: "assets" },
             },
           ],
           providerOptions: {
@@ -57,7 +57,7 @@ describe("openai-compatible reasoning metadata", () => {
               type: "tool-result",
               toolCallId: "c1",
               toolName: "read_project_state",
-              result: [{ id: "asset-1" }],
+              output: { type: "json", value: [{ id: "asset-1" }] },
             },
           ],
         },

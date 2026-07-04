@@ -18,6 +18,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { DefaultChatTransport } from "ai";
 import {
   AlignStartVertical,
   ArrowUp,
@@ -930,7 +931,7 @@ export function InfiniteCanvas({
     return created.sessionId;
   }, [projectId, queryClient]);
   const agentChat = useChat({
-    api: `/api/projects/${projectId}/agent/stream`,
+    transport: new DefaultChatTransport({ api: `/api/projects/${projectId}/agent/stream` }),
     onFinish: () => {
       agentRunningSessionIdRef.current = null;
       invalidate();
@@ -975,8 +976,8 @@ export function InfiniteCanvas({
     try {
       const sessionId = await ensureAgentSession();
       agentRunningSessionIdRef.current = sessionId;
-      await agentChat.append(
-        { role: "user", content: `[Canvas context — ${ctx.join("; ")}]\n\n${text}` },
+      await agentChat.sendMessage(
+        { text: `[Canvas context — ${ctx.join("; ")}]\n\n${text}` },
         { body: { sessionId } },
       );
       setAgentInput("");
@@ -988,6 +989,12 @@ export function InfiniteCanvas({
     }
   };
   const lastAssistant = [...agentChat.messages].reverse().find((m) => m.role === "assistant");
+  const lastAssistantText = lastAssistant?.parts
+    .filter((part): part is Extract<(typeof lastAssistant.parts)[number], { type: "text" }> => {
+      return part.type === "text";
+    })
+    .map((part) => part.text)
+    .join("");
 
   const createAsset = useMutation({
     mutationFn: (input: { type: string; name: string; prompt: string }) =>
@@ -1604,7 +1611,7 @@ export function InfiniteCanvas({
               </button>
             </div>
             <p className="whitespace-pre-wrap">
-              {lastAssistant?.content || (agentBusy ? `${t.generating}…` : "")}
+              {lastAssistantText || (agentBusy ? `${t.generating}…` : "")}
             </p>
           </div>
         )}
