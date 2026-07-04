@@ -21,7 +21,8 @@ import {
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LogOut, Settings } from "lucide-react";
+import { LogOut, RotateCcw, Settings, Trash2, X } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactElement, cloneElement, useEffect, useId, useState } from "react";
 
@@ -36,7 +37,17 @@ interface Project {
   episodeDurationSec: number;
   videoRatio: string;
   imageQuality: string;
+  deletedAt: number;
   updatedAt: number;
+}
+
+type MediaKind = "image" | "video" | "audio";
+
+interface DeletionPreview {
+  projectId: string;
+  mode: "trash" | "purge";
+  deletedAt: number;
+  media: Record<MediaKind, { count: number; bytes: number; missingCount: number }>;
 }
 
 export default function ProjectsPage() {
@@ -58,6 +69,11 @@ export default function ProjectsPage() {
   const [episodeDurationSec, setEpisodeDurationSec] = useState(90);
   const [videoRatio, setVideoRatio] = useState(DEFAULT_VIDEO_RATIO);
   const [imageQuality, setImageQuality] = useState(DEFAULT_RESOLUTION);
+  const [deleteProject, setDeleteProject] = useState<Project | null>(null);
+  const [deletePreview, setDeletePreview] = useState<DeletionPreview | null>(null);
+  const [deleteMode, setDeleteMode] = useState<"trash" | "purge">("trash");
+  const [selectedMediaKinds, setSelectedMediaKinds] = useState<MediaKind[]>([]);
+  const [releasedBytes, setReleasedBytes] = useState<number | null>(null);
 
   const me = useQuery({
     queryKey: ["me"],
@@ -70,7 +86,7 @@ export default function ProjectsPage() {
 
   const projects = useQuery({
     queryKey: ["projects"],
-    queryFn: () => api<{ projects: Project[] }>("/api/projects"),
+    queryFn: () => api<{ projects: Project[]; trashedProjects: Project[] }>("/api/projects"),
     enabled: !!me.data?.user,
   });
 
@@ -129,9 +145,81 @@ export default function ProjectsPage() {
     },
   });
 
+  const trashProject = useMutation({
+    mutationFn: (input: { projectId: string; mediaKinds: MediaKind[] }) =>
+      api(`/api/projects/${input.projectId}/trash`, {
+        method: "POST",
+        json: { mediaKinds: input.mediaKinds },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      closeDeleteDialog();
+    },
+  });
+
+  const purgeProject = useMutation({
+    mutationFn: (input: { projectId: string; mediaKinds: MediaKind[] }) =>
+      api<{ releasedBytes: number }>(`/api/projects/${input.projectId}`, {
+        method: "DELETE",
+        json: { mediaKinds: input.mediaKinds },
+      }),
+    onSuccess: (data) => {
+      setReleasedBytes(data.releasedBytes);
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      setDeleteProject(null);
+      setDeletePreview(null);
+      setSelectedMediaKinds([]);
+    },
+  });
+
+  const restoreProject = useMutation({
+    mutationFn: (projectId: string) =>
+      api(`/api/projects/${projectId}/restore`, {
+        method: "POST",
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+  });
+
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
     router.push("/login");
+  }
+
+  async function openDeleteDialog(project: Project, mode: "trash" | "purge" = "trash") {
+    setDeleteProject(project);
+    setDeletePreview(null);
+    setDeleteMode(mode);
+    setReleasedBytes(null);
+    const preview = await api<DeletionPreview>(`/api/projects/${project.id}/deletion-preview`);
+    setDeletePreview(preview);
+    setSelectedMediaKinds(
+      (Object.entries(preview.media) as [MediaKind, DeletionPreview["media"][MediaKind]][])
+        .filter(([, summary]) => summary.count > 0)
+        .map(([kind]) => kind),
+    );
+  }
+
+  function closeDeleteDialog() {
+    setDeleteProject(null);
+    setDeletePreview(null);
+    setSelectedMediaKinds([]);
+    setReleasedBytes(null);
+    setDeleteMode("trash");
+  }
+
+  function toggleMediaKind(kind: MediaKind) {
+    setSelectedMediaKinds((current) =>
+      current.includes(kind) ? current.filter((item) => item !== kind) : [...current, kind],
+    );
+  }
+
+  function confirmDelete() {
+    if (!deleteProject) return;
+    if (deleteMode === "trash") {
+      trashProject.mutate({ projectId: deleteProject.id, mediaKinds: selectedMediaKinds });
+    } else {
+      purgeProject.mutate({ projectId: deleteProject.id, mediaKinds: selectedMediaKinds });
+    }
   }
 
   return (
@@ -314,22 +402,73 @@ export default function ProjectsPage() {
             </div>
           )}
 
+          {releasedBytes !== null && (
+            <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
+              {t.projectReleasedSpace}: {formatBytes(releasedBytes)}
+            </div>
+          )}
+
+          {(projects.data?.trashedProjects.length ?? 0) > 0 && (
+            <section className="space-y-2">
+              <h2 className="text-sm font-medium text-zinc-300">{t.projectTrash}</h2>
+              <div className="space-y-2 rounded-md border border-edge bg-panel/60 p-3">
+                {projects.data?.trashedProjects.map((project) => (
+                  <div key={project.id} className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm text-white">{project.name}</div>
+                      <div className="text-xs text-zinc-500">{formatDate(project.deletedAt)}</div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="btn-ghost inline-flex items-center gap-1"
+                        disabled={restoreProject.isPending}
+                        onClick={() => restoreProject.mutate(project.id)}
+                      >
+                        <RotateCcw size={14} />
+                        {t.restore}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost inline-flex items-center gap-1 text-red-300 hover:text-red-200"
+                        onClick={() => openDeleteDialog(project, "purge")}
+                      >
+                        <Trash2 size={14} />
+                        {t.deletePermanently}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           <div className="grid grid-cols-2 gap-4">
             {projects.data?.projects.map((project) => (
-              <button
-                type="button"
-                key={project.id}
-                className="panel cursor-pointer p-4 text-left hover:border-accent"
-                onClick={() =>
-                  router.push(`/p/${project.id}/${entryStageFor(project.projectType)}`)
-                }
-              >
-                <h2 className="font-medium text-white">{project.name}</h2>
-                <p className="mt-1 text-sm text-zinc-400">
-                  {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
-                  {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
-                </p>
-              </button>
+              <div key={project.id} className="panel relative p-0 text-left hover:border-accent">
+                <Link
+                  href={`/p/${project.id}/${entryStageFor(project.projectType)}`}
+                  className="block p-4 pr-12"
+                >
+                  <h2 className="font-medium text-white">{project.name}</h2>
+                  <p className="mt-1 text-sm text-zinc-400">
+                    {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
+                    {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
+                  </p>
+                </Link>
+                <button
+                  type="button"
+                  className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 hover:bg-red-500/10 hover:text-red-300"
+                  aria-label={t.deleteProject}
+                  title={t.deleteProject}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openDeleteDialog(project);
+                  }}
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
             ))}
             {projects.data?.projects.length === 0 && (
               <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>
@@ -337,6 +476,108 @@ export default function ProjectsPage() {
           </div>
         </div>
       </main>
+      {deleteProject && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-lg rounded-lg border border-edge bg-panel p-4 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-white">{t.deleteProject}</h2>
+                <p className="mt-1 text-sm text-zinc-400">
+                  {t.deleteProjectConfirm}: {deleteProject.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+                onClick={closeDeleteDialog}
+                aria-label={t.cancel}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                className={`rounded-md border px-3 py-2 text-left text-sm ${
+                  deleteMode === "trash"
+                    ? "border-accent bg-accent/15 text-white"
+                    : "border-edge text-zinc-300"
+                }`}
+                onClick={() => setDeleteMode("trash")}
+                disabled={deleteProject.deletedAt > 0}
+              >
+                {t.moveToTrash}
+              </button>
+              <button
+                type="button"
+                className={`rounded-md border px-3 py-2 text-left text-sm ${
+                  deleteMode === "purge"
+                    ? "border-red-400 bg-red-500/10 text-red-100"
+                    : "border-edge text-zinc-300"
+                }`}
+                onClick={() => setDeleteMode("purge")}
+              >
+                {t.deletePermanently}
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              <div className="text-sm font-medium text-zinc-200">{t.deleteMediaFiles}</div>
+              {deleteMode === "trash" && (
+                <div className="text-xs text-zinc-500">{t.mediaDeleteOnPermanentHint}</div>
+              )}
+              {!deletePreview && <div className="text-sm text-zinc-500">{t.loading}</div>}
+              {deletePreview &&
+                (
+                  Object.entries(deletePreview.media) as [
+                    MediaKind,
+                    DeletionPreview["media"][MediaKind],
+                  ][]
+                )
+                  .filter(([, summary]) => summary.count > 0)
+                  .map(([kind, summary]) => (
+                    <label
+                      key={kind}
+                      className="flex items-center justify-between rounded-md border border-edge px-3 py-2 text-sm text-zinc-300"
+                    >
+                      <span>
+                        {mediaKindLabel(t, kind)} · {summary.count} · {formatBytes(summary.bytes)}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={selectedMediaKinds.includes(kind)}
+                        onChange={() => toggleMediaKind(kind)}
+                      />
+                    </label>
+                  ))}
+              {deletePreview &&
+                Object.values(deletePreview.media).every((summary) => summary.count === 0) && (
+                  <div className="text-sm text-zinc-500">{t.noProjectMediaFiles}</div>
+                )}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" className="btn-ghost" onClick={closeDeleteDialog}>
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                className={deleteMode === "purge" ? "btn bg-red-600 hover:bg-red-500" : "btn"}
+                disabled={
+                  !deletePreview ||
+                  trashProject.isPending ||
+                  purgeProject.isPending ||
+                  (deleteProject.deletedAt > 0 && deleteMode === "trash")
+                }
+                onClick={confirmDelete}
+              >
+                {deleteMode === "purge" ? t.deletePermanently : t.moveToTrash}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
@@ -356,4 +597,21 @@ function Field({ label, children }: { label: string; children: ReactElement<{ id
 function formatDimensions(ratio: string, resolution: string): string {
   const dimensions = calculateVideoDimensions(ratio, resolution);
   return `${dimensions.width} x ${dimensions.height}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+function formatDate(value: number): string {
+  return new Date(value).toLocaleString();
+}
+
+function mediaKindLabel(t: Record<string, string>, kind: MediaKind): string {
+  if (kind === "image") return t.cat_images ?? "Images";
+  if (kind === "video") return t.cat_videos ?? "Videos";
+  return t.cat_audio ?? "Audio";
 }

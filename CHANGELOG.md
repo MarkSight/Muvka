@@ -4,6 +4,7 @@
 
 - Improved 新增 AI SDK 7 telemetry owner：在不替代既有 `auditOwner` 与 `usage_records` 的前提下，新增本地 `telemetry.db` 记录模型调用性能摘要（耗时、首输出、tokens/sec、用量、finish/error、trace/session/task 引用），提供项目级只读 telemetry API；默认不记录 prompt/output 原文，并预留未来服务器多实例 sink 通道。设计见 `docs/designs/2026-07-04-ai-sdk-7-telemetry-owner-design.md`。
 - Improved 文本模型运行时升级到 7.x:更新依赖、Node 运行环境和核心生成/流式 API 适配,保留 agent 对话、工具调用、reasoning、重连流和用量统计行为;新增后续增强规划 `docs/designs/2026-07-04-ai-sdk-7新能力落地规划.md`。
+- 项目页新增项目删除与回收站：项目卡片右上角提供删除入口，确认弹窗按实际关联媒体显示图片/视频/音频数量并支持选择媒体清理范围；进入回收站只软删除项目并取消未完成任务，回收站可恢复或彻底删除；彻底删除统一清理项目域对话、文本、任务、资产、分镜、视频轨道、媒体候选和本地 Data Root 文件，并返回实际释放空间。设计见 `docs/designs/2026-07-04-项目删除与回收站设计.md`。
 
 ## 2026-07-03
 

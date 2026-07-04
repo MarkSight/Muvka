@@ -33,6 +33,8 @@ export const projects = sqliteTable(
     defaultImageModel: text("default_image_model"),
     defaultVideoModel: text("default_video_model"),
     defaultTtsModel: text("default_tts_model"),
+    deletedAt: integer("deleted_at").notNull().default(0),
+    purgeMediaKinds: text("purge_media_kinds").notNull().default("[]"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },

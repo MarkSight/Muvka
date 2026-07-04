@@ -11,7 +11,10 @@ export async function GET() {
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const { db } = serverContext();
   const rows = db.select().from(projects).where(eq(projects.userId, userId)).all();
-  return NextResponse.json({ projects: rows });
+  return NextResponse.json({
+    projects: rows.filter((project) => project.deletedAt === 0),
+    trashedProjects: rows.filter((project) => project.deletedAt > 0),
+  });
 }
 
 // Project-level planning workspaces. Episode scripts and production
@@ -47,6 +50,8 @@ export async function POST(req: Request) {
     defaultImageModel: parsed.data.defaultImageModel,
     defaultVideoModel: parsed.data.defaultVideoModel,
     defaultTtsModel: parsed.data.defaultTtsModel,
+    deletedAt: 0,
+    purgeMediaKinds: "[]",
     createdAt: timestamp,
     updatedAt: timestamp,
   };

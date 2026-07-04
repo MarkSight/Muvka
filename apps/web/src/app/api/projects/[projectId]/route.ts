@@ -1,5 +1,6 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { purgeProject } from "@/lib/server/projectDeletion";
 import { resolveProjectScenario } from "@/lib/server/scenarios";
 import { projects } from "@markartland/db";
 import { now, pickEditableProjectPatch } from "@markartland/shared";
@@ -50,4 +51,22 @@ export async function PATCH(req: Request, ctx: Params) {
     .run();
   const updated = db.select().from(projects).where(eq(projects.id, projectId)).get();
   return NextResponse.json({ project: updated });
+}
+
+const DeleteBody = z.object({
+  mediaKinds: z.array(z.enum(["image", "video", "audio"])).optional(),
+});
+
+export async function DELETE(req: Request, ctx: Params) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId, { includeDeleted: true });
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const body = await req.json().catch(() => ({}));
+  const parsed = DeleteBody.safeParse(body);
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+
+  const { db, taskCenter } = serverContext();
+  const result = purgeProject(db, taskCenter, projectId, parsed.data.mediaKinds);
+  return NextResponse.json(result);
 }
