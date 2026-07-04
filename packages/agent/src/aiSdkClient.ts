@@ -141,7 +141,7 @@ export class AiSdkClient implements LlmClient {
     flushTextFilters();
 
     const finalText = stripInlineReasoningBlocks(
-      selectCompleteStreamText(streamedText, await result.text.catch(() => "")),
+      selectCompleteStreamText(streamedText, await Promise.resolve(result.text).catch(() => "")),
     );
     const normalized = normalizeTextProtocolToolCalls(finalText, toolCalls);
     const usage = await result.usage;

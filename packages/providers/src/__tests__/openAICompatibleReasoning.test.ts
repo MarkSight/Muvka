@@ -69,7 +69,9 @@ describe("openai-compatible reasoning metadata", () => {
         { role: "user", content: "inspect assets" },
         {
           role: "assistant",
-          content: "",
+          // v2+ serializes empty-text-plus-tool-calls as null (OpenAI wire
+          // convention); the invariant under test is reasoning_content passthrough.
+          content: null,
           reasoning_content: "I need to inspect assets first.",
           tool_calls: [
             {

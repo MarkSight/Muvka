@@ -17,10 +17,10 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^2.0.0",
-    "@ai-sdk/openai-compatible": "^1.0.0",
+    "@ai-sdk/anthropic": "^3.0.0",
+    "@ai-sdk/openai-compatible": "^2.0.0",
     "@markartland/shared": "workspace:*",
-    "ai": "^5.0.0",
+    "ai": "^6.0.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {
