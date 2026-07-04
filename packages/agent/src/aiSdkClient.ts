@@ -3,8 +3,8 @@ import {
   type ModelMessage,
   NoSuchToolError,
   generateText,
+  isStepCount,
   jsonSchema,
-  stepCountIs,
   streamText,
   tool,
 } from "ai";
@@ -43,12 +43,12 @@ export class AiSdkClient implements LlmClient {
     const tools = this.buildTools(input);
     const result = await generateText({
       model: this.resolveModel(input.model),
-      system: withVisibleAnswerGuard(input.system),
+      instructions: withVisibleAnswerGuard(input.system),
       messages: toModelMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
       ...skillEffortOptions(input.effort),
       ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
-      stopWhen: stepCountIs(1),
+      stopWhen: isStepCount(1),
       abortSignal: input.abortSignal,
     });
 
@@ -84,12 +84,12 @@ export class AiSdkClient implements LlmClient {
     const tools = this.buildTools(input);
     const result = streamText({
       model: this.resolveModel(input.model),
-      system: withVisibleAnswerGuard(input.system),
+      instructions: withVisibleAnswerGuard(input.system),
       messages: toModelMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
       ...skillEffortOptions(input.effort),
       ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
-      stopWhen: stepCountIs(1),
+      stopWhen: isStepCount(1),
       abortSignal: input.abortSignal,
     });
 
@@ -110,7 +110,7 @@ export class AiSdkClient implements LlmClient {
       textDeltaFilter.flush();
       inlineReasoningFilter.flush();
     };
-    for await (const part of result.fullStream) {
+    for await (const part of result.stream) {
       if (part.type === "text-delta") {
         streamedText += part.text;
         textDeltaFilter.push(part.text);
@@ -483,17 +483,26 @@ function numberOrUndefined(v: unknown): number | undefined {
 }
 
 /**
- * Cache usage: prefer the SDK's first-class `usage.cachedInputTokens` (v5+),
- * fall back to scanning provider metadata for the long tail of OpenAI-compatible
- * providers that only report cache hits through raw wire fields.
+ * Cache usage: prefer the SDK's first-class `inputTokenDetails.cacheReadTokens`
+ * (v7), fall back to legacy `cachedInputTokens` and provider metadata for the
+ * long tail of OpenAI-compatible providers that only report cache hits through
+ * raw wire fields.
  */
 export function extractCacheUsage(
-  usage: { cachedInputTokens?: number } | undefined,
+  usage:
+    | {
+        cachedInputTokens?: number;
+        inputTokenDetails?: { cacheReadTokens?: number };
+      }
+    | undefined,
   metadata: unknown,
 ): { cacheReadTokens?: number; cacheWriteTokens?: number } {
   const fromMetadata = extractCacheUsageFromMetadata(metadata);
   return {
-    cacheReadTokens: usage?.cachedInputTokens ?? fromMetadata.cacheReadTokens,
+    cacheReadTokens:
+      usage?.inputTokenDetails?.cacheReadTokens ??
+      usage?.cachedInputTokens ??
+      fromMetadata.cacheReadTokens,
     cacheWriteTokens: fromMetadata.cacheWriteTokens,
   };
 }
