@@ -5,6 +5,7 @@ import {
   type LlmClient,
   LlmExecutionError,
   type LlmResponse,
+  type LlmStreamHandlers,
   clampOutputTokens,
   errorCodeForFinishReason,
 } from "@markartland/agent";
@@ -18,6 +19,7 @@ import {
 import type { LanguageModel } from "ai";
 import { and, eq, isNull } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
+import { type TelemetryStatus, telemetryOwner } from "./telemetry/telemetryOwner";
 import { recordTextUsage } from "./usage";
 
 export interface ResolvedText {
@@ -205,7 +207,12 @@ export function buildRecordingLlmClient(
   source: string,
 ): LlmClient {
   const inner = new AiSdkClient((modelName) => resolveTextLlm(db, modelName).model);
-  const record = (resolved: ResolvedText, input: LlmCallInput, response: LlmResponse) => {
+  const record = (
+    resolved: ResolvedText,
+    input: LlmCallInput,
+    response: LlmResponse,
+    telemetry: ModelTelemetryTiming,
+  ) => {
     try {
       const purpose = input.purpose ?? "worker_text";
       const maxOutputTokens = clampOutputTokens(
@@ -246,8 +253,22 @@ export function buildRecordingLlmClient(
       outputReasoning: response.reasoning ?? null,
       outputToolCalls: response.toolCalls,
     });
+    recordModelTelemetry({
+      resolved,
+      input,
+      response,
+      source,
+      projectId,
+      status: "completed",
+      timing: telemetry,
+    });
   };
-  const recordFailure = (resolved: ResolvedText, input: LlmCallInput, error: LlmExecutionError) => {
+  const recordFailure = (
+    resolved: ResolvedText,
+    input: LlmCallInput,
+    error: LlmExecutionError,
+    telemetry: ModelTelemetryTiming,
+  ) => {
     try {
       const purpose = input.purpose ?? "worker_text";
       recordTextUsage(db, {
@@ -285,32 +306,130 @@ export function buildRecordingLlmClient(
       inputToolNames: input.tools.map((t) => t.name),
       outputText: null,
     });
+    recordModelTelemetry({
+      resolved,
+      input,
+      source,
+      projectId,
+      status: error.code === "cancelled" ? "cancelled" : "failed",
+      timing: telemetry,
+      errorCode: error.code,
+    });
   };
 
   return {
     async call(input) {
       const resolved = resolveTextLlm(db, input.model);
+      const timing = createModelTelemetryTiming();
       const response = await executeTextCall(
         input,
         resolved,
         (prepared) => inner.call(prepared),
-        (completed) => record(resolved, input, completed),
-        (error) => recordFailure(resolved, input, error),
+        (completed) => record(resolved, input, completed, timing),
+        (error) => recordFailure(resolved, input, error, timing),
       );
       return response;
     },
     async stream(input, handlers) {
       const resolved = resolveTextLlm(db, input.model);
+      const timing = createModelTelemetryTiming();
+      const observedHandlers: LlmStreamHandlers = {
+        onTextDelta(delta) {
+          timing.markFirstOutput();
+          handlers.onTextDelta?.(delta);
+        },
+        onReasoningDelta(delta) {
+          timing.markFirstOutput();
+          handlers.onReasoningDelta?.(delta);
+        },
+      };
       const response = await executeTextCall(
         input,
         resolved,
-        (prepared) => inner.stream(prepared, handlers),
-        (completed) => record(resolved, input, completed),
-        (error) => recordFailure(resolved, input, error),
+        (prepared) => inner.stream(prepared, observedHandlers),
+        (completed) => record(resolved, input, completed, timing),
+        (error) => recordFailure(resolved, input, error, timing),
       );
       return response;
     },
   };
+}
+
+interface ModelTelemetryTiming {
+  readonly startedAt: number;
+  markFirstOutput(): void;
+  snapshot(): {
+    durationMs: number;
+    timeToFirstOutputMs: number | null;
+  };
+}
+
+function createModelTelemetryTiming(): ModelTelemetryTiming {
+  const startedAt = Date.now();
+  let firstOutputAt: number | null = null;
+  return {
+    startedAt,
+    markFirstOutput() {
+      firstOutputAt ??= Date.now();
+    },
+    snapshot() {
+      const endedAt = Date.now();
+      return {
+        durationMs: Math.max(0, endedAt - startedAt),
+        timeToFirstOutputMs: firstOutputAt === null ? null : Math.max(0, firstOutputAt - startedAt),
+      };
+    },
+  };
+}
+
+function recordModelTelemetry(input: {
+  resolved: ResolvedText;
+  input: LlmCallInput;
+  source: string;
+  projectId: string;
+  status: TelemetryStatus;
+  timing: ModelTelemetryTiming;
+  response?: LlmResponse;
+  errorCode?: string | null;
+}): void {
+  const trace = auditOwner.currentTrace();
+  const timing = input.timing.snapshot();
+  const completionTokens = input.response?.usage.completionTokens ?? 0;
+  const outputTokensPerSecond =
+    timing.durationMs > 0 && completionTokens > 0
+      ? completionTokens / (timing.durationMs / 1000)
+      : null;
+  telemetryOwner.recordModelCall({
+    projectId: input.projectId,
+    sessionId: trace?.sessionId ?? null,
+    taskId: trace?.taskId ?? null,
+    traceId: trace?.id ?? null,
+    source: input.source,
+    providerId: input.resolved.providerId,
+    model: input.resolved.modelName,
+    purpose: input.input.purpose ?? "worker_text",
+    status: input.status,
+    durationMs: timing.durationMs,
+    timeToFirstOutputMs: timing.timeToFirstOutputMs,
+    outputTokensPerSecond,
+    promptTokens: input.response?.usage.promptTokens ?? 0,
+    completionTokens,
+    cacheReadTokens: input.response?.usage.cacheReadTokens ?? 0,
+    cacheWriteTokens: input.response?.usage.cacheWriteTokens ?? 0,
+    finishReason: input.response?.finishReason ?? null,
+    errorCode: input.errorCode ?? null,
+    toolCount: input.response?.toolCalls.length ?? input.input.tools.length,
+    maxOutputTokens: clampOutputTokens(
+      input.input.maxOutputTokens,
+      input.resolved.maxOutputTokens,
+      input.input.purpose ?? "worker_text",
+    ),
+    timeoutMs: DEFAULT_LLM_POLICIES[input.input.purpose ?? "worker_text"].timeoutMs,
+    payload: {
+      sdk: "ai@7",
+      traceKind: trace?.kind ?? null,
+    },
+  });
 }
 
 async function executeTextCall(
