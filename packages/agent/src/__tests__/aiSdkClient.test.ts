@@ -6,7 +6,9 @@ import {
   createTextProtocolDeltaFilter,
   extractCacheUsageFromMetadata,
   filePartsForMessage,
+  isRecoverableSdkError,
   normalizeFinishReason,
+  normalizeSdkErrorCode,
   normalizeTextProtocolToolCalls,
   normalizeToolCallArguments,
   recoverableToolNameFromError,
@@ -470,7 +472,26 @@ describe("toModelMessages", () => {
 });
 
 describe("skillEffortOptions", () => {
-  it("maps SDK reasoning efforts while preserving provider fallback options", () => {
+  it("returns no options when effort is missing", () => {
+    expect(skillEffortOptions(undefined)).toEqual({});
+    expect(skillEffortOptions("")).toEqual({});
+  });
+
+  it("maps low/medium/high SDK reasoning efforts with provider fallback", () => {
+    expect(skillEffortOptions("low")).toEqual({
+      reasoning: "low",
+      providerOptions: {
+        openai: { reasoningEffort: "low" },
+        anthropic: { thinking: { type: "enabled", budgetTokens: 1024 } },
+      },
+    });
+    expect(skillEffortOptions("medium")).toEqual({
+      reasoning: "medium",
+      providerOptions: {
+        openai: { reasoningEffort: "medium" },
+        anthropic: { thinking: { type: "enabled", budgetTokens: 4096 } },
+      },
+    });
     expect(skillEffortOptions("high")).toEqual({
       reasoning: "high",
       providerOptions: {
@@ -478,6 +499,9 @@ describe("skillEffortOptions", () => {
         anthropic: { thinking: { type: "enabled", budgetTokens: 8192 } },
       },
     });
+  });
+
+  it("maps minimal/xhigh SDK reasoning efforts without anthropic budget", () => {
     expect(skillEffortOptions("minimal")).toEqual({
       reasoning: "minimal",
       providerOptions: {
@@ -490,19 +514,142 @@ describe("skillEffortOptions", () => {
         openai: { reasoningEffort: "xhigh" },
       },
     });
+    expect(skillEffortOptions("provider-default")).toEqual({
+      reasoning: "provider-default",
+      providerOptions: {
+        openai: { reasoningEffort: "provider-default" },
+      },
+    });
+    expect(skillEffortOptions("none")).toEqual({
+      reasoning: "none",
+      providerOptions: {
+        openai: { reasoningEffort: "none" },
+      },
+    });
   });
 
-  it("keeps provider-only effort values out of the SDK reasoning field", () => {
+  it("keeps numeric budget out of SDK reasoning field (provider private fallback only)", () => {
     expect(skillEffortOptions("2048")).toEqual({
       providerOptions: {
         openai: { reasoningEffort: "2048" },
         anthropic: { thinking: { type: "enabled", budgetTokens: 2048 } },
       },
     });
+    expect(skillEffortOptions("16384")).toEqual({
+      providerOptions: {
+        openai: { reasoningEffort: "16384" },
+        anthropic: { thinking: { type: "enabled", budgetTokens: 16384 } },
+      },
+    });
+  });
+
+  it("keeps custom non-SDK effort values out of the SDK reasoning field", () => {
     expect(skillEffortOptions("custom")).toEqual({
       providerOptions: {
         openai: { reasoningEffort: "custom" },
       },
     });
+    expect(skillEffortOptions("invalid-effort")).toEqual({
+      providerOptions: {
+        openai: { reasoningEffort: "invalid-effort" },
+      },
+    });
+  });
+
+  it("does not surface reasoning when effort is a sub-threshold number", () => {
+    // 数值 < 1024 不被 anthropicThinkingBudget 接受，但 openai reasoningEffort 仍透传
+    expect(skillEffortOptions("512")).toEqual({
+      providerOptions: {
+        openai: { reasoningEffort: "512" },
+      },
+    });
+  });
+});
+
+describe("normalizeSdkErrorCode", () => {
+  it("用户取消（abort signal aborted）归一为 cancelled，不误报 timeout", () => {
+    const abortError = new DOMException("aborted", "AbortError");
+    expect(normalizeSdkErrorCode(abortError, true)).toBe("cancelled");
+    // 即使 error 看起来像 timeout，aborted=true 优先
+    const timeoutLikeError = new Error("LLM request timed out after 300000ms");
+    timeoutLikeError.name = "TimeoutError";
+    expect(normalizeSdkErrorCode(timeoutLikeError, true)).toBe("cancelled");
+  });
+
+  it("AbortError（aborted=false）归一为 cancelled", () => {
+    const abortError = new DOMException("aborted", "AbortError");
+    expect(normalizeSdkErrorCode(abortError, false)).toBe("cancelled");
+    const customAbort = new Error("user aborted");
+    customAbort.name = "AbortError";
+    expect(normalizeSdkErrorCode(customAbort, false)).toBe("cancelled");
+  });
+
+  it("NoSuchToolError 归一为 unknown_tool（recoverable）", () => {
+    const error = new NoSuchToolError({
+      toolName: "missing_tool",
+      availableTools: ["read_project_state"],
+    });
+    expect(normalizeSdkErrorCode(error, false)).toBe("unknown_tool");
+    expect(isRecoverableSdkError("unknown_tool")).toBe(true);
+  });
+
+  it("TimeoutError 归一为 timeout", () => {
+    const error = new Error("LLM request timed out after 300000ms");
+    error.name = "TimeoutError";
+    expect(normalizeSdkErrorCode(error, false)).toBe("timeout");
+    expect(isRecoverableSdkError("timeout")).toBe(false);
+  });
+
+  it("error.isTimeout=true 归一为 timeout（AI SDK API call error）", () => {
+    const error = new Error("request timed out");
+    error.name = "AI_APICallError";
+    Object.assign(error, { isTimeout: true });
+    expect(normalizeSdkErrorCode(error, false)).toBe("timeout");
+  });
+
+  it("error.code 含 timeout 归一为 timeout", () => {
+    const error = new Error("operation timed out");
+    error.name = "Error";
+    Object.assign(error, { code: "request_timeout" });
+    expect(normalizeSdkErrorCode(error, false)).toBe("timeout");
+  });
+
+  it("AI_APICallError 归一为 provider_error", () => {
+    const error = new Error("provider returned 500");
+    error.name = "AI_APICallError";
+    expect(normalizeSdkErrorCode(error, false)).toBe("provider_error");
+    expect(isRecoverableSdkError("provider_error")).toBe(false);
+  });
+
+  it("AI_HTTPError 归一为 provider_error", () => {
+    const error = new Error("HTTP 502");
+    error.name = "AI_HTTPError";
+    expect(normalizeSdkErrorCode(error, false)).toBe("provider_error");
+  });
+
+  it("error 含 responseBody 归一为 provider_error", () => {
+    const error = new Error("provider error with body");
+    Object.assign(error, { responseBody: '{"error":"rate limit"}' });
+    expect(normalizeSdkErrorCode(error, false)).toBe("provider_error");
+  });
+
+  it("未知 error 归一为 unknown", () => {
+    const error = new Error("something unexpected");
+    expect(normalizeSdkErrorCode(error, false)).toBe("unknown");
+    expect(isRecoverableSdkError("unknown")).toBe(false);
+  });
+
+  it("非 Error 值归一为 unknown", () => {
+    expect(normalizeSdkErrorCode("network failure", false)).toBe("unknown");
+    expect(normalizeSdkErrorCode(null, false)).toBe("unknown");
+    expect(normalizeSdkErrorCode(undefined, false)).toBe("unknown");
+  });
+
+  it("lifecycleErrorCode 通过 normalizeSdkErrorCode 归一（向后兼容）", () => {
+    const emitter = createLlmLifecycleEmitter(baseLifecycleInput({ onLifecycleEvent: () => {} }));
+    // emitError 不抛错即可；lifecycleErrorCode 现在走 normalizeSdkErrorCode
+    expect(() =>
+      emitter.emitError(Object.assign(new Error("provider failed"), { code: "provider_error" })),
+    ).not.toThrow();
   });
 });

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { type SkillSource, buildInvokeSkillTool, buildReadSkillResourceTool } from "./skills.js";
 import type {
+  InvalidToolContextResult,
   SerializedTool,
   ToolApprovalCredential,
   ToolCatalogEntry,
@@ -98,8 +99,10 @@ export class ToolRegistry {
     if (!parsed.success) return invalidToolArgumentsResult(name, args, parsed.error, tool);
     const approvalError = validateApprovalBeforeExecute(tool, parsed.data, ctx, options);
     if (approvalError) return approvalError;
+    const minimizedCtx = minimizeToolContext(tool, ctx);
+    if ("error" in minimizedCtx) return minimizedCtx;
     try {
-      return await tool.execute(parsed.data, ctx);
+      return await tool.execute(parsed.data, minimizedCtx.ctx);
     } catch (err) {
       if (isRuntimeAbort(err)) throw err;
       return { error: err instanceof Error ? err.message : String(err) };
@@ -234,6 +237,54 @@ function invalidToolArgumentsResult(
       retry: toolArgumentRetryHint(name),
     },
   };
+}
+
+/**
+ * If the tool declares a `contextSchema`, validate `ctx` against it and return
+ * only the declared top-level fields. Missing required fields or schema
+ * violations fail fast with `invalid_tool_context` — the tool never executes.
+ * Tools without `contextSchema` receive the full `ToolContext` (legacy path).
+ */
+function minimizeToolContext(
+  tool: ToolDef<any>,
+  ctx: ToolContext,
+): { ctx: ToolContext } | InvalidToolContextResult {
+  if (!tool.contextSchema) return { ctx };
+  const result = tool.contextSchema.safeParse(ctx);
+  if (!result.success) {
+    return {
+      error: {
+        code: "invalid_tool_context",
+        tool: tool.name,
+        violations: result.error.issues.map((issue) => ({
+          path: issue.path.join("."),
+          message: issue.message,
+        })),
+      },
+    };
+  }
+  const shape =
+    tool.contextSchema instanceof z.ZodObject
+      ? tool.contextSchema.shape
+      : isZodObjectLike(tool.contextSchema)
+        ? (tool.contextSchema as { shape: Record<string, unknown> }).shape
+        : null;
+  if (!shape) return { ctx: result.data as ToolContext };
+  const minimized: Record<string, unknown> = {};
+  const source = ctx as unknown as Record<string, unknown>;
+  for (const key of Object.keys(shape)) {
+    if (key in source) minimized[key] = source[key];
+  }
+  return { ctx: minimized as unknown as ToolContext };
+}
+
+function isZodObjectLike(schema: unknown): schema is { shape: Record<string, unknown> } {
+  return (
+    !!schema &&
+    typeof schema === "object" &&
+    typeof (schema as { shape?: unknown }).shape === "object" &&
+    (schema as { shape: unknown }).shape !== null
+  );
 }
 
 function toolArgumentRetryHint(name: string): string {

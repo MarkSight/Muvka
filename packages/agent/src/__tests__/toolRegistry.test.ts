@@ -472,3 +472,155 @@ describe("ToolRegistry catalog", () => {
     expect(badSignatureCalls).toEqual([]);
   });
 });
+
+describe("ToolRegistry contextSchema minimization", () => {
+  function registryWithContextSchema(): {
+    registry: ToolRegistry;
+    seen: ToolContext[];
+  } {
+    const seen: ToolContext[] = [];
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "read_only",
+      description: "Read-only tool declaring a minimal context",
+      parameters: z.object({}),
+      contextSchema: z.object({
+        projectId: z.string().min(1),
+        sessionId: z.string().min(1),
+        state: z.object({}).passthrough(),
+      }),
+      execute: async (_args, ctx) => {
+        seen.push(ctx);
+        return {
+          hasProjectId: typeof ctx.projectId === "string",
+          hasSessionId: typeof ctx.sessionId === "string",
+          hasState: !!ctx.state,
+          hasApproval: !!ctx.approval,
+          hasRunSubagent: typeof ctx.runSubagent === "function",
+          hasRunSkillShellCommand: typeof ctx.runSkillShellCommand === "function",
+          hasEnqueueInjection: typeof ctx.enqueueInjection === "function",
+        };
+      },
+    });
+    return { registry, seen };
+  }
+
+  it("passes minimized context when contextSchema is declared (越权字段不可访问)", async () => {
+    const { registry, seen } = registryWithContextSchema();
+    const result = await registry.execute("read_only", {}, context());
+
+    expect(result).toEqual({
+      hasProjectId: true,
+      hasSessionId: true,
+      hasState: true,
+      hasApproval: false,
+      hasRunSubagent: false,
+      hasRunSkillShellCommand: false,
+      hasEnqueueInjection: false,
+    });
+    expect(seen).toHaveLength(1);
+    const ctx = seen[0];
+    expect(ctx).toBeDefined();
+    expect(Object.keys(ctx as ToolContext).sort()).toEqual(["projectId", "sessionId", "state"]);
+  });
+
+  it("fails fast with invalid_tool_context when required project/session is missing", async () => {
+    const { registry, seen } = registryWithContextSchema();
+    const incomplete: ToolContext = {
+      ...context(),
+      projectId: "",
+      sessionId: "",
+    };
+
+    await expect(registry.execute("read_only", {}, incomplete)).resolves.toMatchObject({
+      error: {
+        code: "invalid_tool_context",
+        tool: "read_only",
+        violations: expect.arrayContaining([
+          expect.objectContaining({ path: "projectId" }),
+          expect.objectContaining({ path: "sessionId" }),
+        ]),
+      },
+    });
+    expect(seen).toEqual([]);
+  });
+
+  it("fails fast with invalid_tool_context when contextSchema receives wrong shape", async () => {
+    const seen: ToolContext[] = [];
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "needs_state_read",
+      description: "Tool requiring state.read method",
+      parameters: z.object({}),
+      contextSchema: z.object({
+        projectId: z.string(),
+        state: z.object({
+          read: z.function(),
+        }),
+      }),
+      execute: async (_args, ctx) => {
+        seen.push(ctx);
+        return { ok: true };
+      },
+    });
+
+    // ctx.state 缺 read 方法 -> schema invalid
+    const wrongCtx: ToolContext = {
+      projectId: "p1",
+      sessionId: "s1",
+      state: {
+        read: undefined as unknown as ProjectStateAccess["read"],
+        write: async () => null,
+        searchMemory: async () => [],
+        createTask: async () => null,
+        cancelTask: async () => null,
+        cancelAllTasks: async () => null,
+      },
+      enqueueInjection: () => {},
+      runSubagent: async () => "",
+    };
+
+    await expect(registry.execute("needs_state_read", {}, wrongCtx)).resolves.toMatchObject({
+      error: {
+        code: "invalid_tool_context",
+        tool: "needs_state_read",
+        violations: expect.arrayContaining([
+          expect.objectContaining({ path: expect.stringContaining("state") }),
+        ]),
+      },
+    });
+    expect(seen).toEqual([]);
+  });
+
+  it("legacy tools without contextSchema receive the full ToolContext", async () => {
+    const seen: ToolContext[] = [];
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "legacy_tool",
+      description: "No contextSchema",
+      parameters: z.object({}),
+      execute: async (_args, ctx) => {
+        seen.push(ctx);
+        return {
+          hasProjectId: typeof ctx.projectId === "string",
+          hasApproval: !!ctx.approval,
+          hasRunSubagent: typeof ctx.runSubagent === "function",
+          hasEnqueueInjection: typeof ctx.enqueueInjection === "function",
+        };
+      },
+    });
+
+    await expect(registry.execute("legacy_tool", {}, context())).resolves.toEqual({
+      hasProjectId: true,
+      hasApproval: false,
+      hasRunSubagent: true,
+      hasEnqueueInjection: true,
+    });
+    expect(seen).toHaveLength(1);
+    // Legacy: 全部字段保留（含 runSubagent/enqueueInjection）
+    const ctx = seen[0];
+    expect(ctx).toBeDefined();
+    expect(typeof (ctx as ToolContext).runSubagent).toBe("function");
+    expect(typeof (ctx as ToolContext).enqueueInjection).toBe("function");
+  });
+});

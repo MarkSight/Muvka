@@ -1,6 +1,10 @@
 import type { SessionEvent } from "@markartland/agent";
 import { describe, expect, it } from "vitest";
-import { createAgentStreamWriterState, writeAgentStreamEvent } from "./agentStreamWriter";
+import {
+  closeOpenStreamBlocks,
+  createAgentStreamWriterState,
+  writeAgentStreamEvent,
+} from "./agentStreamWriter";
 
 function captureWriter() {
   const chunks: unknown[] = [];
@@ -70,5 +74,303 @@ describe("agent stream writer approval events", () => {
     });
 
     expect(resume.chunks).toEqual(post.chunks);
+  });
+});
+
+describe("agent stream writer stream chunk contract", () => {
+  it("assistant_delta emits text-start + text-delta (stream chunk 契约)", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(writer as never, { type: "assistant_delta", text: "hello" }, state, {
+      projectId: "p1",
+      sessionId: "s1",
+    });
+
+    expect(chunks).toEqual([
+      { type: "text-start", id: "txt-0" },
+      { type: "text-delta", id: "txt-0", delta: "hello" },
+    ]);
+    expect(state.openTextId).toBe("txt-0");
+  });
+
+  it("reasoning_delta emits reasoning-start + reasoning-delta and closes open text block", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(writer as never, { type: "assistant_delta", text: "visible" }, state, {
+      projectId: "p1",
+      sessionId: "s1",
+    });
+    writeAgentStreamEvent(writer as never, { type: "reasoning_delta", text: "thinking" }, state, {
+      projectId: "p1",
+      sessionId: "s1",
+    });
+
+    expect(chunks).toEqual([
+      { type: "text-start", id: "txt-0" },
+      { type: "text-delta", id: "txt-0", delta: "visible" },
+      { type: "text-end", id: "txt-0" },
+      { type: "reasoning-start", id: "rsn-1" },
+      { type: "reasoning-delta", id: "rsn-1", delta: "thinking" },
+    ]);
+  });
+
+  it("tool_call emits tool-input-available dynamic chunk and closes open blocks", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(
+      writer as never,
+      {
+        type: "tool_call",
+        call: { id: "call_1", name: "read_project_state", arguments: { kind: "assets" } },
+      },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    expect(chunks).toEqual([
+      {
+        type: "tool-input-available",
+        toolCallId: "call_1",
+        toolName: "read_project_state",
+        input: { kind: "assets" },
+        dynamic: true,
+      },
+    ]);
+    expect(state.callNames.get("call_1")).toBe("read_project_state");
+  });
+
+  it("tool_result emits tool-output-available chunk", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+    state.callNames.set("call_1", "read_project_state");
+
+    writeAgentStreamEvent(
+      writer as never,
+      { type: "tool_result", callId: "call_1", result: { ok: true } },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    expect(chunks).toEqual([
+      {
+        type: "tool-output-available",
+        toolCallId: "call_1",
+        output: { ok: true },
+        dynamic: true,
+      },
+    ]);
+  });
+
+  it("tool_result for SYNC_TOOLS emits data-sync chunk with project changes", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+    state.callNames.set("call_1", "write_project_state");
+
+    writeAgentStreamEvent(
+      writer as never,
+      { type: "tool_result", callId: "call_1", result: { ok: true } },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    // write_project_state 在 SYNC_TOOLS 中，应发 data-sync
+    const syncChunk = chunks.find((c) => (c as { type: string }).type === "data-sync");
+    expect(syncChunk).toBeDefined();
+  });
+
+  it("usage event accumulates token totals without emitting a chunk", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(
+      writer as never,
+      {
+        type: "usage",
+        usage: { promptTokens: 10, completionTokens: 5, cacheReadTokens: 2, cacheWriteTokens: 1 },
+      },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    expect(chunks).toEqual([]);
+    expect(state.totals).toEqual({
+      promptTokens: 10,
+      completionTokens: 5,
+      cacheReadTokens: 2,
+      cacheWriteTokens: 1,
+    });
+  });
+
+  it("multiple usage events accumulate into totals (stream chunk 累加契约)", () => {
+    const { writer } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(
+      writer as never,
+      { type: "usage", usage: { promptTokens: 10, completionTokens: 5 } },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+    writeAgentStreamEvent(
+      writer as never,
+      { type: "usage", usage: { promptTokens: 20, completionTokens: 7, cacheReadTokens: 3 } },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    expect(state.totals).toEqual({
+      promptTokens: 30,
+      completionTokens: 12,
+      cacheReadTokens: 3,
+      cacheWriteTokens: 0,
+    });
+  });
+
+  it("user_question event emits data-user_question chunk", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(
+      writer as never,
+      {
+        type: "user_question",
+        question: {
+          id: "q1",
+          question: "Which style?",
+          choices: [{ label: "A", value: "a" }],
+        },
+      },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    expect(chunks).toEqual([
+      {
+        type: "data-user_question",
+        transient: true,
+        data: {
+          question: {
+            id: "q1",
+            question: "Which style?",
+            choices: [{ label: "A", value: "a" }],
+          },
+        },
+      },
+    ]);
+  });
+
+  it("state_changed event emits data-sync chunk with changes", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(
+      writer as never,
+      {
+        type: "state_changed",
+        changes: [{ domain: "assets", projectId: "p1", objectId: "ast_1" }],
+      },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    expect(chunks).toEqual([
+      {
+        type: "data-sync",
+        transient: true,
+        data: { changes: [{ domain: "assets", projectId: "p1", objectId: "ast_1" }] },
+      },
+    ]);
+  });
+
+  it("turn_started emits data-sync with agent_history change", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(writer as never, { type: "turn_started" }, state, {
+      projectId: "p1",
+      sessionId: "s1",
+    });
+
+    expect(chunks).toEqual([
+      {
+        type: "data-sync",
+        transient: true,
+        data: {
+          changes: [{ domain: "agent_history", projectId: "p1", objectId: "s1" }],
+        },
+      },
+    ]);
+  });
+
+  it("closeOpenStreamBlocks closes open text and reasoning blocks", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    // 先打开 text 和 reasoning block
+    writeAgentStreamEvent(writer as never, { type: "assistant_delta", text: "a" }, state, {
+      projectId: "p1",
+      sessionId: "s1",
+    });
+    writeAgentStreamEvent(writer as never, { type: "reasoning_delta", text: "b" }, state, {
+      projectId: "p1",
+      sessionId: "s1",
+    });
+
+    chunks.length = 0;
+    closeOpenStreamBlocks(writer as never, state);
+
+    expect(chunks).toEqual([{ type: "reasoning-end", id: "rsn-1" }]);
+    expect(state.openTextId).toBeNull();
+    expect(state.openReasoningId).toBeNull();
+  });
+
+  it("assistant_text is suppressed when assistant_delta already streamed (避免重复)", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(writer as never, { type: "assistant_delta", text: "streamed" }, state, {
+      projectId: "p1",
+      sessionId: "s1",
+    });
+    const streamedCount = chunks.length;
+    writeAgentStreamEvent(writer as never, { type: "assistant_text", text: "streamed" }, state, {
+      projectId: "p1",
+      sessionId: "s1",
+    });
+
+    // assistant_text 在 sawAssistantDelta=true 时不发 chunk
+    expect(chunks.length).toBe(streamedCount);
+  });
+
+  it("assistant_text emits when no delta was streamed (非流式回退)", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(writer as never, { type: "assistant_text", text: "final" }, state, {
+      projectId: "p1",
+      sessionId: "s1",
+    });
+
+    expect(chunks).toEqual([
+      { type: "text-start", id: "txt-0" },
+      { type: "text-delta", id: "txt-0", delta: "final" },
+    ]);
+  });
+
+  it("skill_started event emits no chunks (no-op)", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(
+      writer as never,
+      { type: "skill_started", skillName: "story-skeleton" },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    expect(chunks).toEqual([]);
   });
 });

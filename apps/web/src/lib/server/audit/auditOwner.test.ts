@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProjectStateAccess, SessionEvent } from "@markartland/agent";
 import Database from "better-sqlite3";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type AuditOwner, auditOwner, createAuditOwner } from "./auditOwner";
 import { auditedStateAccess, createAuditTurnListener } from "./auditTurn";
 
@@ -254,5 +254,66 @@ describe("process-wide singleton", () => {
     expect((globalThis as { __markartlandAuditOwner?: unknown }).__markartlandAuditOwner).toBe(
       auditOwner,
     );
+  });
+});
+
+describe("diagnostics channel adapter", () => {
+  it("forwards diagnostics channel messages to audit when Node runtime is available", async () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1", sessionId: "s1" });
+    await owner.attachDiagnosticsChannel("ai:telemetry:test-available");
+    const dc = await import("node:diagnostics_channel");
+    const ch = dc.tracingChannel("ai:telemetry:test-available");
+    owner.runInTrace(trace, () => {
+      ch.start.publish({ callId: "call_1", status: "started" });
+    });
+    owner.closeTrace(trace, { status: "completed" });
+    const events = owner
+      .getEvents(trace.id)
+      .filter(
+        (e) =>
+          e.category === "model_lifecycle" &&
+          (e.payload as Record<string, unknown>)?.source === "diagnostics_channel",
+      );
+    expect(events).toHaveLength(1);
+    expect((events[0]?.payload as Record<string, unknown>)?.lifecycleSummary).toMatchObject({
+      kind: "start",
+      callId: "call_1",
+      status: "started",
+    });
+  });
+
+  it("degrades silently when not in Node runtime", async () => {
+    const originalRelease = process.release;
+    Object.defineProperty(process, "release", { value: undefined, configurable: true });
+    try {
+      await owner.attachDiagnosticsChannel("ai:telemetry:test-unavailable");
+      const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
+      const dc = await import("node:diagnostics_channel");
+      const ch = dc.tracingChannel("ai:telemetry:test-unavailable");
+      ch.start.publish({ callId: "call_1" });
+      owner.closeTrace(trace, { status: "completed" });
+      const events = owner
+        .getEvents(trace.id)
+        .filter((e) => (e.payload as Record<string, unknown>)?.source === "diagnostics_channel");
+      expect(events).toEqual([]);
+    } finally {
+      Object.defineProperty(process, "release", {
+        value: originalRelease,
+        configurable: true,
+      });
+    }
+  });
+
+  it("isolates audit sink errors from diagnostics channel subscribers", async () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
+    await owner.attachDiagnosticsChannel("ai:telemetry:test-sink-error");
+    const eventSpy = vi.spyOn(owner, "event").mockImplementation(() => {
+      throw new Error("audit sink failed");
+    });
+    const dc = await import("node:diagnostics_channel");
+    const ch = dc.tracingChannel("ai:telemetry:test-sink-error");
+    expect(() => ch.start.publish({ callId: "call_1" })).not.toThrow();
+    eventSpy.mockRestore();
+    owner.closeTrace(trace, { status: "completed" });
   });
 });

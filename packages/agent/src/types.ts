@@ -73,7 +73,27 @@ export interface ToolDef<P extends z.ZodTypeAny = z.ZodTypeAny> {
   description: string;
   parameters: P;
   approval?: ToolApprovalRequirement;
+  /**
+   * Optional AI SDK 7-style context schema. When declared, the runtime
+   * validates `ToolContext` against this schema and passes only the declared
+   * top-level fields to `execute`. Tools that omit it receive the full
+   * `ToolContext` (legacy compatibility).
+   */
+  contextSchema?: z.ZodTypeAny;
   execute: (args: z.infer<P>, ctx: ToolContext) => Promise<unknown>;
+}
+
+export interface InvalidToolContextViolation {
+  path: string;
+  message: string;
+}
+
+export interface InvalidToolContextResult {
+  error: {
+    code: "invalid_tool_context";
+    tool: string;
+    violations: InvalidToolContextViolation[];
+  };
 }
 
 export type ApprovalEventStatus = "requested" | "approved" | "denied" | "expired" | "invalidated";

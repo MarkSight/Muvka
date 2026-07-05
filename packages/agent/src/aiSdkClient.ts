@@ -345,13 +345,55 @@ function lifecycleStatus(value: unknown): LlmLifecycleEvent["status"] {
 }
 
 function lifecycleErrorCode(error: unknown, aborted?: boolean): string {
+  return normalizeSdkErrorCode(error, aborted);
+}
+
+/**
+ * Stable error codes for AI SDK failures, normalized from heterogeneous SDK
+ * error shapes (NoSuchToolError, AbortError, API call timeouts, provider
+ * errors). Used by audit/telemetry to classify failures consistently.
+ */
+export type SdkErrorCode = "cancelled" | "timeout" | "unknown_tool" | "provider_error" | "unknown";
+
+export function normalizeSdkErrorCode(error: unknown, aborted?: boolean): SdkErrorCode {
   if (aborted) return "cancelled";
-  if (error && typeof error === "object" && "code" in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === "string" && code) return code;
+  if (NoSuchToolError.isInstance(error)) return "unknown_tool";
+  if (isAbortError(error)) return "cancelled";
+  if (isTimeoutError(error)) return "timeout";
+  if (isProviderApiError(error)) return "provider_error";
+  return "unknown";
+}
+
+export function isRecoverableSdkError(code: SdkErrorCode): boolean {
+  return code === "unknown_tool";
+}
+
+function isAbortError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "AbortError") return true;
+  if (/^abort/i.test(error.name)) return true;
+  if (error instanceof DOMException && error.name === "AbortError") return true;
+  return false;
+}
+
+function isTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "TimeoutError") return true;
+  if (/timeout/i.test(error.name)) return true;
+  if (error && typeof error === "object") {
+    const record = error as { isTimeout?: unknown; code?: unknown };
+    if (record.isTimeout === true) return true;
+    if (typeof record.code === "string" && /timeout/i.test(record.code)) return true;
   }
-  if (error instanceof Error && error.name) return error.name;
-  return "provider_error";
+  return false;
+}
+
+function isProviderApiError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "AI_APICallError") return true;
+  if (error.name === "AI_HTTPError") return true;
+  if (error && typeof error === "object" && "responseBody" in error) return true;
+  return false;
 }
 
 function assignPurpose(target: LlmLifecycleEvent, value: unknown): void {

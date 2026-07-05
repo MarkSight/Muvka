@@ -392,6 +392,60 @@ export class AuditOwner {
     this.db = null;
   }
 
+  private diagnosticsChannelAttached = false;
+
+  /**
+   * Optional Node-only diagnostics channel subscription. Subscribes to the AI
+   * SDK 7 `ai:telemetry` tracing channel and forwards stable, redacted
+   * summaries into the current audit trace as `model_lifecycle` events.
+   * Browser/Edge/unavailable runtimes degrade silently. Subscriber errors are
+   * isolated and never break the observed flow.
+   */
+  async attachDiagnosticsChannel(channelName = "ai:telemetry"): Promise<void> {
+    if (this.diagnosticsChannelAttached) return;
+    this.diagnosticsChannelAttached = true;
+    if (!isNodeRuntime()) return;
+    try {
+      const dc = await import("node:diagnostics_channel");
+      const tracingChannel = dc.tracingChannel;
+      if (typeof tracingChannel !== "function") return;
+      const channel = tracingChannel(channelName);
+      if (!channel || typeof channel.subscribe !== "function") return;
+      channel.subscribe({
+        start: (message: unknown) => this.handleDiagnosticsMessage("start", message),
+        end: (message: unknown) => this.handleDiagnosticsMessage("end", message),
+        asyncStart: (message: unknown) => this.handleDiagnosticsMessage("asyncStart", message),
+        asyncEnd: (message: unknown) => this.handleDiagnosticsMessage("asyncEnd", message),
+        error: (message: unknown) => this.handleDiagnosticsMessage("error", message),
+      });
+    } catch {
+      // unavailable: browser/Edge or diagnostics_channel not available — degrade silently
+    }
+  }
+
+  private handleDiagnosticsMessage(kind: string, message: unknown): void {
+    try {
+      const summary: Record<string, unknown> = { kind, source: "diagnostics_channel" };
+      if (message && typeof message === "object" && !Array.isArray(message)) {
+        const record = message as Record<string, unknown>;
+        for (const key of ["callId", "stepId", "toolCallId", "toolName", "status", "errorCode"]) {
+          const value = record[key];
+          if (typeof value === "string" && value) summary[key] = value;
+        }
+        const durationMs = record.durationMs;
+        if (typeof durationMs === "number" && Number.isFinite(durationMs)) {
+          summary.durationMs = Math.max(0, durationMs);
+        }
+      }
+      this.event("model_lifecycle", {
+        source: "diagnostics_channel",
+        lifecycleSummary: summary,
+      });
+    } catch {
+      // observer isolation: diagnostics channel handler must never break the observed flow
+    }
+  }
+
   // --- internals ---
 
   private insertEvent!: Database.Statement;
@@ -550,6 +604,14 @@ function parseJson(value: unknown): unknown {
   } catch {
     return value;
   }
+}
+
+function isNodeRuntime(): boolean {
+  return (
+    typeof process !== "undefined" &&
+    typeof process.release === "object" &&
+    process.release?.name === "node"
+  );
 }
 
 export function createAuditOwner(options: AuditOwnerOptions = {}): AuditOwner {

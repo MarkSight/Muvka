@@ -13,6 +13,7 @@ import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import {
+  createLifecyclePerformanceCollector,
   defaultTextModelName,
   encodeModelRef,
   prepareProviderSkillUploadOptions,
@@ -271,5 +272,60 @@ describe("prepareProviderSkillUploadOptions", () => {
     );
 
     expect(prepared.providerOptions).toBeUndefined();
+  });
+});
+
+describe("lifecycle performance collector", () => {
+  it("captures step and tool timing when performance fields are present", () => {
+    const collector = createLifecyclePerformanceCollector();
+    collector.observe({
+      kind: "step_end",
+      status: "completed",
+      callId: "call_1",
+      idSource: "generated",
+      timestampMs: 1,
+      performance: { stepDurationMs: 120, toolDurationMs: 50 },
+    });
+    expect(collector.snapshot()).toEqual({ stepDurationMs: 120, toolDurationMs: 50 });
+  });
+
+  it("returns null snapshot when performance is missing", () => {
+    const collector = createLifecyclePerformanceCollector();
+    collector.observe({
+      kind: "call_end",
+      status: "completed",
+      callId: "call_1",
+      idSource: "generated",
+      timestampMs: 1,
+    });
+    expect(collector.snapshot()).toEqual({ stepDurationMs: null, toolDurationMs: null });
+  });
+
+  it("filters out non-finite performance values", () => {
+    const collector = createLifecyclePerformanceCollector();
+    collector.observe({
+      kind: "step_end",
+      status: "completed",
+      callId: "call_1",
+      idSource: "generated",
+      timestampMs: 1,
+      performance: { stepDurationMs: Number.NaN, toolDurationMs: Number.POSITIVE_INFINITY },
+    });
+    expect(collector.snapshot()).toEqual({ stepDurationMs: null, toolDurationMs: null });
+  });
+
+  it("does not throw when performance payload is malformed", () => {
+    const collector = createLifecyclePerformanceCollector();
+    expect(() =>
+      collector.observe({
+        kind: "step_end",
+        status: "completed",
+        callId: "call_1",
+        idSource: "generated",
+        timestampMs: 1,
+        performance: "not-an-object" as unknown as { stepDurationMs: number },
+      }),
+    ).not.toThrow();
+    expect(collector.snapshot()).toEqual({ stepDurationMs: null, toolDurationMs: null });
   });
 });

@@ -223,6 +223,7 @@ export function buildRecordingLlmClient(
     input: LlmCallInput,
     response: LlmResponse,
     telemetry: ModelTelemetryTiming,
+    lifecyclePerformance: LifecyclePerformanceSnapshot,
   ) => {
     try {
       const purpose = input.purpose ?? "worker_text";
@@ -272,6 +273,7 @@ export function buildRecordingLlmClient(
       projectId,
       status: "completed",
       timing: telemetry,
+      lifecyclePerformance,
     });
   };
   const recordFailure = (
@@ -279,6 +281,7 @@ export function buildRecordingLlmClient(
     input: LlmCallInput,
     error: LlmExecutionError,
     telemetry: ModelTelemetryTiming,
+    lifecyclePerformance: LifecyclePerformanceSnapshot,
   ) => {
     try {
       const purpose = input.purpose ?? "worker_text";
@@ -325,6 +328,7 @@ export function buildRecordingLlmClient(
       status: error.code === "cancelled" ? "cancelled" : "failed",
       timing: telemetry,
       errorCode: error.code,
+      lifecyclePerformance,
     });
   };
 
@@ -332,21 +336,23 @@ export function buildRecordingLlmClient(
     async call(input) {
       const resolved = resolveTextLlm(db, input.model);
       const prepared = await prepareProviderSkillUploadOptions(db, input, resolved);
-      const audited = withLifecycleAudit(prepared, resolved, source);
+      const collector = createLifecyclePerformanceCollector();
+      const audited = withLifecycleAudit(prepared, resolved, source, collector);
       const timing = createModelTelemetryTiming();
       const response = await executeTextCall(
         audited,
         resolved,
         (prepared) => inner.call(prepared),
-        (completed) => record(resolved, audited, completed, timing),
-        (error) => recordFailure(resolved, audited, error, timing),
+        (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
+        (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
       );
       return response;
     },
     async stream(input, handlers) {
       const resolved = resolveTextLlm(db, input.model);
       const prepared = await prepareProviderSkillUploadOptions(db, input, resolved);
-      const audited = withLifecycleAudit(prepared, resolved, source);
+      const collector = createLifecyclePerformanceCollector();
+      const audited = withLifecycleAudit(prepared, resolved, source, collector);
       const timing = createModelTelemetryTiming();
       const observedHandlers: LlmStreamHandlers = {
         onTextDelta(delta) {
@@ -362,8 +368,8 @@ export function buildRecordingLlmClient(
         audited,
         resolved,
         (prepared) => inner.stream(prepared, observedHandlers),
-        (completed) => record(resolved, audited, completed, timing),
-        (error) => recordFailure(resolved, audited, error, timing),
+        (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
+        (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
       );
       return response;
     },
@@ -374,6 +380,7 @@ function withLifecycleAudit(
   input: LlmCallInput,
   resolved: ResolvedText,
   source: string,
+  collector: ReturnType<typeof createLifecyclePerformanceCollector>,
 ): LlmCallInput {
   return {
     ...input,
@@ -389,6 +396,7 @@ function withLifecycleAudit(
       } catch {
         // audit is an observer and must not affect the model call path
       }
+      collector.observe(event);
       input.onLifecycleEvent?.(event);
     },
   };
@@ -474,6 +482,44 @@ function createModelTelemetryTiming(): ModelTelemetryTiming {
   };
 }
 
+export interface LifecyclePerformanceSnapshot {
+  stepDurationMs: number | null;
+  toolDurationMs: number | null;
+}
+
+export function createLifecyclePerformanceCollector(): {
+  observe(event: LlmLifecycleEvent): void;
+  snapshot(): LifecyclePerformanceSnapshot;
+} {
+  let stepDurationMs: number | null = null;
+  let toolDurationMs: number | null = null;
+  return {
+    observe(event) {
+      try {
+        const performance = event.performance;
+        if (!performance) return;
+        if (
+          typeof performance.stepDurationMs === "number" &&
+          Number.isFinite(performance.stepDurationMs)
+        ) {
+          stepDurationMs = Math.max(0, performance.stepDurationMs);
+        }
+        if (
+          typeof performance.toolDurationMs === "number" &&
+          Number.isFinite(performance.toolDurationMs)
+        ) {
+          toolDurationMs = Math.max(0, performance.toolDurationMs);
+        }
+      } catch {
+        // observer isolation: lifecycle payload drift must never break the call
+      }
+    },
+    snapshot() {
+      return { stepDurationMs, toolDurationMs };
+    },
+  };
+}
+
 function recordModelTelemetry(input: {
   resolved: ResolvedText;
   input: LlmCallInput;
@@ -483,6 +529,7 @@ function recordModelTelemetry(input: {
   timing: ModelTelemetryTiming;
   response?: LlmResponse;
   errorCode?: string | null;
+  lifecyclePerformance: LifecyclePerformanceSnapshot;
 }): void {
   const trace = auditOwner.currentTrace();
   const timing = input.timing.snapshot();
@@ -520,6 +567,12 @@ function recordModelTelemetry(input: {
     payload: {
       sdk: "ai@7",
       traceKind: trace?.kind ?? null,
+      ...(input.lifecyclePerformance.stepDurationMs !== null
+        ? { stepDurationMs: input.lifecyclePerformance.stepDurationMs }
+        : {}),
+      ...(input.lifecyclePerformance.toolDurationMs !== null
+        ? { toolDurationMs: input.lifecyclePerformance.toolDurationMs }
+        : {}),
     },
   });
 }
