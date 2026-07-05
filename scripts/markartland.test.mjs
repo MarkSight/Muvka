@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,8 +11,12 @@ import {
   electronInstallState,
   findLocalElectronRebuildCli,
   installShellExitCleanup,
+  isRegistryNetworkFailure,
+  pnpmArgsWithInstallDefaults,
   pnpmSpawnOptions,
+  pnpmWithRegistryFallback,
   pushPrAndMerge,
+  quarantineIncompleteNodeModules,
   registryEnv,
   resolvePnpmCommand,
   shouldSkipWebStart,
@@ -144,6 +149,129 @@ test("uses paired npm and Electron mirrors for dependency install fallback", () 
   assert.equal(env.npm_config_registry, "https://registry.example.test/");
   assert.equal(env.ELECTRON_MIRROR, "https://electron.example.test/");
   assert.equal(env.npm_config_electron_mirror, "https://electron.example.test/");
+});
+
+test("adds non-interactive pnpm install purge confirmation default", () => {
+  assert.deepEqual(pnpmArgsWithInstallDefaults(["install"]), [
+    "install",
+    "--config.confirmModulesPurge=false",
+  ]);
+  assert.deepEqual(pnpmArgsWithInstallDefaults(["install", "--config.confirmModulesPurge=false"]), [
+    "install",
+    "--config.confirmModulesPurge=false",
+  ]);
+  assert.deepEqual(pnpmArgsWithInstallDefaults(["build"]), ["build"]);
+});
+
+test("detects registry tarball network failures without treating lockfile errors as mirrors", () => {
+  assert.equal(
+    isRegistryNetworkFailure({
+      stderr: "GET https://registry.npmjs.org/ai/-/ai-7.0.15.tgz error (ETIMEDOUT). Will retry.",
+    }),
+    true,
+  );
+  assert.equal(
+    isRegistryNetworkFailure({
+      stderr: "ERR_PNPM_OUTDATED_LOCKFILE Cannot install with frozen-lockfile.",
+    }),
+    false,
+  );
+});
+
+test("switches registry on tarball timeout and cleans incomplete install residue after success", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-install-fallback-"));
+  mkdirSync(join(rootDir, "node_modules", ".pnpm"), { recursive: true });
+  writeFileSync(join(rootDir, "node_modules", ".pnpm", "partial"), "leftover");
+
+  const calls = [];
+  pnpmWithRegistryFallback(["install", "--frozen-lockfile"], {
+    cwd: rootDir,
+    registries: [
+      {
+        name: "npmjs",
+        registry: "https://registry.npmjs.org/",
+        electronMirror: "https://github.com/electron/electron/releases/download/",
+      },
+      {
+        name: "aliyun",
+        registry: "https://registry.npmmirror.com/",
+        electronMirror: "https://npmmirror.com/mirrors/electron/",
+      },
+    ],
+    log: (message) => calls.push(["log", message]),
+    echoOutput: false,
+    resolveCommand: (args) => ["pnpm", args, { shell: false }],
+    runCommand: (_command, _args, options) => {
+      calls.push(["run", options.env.npm_config_registry]);
+      if (calls.filter(([kind]) => kind === "run").length === 1) {
+        return {
+          status: 1,
+          stdout: "",
+          stderr: "GET https://registry.npmjs.org/ai/-/ai-7.0.15.tgz error (ETIMEDOUT).",
+        };
+      }
+      mkdirSync(join(rootDir, "node_modules"), { recursive: true });
+      writeFileSync(join(rootDir, "node_modules", ".modules.yaml"), "installed");
+      return { status: 0, stdout: "", stderr: "" };
+    },
+  });
+
+  assert.deepEqual(
+    calls.filter(([kind]) => kind === "run").map(([, registry]) => registry),
+    ["https://registry.npmjs.org/", "https://registry.npmmirror.com/"],
+  );
+  assert.equal(existsSync(join(rootDir, ".tmp", "stale-install")), false);
+  assert.equal(existsSync(join(rootDir, "node_modules", ".modules.yaml")), true);
+});
+
+test("does not switch registry for non-network install failures", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-install-lockfile-"));
+  const calls = [];
+
+  assert.throws(
+    () =>
+      pnpmWithRegistryFallback(["install", "--frozen-lockfile"], {
+        cwd: rootDir,
+        registries: [
+          {
+            name: "npmjs",
+            registry: "https://registry.npmjs.org/",
+            electronMirror: "https://github.com/electron/electron/releases/download/",
+          },
+          {
+            name: "aliyun",
+            registry: "https://registry.npmmirror.com/",
+            electronMirror: "https://npmmirror.com/mirrors/electron/",
+          },
+        ],
+        log: () => {},
+        echoOutput: false,
+        resolveCommand: (args) => ["pnpm", args, { shell: false }],
+        runCommand: (_command, _args, options) => {
+          calls.push(options.env.npm_config_registry);
+          return {
+            status: 1,
+            stdout: "",
+            stderr: "ERR_PNPM_OUTDATED_LOCKFILE Cannot install with frozen-lockfile.",
+          };
+        },
+      }),
+    /Install dependencies failed with npmjs mirror|pnpm command failed with npmjs mirror/,
+  );
+  assert.deepEqual(calls, ["https://registry.npmjs.org/"]);
+});
+
+test("quarantines incomplete node_modules and removes stale install artifacts", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-install-cleanup-"));
+  mkdirSync(join(rootDir, "node_modules", ".pnpm", ".ignored"), { recursive: true });
+  mkdirSync(join(rootDir, ".tmp", "stale-install", "old"), { recursive: true });
+
+  assert.equal(quarantineIncompleteNodeModules({ rootDir, log: () => {} }), true);
+  assert.equal(existsSync(join(rootDir, "node_modules")), false);
+
+  const removed = cleanupStaleInstallArtifacts({ rootDir, log: () => {} });
+  assert.ok(removed.some((path) => path.endsWith(join(".tmp", "stale-install"))));
+  assert.equal(existsSync(join(rootDir, ".tmp", "stale-install")), false);
 });
 
 test("does not duplicate the system CA flag for Electron repair", () => {

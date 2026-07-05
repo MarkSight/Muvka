@@ -376,13 +376,29 @@ describe("toModelMessages", () => {
 });
 
 describe("skillEffortOptions", () => {
-  it("maps skill effort to provider reasoning options", () => {
+  it("maps SDK reasoning efforts while preserving provider fallback options", () => {
     expect(skillEffortOptions("high")).toEqual({
+      reasoning: "high",
       providerOptions: {
         openai: { reasoningEffort: "high" },
         anthropic: { thinking: { type: "enabled", budgetTokens: 8192 } },
       },
     });
+    expect(skillEffortOptions("minimal")).toEqual({
+      reasoning: "minimal",
+      providerOptions: {
+        openai: { reasoningEffort: "minimal" },
+      },
+    });
+    expect(skillEffortOptions("xhigh")).toEqual({
+      reasoning: "xhigh",
+      providerOptions: {
+        openai: { reasoningEffort: "xhigh" },
+      },
+    });
+  });
+
+  it("keeps provider-only effort values out of the SDK reasoning field", () => {
     expect(skillEffortOptions("2048")).toEqual({
       providerOptions: {
         openai: { reasoningEffort: "2048" },

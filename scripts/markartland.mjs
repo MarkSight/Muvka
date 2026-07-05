@@ -165,24 +165,96 @@ export function registryEnv(registry = INSTALL_REGISTRIES[0], baseEnv = process.
   };
 }
 
+const REGISTRY_NETWORK_ERROR =
+  /\b(ETIMEDOUT|ERR_SOCKET_TIMEOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT|ERR_PNPM_META_FETCH_FAIL|EACCES)\b/i;
+const REGISTRY_URL = /https?:\/\/[^\s]+(?:registry|npm|mirror)[^\s]*/i;
+
+export function isRegistryNetworkFailure(result) {
+  const text = [result?.stdout, result?.stderr, result?.error?.message].filter(Boolean).join("\n");
+  return REGISTRY_NETWORK_ERROR.test(text) && REGISTRY_URL.test(text);
+}
+
+export function pnpmArgsWithInstallDefaults(args) {
+  if (args[0] !== "install" || args.some((arg) => arg === "--config.confirmModulesPurge=false")) {
+    return args;
+  }
+  return [...args, "--config.confirmModulesPurge=false"];
+}
+
+function removeInstallPath(path) {
+  if (!existsSync(path)) return false;
+  rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
+  if (existsSync(path)) throw new Error(`Failed to clean stale install path: ${path}`);
+  return true;
+}
+
+export function cleanupStaleInstallArtifacts({ rootDir = ROOT_DIR, log = console.log } = {}) {
+  const removed = [];
+  for (const path of [
+    resolve(rootDir, ".tmp", "stale-install"),
+    resolve(rootDir, "node_modules", ".pnpm", ".ignored"),
+    resolve(rootDir, "node_modules", ".pnpm", ".tmp"),
+    resolve(rootDir, "node_modules", ".pnpm", "node_modules", ".ignored"),
+  ]) {
+    if (removeInstallPath(path)) removed.push(path);
+  }
+  if (removed.length) log(`Cleaned stale install artifacts: ${removed.length} path(s)`);
+  return removed;
+}
+
+export function quarantineIncompleteNodeModules({ rootDir = ROOT_DIR, log = console.log } = {}) {
+  const nodeModules = resolve(rootDir, "node_modules");
+  if (!existsSync(nodeModules) || existsSync(resolve(nodeModules, ".modules.yaml"))) return false;
+
+  const staleRoot = resolve(rootDir, ".tmp", "stale-install");
+  mkdirSync(staleRoot, { recursive: true });
+  const stalePath = join(staleRoot, `node_modules-${timestamp()}`);
+  try {
+    renameSync(nodeModules, stalePath);
+    log(`Moved incomplete node_modules aside: ${stalePath}`);
+    return true;
+  } catch {
+    removeInstallPath(nodeModules);
+    log("Deleted incomplete node_modules before retrying install.");
+    return true;
+  }
+}
+
 export function pnpmWithRegistryFallback(
   args,
-  { cwd = ROOT_DIR, label = "pnpm command", registries = INSTALL_REGISTRIES } = {},
+  {
+    cwd = ROOT_DIR,
+    label = "pnpm command",
+    registries = INSTALL_REGISTRIES,
+    log = console.log,
+    resolveCommand = resolvePnpmCommand,
+    runCommand = run,
+    echoOutput = true,
+  } = {},
 ) {
   let lastError = null;
+  const commandInputArgs = pnpmArgsWithInstallDefaults(args);
   for (const registry of registries) {
-    const [command, commandArgs, options] = resolvePnpmCommand(args, {
+    const [command, commandArgs, options] = resolveCommand(commandInputArgs, {
       env: registryEnv(registry),
     });
-    console.log(`${label}: trying ${registry.name} mirror (${registry.registry})`);
-    const result = run(command, commandArgs, {
+    log(`${label}: trying ${registry.name} mirror (${registry.registry})`);
+    const result = runCommand(command, commandArgs, {
       ...options,
       cwd,
       env: registryEnv(registry),
       allowFailure: true,
+      capture: true,
     });
-    if (result.status === 0) return;
+    if (echoOutput && result.stdout) process.stdout.write(result.stdout);
+    if (echoOutput && result.stderr) process.stderr.write(result.stderr);
+    if (result.status === 0) {
+      cleanupStaleInstallArtifacts({ rootDir: cwd, log });
+      return;
+    }
     lastError = new Error(`${label} failed with ${registry.name} mirror`);
+    if (!isRegistryNetworkFailure(result)) throw lastError;
+    quarantineIncompleteNodeModules({ rootDir: cwd, log });
   }
   throw lastError ?? new Error(`${label} failed`);
 }
