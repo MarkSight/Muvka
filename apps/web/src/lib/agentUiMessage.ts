@@ -68,8 +68,7 @@ export function normalizeAgentApprovalDataPart(value: unknown): AgentApprovalDat
 
 export function isAgentApprovalStatus(value: unknown): value is AgentApprovalStatus {
   return (
-    typeof value === "string" &&
-    (AGENT_APPROVAL_STATUSES as readonly string[]).includes(value)
+    typeof value === "string" && (AGENT_APPROVAL_STATUSES as readonly string[]).includes(value)
   );
 }
 

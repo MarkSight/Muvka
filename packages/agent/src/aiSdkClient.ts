@@ -12,10 +12,10 @@ import type {
   AgentMessage,
   AgentMessageFile,
   AgentReasoningDetail,
-  LlmLifecycleEvent,
   LlmCallInput,
   LlmClient,
   LlmFinishReason,
+  LlmLifecycleEvent,
   LlmResponse,
   LlmStreamHandlers,
   ToolCall,
@@ -210,8 +210,7 @@ const VISIBLE_ANSWER_SYSTEM_GUARD =
   "Visible output contract: never include hidden reasoning, chain-of-thought, draft notes, self-checks, or <think>...</think> blocks in the visible answer. Return only the final requested content.";
 let lifecycleCallCounter = 0;
 
-type LlmLifecycleDraft = Partial<LlmLifecycleEvent> &
-  Pick<LlmLifecycleEvent, "kind" | "status">;
+type LlmLifecycleDraft = Partial<LlmLifecycleEvent> & Pick<LlmLifecycleEvent, "kind" | "status">;
 
 export function createLlmLifecycleEmitter(input: LlmCallInput): {
   readonly callId: string;

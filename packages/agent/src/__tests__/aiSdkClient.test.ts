@@ -103,8 +103,12 @@ describe("lifecycle audit summaries", () => {
     );
 
     expect(() => emitter.emit({ kind: "call_start", status: "started" })).not.toThrow();
-    expect(() => emitter.emitToolSummary({ id: "tool_1", name: "read_project_state" })).not.toThrow();
-    expect(() => emitter.emitError(Object.assign(new Error("provider failed"), { code: "provider_error" }))).not.toThrow();
+    expect(() =>
+      emitter.emitToolSummary({ id: "tool_1", name: "read_project_state" }),
+    ).not.toThrow();
+    expect(() =>
+      emitter.emitError(Object.assign(new Error("provider failed"), { code: "provider_error" })),
+    ).not.toThrow();
   });
 });
 

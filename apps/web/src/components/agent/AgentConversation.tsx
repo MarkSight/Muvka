@@ -2,7 +2,6 @@
 
 import { MarkdownView } from "@/components/MarkdownView";
 import { LoadingPanel } from "@/components/StageLoadingShell";
-import { api } from "@/lib/api";
 import {
   AGENT_APPROVAL_DATA_PART_TYPE,
   type AgentApprovalDataPart,
@@ -11,6 +10,7 @@ import {
   normalizeAgentApprovalDataPart,
   toAgentApprovalDataPart,
 } from "@/lib/agentUiMessage";
+import { api } from "@/lib/api";
 import { beginActivity } from "@/lib/client/activity";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
@@ -926,7 +926,10 @@ function ApprovalCard({ data }: { data: AgentApprovalUiData }) {
   );
 }
 
-function approvalStatusLabel(t: ReturnType<typeof useI18n>["t"], status: AgentApprovalUiData["status"]) {
+function approvalStatusLabel(
+  t: ReturnType<typeof useI18n>["t"],
+  status: AgentApprovalUiData["status"],
+) {
   return {
     requested: t.approvalStatusRequested,
     approved: t.approvalStatusApproved,

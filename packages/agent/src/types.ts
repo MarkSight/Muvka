@@ -75,12 +75,7 @@ export interface ToolDef<P extends z.ZodTypeAny = z.ZodTypeAny> {
   execute: (args: z.infer<P>, ctx: ToolContext) => Promise<unknown>;
 }
 
-export type ApprovalEventStatus =
-  | "requested"
-  | "approved"
-  | "denied"
-  | "expired"
-  | "invalidated";
+export type ApprovalEventStatus = "requested" | "approved" | "denied" | "expired" | "invalidated";
 
 export type ToolApprovalCredentialStatus = Exclude<ApprovalEventStatus, "requested">;
 

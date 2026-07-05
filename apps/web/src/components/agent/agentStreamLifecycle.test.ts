@@ -119,7 +119,7 @@ describe("agent stream lifecycle", () => {
     const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
     const writer = source("src/lib/server/agentStreamWriter.ts");
 
-    expect(route).toContain("approval: \"serialize\"");
+    expect(route).toContain('approval: "serialize"');
     expect(writer).toContain('case "approval"');
     expect(writer).toContain("toAgentApprovalDataPart");
   });

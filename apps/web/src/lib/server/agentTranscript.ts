@@ -1,8 +1,5 @@
+import { type AgentApprovalUiData, normalizeAgentApprovalUiData } from "@/lib/agentUiMessage";
 import type { SessionEvent, UserQuestion } from "@markartland/agent";
-import {
-  type AgentApprovalUiData,
-  normalizeAgentApprovalUiData,
-} from "@/lib/agentUiMessage";
 
 export type AgentTranscriptTurnState =
   | "running"

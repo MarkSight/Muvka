@@ -116,12 +116,13 @@ describe("model lifecycle audit events", () => {
     );
     owner.closeTrace(trace, { status: "completed" });
 
-    const events = owner.getEvents(trace.id).filter((event) => event.category === "model_lifecycle");
+    const events = owner
+      .getEvents(trace.id)
+      .filter((event) => event.category === "model_lifecycle");
     expect(events.map((event) => event.seq)).toEqual([2, 3]);
-    expect(events.map((event) => (event.payload as Record<string, any>).lifecycleSummary.kind)).toEqual([
-      "call_start",
-      "call_end",
-    ]);
+    expect(
+      events.map((event) => (event.payload as Record<string, any>).lifecycleSummary.kind),
+    ).toEqual(["call_start", "call_end"]);
     expect(JSON.stringify(events)).not.toContain("inputMessages");
   });
 });
