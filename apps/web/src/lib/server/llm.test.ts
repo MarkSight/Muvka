@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createDb,
@@ -7,9 +9,15 @@ import {
   runMigrations,
   users,
 } from "@markartland/db";
+import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
-import { defaultTextModelName, encodeModelRef, resolveTextModelCandidate } from "./llm";
+import {
+  defaultTextModelName,
+  encodeModelRef,
+  prepareProviderSkillUploadOptions,
+  resolveTextModelCandidate,
+} from "./llm";
 
 const defs: ProviderDef[] = [
   {
@@ -163,5 +171,105 @@ describe("defaultTextModelName", () => {
       .run();
 
     expect(defaultTextModelName(db, "prj_1")).toBe("deepseek::deepseek-v4-flash");
+  });
+});
+
+describe("prepareProviderSkillUploadOptions", () => {
+  it("uploads the active skill and attaches Anthropic providerOptions", async () => {
+    const db = makeDb();
+    const root = mkdtempSync(join(tmpdir(), "mal-provider-skill-"));
+    const skillRoot = join(root, "skills", "style-pack");
+    mkdirSync(skillRoot, { recursive: true });
+    writeFileSync(
+      join(skillRoot, "SKILL.md"),
+      "---\nname: style-pack\ndescription: Style pack\n---\n\n# Style",
+      "utf8",
+    );
+    const anthropic = BUILTIN_PROVIDERS.find((provider) => provider.id === "anthropic")!;
+    const providerConfig: ProviderConfig = {
+      id: "pcf_anthropic",
+      providerId: "anthropic",
+      enabled: true,
+      inputValues: { apiKey: "test-key" },
+      enabledModels: [],
+      concurrency: null,
+      rateLimitPerMin: null,
+      lastTestAt: null,
+      lastTestOk: null,
+    };
+
+    const prepared = await prepareProviderSkillUploadOptions(
+      db,
+      {
+        system: "system",
+        messages: [{ role: "user", content: "use the style pack" }],
+        tools: [],
+        model: "anthropic::claude-sonnet-4-6",
+        activeSkill: {
+          name: "style-pack",
+          description: "Style pack",
+          execution: "inject",
+          instructions: "Style rules",
+          enabled: true,
+          version: 1,
+          md5: "style-md5",
+          rootDir: skillRoot,
+          files: ["SKILL.md"],
+        },
+      },
+      {
+        model: {} as any,
+        providerDef: anthropic,
+        providerConfig,
+        providerId: "anthropic",
+        modelName: "claude-sonnet-4-6",
+        maxOutputTokens: 4096,
+      },
+      {
+        upload: async () =>
+          ({ providerReference: { anthropic: "skill_ref_1" }, warnings: [] }) as any,
+      },
+    );
+
+    expect(prepared.providerOptions).toEqual({
+      anthropic: {
+        container: {
+          skills: [{ type: "custom", providerReference: { anthropic: "skill_ref_1" } }],
+        },
+      },
+    });
+  });
+
+  it("leaves local-only skills on the existing path", async () => {
+    const db = makeDb();
+    const local = defs[0]!;
+    const providerConfig = configs[0]!;
+
+    const prepared = await prepareProviderSkillUploadOptions(
+      db,
+      {
+        system: "system",
+        messages: [{ role: "user", content: "use local skill" }],
+        tools: [],
+        activeSkill: {
+          name: "local-only",
+          description: "Local only",
+          execution: "inject",
+          instructions: "Rules",
+          enabled: true,
+          version: 1,
+        },
+      },
+      {
+        model: {} as any,
+        providerDef: local,
+        providerConfig,
+        providerId: local.id,
+        modelName: "deepseek-v4-flash",
+        maxOutputTokens: 4096,
+      },
+    );
+
+    expect(prepared.providerOptions).toBeUndefined();
   });
 });

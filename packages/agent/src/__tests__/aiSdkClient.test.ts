@@ -4,6 +4,7 @@ import {
   createInlineReasoningDeltaFilter,
   createTextProtocolDeltaFilter,
   extractCacheUsageFromMetadata,
+  filePartsForMessage,
   normalizeFinishReason,
   normalizeTextProtocolToolCalls,
   normalizeToolCallArguments,
@@ -73,6 +74,50 @@ describe("inline reasoning visibility guard", () => {
 
     expect(guarded).toContain("Visible output contract");
     expect(withVisibleAnswerGuard(guarded)).toBe(guarded);
+  });
+});
+
+describe("provider reference file parts", () => {
+  it("adds uploaded provider references to user model messages without changing transcript text", () => {
+    const providerReference = { anthropic: "file_123" };
+    const messages = toModelMessages([
+      {
+        role: "user",
+        content: "请总结这个 PDF",
+        files: [
+          {
+            mediaType: "application/pdf",
+            filename: "story.pdf",
+            providerReference,
+          },
+        ],
+      },
+    ]);
+
+    expect(messages).toEqual([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "请总结这个 PDF" },
+          {
+            type: "file",
+            mediaType: "application/pdf",
+            data: providerReference,
+            filename: "story.pdf",
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("skips invalid legacy file parts so old transcript data cannot crash conversion", () => {
+    expect(
+      filePartsForMessage([
+        { mediaType: "", providerReference: { anthropic: "file_1" } },
+        { mediaType: "application/pdf", providerReference: {} },
+        { mediaType: "image/png", url: "not a url" },
+      ]),
+    ).toEqual([]);
   });
 });
 

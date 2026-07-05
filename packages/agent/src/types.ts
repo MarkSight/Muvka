@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { Skill } from "./skills.js";
 
 /**
  * Canonical internal message format. Internal flags (systemInjected,
@@ -8,6 +9,11 @@ import type { z } from "zod";
 export interface AgentMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
+  /**
+   * Optional provider-facing file parts. User-visible transcript remains
+   * separate; these are compiled only when building ModelMessages.
+   */
+  files?: AgentMessageFile[];
   /** provider-generated reasoning that must be passed back with assistant history */
   reasoning?: string;
   reasoningDetails?: AgentReasoningDetail[];
@@ -25,6 +31,14 @@ export interface AgentMessage {
   topics?: string;
   /** cache breakpoint marker — applied at payload-build time */
   cacheMarker?: boolean;
+}
+
+export interface AgentMessageFile {
+  mediaType: string;
+  filename?: string;
+  data?: Uint8Array | string;
+  url?: string;
+  providerReference?: Record<string, string>;
 }
 
 export interface ToolCall {
@@ -67,7 +81,12 @@ export interface ToolContext {
   /** structured project state access — implemented by the host app */
   state: ProjectStateAccess;
   /** enqueue a deferred skill injection (flushed after the tool result) */
-  enqueueInjection: (instructions: string, task: string, options?: SkillActivationOptions) => void;
+  enqueueInjection: (
+    instructions: string,
+    task: string,
+    options?: SkillActivationOptions,
+    skill?: Skill,
+  ) => void;
   /** true while an inject-mode skill activation is queued but not yet flushed */
   hasPendingInjection?: () => boolean;
   /** notify the host after a skill is validated and immediately before it executes */
@@ -208,9 +227,23 @@ export interface LlmCallInput {
   maxOutputTokens?: number;
   /** Audit classification; never changes provider semantics by itself. */
   purpose?: LlmPurpose;
+  /** Provider-specific options such as hosted container skill references. */
+  providerOptions?: AgentProviderOptions;
+  /** Host-only active skill metadata; never serialized into provider messages. */
+  activeSkill?: Skill;
   /** cancels the underlying provider request when aborted */
   abortSignal?: AbortSignal;
 }
+
+export type AgentJsonValue =
+  | null
+  | string
+  | number
+  | boolean
+  | AgentJsonValue[]
+  | { [key: string]: AgentJsonValue | undefined };
+
+export type AgentProviderOptions = Record<string, { [key: string]: AgentJsonValue | undefined }>;
 
 /**
  * Minimal LLM client interface. The production implementation bridges to the

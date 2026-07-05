@@ -11,6 +11,7 @@ import {
 } from "@/lib/server/agent";
 import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
 import { createAgentDocStreamBridge } from "@/lib/server/agentDocStream";
+import { resolveAgentMentionReferences } from "@/lib/server/agentReferenceInputs";
 import { createAgentStoryboardStreamBridge } from "@/lib/server/agentStoryboardStream";
 import {
   agentUsageAnnotation,
@@ -25,22 +26,16 @@ import { auditOwner } from "@/lib/server/audit/auditOwner";
 import { createAuditTurnListener } from "@/lib/server/audit/auditTurn";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { defaultTextModelName } from "@/lib/server/llm";
+import { defaultTextModelName, resolveTextModelCandidate } from "@/lib/server/llm";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
+import { resolveProviderFileReference } from "@/lib/server/providerReferences";
 import { listSkills } from "@/lib/server/skills";
-import type { SessionEvent } from "@markartland/agent";
-import {
-  assets,
-  chapters,
-  dataPath,
-  episodeProductionWorkspaces,
-  scriptEpisodes,
-  scriptWorkspaces,
-  toDataRef,
-} from "@markartland/db";
+import type { AgentMessageFile, SessionEvent } from "@markartland/agent";
+import { dataPath, providerConfigs, toDataRef } from "@markartland/db";
 import type { MarkArtLandDb } from "@markartland/db";
+import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
-import { and, desc, eq, like } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -126,11 +121,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!effectiveModel) {
     return NextResponse.json({ error: "model_not_configured", kind: "text" }, { status: 409 });
   }
-  const { text, transcriptAttachments } = buildAgentMessage(
+  const { text, transcriptAttachments, agentFiles } = await buildAgentMessage(
     db,
     projectId,
     lastText,
     lastAttachments,
+    effectiveModel,
   );
   const projectContext = buildProjectAgentTurnContext(db, projectId, parsed.data.context);
 
@@ -294,6 +290,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           session.send(text, {
             signal: turn.signal,
             context: projectContext,
+            files: agentFiles,
             model: effectiveModel ?? undefined,
             scriptEpisodeId: parsed.data.context?.scriptEpisodeId,
           }),
@@ -496,17 +493,36 @@ function messageAttachments(parts: { type: string }[]): z.infer<typeof Attachmen
 }
 
 /** Resolve @-mentions and persist attachments, producing the final agent input. */
-function buildAgentMessage(
+async function buildAgentMessage(
   db: MarkArtLandDb,
   projectId: string,
   content: string,
   attachments: z.infer<typeof Attachment>[],
-): { text: string; transcriptAttachments: z.infer<typeof Attachment>[] } {
+  modelRef: string | undefined,
+): Promise<{
+  text: string;
+  transcriptAttachments: z.infer<typeof Attachment>[];
+  agentFiles: AgentMessageFile[];
+}> {
   const sections: string[] = [];
   const transcriptAttachments: z.infer<typeof Attachment>[] = [];
+  const agentFiles: AgentMessageFile[] = [];
+  const model = resolveProviderReferenceModel(db, modelRef);
 
-  const referenced = resolveMentions(db, projectId, content);
-  if (referenced) sections.push(referenced);
+  const referenced = resolveAgentMentionReferences(db, projectId, content);
+  if (referenced.text) sections.push(referenced.text);
+  for (const ref of referenced.files) {
+    const filePart = await resolveAgentAttachmentFile(
+      db,
+      ref.localRef,
+      ref.filename,
+      ref.mediaType,
+      model,
+      ref.sourceKind,
+      ref.sourceId,
+    );
+    if (filePart) agentFiles.push(filePart);
+  }
 
   if (attachments.length > 0) {
     const dir = dataPath("projects", projectId, "uploads");
@@ -530,86 +546,61 @@ function buildAgentMessage(
         ...(att.contentType ? { contentType: att.contentType } : {}),
         url: storedUrl,
       });
+      const filePart = await resolveAgentAttachmentFile(db, storedUrl, name, kind, model);
+      if (filePart) agentFiles.push(filePart);
     }
     sections.push(`[User attachments]\n${lines.join("\n")}`);
   }
 
   sections.push(content);
-  return { text: sections.join("\n\n"), transcriptAttachments };
+  return { text: sections.join("\n\n"), transcriptAttachments, agentFiles };
 }
 
-const MENTION_RE = /@\[(chapter|workspace|asset):([^\]]+)\]/g;
-const MENTION_CONTENT_LIMIT = 6000;
-
-function resolveMentions(db: MarkArtLandDb, projectId: string, content: string): string | null {
-  const blocks: string[] = [];
-  for (const match of content.matchAll(MENTION_RE)) {
-    const [, kind, rawName] = match;
-    const name = (rawName ?? "").trim();
-    if (!kind || !name) continue;
-    const body = lookupMention(db, projectId, kind, name);
-    if (body) blocks.push(`### ${kind}: ${name}\n${clip(body)}`);
-  }
-  if (blocks.length === 0) return null;
-  return `[Referenced materials — provided by the user via @-mentions]\n${blocks.join("\n\n")}`;
+function resolveProviderReferenceModel(db: MarkArtLandDb, modelRef: string | undefined) {
+  const configs = db
+    .select()
+    .from(providerConfigs)
+    .where(eq(providerConfigs.enabled, true))
+    .all()
+    .map((config) => ({ ...config, lastTestAt: null, lastTestOk: null }));
+  return resolveTextModelCandidate(configs, BUILTIN_PROVIDERS, modelRef);
 }
 
-function lookupMention(
+async function resolveAgentAttachmentFile(
   db: MarkArtLandDb,
-  projectId: string,
-  kind: string,
-  name: string,
-): string | null {
-  switch (kind) {
-    case "chapter": {
-      const row = db
-        .select()
-        .from(chapters)
-        .where(and(eq(chapters.projectId, projectId), like(chapters.title, `%${name}%`)))
-        .get();
-      return row ? row.content : null;
-    }
-    case "workspace": {
-      const script = db
-        .select()
-        .from(scriptWorkspaces)
-        .where(and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, name)))
-        .get();
-      if (script) return script.content;
-      // Episode script by name, e.g. @[workspace:作品 EP03：标题]
-      const episode = db
-        .select()
-        .from(scriptEpisodes)
-        .where(and(eq(scriptEpisodes.projectId, projectId), like(scriptEpisodes.name, `%${name}%`)))
-        .get();
-      if (episode) return episode.content;
-      // Episode production workspace by kind — most recently updated EP wins.
-      const production = db
-        .select()
-        .from(episodeProductionWorkspaces)
-        .where(
-          and(
-            eq(episodeProductionWorkspaces.projectId, projectId),
-            eq(episodeProductionWorkspaces.kind, name),
-          ),
-        )
-        .orderBy(desc(episodeProductionWorkspaces.updatedAt))
-        .get();
-      return production ? production.content : null;
-    }
-    case "asset": {
-      const row = db
-        .select()
-        .from(assets)
-        .where(and(eq(assets.projectId, projectId), like(assets.name, `%${name}%`)))
-        .get();
-      return row ? `${row.description}\n\nPrompt: ${row.prompt}` : null;
-    }
+  localRef: string,
+  filename: string,
+  mediaType: string,
+  model: ReturnType<typeof resolveProviderReferenceModel>,
+  sourceKind = "agent_attachment",
+  sourceId = "",
+): Promise<AgentMessageFile | null> {
+  if (!model) return null;
+  const result = await resolveProviderFileReference({
+    db,
+    localRef,
+    filename,
+    mediaType,
+    providerDef: model.def,
+    providerConfig: model.config,
+    modelName: model.modelName,
+    sourceKind,
+    sourceId,
+  });
+  switch (result.mode) {
+    case "provider_reference":
+      return {
+        mediaType: result.mediaType,
+        filename: result.filename,
+        providerReference: result.providerReference,
+      };
+    case "inline":
+      return {
+        mediaType: result.mediaType,
+        filename: result.filename,
+        data: result.data,
+      };
     default:
       return null;
   }
-}
-
-function clip(text: string): string {
-  return text.length > MENTION_CONTENT_LIMIT ? `${text.slice(0, MENTION_CONTENT_LIMIT)}…` : text;
 }

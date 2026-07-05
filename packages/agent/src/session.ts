@@ -19,7 +19,7 @@ import {
   assertBudget,
   errorCodeForFinishReason,
 } from "./llmExecution.js";
-import type { SkillSource } from "./skills.js";
+import type { Skill, SkillSource } from "./skills.js";
 import {
   assertSkillToolContract,
   buildInvokeSkillTool,
@@ -97,6 +97,7 @@ interface PendingInjection {
   instructions: string;
   task: string;
   options?: SkillActivationOptions;
+  skill?: Skill;
 }
 
 /**
@@ -140,6 +141,7 @@ export class AgentSession {
   private chunks: ChunkRef[] = [];
   private pendingInjections: PendingInjection[] = [];
   private activeSkillOptions?: SkillActivationOptions;
+  private activeSkill?: Skill;
   private turnContext: AgentMessage | null = null;
   private turnUserText: string | null = null;
   private turnScriptEpisodeId: string | null = null;
@@ -253,6 +255,7 @@ export class AgentSession {
     opts: {
       signal?: AbortSignal;
       context?: string;
+      files?: AgentMessage["files"];
       model?: string;
       scriptEpisodeId?: string;
     } = {},
@@ -273,7 +276,11 @@ export class AgentSession {
     this.turnSignal = opts.signal;
     this.turnInvokedSkills.clear();
     this.turnFlowGuardRewrites.clear();
-    this.messages.push({ role: "user", content: userText });
+    this.messages.push({
+      role: "user",
+      content: userText,
+      ...(opts.files?.length ? { files: opts.files } : {}),
+    });
     this.emit({ type: "turn_started" });
 
     let lastValidLength = this.messages.length;
@@ -487,6 +494,7 @@ export class AgentSession {
       this.turnFlowGuardRewrites.clear();
       this.stateReadCache.clear();
       this.activeSkillOptions = undefined;
+      this.activeSkill = undefined;
       // Injections are strictly turn-scoped. Any leftover (stall break, round
       // limit, question pause) must not surface mid-way through a later turn.
       this.pendingInjections = [];
@@ -651,6 +659,7 @@ export class AgentSession {
       tools: forceNoTools ? [] : this.tools.serialize(this.activeSkillOptions?.tools),
       model: this.activeSkillOptions?.model ?? this.model,
       effort: this.activeSkillOptions?.effort,
+      activeSkill: this.activeSkill,
       abortSignal: timeout.signal,
       purpose,
     };
@@ -709,6 +718,7 @@ export class AgentSession {
         systemInjected: true,
       });
       this.activeSkillOptions = inj.options;
+      this.activeSkill = inj.skill;
     }
     this.pendingInjections = [];
   }
@@ -733,7 +743,7 @@ export class AgentSession {
     this.emit({ type: "skill_started", skillName: skill.name });
 
     if (skill.execution === "subagent") {
-      const result = await this.runSkillSubagent(instructions, task, options, [skill.name]);
+      const result = await this.runSkillSubagent(instructions, task, options, [skill.name], skill);
       this.messages.push({
         role: "user",
         content: `Skill '${skill.name}' subagent result:\n${result}`,
@@ -742,7 +752,7 @@ export class AgentSession {
       return;
     }
 
-    this.pendingInjections.push({ instructions, task, options });
+    this.pendingInjections.push({ instructions, task, options, skill });
     this.flushPendingInjections();
   }
 
@@ -751,6 +761,7 @@ export class AgentSession {
     task: string,
     options?: SkillActivationOptions,
     invocationStack: string[] = [],
+    activeSkill?: Skill,
   ): Promise<string> {
     const timeout = createTurnTimeout(this.llmTimeoutMs, this.turnSignal);
     const budget: LlmExecutionBudget = { calls: 0, repairCalls: 0, outputTokens: 0 };
@@ -781,6 +792,7 @@ export class AgentSession {
           const response = await Promise.race([
             this.llm.call({
               ...input,
+              activeSkill,
               abortSignal: timeout.signal,
               purpose: "isolated_skill",
             }),
@@ -810,8 +822,8 @@ export class AgentSession {
       projectId: this.projectId,
       sessionId: this.sessionId,
       state,
-      enqueueInjection: (instructions, task, options) => {
-        this.pendingInjections.push({ instructions, task, options });
+      enqueueInjection: (instructions, task, options, skill) => {
+        this.pendingInjections.push({ instructions, task, options, skill });
       },
       hasPendingInjection: () => this.pendingInjections.length > 0,
       onSkillStarted: (skillName) => {
@@ -822,11 +834,13 @@ export class AgentSession {
       runSubagent: async (systemPrompt, task, options, skillName) => {
         // Isolated sub-session: fresh history, no core tools beyond state
         // reads, nothing leaks back into the main conversation.
+        const activeSkill = skillName ? this.skills.find(skillName) : undefined;
         return this.runSkillSubagent(
           systemPrompt,
           task,
           options,
           skillName ? [...invocationStack, skillName] : invocationStack,
+          activeSkill,
         );
       },
     };

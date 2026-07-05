@@ -60,6 +60,8 @@ export const TextModelDefSchema = z.object({
   contextWindow: z.number().int().positive().default(TEXT_GENERATION_TOKEN_LIMIT),
   maxOutputTokens: z.number().int().positive().default(TEXT_GENERATION_TOKEN_LIMIT),
   supportsPromptCache: z.boolean().default(false),
+  supportsFileUpload: z.boolean().optional(),
+  supportsSkillUpload: z.boolean().optional(),
   ...perModelTransport,
 });
 

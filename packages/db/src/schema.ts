@@ -691,6 +691,78 @@ export const providerConfigs = sqliteTable("provider_configs", {
   lastTestOk: integer("last_test_ok", { mode: "boolean" }),
 });
 
+export const providerFileReferences = sqliteTable(
+  "provider_file_references",
+  {
+    id: text("id").primaryKey(),
+    localRef: text("local_ref").notNull(),
+    sha256: text("sha256").notNull(),
+    byteLength: integer("byte_length").notNull(),
+    mediaType: text("media_type").notNull(),
+    filename: text("filename"),
+    providerId: text("provider_id").notNull(),
+    modelName: text("model_name").notNull(),
+    purpose: text("purpose").notNull().default("inference"),
+    sourceKind: text("source_kind").notNull().default("unknown"),
+    sourceId: text("source_id").notNull().default(""),
+    providerReference: text("provider_reference", { mode: "json" })
+      .$type<Record<string, string> | null>()
+      .default(null),
+    state: text("state").notNull().default("uploading"),
+    errorCode: text("error_code"),
+    errorReason: text("error_reason"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    lastVerifiedAt: integer("last_verified_at"),
+    expiresAt: integer("expires_at"),
+  },
+  (t) => [
+    uniqueIndex("provider_file_refs_key_unique").on(
+      t.sha256,
+      t.byteLength,
+      t.mediaType,
+      t.providerId,
+      t.modelName,
+      t.purpose,
+      t.sourceKind,
+      t.sourceId,
+    ),
+    index("provider_file_refs_state_idx").on(t.state),
+    index("provider_file_refs_local_idx").on(t.localRef),
+  ],
+);
+
+export const providerSkillReferences = sqliteTable(
+  "provider_skill_references",
+  {
+    id: text("id").primaryKey(),
+    skillName: text("skill_name").notNull(),
+    skillMd5: text("skill_md5").notNull(),
+    providerId: text("provider_id").notNull(),
+    modelName: text("model_name").notNull(),
+    providerReference: text("provider_reference", { mode: "json" })
+      .$type<Record<string, string> | null>()
+      .default(null),
+    state: text("state").notNull().default("uploading"),
+    errorCode: text("error_code"),
+    errorReason: text("error_reason"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    lastVerifiedAt: integer("last_verified_at"),
+    expiresAt: integer("expires_at"),
+  },
+  (t) => [
+    uniqueIndex("provider_skill_refs_key_unique").on(
+      t.skillName,
+      t.skillMd5,
+      t.providerId,
+      t.modelName,
+    ),
+    index("provider_skill_refs_state_idx").on(t.state),
+    index("provider_skill_refs_skill_idx").on(t.skillName),
+  ],
+);
+
 export const modelBindings = sqliteTable(
   "model_bindings",
   {

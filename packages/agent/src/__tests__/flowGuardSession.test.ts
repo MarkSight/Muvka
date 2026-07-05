@@ -227,4 +227,53 @@ describe("AgentSession FlowGuard integration", () => {
       true,
     );
   });
+
+  it("passes the active invoked skill metadata to the next provider call", async () => {
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "call_1",
+            name: "invoke_skill",
+            arguments: { skill_name: "storyboard-table", task: "生成分镜表" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "ok", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([
+        {
+          name: "storyboard-table",
+          description: "Build storyboard tables",
+          execution: "inject",
+          instructions: "Write structured storyboard rows.",
+          enabled: true,
+          version: 1,
+          md5: "skill-md5",
+          rootDir: "/skills/storyboard-table",
+          files: ["SKILL.md"],
+        },
+      ]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("生成分镜表")).resolves.toBe("ok");
+
+    expect(llm.calls).toHaveLength(2);
+    expect(llm.calls[0]!.activeSkill).toBeUndefined();
+    expect(llm.calls[1]!.activeSkill).toMatchObject({
+      name: "storyboard-table",
+      md5: "skill-md5",
+      rootDir: "/skills/storyboard-table",
+      files: ["SKILL.md"],
+    });
+  });
 });

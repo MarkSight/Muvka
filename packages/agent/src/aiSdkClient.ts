@@ -10,6 +10,7 @@ import {
 } from "ai";
 import type {
   AgentMessage,
+  AgentMessageFile,
   AgentReasoningDetail,
   LlmCallInput,
   LlmClient,
@@ -47,6 +48,7 @@ export class AiSdkClient implements LlmClient {
       messages: toModelMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
       ...skillEffortOptions(input.effort),
+      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
       ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
       stopWhen: isStepCount(1),
       abortSignal: input.abortSignal,
@@ -88,6 +90,7 @@ export class AiSdkClient implements LlmClient {
       messages: toModelMessages(input.messages),
       ...(input.tools.length > 0 ? { tools } : {}),
       ...skillEffortOptions(input.effort),
+      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
       ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
       stopWhen: isStepCount(1),
       abortSignal: input.abortSignal,
@@ -602,6 +605,7 @@ export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
     const reasoningPart = reasoningPartsForMessage(m);
     const providerOptions = providerOptionsForMessage(m, reasoningPart);
     const textPart = m.content ? [{ type: "text" as const, text: m.content }] : [];
+    const fileParts = filePartsForMessage(m.files);
 
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
       out.push({
@@ -634,7 +638,7 @@ export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
     } else if (m.role === "user") {
       out.push({
         role: "user",
-        content: m.content,
+        content: fileParts.length > 0 ? [...textPart, ...fileParts] : m.content,
         ...(providerOptions ? { providerOptions } : {}),
       });
     } else {
@@ -734,6 +738,51 @@ function normalizeReasoningDetails(details: unknown): AgentReasoningDetail[] | u
     }
   }
   return normalized.length > 0 ? normalized : undefined;
+}
+
+export function filePartsForMessage(files: AgentMessageFile[] | undefined): ModelMessageFilePart[] {
+  if (!Array.isArray(files) || files.length === 0) return [];
+  const parts: ModelMessageFilePart[] = [];
+  for (const file of files) {
+    if (!file || typeof file.mediaType !== "string" || !file.mediaType.trim()) continue;
+    const data = filePartData(file);
+    if (!data) continue;
+    parts.push({
+      type: "file",
+      mediaType: file.mediaType,
+      data,
+      ...(file.filename ? { filename: file.filename } : {}),
+    });
+  }
+  return parts;
+}
+
+type ModelMessageFilePart = {
+  type: "file";
+  mediaType: string;
+  data: Uint8Array | string | URL | Record<string, string>;
+  filename?: string;
+};
+
+function filePartData(file: AgentMessageFile): ModelMessageFilePart["data"] | null {
+  if (isProviderReference(file.providerReference)) return file.providerReference;
+  if (file.data instanceof Uint8Array || typeof file.data === "string") return file.data;
+  if (typeof file.url === "string" && file.url) {
+    try {
+      return new URL(file.url);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function isProviderReference(value: unknown): value is Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entries = Object.entries(value as Record<string, unknown>);
+  return (
+    entries.length > 0 && entries.every(([key, ref]) => key.length > 0 && typeof ref === "string")
+  );
 }
 
 /**

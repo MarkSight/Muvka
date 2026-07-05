@@ -44,7 +44,10 @@ export interface Skill {
   instructions: string;
   enabled: boolean;
   version: number;
+  /** Optional file-backed metadata used by hosts that can upload provider skills. */
+  md5?: string;
   rootDir?: string;
+  files?: string[];
   resources?: SkillResources;
 }
 
@@ -146,7 +149,7 @@ export function buildInvokeSkillTool(skills: SkillSource, registry: ToolRegistry
         };
       }
 
-      ctx.enqueueInjection(instructions, args.task, activation);
+      ctx.enqueueInjection(instructions, args.task, activation, skill);
       return `Skill '${skill.name}' instructions expanded. Proceed to execute the task.`;
     },
   };

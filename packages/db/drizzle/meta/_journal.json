@@ -113,6 +113,13 @@
       "when": 1783127040000,
       "tag": "0015_project_trash",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1783238400000,
+      "tag": "0016_provider_references",
+      "breakpoints": true
     }
   ]
 }

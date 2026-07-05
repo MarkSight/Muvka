@@ -71,6 +71,8 @@ export const BUILTIN_PROVIDERS = [
         contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
         maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
         supportsPromptCache: true,
+        supportsFileUpload: true,
+        supportsSkillUpload: true,
       },
       {
         kind: "text",
@@ -80,6 +82,8 @@ export const BUILTIN_PROVIDERS = [
         contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
         maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
         supportsPromptCache: true,
+        supportsFileUpload: true,
+        supportsSkillUpload: true,
       },
     ],
   },

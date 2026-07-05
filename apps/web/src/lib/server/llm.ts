@@ -1,4 +1,5 @@
 import {
+  type AgentProviderOptions,
   AiSdkClient,
   DEFAULT_LLM_POLICIES,
   type LlmCallInput,
@@ -19,11 +20,18 @@ import {
 import type { LanguageModel } from "ai";
 import { and, eq, isNull } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
+import {
+  type ProviderSkillSourceForUpload,
+  anthropicSkillProviderOptions,
+  resolveProviderSkillReference,
+} from "./providerReferences";
 import { type TelemetryStatus, telemetryOwner } from "./telemetry/telemetryOwner";
 import { recordTextUsage } from "./usage";
 
 export interface ResolvedText {
   model: LanguageModel;
+  providerDef: ProviderDef;
+  providerConfig: ProviderConfig;
   providerId: string;
   modelName: string;
   maxOutputTokens: number;
@@ -146,6 +154,8 @@ export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): Re
       ) ?? match.def.models.find((model) => model.kind === "text");
     return {
       model: resolveTextModel(match.def, match.config, match.modelName),
+      providerDef: match.def,
+      providerConfig: match.config,
       providerId: match.providerId,
       modelName: match.modelName,
       maxOutputTokens:
@@ -320,18 +330,20 @@ export function buildRecordingLlmClient(
   return {
     async call(input) {
       const resolved = resolveTextLlm(db, input.model);
+      const prepared = await prepareProviderSkillUploadOptions(db, input, resolved);
       const timing = createModelTelemetryTiming();
       const response = await executeTextCall(
-        input,
+        prepared,
         resolved,
         (prepared) => inner.call(prepared),
-        (completed) => record(resolved, input, completed, timing),
-        (error) => recordFailure(resolved, input, error, timing),
+        (completed) => record(resolved, prepared, completed, timing),
+        (error) => recordFailure(resolved, prepared, error, timing),
       );
       return response;
     },
     async stream(input, handlers) {
       const resolved = resolveTextLlm(db, input.model);
+      const prepared = await prepareProviderSkillUploadOptions(db, input, resolved);
       const timing = createModelTelemetryTiming();
       const observedHandlers: LlmStreamHandlers = {
         onTextDelta(delta) {
@@ -344,15 +356,68 @@ export function buildRecordingLlmClient(
         },
       };
       const response = await executeTextCall(
-        input,
+        prepared,
         resolved,
         (prepared) => inner.stream(prepared, observedHandlers),
-        (completed) => record(resolved, input, completed, timing),
-        (error) => recordFailure(resolved, input, error, timing),
+        (completed) => record(resolved, prepared, completed, timing),
+        (error) => recordFailure(resolved, prepared, error, timing),
       );
       return response;
     },
   };
+}
+
+export async function prepareProviderSkillUploadOptions(
+  db: MarkArtLandDb,
+  input: LlmCallInput,
+  resolved: ResolvedText,
+  options: {
+    upload?: Parameters<typeof resolveProviderSkillReference>[0]["upload"];
+  } = {},
+): Promise<LlmCallInput> {
+  const skill = providerSkillSourceForUpload(input.activeSkill);
+  if (!skill) return input;
+
+  const result = await resolveProviderSkillReference({
+    db,
+    providerDef: resolved.providerDef,
+    providerConfig: resolved.providerConfig,
+    modelName: resolved.modelName,
+    skill,
+    upload: options.upload,
+  });
+  if (result.mode !== "provider_reference") return input;
+
+  const providerOptions = anthropicSkillProviderOptions([result]);
+  if (!providerOptions) return input;
+  return {
+    ...input,
+    providerOptions: mergeProviderOptions(input.providerOptions, providerOptions),
+  };
+}
+
+function providerSkillSourceForUpload(
+  skill: LlmCallInput["activeSkill"],
+): ProviderSkillSourceForUpload | null {
+  if (!skill) return null;
+  if (!skill.md5 || !skill.rootDir || !Array.isArray(skill.files)) return null;
+  return {
+    name: skill.name,
+    md5: skill.md5,
+    rootDir: skill.rootDir,
+    files: skill.files,
+  };
+}
+
+function mergeProviderOptions(
+  base: AgentProviderOptions | undefined,
+  extra: AgentProviderOptions,
+): AgentProviderOptions {
+  const merged: AgentProviderOptions = { ...(base ?? {}) };
+  for (const [provider, options] of Object.entries(extra)) {
+    merged[provider] = { ...(merged[provider] ?? {}), ...options };
+  }
+  return merged;
 }
 
 interface ModelTelemetryTiming {
