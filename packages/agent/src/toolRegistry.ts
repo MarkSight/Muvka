@@ -3,14 +3,17 @@ import {
   TaskType,
   storyboardRowInputToWriteRow,
 } from "@markartland/shared";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { type SkillSource, buildInvokeSkillTool, buildReadSkillResourceTool } from "./skills.js";
 import type {
   SerializedTool,
   ToolCatalogEntry,
+  ToolApprovalCredential,
   ToolContext,
   ToolDef,
+  ToolExecutionOptions,
   ToolPolicyValidation,
   ToolVisibilityPolicy,
 } from "./types.js";
@@ -74,7 +77,12 @@ export class ToolRegistry {
       .map(({ executable: _executable, ...tool }) => tool);
   }
 
-  async execute(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
+  async execute(
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+    options: ToolExecutionOptions = {},
+  ): Promise<unknown> {
     const tool = this.tools.get(name);
     if (!tool) {
       return {
@@ -87,6 +95,8 @@ export class ToolRegistry {
     }
     const parsed = tool.parameters.safeParse(args);
     if (!parsed.success) return invalidToolArgumentsResult(name, args, parsed.error, tool);
+    const approvalError = validateApprovalBeforeExecute(tool, parsed.data, ctx, options);
+    if (approvalError) return approvalError;
     try {
       return await tool.execute(parsed.data, ctx);
     } catch (err) {
@@ -94,6 +104,108 @@ export class ToolRegistry {
       return { error: err instanceof Error ? err.message : String(err) };
     }
   }
+}
+
+const APPROVAL_ERROR_CODES = {
+  required: "approval_required",
+  denied: "approval_denied",
+  expired: "approval_expired",
+  invalidated: "approval_invalidated",
+  replay: "approval_replay",
+  signatureMismatch: "approval_signature_mismatch",
+} as const;
+
+export function toolApprovalArgsHash(args: unknown): string {
+  return createHash("sha256").update(stableStringify(args)).digest("hex");
+}
+
+export function createToolApprovalCredential(
+  input: Omit<ToolApprovalCredential, "signature">,
+  hmacSecret: string,
+): ToolApprovalCredential {
+  return {
+    ...input,
+    signature: signToolApprovalCredential(input, hmacSecret),
+  };
+}
+
+function validateApprovalBeforeExecute(
+  tool: ToolDef<any>,
+  parsedArgs: unknown,
+  ctx: ToolContext,
+  options: ToolExecutionOptions,
+): unknown | undefined {
+  if (!tool.approval?.required) return undefined;
+  const credential = options.approvalCredential ?? ctx.approval?.credential;
+  const hmacSecret = ctx.approval?.hmacSecret;
+  const toolCallId = options.toolCallId;
+  const turnId = options.turnId ?? credential?.turnId;
+  const argsHash = toolApprovalArgsHash(parsedArgs);
+
+  if (!credential || !hmacSecret || !toolCallId || !turnId) {
+    return approvalError(APPROVAL_ERROR_CODES.required, tool.name);
+  }
+  if (credential.status === "denied") return approvalError(APPROVAL_ERROR_CODES.denied, tool.name);
+  if (credential.status === "expired") return approvalError(APPROVAL_ERROR_CODES.expired, tool.name);
+  if (credential.status === "invalidated") {
+    return approvalError(APPROVAL_ERROR_CODES.invalidated, tool.name);
+  }
+  if (credential.status !== "approved") return approvalError(APPROVAL_ERROR_CODES.required, tool.name);
+
+  const bindingMatches =
+    credential.projectId === ctx.projectId &&
+    credential.sessionId === ctx.sessionId &&
+    credential.turnId === turnId &&
+    credential.toolCallId === toolCallId &&
+    credential.toolName === tool.name &&
+    credential.policyVersion === tool.approval.policyVersion;
+  if (!bindingMatches) return approvalError(APPROVAL_ERROR_CODES.replay, tool.name);
+
+  if (credential.toolArgsHash !== argsHash) {
+    return approvalError(APPROVAL_ERROR_CODES.signatureMismatch, tool.name);
+  }
+  const expiresAt = Date.parse(credential.expiresAt);
+  const now = (ctx.approval?.now?.() ?? new Date()).getTime();
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+    return approvalError(APPROVAL_ERROR_CODES.expired, tool.name);
+  }
+
+  const expectedSignature = signToolApprovalCredential(
+    {
+      requestId: credential.requestId,
+      status: credential.status,
+      projectId: credential.projectId,
+      sessionId: credential.sessionId,
+      turnId: credential.turnId,
+      toolCallId: credential.toolCallId,
+      toolName: credential.toolName,
+      toolArgsHash: credential.toolArgsHash,
+      expiresAt: credential.expiresAt,
+      policyVersion: credential.policyVersion,
+    },
+    hmacSecret,
+  );
+  if (!constantTimeEqual(credential.signature, expectedSignature)) {
+    return approvalError(APPROVAL_ERROR_CODES.signatureMismatch, tool.name);
+  }
+  return undefined;
+}
+
+function approvalError(code: (typeof APPROVAL_ERROR_CODES)[keyof typeof APPROVAL_ERROR_CODES], tool: string): unknown {
+  return { error: { code, tool } };
+}
+
+function signToolApprovalCredential(
+  input: Omit<ToolApprovalCredential, "signature">,
+  hmacSecret: string,
+): string {
+  return createHmac("sha256", hmacSecret).update(stableStringify(input)).digest("hex");
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a, "utf8");
+  const right = Buffer.from(b, "utf8");
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 function invalidToolArgumentsResult(
@@ -169,6 +281,16 @@ function isToolVisible(name: string, policy: ToolVisibilityPolicy | undefined): 
 function isRuntimeAbort(err: unknown): boolean {
   if (err instanceof DOMException && err.name === "AbortError") return true;
   return err instanceof Error && /abort|timed out/i.test(`${err.name} ${err.message}`);
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
+    .join(",")}}`;
 }
 
 /** The state kinds readable/writable through project-state tools. */

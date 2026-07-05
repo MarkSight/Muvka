@@ -74,7 +74,9 @@ export async function runToolLoop(
     const roundResults: Array<{ call: (typeof response.toolCalls)[number]; result: unknown }> = [];
     for (const toolCall of response.toolCalls) {
       const result = normalizeToolResult(
-        await options.registry.execute(toolCall.name, toolCall.arguments, options.context),
+        await options.registry.execute(toolCall.name, toolCall.arguments, options.context, {
+          toolCallId: toolCall.id,
+        }),
       );
       if (!isToolResultError(result)) successfulTools.add(toolCall.name);
       roundResults.push({ call: toolCall, result });

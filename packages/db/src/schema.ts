@@ -860,6 +860,33 @@ export const agentSessions = sqliteTable(
   (t) => [index("sessions_project_idx").on(t.projectId)],
 );
 
+export const approvalEvents = sqliteTable(
+  "approval_events",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id").notNull(),
+    projectId: text("project_id").notNull(),
+    sessionId: text("session_id").notNull(),
+    turnId: text("turn_id").notNull(),
+    toolCallId: text("tool_call_id").notNull(),
+    toolName: text("tool_name").notNull(),
+    toolArgsHash: text("tool_args_hash").notNull(),
+    status: text("status").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    policyVersion: text("policy_version").notNull(),
+    signature: text("signature").notNull(),
+    actor: text("actor").notNull(),
+    reason: text("reason"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("approval_events_idempotency_unique").on(t.requestId, t.status, t.signature),
+    index("approval_events_request_idx").on(t.requestId, t.createdAt),
+    index("approval_events_tool_call_idx").on(t.projectId, t.sessionId, t.turnId, t.toolCallId),
+    index("approval_events_status_idx").on(t.status),
+  ],
+);
+
 export const skillRegistry = sqliteTable("skill_registry", {
   id: text("id").primaryKey(),
   name: text("name").notNull().unique(),

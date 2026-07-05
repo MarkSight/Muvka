@@ -120,6 +120,13 @@
       "when": 1783238400000,
       "tag": "0016_provider_references",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1783296000000,
+      "tag": "0017_approval_events",
+      "breakpoints": true
     }
   ]
 }

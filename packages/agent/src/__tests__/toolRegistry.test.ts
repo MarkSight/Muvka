@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ToolRegistry, buildAgentToolRegistry } from "../toolRegistry.js";
-import type { ProjectStateAccess, ToolContext } from "../types.js";
+import {
+  ToolRegistry,
+  buildAgentToolRegistry,
+  createToolApprovalCredential,
+  toolApprovalArgsHash,
+} from "../toolRegistry.js";
+import type {
+  ProjectStateAccess,
+  ToolApprovalCredential,
+  ToolApprovalCredentialStatus,
+  ToolContext,
+} from "../types.js";
 
 function state(): ProjectStateAccess {
   return {
@@ -38,6 +48,60 @@ function registry(): ToolRegistry {
     description: "Write state",
     parameters: z.object({ kind: z.string(), data: z.record(z.unknown()) }),
     execute: async () => ({ ok: true }),
+  });
+  return registry;
+}
+
+const APPROVAL_SECRET = "test-approval-secret";
+const APPROVAL_ARGS = { kind: "story", data: { title: "demo" } };
+
+function approvalContext(): ToolContext {
+  return {
+    ...context(),
+    projectId: "project-1",
+    sessionId: "session-1",
+    approval: {
+      hmacSecret: APPROVAL_SECRET,
+      now: () => new Date("2026-07-05T00:00:00.000Z"),
+    },
+  };
+}
+
+function approvalCredential(
+  overrides: Partial<ToolApprovalCredential> & { status?: ToolApprovalCredentialStatus } = {},
+): ToolApprovalCredential {
+  return createToolApprovalCredential(
+    {
+      requestId: "approval-1",
+      status: "approved",
+      projectId: "project-1",
+      sessionId: "session-1",
+      turnId: "turn-1",
+      toolCallId: "call-1",
+      toolName: "approved_write",
+      toolArgsHash: toolApprovalArgsHash(APPROVAL_ARGS),
+      expiresAt: "2026-07-05T00:05:00.000Z",
+      policyVersion: "approval-policy-v1",
+      ...overrides,
+    },
+    APPROVAL_SECRET,
+  );
+}
+
+function approvalRegistry(calls: unknown[]): ToolRegistry {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "approved_write",
+    description: "Write with approval",
+    parameters: z.object({
+      kind: z.string(),
+      data: z.record(z.unknown()),
+    }),
+    approval: { required: true, policyVersion: "approval-policy-v1" },
+    execute: async (args) => {
+      calls.push(args);
+      return { ok: true };
+    },
   });
   return registry;
 }
@@ -231,5 +295,104 @@ describe("ToolRegistry catalog", () => {
         available: ["read_state", "write_state"],
       },
     });
+  });
+
+  it("executes tools without approval metadata on the legacy path", async () => {
+    await expect(
+      registry().execute("write_state", { kind: "notes", data: { value: 1 } }, context()),
+    ).resolves.toEqual({ ok: true });
+  });
+
+  it("executes an approval-required tool only with a matching approved credential", async () => {
+    const calls: unknown[] = [];
+
+    await expect(
+      approvalRegistry(calls).execute("approved_write", APPROVAL_ARGS, approvalContext(), {
+        toolCallId: "call-1",
+        turnId: "turn-1",
+        approvalCredential: approvalCredential(),
+      }),
+    ).resolves.toEqual({ ok: true });
+    expect(calls).toEqual([APPROVAL_ARGS]);
+  });
+
+  it("rejects denied and invalidated approval credentials before executing", async () => {
+    for (const [status, code] of [
+      ["denied", "approval_denied"],
+      ["invalidated", "approval_invalidated"],
+    ] as const) {
+      const calls: unknown[] = [];
+
+      await expect(
+        approvalRegistry(calls).execute("approved_write", APPROVAL_ARGS, approvalContext(), {
+          toolCallId: "call-1",
+          turnId: "turn-1",
+          approvalCredential: approvalCredential({ status }),
+        }),
+      ).resolves.toEqual({ error: { code, tool: "approved_write" } });
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("rejects expired approval credentials before executing", async () => {
+    for (const credential of [
+      approvalCredential({ status: "expired" }),
+      approvalCredential({ expiresAt: "2026-07-04T23:59:59.000Z" }),
+    ]) {
+      const calls: unknown[] = [];
+
+      await expect(
+        approvalRegistry(calls).execute("approved_write", APPROVAL_ARGS, approvalContext(), {
+          toolCallId: "call-1",
+          turnId: "turn-1",
+          approvalCredential: credential,
+        }),
+      ).resolves.toEqual({ error: { code: "approval_expired", tool: "approved_write" } });
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("rejects replayed approval credentials bound to another call context", async () => {
+    const calls: unknown[] = [];
+
+    await expect(
+      approvalRegistry(calls).execute("approved_write", APPROVAL_ARGS, approvalContext(), {
+        toolCallId: "call-2",
+        turnId: "turn-1",
+        approvalCredential: approvalCredential(),
+      }),
+    ).resolves.toEqual({ error: { code: "approval_replay", tool: "approved_write" } });
+    expect(calls).toEqual([]);
+  });
+
+  it("rejects tampered arguments and signature mismatches before executing", async () => {
+    const tamperedArgsCalls: unknown[] = [];
+    await expect(
+      approvalRegistry(tamperedArgsCalls).execute(
+        "approved_write",
+        { kind: "story", data: { title: "changed" } },
+        approvalContext(),
+        {
+          toolCallId: "call-1",
+          turnId: "turn-1",
+          approvalCredential: approvalCredential(),
+        },
+      ),
+    ).resolves.toEqual({
+      error: { code: "approval_signature_mismatch", tool: "approved_write" },
+    });
+    expect(tamperedArgsCalls).toEqual([]);
+
+    const badSignatureCalls: unknown[] = [];
+    await expect(
+      approvalRegistry(badSignatureCalls).execute("approved_write", APPROVAL_ARGS, approvalContext(), {
+        toolCallId: "call-1",
+        turnId: "turn-1",
+        approvalCredential: { ...approvalCredential(), signature: "bad-signature" },
+      }),
+    ).resolves.toEqual({
+      error: { code: "approval_signature_mismatch", tool: "approved_write" },
+    });
+    expect(badSignatureCalls).toEqual([]);
   });
 });

@@ -360,7 +360,9 @@ export class AgentSession {
         for (const call of response.toolCalls) {
           this.emit({ type: "tool_call", call });
           const result = normalizeToolResult(
-            await this.tools.execute(call.name, call.arguments, this.toolContext()),
+            await this.tools.execute(call.name, call.arguments, this.toolContext(), {
+              toolCallId: call.id,
+            }),
           );
           if (!isToolResultError(result)) successfulToolsThisTurn.add(call.name);
           roundResults.push({ call, result });

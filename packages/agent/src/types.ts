@@ -71,13 +71,48 @@ export interface ToolDef<P extends z.ZodTypeAny = z.ZodTypeAny> {
   name: string;
   description: string;
   parameters: P;
+  approval?: ToolApprovalRequirement;
   execute: (args: z.infer<P>, ctx: ToolContext) => Promise<unknown>;
+}
+
+export type ToolApprovalCredentialStatus = "approved" | "denied" | "expired" | "invalidated";
+
+export interface ToolApprovalRequirement {
+  required: true;
+  policyVersion: string;
+}
+
+export interface ToolApprovalCredential {
+  requestId: string;
+  status: ToolApprovalCredentialStatus;
+  projectId: string;
+  sessionId: string;
+  turnId: string;
+  toolCallId: string;
+  toolName: string;
+  toolArgsHash: string;
+  expiresAt: string;
+  policyVersion: string;
+  signature: string;
+}
+
+export interface ToolApprovalContext {
+  hmacSecret?: string;
+  credential?: ToolApprovalCredential;
+  now?: () => Date;
+}
+
+export interface ToolExecutionOptions {
+  toolCallId?: string;
+  turnId?: string;
+  approvalCredential?: ToolApprovalCredential;
 }
 
 /** Execution context injected into every tool call. */
 export interface ToolContext {
   projectId: string;
   sessionId: string;
+  approval?: ToolApprovalContext;
   /** structured project state access — implemented by the host app */
   state: ProjectStateAccess;
   /** enqueue a deferred skill injection (flushed after the tool result) */
