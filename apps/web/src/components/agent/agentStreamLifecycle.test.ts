@@ -88,6 +88,7 @@ describe("agent stream lifecycle", () => {
       "reasoning_delta",
       "tool_call",
       "tool_result",
+      "approval",
       "usage",
       "state_changed",
       "user_question",
@@ -112,6 +113,15 @@ describe("agent stream lifecycle", () => {
     expect(handler.indexOf("writeAgentStreamEvent")).toBeGreaterThan(
       handler.indexOf("agentTurnRegistry.record"),
     );
+  });
+
+  it("keeps approval events in the shared stream writer path for post and resume", () => {
+    const route = source("src/app/api/projects/[projectId]/agent/stream/route.ts");
+    const writer = source("src/lib/server/agentStreamWriter.ts");
+
+    expect(route).toContain("approval: \"serialize\"");
+    expect(writer).toContain('case "approval"');
+    expect(writer).toContain("toAgentApprovalDataPart");
   });
 
   it("persists accumulated usage before every terminal transcript outcome", () => {

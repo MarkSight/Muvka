@@ -48,9 +48,13 @@ describe("approval events", () => {
         .run();
     }
 
-    expect(db.select().from(approvalEvents).all().map((event) => event.status)).toEqual(
-      APPROVAL_EVENT_STATUSES,
-    );
+    expect(
+      db
+        .select()
+        .from(approvalEvents)
+        .all()
+        .map((event) => event.status),
+    ).toEqual(APPROVAL_EVENT_STATUSES);
   });
 
   it("aggregates requested approved denied expired and invalidated states", () => {
@@ -134,8 +138,9 @@ describe("approval events", () => {
         .run(),
     ).toThrow();
 
-    expect(db.select().from(approvalEvents).where(eq(approvalEvents.requestId, "req_1")).all())
-      .toHaveLength(1);
+    expect(
+      db.select().from(approvalEvents).where(eq(approvalEvents.requestId, "req_1")).all(),
+    ).toHaveLength(1);
   });
 
   it("migrates an existing database without changing old agent sessions", () => {
@@ -180,9 +185,7 @@ describe("approval events", () => {
     }
 
     expect(
-      sqlite
-        .prepare("SELECT id, transcript FROM agent_sessions WHERE id = ?")
-        .get("session-1"),
+      sqlite.prepare("SELECT id, transcript FROM agent_sessions WHERE id = ?").get("session-1"),
     ).toEqual({
       id: "session-1",
       transcript: '{"version":1,"messages":[],"pendingUserQuestion":null,"turn":null,"revision":0}',

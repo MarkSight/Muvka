@@ -33,6 +33,7 @@ import { runToolLoop } from "./toolLoop.js";
 import type { ToolRegistry } from "./toolRegistry.js";
 import type {
   AgentMessage,
+  ApprovalSessionEvent,
   FlowGuardHook,
   LlmCallInput,
   LlmClient,
@@ -87,6 +88,7 @@ export type SessionEvent =
   | { type: "reasoning_delta"; text: string }
   | { type: "tool_call"; call: ToolCall }
   | { type: "tool_result"; callId: string; result: unknown }
+  | { type: "approval"; approval: ApprovalSessionEvent }
   | { type: "user_question"; question: UserQuestion }
   | { type: "state_changed"; changes: ProjectChange[] }
   | { type: "usage"; usage: LlmUsage }

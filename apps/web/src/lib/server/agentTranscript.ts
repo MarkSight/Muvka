@@ -1,4 +1,8 @@
 import type { SessionEvent, UserQuestion } from "@markartland/agent";
+import {
+  type AgentApprovalUiData,
+  normalizeAgentApprovalUiData,
+} from "@/lib/agentUiMessage";
 
 export type AgentTranscriptTurnState =
   | "running"
@@ -25,6 +29,7 @@ export interface AgentTranscriptAttachment {
 export type AgentTranscriptPart =
   | { type: "text"; text: string }
   | { type: "reasoning"; reasoning: string }
+  | { type: "approval"; approval: AgentApprovalUiData }
   | {
       type: "tool-invocation";
       toolInvocation: {
@@ -162,6 +167,13 @@ export function applyAgentTranscriptEvent(
         ),
       );
       break;
+    case "approval":
+      assistantMessage(next).parts?.push({
+        type: "approval",
+        approval: { type: "approval", ...event.approval },
+      });
+      if (next.turn && event.approval.status === "requested") next.turn.state = "waiting_input";
+      break;
     case "user_question":
       next.pendingUserQuestion = cloneJson(event.question);
       if (next.turn) next.turn.state = "waiting_input";
@@ -298,6 +310,10 @@ function normalizePart(value: unknown): AgentTranscriptPart | null {
   }
   if (value.type === "reasoning" && typeof value.reasoning === "string") {
     return { type: "reasoning", reasoning: value.reasoning };
+  }
+  if (value.type === "approval") {
+    const approval = normalizeAgentApprovalUiData(value.approval);
+    return approval ? { type: "approval", approval } : null;
   }
   if (value.type !== "tool-invocation" || !isRecord(value.toolInvocation)) return null;
   const invocation = value.toolInvocation;

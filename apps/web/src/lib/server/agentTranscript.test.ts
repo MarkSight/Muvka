@@ -113,4 +113,80 @@ describe("agent presentation transcript", () => {
       finishedAt: 300,
     });
   });
+
+  it("persists approval parts and restores only explicit approval data", () => {
+    let transcript = beginAgentTranscriptTurn(normalizeAgentTranscript(null), {
+      turnId: "turn-approval",
+      content: "save this",
+      startedAt: 100,
+    });
+
+    transcript = projectAgentTranscriptEvent(transcript, {
+      type: "approval",
+      approval: {
+        requestId: "req-1",
+        status: "requested",
+        projectId: "project-1",
+        sessionId: "session-1",
+        turnId: "turn-approval",
+        toolCallId: "call-1",
+        toolName: "write_project_state",
+        expiresAt: "2026-07-05T10:00:00.000Z",
+      },
+    });
+
+    expect(transcript.turn?.state).toBe("waiting_input");
+    expect(transcript.messages.at(-1)?.parts).toEqual([
+      {
+        type: "approval",
+        approval: {
+          type: "approval",
+          requestId: "req-1",
+          status: "requested",
+          projectId: "project-1",
+          sessionId: "session-1",
+          turnId: "turn-approval",
+          toolCallId: "call-1",
+          toolName: "write_project_state",
+          expiresAt: "2026-07-05T10:00:00.000Z",
+        },
+      },
+    ]);
+
+    const restored = normalizeAgentTranscript(transcript);
+    expect(restored.messages.at(-1)?.parts).toEqual(transcript.messages.at(-1)?.parts);
+
+    const legacy = normalizeAgentTranscript({
+      version: 1,
+      messages: [
+        {
+          id: "legacy-assistant",
+          role: "assistant",
+          content: "",
+          parts: [
+            {
+              type: "tool-invocation",
+              toolInvocation: {
+                toolCallId: "call-legacy",
+                toolName: "write_project_state",
+                args: {},
+                state: "call",
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(legacy.messages.at(-1)?.parts).toEqual([
+      {
+        type: "tool-invocation",
+        toolInvocation: {
+          toolCallId: "call-legacy",
+          toolName: "write_project_state",
+          args: {},
+          state: "call",
+        },
+      },
+    ]);
+  });
 });

@@ -43,6 +43,7 @@ export function createAgentTranscriptPersistence(options: {
         event.type === "turn_started" ||
         event.type === "tool_call" ||
         event.type === "tool_result" ||
+        event.type === "approval" ||
         event.type === "user_question" ||
         event.type === "usage"
       ) {

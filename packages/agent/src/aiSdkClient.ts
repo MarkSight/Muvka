@@ -12,8 +12,10 @@ import type {
   AgentMessage,
   AgentMessageFile,
   AgentReasoningDetail,
+  LlmLifecycleEvent,
   LlmCallInput,
   LlmClient,
+  LlmFinishReason,
   LlmResponse,
   LlmStreamHandlers,
   ToolCall,
@@ -41,40 +43,55 @@ export class AiSdkClient implements LlmClient {
   }
 
   async call(input: LlmCallInput): Promise<LlmResponse> {
+    const lifecycle = createLlmLifecycleEmitter(input);
+    lifecycle.emit({ kind: "call_start", status: "started" });
     const tools = this.buildTools(input);
-    const result = await generateText({
-      model: this.resolveModel(input.model),
-      instructions: withVisibleAnswerGuard(input.system),
-      messages: toModelMessages(input.messages),
-      ...(input.tools.length > 0 ? { tools } : {}),
-      ...skillEffortOptions(input.effort),
-      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
-      ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
-      stopWhen: isStepCount(1),
-      abortSignal: input.abortSignal,
-    });
+    try {
+      const result = await generateText({
+        model: this.resolveModel(input.model),
+        instructions: withVisibleAnswerGuard(input.system),
+        messages: toModelMessages(input.messages),
+        ...(input.tools.length > 0 ? { tools } : {}),
+        ...skillEffortOptions(input.effort),
+        ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+        ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
+        stopWhen: isStepCount(1),
+        abortSignal: input.abortSignal,
+      });
 
-    const toolCalls: ToolCall[] = result.toolCalls.map((c) => ({
-      id: c.toolCallId,
-      name: c.toolName,
-      arguments: normalizeToolCallArguments(c.input),
-    }));
-    const normalized = normalizeTextProtocolToolCalls(result.text, toolCalls);
+      const toolCalls: ToolCall[] = result.toolCalls.map((c) => ({
+        id: c.toolCallId,
+        name: c.toolName,
+        arguments: normalizeToolCallArguments(c.input),
+      }));
+      for (const call of toolCalls) lifecycle.emitToolSummary(call);
+      const normalized = normalizeTextProtocolToolCalls(result.text, toolCalls);
 
-    const cache = extractCacheUsage(result.usage, result.providerMetadata);
-    return {
-      text: stripInlineReasoningBlocks(normalized.text),
-      reasoning: result.reasoningText,
-      reasoningDetails: normalizeReasoningDetails(result.reasoning),
-      toolCalls: normalized.toolCalls,
-      usage: {
-        promptTokens: result.usage.inputTokens ?? 0,
-        completionTokens: result.usage.outputTokens ?? 0,
-        cacheReadTokens: cache.cacheReadTokens,
-        cacheWriteTokens: cache.cacheWriteTokens,
-      },
-      finishReason: normalizeFinishReason(result.finishReason, normalized.toolCalls.length),
-    };
+      const cache = extractCacheUsage(result.usage, result.providerMetadata);
+      const response = {
+        text: stripInlineReasoningBlocks(normalized.text),
+        reasoning: result.reasoningText,
+        reasoningDetails: normalizeReasoningDetails(result.reasoning),
+        toolCalls: normalized.toolCalls,
+        usage: {
+          promptTokens: result.usage.inputTokens ?? 0,
+          completionTokens: result.usage.outputTokens ?? 0,
+          cacheReadTokens: cache.cacheReadTokens,
+          cacheWriteTokens: cache.cacheWriteTokens,
+        },
+        finishReason: normalizeFinishReason(result.finishReason, normalized.toolCalls.length),
+      };
+      lifecycle.emit({
+        kind: "call_end",
+        status: "completed",
+        finishReason: response.finishReason,
+        usage: response.usage,
+      });
+      return response;
+    } catch (error) {
+      lifecycle.emitError(error);
+      throw error;
+    }
   }
 
   /**
@@ -83,89 +100,107 @@ export class AiSdkClient implements LlmClient {
    * through the handlers while the full response is still returned at the end.
    */
   async stream(input: LlmCallInput, handlers: LlmStreamHandlers): Promise<LlmResponse> {
+    const lifecycle = createLlmLifecycleEmitter(input);
+    lifecycle.emit({ kind: "call_start", status: "started" });
     const tools = this.buildTools(input);
-    const result = streamText({
-      model: this.resolveModel(input.model),
-      instructions: withVisibleAnswerGuard(input.system),
-      messages: toModelMessages(input.messages),
-      ...(input.tools.length > 0 ? { tools } : {}),
-      ...skillEffortOptions(input.effort),
-      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
-      ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
-      stopWhen: isStepCount(1),
-      abortSignal: input.abortSignal,
-    });
+    try {
+      const result = streamText({
+        model: this.resolveModel(input.model),
+        instructions: withVisibleAnswerGuard(input.system),
+        messages: toModelMessages(input.messages),
+        ...(input.tools.length > 0 ? { tools } : {}),
+        ...skillEffortOptions(input.effort),
+        ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+        ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
+        stopWhen: isStepCount(1),
+        abortSignal: input.abortSignal,
+      });
 
-    let streamedText = "";
-    const toolCalls: ToolCall[] = [];
-    const inlineReasoningFilter = createInlineReasoningDeltaFilter(
-      (text) => {
-        handlers.onTextDelta?.(text);
-      },
-      (text) => {
-        handlers.onReasoningDelta?.(text);
-      },
-    );
-    const textDeltaFilter = createTextProtocolDeltaFilter((text) => {
-      inlineReasoningFilter.push(text);
-    });
-    const flushTextFilters = () => {
-      textDeltaFilter.flush();
-      inlineReasoningFilter.flush();
-    };
-    for await (const part of result.stream) {
-      if (part.type === "text-delta") {
-        streamedText += part.text;
-        textDeltaFilter.push(part.text);
-      } else if (part.type === "reasoning-delta") {
-        handlers.onReasoningDelta?.(part.text);
-      } else if (part.type === "tool-call") {
-        toolCalls.push({
-          id: part.toolCallId,
-          name: part.toolName,
-          arguments: normalizeToolCallArguments(part.input),
-        });
-      } else if (part.type === "error") {
-        // A call to a tool outside the current (policy-filtered) set must not
-        // kill the turn. Surface it as a tool call so the registry returns a
-        // recoverable "unknown_tool" result and the model can adapt next round.
-        const recoverableTool = recoverableToolNameFromError(part.error);
-        if (recoverableTool) {
-          toolCalls.push({
-            id: `nosuchtool_${toolCalls.length}`,
-            name: recoverableTool,
-            arguments: {},
-          });
-          continue;
+      let streamedText = "";
+      const toolCalls: ToolCall[] = [];
+      const inlineReasoningFilter = createInlineReasoningDeltaFilter(
+        (text) => {
+          handlers.onTextDelta?.(text);
+        },
+        (text) => {
+          handlers.onReasoningDelta?.(text);
+        },
+      );
+      const textDeltaFilter = createTextProtocolDeltaFilter((text) => {
+        inlineReasoningFilter.push(text);
+      });
+      const flushTextFilters = () => {
+        textDeltaFilter.flush();
+        inlineReasoningFilter.flush();
+      };
+      for await (const part of result.stream) {
+        if (part.type === "text-delta") {
+          streamedText += part.text;
+          textDeltaFilter.push(part.text);
+        } else if (part.type === "reasoning-delta") {
+          handlers.onReasoningDelta?.(part.text);
+        } else if (part.type === "tool-call") {
+          const call = {
+            id: part.toolCallId,
+            name: part.toolName,
+            arguments: normalizeToolCallArguments(part.input),
+          };
+          toolCalls.push(call);
+          lifecycle.emitToolSummary(call);
+        } else if (part.type === "error") {
+          // A call to a tool outside the current (policy-filtered) set must not
+          // kill the turn. Surface it as a tool call so the registry returns a
+          // recoverable "unknown_tool" result and the model can adapt next round.
+          const recoverableTool = recoverableToolNameFromError(part.error);
+          if (recoverableTool) {
+            const call = {
+              id: `nosuchtool_${toolCalls.length}`,
+              name: recoverableTool,
+              arguments: {},
+            };
+            toolCalls.push(call);
+            lifecycle.emitToolSummary(call);
+            continue;
+          }
+          throw part.error instanceof Error ? part.error : new Error(String(part.error));
         }
-        throw part.error instanceof Error ? part.error : new Error(String(part.error));
       }
-    }
-    flushTextFilters();
+      flushTextFilters();
 
-    const finalText = stripInlineReasoningBlocks(
-      selectCompleteStreamText(streamedText, await Promise.resolve(result.text).catch(() => "")),
-    );
-    const normalized = normalizeTextProtocolToolCalls(finalText, toolCalls);
-    const usage = await result.usage;
-    const reasoning = await result.reasoningText;
-    const reasoningDetails = normalizeReasoningDetails(await result.reasoning);
-    const providerMetadata = await result.providerMetadata;
-    const finishReason = await result.finishReason;
-    const cache = extractCacheUsage(usage, providerMetadata);
-    return {
-      text: stripInlineReasoningBlocks(normalized.text),
-      reasoning,
-      reasoningDetails,
-      toolCalls: normalized.toolCalls,
-      usage: {
-        promptTokens: usage.inputTokens ?? 0,
-        completionTokens: usage.outputTokens ?? 0,
-        cacheReadTokens: cache.cacheReadTokens,
-        cacheWriteTokens: cache.cacheWriteTokens,
-      },
-      finishReason: normalizeFinishReason(finishReason, normalized.toolCalls.length),
-    };
+      const finalText = stripInlineReasoningBlocks(
+        selectCompleteStreamText(streamedText, await Promise.resolve(result.text).catch(() => "")),
+      );
+      const normalized = normalizeTextProtocolToolCalls(finalText, toolCalls);
+      const usage = await result.usage;
+      const reasoning = await result.reasoningText;
+      const reasoningDetails = normalizeReasoningDetails(await result.reasoning);
+      const providerMetadata = await result.providerMetadata;
+      const finishReason = await result.finishReason;
+      const cache = extractCacheUsage(usage, providerMetadata);
+      const response = {
+        text: stripInlineReasoningBlocks(normalized.text),
+        reasoning,
+        reasoningDetails,
+        toolCalls: normalized.toolCalls,
+        usage: {
+          promptTokens: usage.inputTokens ?? 0,
+          completionTokens: usage.outputTokens ?? 0,
+          cacheReadTokens: cache.cacheReadTokens,
+          cacheWriteTokens: cache.cacheWriteTokens,
+        },
+        finishReason: normalizeFinishReason(finishReason, normalized.toolCalls.length),
+      };
+      lifecycle.emit({
+        kind: "call_end",
+        status: "completed",
+        finishReason: response.finishReason,
+        usage: response.usage,
+      });
+      return response;
+    } catch (error) {
+      lifecycle.emitError(error);
+      throw error;
+    }
   }
 }
 
@@ -173,6 +208,218 @@ const DSML_TOOL_CALLS_START = "<｜｜DSML｜｜tool_calls>";
 const DSML_TOOL_CALLS_END = "</｜｜DSML｜｜tool_calls>";
 const VISIBLE_ANSWER_SYSTEM_GUARD =
   "Visible output contract: never include hidden reasoning, chain-of-thought, draft notes, self-checks, or <think>...</think> blocks in the visible answer. Return only the final requested content.";
+let lifecycleCallCounter = 0;
+
+type LlmLifecycleDraft = Partial<LlmLifecycleEvent> &
+  Pick<LlmLifecycleEvent, "kind" | "status">;
+
+export function createLlmLifecycleEmitter(input: LlmCallInput): {
+  readonly callId: string;
+  emit(event: LlmLifecycleDraft): void;
+  emitToolSummary(call: Pick<ToolCall, "id" | "name">): void;
+  emitError(error: unknown): void;
+} {
+  const startedAtMs = Date.now();
+  const callId = `llm_${startedAtMs.toString(36)}_${++lifecycleCallCounter}`;
+  const base = {
+    callId,
+    idSource: "generated" as const,
+    model: input.model,
+    purpose: input.purpose,
+    inputToolNames: input.tools.map((toolDef) => toolDef.name),
+  };
+  const emit = (event: LlmLifecycleDraft) => {
+    if (!input.onLifecycleEvent) return;
+    try {
+      const nowMs = Date.now();
+      const summary = sanitizeLifecycleEvent({
+        ...base,
+        timestampMs: nowMs,
+        ...(event.kind === "call_start" ? { startedAtMs } : {}),
+        ...(event.kind === "call_end" || event.kind === "error"
+          ? { startedAtMs, endedAtMs: nowMs, durationMs: nowMs - startedAtMs }
+          : {}),
+        ...event,
+      });
+      if (summary) input.onLifecycleEvent(summary);
+    } catch {
+      // Lifecycle audit is an observer; it must never change model execution.
+    }
+  };
+  return {
+    callId,
+    emit,
+    emitToolSummary(call) {
+      const toolStartedAtMs = Date.now();
+      emit({
+        kind: "tool_start",
+        status: "started",
+        toolCallId: call.id,
+        toolName: call.name,
+        startedAtMs: toolStartedAtMs,
+        idSource: call.id ? "sdk" : "generated",
+      });
+      const toolEndedAtMs = Date.now();
+      emit({
+        kind: "tool_end",
+        status: "completed",
+        toolCallId: call.id,
+        toolName: call.name,
+        startedAtMs: toolStartedAtMs,
+        endedAtMs: toolEndedAtMs,
+        durationMs: toolEndedAtMs - toolStartedAtMs,
+        performance: { toolDurationMs: toolEndedAtMs - toolStartedAtMs },
+        idSource: call.id ? "sdk" : "generated",
+      });
+    },
+    emitError(error) {
+      emit({
+        kind: "error",
+        status: input.abortSignal?.aborted ? "cancelled" : "failed",
+        errorCode: lifecycleErrorCode(error, input.abortSignal?.aborted),
+        finishReason: "error",
+      });
+    },
+  };
+}
+
+export function sanitizeLifecycleEvent(value: unknown): LlmLifecycleEvent | null {
+  if (!isPlainRecord(value)) return null;
+  const kind = lifecycleKind(value.kind);
+  const status = lifecycleStatus(value.status);
+  const timestampMs = normalizeNonNegativeNumber(value.timestampMs) ?? Date.now();
+  const callId =
+    typeof value.callId === "string" && value.callId.trim() ? value.callId : `llm_${timestampMs}`;
+  const summary: LlmLifecycleEvent = {
+    kind,
+    status,
+    callId,
+    idSource: value.idSource === "sdk" ? "sdk" : "generated",
+    timestampMs,
+  };
+  if (typeof value.model === "string" && value.model) summary.model = value.model;
+  assignPurpose(summary, value.purpose);
+  if (Array.isArray(value.inputToolNames)) {
+    summary.inputToolNames = value.inputToolNames.filter(
+      (item): item is string => typeof item === "string" && item.length > 0,
+    );
+  }
+  if (typeof value.stepId === "string" && value.stepId) summary.stepId = value.stepId;
+  if (typeof value.toolCallId === "string" && value.toolCallId) {
+    summary.toolCallId = value.toolCallId;
+  }
+  if (typeof value.toolName === "string" && value.toolName) summary.toolName = value.toolName;
+  const startedAtMs = normalizeNonNegativeNumber(value.startedAtMs);
+  if (startedAtMs !== undefined) summary.startedAtMs = startedAtMs;
+  const endedAtMs = normalizeNonNegativeNumber(value.endedAtMs);
+  if (endedAtMs !== undefined) summary.endedAtMs = endedAtMs;
+  if (value.durationMs === null) summary.durationMs = null;
+  else {
+    const durationMs = normalizeNonNegativeNumber(value.durationMs);
+    if (durationMs !== undefined) summary.durationMs = durationMs;
+  }
+  assignOptionalFinishReason(summary, value.finishReason);
+  if (typeof value.errorCode === "string" && value.errorCode) summary.errorCode = value.errorCode;
+  else if (value.errorCode === null) summary.errorCode = null;
+  assignOptionalUsage(summary, value.usage);
+  assignOptionalPerformance(summary, value.performance);
+  if (value.normalized === true) summary.normalized = true;
+  return summary;
+}
+
+function lifecycleKind(value: unknown): LlmLifecycleEvent["kind"] {
+  return value === "call_start" ||
+    value === "call_end" ||
+    value === "step_start" ||
+    value === "step_end" ||
+    value === "tool_start" ||
+    value === "tool_end" ||
+    value === "error"
+    ? value
+    : "error";
+}
+
+function lifecycleStatus(value: unknown): LlmLifecycleEvent["status"] {
+  return value === "started" || value === "completed" || value === "failed" || value === "cancelled"
+    ? value
+    : "failed";
+}
+
+function lifecycleErrorCode(error: unknown, aborted?: boolean): string {
+  if (aborted) return "cancelled";
+  if (error && typeof error === "object" && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" && code) return code;
+  }
+  if (error instanceof Error && error.name) return error.name;
+  return "provider_error";
+}
+
+function assignPurpose(target: LlmLifecycleEvent, value: unknown): void {
+  if (
+    value === "agent_turn" ||
+    value === "isolated_skill" ||
+    value === "compression" ||
+    value === "prewarm" ||
+    value === "structured_generation" ||
+    value === "structured_repair" ||
+    value === "asset_extract" ||
+    value === "asset_prompt" ||
+    value === "worker_text"
+  ) {
+    target.purpose = value;
+  }
+}
+
+function assignOptionalFinishReason(target: LlmLifecycleEvent, value: unknown): void {
+  if (
+    value === "stop" ||
+    value === "tool_call" ||
+    value === "length" ||
+    value === "content_filter" ||
+    value === "error" ||
+    value === "unknown"
+  ) {
+    target.finishReason = value as LlmFinishReason;
+  } else if (value === null) {
+    target.finishReason = null;
+  }
+}
+
+function assignOptionalUsage(target: LlmLifecycleEvent, value: unknown): void {
+  if (!isPlainRecord(value)) return;
+  const promptTokens = normalizeNonNegativeNumber(value.promptTokens);
+  const completionTokens = normalizeNonNegativeNumber(value.completionTokens);
+  if (promptTokens === undefined || completionTokens === undefined) return;
+  target.usage = {
+    promptTokens,
+    completionTokens,
+    ...optionalNumberProp("cacheReadTokens", value.cacheReadTokens),
+    ...optionalNumberProp("cacheWriteTokens", value.cacheWriteTokens),
+  };
+}
+
+function assignOptionalPerformance(target: LlmLifecycleEvent, value: unknown): void {
+  if (!isPlainRecord(value)) return;
+  const performance: NonNullable<LlmLifecycleEvent["performance"]> = {};
+  const stepDurationMs = normalizeNonNegativeNumber(value.stepDurationMs);
+  const toolDurationMs = normalizeNonNegativeNumber(value.toolDurationMs);
+  const timeToFirstOutputMs = normalizeNonNegativeNumber(value.timeToFirstOutputMs);
+  if (stepDurationMs !== undefined) performance.stepDurationMs = stepDurationMs;
+  if (toolDurationMs !== undefined) performance.toolDurationMs = toolDurationMs;
+  if (timeToFirstOutputMs !== undefined) performance.timeToFirstOutputMs = timeToFirstOutputMs;
+  if (Object.keys(performance).length > 0) target.performance = performance;
+}
+
+function optionalNumberProp(key: string, value: unknown): Record<string, number> {
+  const normalized = normalizeNonNegativeNumber(value);
+  return normalized === undefined ? {} : { [key]: normalized };
+}
+
+function normalizeNonNegativeNumber(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Math.max(0, value);
+}
 
 export function withVisibleAnswerGuard(system: string): string {
   return system.includes(VISIBLE_ANSWER_SYSTEM_GUARD)

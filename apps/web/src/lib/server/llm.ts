@@ -5,6 +5,7 @@ import {
   type LlmCallInput,
   type LlmClient,
   LlmExecutionError,
+  type LlmLifecycleEvent,
   type LlmResponse,
   type LlmStreamHandlers,
   clampOutputTokens,
@@ -331,19 +332,21 @@ export function buildRecordingLlmClient(
     async call(input) {
       const resolved = resolveTextLlm(db, input.model);
       const prepared = await prepareProviderSkillUploadOptions(db, input, resolved);
+      const audited = withLifecycleAudit(prepared, resolved, source);
       const timing = createModelTelemetryTiming();
       const response = await executeTextCall(
-        prepared,
+        audited,
         resolved,
         (prepared) => inner.call(prepared),
-        (completed) => record(resolved, prepared, completed, timing),
-        (error) => recordFailure(resolved, prepared, error, timing),
+        (completed) => record(resolved, audited, completed, timing),
+        (error) => recordFailure(resolved, audited, error, timing),
       );
       return response;
     },
     async stream(input, handlers) {
       const resolved = resolveTextLlm(db, input.model);
       const prepared = await prepareProviderSkillUploadOptions(db, input, resolved);
+      const audited = withLifecycleAudit(prepared, resolved, source);
       const timing = createModelTelemetryTiming();
       const observedHandlers: LlmStreamHandlers = {
         onTextDelta(delta) {
@@ -356,13 +359,37 @@ export function buildRecordingLlmClient(
         },
       };
       const response = await executeTextCall(
-        prepared,
+        audited,
         resolved,
         (prepared) => inner.stream(prepared, observedHandlers),
-        (completed) => record(resolved, prepared, completed, timing),
-        (error) => recordFailure(resolved, prepared, error, timing),
+        (completed) => record(resolved, audited, completed, timing),
+        (error) => recordFailure(resolved, audited, error, timing),
       );
       return response;
+    },
+  };
+}
+
+function withLifecycleAudit(
+  input: LlmCallInput,
+  resolved: ResolvedText,
+  source: string,
+): LlmCallInput {
+  return {
+    ...input,
+    onLifecycleEvent(event: LlmLifecycleEvent) {
+      try {
+        auditOwner.event("model_lifecycle", {
+          source,
+          providerId: resolved.providerId,
+          model: resolved.modelName,
+          purpose: event.purpose ?? input.purpose ?? "worker_text",
+          lifecycleSummary: event,
+        });
+      } catch {
+        // audit is an observer and must not affect the model call path
+      }
+      input.onLifecycleEvent?.(event);
     },
   };
 }

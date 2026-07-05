@@ -75,7 +75,26 @@ export interface ToolDef<P extends z.ZodTypeAny = z.ZodTypeAny> {
   execute: (args: z.infer<P>, ctx: ToolContext) => Promise<unknown>;
 }
 
-export type ToolApprovalCredentialStatus = "approved" | "denied" | "expired" | "invalidated";
+export type ApprovalEventStatus =
+  | "requested"
+  | "approved"
+  | "denied"
+  | "expired"
+  | "invalidated";
+
+export type ToolApprovalCredentialStatus = Exclude<ApprovalEventStatus, "requested">;
+
+export interface ApprovalSessionEvent {
+  requestId: string;
+  status: ApprovalEventStatus;
+  projectId: string;
+  sessionId: string;
+  turnId: string;
+  toolCallId: string;
+  toolName: string;
+  expiresAt?: string;
+  reason?: string;
+}
 
 export interface ToolApprovalRequirement {
   required: true;
@@ -246,6 +265,48 @@ export type AgentReasoningDetail =
   | { type: "text"; text: string; signature?: string }
   | { type: "redacted"; data: string };
 
+export type LlmLifecycleKind =
+  | "call_start"
+  | "call_end"
+  | "step_start"
+  | "step_end"
+  | "tool_start"
+  | "tool_end"
+  | "error";
+
+export type LlmLifecycleStatus = "started" | "completed" | "failed" | "cancelled";
+
+export interface LlmLifecycleEvent {
+  kind: LlmLifecycleKind;
+  status: LlmLifecycleStatus;
+  callId: string;
+  idSource: "sdk" | "generated";
+  timestampMs: number;
+  model?: string;
+  purpose?: LlmPurpose;
+  inputToolNames?: string[];
+  stepId?: string;
+  toolCallId?: string;
+  toolName?: string;
+  startedAtMs?: number;
+  endedAtMs?: number;
+  durationMs?: number | null;
+  finishReason?: LlmFinishReason | null;
+  errorCode?: string | null;
+  usage?: {
+    promptTokens: number;
+    completionTokens: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+  };
+  performance?: {
+    stepDurationMs?: number | null;
+    toolDurationMs?: number | null;
+    timeToFirstOutputMs?: number | null;
+  };
+  normalized?: boolean;
+}
+
 /** Incremental delta callbacks for streaming-capable clients. */
 export interface LlmStreamHandlers {
   onTextDelta?: (delta: string) => void;
@@ -268,6 +329,8 @@ export interface LlmCallInput {
   activeSkill?: Skill;
   /** cancels the underlying provider request when aborted */
   abortSignal?: AbortSignal;
+  /** Host-side observer for SDK lifecycle summaries; never serialized to providers. */
+  onLifecycleEvent?: (event: LlmLifecycleEvent) => void;
 }
 
 export type AgentJsonValue =

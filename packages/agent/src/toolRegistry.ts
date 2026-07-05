@@ -1,16 +1,16 @@
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   StoryboardRowInputSchema,
   TaskType,
   storyboardRowInputToWriteRow,
 } from "@markartland/shared";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { type SkillSource, buildInvokeSkillTool, buildReadSkillResourceTool } from "./skills.js";
 import type {
   SerializedTool,
-  ToolCatalogEntry,
   ToolApprovalCredential,
+  ToolCatalogEntry,
   ToolContext,
   ToolDef,
   ToolExecutionOptions,
@@ -146,11 +146,13 @@ function validateApprovalBeforeExecute(
     return approvalError(APPROVAL_ERROR_CODES.required, tool.name);
   }
   if (credential.status === "denied") return approvalError(APPROVAL_ERROR_CODES.denied, tool.name);
-  if (credential.status === "expired") return approvalError(APPROVAL_ERROR_CODES.expired, tool.name);
+  if (credential.status === "expired")
+    return approvalError(APPROVAL_ERROR_CODES.expired, tool.name);
   if (credential.status === "invalidated") {
     return approvalError(APPROVAL_ERROR_CODES.invalidated, tool.name);
   }
-  if (credential.status !== "approved") return approvalError(APPROVAL_ERROR_CODES.required, tool.name);
+  if (credential.status !== "approved")
+    return approvalError(APPROVAL_ERROR_CODES.required, tool.name);
 
   const bindingMatches =
     credential.projectId === ctx.projectId &&
@@ -191,7 +193,10 @@ function validateApprovalBeforeExecute(
   return undefined;
 }
 
-function approvalError(code: (typeof APPROVAL_ERROR_CODES)[keyof typeof APPROVAL_ERROR_CODES], tool: string): unknown {
+function approvalError(
+  code: (typeof APPROVAL_ERROR_CODES)[keyof typeof APPROVAL_ERROR_CODES],
+  tool: string,
+): unknown {
   return { error: { code, tool } };
 }
 

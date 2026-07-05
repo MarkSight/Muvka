@@ -2,6 +2,7 @@ import { NoSuchToolError } from "ai";
 import { describe, expect, it } from "vitest";
 import {
   createInlineReasoningDeltaFilter,
+  createLlmLifecycleEmitter,
   createTextProtocolDeltaFilter,
   extractCacheUsageFromMetadata,
   filePartsForMessage,
@@ -9,6 +10,7 @@ import {
   normalizeTextProtocolToolCalls,
   normalizeToolCallArguments,
   recoverableToolNameFromError,
+  sanitizeLifecycleEvent,
   selectCompleteStreamText,
   skillEffortOptions,
   stripInlineReasoningBlocks,
@@ -16,7 +18,95 @@ import {
   withVisibleAnswerGuard,
 } from "../aiSdkClient.js";
 import { applyCacheMarkers } from "../cacheMarkers.js";
-import type { AgentMessage } from "../types.js";
+import type { AgentMessage, LlmCallInput } from "../types.js";
+
+const baseLifecycleInput = (overrides: Partial<LlmCallInput> = {}): LlmCallInput => ({
+  system: "system",
+  messages: [{ role: "user", content: "write a concise answer" }],
+  tools: [{ name: "read_project_state", description: "read", parameters: { type: "object" } }],
+  purpose: "agent_turn",
+  model: "provider::model",
+  ...overrides,
+});
+
+describe("lifecycle audit summaries", () => {
+  it("emits redacted call and tool lifecycle summaries", () => {
+    const events: ReturnType<typeof sanitizeLifecycleEvent>[] = [];
+    const emitter = createLlmLifecycleEmitter(
+      baseLifecycleInput({ onLifecycleEvent: (event) => events.push(event) }),
+    );
+
+    emitter.emit({ kind: "call_start", status: "started" });
+    emitter.emitToolSummary({ id: "tool_1", name: "read_project_state" });
+    emitter.emit({
+      kind: "call_end",
+      status: "completed",
+      finishReason: "tool_call",
+      usage: { promptTokens: 12, completionTokens: 4, cacheReadTokens: 2 },
+    });
+
+    expect(events.map((event) => event?.kind)).toEqual([
+      "call_start",
+      "tool_start",
+      "tool_end",
+      "call_end",
+    ]);
+    expect(events[0]).toMatchObject({
+      status: "started",
+      purpose: "agent_turn",
+      model: "provider::model",
+      inputToolNames: ["read_project_state"],
+    });
+    expect(events[2]).toMatchObject({
+      toolCallId: "tool_1",
+      toolName: "read_project_state",
+      performance: { toolDurationMs: expect.any(Number) },
+    });
+    expect(events[3]).toMatchObject({
+      finishReason: "tool_call",
+      usage: { promptTokens: 12, completionTokens: 4, cacheReadTokens: 2 },
+    });
+    expect(JSON.stringify(events)).not.toContain("write a concise answer");
+  });
+
+  it("drops raw lifecycle payload fields", () => {
+    const sanitized = sanitizeLifecycleEvent({
+      kind: "call_end",
+      status: "completed",
+      callId: "call_1",
+      timestampMs: 10,
+      inputMessages: [{ role: "user", content: "secret prompt" }],
+      outputText: "secret output",
+      reasoning: "hidden reasoning",
+      toolArguments: { apiKey: "secret-key" },
+      usage: { promptTokens: 1, completionTokens: 2 },
+    });
+
+    expect(sanitized).toMatchObject({
+      kind: "call_end",
+      status: "completed",
+      callId: "call_1",
+      usage: { promptTokens: 1, completionTokens: 2 },
+    });
+    expect(JSON.stringify(sanitized)).not.toContain("secret");
+    expect(sanitized).not.toHaveProperty("inputMessages");
+    expect(sanitized).not.toHaveProperty("outputText");
+  });
+
+  it("swallows lifecycle observer errors", () => {
+    const emitter = createLlmLifecycleEmitter(
+      baseLifecycleInput({
+        onLifecycleEvent: () => {
+          throw new Error("audit sink failed");
+        },
+      }),
+    );
+
+    expect(() => emitter.emit({ kind: "call_start", status: "started" })).not.toThrow();
+    expect(() => emitter.emitToolSummary({ id: "tool_1", name: "read_project_state" })).not.toThrow();
+    expect(() => emitter.emitError(Object.assign(new Error("provider failed"), { code: "provider_error" }))).not.toThrow();
+  });
+});
 
 describe("recoverableToolNameFromError", () => {
   it("treats a no-such-tool error as recoverable, returning the tool name", () => {

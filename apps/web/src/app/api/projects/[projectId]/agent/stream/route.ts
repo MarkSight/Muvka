@@ -83,6 +83,7 @@ const STREAM_EVENT_ROUTE_DECISIONS: Record<
   reasoning_delta: "serialize",
   tool_call: "serialize",
   tool_result: "serialize",
+  approval: "serialize",
   usage: "buffer",
   state_changed: "serialize",
   user_question: "serialize",

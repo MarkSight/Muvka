@@ -83,6 +83,49 @@ describe("truncation & failure never lose data", () => {
   });
 });
 
+describe("model lifecycle audit events", () => {
+  it("records model_lifecycle events in order", () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1", sessionId: "s1" });
+    owner.event(
+      "model_lifecycle",
+      {
+        lifecycleSummary: {
+          kind: "call_start",
+          status: "started",
+          callId: "call_1",
+          idSource: "generated",
+          timestampMs: 1,
+          inputToolNames: ["read_project_state"],
+        },
+      },
+      { trace },
+    );
+    owner.event(
+      "model_lifecycle",
+      {
+        lifecycleSummary: {
+          kind: "call_end",
+          status: "completed",
+          callId: "call_1",
+          idSource: "generated",
+          timestampMs: 2,
+          usage: { promptTokens: 1, completionTokens: 2 },
+        },
+      },
+      { trace },
+    );
+    owner.closeTrace(trace, { status: "completed" });
+
+    const events = owner.getEvents(trace.id).filter((event) => event.category === "model_lifecycle");
+    expect(events.map((event) => event.seq)).toEqual([2, 3]);
+    expect(events.map((event) => (event.payload as Record<string, any>).lifecycleSummary.kind)).toEqual([
+      "call_start",
+      "call_end",
+    ]);
+    expect(JSON.stringify(events)).not.toContain("inputMessages");
+  });
+});
+
 describe("tool results are stored in full (not the transcript's truncated copy)", () => {
   it("keeps a >2000 char tool result intact", () => {
     const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });

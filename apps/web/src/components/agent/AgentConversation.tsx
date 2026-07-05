@@ -3,6 +3,14 @@
 import { MarkdownView } from "@/components/MarkdownView";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import {
+  AGENT_APPROVAL_DATA_PART_TYPE,
+  type AgentApprovalDataPart,
+  type AgentApprovalUiData,
+  approvalActionValue,
+  normalizeAgentApprovalDataPart,
+  toAgentApprovalDataPart,
+} from "@/lib/agentUiMessage";
 import { beginActivity } from "@/lib/client/activity";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
@@ -85,9 +93,9 @@ interface HistoryMessage {
  * UIMessages. Conversion happens at this read boundary so the durable DB
  * transcript needs no data migration.
  */
-function toUIMessages(messages: HistoryMessage[]): UIMessage[] {
+export function toUIMessages(messages: HistoryMessage[]): UIMessage[] {
   return messages.map((m) => {
-    const parts: UIMessage["parts"] = [];
+    const parts: AgentMessagePart[] = [];
     for (const att of m.experimental_attachments ?? []) {
       parts.push({
         type: "file",
@@ -127,12 +135,14 @@ function toUIMessages(messages: HistoryMessage[]): UIMessage[] {
                 input: inv.args,
               },
         );
+      } else if (part.type === "approval") {
+        parts.push(toAgentApprovalDataPart(part.approval));
       }
     }
     return {
       id: m.id,
       role: m.role,
-      parts,
+      parts: parts as UIMessage["parts"],
       ...(m.annotations?.length ? { metadata: { usages: m.annotations } } : {}),
     };
   });
@@ -149,6 +159,7 @@ interface AgentTurn {
 type UIPartLike =
   | { type: "text"; text: string }
   | { type: "reasoning"; reasoning: string }
+  | { type: "approval"; approval: AgentApprovalUiData }
   | {
       type: "tool-invocation";
       toolInvocation: {
@@ -683,6 +694,7 @@ function TurnStatus({ turn }: { turn: AgentTurn }) {
 }
 
 type UIPart = UIMessage["parts"][number];
+type AgentMessagePart = UIPart | AgentApprovalDataPart;
 
 function MessageView({
   message,
@@ -717,13 +729,20 @@ function MessageView({
 
   // Fold consecutive tool invocations into one steps block; keep reasoning and
   // text blocks in stream order.
-  const groups: ({ kind: "steps"; parts: UIPart[] } | { kind: "part"; part: UIPart })[] = [];
-  for (const part of message.parts) {
+  const groups: (
+    | { kind: "steps"; parts: AgentMessagePart[] }
+    | { kind: "part"; part: AgentMessagePart }
+  )[] = [];
+  for (const part of message.parts as AgentMessagePart[]) {
     if (part.type === "dynamic-tool") {
       const tail = groups[groups.length - 1];
       if (tail?.kind === "steps") tail.parts.push(part);
       else groups.push({ kind: "steps", parts: [part] });
-    } else if (part.type === "reasoning" || part.type === "text") {
+    } else if (
+      part.type === "reasoning" ||
+      part.type === "text" ||
+      part.type === AGENT_APPROVAL_DATA_PART_TYPE
+    ) {
       groups.push({ kind: "part", part });
     }
   }
@@ -750,6 +769,12 @@ function MessageView({
               live={live && lastGroup}
             />
           );
+        }
+        if (group.part.type === AGENT_APPROVAL_DATA_PART_TYPE) {
+          const approval = normalizeAgentApprovalDataPart(group.part);
+          return approval ? (
+            <ApprovalCard key={`approval-${message.id}-${i}`} data={approval.data} />
+          ) : null;
         }
         return (
           <div
@@ -805,7 +830,7 @@ function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
 }
 
 /** Folded intermediate execution steps (tool rounds). */
-function StepsBlock({ parts, live }: { parts: UIPart[]; live: boolean }) {
+function StepsBlock({ parts, live }: { parts: AgentMessagePart[]; live: boolean }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const invocations = parts.filter(
@@ -850,6 +875,65 @@ function StepsBlock({ parts, live }: { parts: UIPart[]; live: boolean }) {
       )}
     </div>
   );
+}
+
+function ApprovalCard({ data }: { data: AgentApprovalUiData }) {
+  const { t } = useI18n();
+  const requested = data.status === "requested";
+  const statusLabel = approvalStatusLabel(t, data.status);
+  return (
+    <div
+      className="rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-sm"
+      data-approval-request-id={data.requestId}
+      data-approval-status={data.status}
+    >
+      <div className="mb-1 flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium uppercase text-amber-300">{t.approvalRequested}</span>
+        <span className="rounded border border-amber-500/30 px-1.5 py-0.5 font-mono text-[11px] text-amber-100">
+          {data.toolName}
+        </span>
+      </div>
+      <p className="text-xs text-zinc-300">
+        {t.approvalToolLabel}: <span className="font-mono">{data.toolCallId}</span>
+      </p>
+      <p className="mt-1 text-xs text-zinc-400">{statusLabel}</p>
+      {data.expiresAt && requested && (
+        <p className="mt-1 text-[11px] text-zinc-500">
+          {t.state_expired}: {new Date(data.expiresAt).toLocaleString()}
+        </p>
+      )}
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          data-approval-action="approve"
+          data-approval-value={approvalActionValue(data, "approve")}
+          disabled={!requested}
+          className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-xs text-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {t.approvalApprove}
+        </button>
+        <button
+          type="button"
+          data-approval-action="deny"
+          data-approval-value={approvalActionValue(data, "deny")}
+          disabled={!requested}
+          className="rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-xs text-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {t.approvalDeny}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function approvalStatusLabel(t: ReturnType<typeof useI18n>["t"], status: AgentApprovalUiData["status"]) {
+  return {
+    requested: t.approvalStatusRequested,
+    approved: t.approvalStatusApproved,
+    denied: t.approvalStatusDenied,
+    expired: t.approvalStatusExpired,
+    invalidated: t.approvalStatusInvalidated,
+  }[status];
 }
 
 function UserQuestionCard({

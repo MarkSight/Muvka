@@ -385,11 +385,16 @@ describe("ToolRegistry catalog", () => {
 
     const badSignatureCalls: unknown[] = [];
     await expect(
-      approvalRegistry(badSignatureCalls).execute("approved_write", APPROVAL_ARGS, approvalContext(), {
-        toolCallId: "call-1",
-        turnId: "turn-1",
-        approvalCredential: { ...approvalCredential(), signature: "bad-signature" },
-      }),
+      approvalRegistry(badSignatureCalls).execute(
+        "approved_write",
+        APPROVAL_ARGS,
+        approvalContext(),
+        {
+          toolCallId: "call-1",
+          turnId: "turn-1",
+          approvalCredential: { ...approvalCredential(), signature: "bad-signature" },
+        },
+      ),
     ).resolves.toEqual({
       error: { code: "approval_signature_mismatch", tool: "approved_write" },
     });

@@ -1,4 +1,5 @@
 import { defaultTextModelName } from "@/lib/server/llm";
+import { toAgentApprovalDataPart } from "@/lib/agentUiMessage";
 import type { SessionEvent } from "@markartland/agent";
 import type { MarkArtLandDb } from "@markartland/db";
 import { estimateTextCost } from "@markartland/providers";
@@ -140,6 +141,14 @@ export function writeAgentStreamEvent(
       }
       break;
     }
+    case "approval":
+      safeWrite(() =>
+        writer.write({
+          ...toAgentApprovalDataPart({ type: "approval", ...event.approval }),
+          transient: false,
+        }),
+      );
+      break;
     case "usage":
       state.totals.promptTokens += event.usage.promptTokens || 0;
       state.totals.completionTokens += event.usage.completionTokens || 0;

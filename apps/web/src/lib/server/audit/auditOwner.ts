@@ -37,6 +37,7 @@ export type AuditEventCategory =
   | "trace_open"
   | "user_message"
   | "model_call"
+  | "model_lifecycle"
   | "assistant_text"
   | "reasoning"
   | "skill_started"
