@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-07-05
+
+- 完成 AI SDK 7 官方 docs 特性适配排查：按本地 `ai@7.0.15` 包内 `docs/` 与 `ai-sdk.dev/docs` 对应页面逐域覆盖 Core、Agents、Harnesses、UI、Reference、Migration、Troubleshooting，区分已接入、独立自实现、部分接入但未发挥官方能力、当前不适用和后续任务；报告同步当前工作树中已落地的 finalStep、AgentUIMessage、runtime context、tool approval、performance 等 chat 专项实现状态，作为后续 SDK 原生 telemetry、contextSchema、approval hardening、provider file/skill reference、media/realtime/embedding adapter 的适配依据。排查报告见 `docs/designs/2026-07-05-ai-sdk-7官方特性适配排查报告.md`。
+
 ## 2026-07-04
 
 - Improved 新增 AI SDK 7 telemetry owner：在不替代既有 `auditOwner` 与 `usage_records` 的前提下，新增本地 `telemetry.db` 记录模型调用性能摘要（耗时、首输出、tokens/sec、用量、finish/error、trace/session/task 引用），提供项目级只读 telemetry API；默认不记录 prompt/output 原文，并预留未来服务器多实例 sink 通道。设计见 `docs/designs/2026-07-04-ai-sdk-7-telemetry-owner-design.md`。
