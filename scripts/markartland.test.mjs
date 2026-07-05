@@ -5,8 +5,10 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+  assertPreparedWebPackage,
   electronInstallEnv,
   electronInstallState,
+  findLocalElectronRebuildCli,
   installShellExitCleanup,
   pnpmSpawnOptions,
   pushPrAndMerge,

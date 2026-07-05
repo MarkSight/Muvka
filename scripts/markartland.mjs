@@ -923,6 +923,7 @@ function packageInstaller() {
   }
   ensureElectronInstalled();
   validateWorkspace();
+  prepareWebPackage();
 
   // web 运行时 staging 由 desktop 包的 package:mac / package:win 里的 `stage-web`
   // （scripts/stage-desktop-web.mjs：pnpm deploy --prod + 同步 .next + 落地 next.config.mjs）
