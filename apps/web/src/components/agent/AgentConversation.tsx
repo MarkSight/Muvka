@@ -859,22 +859,48 @@ function StepsBlock({ parts, live }: { parts: AgentMessagePart[]; live: boolean 
       {open && (
         <div className="space-y-1 border-t border-edge px-2 py-1.5">
           {invocations.map((inv) => (
-            <div key={inv.toolCallId} className="text-xs">
+            <div key={inv.toolCallId} className="text-xs" data-tool-call-id={inv.toolCallId}>
               <div className="flex items-center gap-1.5 text-zinc-300">
                 {inv.state !== "output-available" && inv.state !== "output-error" && (
                   <Loader2 size={10} className="animate-spin text-accent" />
                 )}
+                {inv.state === "output-error" && <span className="text-red-400">✕</span>}
                 <span className="font-mono">{inv.toolName}</span>
+                <span className="text-[10px] text-zinc-500">{inv.state}</span>
               </div>
               <div className="truncate font-mono text-[10px] text-zinc-600">
                 {JSON.stringify(inv.input)}
               </div>
+              {inv.state === "output-available" && inv.output != null && (
+                <div className="mt-0.5 border-l border-edge pl-1.5 font-mono text-[10px] text-zinc-400">
+                  <span className="text-zinc-500">{t.toolOutput}: </span>
+                  {truncateForUi(inv.output)}
+                </div>
+              )}
+              {inv.state === "output-error" && (
+                <div
+                  className="mt-0.5 border-l border-red-500/40 pl-1.5 font-mono text-[10px] text-red-300"
+                  data-tool-error
+                >
+                  <span className="text-red-400">{t.toolError}: </span>
+                  {inv.state === "output-error" &&
+                  (inv as { errorText?: unknown }).errorText != null
+                    ? truncateForUi((inv as { errorText: unknown }).errorText)
+                    : t.invalidToolCall}
+                </div>
+              )}
             </div>
           ))}
         </div>
       )}
     </div>
   );
+}
+
+function truncateForUi(value: unknown): string {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  if (text.length > 500) return `${text.slice(0, 500)}…`;
+  return text;
 }
 
 function ApprovalCard({ data }: { data: AgentApprovalUiData }) {

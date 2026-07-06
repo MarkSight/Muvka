@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   closeOpenStreamBlocks,
   createAgentStreamWriterState,
+  truncateAgentResult,
   writeAgentStreamEvent,
 } from "./agentStreamWriter";
 
@@ -370,6 +371,131 @@ describe("agent stream writer stream chunk contract", () => {
       state,
       { projectId: "p1", sessionId: "s1" },
     );
+
+    expect(chunks).toEqual([]);
+  });
+});
+
+describe("agent stream writer POST/GET same-event contract", () => {
+  const fullEventSequence: SessionEvent[] = [
+    { type: "turn_started" },
+    { type: "skill_started", skillName: "story-skeleton" },
+    { type: "assistant_delta", text: "Hello" },
+    { type: "reasoning_delta", text: "thinking" },
+    { type: "assistant_delta", text: " world" },
+    {
+      type: "tool_call",
+      call: { id: "call_1", name: "read_project_state", arguments: { kind: "assets" } },
+    },
+    { type: "tool_result", callId: "call_1", result: { ok: true, count: 3 } },
+    {
+      type: "usage",
+      usage: { promptTokens: 10, completionTokens: 5, cacheReadTokens: 2, cacheWriteTokens: 1 },
+    },
+    {
+      type: "state_changed",
+      changes: [{ domain: "assets", projectId: "p1", objectId: "ast_1" }],
+    },
+    {
+      type: "user_question",
+      question: {
+        id: "q1",
+        question: "Which style?",
+        choices: [{ label: "A", value: "a" }],
+      },
+    },
+    {
+      type: "approval",
+      approval: {
+        requestId: "req-1",
+        status: "requested",
+        projectId: "p1",
+        sessionId: "s1",
+        turnId: "turn-1",
+        toolCallId: "call-1",
+        toolName: "write_project_state",
+        expiresAt: "2026-07-05T10:00:00.000Z",
+      },
+    },
+    { type: "assistant_text", text: "final text" },
+    { type: "compressed", chunkPath: "chunk-1.jsonl", topics: "topic-a" },
+    { type: "prewarmed" },
+  ];
+
+  it("replays identical chunk sequence for live post and resume replay", () => {
+    const post = captureWriter();
+    const resume = captureWriter();
+    const postState = createAgentStreamWriterState();
+    const resumeState = createAgentStreamWriterState();
+    const meta = { projectId: "p1", sessionId: "s1" };
+
+    for (const event of fullEventSequence) {
+      writeAgentStreamEvent(post.writer as never, event, postState, meta);
+    }
+    for (const event of fullEventSequence) {
+      writeAgentStreamEvent(resume.writer as never, event, resumeState, meta);
+    }
+
+    expect(resume.chunks).toEqual(post.chunks);
+    expect(resumeState.totals).toEqual(postState.totals);
+    expect(resumeState.callNames).toEqual(postState.callNames);
+  });
+
+  it("tool_result with error object emits truncated output without error-specific chunk", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+    state.callNames.set("call_err", "read_project_state");
+
+    writeAgentStreamEvent(
+      writer as never,
+      {
+        type: "tool_result",
+        callId: "call_err",
+        result: { error: { code: "not_found", message: "asset missing" } },
+      },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    expect(chunks).toEqual([
+      {
+        type: "tool-output-available",
+        toolCallId: "call_err",
+        output: { error: { code: "not_found", message: "asset missing" } },
+        dynamic: true,
+      },
+    ]);
+  });
+
+  it("truncateAgentResult truncates output longer than 2000 characters", () => {
+    const longText = "x".repeat(2500);
+    const truncated = truncateAgentResult(longText);
+
+    expect(typeof truncated).toBe("string");
+    expect((truncated as string).length).toBeLessThanOrEqual(2020);
+    expect(truncated as string).toMatch(/… \(truncated\)$/);
+    expect((truncated as string).startsWith("x".repeat(2000))).toBe(true);
+  });
+
+  it("truncateAgentResult preserves short output unchanged", () => {
+    expect(truncateAgentResult("short")).toBe("short");
+    expect(truncateAgentResult({ ok: true })).toEqual({ ok: true });
+  });
+
+  it("compressed and prewarmed events emit no chunks", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(
+      writer as never,
+      { type: "compressed", chunkPath: "chunk-1.jsonl", topics: "topic-a" },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+    writeAgentStreamEvent(writer as never, { type: "prewarmed" }, state, {
+      projectId: "p1",
+      sessionId: "s1",
+    });
 
     expect(chunks).toEqual([]);
   });

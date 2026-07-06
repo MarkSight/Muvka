@@ -102,3 +102,59 @@ describe("AgentConversation approval message parts", () => {
     }
   });
 });
+
+describe("AgentConversation dynamic tool message parts", () => {
+  it("StepsBlock renders dynamic-tool state for input-available / output-available / output-error", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain('p.state !== "output-available" && p.state !== "output-error"');
+    expect(source).toContain('inv.state === "output-available"');
+    expect(source).toContain('inv.state === "output-error"');
+    expect(source).toContain("data-tool-call-id");
+    expect(source).toContain("data-tool-error");
+  });
+
+  it("StepsBlock displays tool output for output-available state", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("inv.output != null");
+    expect(source).toContain("t.toolOutput");
+  });
+
+  it("StepsBlock displays error content for output-error state", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("t.toolError");
+    expect(source).toContain("t.invalidToolCall");
+    expect(source).toContain("border-red-500/40");
+    expect(source).toContain("text-red-300");
+  });
+
+  it("truncateForUi truncates output longer than 500 characters for UI display", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("function truncateForUi");
+    expect(source).toContain("text.length > 500");
+    expect(source).toContain("text.slice(0, 500)");
+  });
+
+  it("keeps tool output/error copy available in English Chinese and Japanese", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.toolOutput).toBeTruthy();
+      expect(dict.toolError).toBeTruthy();
+      expect(dict.invalidToolCall).toBeTruthy();
+    }
+  });
+});
