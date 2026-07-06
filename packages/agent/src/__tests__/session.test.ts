@@ -1648,6 +1648,41 @@ describe("AgentSession", () => {
     expect(toolResult?.durationMs).toBeGreaterThanOrEqual(0);
   });
 
+  it("B3: send({ effort }) forwards per-turn reasoning effort to the LLM call", async () => {
+    const llm = new FakeLlm([{ text: "done", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+    await session.send("think hard", { effort: "high" });
+    expect(llm.calls[0]?.effort).toBe("high");
+  });
+
+  it("B3: per-turn effort does not leak into the next turn when omitted", async () => {
+    const llm = new FakeLlm([
+      { text: "first", toolCalls: [], usage: noUsage },
+      { text: "second", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+    await session.send("think hard", { effort: "high" });
+    await session.send("relax");
+    expect(llm.calls[0]?.effort).toBe("high");
+    expect(llm.calls[1]?.effort).toBeUndefined();
+  });
+
   it("funnels every assistant message through captureStructured", async () => {
     const captured: string[] = [];
     const state: ProjectStateAccess = {

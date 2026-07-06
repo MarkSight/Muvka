@@ -251,6 +251,48 @@ describe("AgentConversation dynamic tool message parts", () => {
     expect(source).toContain("timeToFirstOutputMs: number | null");
   });
 
+  it("B3: EffortPicker renders a select with all 7 effort levels (provider-default + 6 explicit)", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("function EffortPicker");
+    expect(source).toContain("data-effort-picker");
+    expect(source).toContain('value: ""');
+    expect(source).toContain('value: "none"');
+    expect(source).toContain('value: "minimal"');
+    expect(source).toContain('value: "low"');
+    expect(source).toContain('value: "medium"');
+    expect(source).toContain('value: "high"');
+    expect(source).toContain('value: "xhigh"');
+  });
+
+  it("B3: AgentConversation persists effort per-project and sends it in the body", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("effortStorageKey");
+    expect(source).toContain("effortRef.current || undefined");
+    expect(source).toContain("effort: effort || undefined");
+    expect(source).toContain("changeEffort");
+  });
+
+  it("B3: effort i18n keys exist in all three locales", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.effortPickerTitle).toBeTruthy();
+      expect(dict.effortProviderDefault).toBeTruthy();
+      expect(dict.effortNone).toBeTruthy();
+      expect(dict.effortMinimal).toBeTruthy();
+      expect(dict.effortLow).toBeTruthy();
+      expect(dict.effortMedium).toBeTruthy();
+      expect(dict.effortHigh).toBeTruthy();
+      expect(dict.effortXhigh).toBeTruthy();
+    }
+  });
+
   it("truncateForUi truncates output longer than 500 characters for UI display", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),

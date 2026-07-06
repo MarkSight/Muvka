@@ -14,7 +14,9 @@ describe("agent context contract", () => {
     expect(conversation).toContain("contextRef.current = context");
     expect(conversation).toContain("model: modelRef.current || undefined");
     expect(conversation).toContain("context: contextRef.current");
-    expect(conversation).toContain("body: { model: model || undefined, context, sessionId }");
+    expect(conversation).toContain(
+      "body: { model: model || undefined, effort: effort || undefined, context, sessionId }",
+    );
   });
 
   it("derives docked panel context from the current project route", () => {

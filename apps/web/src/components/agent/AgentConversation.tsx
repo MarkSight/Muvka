@@ -336,6 +336,24 @@ function ChatSession({
     [modelStorageKey],
   );
 
+  // B3: per-chat reasoning-effort override, persisted per project. Empty =
+  // provider default. Only sent when the user explicitly picks a level.
+  const effortStorageKey = `agentEffort:${projectId}`;
+  const [effort, setEffort] = useState("");
+  useEffect(() => {
+    setEffort(localStorage.getItem(effortStorageKey) ?? "");
+  }, [effortStorageKey]);
+  const effortRef = useRef(effort);
+  effortRef.current = effort;
+  const changeEffort = useCallback(
+    (next: string) => {
+      setEffort(next);
+      if (next) localStorage.setItem(effortStorageKey, next);
+      else localStorage.removeItem(effortStorageKey);
+    },
+    [effortStorageKey],
+  );
+
   const invalidatePageData = useCallback(
     (changes?: ProjectChange[]) => {
       invalidateProjectChanges(queryClient, projectId, changes);
@@ -495,6 +513,7 @@ function ChatSession({
           {
             body: {
               model: modelRef.current || undefined,
+              effort: effortRef.current || undefined,
               context: contextRef.current,
               sessionId,
             },
@@ -622,7 +641,7 @@ function ChatSession({
     // streaming-state effect, not by this handler.
     sendMessage(
       { text: input, ...(pendingFiles?.length ? { files: pendingFiles } : {}) },
-      { body: { model: model || undefined, context, sessionId } },
+      { body: { model: model || undefined, effort: effort || undefined, context, sessionId } },
     ).catch(() => {
       /* surfaced via onError */
     });
@@ -690,12 +709,15 @@ function ChatSession({
         onStop={cancelAgentTurn}
         stopping={stopping}
         modelPicker={
-          <ModelPicker
-            compact
-            kind="text"
-            value={storedTextModelToPickerValue(model)}
-            onChange={(next) => changeModel(pickerValueToStoredTextModel(next) ?? "")}
-          />
+          <>
+            <ModelPicker
+              compact
+              kind="text"
+              value={storedTextModelToPickerValue(model)}
+              onChange={(next) => changeModel(pickerValueToStoredTextModel(next) ?? "")}
+            />
+            <EffortPicker value={effort} onChange={changeEffort} />
+          </>
         }
       />
     </>
@@ -1126,6 +1148,37 @@ function formatDurationMs(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   const remainder = Math.round(seconds % 60);
   return `${minutes}m${remainder}s`;
+}
+
+const EFFORT_LEVELS = [
+  { value: "", labelKey: "effortProviderDefault" as const },
+  { value: "none", labelKey: "effortNone" as const },
+  { value: "minimal", labelKey: "effortMinimal" as const },
+  { value: "low", labelKey: "effortLow" as const },
+  { value: "medium", labelKey: "effortMedium" as const },
+  { value: "high", labelKey: "effortHigh" as const },
+  { value: "xhigh", labelKey: "effortXhigh" as const },
+];
+
+function EffortPicker({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  const { t } = useI18n();
+  return (
+    <select
+      className="h-7 shrink-0 rounded-md border border-edge bg-surface px-1 text-[11px] text-zinc-300"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      data-effort-picker
+      data-effort-value={value || "provider-default"}
+      title={t.effortPickerTitle}
+      aria-label={t.effortPickerTitle}
+    >
+      {EFFORT_LEVELS.map((level) => (
+        <option key={level.value || "default"} value={level.value}>
+          {t[level.labelKey]}
+        </option>
+      ))}
+    </select>
+  );
 }
 
 function ApprovalCard({ data }: { data: AgentApprovalUiData }) {
@@ -1683,7 +1736,11 @@ function ChatInput({
           <AtSign size={14} />
         </button>
         {usageStrip && <div className="min-w-0 flex-1 overflow-hidden">{usageStrip}</div>}
-        {modelPicker && <div className="min-w-36 max-w-[48%] flex-1">{modelPicker}</div>}
+        {modelPicker && (
+          <div className="flex shrink-0 items-center gap-1" data-model-effort-picker>
+            {modelPicker}
+          </div>
+        )}
         {streaming ? (
           <button
             type="button"

@@ -132,6 +132,8 @@ export class AgentSession {
   private readonly skills: SkillSource;
   private readonly state: ProjectStateAccess;
   private model?: string;
+  /** Per-turn reasoning effort override; cleared at the start of each send. */
+  private turnEffort?: string;
   private readonly resolveModel?: () => string | undefined;
   /**
    * The session's resolved default model, captured at construction. A per-turn
@@ -275,6 +277,7 @@ export class AgentSession {
       context?: string;
       files?: AgentMessage["files"];
       model?: string;
+      effort?: string;
       scriptEpisodeId?: string;
       surface?: WorkflowSurface;
       target?: { kind: string; id?: string } | null;
@@ -285,6 +288,7 @@ export class AgentSession {
     // applies first, otherwise the live resolver sees settings changes made
     // after this long-lived session was created.
     this.model = opts.model ?? this.resolveModel?.() ?? this.defaultModel;
+    this.turnEffort = opts.effort;
     await this.maybeCompress(opts.signal);
     this.stateReadCache.clear();
     this.turnBudget = { calls: 0, repairCalls: 0, outputTokens: 0 };
@@ -692,7 +696,7 @@ export class AgentSession {
       messages: applyCacheMarkers(messages),
       tools: forceNoTools ? [] : this.tools.serialize(this.activeSkillOptions?.tools),
       model: this.activeSkillOptions?.model ?? this.model,
-      effort: this.activeSkillOptions?.effort,
+      effort: this.activeSkillOptions?.effort ?? this.turnEffort,
       activeSkill: this.activeSkill,
       abortSignal: timeout.signal,
       purpose,

@@ -65,6 +65,8 @@ const Body = z.object({
   messages: z.array(IncomingMessage).min(1),
   /** per-conversation text-model override (encoded "provider::model"); when absent the single global default is used */
   model: z.string().nullable().optional(),
+  /** per-turn reasoning effort override; provider-default clears it */
+  effort: z.string().optional(),
   sessionId: z.string().optional(),
   context: z
     .object({
@@ -312,6 +314,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
             context: projectContext,
             files: agentFiles,
             model: effectiveModel ?? undefined,
+            effort: parsed.data.effort,
             surface: workflowSurfaceFromStage(parsed.data.context?.stage),
             scriptEpisodeId: parsed.data.context?.scriptEpisodeId,
           }),
