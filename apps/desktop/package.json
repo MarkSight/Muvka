@@ -17,8 +17,8 @@
     "@markartland/shared": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^22.14.0",
-    "electron": "^35.1.4",
+    "@types/node": "^24.9.0",
+    "electron": "^42.6.0",
     "electron-builder": "^25.1.8",
     "typescript": "^5.8.3"
   },

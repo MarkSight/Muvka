@@ -1,20 +1,13 @@
-import type * as Fs from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep, win32 } from "node:path";
 
 const BOOTSTRAP_FILE = "bootstrap.json";
-const nodeRequire = createRequire(import.meta.url);
-const FS_MODULE = "node:" + "fs";
 
 interface BootstrapConfig {
   version: number;
   dataRoot?: string;
   updatedAt?: number;
-}
-
-function fs(): typeof Fs {
-  return nodeRequire(FS_MODULE) as typeof Fs;
 }
 
 /** Default data root: ~/.markartland. */
@@ -31,9 +24,9 @@ export function bootstrapConfigPath(): string {
 
 function readBootstrapDataRoot(): string | null {
   const file = bootstrapConfigPath();
-  if (!fs().existsSync(file)) return null;
+  if (!existsSync(file)) return null;
   try {
-    const parsed = JSON.parse(fs().readFileSync(file, "utf8")) as BootstrapConfig;
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as BootstrapConfig;
     return typeof parsed.dataRoot === "string" && parsed.dataRoot.trim()
       ? parsed.dataRoot.trim()
       : null;
@@ -45,8 +38,8 @@ function readBootstrapDataRoot(): string | null {
 export function writeBootstrapDataRoot(root: string): string {
   const dataRootPath = resolve(root);
   const file = bootstrapConfigPath();
-  fs().mkdirSync(dirname(file), { recursive: true });
-  fs().writeFileSync(
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(
     file,
     JSON.stringify({ version: 1, dataRoot: dataRootPath, updatedAt: Date.now() }, null, 2),
     "utf8",
