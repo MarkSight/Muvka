@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { BrowserWindow, Menu, app, nativeImage, shell } from "electron";
+import { configureDesktopAppIdentity } from "./appIdentity";
 import { resolveAppIconPath } from "./icon";
 import { packagedServerCommand } from "./serverCommand";
 
@@ -16,6 +17,8 @@ const DEV = !app.isPackaged;
 
 let server: ChildProcess | null = null;
 let serverError = "";
+
+configureDesktopAppIdentity(app);
 
 function appIcon() {
   const iconPath = resolveAppIconPath({
