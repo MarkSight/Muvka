@@ -1340,12 +1340,16 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
     const db = makeTrackFixture({ model: "generic-video::first-frame-default" });
     const center = new TaskCenter(db);
 
-    expect(() =>
+    try {
       enqueueObjectPromptGeneration(db, center, "prj_1", {
         target: { kind: "video_track", id: "trk_1" },
         mode: "generate",
-      }),
-    ).toThrowError(expect.objectContaining({ code: "video_track_first_frame_missing" }) as Error);
+      });
+      throw new Error("expected video_track_first_frame_missing");
+    } catch (error) {
+      expect(error).toBeInstanceOf(PromptGenerationError);
+      expect(error).toMatchObject({ code: "video_track_first_frame_missing" });
+    }
     expect(center.list("prj_1", ["pending", "running"])).toHaveLength(0);
   });
 
@@ -1390,12 +1394,16 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
       .run();
     const center = new TaskCenter(db);
 
-    expect(() =>
+    try {
       enqueueObjectPromptGeneration(db, center, "prj_1", {
         target: { kind: "video_track", id: "trk_1" },
         mode: "generate",
-      }),
-    ).toThrowError(expect.objectContaining({ code: "video_track_keyframes_missing" }) as Error);
+      });
+      throw new Error("expected video_track_keyframes_missing");
+    } catch (error) {
+      expect(error).toBeInstanceOf(PromptGenerationError);
+      expect(error).toMatchObject({ code: "video_track_keyframes_missing" });
+    }
   });
 
   it("入队后首帧图片被删除时，worker 起跑重查同一闭包并拒绝执行", async () => {

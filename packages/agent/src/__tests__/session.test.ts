@@ -3640,4 +3640,48 @@ describe("regression: 技能注入生命周期不稳定（20260701-提示词与�
       ),
     ).toBe(false);
   });
+
+  it("同一轮内第二个 inject 技能激活被拒绝后，下一轮普通对话不受残留影响", async () => {
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "story-skeleton", task: "build skeleton" },
+          },
+          {
+            id: "c2",
+            name: "invoke_skill",
+            arguments: { skill_name: "director-plan", task: "build plan" },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "done", toolCalls: [], usage: noUsage },
+      { text: "next turn answer", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skeletonSkill, planSkill]),
+      state: fakeState(),
+    });
+
+    await session.send("skeleton and plan");
+    await session.send("anything else");
+
+    const skillInstructionsAcrossTurns = session.history.filter(
+      (message) =>
+        message.content.includes("SKELETON INSTRUCTIONS") ||
+        message.content.includes("DIRECTOR PLAN INSTRUCTIONS"),
+    );
+    expect(skillInstructionsAcrossTurns).toHaveLength(1);
+    const lastAssistant = session.history[session.history.length - 1];
+    expect(lastAssistant?.content).toBe("next turn answer");
+  });
 });
