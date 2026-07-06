@@ -180,6 +180,12 @@ interface UserQuestionData {
   };
 }
 
+interface RecentSyncEntry {
+  toolName: string;
+  changes: ProjectChange[];
+  ts: number;
+}
+
 export interface AgentSurfaceContext {
   stage: string;
   route?: string;
@@ -289,6 +295,14 @@ function ChatSession({
   const [turn, setTurn] = useState<AgentTurn | null>(initialTurn);
   const localTurnStartedRevisionRef = useRef<number | null>(null);
   const [submissionError, setSubmissionError] = useState<Error | null>(null);
+  // A3: recent data-sync events with tool name, so StepsBlock can show "Updated:
+  // X" chips next to the tool that triggered the change. Transient — cleared
+  // after a short TTL so historical tool rounds don't accumulate stale chips.
+  const [recentSyncs, setRecentSyncs] = useState<RecentSyncEntry[]>([]);
+  // E1: distinguish "resuming an in-flight turn" from "freshly submitted" so the
+  // status line can say "Resuming conversation…" instead of the generic
+  // "Thinking…". Cleared once the first chunk arrives.
+  const [resuming, setResuming] = useState(false);
   // Per-chat text-model override, persisted per project. Empty = the project's
   // default text model (resolved server-side). Changing it mid-chat applies to
   // every subsequent turn.
@@ -348,6 +362,17 @@ function ChatSession({
       if (dataPart.type === "data-sync") {
         const changes = syncChangesFromData(dataPart.data);
         invalidatePageData(changes && changes.length > 0 ? changes : undefined);
+        // A3: record the tool→changes mapping so StepsBlock can visualize
+        // "agent changed X" next to the responsible tool call.
+        const toolName = syncToolNameFromData(dataPart.data);
+        if (toolName && changes && changes.length > 0) {
+          const entry: RecentSyncEntry = {
+            toolName,
+            changes: changes.slice(0, 3),
+            ts: Date.now(),
+          };
+          setRecentSyncs((prev) => [...prev.slice(-7), entry]);
+        }
       } else if (dataPart.type === "data-user_question") {
         const question = questionFromData(dataPart.data);
         if (question) setPendingQuestion(question);
@@ -459,8 +484,19 @@ function ChatSession({
   useEffect(() => {
     if (resumedRef.current || !remoteActive || localStreaming) return;
     resumedRef.current = true;
+    setResuming(true);
     resumeStream();
   }, [remoteActive, localStreaming, resumeStream]);
+
+  // E1: clear resuming once chunks start arriving (status flips to streaming) or
+  // the turn ends. The "Thinking…" vs "Resuming…" distinction is only meaningful
+  // in the brief window before the first chunk.
+  useEffect(() => {
+    if (!resuming) return;
+    if (status === "streaming" || status === "error" || !streaming) {
+      setResuming(false);
+    }
+  }, [resuming, status, streaming]);
 
   // Notify the parent so the history query can skip its polling interval
   // while we already have a live stream open.
@@ -569,12 +605,16 @@ function ChatSession({
             message={message}
             isLast={i === messages.length - 1}
             streaming={streaming}
+            recentSyncs={recentSyncs}
           />
         ))}
         {thinking && (
-          <div className="flex items-center gap-2 text-xs text-zinc-500">
+          <div
+            className="flex items-center gap-2 text-xs text-zinc-500"
+            data-agent-status={resuming ? "resuming" : "thinking"}
+          >
             <Loader2 size={14} className="animate-spin text-accent" />
-            {t.thinking}
+            {resuming ? t.resumingConversation : t.thinking}
           </div>
         )}
         {!streaming && turn && turn.state !== "running" && <TurnStatus turn={turn} />}
@@ -631,6 +671,13 @@ function syncChangesFromData(value: unknown): ProjectChange[] | null {
   return Array.isArray(item.changes)
     ? item.changes.filter((change): change is ProjectChange => isProjectChange(change))
     : [];
+}
+
+/** Extract the tool name that triggered a `data-sync` event, if present. */
+function syncToolNameFromData(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as { tool?: unknown };
+  return typeof item.tool === "string" ? item.tool : null;
 }
 
 function isProjectChange(value: unknown): value is ProjectChange {
@@ -700,10 +747,12 @@ function MessageView({
   message,
   isLast,
   streaming,
+  recentSyncs,
 }: {
   message: UIMessage;
   isLast: boolean;
   streaming: boolean;
+  recentSyncs: RecentSyncEntry[];
 }) {
   if (message.role === "user") {
     const text = message.parts
@@ -758,6 +807,7 @@ function MessageView({
               key={`steps-${message.id}-${i}`}
               parts={group.parts}
               live={live && lastGroup}
+              recentSyncs={recentSyncs}
             />
           );
         }
@@ -830,7 +880,15 @@ function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
 }
 
 /** Folded intermediate execution steps (tool rounds). */
-function StepsBlock({ parts, live }: { parts: AgentMessagePart[]; live: boolean }) {
+function StepsBlock({
+  parts,
+  live,
+  recentSyncs,
+}: {
+  parts: AgentMessagePart[];
+  live: boolean;
+  recentSyncs: RecentSyncEntry[];
+}) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const invocations = parts.filter(
@@ -838,6 +896,16 @@ function StepsBlock({ parts, live }: { parts: AgentMessagePart[]; live: boolean 
   );
   const running = invocations.some(
     (p) => p.state !== "output-available" && p.state !== "output-error",
+  );
+  // A3: match completed tool calls to recent data-sync events by toolName.
+  // Same-name tool calls in one turn all get the chip — precise toolCallId
+  // matching is a batch-2 backend change (data-sync today carries only the
+  // tool name, not the call id).
+  const completedToolNames = new Set(
+    invocations.filter((inv) => inv.state === "output-available").map((inv) => inv.toolName),
+  );
+  const relevantSyncs = recentSyncs.filter(
+    (sync) => completedToolNames.has(sync.toolName) && Date.now() - sync.ts < 60_000,
   );
   return (
     <div className="rounded-md border border-edge bg-surface/40">
@@ -855,42 +923,68 @@ function StepsBlock({ parts, live }: { parts: AgentMessagePart[]; live: boolean 
         )}
         <Wrench size={11} />
         {t.steps} ({invocations.length})
+        {relevantSyncs.length > 0 && (
+          <span
+            className="ml-1 inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300"
+            data-sync-chip
+            data-sync-count={relevantSyncs.length}
+          >
+            {t.updatedByTool}: {relevantSyncs.length}
+          </span>
+        )}
       </button>
       {open && (
         <div className="space-y-1 border-t border-edge px-2 py-1.5">
-          {invocations.map((inv) => (
-            <div key={inv.toolCallId} className="text-xs" data-tool-call-id={inv.toolCallId}>
-              <div className="flex items-center gap-1.5 text-zinc-300">
-                {inv.state !== "output-available" && inv.state !== "output-error" && (
-                  <Loader2 size={10} className="animate-spin text-accent" />
+          {invocations.map((inv) => {
+            const syncForTool = relevantSyncs.find((sync) => sync.toolName === inv.toolName);
+            return (
+              <div key={inv.toolCallId} className="text-xs" data-tool-call-id={inv.toolCallId}>
+                <div className="flex items-center gap-1.5 text-zinc-300">
+                  {inv.state !== "output-available" && inv.state !== "output-error" && (
+                    <Loader2 size={10} className="animate-spin text-accent" />
+                  )}
+                  {inv.state === "output-error" && <span className="text-red-400">✕</span>}
+                  <span className="font-mono">{inv.toolName}</span>
+                  <span className="text-[10px] text-zinc-500">{inv.state}</span>
+                  {syncForTool && (
+                    <span
+                      className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] text-emerald-300"
+                      data-sync-chip-tool={inv.toolName}
+                      title={syncForTool.changes
+                        .map(
+                          (change) =>
+                            `${change.domain}${change.objectId ? `:${change.objectId}` : ""}`,
+                        )
+                        .join(", ")}
+                    >
+                      {t.updatedByTool}
+                    </span>
+                  )}
+                </div>
+                <div className="truncate font-mono text-[10px] text-zinc-600">
+                  {JSON.stringify(inv.input)}
+                </div>
+                {inv.state === "output-available" && inv.output != null && (
+                  <div className="mt-0.5 border-l border-edge pl-1.5 font-mono text-[10px] text-zinc-400">
+                    <span className="text-zinc-500">{t.toolOutput}: </span>
+                    {truncateForUi(inv.output)}
+                  </div>
                 )}
-                {inv.state === "output-error" && <span className="text-red-400">✕</span>}
-                <span className="font-mono">{inv.toolName}</span>
-                <span className="text-[10px] text-zinc-500">{inv.state}</span>
+                {inv.state === "output-error" && (
+                  <div
+                    className="mt-0.5 border-l border-red-500/40 pl-1.5 font-mono text-[10px] text-red-300"
+                    data-tool-error
+                  >
+                    <span className="text-red-400">{t.toolError}: </span>
+                    {inv.state === "output-error" &&
+                    (inv as { errorText?: unknown }).errorText != null
+                      ? truncateForUi((inv as { errorText: unknown }).errorText)
+                      : t.invalidToolCall}
+                  </div>
+                )}
               </div>
-              <div className="truncate font-mono text-[10px] text-zinc-600">
-                {JSON.stringify(inv.input)}
-              </div>
-              {inv.state === "output-available" && inv.output != null && (
-                <div className="mt-0.5 border-l border-edge pl-1.5 font-mono text-[10px] text-zinc-400">
-                  <span className="text-zinc-500">{t.toolOutput}: </span>
-                  {truncateForUi(inv.output)}
-                </div>
-              )}
-              {inv.state === "output-error" && (
-                <div
-                  className="mt-0.5 border-l border-red-500/40 pl-1.5 font-mono text-[10px] text-red-300"
-                  data-tool-error
-                >
-                  <span className="text-red-400">{t.toolError}: </span>
-                  {inv.state === "output-error" &&
-                  (inv as { errorText?: unknown }).errorText != null
-                    ? truncateForUi((inv as { errorText: unknown }).errorText)
-                    : t.invalidToolCall}
-                </div>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -906,50 +1000,136 @@ function truncateForUi(value: unknown): string {
 function ApprovalCard({ data }: { data: AgentApprovalUiData }) {
   const { t } = useI18n();
   const requested = data.status === "requested";
+  const isTerminal = data.status !== "requested";
   const statusLabel = approvalStatusLabel(t, data.status);
+  const [expanded, setExpanded] = useState(!isTerminal);
+  const remaining = useApprovalCountdown(requested ? data.expiresAt : undefined);
+
+  const terminalChip = isTerminal ? (
+    <button
+      type="button"
+      onClick={() => setExpanded((prev) => !prev)}
+      className="inline-flex items-center gap-1.5 rounded border border-edge bg-surface/60 px-1.5 py-0.5 text-[11px] text-zinc-300 hover:bg-surface"
+      data-approval-toggle="expand"
+      aria-expanded={expanded}
+    >
+      {data.status === "approved" && <span className="text-emerald-400">✓</span>}
+      {data.status === "denied" && <span className="text-red-400">✗</span>}
+      {(data.status === "expired" || data.status === "invalidated") && (
+        <span className="text-zinc-500">⌛</span>
+      )}
+      <span className="font-mono">{data.toolName}</span>
+      <span className="text-zinc-500">
+        {expanded ? t.approvalCollapseDetails : t.approvalExpandDetails}
+      </span>
+    </button>
+  ) : null;
+
   return (
     <div
       className="rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-sm"
       data-approval-request-id={data.requestId}
       data-approval-status={data.status}
     >
-      <div className="mb-1 flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium uppercase text-amber-300">{t.approvalRequested}</span>
-        <span className="rounded border border-amber-500/30 px-1.5 py-0.5 font-mono text-[11px] text-amber-100">
-          {data.toolName}
-        </span>
-      </div>
-      <p className="text-xs text-zinc-300">
-        {t.approvalToolLabel}: <span className="font-mono">{data.toolCallId}</span>
-      </p>
-      <p className="mt-1 text-xs text-zinc-400">{statusLabel}</p>
-      {data.expiresAt && requested && (
-        <p className="mt-1 text-[11px] text-zinc-500">
-          {t.state_expired}: {new Date(data.expiresAt).toLocaleString()}
-        </p>
+      {isTerminal ? (
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] uppercase tracking-wide text-zinc-500">
+            {t.approvalTerminalLabel}
+          </span>
+          {terminalChip}
+        </div>
+      ) : (
+        <>
+          <div className="mb-1 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium uppercase text-amber-300">
+              {t.approvalRequested}
+            </span>
+            <span className="rounded border border-amber-500/30 px-1.5 py-0.5 font-mono text-[11px] text-amber-100">
+              {data.toolName}
+            </span>
+          </div>
+          <p className="text-xs text-zinc-300">
+            {t.approvalToolLabel}: <span className="font-mono">{data.toolCallId}</span>
+          </p>
+          <p className="mt-1 text-xs text-zinc-400">{statusLabel}</p>
+          {data.expiresAt && requested && (
+            <p
+              className={`mt-1 text-[11px] ${
+                remaining && remaining < 30 ? "animate-pulse text-red-400" : "text-zinc-500"
+              }`}
+              data-approval-countdown={remaining ?? null}
+            >
+              {remaining != null && remaining < 30 ? t.approvalExpiringSoon : t.approvalExpiresIn}{" "}
+              {formatCountdown(remaining)}
+            </p>
+          )}
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              data-approval-action="approve"
+              data-approval-value={approvalActionValue(data, "approve")}
+              disabled={!requested}
+              className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-xs text-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {t.approvalApprove}
+            </button>
+            <button
+              type="button"
+              data-approval-action="deny"
+              data-approval-value={approvalActionValue(data, "deny")}
+              disabled={!requested}
+              className="rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-xs text-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {t.approvalDeny}
+            </button>
+          </div>
+        </>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          data-approval-action="approve"
-          data-approval-value={approvalActionValue(data, "approve")}
-          disabled={!requested}
-          className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-xs text-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {t.approvalApprove}
-        </button>
-        <button
-          type="button"
-          data-approval-action="deny"
-          data-approval-value={approvalActionValue(data, "deny")}
-          disabled={!requested}
-          className="rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-xs text-red-100 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {t.approvalDeny}
-        </button>
-      </div>
+      {isTerminal && expanded && (
+        <div className="mt-1.5 space-y-1 border-t border-edge pt-1.5 text-xs text-zinc-400">
+          <p>
+            {t.approvalToolLabel}: <span className="font-mono">{data.toolCallId}</span>
+          </p>
+          <p>{statusLabel}</p>
+          {data.reason && (
+            <p className="text-zinc-500" data-approval-reason>
+              {t.approvalReason}: <span className="text-zinc-300">{data.reason}</span>
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+function useApprovalCountdown(expiresAt?: string): number | null {
+  const [remaining, setRemaining] = useState<number | null>(() => computeRemaining(expiresAt));
+  useEffect(() => {
+    if (!expiresAt) return;
+    setRemaining(computeRemaining(expiresAt));
+    const timer = setInterval(() => {
+      const next = computeRemaining(expiresAt);
+      setRemaining(next);
+      if (next == null || next <= 0) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [expiresAt]);
+  return remaining;
+}
+
+function computeRemaining(expiresAt?: string): number | null {
+  if (!expiresAt) return null;
+  const target = new Date(expiresAt).getTime();
+  if (Number.isNaN(target)) return null;
+  return Math.max(0, Math.floor((target - Date.now()) / 1000));
+}
+
+function formatCountdown(seconds: number | null): string {
+  if (seconds == null) return "";
+  if (seconds <= 0) return "0s";
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
 function approvalStatusLabel(
@@ -975,21 +1155,42 @@ function UserQuestionCard({
   /** Called when the user prefers to type a free-form reply instead. */
   onDismiss: () => void;
 }) {
+  const { t } = useI18n();
+  // E2: when the user clicks a choice, briefly show "Selected: X" before the
+  // answer is submitted — so the click registers visually even if the turn
+  // takes a moment to start. The submit still happens immediately; the highlight
+  // is purely feedback.
+  const [selected, setSelected] = useState<string | null>(null);
   return (
     <div className="rounded-md border border-accent/40 bg-accent/10 px-3 py-2">
       <p className="mb-2 text-sm text-zinc-100">{question.question}</p>
       <div className="flex flex-wrap gap-1.5">
         {question.choices.length > 0 ? (
-          question.choices.map((choice) => (
-            <button
-              key={`${question.id}:${choice.value}`}
-              type="button"
-              className="rounded-md border border-accent/40 bg-accent/20 px-2 py-1 text-xs text-white hover:bg-accent/30"
-              onClick={() => onAnswer(choice.value)}
-            >
-              {choice.label}
-            </button>
-          ))
+          question.choices.map((choice) => {
+            const isSelected = selected === choice.value;
+            return (
+              <button
+                key={`${question.id}:${choice.value}`}
+                type="button"
+                className={`rounded-md border px-2 py-1 text-xs text-white transition-colors ${
+                  isSelected
+                    ? "border-accent bg-accent text-white"
+                    : "border-accent/40 bg-accent/20 hover:bg-accent/30"
+                }`}
+                data-choice-selected={isSelected ? "true" : undefined}
+                data-choice-value={choice.value}
+                onClick={() => {
+                  if (isSelected) return;
+                  setSelected(choice.value);
+                  // Brief visual confirmation before the answer flows up.
+                  window.setTimeout(() => onAnswer(choice.value), 250);
+                }}
+              >
+                {isSelected ? `${t.selectedChoice}: ` : ""}
+                {choice.label}
+              </button>
+            );
+          })
         ) : (
           // No pre-set choices: let the user type their own answer.
           // Dismissing the card focuses the textarea so they can reply freely.
@@ -1024,6 +1225,11 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
     let tokens = 0;
     let cost = 0;
     let hits = 0;
+    let totalTurns = 0;
+    let prompt = 0;
+    let completion = 0;
+    let cacheRead = 0;
+    let cacheWrite = 0;
     for (const message of messages) {
       const usages = (message.metadata as { usages?: unknown[] } | undefined)?.usages ?? [];
       for (const ann of usages) {
@@ -1031,24 +1237,77 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
         if (u?.type !== "usage") continue;
         tokens += u.totalTokens ?? 0;
         cost += u.costUsd ?? 0;
-        hits += u.cacheHit ? 1 : 0;
+        if (u.cacheHit) hits += 1;
+        totalTurns += 1;
+        prompt += u.promptTokens ?? 0;
+        completion += u.completionTokens ?? 0;
+        cacheRead += u.cacheReadTokens ?? 0;
+        cacheWrite += u.cacheWriteTokens ?? 0;
       }
     }
-    return { tokens, cost, hits };
+    return { tokens, cost, hits, totalTurns, prompt, completion, cacheRead, cacheWrite };
+  }, [messages]);
+
+  // Per-turn usage: the last assistant message's usage annotation.
+  const perTurn = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const msg = messages[i];
+      if (!msg) continue;
+      if (msg.role !== "assistant") continue;
+      const usages = (msg.metadata as { usages?: unknown[] } | undefined)?.usages ?? [];
+      const last = usages[usages.length - 1] as Partial<UsageAnnotation> | undefined;
+      if (last?.type === "usage") {
+        return {
+          tokens: last.totalTokens ?? 0,
+          cost: last.costUsd ?? 0,
+          cacheHit: !!last.cacheHit,
+          prompt: last.promptTokens ?? 0,
+          completion: last.completionTokens ?? 0,
+          cacheRead: last.cacheReadTokens ?? 0,
+          cacheWrite: last.cacheWriteTokens ?? 0,
+        };
+      }
+    }
+    return null;
   }, [messages]);
 
   const totals = summary.data?.summary.totals;
+  const cacheRatio =
+    session.totalTurns > 0 ? Math.round((session.hits / session.totalTurns) * 100) : 0;
+  const breakdownTitle = [
+    `${t.usageBreakdownPrompt}: ${formatTokens(session.prompt)}`,
+    `${t.usageBreakdownCompletion}: ${formatTokens(session.completion)}`,
+    `${t.usageBreakdownCacheRead}: ${formatTokens(session.cacheRead)}`,
+    `${t.usageBreakdownCacheWrite}: ${formatTokens(session.cacheWrite)}`,
+  ].join("\n");
+  const perTurnTitle = perTurn
+    ? [
+        `${t.usageBreakdownPrompt}: ${formatTokens(perTurn.prompt)}`,
+        `${t.usageBreakdownCompletion}: ${formatTokens(perTurn.completion)}`,
+        `${t.usageBreakdownCacheRead}: ${formatTokens(perTurn.cacheRead)}`,
+        `${t.usageBreakdownCacheWrite}: ${formatTokens(perTurn.cacheWrite)}`,
+      ].join("\n")
+    : "";
+
   return (
     <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap text-[11px] leading-8 text-zinc-500">
       <span className="shrink-0" title={t.cacheHits}>
         ⚡ {t.cacheHits}: {totals?.cacheHits ?? session.hits}
       </span>
-      <span className="shrink-0" title={t.tokens}>
+      <span className="shrink-0" title={t.cacheHitRatio} data-cache-hit-ratio={cacheRatio}>
+        ◳ {t.cacheHitRatio}: {cacheRatio}%
+      </span>
+      <span className="shrink-0" title={breakdownTitle} data-usage-breakdown="session">
         ◌ {t.tokens}: {formatTokens(totals?.totalTokens ?? session.tokens)}
       </span>
       <span className="shrink-0" title={t.estCost}>
         $ {t.estCost}: {formatCost(totals?.costUsd ?? session.cost)}
       </span>
+      {perTurn && (
+        <span className="shrink-0" title={perTurnTitle} data-usage-per-turn>
+          ↻ {t.perTurnUsage}: {formatTokens(perTurn.tokens)} · {formatCost(perTurn.cost)}
+        </span>
+      )}
     </div>
   );
 }

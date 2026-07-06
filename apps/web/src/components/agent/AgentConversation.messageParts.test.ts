@@ -158,3 +158,190 @@ describe("AgentConversation dynamic tool message parts", () => {
     }
   });
 });
+
+describe("AgentConversation approval countdown (C1)", () => {
+  it("renders a live countdown to expiresAt with expiring-soon styling under 30s", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("useApprovalCountdown");
+    expect(source).toContain("computeRemaining");
+    expect(source).toContain("formatCountdown");
+    expect(source).toContain("data-approval-countdown");
+    expect(source).toContain("approvalExpiringSoon");
+    expect(source).toContain("animate-pulse");
+  });
+
+  it("keeps approval countdown copy available in English Chinese and Japanese", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.approvalExpiresIn).toBeTruthy();
+      expect(dict.approvalExpiringSoon).toBeTruthy();
+    }
+  });
+});
+
+describe("AgentConversation approval reason (C2)", () => {
+  it("renders the reason field on terminal approval cards", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("data-approval-reason");
+    expect(source).toContain("approvalReason");
+    expect(source).toContain("data.reason");
+  });
+
+  it("keeps approval reason copy available in English Chinese and Japanese", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.approvalReason).toBeTruthy();
+    }
+  });
+});
+
+describe("AgentConversation terminal approval collapse (C3)", () => {
+  it("folds terminal approval cards into a chip with expand toggle", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("approvalTerminalLabel");
+    expect(source).toContain("approvalExpandDetails");
+    expect(source).toContain("approvalCollapseDetails");
+    expect(source).toContain('data-approval-toggle="expand"');
+    expect(source).toContain("isTerminal");
+  });
+
+  it("keeps terminal approval collapse copy available in English Chinese and Japanese", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.approvalTerminalLabel).toBeTruthy();
+      expect(dict.approvalExpandDetails).toBeTruthy();
+      expect(dict.approvalCollapseDetails).toBeTruthy();
+    }
+  });
+});
+
+describe("AgentConversation usage breakdown tooltip (D1)", () => {
+  it("attaches a breakdown title with prompt/completion/cache split", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain('data-usage-breakdown="session"');
+    expect(source).toContain("usageBreakdownPrompt");
+    expect(source).toContain("usageBreakdownCompletion");
+    expect(source).toContain("usageBreakdownCacheRead");
+    expect(source).toContain("usageBreakdownCacheWrite");
+  });
+
+  it("keeps usage breakdown copy available in English Chinese and Japanese", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.usageBreakdownPrompt).toBeTruthy();
+      expect(dict.usageBreakdownCompletion).toBeTruthy();
+      expect(dict.usageBreakdownCacheRead).toBeTruthy();
+      expect(dict.usageBreakdownCacheWrite).toBeTruthy();
+    }
+  });
+});
+
+describe("AgentConversation per-turn usage (D2)", () => {
+  it("renders a per-turn usage chip from the last assistant message metadata", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("data-usage-per-turn");
+    expect(source).toContain("perTurnUsage");
+    expect(source).toContain("perTurn");
+  });
+
+  it("keeps per-turn usage copy available in English Chinese and Japanese", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.perTurnUsage).toBeTruthy();
+    }
+  });
+});
+
+describe("AgentConversation cache hit ratio (D3)", () => {
+  it("renders a cache hit ratio percentage derived from usages", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("data-cache-hit-ratio");
+    expect(source).toContain("cacheHitRatio");
+    expect(source).toContain("cacheRatio");
+  });
+
+  it("keeps cache hit ratio copy available in English Chinese and Japanese", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.cacheHitRatio).toBeTruthy();
+    }
+  });
+});
+
+describe("AgentConversation data-sync visual feedback (A3)", () => {
+  it("renders an 'updated' chip on StepsBlock when a data-sync matches a tool name", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("RecentSyncEntry");
+    expect(source).toContain("recentSyncs");
+    expect(source).toContain("syncToolNameFromData");
+    expect(source).toContain("data-sync-chip");
+    expect(source).toContain("updatedByTool");
+  });
+
+  it("keeps updated-by-tool copy available in English Chinese and Japanese", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.updatedByTool).toBeTruthy();
+    }
+  });
+});
+
+describe("AgentConversation resume stream feedback (E1)", () => {
+  it("shows 'Resuming conversation…' instead of 'Thinking…' while re-attaching", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("resuming");
+    expect(source).toContain("setResuming");
+    expect(source).toContain("resumingConversation");
+    expect(source).toContain('data-agent-status={resuming ? "resuming" : "thinking"}');
+  });
+
+  it("keeps resume conversation copy available in English Chinese and Japanese", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.resumingConversation).toBeTruthy();
+    }
+  });
+});
+
+describe("AgentConversation user question selected feedback (E2)", () => {
+  it("highlights the selected choice and shows 'Selected' prefix before submit", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("data-choice-selected");
+    expect(source).toContain("selectedChoice");
+    expect(source).toContain("isSelected");
+  });
+
+  it("keeps selected choice copy available in English Chinese and Japanese", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.selectedChoice).toBeTruthy();
+    }
+  });
+});
