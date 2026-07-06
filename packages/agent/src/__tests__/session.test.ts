@@ -1575,6 +1575,79 @@ describe("AgentSession", () => {
     expect(session.history.find((message) => message.role === "tool")?.content).toBe("null");
   });
 
+  it("A1: forwards response.performance onto the usage SessionEvent", async () => {
+    const llm = new FakeLlm([
+      {
+        text: "done",
+        toolCalls: [],
+        usage: noUsage,
+        performance: { stepDurationMs: 320, toolDurationMs: 0, timeToFirstOutputMs: 180 },
+      },
+    ]);
+    const events: SessionEvent[] = [];
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      onEvent: (event) => events.push(event),
+    });
+    await session.send("hello");
+    const usage = events.find(
+      (e): e is Extract<SessionEvent, { type: "usage" }> => e.type === "usage",
+    );
+    expect(usage).toBeTruthy();
+    expect(usage?.performance).toEqual({
+      stepDurationMs: 320,
+      toolDurationMs: 0,
+      timeToFirstOutputMs: 180,
+    });
+  });
+
+  it("A2: emits startedAtMs on tool_call and durationMs on tool_result", async () => {
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "quick_tool",
+      description: "Returns immediately",
+      parameters: z.object({}),
+      execute: async () => "ok",
+    });
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [{ id: "tc1", name: "quick_tool", arguments: {} }],
+        usage: noUsage,
+      },
+      { text: "done", toolCalls: [], usage: noUsage },
+    ]);
+    const events: SessionEvent[] = [];
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: registry,
+      skills: fakeSkills([]),
+      state: fakeState(),
+      onEvent: (event) => events.push(event),
+    });
+    await session.send("run tool");
+    const toolCall = events.find(
+      (e): e is Extract<SessionEvent, { type: "tool_call" }> => e.type === "tool_call",
+    );
+    const toolResult = events.find(
+      (e): e is Extract<SessionEvent, { type: "tool_result" }> => e.type === "tool_result",
+    );
+    expect(toolCall).toBeTruthy();
+    expect(toolResult).toBeTruthy();
+    expect(typeof toolCall?.startedAtMs).toBe("number");
+    expect(typeof toolResult?.durationMs).toBe("number");
+    expect(toolResult?.durationMs).toBeGreaterThanOrEqual(0);
+  });
+
   it("funnels every assistant message through captureStructured", async () => {
     const captured: string[] = [];
     const state: ProjectStateAccess = {

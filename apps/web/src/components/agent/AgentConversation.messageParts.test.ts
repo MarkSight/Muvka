@@ -139,6 +139,118 @@ describe("AgentConversation dynamic tool message parts", () => {
     expect(source).toContain("text-red-300");
   });
 
+  it("B2: StepsBlock color-codes tool errors by errorCode (unknown_tool=amber, invalid_tool_context=red, other=orange)", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain('errorCode === "unknown_tool"');
+    expect(source).toContain('errorCode === "invalid_tool_context"');
+    expect(source).toContain("border-amber-500/40");
+    expect(source).toContain("border-red-500/50");
+    expect(source).toContain("border-orange-500/40");
+    expect(source).toContain("data-tool-error-code-chip");
+    expect(source).toContain("errorCodeChipLabel");
+  });
+
+  it("B2: errorCodeChipLabel maps known error codes to short display labels", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain('case "invalid_tool_context":');
+    expect(source).toContain('return "invalid_context";');
+    expect(source).toContain('case "unknown_tool":');
+    expect(source).toContain('case "provider_error":');
+    expect(source).toContain('case "cancelled":');
+    expect(source).toContain('case "timeout":');
+  });
+
+  it("B2: StepsBlock receives toolErrorCodes prop and looks up by toolCallId", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("toolErrorCodes: Record<string, string>");
+    expect(source).toContain("toolErrorCodes[inv.toolCallId]");
+  });
+
+  it("B2: AgentConversation maps data-tool_error data parts to toolErrorCodes state", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain('"data-tool_error"');
+    expect(source).toContain("setToolErrorCodes");
+    expect(source).toContain("data-tool_error");
+  });
+
+  it("A2: AgentConversation maps data-tool_timing data parts to toolTimings state", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain('"data-tool_timing"');
+    expect(source).toContain("setToolTimings");
+    expect(source).toContain("data-tool-timing-chip");
+    expect(source).toContain("formatDurationMs");
+  });
+
+  it("A2: StepsBlock receives toolTimings prop and renders per-tool duration chip", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("toolTimings: Record<string, number>");
+    expect(source).toContain("toolTimings[inv.toolCallId]");
+    expect(source).toContain("data-tool-duration");
+  });
+
+  it("A2: formatDurationMs formats milliseconds into human-readable strings", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("function formatDurationMs");
+    expect(source).toContain("ms < 1000");
+    expect(source).toContain("seconds < 60");
+  });
+
+  it("A1: UsageStrip displays performance metadata (TTFT, model time, tool time)", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("data-usage-performance");
+    expect(source).toContain("perTurn?.performance");
+    expect(source).toContain("data-step-duration");
+    expect(source).toContain("data-tool-duration");
+    expect(source).toContain("data-ttfo");
+    expect(source).toContain("t.performanceMetrics");
+    expect(source).toContain("t.performanceModel");
+    expect(source).toContain("t.performanceTools");
+  });
+
+  it("A1: UsageAnnotation interface includes optional performance field", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain("performance?:");
+    expect(source).toContain("stepDurationMs: number");
+    expect(source).toContain("toolDurationMs: number");
+    expect(source).toContain("timeToFirstOutputMs: number | null");
+  });
+
   it("truncateForUi truncates output longer than 500 characters for UI display", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),

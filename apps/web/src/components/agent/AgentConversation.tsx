@@ -69,6 +69,11 @@ interface UsageAnnotation {
   totalTokens: number;
   cacheHit: boolean;
   costUsd: number | null;
+  performance?: {
+    stepDurationMs: number;
+    toolDurationMs: number;
+    timeToFirstOutputMs: number | null;
+  };
 }
 
 interface HistoryAttachment {
@@ -154,6 +159,8 @@ interface AgentTurn {
   startedAt: number;
   finishedAt?: number;
   error?: string;
+  /** Stable error code from `normalizeSdkErrorCode` — distinguishes cancelled/timeout/unknown_tool/provider_error/unknown. */
+  errorCode?: string;
 }
 
 type UIPartLike =
@@ -299,6 +306,13 @@ function ChatSession({
   // X" chips next to the tool that triggered the change. Transient — cleared
   // after a short TTL so historical tool rounds don't accumulate stale chips.
   const [recentSyncs, setRecentSyncs] = useState<RecentSyncEntry[]>([]);
+  // B2: per-toolCallId error code extracted from `data-tool_error` data parts,
+  // so StepsBlock can color-code failures (invalid_tool_context vs unknown_tool
+  // vs provider_error) without parsing the possibly-truncated tool output.
+  const [toolErrorCodes, setToolErrorCodes] = useState<Record<string, string>>({});
+  // A2: per-toolCallId duration from `data-tool_timing` data parts, so StepsBlock
+  // can show how long each tool took without relying on a wall clock.
+  const [toolTimings, setToolTimings] = useState<Record<string, number>>({});
   // E1: distinguish "resuming an in-flight turn" from "freshly submitted" so the
   // status line can say "Resuming conversation…" instead of the generic
   // "Thinking…". Cleared once the first chunk arrives.
@@ -376,6 +390,28 @@ function ChatSession({
       } else if (dataPart.type === "data-user_question") {
         const question = questionFromData(dataPart.data);
         if (question) setPendingQuestion(question);
+      } else if (dataPart.type === "data-tool_error") {
+        // B2: map toolCallId → stable error code for color-coded rendering.
+        const payload = dataPart.data as { toolCallId?: unknown; code?: unknown };
+        if (typeof payload.toolCallId === "string" && typeof payload.code === "string") {
+          setToolErrorCodes((prev) => ({
+            ...prev,
+            [payload.toolCallId as string]: payload.code as string,
+          }));
+        }
+      } else if (dataPart.type === "data-tool_timing") {
+        // A2: map toolCallId → durationMs for per-tool timing display.
+        const payload = dataPart.data as { toolCallId?: unknown; durationMs?: unknown };
+        if (
+          typeof payload.toolCallId === "string" &&
+          typeof payload.durationMs === "number" &&
+          Number.isFinite(payload.durationMs)
+        ) {
+          setToolTimings((prev) => ({
+            ...prev,
+            [payload.toolCallId as string]: payload.durationMs as number,
+          }));
+        }
       }
     },
     onFinish: () => {
@@ -606,6 +642,8 @@ function ChatSession({
             isLast={i === messages.length - 1}
             streaming={streaming}
             recentSyncs={recentSyncs}
+            toolErrorCodes={toolErrorCodes}
+            toolTimings={toolTimings}
           />
         ))}
         {thinking && (
@@ -726,6 +764,7 @@ function TurnStatus({ turn }: { turn: AgentTurn }) {
     interrupted: t.agentTurnInterrupted,
   }[turn.state];
   if (!label) return null;
+  const errorCodeLabel = turn.errorCode ? errorCodeChipLabel(turn.errorCode) : null;
   return (
     <div
       className={`rounded-md border px-2 py-1.5 text-xs ${
@@ -733,11 +772,40 @@ function TurnStatus({ turn }: { turn: AgentTurn }) {
           ? "border-red-900/60 bg-red-950/30 text-red-300"
           : "border-edge bg-surface/40 text-zinc-500"
       }`}
+      data-turn-state={turn.state}
+      data-turn-error-code={turn.errorCode ?? undefined}
     >
       {label}
+      {errorCodeLabel && (
+        <span
+          className="ml-1.5 inline-flex items-center gap-0.5 rounded border border-edge px-1 py-0.5 font-mono text-[10px]"
+          data-error-code-chip
+        >
+          {errorCodeLabel}
+        </span>
+      )}
       {turn.error ? `: ${turn.error}` : ""}
     </div>
   );
+}
+
+function errorCodeChipLabel(code: string): string {
+  switch (code) {
+    case "cancelled":
+      return "cancelled";
+    case "timeout":
+      return "timeout";
+    case "unknown_tool":
+      return "unknown_tool";
+    case "invalid_tool_context":
+      return "invalid_context";
+    case "provider_error":
+      return "provider_error";
+    case "unknown":
+      return "unknown";
+    default:
+      return code;
+  }
 }
 
 type UIPart = UIMessage["parts"][number];
@@ -748,11 +816,15 @@ function MessageView({
   isLast,
   streaming,
   recentSyncs,
+  toolErrorCodes,
+  toolTimings,
 }: {
   message: UIMessage;
   isLast: boolean;
   streaming: boolean;
   recentSyncs: RecentSyncEntry[];
+  toolErrorCodes: Record<string, string>;
+  toolTimings: Record<string, number>;
 }) {
   if (message.role === "user") {
     const text = message.parts
@@ -808,6 +880,8 @@ function MessageView({
               parts={group.parts}
               live={live && lastGroup}
               recentSyncs={recentSyncs}
+              toolErrorCodes={toolErrorCodes}
+              toolTimings={toolTimings}
             />
           );
         }
@@ -884,10 +958,14 @@ function StepsBlock({
   parts,
   live,
   recentSyncs,
+  toolErrorCodes,
+  toolTimings,
 }: {
   parts: AgentMessagePart[];
   live: boolean;
   recentSyncs: RecentSyncEntry[];
+  toolErrorCodes: Record<string, string>;
+  toolTimings: Record<string, number>;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -937,15 +1015,57 @@ function StepsBlock({
         <div className="space-y-1 border-t border-edge px-2 py-1.5">
           {invocations.map((inv) => {
             const syncForTool = relevantSyncs.find((sync) => sync.toolName === inv.toolName);
+            const errorCode = toolErrorCodes[inv.toolCallId];
+            const durationMs = toolTimings[inv.toolCallId];
+            const errorColorClass = errorCode
+              ? errorCode === "unknown_tool"
+                ? "border-amber-500/40 text-amber-300"
+                : errorCode === "invalid_tool_context"
+                  ? "border-red-500/50 text-red-300"
+                  : "border-orange-500/40 text-orange-300"
+              : "border-red-500/40 text-red-300";
+            const errorMarkerClass = errorCode
+              ? errorCode === "unknown_tool"
+                ? "text-amber-400"
+                : errorCode === "invalid_tool_context"
+                  ? "text-red-400"
+                  : "text-orange-400"
+              : "text-red-400";
             return (
               <div key={inv.toolCallId} className="text-xs" data-tool-call-id={inv.toolCallId}>
                 <div className="flex items-center gap-1.5 text-zinc-300">
                   {inv.state !== "output-available" && inv.state !== "output-error" && (
                     <Loader2 size={10} className="animate-spin text-accent" />
                   )}
-                  {inv.state === "output-error" && <span className="text-red-400">✕</span>}
+                  {inv.state === "output-error" && (
+                    <span
+                      className={errorMarkerClass}
+                      data-tool-error-marker={errorCode ?? "unknown"}
+                    >
+                      ✕
+                    </span>
+                  )}
                   <span className="font-mono">{inv.toolName}</span>
                   <span className="text-[10px] text-zinc-500">{inv.state}</span>
+                  {typeof durationMs === "number" && (
+                    <span
+                      className="inline-flex items-center gap-0.5 rounded bg-zinc-500/15 px-1 py-0.5 text-[9px] text-zinc-400"
+                      data-tool-duration={durationMs}
+                      data-tool-timing-chip
+                    >
+                      {formatDurationMs(durationMs)}
+                    </span>
+                  )}
+                  {errorCode && (
+                    <span
+                      className={`inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[9px] ${errorColorClass}`}
+                      data-tool-error-code={errorCode}
+                      data-tool-error-code-chip
+                      title={errorCode}
+                    >
+                      {errorCodeChipLabel(errorCode)}
+                    </span>
+                  )}
                   {syncForTool && (
                     <span
                       className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] text-emerald-300"
@@ -972,10 +1092,11 @@ function StepsBlock({
                 )}
                 {inv.state === "output-error" && (
                   <div
-                    className="mt-0.5 border-l border-red-500/40 pl-1.5 font-mono text-[10px] text-red-300"
+                    className={`mt-0.5 border-l pl-1.5 font-mono text-[10px] ${errorColorClass}`}
                     data-tool-error
+                    data-tool-error-code={errorCode ?? "unknown"}
                   >
-                    <span className="text-red-400">{t.toolError}: </span>
+                    <span className={errorMarkerClass}>{t.toolError}: </span>
                     {inv.state === "output-error" &&
                     (inv as { errorText?: unknown }).errorText != null
                       ? truncateForUi((inv as { errorText: unknown }).errorText)
@@ -995,6 +1116,16 @@ function truncateForUi(value: unknown): string {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   if (text.length > 500) return `${text.slice(0, 500)}…`;
   return text;
+}
+
+function formatDurationMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = Math.round(seconds % 60);
+  return `${minutes}m${remainder}s`;
 }
 
 function ApprovalCard({ data }: { data: AgentApprovalUiData }) {
@@ -1265,6 +1396,7 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
           completion: last.completionTokens ?? 0,
           cacheRead: last.cacheReadTokens ?? 0,
           cacheWrite: last.cacheWriteTokens ?? 0,
+          performance: last.performance ?? null,
         };
       }
     }
@@ -1306,6 +1438,25 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
       {perTurn && (
         <span className="shrink-0" title={perTurnTitle} data-usage-per-turn>
           ↻ {t.perTurnUsage}: {formatTokens(perTurn.tokens)} · {formatCost(perTurn.cost)}
+        </span>
+      )}
+      {perTurn?.performance && (
+        <span
+          className="shrink-0"
+          title={t.performanceMetrics}
+          data-usage-performance
+          data-step-duration={perTurn.performance.stepDurationMs}
+          data-tool-duration={perTurn.performance.toolDurationMs}
+          data-ttfo={perTurn.performance.timeToFirstOutputMs ?? undefined}
+        >
+          ⏱ {t.performanceMetrics}:{" "}
+          {perTurn.performance.timeToFirstOutputMs != null
+            ? `TTFT ${formatDurationMs(perTurn.performance.timeToFirstOutputMs)}`
+            : "TTFT —"}
+          {" · "}
+          {t.performanceModel}: {formatDurationMs(perTurn.performance.stepDurationMs)}
+          {" · "}
+          {t.performanceTools}: {formatDurationMs(perTurn.performance.toolDurationMs)}
         </span>
       )}
     </div>

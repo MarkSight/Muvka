@@ -249,6 +249,12 @@ export interface LlmUsage {
   cacheWriteTokens?: number;
 }
 
+export interface LlmResponsePerformance {
+  stepDurationMs?: number | null;
+  toolDurationMs?: number | null;
+  timeToFirstOutputMs?: number | null;
+}
+
 export interface LlmResponse {
   text: string;
   reasoning?: string;
@@ -258,6 +264,8 @@ export interface LlmResponse {
   /** Normalized provider/host termination reason for audit and retry decisions. */
   /** Optional during persisted/test-fixture migration; production clients always set it. */
   finishReason?: LlmFinishReason;
+  /** Aggregate lifecycle timings for this call, when the host collects them. */
+  performance?: LlmResponsePerformance;
 }
 
 export type LlmFinishReason =

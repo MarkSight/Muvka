@@ -329,3 +329,23 @@ describe("lifecycle performance collector", () => {
     expect(collector.snapshot()).toEqual({ stepDurationMs: null, toolDurationMs: null });
   });
 });
+
+describe("A1: response.performance aggregation", () => {
+  it("LlmResponse exposes optional performance field with step/tool/timeToFirstOutput timings", async () => {
+    const { buildRecordingLlmClient } = await import("./llm");
+    // Source-level structural check: the mergePerformance helper must combine
+    // lifecycle + local timing into the response.performance field.
+    const source = await import("node:fs/promises").then((fs) =>
+      fs.readFile(new URL("./llm.ts", import.meta.url), "utf8"),
+    );
+    expect(source).toContain("response.performance = mergePerformance");
+    expect(source).toContain("function mergePerformance");
+    expect(source).toContain("timeToFirstOutputMs: timing.timeToFirstOutputMs");
+    // The type must be exported so callers (agent session) can read it.
+    expect(source).toContain("LlmResponsePerformance");
+    // Smoke: buildRecordingLlmClient is callable (full integration is covered
+    // by session-level tests that assert the performance propagates to the
+    // usage SessionEvent).
+    expect(typeof buildRecordingLlmClient).toBe("function");
+  });
+});

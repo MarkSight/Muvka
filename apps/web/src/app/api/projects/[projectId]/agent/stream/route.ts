@@ -30,7 +30,12 @@ import { defaultTextModelName, resolveTextModelCandidate } from "@/lib/server/ll
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
 import { resolveProviderFileReference } from "@/lib/server/providerReferences";
 import { listSkills } from "@/lib/server/skills";
-import type { AgentMessageFile, SessionEvent, WorkflowSurface } from "@markartland/agent";
+import {
+  type AgentMessageFile,
+  type SessionEvent,
+  type WorkflowSurface,
+  normalizeSdkErrorCode,
+} from "@markartland/agent";
 import { dataPath, providerConfigs, toDataRef } from "@markartland/db";
 import type { MarkArtLandDb } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
@@ -334,9 +339,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           const reason = turn.signal.reason;
           const cancelled =
             reason instanceof Error && /cancelled/i.test(`${reason.name} ${reason.message}`);
+          // B1: stable error code so the UI can distinguish "user cancelled"
+          // from "timed out" / "provider error" — aborted turns are always
+          // `cancelled` (normalizeSdkErrorCode prioritises the abort signal).
+          const errorCode = normalizeSdkErrorCode(err, true);
           transcriptPersistence.finish({
             state: cancelled ? "cancelled" : "interrupted",
             finishedAt: Date.now(),
+            errorCode,
           });
           // A superseded/cancelled turn still leaves whatever it wrote; settle.
           docBridge.finishAll();
@@ -345,16 +355,19 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
             status: cancelled ? "cancelled" : "interrupted",
           });
         } else {
+          const errorMessage = err instanceof Error ? err.message : "agent_error";
+          const errorCode = normalizeSdkErrorCode(err, false);
           transcriptPersistence.finish({
             state: "failed",
             finishedAt: Date.now(),
-            error: err instanceof Error ? err.message : "agent_error",
+            error: errorMessage,
+            errorCode,
           });
-          docBridge.failAll(err instanceof Error ? err.message : "agent_error");
-          storyboardBridge.failAll(err instanceof Error ? err.message : "agent_error");
+          docBridge.failAll(errorMessage);
+          storyboardBridge.failAll(errorMessage);
           auditOwner.closeTrace(auditTrace, {
             status: "failed",
-            error: err instanceof Error ? err.message : "agent_error",
+            error: errorMessage,
           });
           throw err;
         }

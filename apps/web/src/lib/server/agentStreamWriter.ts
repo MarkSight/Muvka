@@ -49,6 +49,12 @@ export interface AgentStreamWriterState {
     cacheReadTokens: number;
     cacheWriteTokens: number;
   };
+  /** A1: aggregate lifecycle timings across all model calls in this turn. */
+  performance: {
+    stepDurationMs: number;
+    toolDurationMs: number;
+    timeToFirstOutputMs: number | null;
+  };
 }
 
 export function createAgentStreamWriterState(): AgentStreamWriterState {
@@ -59,6 +65,7 @@ export function createAgentStreamWriterState(): AgentStreamWriterState {
     openReasoningId: null,
     blockSeq: 0,
     totals: { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    performance: { stepDurationMs: 0, toolDurationMs: 0, timeToFirstOutputMs: null },
   };
 }
 
@@ -123,14 +130,39 @@ export function writeAgentStreamEvent(
       });
       break;
     case "tool_result": {
+      const errorCode = extractToolErrorCode(event.result);
+      const isError = isToolResultErrorValue(event.result);
       safeWrite(() =>
         writer.write({
           type: "tool-output-available",
           toolCallId: event.callId,
           output: truncateAgentResult(event.result),
           dynamic: true,
+          ...(isError ? { isError: true } : {}),
         }),
       );
+      // B2: when the tool returned a stable error code (invalid_tool_context,
+      // unknown_tool, etc.), emit it as a separate data part so the UI can
+      // color-code the failure without parsing the (possibly truncated) output.
+      if (errorCode) {
+        safeWrite(() =>
+          writer.write({
+            type: "data-tool_error",
+            transient: true,
+            data: { toolCallId: event.callId, code: errorCode },
+          }),
+        );
+      }
+      // A2: per-tool duration so StepsBlock can render timing without a clock.
+      if (typeof event.durationMs === "number" && Number.isFinite(event.durationMs)) {
+        safeWrite(() =>
+          writer.write({
+            type: "data-tool_timing",
+            transient: true,
+            data: { toolCallId: event.callId, durationMs: Math.max(0, event.durationMs as number) },
+          }),
+        );
+      }
       // Any state-writing tool finished → tell the page to re-pull content.
       const name = state.callNames.get(event.callId);
       if (name && SYNC_TOOLS.has(name)) {
@@ -154,6 +186,24 @@ export function writeAgentStreamEvent(
       state.totals.completionTokens += event.usage.completionTokens || 0;
       state.totals.cacheReadTokens += event.usage.cacheReadTokens ?? 0;
       state.totals.cacheWriteTokens += event.usage.cacheWriteTokens ?? 0;
+      if (event.performance) {
+        const step = event.performance.stepDurationMs;
+        const tool = event.performance.toolDurationMs;
+        const ttfo = event.performance.timeToFirstOutputMs;
+        if (typeof step === "number" && Number.isFinite(step)) {
+          state.performance.stepDurationMs += Math.max(0, step);
+        }
+        if (typeof tool === "number" && Number.isFinite(tool)) {
+          state.performance.toolDurationMs += Math.max(0, tool);
+        }
+        if (
+          typeof ttfo === "number" &&
+          Number.isFinite(ttfo) &&
+          state.performance.timeToFirstOutputMs === null
+        ) {
+          state.performance.timeToFirstOutputMs = Math.max(0, ttfo);
+        }
+      }
       break;
     case "state_changed":
       safeWrite(() =>
@@ -263,6 +313,11 @@ export function agentUsageAnnotation(
       state.totals.promptTokens + state.totals.completionTokens + state.totals.cacheWriteTokens,
     cacheHit: state.totals.cacheReadTokens > 0,
     costUsd,
+    performance: {
+      stepDurationMs: state.performance.stepDurationMs,
+      toolDurationMs: state.performance.toolDurationMs,
+      timeToFirstOutputMs: state.performance.timeToFirstOutputMs,
+    },
   };
 }
 
@@ -270,4 +325,17 @@ export function truncateAgentResult(result: unknown): unknown {
   const text = typeof result === "string" ? result : JSON.stringify(result);
   if (text && text.length > 2000) return `${text.slice(0, 2000)}… (truncated)`;
   return result;
+}
+
+function isToolResultErrorValue(result: unknown): boolean {
+  if (!result || typeof result !== "object") return false;
+  return Object.prototype.hasOwnProperty.call(result, "error");
+}
+
+function extractToolErrorCode(result: unknown): string | null {
+  if (!result || typeof result !== "object") return null;
+  const error = (result as { error?: unknown }).error;
+  if (!error || typeof error !== "object") return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" ? code : null;
 }

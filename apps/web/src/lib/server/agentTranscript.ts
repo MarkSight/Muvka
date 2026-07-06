@@ -15,6 +15,8 @@ export interface AgentTranscriptTurn {
   startedAt: number;
   finishedAt?: number;
   error?: string;
+  /** Stable error code from `normalizeSdkErrorCode` — cancelled/timeout/unknown_tool/provider_error/unknown. Present only on failed/interrupted/cancelled turns. */
+  errorCode?: string;
 }
 
 export interface AgentTranscriptAttachment {
@@ -47,6 +49,11 @@ export interface AgentTranscriptUsage {
   totalTokens: number;
   cacheHit: boolean;
   costUsd: number | null;
+  performance?: {
+    stepDurationMs: number;
+    toolDurationMs: number;
+    timeToFirstOutputMs: number | null;
+  };
 }
 
 export interface AgentTranscriptMessage {
@@ -194,6 +201,7 @@ export function finishAgentTranscriptTurn(
     state: Exclude<AgentTranscriptTurnState, "running" | "waiting_input">;
     finishedAt: number;
     error?: string;
+    errorCode?: string;
   },
 ): AgentTranscriptSnapshot {
   const next = cloneSnapshot(snapshot);
@@ -203,6 +211,7 @@ export function finishAgentTranscriptTurn(
     state: outcome.state,
     finishedAt: outcome.finishedAt,
     ...(outcome.error ? { error: outcome.error } : {}),
+    ...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
   };
   next.revision++;
   next.roundHasAssistantDelta = false;
@@ -355,6 +364,7 @@ function normalizeTurn(value: unknown): AgentTranscriptTurn | null {
     startedAt,
     ...(finishedAt !== null ? { finishedAt } : {}),
     ...(typeof value.error === "string" ? { error: value.error } : {}),
+    ...(typeof value.errorCode === "string" ? { errorCode: value.errorCode } : {}),
   };
 }
 
@@ -393,6 +403,7 @@ function normalizeUsage(value: unknown): AgentTranscriptUsage | null {
   if (keys.some((key) => finiteNumber(value[key]) === null)) return null;
   if (typeof value.cacheHit !== "boolean") return null;
   if (value.costUsd !== null && finiteNumber(value.costUsd) === null) return null;
+  const performance = normalizePerformance(value.performance);
   return {
     type: "usage",
     promptTokens: value.promptTokens as number,
@@ -402,6 +413,20 @@ function normalizeUsage(value: unknown): AgentTranscriptUsage | null {
     totalTokens: value.totalTokens as number,
     cacheHit: value.cacheHit,
     costUsd: value.costUsd as number | null,
+    ...(performance ? { performance } : {}),
+  };
+}
+
+function normalizePerformance(value: unknown): AgentTranscriptUsage["performance"] | null {
+  if (!isRecord(value)) return null;
+  const step = finiteNumber(value.stepDurationMs);
+  const tool = finiteNumber(value.toolDurationMs);
+  const ttfo = finiteNumber(value.timeToFirstOutputMs);
+  if (step === null && tool === null && ttfo === null) return null;
+  return {
+    stepDurationMs: step ?? 0,
+    toolDurationMs: tool ?? 0,
+    timeToFirstOutputMs: ttfo,
   };
 }
 

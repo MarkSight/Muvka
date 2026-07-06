@@ -7,6 +7,7 @@ import {
   LlmExecutionError,
   type LlmLifecycleEvent,
   type LlmResponse,
+  type LlmResponsePerformance,
   type LlmStreamHandlers,
   clampOutputTokens,
   errorCodeForFinishReason,
@@ -346,6 +347,7 @@ export function buildRecordingLlmClient(
         (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
         (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
       );
+      response.performance = mergePerformance(collector.snapshot(), timing.snapshot());
       return response;
     },
     async stream(input, handlers) {
@@ -371,6 +373,7 @@ export function buildRecordingLlmClient(
         (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
         (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
       );
+      response.performance = mergePerformance(collector.snapshot(), timing.snapshot());
       return response;
     },
   };
@@ -485,6 +488,17 @@ function createModelTelemetryTiming(): ModelTelemetryTiming {
 export interface LifecyclePerformanceSnapshot {
   stepDurationMs: number | null;
   toolDurationMs: number | null;
+}
+
+function mergePerformance(
+  lifecycle: LifecyclePerformanceSnapshot,
+  timing: { durationMs: number; timeToFirstOutputMs: number | null },
+): LlmResponsePerformance {
+  return {
+    stepDurationMs: lifecycle.stepDurationMs,
+    toolDurationMs: lifecycle.toolDurationMs,
+    timeToFirstOutputMs: timing.timeToFirstOutputMs,
+  };
 }
 
 export function createLifecyclePerformanceCollector(): {

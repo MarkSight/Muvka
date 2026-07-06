@@ -93,12 +93,20 @@ export type SessionEvent =
   | { type: "assistant_text"; text: string }
   | { type: "assistant_delta"; text: string }
   | { type: "reasoning_delta"; text: string }
-  | { type: "tool_call"; call: ToolCall }
-  | { type: "tool_result"; callId: string; result: unknown }
+  | { type: "tool_call"; call: ToolCall; startedAtMs?: number }
+  | { type: "tool_result"; callId: string; result: unknown; durationMs?: number }
   | { type: "approval"; approval: ApprovalSessionEvent }
   | { type: "user_question"; question: UserQuestion }
   | { type: "state_changed"; changes: ProjectChange[] }
-  | { type: "usage"; usage: LlmUsage }
+  | {
+      type: "usage";
+      usage: LlmUsage;
+      performance?: {
+        stepDurationMs?: number | null;
+        toolDurationMs?: number | null;
+        timeToFirstOutputMs?: number | null;
+      };
+    }
   | { type: "compressed"; chunkPath?: string; topics?: string | null }
   | { type: "prewarmed" };
 
@@ -376,7 +384,8 @@ export class AgentSession {
 
         const roundResults: Array<{ call: ToolCall; result: unknown }> = [];
         for (const call of response.toolCalls) {
-          this.emit({ type: "tool_call", call });
+          const toolStartedAtMs = Date.now();
+          this.emit({ type: "tool_call", call, startedAtMs: toolStartedAtMs });
           const result = normalizeToolResult(
             await this.tools.execute(call.name, call.arguments, this.toolContext(), {
               toolCallId: call.id,
@@ -384,7 +393,12 @@ export class AgentSession {
           );
           if (!isToolResultError(result)) successfulToolsThisTurn.add(call.name);
           roundResults.push({ call, result });
-          this.emit({ type: "tool_result", callId: call.id, result });
+          this.emit({
+            type: "tool_result",
+            callId: call.id,
+            result,
+            durationMs: Math.max(0, Date.now() - toolStartedAtMs),
+          });
           this.messages.push({
             role: "tool",
             content: typeof result === "string" ? result : JSON.stringify(result),
@@ -701,7 +715,11 @@ export class AgentSession {
             })
           : this.llm.call(input);
       const response = await Promise.race([providerCall, timeout.promise]);
-      this.emit({ type: "usage", usage: response.usage });
+      this.emit({
+        type: "usage",
+        usage: response.usage,
+        ...(response.performance ? { performance: response.performance } : {}),
+      });
       if (purpose === "agent_turn" && this.turnBudget) {
         this.turnBudget.calls += 1;
         this.turnBudget.outputTokens += response.usage.completionTokens;

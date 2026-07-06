@@ -441,7 +441,7 @@ describe("agent stream writer POST/GET same-event contract", () => {
     expect(resumeState.callNames).toEqual(postState.callNames);
   });
 
-  it("tool_result with error object emits truncated output without error-specific chunk", () => {
+  it("tool_result with error object emits truncated output with isError flag and data-tool_error chunk (B2)", () => {
     const { writer, chunks } = captureWriter();
     const state = createAgentStreamWriterState();
     state.callNames.set("call_err", "read_project_state");
@@ -463,8 +463,89 @@ describe("agent stream writer POST/GET same-event contract", () => {
         toolCallId: "call_err",
         output: { error: { code: "not_found", message: "asset missing" } },
         dynamic: true,
+        isError: true,
+      },
+      {
+        type: "data-tool_error",
+        transient: true,
+        data: { toolCallId: "call_err", code: "not_found" },
       },
     ]);
+  });
+
+  it("A2: tool_result with durationMs emits data-tool_timing chunk", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+    state.callNames.set("call_timed", "read_project_state");
+
+    writeAgentStreamEvent(
+      writer as never,
+      { type: "tool_result", callId: "call_timed", result: "ok", durationMs: 347 },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    const timingChunk = chunks.find((c) => (c as { type: string }).type === "data-tool_timing");
+    expect(timingChunk).toEqual({
+      type: "data-tool_timing",
+      transient: true,
+      data: { toolCallId: "call_timed", durationMs: 347 },
+    });
+  });
+
+  it("A1: usage event with performance accumulates into state.performance", () => {
+    const { writer, chunks } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(
+      writer as never,
+      {
+        type: "usage",
+        usage: { promptTokens: 10, completionTokens: 5 },
+        performance: { stepDurationMs: 320, toolDurationMs: 80, timeToFirstOutputMs: 180 },
+      },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    expect(chunks).toEqual([]);
+    expect(state.performance).toEqual({
+      stepDurationMs: 320,
+      toolDurationMs: 80,
+      timeToFirstOutputMs: 180,
+    });
+  });
+
+  it("A1: multiple usage events accumulate performance and keep first TTFO", () => {
+    const { writer } = captureWriter();
+    const state = createAgentStreamWriterState();
+
+    writeAgentStreamEvent(
+      writer as never,
+      {
+        type: "usage",
+        usage: { promptTokens: 10, completionTokens: 5 },
+        performance: { stepDurationMs: 300, toolDurationMs: 50, timeToFirstOutputMs: 200 },
+      },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+    writeAgentStreamEvent(
+      writer as never,
+      {
+        type: "usage",
+        usage: { promptTokens: 20, completionTokens: 7 },
+        performance: { stepDurationMs: 400, toolDurationMs: 70, timeToFirstOutputMs: 150 },
+      },
+      state,
+      { projectId: "p1", sessionId: "s1" },
+    );
+
+    expect(state.performance).toEqual({
+      stepDurationMs: 700,
+      toolDurationMs: 120,
+      timeToFirstOutputMs: 200,
+    });
   });
 
   it("truncateAgentResult truncates output longer than 2000 characters", () => {
