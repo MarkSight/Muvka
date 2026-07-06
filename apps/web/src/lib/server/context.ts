@@ -8,6 +8,7 @@ import { publishProjectChanges } from "./projectChangeEvents";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
 import { applyTaskCancellationEffects } from "./taskCancellationEffects";
 import { taskProjectChanges } from "./taskProjectChanges";
+import { repairStaleTextGenerationStates } from "./textGenerationStateRecovery";
 import { startVideoRemoteRecoveryLoop } from "./videoRemoteRecovery";
 import { registerWorkers } from "./workers";
 
@@ -36,6 +37,7 @@ export function serverContext(): ServerContext {
   // (it runs unbundled as a server-external package).
   measured("startup:migrations", () => runMigrations(db));
   measured("startup:model-bindings", () => repairInvalidDefaultModelBindings(db));
+  measured("startup:text-state-recovery", () => repairStaleTextGenerationStates(db));
 
   // Each model connection is a managed pool; the scheduler reads per-provider
   // concurrency/rate/health live via this policy. maxConcurrency is the overall
