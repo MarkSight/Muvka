@@ -14,6 +14,18 @@ describe("project home global settings access", () => {
     expect(source).toContain("<SettingsModal");
   });
 
+  it("shows unpublished objectized templates as locked previews outside creatable scenarios", () => {
+    const source = read("src/app/page.tsx");
+
+    expect(source).toContain("const publishedScenarios");
+    expect(source).toContain("const selectable = publishedScenarios.filter");
+    expect(source).toContain("const templateScenarios");
+    expect(source).toContain("!s.published && s.available");
+    expect(source).toContain("scenarioTemplateLocked");
+    expect(source).toContain("scenario.objectGraph.objects.length");
+    expect(source).toContain("scenario.stageGraph.nodes.length");
+  });
+
   it("allows SettingsModal to render without project-bound sections", () => {
     const source = read("src/components/settings/SettingsModal.tsx");
 

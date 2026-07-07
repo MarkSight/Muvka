@@ -90,8 +90,8 @@ export default function ProjectsPage() {
     enabled: !!me.data?.user,
   });
 
-  // Admin-configured scenario list. The creation picker shows published ones;
-  // unpublished scenarios only exist in Settings → Scenarios.
+  // Admin-configured scenario list. Published+available scenarios are creatable;
+  // unpublished objectized templates are visible as locked previews only.
   const scenarios = useQuery({
     queryKey: ["scenarios"],
     queryFn: () => api<{ scenarios: ScenarioSummaryDto[] }>("/api/scenarios"),
@@ -99,6 +99,9 @@ export default function ProjectsPage() {
   });
   const publishedScenarios = (scenarios.data?.scenarios ?? []).filter((s) => s.published);
   const selectable = publishedScenarios.filter((s) => s.available);
+  const templateScenarios = (scenarios.data?.scenarios ?? []).filter(
+    (s) => !s.published && s.available,
+  );
 
   // Keep the selection valid as the list loads/changes: prefer comic_drama,
   // otherwise the first selectable scenario (D12: none → create stays blocked).
@@ -294,6 +297,36 @@ export default function ProjectsPage() {
                     <p className="col-span-3 text-xs text-zinc-500">{t.noScenarioAvailable}</p>
                   )}
                 </div>
+                {templateScenarios.length > 0 && (
+                  <div className="space-y-1 pt-2">
+                    <span className="text-xs text-zinc-500">
+                      {(t as Record<string, string | undefined>).scenarioTemplates ?? "Templates"}
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {templateScenarios.map((scenario) => {
+                        const display = summaryDisplay(scenario);
+                        return (
+                          <button
+                            type="button"
+                            key={scenario.id}
+                            disabled
+                            className="rounded-md border border-edge p-2 text-left text-xs opacity-60"
+                          >
+                            <span className="block font-medium text-zinc-300">
+                              {scenarioDisplayName(display, t as Record<string, string>)}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] text-zinc-500">
+                              {(t as Record<string, string | undefined>).scenarioTemplateLocked ??
+                                "Template only"}{" "}
+                              · {scenario.objectGraph.objects.length} objects ·{" "}
+                              {scenario.stageGraph.nodes.length} nodes
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
               <Field label={t.projectName}>
                 <input className="input" value={name} onChange={(e) => setName(e.target.value)} />

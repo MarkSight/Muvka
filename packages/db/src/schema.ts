@@ -1,3 +1,9 @@
+import type {
+  ScenarioCapabilityBinding,
+  ScenarioObjectGraph,
+  ScenarioReviewGate,
+  ScenarioStageGraph,
+} from "@markartland/shared";
 import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { sql } from "drizzle-orm";
 import {
@@ -931,6 +937,22 @@ export const scenarioConfigs = sqliteTable("scenario_configs", {
   /** JSON: skill names injected for this scenario; empty = all enabled skills. */
   skills: text("skills", { mode: "json" }).notNull().$type<string[]>(),
   rolePrompt: text("role_prompt"),
+  objectGraph: text("object_graph", { mode: "json" })
+    .notNull()
+    .$type<ScenarioObjectGraph>()
+    .default({ objects: [], relations: [] }),
+  stageGraph: text("stage_graph", { mode: "json" })
+    .notNull()
+    .$type<ScenarioStageGraph>()
+    .default({ nodes: [], edges: [] }),
+  capabilityBindings: text("capability_bindings", { mode: "json" })
+    .notNull()
+    .$type<ScenarioCapabilityBinding[]>()
+    .default([]),
+  reviewGates: text("review_gates", { mode: "json" })
+    .notNull()
+    .$type<ScenarioReviewGate[]>()
+    .default([]),
   updatedAt: integer("updated_at").notNull(),
 });
 

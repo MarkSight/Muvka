@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { createDb, runMigrations, scenarioConfigs } from "@markartland/db";
+import type { ScenarioConfig } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import {
   deleteScenarioConfig,
@@ -15,23 +16,61 @@ function makeDb() {
   return db;
 }
 
-const CUSTOM = {
+const CUSTOM: ScenarioConfig = {
   id: "teaching_video",
-  name: "教学视频",
-  description: "设计到生成",
+  name: "Teaching video",
+  description: "Plan to rendered video",
   icon: "graduation-cap",
   published: true,
-  entryStageId: "tasks" as string | null,
+  entryStageId: "tasks",
   stages: [
     { id: "tasks", panel: false },
     { id: "assets", panel: true },
   ],
   skills: ["production-skills"],
   rolePrompt: "You build teaching videos.",
+  objectGraph: {
+    objects: ["project", "lesson", "slide", "video_track", "task"],
+    relations: [
+      { from: "project", to: "lesson", type: "owns" },
+      { from: "lesson", to: "slide", type: "owns" },
+      { from: "slide", to: "video_track", type: "renders_to" },
+    ],
+  },
+  stageGraph: {
+    nodes: [
+      {
+        id: "lesson_video",
+        type: "generate",
+        label: "Lesson video",
+        inputObjects: ["lesson", "slide"],
+        outputObjects: ["video_track"],
+        actions: ["generate_media"],
+        reviewGateId: null,
+      },
+    ],
+    edges: [],
+  },
+  capabilityBindings: [
+    {
+      nodeId: "lesson_video",
+      skillSlots: ["general_technique"],
+      taskTypes: ["video_generation"],
+      providerKinds: ["video"],
+    },
+  ],
+  reviewGates: [
+    {
+      id: "lesson_review",
+      label: "Lesson review",
+      objectIds: ["lesson", "slide", "video_track"],
+      requiredBefore: ["video_track"],
+    },
+  ],
 };
 
 describe("resolveProjectScenario", () => {
-  it("D1: a custom DB row resolves with its own stages, skills and role prompt", () => {
+  it("D1: a custom DB row resolves with its own stages, skills, role prompt, and objects", () => {
     const db = makeDb();
     saveScenarioConfig(db, CUSTOM);
     const scenario = resolveProjectScenario(db, "teaching_video");
@@ -41,6 +80,10 @@ describe("resolveProjectScenario", () => {
     expect(scenario.skills).toEqual(["production-skills"]);
     expect(scenario.rolePrompt).toBe("You build teaching videos.");
     expect(scenario.entryStageId).toBe("tasks");
+    expect(scenario.objectGraph.objects).toEqual(CUSTOM.objectGraph.objects);
+    expect(scenario.stageGraph.nodes.map((node) => node.id)).toEqual(["lesson_video"]);
+    expect(scenario.capabilityBindings[0]?.providerKinds).toEqual(["video"]);
+    expect(scenario.reviewGates[0]?.objectIds).toEqual(["lesson", "slide", "video_track"]);
     // Custom scenarios show plain text, not i18n keys.
     expect(scenario.nameKey).toBeUndefined();
   });
@@ -50,12 +93,12 @@ describe("resolveProjectScenario", () => {
     saveScenarioConfig(db, {
       ...CUSTOM,
       id: "comic_drama",
-      name: "漫剧改",
+      name: "Comic override",
       stages: [{ id: "novel", panel: true }],
       entryStageId: "novel",
     });
     const scenario = resolveProjectScenario(db, "comic_drama");
-    expect(scenario.name).toBe("漫剧改");
+    expect(scenario.name).toBe("Comic override");
     expect(scenario.stages.map((s) => s.id)).toEqual(["novel"]);
     // Overridden builtins display the admin text, not the i18n default.
     expect(scenario.nameKey).toBeUndefined();
@@ -103,29 +146,32 @@ describe("listScenarioSummaries (D7)", () => {
   it("lists builtins (with override flags) plus custom rows", () => {
     const db = makeDb();
     saveScenarioConfig(db, CUSTOM);
-    saveScenarioConfig(db, { ...CUSTOM, id: "comic_drama", name: "漫剧改" });
+    saveScenarioConfig(db, { ...CUSTOM, id: "comic_drama", name: "Comic override" });
     const summaries = listScenarioSummaries(db);
     const ids = summaries.map((s) => s.config.id);
     expect(ids).toContain("comic_drama");
     expect(ids).toContain("video_course");
+    expect(ids).toContain("game_video");
     expect(ids).toContain("teaching_video");
     const comic = summaries.find((s) => s.config.id === "comic_drama");
     expect(comic?.builtin).toBe(true);
     expect(comic?.overridden).toBe(true);
-    expect(comic?.config.name).toBe("漫剧改");
+    expect(comic?.config.name).toBe("Comic override");
     const custom = summaries.find((s) => s.config.id === "teaching_video");
     expect(custom?.builtin).toBe(false);
     expect(custom?.available).toBe(true);
-    const preview = summaries.find((s) => s.config.id === "video_course");
-    expect(preview?.available).toBe(false);
+    const template = summaries.find((s) => s.config.id === "video_course");
+    expect(template?.config.published).toBe(false);
+    expect(template?.available).toBe(true);
   });
 });
 
 describe("resolveCreatableScenario (D6)", () => {
-  it("allows published+available, blocks unpublished, blocks stage-less previews", () => {
+  it("allows published+available and blocks unpublished objectized templates", () => {
     const db = makeDb();
     expect(resolveCreatableScenario(db, "comic_drama")?.id).toBe("comic_drama");
     expect(resolveCreatableScenario(db, "video_course")).toBeNull();
+    expect(resolveCreatableScenario(db, "game_video")).toBeNull();
     saveScenarioConfig(db, { ...CUSTOM, published: false });
     expect(resolveCreatableScenario(db, "teaching_video")).toBeNull();
     saveScenarioConfig(db, CUSTOM);
@@ -155,13 +201,98 @@ describe("saveScenarioConfig validation (D9)", () => {
     expect(listScenarioSummaries(db).some((s) => s.config.id === "teaching_video")).toBe(false);
   });
 
+  it("rejects unknown workflow objects and relations outside the scenario object graph", () => {
+    const db = makeDb();
+    expect(
+      saveScenarioConfig(db, {
+        ...CUSTOM,
+        objectGraph: { objects: ["project", "not_real"], relations: [] },
+      }),
+    ).toEqual({ error: "invalid_objects" });
+    expect(
+      saveScenarioConfig(db, {
+        ...CUSTOM,
+        objectGraph: {
+          objects: ["project", "lesson"],
+          relations: [{ from: "lesson", to: "slide", type: "owns" }],
+        },
+      }),
+    ).toEqual({ error: "broken_object_relations" });
+  });
+
+  it("rejects workflow nodes, bindings, and review gates that reference missing owners", () => {
+    const db = makeDb();
+    expect(
+      saveScenarioConfig(db, {
+        ...CUSTOM,
+        stageGraph: {
+          nodes: [
+            {
+              id: "bad_node",
+              type: "generate",
+              label: "Bad node",
+              inputObjects: ["lesson"],
+              outputObjects: ["missing_object"],
+              actions: ["generate_text"],
+              reviewGateId: null,
+            },
+          ],
+          edges: [],
+        },
+      }),
+    ).toEqual({ error: "broken_stage_graph" });
+    expect(
+      saveScenarioConfig(db, {
+        ...CUSTOM,
+        stageGraph: { ...CUSTOM.stageGraph, edges: [{ from: "lesson_video", to: "missing_node" }] },
+      }),
+    ).toEqual({ error: "broken_stage_graph" });
+    expect(
+      saveScenarioConfig(db, {
+        ...CUSTOM,
+        capabilityBindings: [
+          {
+            nodeId: "missing_node",
+            skillSlots: ["workflow_skill"],
+            taskTypes: ["creative_document_generation"],
+            providerKinds: ["text"],
+          },
+        ],
+      }),
+    ).toEqual({ error: "broken_capability_bindings" });
+    expect(
+      saveScenarioConfig(db, {
+        ...CUSTOM,
+        reviewGates: [
+          {
+            id: "bad_review",
+            label: "Bad review",
+            objectIds: ["lesson"],
+            requiredBefore: ["missing_object"],
+          },
+        ],
+      }),
+    ).toEqual({ error: "broken_review_gates" });
+    expect(
+      saveScenarioConfig(db, {
+        ...CUSTOM,
+        stageGraph: {
+          nodes: [{ ...CUSTOM.stageGraph.nodes[0]!, reviewGateId: "missing_review" }],
+          edges: [],
+        },
+      }),
+    ).toEqual({ error: "broken_review_gates" });
+  });
+
   it("upserts by id (PUT is idempotent)", () => {
     const db = makeDb();
     saveScenarioConfig(db, CUSTOM);
-    saveScenarioConfig(db, { ...CUSTOM, name: "教学视频 v2" });
+    saveScenarioConfig(db, { ...CUSTOM, name: "Teaching video v2" });
     const rows = db.select().from(scenarioConfigs).all();
     expect(rows.length).toBe(1);
-    expect(rows[0]?.name).toBe("教学视频 v2");
+    expect(rows[0]?.name).toBe("Teaching video v2");
+    expect(rows[0]?.objectGraph.objects).toEqual(CUSTOM.objectGraph.objects);
+    expect(rows[0]?.stageGraph.nodes[0]?.id).toBe("lesson_video");
   });
 });
 

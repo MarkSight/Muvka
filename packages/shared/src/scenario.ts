@@ -1,4 +1,12 @@
 import { z } from "zod";
+import {
+  EMPTY_SCENARIO_OBJECT_GRAPH,
+  EMPTY_SCENARIO_STAGE_GRAPH,
+  ScenarioCapabilityBindingSchema,
+  ScenarioObjectGraphSchema,
+  ScenarioReviewGateSchema,
+  ScenarioStageGraphSchema,
+} from "./workflowObject.js";
 
 /**
  * Scenario configuration — the admin-editable composition of atomic stage
@@ -40,6 +48,15 @@ export const ScenarioConfigSchema = z.object({
   skills: z.array(z.string().min(1)).default([]),
   /** Optional agent role prompt override; null = engine default. */
   rolePrompt: z.string().max(SCENARIO_ROLE_PROMPT_MAX).nullable().default(null),
+  /**
+   * Objectized workflow model. Stages still decide the visible workspace
+   * containers, while objectGraph/stageGraph describe the creative objects and
+   * intra-scenario flow those containers operate on.
+   */
+  objectGraph: ScenarioObjectGraphSchema.default(EMPTY_SCENARIO_OBJECT_GRAPH),
+  stageGraph: ScenarioStageGraphSchema.default(EMPTY_SCENARIO_STAGE_GRAPH),
+  capabilityBindings: z.array(ScenarioCapabilityBindingSchema).default([]),
+  reviewGates: z.array(ScenarioReviewGateSchema).default([]),
 });
 export type ScenarioConfig = z.infer<typeof ScenarioConfigSchema>;
 

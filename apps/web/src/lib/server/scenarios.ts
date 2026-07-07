@@ -10,7 +10,14 @@ import { type MarkArtLandDb, scenarioConfigs } from "@markartland/db";
 import {
   type ScenarioConfig,
   ScenarioConfigSchema,
+  findBrokenCapabilityBindings,
+  findBrokenNodeReviewGateReferences,
+  findBrokenObjectRelations,
+  findBrokenReviewGateReferences,
+  findBrokenStageEdges,
+  findBrokenStageObjectReferences,
   findDuplicateStageIds,
+  findUnknownObjectIds,
   now,
 } from "@markartland/shared";
 import { eq } from "drizzle-orm";
@@ -46,6 +53,10 @@ function rowToConfig(row: typeof scenarioConfigs.$inferSelect): ScenarioConfig {
     stages: row.stages,
     skills: row.skills,
     rolePrompt: row.rolePrompt,
+    objectGraph: row.objectGraph,
+    stageGraph: row.stageGraph,
+    capabilityBindings: row.capabilityBindings,
+    reviewGates: row.reviewGates,
   });
 }
 
@@ -109,7 +120,15 @@ export function resolveCreatableScenario(db: MarkArtLandDb, projectType: string)
   });
 }
 
-export type ScenarioSaveError = "invalid_stages" | "duplicate_stages" | "invalid_entry_stage";
+export type ScenarioSaveError =
+  | "invalid_stages"
+  | "duplicate_stages"
+  | "invalid_entry_stage"
+  | "invalid_objects"
+  | "broken_object_relations"
+  | "broken_stage_graph"
+  | "broken_capability_bindings"
+  | "broken_review_gates";
 
 /**
  * Validate + upsert one scenario config (admin write path, D9). Unknown or
@@ -120,29 +139,53 @@ export function saveScenarioConfig(
   db: MarkArtLandDb,
   config: ScenarioConfig,
 ): { error: ScenarioSaveError } | { config: ScenarioConfig } {
-  const unknown = config.stages.filter((stage) => !isKnownStageId(stage.id));
+  const parsed = ScenarioConfigSchema.parse(config);
+  const unknown = parsed.stages.filter((stage) => !isKnownStageId(stage.id));
   if (unknown.length > 0) return { error: "invalid_stages" };
-  if (findDuplicateStageIds(config.stages).length > 0) return { error: "duplicate_stages" };
-  if (config.entryStageId && !config.stages.some((stage) => stage.id === config.entryStageId)) {
+  if (findDuplicateStageIds(parsed.stages).length > 0) return { error: "duplicate_stages" };
+  if (parsed.entryStageId && !parsed.stages.some((stage) => stage.id === parsed.entryStageId)) {
     return { error: "invalid_entry_stage" };
   }
+  if (findUnknownObjectIds(parsed.objectGraph).length > 0) return { error: "invalid_objects" };
+  if (findBrokenObjectRelations(parsed.objectGraph).length > 0) {
+    return { error: "broken_object_relations" };
+  }
+  if (
+    findBrokenStageObjectReferences(parsed.objectGraph, parsed.stageGraph).length > 0 ||
+    findBrokenStageEdges(parsed.stageGraph).length > 0
+  ) {
+    return { error: "broken_stage_graph" };
+  }
+  if (findBrokenCapabilityBindings(parsed.stageGraph, parsed.capabilityBindings).length > 0) {
+    return { error: "broken_capability_bindings" };
+  }
+  if (
+    findBrokenReviewGateReferences(parsed.objectGraph, parsed.reviewGates).length > 0 ||
+    findBrokenNodeReviewGateReferences(parsed.stageGraph, parsed.reviewGates).length > 0
+  ) {
+    return { error: "broken_review_gates" };
+  }
   const value = {
-    id: config.id,
-    name: config.name,
-    description: config.description,
-    icon: config.icon,
-    published: config.published,
-    entryStageId: config.entryStageId,
-    stages: config.stages,
-    skills: config.skills,
-    rolePrompt: config.rolePrompt,
+    id: parsed.id,
+    name: parsed.name,
+    description: parsed.description,
+    icon: parsed.icon,
+    published: parsed.published,
+    entryStageId: parsed.entryStageId,
+    stages: parsed.stages,
+    skills: parsed.skills,
+    rolePrompt: parsed.rolePrompt,
+    objectGraph: parsed.objectGraph,
+    stageGraph: parsed.stageGraph,
+    capabilityBindings: parsed.capabilityBindings,
+    reviewGates: parsed.reviewGates,
     updatedAt: now(),
   };
   db.insert(scenarioConfigs)
     .values(value)
     .onConflictDoUpdate({ target: scenarioConfigs.id, set: value })
     .run();
-  return { config };
+  return { config: parsed };
 }
 
 /**

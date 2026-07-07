@@ -1,7 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
-import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
+import { assertTaskEntrypoint, resolveProjectTaskBinding } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { videoTracks } from "@markartland/db";
 import { and, eq, inArray } from "drizzle-orm";
@@ -39,12 +39,18 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const submission = emptyTaskSubmission();
   assertTaskEntrypoint("video_generation", "page_route");
   for (const row of rows) {
+    const workflowBinding = resolveProjectTaskBinding(db, projectId, {
+      type: "video_generation",
+      relatedObjectKind: "video_track",
+      providerKind: "video",
+    });
     const result = taskCenter.createOrReuseActive({
       projectId,
       type: "video_generation",
       relatedObject: { kind: "video_track", id: row.id },
       model: parsed.data.model ?? row.model ?? defaultModel,
       description: `Generate video for track #${row.order + 1}`,
+      payload: workflowBinding,
     });
     if (!result.reused) {
       db.update(videoTracks).set({ state: "queued" }).where(eq(videoTracks.id, row.id)).run();

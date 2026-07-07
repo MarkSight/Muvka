@@ -69,7 +69,7 @@ import {
 import { auditOwner } from "./audit/auditOwner";
 import { auditedStateAccess } from "./audit/auditTurn";
 import { serverContext } from "./context";
-import { defaultModelRefForTaskType } from "./defaultModels";
+import { defaultModelRefForTaskType, modelKindForTaskType } from "./defaultModels";
 import { createProjectFlowGuard } from "./flowGuardConfig";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import {
@@ -99,6 +99,7 @@ import {
   validateAssetRefs,
   writeEpisodeStoryboardRows,
 } from "./storyboardWrite";
+import { resolveProjectTaskBinding } from "./taskCreationPolicy";
 
 /** One live session per conversation, kept for the whole process lifetime. */
 const sessions = new Map<string, { session: AgentSession; idle: IdleManager }>();
@@ -1958,13 +1959,18 @@ function stateAccess(projectId: string): ProjectStateAccess {
         });
       }
       const explicitModel = (input.model as string | null) ?? null;
+      const workflowBinding = resolveProjectTaskBinding(db, projectId, {
+        type,
+        relatedObjectKind: relatedObject?.kind,
+        providerKind: modelKindForTaskType(type),
+      });
       const result = taskCenter.createOrReuseActive({
         projectId,
         type,
         relatedObject,
         model: defaultModelRefForTaskType(db, projectId, type, explicitModel),
         description: String(input.description ?? ""),
-        payload,
+        payload: { ...payload, ...workflowBinding },
       });
       return projectChangeResult([projectChange("tasks", { projectId })], {
         taskId: result.task.id,

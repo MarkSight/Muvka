@@ -1,6 +1,6 @@
 {
   "name": "@markartland/shared",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -18,9 +18,17 @@
       "types": "./dist/projectOptions.d.ts",
       "default": "./dist/projectOptions.js"
     },
+    "./scenario": {
+      "types": "./dist/scenario.d.ts",
+      "default": "./dist/scenario.js"
+    },
     "./skillRoute": {
       "types": "./dist/skillRoute.d.ts",
       "default": "./dist/skillRoute.js"
+    },
+    "./workflowObject": {
+      "types": "./dist/workflowObject.d.ts",
+      "default": "./dist/workflowObject.js"
     }
   },
   "scripts": {

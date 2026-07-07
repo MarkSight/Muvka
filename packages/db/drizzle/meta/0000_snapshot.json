@@ -2599,6 +2599,38 @@
           "notNull": false,
           "autoincrement": false
         },
+        "object_graph": {
+          "name": "object_graph",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'{\"objects\":[],\"relations\":[]}'"
+        },
+        "stage_graph": {
+          "name": "stage_graph",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'{\"nodes\":[],\"edges\":[]}'"
+        },
+        "capability_bindings": {
+          "name": "capability_bindings",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
+        },
+        "review_gates": {
+          "name": "review_gates",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
+        },
         "updated_at": {
           "name": "updated_at",
           "type": "integer",

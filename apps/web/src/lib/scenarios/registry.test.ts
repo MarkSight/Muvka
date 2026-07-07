@@ -1,3 +1,12 @@
+import {
+  findBrokenCapabilityBindings,
+  findBrokenNodeReviewGateReferences,
+  findBrokenObjectRelations,
+  findBrokenReviewGateReferences,
+  findBrokenStageEdges,
+  findBrokenStageObjectReferences,
+  findUnknownObjectIds,
+} from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { isKnownStageId } from "./catalog";
 import {
@@ -42,6 +51,13 @@ const ORIGINAL_COMIC_DRAMA_STAGES = [
   { id: "assets", labelKey: "assets", icon: "boxes", panel: false, countKey: "assets" },
 ] as const;
 
+const EMPTY_WORKFLOW_FIELDS = {
+  objectGraph: { objects: [], relations: [] },
+  stageGraph: { nodes: [], edges: [] },
+  capabilityBindings: [],
+  reviewGates: [],
+};
+
 describe("builtin comic_drama scenario (P1)", () => {
   it("reproduces the original fixed nav exactly", () => {
     const scenario = getScenario(DEFAULT_SCENARIO_ID);
@@ -67,12 +83,17 @@ describe("getScenario fallback (D3)", () => {
     }
   });
 
-  it("returns preview builtins with no stages (P4)", () => {
-    for (const id of ["video_course", "ad_series"]) {
+  it("returns future templates with complete object workflows but unpublished creation gates (P4)", () => {
+    for (const id of ["video_course", "ad_series", "game_video"]) {
+      const config = BUILTIN_SCENARIOS.find((item) => item.id === id);
       const scenario = getScenario(id);
       expect(scenario.id).toBe(id);
-      expect(scenario.available).toBe(false);
-      expect(scenario.stages).toEqual([]);
+      expect(config?.published).toBe(false);
+      expect(scenario.available).toBe(true);
+      expect(scenario.stages.length).toBeGreaterThan(0);
+      expect(scenario.objectGraph.objects.length).toBeGreaterThan(0);
+      expect(scenario.stageGraph.nodes.length).toBeGreaterThan(0);
+      expect(scenario.reviewGates.length).toBeGreaterThan(0);
     }
   });
 });
@@ -93,6 +114,7 @@ describe("composeScenario", () => {
       ],
       skills: [],
       rolePrompt: null,
+      ...EMPTY_WORKFLOW_FIELDS,
     });
     expect(scenario.stages.map((stage) => stage.id)).toEqual(["assets", "tasks"]);
     expect(scenario.stages[1]?.panel).toBe(true);
@@ -108,6 +130,7 @@ describe("composeScenario", () => {
       published: true,
       skills: [],
       rolePrompt: null,
+      ...EMPTY_WORKFLOW_FIELDS,
     };
     const stages = [
       { id: "tasks", panel: false },
@@ -129,6 +152,26 @@ describe("builtin configs reference only real capabilities", () => {
       for (const stage of scenario.stages) {
         expect(isKnownStageId(stage.id)).toBe(true);
       }
+    }
+  });
+
+  it("every builtin object workflow references registered objects and local nodes", () => {
+    for (const scenario of BUILTIN_SCENARIOS) {
+      expect(findUnknownObjectIds(scenario.objectGraph)).toEqual([]);
+      expect(findBrokenObjectRelations(scenario.objectGraph)).toEqual([]);
+      expect(findBrokenStageObjectReferences(scenario.objectGraph, scenario.stageGraph)).toEqual(
+        [],
+      );
+      expect(findBrokenStageEdges(scenario.stageGraph)).toEqual([]);
+      expect(
+        findBrokenCapabilityBindings(scenario.stageGraph, scenario.capabilityBindings),
+      ).toEqual([]);
+      expect(findBrokenReviewGateReferences(scenario.objectGraph, scenario.reviewGates)).toEqual(
+        [],
+      );
+      expect(findBrokenNodeReviewGateReferences(scenario.stageGraph, scenario.reviewGates)).toEqual(
+        [],
+      );
     }
   });
 });
