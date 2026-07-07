@@ -131,23 +131,45 @@ const COMIC_DRAMA: ScenarioConfig = {
   stageGraph: {
     nodes: [
       node("novel_input", "input", "Novel input", [], ["novel"], ["edit"]),
-      node("event_extract", "generate", "Event extraction", ["chapter"], ["chapter_event"], [
-        "generate_text",
-      ]),
-      node("script_adapt", "generate", "Script adaptation", ["chapter_event"], ["script_episode"], [
-        "generate_text",
-      ]),
-      node("production_plan", "generate", "Production plan", ["script_episode"], [
-        "production_workspace",
-        "asset",
-      ]),
-      node("storyboard_video", "generate", "Storyboard to video", ["storyboard", "asset"], [
-        "video_track",
-      ]),
-      node("delivery_review", "review", "Delivery review", ["video_track"], ["delivery_asset"], [
+      node(
+        "event_extract",
+        "generate",
+        "Event extraction",
+        ["chapter"],
+        ["chapter_event"],
+        ["generate_text"],
+      ),
+      node(
+        "script_adapt",
+        "generate",
+        "Script adaptation",
+        ["chapter_event"],
+        ["script_episode"],
+        ["generate_text"],
+      ),
+      node(
+        "production_plan",
+        "generate",
+        "Production plan",
+        ["script_episode"],
+        ["production_workspace", "asset"],
+      ),
+      node(
+        "storyboard_video",
+        "generate",
+        "Storyboard to video",
+        ["storyboard", "asset"],
+        ["video_track"],
+      ),
+      node(
+        "delivery_review",
         "review",
-        "approve",
-      ], "comic_delivery_review"),
+        "Delivery review",
+        ["video_track"],
+        ["delivery_asset"],
+        ["review", "approve"],
+        "comic_delivery_review",
+      ),
     ],
     edges: [
       { from: "novel_input", to: "event_extract" },
@@ -159,17 +181,24 @@ const COMIC_DRAMA: ScenarioConfig = {
   },
   capabilityBindings: [
     binding("event_extract", ["workflow_skill"], ["chapter_event_extraction"], ["text"]),
-    binding("script_adapt", ["workflow_skill", "genre_pack"], ["creative_document_generation"], [
-      "text",
-    ]),
-    binding("production_plan", ["workflow_skill", "style_pack"], ["creative_document_generation"], [
-      "text",
-      "image",
-    ]),
-    binding("storyboard_video", ["general_technique", "style_pack"], [
-      "storyboard_image_generation",
-      "video_generation",
-    ], ["image", "video"]),
+    binding(
+      "script_adapt",
+      ["workflow_skill", "genre_pack"],
+      ["creative_document_generation"],
+      ["text"],
+    ),
+    binding(
+      "production_plan",
+      ["workflow_skill", "style_pack"],
+      ["creative_document_generation"],
+      ["text", "image"],
+    ),
+    binding(
+      "storyboard_video",
+      ["general_technique", "style_pack"],
+      ["storyboard_image_generation", "video_generation"],
+      ["image", "video"],
+    ),
   ],
   reviewGates: [
     {
@@ -229,16 +258,29 @@ const VIDEO_COURSE: ScenarioConfig = {
     nodes: [
       node("course_outline", "input", "Course outline", [], ["lesson"], ["edit"]),
       node("lesson_plan", "generate", "Lesson plan", ["lesson"], ["slide"], ["generate_text"]),
-      node("avatar_audio", "generate", "Avatar and audio", ["lesson"], [
-        "instructor_avatar",
-        "audio_binding",
-      ]),
-      node("lesson_video", "generate", "Lesson video", ["slide", "instructor_avatar"], [
-        "video_track",
-      ]),
-      node("course_review", "review", "Course review", ["video_track"], ["review_note"], [
+      node(
+        "avatar_audio",
+        "generate",
+        "Avatar and audio",
+        ["lesson"],
+        ["instructor_avatar", "audio_binding"],
+      ),
+      node(
+        "lesson_video",
+        "generate",
+        "Lesson video",
+        ["slide", "instructor_avatar"],
+        ["video_track"],
+      ),
+      node(
+        "course_review",
         "review",
-      ], "course_review"),
+        "Course review",
+        ["video_track"],
+        ["review_note"],
+        ["review"],
+        "course_review",
+      ),
     ],
     edges: [
       { from: "course_outline", to: "lesson_plan" },
@@ -249,10 +291,12 @@ const VIDEO_COURSE: ScenarioConfig = {
   },
   capabilityBindings: [
     binding("lesson_plan", ["workflow_skill"], ["creative_document_generation"], ["text"]),
-    binding("avatar_audio", ["style_pack"], ["asset_image_generation", "tts_generation"], [
-      "image",
-      "tts",
-    ]),
+    binding(
+      "avatar_audio",
+      ["style_pack"],
+      ["asset_image_generation", "tts_generation"],
+      ["image", "tts"],
+    ),
     binding("lesson_video", ["general_technique"], ["video_generation"], ["video"]),
   ],
   reviewGates: [
@@ -308,17 +352,30 @@ const AD_SERIES: ScenarioConfig = {
   stageGraph: {
     nodes: [
       node("brief_input", "input", "Brief input", [], ["product", "selling_point"], ["edit"]),
-      node("concept_generate", "generate", "Concept generation", ["product", "selling_point"], [
-        "campaign_concept",
-      ]),
-      node("asset_variants", "generate", "Asset variants", ["campaign_concept"], [
-        "asset",
-        "channel_variant",
-      ]),
+      node(
+        "concept_generate",
+        "generate",
+        "Concept generation",
+        ["product", "selling_point"],
+        ["campaign_concept"],
+      ),
+      node(
+        "asset_variants",
+        "generate",
+        "Asset variants",
+        ["campaign_concept"],
+        ["asset", "channel_variant"],
+      ),
       node("ad_video", "generate", "Ad video", ["channel_variant", "asset"], ["video_track"]),
-      node("ad_review", "review", "Ad review", ["channel_variant", "video_track"], [
-        "review_note",
-      ], "ad_review"),
+      node(
+        "ad_review",
+        "review",
+        "Ad review",
+        ["channel_variant", "video_track"],
+        ["review_note"],
+        ["review", "approve"],
+        "ad_review",
+      ),
     ],
     edges: [
       { from: "brief_input", to: "concept_generate" },
@@ -328,9 +385,12 @@ const AD_SERIES: ScenarioConfig = {
     ],
   },
   capabilityBindings: [
-    binding("concept_generate", ["workflow_skill", "genre_pack"], ["creative_document_generation"], [
-      "text",
-    ]),
+    binding(
+      "concept_generate",
+      ["workflow_skill", "genre_pack"],
+      ["creative_document_generation"],
+      ["text"],
+    ),
     binding("asset_variants", ["style_pack"], ["asset_image_generation"], ["image"]),
     binding("ad_video", ["style_pack", "general_technique"], ["video_generation"], ["video"]),
   ],
@@ -387,18 +447,25 @@ const GAME_VIDEO: ScenarioConfig = {
   stageGraph: {
     nodes: [
       node("world_input", "input", "World input", [], ["game_world"], ["edit"]),
-      node("level_plan", "generate", "Level plan", ["game_world"], [
-        "game_character",
-        "game_level",
-      ]),
+      node(
+        "level_plan",
+        "generate",
+        "Level plan",
+        ["game_world"],
+        ["game_character", "game_level"],
+      ),
       node("gameplay_plan", "generate", "Gameplay beats", ["game_level"], ["gameplay_beat"]),
       node("game_assets", "generate", "Game assets", ["game_character", "game_level"], ["asset"]),
-      node("game_video", "generate", "Gameplay video", ["gameplay_beat", "asset"], [
-        "video_track",
-      ]),
-      node("game_review", "review", "Game video review", ["video_track"], ["review_note"], [
+      node("game_video", "generate", "Gameplay video", ["gameplay_beat", "asset"], ["video_track"]),
+      node(
+        "game_review",
         "review",
-      ], "game_review"),
+        "Game video review",
+        ["video_track"],
+        ["review_note"],
+        ["review"],
+        "game_review",
+      ),
     ],
     edges: [
       { from: "world_input", to: "level_plan" },

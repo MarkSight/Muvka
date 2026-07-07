@@ -16,7 +16,6 @@ import {
   CREATIVE_OBJECT_ACTIONS,
   CREATIVE_OBJECT_CAPABILITIES,
   CREATIVE_OBJECT_RELATIONS,
-  WORKFLOW_NODE_TYPES,
   type ScenarioCapabilityBinding,
   type ScenarioConfigUpdate,
   type ScenarioObjectGraph,
@@ -24,7 +23,8 @@ import {
   type ScenarioReviewGate,
   type ScenarioStageConfig,
   type ScenarioStageEdge,
-type ScenarioStageGraph,
+  type ScenarioStageGraph,
+  WORKFLOW_NODE_TYPES,
   findBrokenCapabilityBindings,
   findBrokenNodeReviewGateReferences,
   findBrokenObjectRelations,
@@ -285,9 +285,7 @@ function ScenarioEditor({
   const [nodesText, setNodesText] = useState(serializeNodes(initial.stageGraph));
   const [edgesText, setEdgesText] = useState(serializeEdges(initial.stageGraph));
   const [bindingsText, setBindingsText] = useState(serializeBindings(initial.capabilityBindings));
-  const [reviewGatesText, setReviewGatesText] = useState(
-    serializeReviewGates(initial.reviewGates),
-  );
+  const [reviewGatesText, setReviewGatesText] = useState(serializeReviewGates(initial.reviewGates));
   const [localError, setLocalError] = useState<string | null>(null);
   const allSkills = draft.skills.length === 0;
 
@@ -540,11 +538,7 @@ function ScenarioEditor({
                 key={object.id}
                 className="flex min-w-0 items-start gap-2 rounded border border-edge px-2 py-1.5 text-xs text-zinc-300"
               >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => toggleObject(object.id)}
-                />
+                <input type="checkbox" checked={checked} onChange={() => toggleObject(object.id)} />
                 <span className="min-w-0">
                   <span className="block truncate text-zinc-200">{object.label}</span>
                   <span className="block truncate text-[10px] text-zinc-500">
@@ -696,9 +690,7 @@ function parseWorkflowText(input: {
   edgesText: string;
   bindingsText: string;
   reviewGatesText: string;
-}):
-  | { value: WorkflowDraftFields }
-  | { error: string } {
+}): { value: WorkflowDraftFields } | { error: string } {
   const relations = parseLines(input.relationsText, 3, "relations", (parts) => {
     const [from, to, relationType] = parts as [string, string, string, ...string[]];
     if (!isRelation(relationType)) return null;
@@ -767,7 +759,12 @@ function parseWorkflowText(input: {
       string,
       ...string[],
     ];
-    return { id, label, objectIds: splitList(objectIds), requiredBefore: splitList(requiredBefore) };
+    return {
+      id,
+      label,
+      objectIds: splitList(objectIds),
+      requiredBefore: splitList(requiredBefore),
+    };
   });
   if ("error" in reviewGates) return reviewGates;
 
@@ -846,6 +843,8 @@ function isAction(value: string): value is ScenarioStageGraph["nodes"][number]["
   );
 }
 
-function isProviderKind(value: string): value is ScenarioCapabilityBinding["providerKinds"][number] {
+function isProviderKind(
+  value: string,
+): value is ScenarioCapabilityBinding["providerKinds"][number] {
   return ["text", "image", "video", "tts"].includes(value);
 }

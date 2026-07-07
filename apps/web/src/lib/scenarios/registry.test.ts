@@ -1,4 +1,3 @@
-import { describe, expect, it } from "vitest";
 import {
   findBrokenCapabilityBindings,
   findBrokenNodeReviewGateReferences,
@@ -8,6 +7,7 @@ import {
   findBrokenStageObjectReferences,
   findUnknownObjectIds,
 } from "@markartland/shared";
+import { describe, expect, it } from "vitest";
 import { isKnownStageId } from "./catalog";
 import {
   BUILTIN_SCENARIOS,
@@ -107,6 +107,10 @@ describe("composeScenario", () => {
       ],
       skills: [],
       rolePrompt: null,
+      objectGraph: { objects: [], relations: [] },
+      stageGraph: { nodes: [], edges: [] },
+      capabilityBindings: [],
+      reviewGates: [],
     });
     expect(scenario.stages.map((stage) => stage.id)).toEqual(["assets", "tasks"]);
     expect(scenario.stages[1]?.panel).toBe(true);
@@ -122,6 +126,10 @@ describe("composeScenario", () => {
       published: true,
       skills: [],
       rolePrompt: null,
+      objectGraph: { objects: [], relations: [] },
+      stageGraph: { nodes: [], edges: [] },
+      capabilityBindings: [],
+      reviewGates: [],
     };
     const stages = [
       { id: "tasks", panel: false },
@@ -154,9 +162,9 @@ describe("builtin configs reference only real capabilities", () => {
         [],
       );
       expect(findBrokenStageEdges(scenario.stageGraph)).toEqual([]);
-      expect(findBrokenCapabilityBindings(scenario.stageGraph, scenario.capabilityBindings)).toEqual(
-        [],
-      );
+      expect(
+        findBrokenCapabilityBindings(scenario.stageGraph, scenario.capabilityBindings),
+      ).toEqual([]);
       expect(findBrokenReviewGateReferences(scenario.objectGraph, scenario.reviewGates)).toEqual(
         [],
       );

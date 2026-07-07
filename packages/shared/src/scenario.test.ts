@@ -202,8 +202,18 @@ describe("workflow object graph helpers", () => {
         },
       ],
       reviewGates: [
-        { id: "script_review", label: "Script review", objectIds: ["script_episode"], requiredBefore: [] },
-        { id: "video_review", label: "Video review", objectIds: ["video_track"], requiredBefore: [] },
+        {
+          id: "script_review",
+          label: "Script review",
+          objectIds: ["script_episode"],
+          requiredBefore: [],
+        },
+        {
+          id: "video_review",
+          label: "Video review",
+          objectIds: ["video_track"],
+          requiredBefore: [],
+        },
       ],
     };
 

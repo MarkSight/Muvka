@@ -1,10 +1,10 @@
-import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import type {
   ScenarioCapabilityBinding,
   ScenarioObjectGraph,
   ScenarioReviewGate,
   ScenarioStageGraph,
 } from "@markartland/shared";
+import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { sql } from "drizzle-orm";
 import {
   check,

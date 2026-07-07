@@ -92,7 +92,6 @@ import { strategyFallback, summarizeEpisodeRows } from "./projectStateContract";
 import { autoEnqueueObjectPrompt, enqueueObjectPromptGeneration } from "./promptGeneration";
 import { buildProjectAgentTurnContext } from "./promptInjectionPolicy";
 import { scopedSkillSource, skillSource } from "./skills";
-import { resolveProjectTaskBinding } from "./taskCreationPolicy";
 import {
   assetMentionCatalog,
   replaceStoryboardAssets,
@@ -100,6 +99,7 @@ import {
   validateAssetRefs,
   writeEpisodeStoryboardRows,
 } from "./storyboardWrite";
+import { resolveProjectTaskBinding } from "./taskCreationPolicy";
 
 /** One live session per conversation, kept for the whole process lifetime. */
 const sessions = new Map<string, { session: AgentSession; idle: IdleManager }>();

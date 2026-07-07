@@ -10,13 +10,13 @@ import { type MarkArtLandDb, scenarioConfigs } from "@markartland/db";
 import {
   type ScenarioConfig,
   ScenarioConfigSchema,
-  findDuplicateStageIds,
   findBrokenCapabilityBindings,
-  findBrokenObjectRelations,
   findBrokenNodeReviewGateReferences,
+  findBrokenObjectRelations,
   findBrokenReviewGateReferences,
   findBrokenStageEdges,
   findBrokenStageObjectReferences,
+  findDuplicateStageIds,
   findUnknownObjectIds,
   now,
 } from "@markartland/shared";

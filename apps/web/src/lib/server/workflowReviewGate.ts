@@ -1,8 +1,8 @@
 import type { MarkArtLandDb } from "@markartland/db";
 import {
-  readProjectWorkflowView,
   type ProjectWorkflowView,
   type WorkflowTaskRef,
+  readProjectWorkflowView,
 } from "./projectWorkflowView";
 
 export interface WorkflowReviewGateStatus {
