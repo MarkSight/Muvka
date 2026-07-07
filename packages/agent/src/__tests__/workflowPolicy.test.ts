@@ -133,3 +133,68 @@ describe("workflow policy", () => {
     });
   });
 });
+
+describe("regression: 小说阶段不得注入画风/制作技能（20260706-技能路由矩阵与可控调用体系）", () => {
+  // 用户原话：「在编写小说时候，画面风格 skill 被注入了，这根本就不需要。」
+  // 根因：画风包无阶段元数据，全 43 技能进模型索引且硬分发契约要求匹配即调用。
+  // 修复：style-* 声明 markartland.stages=[production,asset,storyboard]；chat 面
+  // assertSkillInvocable 在 novel 阶段对其返回 wrong_stage（负分支）。
+  const stylePack = {
+    name: "style-2-d-flat-design",
+    description: "Director art style pack for 2D flat design.",
+    execution: "inject" as const,
+    instructions: "",
+    markartland: {
+      stages: ["production", "asset", "storyboard"] as const,
+      skillKind: "constraint" as const,
+    },
+    allowedTools: ["read_skill_resource"],
+    enabled: true,
+    version: 1,
+  };
+  const novelSkill = {
+    name: "novel-chapter-writing",
+    description: "Write the next novel chapter.",
+    execution: "inject" as const,
+    instructions: "",
+    markartland: {
+      stage: "novel" as const,
+      roles: ["planner" as const, "executor" as const],
+      skillKind: "executor" as const,
+    },
+    allowedTools: ["write_project_state"],
+    enabled: true,
+    version: 1,
+  };
+
+  it("负分支：小说阶段激活画风包被拒（wrong_stage）", () => {
+    const route = resolveWorkflowIntent({ text: "帮我编写小说的第四个章节", surface: "novel" });
+    expect(route.stage).toBe("novel");
+    expect(assertSkillInvocable(route, stylePack)).toEqual({
+      ok: false,
+      error: { code: "wrong_stage", skillName: "style-2-d-flat-design" },
+    });
+    // 且画风包不进小说阶段的模型可见技能索引。
+    expect(visibleSkillsForRoute(route, [stylePack, novelSkill]).map((s) => s.name)).toEqual([
+      "novel-chapter-writing",
+    ]);
+  });
+
+  it("正分支：小说阶段激活小说写作技能放行；制作阶段激活画风包放行（多阶段归属）", () => {
+    const novelRoute = resolveWorkflowIntent({
+      text: "帮我编写小说的第四个章节",
+      surface: "novel",
+    });
+    expect(assertSkillInvocable(novelRoute, novelSkill)).toMatchObject({ ok: true });
+
+    const productionRoute = resolveWorkflowIntent({
+      text: "生成这一集的资产",
+      surface: "production",
+      target: { kind: "script_episode", id: "ep_1" },
+    });
+    expect(assertSkillInvocable(productionRoute, stylePack)).toMatchObject({ ok: true });
+    expect(
+      visibleSkillsForRoute(productionRoute, [stylePack, novelSkill]).map((s) => s.name),
+    ).toContain("style-2-d-flat-design");
+  });
+});

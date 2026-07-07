@@ -29,6 +29,19 @@ describe("i18n dictionaries", () => {
     }
   });
 
+  it("covers skill routing matrix labels across all three locales (20260706-技能路由矩阵)", () => {
+    for (const dict of Object.values(DICTIONARIES)) {
+      expect(dict.skillRoutesSection).toBeTruthy();
+      expect(dict.skillRoutesIntro).toBeTruthy();
+      expect(dict.skillRouteNew).toBeTruthy();
+      expect(dict.skillRouteLadder).toBeTruthy();
+      expect(dict.skillRouteSlotStylePack).toBeTruthy();
+      expect(dict.skillRouteSlotWorkflowSkill).toBeTruthy();
+      expect(dict.skillRouteDimArtStyle).toBeTruthy();
+      expect(dict.skillRouteResetConfirm).toBeTruthy();
+    }
+  });
+
   it("keeps client UI CJK copy inside the dictionary file", () => {
     const production = readFileSync(
       fileURLToPath(new URL("../../app/p/[projectId]/production/page.tsx", import.meta.url)),
