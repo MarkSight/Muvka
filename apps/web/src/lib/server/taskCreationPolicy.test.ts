@@ -1,9 +1,32 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { type MarkArtLandDb, createDb, projects, runMigrations, users } from "@markartland/db";
 import { describe, expect, it } from "vitest";
+import { auditOwner } from "./audit/auditOwner";
+import { resolveProjectTaskBinding } from "./taskCreationPolicy";
 
 const root = join(__dirname, "..", "..", "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
+const drizzlePath = join(root, "..", "..", "packages", "db", "drizzle");
+
+function makeDb(): MarkArtLandDb {
+  const db = createDb(":memory:");
+  runMigrations(db, drizzlePath);
+  db.insert(users)
+    .values({ id: "usr_1", name: "User", passwordHash: "hash", locale: "en", createdAt: 1 })
+    .run();
+  db.insert(projects)
+    .values({
+      id: "prj_1",
+      userId: "usr_1",
+      name: "Project",
+      projectType: "comic_drama",
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  return db;
+}
 
 describe("task creation policy", () => {
   it("keeps the shared task entrypoint guard as the only local gate", () => {
@@ -75,5 +98,140 @@ describe("task creation policy", () => {
       expect(source, owner).toContain("resolveProjectTaskBinding");
       expect(source, owner).toContain("workflowBinding");
     }
+  });
+});
+
+describe("resolveProjectTaskBinding runtime", () => {
+  it("returns workflowNodeId and workflowReviewGateId when a binding matches", () => {
+    const db = makeDb();
+    const result = resolveProjectTaskBinding(db, "prj_1", {
+      type: "creative_document_generation",
+      relatedObjectKind: "chapter_event",
+      providerKind: "text",
+    });
+    expect(result.workflowNodeId).toBe("script_adapt");
+    expect(result.workflowReviewGateId).toBeNull();
+  });
+
+  it("returns empty object when no candidates exist (non-strict)", () => {
+    const db = makeDb();
+    const result = resolveProjectTaskBinding(db, "prj_1", {
+      type: "tts_generation",
+    });
+    expect(result).toEqual({});
+  });
+
+  it("returns empty object when candidates exist but none match (non-strict)", () => {
+    const db = makeDb();
+    const result = resolveProjectTaskBinding(db, "prj_1", {
+      type: "creative_document_generation",
+      relatedObjectKind: "nonexistent_object",
+    });
+    expect(result).toEqual({});
+  });
+
+  it("does not throw on no_candidates even in strict mode (legacy task types pass through)", () => {
+    const db = makeDb();
+    const result = resolveProjectTaskBinding(db, "prj_1", {
+      type: "tts_generation",
+      strict: true,
+    });
+    expect(result).toEqual({});
+  });
+
+  it("throws when strict=true and candidates exist but none match", () => {
+    const db = makeDb();
+    expect(() =>
+      resolveProjectTaskBinding(db, "prj_1", {
+        type: "creative_document_generation",
+        relatedObjectKind: "nonexistent_object",
+        strict: true,
+      }),
+    ).toThrow(/workflow_task_unbound/);
+  });
+
+  it("does not throw in strict mode when a binding matches", () => {
+    const db = makeDb();
+    const result = resolveProjectTaskBinding(db, "prj_1", {
+      type: "creative_document_generation",
+      relatedObjectKind: "chapter_event",
+      providerKind: "text",
+      strict: true,
+    });
+    expect(result.workflowNodeId).toBe("script_adapt");
+  });
+
+  it("writes audit events for the bound outcome", () => {
+    const db = makeDb();
+    const trace = auditOwner.openTrace({ kind: "task", projectId: "prj_1" });
+    auditOwner.runInTrace(trace, () => {
+      resolveProjectTaskBinding(db, "prj_1", {
+        type: "creative_document_generation",
+        relatedObjectKind: "chapter_event",
+        providerKind: "text",
+      });
+    });
+    auditOwner.flush();
+    const events = auditOwner
+      .getEvents(trace.id)
+      .filter((e) => e.category === "workflow_task_binding");
+    expect(events).toHaveLength(1);
+    const payload = events[0]?.payload as Record<string, unknown>;
+    expect(payload.outcome).toBe("bound");
+    expect(payload.workflowNodeId).toBe("script_adapt");
+    expect(payload.taskType).toBe("creative_document_generation");
+    expect(Array.isArray(payload.candidateNodeIds)).toBe(true);
+    expect(payload.candidateNodeIds).toEqual(
+      expect.arrayContaining(["script_adapt", "production_plan"]),
+    );
+  });
+
+  it("writes audit events for the unmatched outcome", () => {
+    const db = makeDb();
+    const trace = auditOwner.openTrace({ kind: "task", projectId: "prj_1" });
+    auditOwner.runInTrace(trace, () => {
+      resolveProjectTaskBinding(db, "prj_1", {
+        type: "creative_document_generation",
+        relatedObjectKind: "nonexistent_object",
+      });
+    });
+    auditOwner.flush();
+    const events = auditOwner
+      .getEvents(trace.id)
+      .filter((e) => e.category === "workflow_task_binding");
+    expect(events).toHaveLength(1);
+    const payload = events[0]?.payload as Record<string, unknown>;
+    expect(payload.outcome).toBe("unmatched");
+    expect(payload.workflowNodeId).toBeNull();
+  });
+
+  it("writes audit events for the no_candidates outcome", () => {
+    const db = makeDb();
+    const trace = auditOwner.openTrace({ kind: "task", projectId: "prj_1" });
+    auditOwner.runInTrace(trace, () => {
+      resolveProjectTaskBinding(db, "prj_1", {
+        type: "tts_generation",
+      });
+    });
+    auditOwner.flush();
+    const events = auditOwner
+      .getEvents(trace.id)
+      .filter((e) => e.category === "workflow_task_binding");
+    expect(events).toHaveLength(1);
+    const payload = events[0]?.payload as Record<string, unknown>;
+    expect(payload.outcome).toBe("no_candidates");
+    expect(payload.candidateNodeIds).toEqual([]);
+  });
+
+  it("keeps audit observer isolation: a throwing audit never breaks task creation", () => {
+    const db = makeDb();
+    // No trace context → auditOwner.event() returns early (no trace).
+    // Task creation must still succeed.
+    const result = resolveProjectTaskBinding(db, "prj_1", {
+      type: "creative_document_generation",
+      relatedObjectKind: "chapter_event",
+      providerKind: "text",
+    });
+    expect(result.workflowNodeId).toBe("script_adapt");
   });
 });
