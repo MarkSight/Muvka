@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
@@ -143,57 +141,22 @@ describe("approval events", () => {
     ).toHaveLength(1);
   });
 
-  it("migrates an existing database without changing old agent sessions", () => {
-    const sqlite = new Database(":memory:");
-    sqlite.exec(`
-      CREATE TABLE agent_sessions (
-        id TEXT PRIMARY KEY NOT NULL,
-        project_id TEXT NOT NULL,
-        system_prompt TEXT NOT NULL,
-        messages TEXT NOT NULL,
-        transcript TEXT NOT NULL,
-        chunks TEXT NOT NULL,
-        model TEXT NOT NULL,
-        title TEXT NOT NULL,
-        deleted_at INTEGER NOT NULL,
-        last_message_at INTEGER NOT NULL,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      INSERT INTO agent_sessions VALUES (
-        'session-1',
-        'project-1',
-        'system',
-        '[{"role":"user","content":"legacy"}]',
-        '{"version":1,"messages":[],"pendingUserQuestion":null,"turn":null,"revision":0}',
-        '[]',
-        '',
-        'Legacy',
-        0,
-        1,
-        1,
-        1
-      );
-    `);
-
-    const migration = readFileSync(
-      new URL("../../drizzle/0017_approval_events.sql", import.meta.url),
-      "utf8",
-    );
-    for (const statement of migration.split("--> statement-breakpoint")) {
-      if (statement.trim()) sqlite.exec(statement);
-    }
-
-    expect(
-      sqlite.prepare("SELECT id, transcript FROM agent_sessions WHERE id = ?").get("session-1"),
-    ).toEqual({
-      id: "session-1",
-      transcript: '{"version":1,"messages":[],"pendingUserQuestion":null,"turn":null,"revision":0}',
-    });
-    expect(
-      sqlite
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'approval_events'")
-        .get(),
-    ).toEqual({ name: "approval_events" });
+  it("regression: DB 层 CHECK 约束拒绝非法 status/actor（20260706-schema压平：约束从迁移归口到 schema）", () => {
+    // status/actor 的 CHECK 约束原先只存在于迁移 0017；压平后必须由 schema.ts
+    // 声明并保留在 baseline 里。断言 DB 层确实拒绝越界枚举值（不只靠 app zod）。
+    const db = createDb(":memory:");
+    runMigrations(db, join(__dirname, "..", "..", "drizzle"));
+    expect(() =>
+      db
+        .insert(approvalEvents)
+        .values({ ...baseEvent, id: "evt_bad_status", status: "bogus" as never })
+        .run(),
+    ).toThrow();
+    expect(() =>
+      db
+        .insert(approvalEvents)
+        .values({ ...baseEvent, id: "evt_bad_actor", actor: "robot" as never })
+        .run(),
+    ).toThrow();
   });
 });

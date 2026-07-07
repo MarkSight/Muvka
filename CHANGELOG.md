@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-07-07
+
+- Improved 数据表历史包袱清理与迁移基线化：20 个迁移文件 + 17 个快照压平为单一 `0000_baseline.sql`，清除孤儿重复迁移（未登记 journal 的 `0014_dapper_archangel`，与 `0013` 逐字节重复）、快照漂移和双 `0014` 编号；删除 `projects` 表 4 个只写不读的休眠模型列（`default_text/image/video/tts_model`）及其写入路径；`approval_events` 的 status/actor 枚举 CHECK 约束从手写迁移归口到 `schema.ts`（`check()`），`provider_reference` json 列默认值归正为 SQL NULL。新增迁移完整性守护测试（journal↔.sql↔snapshot 一致、无重复 idx、单 baseline），防孤儿/重复迁移复发。经逐表列集合等价比对证明结构与压平前等价（唯一有意差异 = 删休眠列 + 常量对齐 standard→720p）。**不兼容旧库**：本地库需重建（旧库已自动备份到 `~/.markartland/_pre-baseline-backup-*`）。设计见 `docs/designs/2026-07-07-schema压平与迁移基线化.md`，复盘见 `docs/fixlog/20260707-schema压平与迁移基线化.md`。
+
 ## 2026-07-06
 
 - New 技能路由矩阵与可控调用体系：把「哪个对象生成用哪个技能」从散落全仓的硬编码/字符串派生统一到一套可配置矩阵（`apps/web/src/lib/server/skillRouting/` + `skill_routes` 表，迁移 `0018`）。四个生成侧技能位（画风包 / 题材包 / 分镜通用技法 / 创作工作流技能）按声明的条件阶梯从最特殊到最一般逐级 first-hit 查找，条件完全相同时按优先级优选，同键同优先级在保存期即被 409 拒绝（歧义消灭在配置期），未命中一律 fail-closed 不回退整包；每次解析写入审计决策记录（`skill_route` 事件，可解释「为什么用了/没用这个技能」）。设置→技能路由新增矩阵编辑界面（按技能位分组、条件/优先级/启停/重置内置，三语言），内置行逐条复刻迁移前取值（golden 等价测试锁定），新增画风/题材/工作流的支持 = 只加一行配置、核心代码零改动。消费方 `promptGeneration.resolveStyle`/分镜通用技法、`creativeDocumentTasks`、`flowGuardConfig` 全部改经统一 resolver。设计与偏离记录见 `docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md`。

@@ -16,10 +16,6 @@ describe("ProjectCreateSchema", () => {
       episodeDurationSec: 90,
       videoRatio: "9:16",
       imageQuality: "720p",
-      defaultTextModel: null,
-      defaultImageModel: null,
-      defaultVideoModel: null,
-      defaultTtsModel: null,
     });
   });
 
@@ -34,10 +30,6 @@ describe("ProjectCreateSchema", () => {
       episodeDurationSec: 75,
       videoRatio: "16:9",
       imageQuality: "1080p",
-      defaultTextModel: "deepseek-chat",
-      defaultImageModel: "seedream",
-      defaultVideoModel: "seedance",
-      defaultTtsModel: "voice-pro",
     });
 
     expect(parsed.genre).toBe("mystery_thriller");
@@ -47,9 +39,5 @@ describe("ProjectCreateSchema", () => {
     expect(parsed.episodeDurationSec).toBe(75);
     expect(parsed.videoRatio).toBe("16:9");
     expect(parsed.imageQuality).toBe("1080p");
-    expect(parsed.defaultTextModel).toBe("deepseek-chat");
-    expect(parsed.defaultImageModel).toBe("seedream");
-    expect(parsed.defaultVideoModel).toBe("seedance");
-    expect(parsed.defaultTtsModel).toBe("voice-pro");
   });
 });

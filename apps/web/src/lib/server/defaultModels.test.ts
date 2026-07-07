@@ -167,10 +167,11 @@ describe("repairInvalidDefaultModelBindings", () => {
 });
 
 describe("defaultModelRefForKind — single global source of truth", () => {
-  it("ignores the project-level defaultTextModel and uses the global binding", () => {
+  it("resolves the text model from the global binding only, ignoring any project", () => {
     // Regression: a per-project model used to silently shadow the global
     // default, so switching Model Services had no effect and conversations
-    // flipped provider mid-stream. The project tier is gone.
+    // flipped provider mid-stream. The project tier — including its schema
+    // columns (default_*_model) — is gone entirely.
     const db = makeDb();
     db.insert(users).values({ id: "usr_1", name: "t", passwordHash: "x", createdAt: 0 }).run();
     db.insert(projects)
@@ -178,8 +179,6 @@ describe("defaultModelRefForKind — single global source of truth", () => {
         id: "prj_1",
         userId: "usr_1",
         name: "P",
-        // A project default pointing at LM Studio — must be ignored.
-        defaultTextModel: "lmstudio::qwen3-local",
         createdAt: 0,
         updatedAt: 0,
       })

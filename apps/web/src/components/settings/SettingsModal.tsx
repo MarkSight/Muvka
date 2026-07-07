@@ -134,10 +134,6 @@ interface Project {
   episodeDurationSec: number;
   videoRatio: string;
   imageQuality: string;
-  defaultTextModel: string | null;
-  defaultImageModel: string | null;
-  defaultVideoModel: string | null;
-  defaultTtsModel: string | null;
 }
 
 function ProjectSection({ projectId }: { projectId: string }) {

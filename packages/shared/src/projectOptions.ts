@@ -95,27 +95,11 @@ export function calculateVideoDimensions(
 export type EditableProjectPatch = {
   name?: string;
   intro?: string;
-  defaultTextModel?: string | null;
-  defaultImageModel?: string | null;
-  defaultVideoModel?: string | null;
-  defaultTtsModel?: string | null;
 };
 
 export function pickEditableProjectPatch(input: Record<string, unknown>): EditableProjectPatch {
   const patch: EditableProjectPatch = {};
   if (typeof input.name === "string") patch.name = input.name;
   if (typeof input.intro === "string") patch.intro = input.intro;
-  if (typeof input.defaultTextModel === "string" || input.defaultTextModel === null) {
-    patch.defaultTextModel = input.defaultTextModel;
-  }
-  if (typeof input.defaultImageModel === "string" || input.defaultImageModel === null) {
-    patch.defaultImageModel = input.defaultImageModel;
-  }
-  if (typeof input.defaultVideoModel === "string" || input.defaultVideoModel === null) {
-    patch.defaultVideoModel = input.defaultVideoModel;
-  }
-  if (typeof input.defaultTtsModel === "string" || input.defaultTtsModel === null) {
-    patch.defaultTtsModel = input.defaultTtsModel;
-  }
   return patch;
 }

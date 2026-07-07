@@ -30,10 +30,6 @@ const PatchBody = z.object({
   episodeDurationSec: z.number().int().positive().optional(),
   videoRatio: z.string().optional(),
   imageQuality: z.string().optional(),
-  defaultTextModel: z.string().nullable().optional(),
-  defaultImageModel: z.string().nullable().optional(),
-  defaultVideoModel: z.string().nullable().optional(),
-  defaultTtsModel: z.string().nullable().optional(),
 });
 
 export async function PATCH(req: Request, ctx: Params) {

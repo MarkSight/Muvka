@@ -104,7 +104,6 @@ describe("retryTaskWithCurrentModel", () => {
         id: "prj_1",
         userId: "usr_1",
         name: "Novel",
-        defaultTextModel: "deepseek::deepseek-v4-flash",
         createdAt: 1,
         updatedAt: 1,
       })

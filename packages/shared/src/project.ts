@@ -33,10 +33,6 @@ export const ProjectSchema = z.object({
   episodeDurationSec: z.number().int().positive().default(90),
   videoRatio: z.string().default(DEFAULT_VIDEO_RATIO),
   imageQuality: z.string().default(DEFAULT_RESOLUTION),
-  defaultTextModel: z.string().nullable().default(null),
-  defaultImageModel: z.string().nullable().default(null),
-  defaultVideoModel: z.string().nullable().default(null),
-  defaultTtsModel: z.string().nullable().default(null),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -53,9 +49,5 @@ export const ProjectCreateSchema = z.object({
   episodeDurationSec: z.number().int().positive().default(90),
   videoRatio: z.enum(VIDEO_RATIO_OPTIONS).default(DEFAULT_VIDEO_RATIO),
   imageQuality: z.enum(RESOLUTION_OPTIONS).default(DEFAULT_RESOLUTION),
-  defaultTextModel: z.string().nullable().default(null),
-  defaultImageModel: z.string().nullable().default(null),
-  defaultVideoModel: z.string().nullable().default(null),
-  defaultTtsModel: z.string().nullable().default(null),
 });
 export type ProjectCreateInput = z.infer<typeof ProjectCreateSchema>;

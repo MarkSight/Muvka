@@ -92,7 +92,6 @@ describe("regression: 衍生资产分析后台任务全链路（20260702-衍生�
         id: "prj_1",
         userId: "usr_1",
         name: "Integration",
-        defaultTextModel: "openai-compatible::custom",
         createdAt: timestamp,
         updatedAt: timestamp,
       })

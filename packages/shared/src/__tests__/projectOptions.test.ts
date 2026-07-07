@@ -39,12 +39,10 @@ describe("project production options", () => {
         genre: "xianxia_fantasy",
         artStyle: "2d_chinese_guofeng",
         episodeCount: 12,
-        defaultTextModel: "deepseek-chat",
       }),
     ).toEqual({
       name: "Renamed",
       intro: "Updated intro",
-      defaultTextModel: "deepseek-chat",
     });
   });
 });

@@ -1,5 +1,14 @@
 import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
-import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import {
+  check,
+  index,
+  integer,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
 // JSON columns are stored as text with drizzle's json mode; all
 // project-scoped tables carry projectId for project isolation.
@@ -29,10 +38,6 @@ export const projects = sqliteTable(
     episodeDurationSec: integer("episode_duration_sec").notNull().default(90),
     videoRatio: text("video_ratio").notNull().default(DEFAULT_VIDEO_RATIO),
     imageQuality: text("image_quality").notNull().default(DEFAULT_RESOLUTION),
-    defaultTextModel: text("default_text_model"),
-    defaultImageModel: text("default_image_model"),
-    defaultVideoModel: text("default_video_model"),
-    defaultTtsModel: text("default_tts_model"),
     deletedAt: integer("deleted_at").notNull().default(0),
     purgeMediaKinds: text("purge_media_kinds").notNull().default("[]"),
     createdAt: integer("created_at").notNull(),
@@ -705,9 +710,10 @@ export const providerFileReferences = sqliteTable(
     purpose: text("purpose").notNull().default("inference"),
     sourceKind: text("source_kind").notNull().default("unknown"),
     sourceId: text("source_id").notNull().default(""),
-    providerReference: text("provider_reference", { mode: "json" })
-      .$type<Record<string, string> | null>()
-      .default(null),
+    providerReference: text("provider_reference", { mode: "json" }).$type<Record<
+      string,
+      string
+    > | null>(),
     state: text("state").notNull().default("uploading"),
     errorCode: text("error_code"),
     errorReason: text("error_reason"),
@@ -740,9 +746,10 @@ export const providerSkillReferences = sqliteTable(
     skillMd5: text("skill_md5").notNull(),
     providerId: text("provider_id").notNull(),
     modelName: text("model_name").notNull(),
-    providerReference: text("provider_reference", { mode: "json" })
-      .$type<Record<string, string> | null>()
-      .default(null),
+    providerReference: text("provider_reference", { mode: "json" }).$type<Record<
+      string,
+      string
+    > | null>(),
     state: text("state").notNull().default("uploading"),
     errorCode: text("error_code"),
     errorReason: text("error_reason"),
@@ -884,6 +891,13 @@ export const approvalEvents = sqliteTable(
     index("approval_events_request_idx").on(t.requestId, t.createdAt),
     index("approval_events_tool_call_idx").on(t.projectId, t.sessionId, t.turnId, t.toolCallId),
     index("approval_events_status_idx").on(t.status),
+    // DB-level enum guards (mirror the app zod enums). Declared in schema so the
+    // single baseline migration preserves them — previously only in migration 0017.
+    check(
+      "approval_events_status_check",
+      sql`${t.status} IN ('requested','approved','denied','expired','invalidated')`,
+    ),
+    check("approval_events_actor_check", sql`${t.actor} IN ('system','user','policy')`),
   ],
 );
 

@@ -30,9 +30,6 @@ function makeDb(): MarkArtLandDb {
       userId: "usr_1",
       name: "FlowGuard fixture",
       artStyle: "2d_flat_design",
-      defaultTextModel: "openai-compatible::custom",
-      defaultImageModel: "generic-image::default",
-      defaultVideoModel: "generic-video::first-frame-default",
       createdAt: 1,
       updatedAt: 1,
     })
