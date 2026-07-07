@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -105,5 +106,40 @@ describe("migration integrity", () => {
         )
         .run(),
     ).toThrow();
+  });
+
+  it("regression: 旧库（bb27384 压平前的 18 条迁移记录）调和不崩溃（20260708-server_error-旧库迁移不兼容）", () => {
+    // 用户原话：「我现在打开后台还是server_error」
+    // 根因：bb27384 把 20 迁移压平为单 baseline，旧库 __drizzle_migrations
+    // 有 18 条记录，drizzle migrator 取 created_at 最大那条与 baseline
+    // 的 folderMillis 比较，baseline 更大 → 尝试 CREATE TABLE → 表已存在
+    // → 报错 → serverContext() 初始化抛 → 所有 API 返回 server_error。
+    // 修复：runMigrations 前调和——旧库已有全部表时把 baseline hash 登记
+    // 为已应用，让 drizzle 跳过。
+    const db = createDb(":memory:");
+    runMigrations(db, join(__dirname, "..", "..", "drizzle"));
+
+    // 模拟旧库状态：删掉 baseline 记录，插入伪造的旧迁移记录（created_at 比 baseline 小）
+    const journal = JSON.parse(readFileSync(`${drizzleDir}/meta/_journal.json`, "utf8")) as {
+      entries: { idx: number; tag: string; when: number }[];
+    };
+    const baselineWhen = journal.entries[0]!.when;
+    db.$client.exec("DELETE FROM __drizzle_migrations");
+    for (let i = 0; i < 18; i++) {
+      db.$client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(`legacy_hash_${i}`, baselineWhen - (18 - i) * 1000);
+    }
+
+    // 调和后再跑 runMigrations 不应抛
+    expect(() => runMigrations(db, join(__dirname, "..", "..", "drizzle"))).not.toThrow();
+
+    // baseline 被登记为已应用
+    const baselineSql = readFileSync(`${drizzleDir}/0000_baseline.sql`, "utf8");
+    const baselineHash = createHash("sha256").update(baselineSql).digest("hex");
+    const row = db.$client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(baselineHash) as { hash: string } | undefined;
+    expect(row?.hash).toBe(baselineHash);
   });
 });
