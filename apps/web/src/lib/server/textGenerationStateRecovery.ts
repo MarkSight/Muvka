@@ -52,11 +52,7 @@ export function repairStaleTextGenerationStates(db: MarkArtLandDb): {
       eventError: chapters.eventError,
     })
     .from(chapters)
-    .where(
-      and(
-        inArray(chapters.writeState, ACTIVE_TEXT_STATES),
-      ),
-    )
+    .where(and(inArray(chapters.writeState, ACTIVE_TEXT_STATES)))
     .all();
 
   for (const row of rows) {

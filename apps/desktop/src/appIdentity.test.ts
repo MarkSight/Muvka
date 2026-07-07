@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
-import test from "node:test";
 import { join } from "node:path";
-import {
-  DESKTOP_APP_NAME,
-  configureDesktopAppIdentity,
-  desktopUserDataPath,
-} from "./appIdentity";
+import test from "node:test";
+import { DESKTOP_APP_NAME, configureDesktopAppIdentity, desktopUserDataPath } from "./appIdentity";
 
 test("desktop shell uses a stable product identity for persisted session data", () => {
   const calls: Array<[string, string]> = [];

@@ -340,8 +340,10 @@ describe("FileSkillSource", () => {
         "production-skills",
       ]),
     );
-    expect(names).toHaveLength(48);
-    expect(new Set(names).size).toBe(48);
+    // 195 = 原五组 48 + 参考库导入 142 包 + 5 个导入组概览（20260706 治理导入）。
+    // 模型索引仍是 43：导入组全部索引隔离，冻结提示词逐字节不变。
+    expect(names).toHaveLength(195);
+    expect(new Set(names).size).toBe(195);
     expect(source.index()).toHaveLength(43);
     expect(source.diagnostics().filter((diagnostic) => diagnostic.severity === "error")).toEqual(
       [],
@@ -388,5 +390,58 @@ describe("FileSkillSource", () => {
         path: join(skillDir, "SKILL.md"),
       }),
     ]);
+  });
+});
+
+  const STAGED_GROUPS = [
+    "media-knowledge",
+    "video-pipelines",
+    "creative-techniques",
+    "engine-conventions",
+    "orchestration-patterns",
+  ];
+
+  it("导入组全部入库、loader 零 error、且一个都不进模型索引（冻结提示词零变化）", () => {
+    const source = new FileSkillSource([join(__dirname, "..", "..", "library")]);
+    const all = source.all();
+    const imported = all.filter(
+      (skill) =>
+    );
+    // 库存下限：78 知识包 + 12 流水线 + 35 技法 + 6 引擎约定 + 11 编排 = 142
+    expect(imported.length).toBeGreaterThanOrEqual(142);
+    for (const group of STAGED_GROUPS) {
+      expect(all.map((skill) => skill.name)).toContain(group);
+    }
+    expect(source.diagnostics().filter((diagnostic) => diagnostic.severity === "error")).toEqual(
+      [],
+    );
+    // B2 入索引隔离：模型可见索引里不得出现任何导入技能或导入组概览。
+    const indexNames = new Set(source.index().map((skill) => skill.name));
+    for (const skill of imported) {
+      expect(indexNames.has(skill.name), skill.name).toBe(false);
+    }
+    for (const group of STAGED_GROUPS) {
+      expect(indexNames.has(group)).toBe(false);
+    }
+  });
+
+  it("知识包显式指名可用（enabled + 索引不可见），staged 工作流/技法包默认禁用", () => {
+    const source = new FileSkillSource([join(__dirname, "..", "..", "library")]);
+    // B6 正分支：媒体知识包 find 可得且 enabled，仅对模型索引隐藏。
+    const knowledge = source.find("ffmpeg");
+    expect(knowledge?.enabled).toBe(true);
+    expect(knowledge?.disableModelInvocation).toBe(true);
+    expect(knowledge?.packagePath).toBe("media-knowledge");
+    // B6 负分支：流水线/技法/引擎约定/编排包适配前必须禁用。
+    for (const name of [
+      "pipeline-animation",
+      "image-gen-usage",
+      "ffmpeg-conventions",
+      "creative-intake",
+    ]) {
+      expect(source.find(name)?.enabled, name).toBe(false);
+    }
+    // 与既有技能名不冲突：核心执行技能仍在原组。
+    expect(source.find("storyboard-table")?.packagePath).toBe("execution");
   });
 });
