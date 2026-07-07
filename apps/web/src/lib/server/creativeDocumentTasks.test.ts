@@ -567,4 +567,31 @@ describe("regression: 衍生资产分析只能靠聊天代理自觉走技能，�
       ),
     ).rejects.toMatchObject({ code: "generated_content_missing" });
   });
+
+  it.each([
+    ["skeleton", "story-skeleton", undefined],
+    ["strategy", "adaptation-strategy", undefined],
+    ["episode_script", "script-content", undefined],
+    ["shooting_plan", "director-plan", "sep_1"],
+    ["storyboard_table", "storyboard-table", "sep_1"],
+    ["derived_assets", "derive-assets", "sep_1"],
+  ] as const)("routes %s through workflow_skill slot", (target, skill, episodeId) => {
+    const db = makeDb();
+    const center = new TaskCenter(db);
+
+    if (target !== "skeleton") insertWorkspace(db, "skeleton", "skeleton");
+    if (target !== "skeleton" && target !== "strategy") {
+      insertWorkspace(db, "strategy", "strategy");
+    }
+    if (target === "shooting_plan") insertEpisode(db, "sep_1", 1, "主角进入车站并发现目标。");
+    if (target === "storyboard_table" || target === "derived_assets") makeDerivedFixture(db);
+
+    const result = enqueueCreativeDocumentGeneration(db, center, "prj_1", {
+      target,
+      ...(episodeId ? { episodeId } : {}),
+    });
+
+    expect(result.task.type).toBe("creative_document_generation");
+    expect(result.task.payload).toMatchObject({ target, skill });
+  });
 });

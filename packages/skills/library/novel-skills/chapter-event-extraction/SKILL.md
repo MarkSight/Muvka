@@ -1,6 +1,11 @@
 ---
 name: chapter-event-extraction
 description: Extract structured events from novel chapters (characters, core event, plot relevance, density, duration, emotion, adaptation value)
+markartland:
+  stage: novel
+  roles: [executor]
+  skillKind: executor
+  completion: state_write
 allowed-tools: [read_project_state, write_project_state]
 execution: subagent
 ---

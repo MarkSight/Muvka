@@ -103,6 +103,7 @@ Skill catalog 按 route 收窄。`visibleSkillsForRoute` 只把当前阶段、�
 
 文件型 Skill 的 `markartland` frontmatter 支持 `stage`、`role`/`roles`、`skillKind` 和 `completion`。loader 会解析该显式 metadata，同时保留旧 `metadata` 字段。`allowed-tools` 和 `required-tools` 仍是工具权限与完成提交的硬契约，workflow metadata 只能进一步收窄业务语义，不能放宽工具权限。
 
+
 新建任务入口必须在进入 `TaskCenter` 前通过 `assertTaskCreatable` 或 `assertTaskEntrypoint`。`prompt_generation` 只能经标准提示词服务创建；`video_prompt_generation` 只允许旧 worker 排空，不允许新入口创建；`export` 在 worker 真正可用前保持 disabled。Agent 工具、web host、页面 route、批量入口和 worker 内部续写链路共用同一套 policy。
 
 ### Agent 循环状态机

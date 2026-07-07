@@ -1,6 +1,11 @@
 ---
 name: novel-chapter-writing
 description: Write one novel chapter from the story bible + this chapter's outline + the running memory (synopsis, key facts, previous chapter tail), keeping continuity and never contradicting established canon
+markartland:
+  stage: novel
+  roles: [executor]
+  skillKind: executor
+  completion: state_write
 allowed-tools: [read_project_state, write_project_state, search_creative_memory]
 execution: inject
 ---

@@ -1,6 +1,11 @@
 ---
 name: novel-chapter-outline
 description: Turn a story bible into a chapter-by-chapter outline (title + key beats per chapter), with foreshadowing planted and paid off and a clear main-line arc
+markartland:
+  stage: novel
+  roles: [executor]
+  skillKind: executor
+  completion: state_write
 allowed-tools: [read_project_state, write_project_state, request_user_feedback]
 execution: inject
 ---
