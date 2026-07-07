@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { episodeEditorKey } from "./EpisodeScriptsPanel.logic";
 
@@ -20,5 +21,13 @@ describe("EpisodeScriptsPanel", () => {
     const v2 = { ...base, version: 2, content: "new script" };
     expect(episodeEditorKey(v1)).toBe("ep_1-1");
     expect(episodeEditorKey(v2)).toBe("ep_1-2");
+  });
+
+  it("routes deletion through the shared confirmation owner with impact copy", () => {
+    const source = readFileSync(new URL("./EpisodeScriptsPanel.tsx", import.meta.url), "utf8");
+    expect(source).toContain('from "@/components/ConfirmDialog"');
+    expect(source).toContain("t.deleteEpisodeBody");
+    expect(source).toContain("removeSelectedEpisode");
+    expect(source).not.toContain("window.confirm");
   });
 });

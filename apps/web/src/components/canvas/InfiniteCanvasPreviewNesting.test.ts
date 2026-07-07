@@ -127,4 +127,17 @@ describe("InfiniteCanvas media previews", () => {
     expect(source).toContain("dimensions.height / 2");
     expect(source).not.toContain("const nodeH =");
   });
+
+  it("uses shared confirmation and task submission owners for canvas operations", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(source).toContain('from "@/components/ConfirmDialog"');
+    expect(source).toContain('from "@/lib/client/taskSubmission"');
+    expect(source).toContain("invalidateTaskSubmissionQueries(queryClient, projectId)");
+    expect(source).toContain("t.deleteCanvasNodesBody");
+    expect(source).not.toContain("window.confirm");
+  });
 });

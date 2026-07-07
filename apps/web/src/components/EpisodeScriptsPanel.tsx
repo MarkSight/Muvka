@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ConfirmDialog";
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
@@ -41,6 +42,7 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { confirm, dialog } = useConfirm();
 
   const episodes = useQuery({
     queryKey: ["episodes", projectId],
@@ -92,6 +94,20 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
       invalidate();
     },
   });
+
+  const removeSelectedEpisode = async () => {
+    if (!selectedId) return;
+    if (
+      !(await confirm({
+        title: t.deleteEpisodeTitle,
+        message: t.deleteEpisodeBody,
+        confirmLabel: t.delete,
+        destructive: true,
+      }))
+    )
+      return;
+    remove.mutate(selectedId);
+  };
 
   const rows = episodes.data?.episodes ?? [];
   const episode = selected.data?.episode;
@@ -184,7 +200,7 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
                   type="button"
                   className="btn-ghost text-red-400"
                   disabled={remove.isPending}
-                  onClick={() => remove.mutate(selectedId)}
+                  onClick={removeSelectedEpisode}
                 >
                   {t.delete}
                 </button>
@@ -192,6 +208,7 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
             />
           )
         ))}
+      {dialog}
     </div>
   );
 }

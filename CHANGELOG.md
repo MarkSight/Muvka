@@ -2,6 +2,7 @@
 
 ## 2026-07-07
 
+- Improved UI 操作 owner 治理：把界面操作从页面散写收敛为 5 个 client owner。新增 `taskSubmission` helper 统一消费 taskIds/created/reused/deduped/failures、刷新 `tasks` query 并映射提交错误；新增 `selection` helper 统一追加/替换/清空/剪枝/readyIds；升级通用 `ConfirmDialog` 支持标题、正文、destructive、pending 与 promise API；`projectWarmup` 成为唯一 stage warmup owner，layout 不再维护第二份预热表，full key 与 summary 例外分域测试锁定；新增 `useAgentConversations` 统一 agent 页和画布命令条的会话选择、创建、删除、加载更多、localStorage 与 history invalidation。资产页、制作页、无限画布、novel 页、分集删除和 agent 删除对话已迁移到共享 owner，候选选择/批量任务失败改为局部可见反馈，画布与分集删除显示真实影响说明，skills 资源编辑文案进入三语言字典并清理 novel 乱码注释。设计见 `docs/designs/2026-07-07-ui-operation-owner-contract-design.md`。
 - Improved 数据表历史包袱清理与迁移基线化：20 个迁移文件 + 17 个快照压平为单一 `0000_baseline.sql`，清除孤儿重复迁移（未登记 journal 的 `0014_dapper_archangel`，与 `0013` 逐字节重复）、快照漂移和双 `0014` 编号；删除 `projects` 表 4 个只写不读的休眠模型列（`default_text/image/video/tts_model`）及其写入路径；`approval_events` 的 status/actor 枚举 CHECK 约束从手写迁移归口到 `schema.ts`（`check()`），`provider_reference` json 列默认值归正为 SQL NULL。新增迁移完整性守护测试（journal↔.sql↔snapshot 一致、无重复 idx、单 baseline），防孤儿/重复迁移复发。经逐表列集合等价比对证明结构与压平前等价（唯一有意差异 = 删休眠列 + 常量对齐 standard→720p）。**不兼容旧库**：本地库需重建（旧库已自动备份到 `~/.markartland/_pre-baseline-backup-*`）。设计见 `docs/designs/2026-07-07-schema压平与迁移基线化.md`，复盘见 `docs/fixlog/20260707-schema压平与迁移基线化.md`。
 
 ## 2026-07-06

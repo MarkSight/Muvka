@@ -31,6 +31,8 @@ describe("merged storyboard table", () => {
     expect(table).toContain("const imageUngenerated = rows");
     expect(table).toContain("const audioUngenerated = rows");
     expect(table).toContain('type="checkbox"');
+    expect(table).toContain("aria-label={t.selectAllRows}");
+    expect(table).not.toContain("aria-label={t.selectAllUngenerated}");
     // Per-row image and audio generation routed through the overwrite-confirm gate.
     expect(table).toContain("runImages([row.id])");
     expect(table).toContain("runAudio([row.id])");
@@ -80,5 +82,13 @@ describe("merged storyboard table", () => {
     expect(assetRefs).toContain("<AssetMentionText");
     expect(assetRefs).toContain("text={`@[asset:${link.assetId}]`}");
     expect(assetRefs).not.toContain("resolveAssetLabel");
+  });
+
+  it("routes storyboard task creation through task submission invalidation", () => {
+    const source = productionSource();
+    const table = storyboardTableSource();
+    expect(source).toContain('from "@/lib/client/taskSubmission"');
+    expect(table).toContain("invalidateTaskSubmissionQueries(queryClient, projectId");
+    expect(table).toContain("summary.failures.map(failureMessage)");
   });
 });

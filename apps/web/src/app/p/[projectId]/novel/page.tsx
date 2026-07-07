@@ -13,6 +13,10 @@ import {
   isEquivalentTaskActive,
   taskButtonState,
 } from "@/lib/client/taskButtons";
+import {
+  invalidateTaskSubmissionQueries,
+  taskSubmissionErrorMessage,
+} from "@/lib/client/taskSubmission";
 import { estimateTextareaRows } from "@/lib/client/textareaRows";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -181,7 +185,7 @@ export default function NovelPage() {
   const hasNovel = !!novel;
   const hasChapters = (chapters.data?.chapters.length ?? 0) > 0;
   const hasBible = !!bible.data?.bible;
-  // Writing/extending is available once a novel can be guided by a bible 鈥?
+  // Writing/extending is available once a novel can be guided by a bible:
   // authored novels always, imported novels once a bible has been generated.
   const canWrite = novel?.mode === "authored" || hasBible;
   const taskRows = tasks.data?.tasks ?? [];
@@ -424,9 +428,9 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
   );
 }
 
-/* 鈹€鈹€ Settings (Bible) sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
+/* Settings (Bible) sheet */
 
-// [structuredKey, i18nKey, wide] 鈥?short fields share a 2-col row; wide ones
+// [structuredKey, i18nKey, wide]: short fields share a 2-col row; wide ones
 // (world/lore/plot/synopsis) span the full width with a taller box.
 const STRING_SECTIONS: [string, string, boolean][] = [
   ["genre", "bibleGenre", false],
@@ -484,6 +488,7 @@ function BibleSheet({
   const { t } = useI18n();
   const { confirm, dialog } = useConfirm();
   const [draft, setDraft] = useState<Record<string, unknown>>({});
+  const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const bibleStream = useGenerationStream(novelId ? `bible:${novelId}` : null);
 
   // Sync the editable draft whenever a fresh bible arrives.
@@ -493,7 +498,11 @@ function BibleSheet({
 
   const regen = useMutation({
     mutationFn: () => api(`/api/projects/${projectId}/novel/bible`, { method: "POST" }),
-    onSuccess: onChanged,
+    onSuccess: () => {
+      setOperationMessage(null);
+      onChanged();
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const save = useMutation({
     mutationFn: () =>
@@ -509,13 +518,17 @@ function BibleSheet({
         method: "POST",
         json: { append: false },
       }),
-    onSuccess: onChanged,
+    onSuccess: () => {
+      setOperationMessage(null);
+      onChanged();
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
 
   if (!hasNovel) {
     return <div className="panel p-6 text-center text-sm text-zinc-500">{t.empty}</div>;
   }
-  // No bible yet (e.g. an imported novel, or before first generation) 鈥?offer
+  // No bible yet (e.g. an imported novel, or before first generation): offer
   // to generate one. For imported novels it is derived from the manuscript.
   if (!bible) {
     const generateState = taskButtonState({
@@ -527,6 +540,11 @@ function BibleSheet({
     return (
       <div className="panel space-y-3 p-6 text-center text-sm text-zinc-500">
         <p>{t.noBibleYet}</p>
+        {operationMessage && (
+          <div className="rounded-md border border-red-500/40 bg-red-950/30 p-2 text-red-200">
+            {operationMessage}
+          </div>
+        )}
         <button
           type="button"
           className="btn mx-auto"
@@ -617,6 +635,12 @@ function BibleSheet({
           {outlineState.label}
         </button>
       </div>
+
+      {operationMessage && (
+        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+          {operationMessage}
+        </div>
+      )}
 
       {isStreaming(bibleStream) ? (
         <div className="panel result-surface p-4">
@@ -738,6 +762,7 @@ function ChaptersSheet({
   const [open, setOpen] = useState<string | null>(null);
   const [showMemory, setShowMemory] = useState(false);
   const [extendN, setExtendN] = useState(6);
+  const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const outlineStream = useGenerationStream(novelId ? `outline:${novelId}` : null);
   // The chapter currently being reworked + its (optional) guidance note.
   const [reworkId, setReworkId] = useState<string | null>(null);
@@ -753,9 +778,14 @@ function ChaptersSheet({
     onSuccess: () => {
       setReworkId(null);
       setReworkText("");
+      setOperationMessage(null);
+      invalidateTaskSubmissionQueries(queryClient, projectId, [
+        ["chapters", projectId],
+        ["chapter", projectId],
+      ]);
       onChanged();
-      queryClient.invalidateQueries({ queryKey: ["chapter", projectId] });
     },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const extend = useMutation({
     mutationFn: () =>
@@ -763,16 +793,24 @@ function ChaptersSheet({
         method: "POST",
         json: { append: true, count: extendN },
       }),
-    onSuccess: onChanged,
+    onSuccess: () => {
+      setOperationMessage(null);
+      onChanged();
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
-  // Fresh outline 鈥?the first step before any chapter can be written.
+  // Fresh outline: the first step before any chapter can be written.
   const outline = useMutation({
     mutationFn: () =>
       api(`/api/projects/${projectId}/novel/outline`, {
         method: "POST",
         json: { append: false },
       }),
-    onSuccess: onChanged,
+    onSuccess: () => {
+      setOperationMessage(null);
+      onChanged();
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const extract = useMutation({
     mutationFn: (chapterIds: string[]) =>
@@ -782,9 +820,11 @@ function ChaptersSheet({
       }),
     onSuccess: () => {
       setSelected([]);
+      setOperationMessage(null);
+      invalidateTaskSubmissionQueries(queryClient, projectId, [["events", projectId]]);
       onChanged();
-      queryClient.invalidateQueries({ queryKey: ["events", projectId] });
     },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const nextWritableId =
     chapters.find((chapter) => chapter.writeState === "idle" || chapter.writeState === "failed")
@@ -801,7 +841,7 @@ function ChaptersSheet({
     selected.some((id) => isChapterEventExtractionTaskActive(tasks, id));
 
   // No chapters yet: writing has nothing to act on, so surface the actual
-  // first step 鈥?generate the chapter outline 鈥?right here instead of a dead end.
+  // first step: generate the chapter outline right here instead of a dead end.
   if (chapters.length === 0) {
     const outlineState = taskButtonState({
       label: t.generateOutline,
@@ -812,6 +852,11 @@ function ChaptersSheet({
     return (
       <div className="panel space-y-3 p-6 text-center text-sm text-zinc-500">
         <p>{canWrite ? t.noOutlineYet : t.empty}</p>
+        {operationMessage && (
+          <div className="rounded-md border border-red-500/40 bg-red-950/30 p-2 text-red-200">
+            {operationMessage}
+          </div>
+        )}
         {canWrite && (
           <button
             type="button"
@@ -917,6 +962,12 @@ function ChaptersSheet({
           {extractState.label}
         </button>
       </div>
+
+      {operationMessage && (
+        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+          {operationMessage}
+        </div>
+      )}
 
       {showMemory && <MemoryPanel projectId={projectId} />}
 

@@ -1,12 +1,13 @@
 "use client";
 
+import { useConfirm } from "@/components/ConfirmDialog";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
+import { useAgentConversations } from "@/components/agent/useAgentConversations";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { confirmRegenerate, promptGenerationMode } from "@/lib/client/promptGeneration";
-import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import {
   type TaskLike,
   isEquivalentTaskActive,
@@ -14,6 +15,10 @@ import {
   promptButtonLabel,
   taskButtonState,
 } from "@/lib/client/taskButtons";
+import {
+  invalidateTaskSubmissionQueries,
+  taskSubmissionErrorMessage,
+} from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
@@ -796,7 +801,7 @@ export function InfiniteCanvas({
     queryClient.invalidateQueries({ queryKey: ["canvas-storyboards", projectId, episodeId] });
     queryClient.invalidateQueries({ queryKey: ["canvas-assets", projectId, episodeId] });
     queryClient.invalidateQueries({ queryKey: ["canvas-tracks", projectId, episodeId] });
-    invalidateTasksQuery(queryClient, projectId);
+    invalidateTaskSubmissionQueries(queryClient, projectId);
   };
 
   const generateOne = useCallback(
@@ -822,7 +827,14 @@ export function InfiniteCanvas({
     [projectId],
   );
 
-  const generate = useMutation({ mutationFn: generateOne, onSuccess: invalidate });
+  const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  const { confirm, dialog: confirmDialog } = useConfirm();
+
+  const generate = useMutation({
+    mutationFn: generateOne,
+    onSuccess: invalidate,
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+  });
   const generateSelected = useMutation({
     mutationFn: async () => {
       for (const id of selected) {
@@ -831,6 +843,7 @@ export function InfiniteCanvas({
       }
     },
     onSuccess: invalidate,
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
 
   // A node already carries a result when it has generated media (a track's
@@ -840,13 +853,13 @@ export function InfiniteCanvas({
   // Regenerating over an existing result overwrites good content — confirm
   // first, matching the delete guard. A first-time generation runs straight
   // through.
-  const runGenerate = (node: CanvasNode) => {
-    if (nodeHasResult(node) && !window.confirm(t.regenerateConfirm)) return;
+  const runGenerate = async (node: CanvasNode) => {
+    if (nodeHasResult(node) && !(await confirm(t.regenerateConfirm))) return;
     generate.mutate(node);
   };
-  const runGenerateSelected = () => {
+  const runGenerateSelected = async () => {
     const overwrites = selectedGeneratableNodes.some(nodeHasResult);
-    if (overwrites && !window.confirm(t.regenerateConfirm)) return;
+    if (overwrites && !(await confirm(t.regenerateConfirm))) return;
     generateSelected.mutate();
   };
 
@@ -867,9 +880,10 @@ export function InfiniteCanvas({
       });
     },
     onSuccess: invalidate,
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const runGeneratePrompt = async (node: CanvasNode) => {
-    if (!(await confirmRegenerate(!!node.prompt.trim(), () => window.confirm(t.regenerateConfirm))))
+    if (!(await confirmRegenerate(!!node.prompt.trim(), () => confirm(t.regenerateConfirm))))
       return;
     generatePrompt.mutate(node);
   };
@@ -881,12 +895,17 @@ export function InfiniteCanvas({
         json: { storyboardIds: [storyboardRefId] },
       }),
     onSuccess: invalidate,
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
 
   const selectMediaCandidate = useMutation({
     mutationFn: (candidateId: string) =>
       api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setOperationMessage(null);
+      invalidate();
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
 
   const selectVideoCandidate = useMutation({
@@ -895,7 +914,11 @@ export function InfiniteCanvas({
         method: "PATCH",
         json: { selectedCandidateId: input.candidateId },
       }),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setOperationMessage(null);
+      invalidate();
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
 
   const editImage = useMutation({
@@ -908,35 +931,15 @@ export function InfiniteCanvas({
   });
 
   /* ── agent command bar: drive the project agent on the selection ──────── */
-  const agentConversation = useQuery({
-    queryKey: ["agent-conversations", projectId],
-    queryFn: () =>
-      api<{ activeSessionId: string | null }>(
-        `/api/projects/${projectId}/agent/conversations?limit=1`,
-      ),
-  });
-  const agentSessionIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    agentSessionIdRef.current = agentConversation.data?.activeSessionId ?? null;
-  }, [agentConversation.data?.activeSessionId]);
+  const agentConversations = useAgentConversations(projectId, 1);
   const agentRunningSessionIdRef = useRef<string | null>(null);
-  const ensureAgentSession = useCallback(async () => {
-    if (agentSessionIdRef.current) return agentSessionIdRef.current;
-    const created = await api<{ sessionId: string }>(
-      `/api/projects/${projectId}/agent/conversations`,
-      { method: "POST" },
-    );
-    agentSessionIdRef.current = created.sessionId;
-    await queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
-    return created.sessionId;
-  }, [projectId, queryClient]);
   const agentChat = useChat({
     transport: new DefaultChatTransport({ api: `/api/projects/${projectId}/agent/stream` }),
     onFinish: () => {
       agentRunningSessionIdRef.current = null;
       invalidate();
       queryClient.invalidateQueries({ queryKey: ["agent-history", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
+      agentConversations.invalidateConversations();
     },
     onError: () => {
       agentRunningSessionIdRef.current = null;
@@ -974,7 +977,7 @@ export function InfiniteCanvas({
     }
     setAgentStarting(true);
     try {
-      const sessionId = await ensureAgentSession();
+      const sessionId = await agentConversations.ensureActiveSession();
       agentRunningSessionIdRef.current = sessionId;
       await agentChat.sendMessage(
         { text: `[Canvas context — ${ctx.join("; ")}]\n\n${text}` },
@@ -1126,11 +1129,27 @@ export function InfiniteCanvas({
     },
   });
 
-  const removeSelected = useCallback(() => {
+  const removeSelected = useCallback(async () => {
     if (selected.size === 0) return;
-    if (!window.confirm(`${t.delete} ${selected.size}?`)) return;
+    if (
+      !(await confirm({
+        title: t.deleteCanvasNodesTitle,
+        message: `${t.deleteCanvasNodesBody}\n${t.selectedCount}: ${selected.size}`,
+        confirmLabel: t.delete,
+        destructive: true,
+      }))
+    )
+      return;
     deleteNodes.mutate([...selected]);
-  }, [selected, deleteNodes, t.delete]);
+  }, [
+    selected,
+    confirm,
+    deleteNodes,
+    t.delete,
+    t.deleteCanvasNodesBody,
+    t.deleteCanvasNodesTitle,
+    t.selectedCount,
+  ]);
 
   function tryLink(fromId: string, toId: string): boolean {
     const from = nodeById.get(fromId);
@@ -1228,6 +1247,12 @@ export function InfiniteCanvas({
 
   return (
     <div className="relative flex h-full w-full overflow-hidden rounded-lg border border-edge bg-surface">
+      {confirmDialog}
+      {operationMessage && (
+        <div className="absolute left-3 top-3 z-30 max-w-sm rounded-md border border-red-500/40 bg-red-950/90 p-3 text-xs text-red-100 shadow-lg">
+          {operationMessage}
+        </div>
+      )}
       {/* toolbar */}
       <div className="absolute right-3 top-3 z-20 flex items-center gap-2">
         {selected.size > 1 && (

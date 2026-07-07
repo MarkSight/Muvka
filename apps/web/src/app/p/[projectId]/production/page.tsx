@@ -28,7 +28,8 @@ import {
 } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { confirmRegenerate, promptGenerationMode } from "@/lib/client/promptGeneration";
-import { invalidateQuery, invalidateTasksQuery } from "@/lib/client/queryInvalidation";
+import { invalidateQuery } from "@/lib/client/queryInvalidation";
+import { readyIds, useSelection } from "@/lib/client/selection";
 import { formatStoryboardStreamItem } from "@/lib/client/storyboardStreamPreview";
 import {
   type TaskLike,
@@ -38,6 +39,13 @@ import {
   promptButtonLabel,
   taskButtonState,
 } from "@/lib/client/taskButtons";
+import {
+  type TaskSubmissionResponse,
+  failureMessage,
+  invalidateTaskSubmissionQueries,
+  summarizeTaskSubmission,
+  taskSubmissionErrorMessage,
+} from "@/lib/client/taskSubmission";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
@@ -373,6 +381,7 @@ function EpisodeAssetsPanel({
   const ratio = useProjectRatio(projectId);
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
+  const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const data = useQuery({
     queryKey: ["episode-assets", projectId, episodeId],
     queryFn: () =>
@@ -390,12 +399,28 @@ function EpisodeAssetsPanel({
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
       api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setOperationMessage(null);
+      invalidate();
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const generate = useMutation({
     mutationFn: (assetIds: string[]) =>
-      api(`/api/projects/${projectId}/assets/generate`, { method: "POST", json: { assetIds } }),
-    onSuccess: invalidate,
+      api<TaskSubmissionResponse>(`/api/projects/${projectId}/assets/generate`, {
+        method: "POST",
+        json: { assetIds },
+      }),
+    onSuccess: (response) => {
+      const summary = summarizeTaskSubmission(response);
+      setOperationMessage(
+        summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
+      );
+      invalidateTaskSubmissionQueries(queryClient, projectId, [
+        ["episode-assets", projectId, episodeId],
+      ]);
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const generatePrompt = useMutation({
     mutationFn: (input: {
@@ -411,9 +436,11 @@ function EpisodeAssetsPanel({
         },
       }),
     onSuccess: () => {
-      invalidate();
-      invalidateTasksQuery(queryClient, projectId);
+      invalidateTaskSubmissionQueries(queryClient, projectId, [
+        ["episode-assets", projectId, episodeId],
+      ]);
     },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const runPrompt = async (kind: "asset" | "derived_asset", id: string, hasPrompt: boolean) => {
     if (!(await confirmRegenerate(hasPrompt, () => confirm(t.regenerateConfirm)))) return;
@@ -424,7 +451,7 @@ function EpisodeAssetsPanel({
   // worker dedupes assets across the project, not per episode).
   const extractStream = useGenerationStream(`assets:${projectId}`);
   const assets = data.data?.assets ?? [];
-  const { selected, toggle, setSelected } = useRowSelection(assets.map((a) => a.id));
+  const { selected, toggle, replaceAll, clear } = useSelection(assets.map((a) => a.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
   const derivedByBase = new Map<string, DerivedAsset[]>();
   for (const d of data.data?.derivedAssets ?? []) {
@@ -438,10 +465,13 @@ function EpisodeAssetsPanel({
   const ungenerated = assets
     .filter((a) => isUngeneratedAsset(a) && !isAssetImageTaskActive(taskRows, a.id))
     .map((a) => a.id);
-  const selectedReady = assets.filter(
-    (a) => selected.has(a.id) && !isAssetImageTaskActive(taskRows, a.id),
+  const selectedIds = readyIds(
+    assets,
+    selected,
+    (asset) => asset.id,
+    (asset) => !isAssetImageTaskActive(taskRows, asset.id),
   );
-  const selectedIds = selectedReady.map((a) => a.id);
+  const selectedReady = assets.filter((a) => selectedIds.includes(a.id));
 
   // First-time generation runs straight through; an overwrite (any target
   // already has a result) is gated behind a confirm.
@@ -476,7 +506,7 @@ function EpisodeAssetsPanel({
               type="button"
               className="btn-ghost text-xs"
               disabled={ungenerated.length === 0}
-              onClick={() => setSelected(new Set(ungenerated))}
+              onClick={() => replaceAll(ungenerated)}
             >
               {t.selectAllUngenerated}
               {ungenerated.length > 0 ? ` (${ungenerated.length})` : ""}
@@ -485,7 +515,7 @@ function EpisodeAssetsPanel({
               type="button"
               className="btn-ghost text-xs"
               disabled={selected.size === 0}
-              onClick={() => setSelected(new Set())}
+              onClick={clear}
             >
               {t.clearSelection}
             </button>
@@ -510,6 +540,12 @@ function EpisodeAssetsPanel({
           </>
         )}
       </div>
+
+      {operationMessage && (
+        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+          {operationMessage}
+        </div>
+      )}
 
       {isStreaming(extractStream) && (
         <div className="panel result-surface p-3">
@@ -752,6 +788,7 @@ function EpisodeStoryboardTable({
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
   const { confirm, dialog } = useConfirm();
+  const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const invalidate = invalidateQuery(queryClient, [
     "episode-storyboard-table",
     projectId,
@@ -760,23 +797,45 @@ function EpisodeStoryboardTable({
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
       api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setOperationMessage(null);
+      invalidate();
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const generateImages = useMutation({
     mutationFn: (storyboardIds: string[]) =>
-      api(`/api/projects/${projectId}/storyboards/generate`, {
+      api<TaskSubmissionResponse>(`/api/projects/${projectId}/storyboards/generate`, {
         method: "POST",
         json: { storyboardIds },
       }),
-    onSuccess: invalidate,
+    onSuccess: (response) => {
+      const summary = summarizeTaskSubmission(response);
+      setOperationMessage(
+        summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
+      );
+      invalidateTaskSubmissionQueries(queryClient, projectId, [
+        ["episode-storyboard-table", projectId, episodeId],
+      ]);
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const generateAudio = useMutation({
     mutationFn: (storyboardIds: string[]) =>
-      api(`/api/projects/${projectId}/storyboards/tts`, {
+      api<TaskSubmissionResponse>(`/api/projects/${projectId}/storyboards/tts`, {
         method: "POST",
         json: { storyboardIds },
       }),
-    onSuccess: invalidate,
+    onSuccess: (response) => {
+      const summary = summarizeTaskSubmission(response);
+      setOperationMessage(
+        summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
+      );
+      invalidateTaskSubmissionQueries(queryClient, projectId, [
+        ["episode-storyboard-table", projectId, episodeId],
+      ]);
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const generatePrompt = useMutation({
     mutationFn: (row: StoryboardRow) =>
@@ -788,9 +847,11 @@ function EpisodeStoryboardTable({
         },
       }),
     onSuccess: () => {
-      invalidate();
-      invalidateTasksQuery(queryClient, projectId);
+      invalidateTaskSubmissionQueries(queryClient, projectId, [
+        ["episode-storyboard-table", projectId, episodeId],
+      ]);
     },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
   const runPrompt = async (row: StoryboardRow) => {
     if (!(await confirmRegenerate(!!row.visualPrompt.trim(), () => confirm(t.regenerateConfirm))))
@@ -799,7 +860,7 @@ function EpisodeStoryboardTable({
   };
 
   const rows = data.data?.storyboards ?? [];
-  const { selected, toggle, setSelected } = useRowSelection(rows.map((r) => r.id));
+  const { selected, toggle, replaceAll, clear } = useSelection(rows.map((r) => r.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
   const assetCatalog = buildAssetMentionCatalog(
     assetsQ.data?.assets ?? [],
@@ -897,8 +958,8 @@ function EpisodeStoryboardTable({
             type="checkbox"
             className="h-4 w-4 accent-accent"
             checked={allSelected}
-            onChange={() => setSelected(new Set(allSelected ? [] : rows.map((r) => r.id)))}
-            aria-label={t.selectAllUngenerated}
+            onChange={() => (allSelected ? clear() : replaceAll(rows.map((r) => r.id)))}
+            aria-label={t.selectAllRows}
           />
         </th>
         <th className="whitespace-nowrap px-2 py-2 font-medium">{t.storyboardPanel}</th>
@@ -957,6 +1018,11 @@ function EpisodeStoryboardTable({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {storyboardStreamPreview}
+      {operationMessage && (
+        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+          {operationMessage}
+        </div>
+      )}
       <StoryboardBatchToolbar
         selectedCount={selected.size}
         imageActionCount={selectedImageIds.length}
@@ -965,9 +1031,9 @@ function EpisodeStoryboardTable({
         audioUngeneratedCount={audioUngenerated.length}
         imageBusy={generateImages.isPending}
         audioBusy={generateAudio.isPending}
-        onSelectImageUngenerated={() => setSelected(new Set(imageUngenerated))}
-        onSelectAudioUngenerated={() => setSelected(new Set(audioUngenerated))}
-        onClear={() => setSelected(new Set())}
+        onSelectImageUngenerated={() => replaceAll(imageUngenerated)}
+        onSelectAudioUngenerated={() => replaceAll(audioUngenerated)}
+        onClear={clear}
         onGenerateImages={() => runImages(selectedImageIds)}
         onGenerateAudio={() => runAudio(selectedAudioIds)}
       />
@@ -1240,35 +1306,51 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   });
 
   const { confirm, dialog } = useConfirm();
+  const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const invalidate = invalidateQuery(queryClient, ["episode-tracks", projectId, episodeId]);
 
   const generatePrompt = useMutation({
     mutationFn: (trackIds: string[]) =>
       trackIds.length === 1
-        ? api(`/api/projects/${projectId}/prompts/generate`, {
+        ? api<TaskSubmissionResponse>(`/api/projects/${projectId}/prompts/generate`, {
             method: "POST",
             json: {
               target: { kind: "video_track", id: trackIds[0] },
               mode: promptGenerationMode(!!trackById.get(trackIds[0] ?? "")?.prompt.trim()),
             },
           })
-        : api(`/api/projects/${projectId}/tracks/prompt`, {
+        : api<TaskSubmissionResponse>(`/api/projects/${projectId}/tracks/prompt`, {
             method: "POST",
             json: { trackIds },
           }),
-    onSuccess: () => {
-      invalidate();
-      invalidateTasksQuery(queryClient, projectId);
+    onSuccess: (response) => {
+      const summary = summarizeTaskSubmission(response);
+      setOperationMessage(
+        summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
+      );
+      invalidateTaskSubmissionQueries(queryClient, projectId, [
+        ["episode-tracks", projectId, episodeId],
+      ]);
     },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
 
   const generate = useMutation({
     mutationFn: (trackIds: string[]) =>
-      api(`/api/projects/${projectId}/tracks/generate`, {
+      api<TaskSubmissionResponse>(`/api/projects/${projectId}/tracks/generate`, {
         method: "POST",
         json: { trackIds },
       }),
-    onSuccess: invalidate,
+    onSuccess: (response) => {
+      const summary = summarizeTaskSubmission(response);
+      setOperationMessage(
+        summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
+      );
+      invalidateTaskSubmissionQueries(queryClient, projectId, [
+        ["episode-tracks", projectId, episodeId],
+      ]);
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
 
   const select = useMutation({
@@ -1277,7 +1359,11 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
         method: "PATCH",
         json: { selectedCandidateId: input.candidateId },
       }),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setOperationMessage(null);
+      invalidate();
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
 
   const tracks = data.data?.tracks ?? [];
@@ -1285,7 +1371,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     assetsQ.data?.assets ?? [],
     assetsQ.data?.derivedAssets ?? [],
   );
-  const { selected, toggle, setSelected } = useRowSelection(tracks.map((tr) => tr.id));
+  const { selected, toggle, replaceAll, clear } = useSelection(tracks.map((tr) => tr.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
   const candidatesByTrack = new Map<string, Candidate[]>();
   for (const c of data.data?.candidates ?? []) {
@@ -1354,12 +1440,17 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           videoUngeneratedCount={videoUngenerated.length}
           promptBusy={generatePrompt.isPending}
           videoBusy={generate.isPending}
-          onSelectPromptUngenerated={() => setSelected(new Set(promptUngenerated))}
-          onSelectVideoUngenerated={() => setSelected(new Set(videoUngenerated))}
-          onClear={() => setSelected(new Set())}
+          onSelectPromptUngenerated={() => replaceAll(promptUngenerated)}
+          onSelectVideoUngenerated={() => replaceAll(videoUngenerated)}
+          onClear={clear}
           onGeneratePrompts={() => runPrompt(selectedPromptIds)}
           onGenerateVideos={() => runVideos(selectedVideoIds)}
         />
+      )}
+      {operationMessage && (
+        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+          {operationMessage}
+        </div>
       )}
       {data.isLoading && <LoadingPanel label={t.loading} />}
       {!data.isLoading && tracks.length === 0 && (
@@ -1787,30 +1878,6 @@ function groupMediaCandidates(candidates: MediaCandidate[]) {
     map.set(key, [...(map.get(key) ?? []), candidate]);
   }
   return map;
-}
-
-/**
- * Tracks a set of selected row ids, pruning ids that disappear when the
- * underlying rows change (e.g. after a refetch).
- */
-function useRowSelection(allIds: string[]) {
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const key = allIds.join(",");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` encodes allIds
-  useEffect(() => {
-    setSelected((prev) => {
-      const next = new Set([...prev].filter((id) => allIds.includes(id)));
-      return next.size === prev.size ? prev : next;
-    });
-  }, [key]);
-  const toggle = (id: string) =>
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  return { selected, toggle, setSelected };
 }
 
 /** Enlarged-preview overlay: the full image/video with its prompt below. */

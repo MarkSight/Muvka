@@ -15,11 +15,24 @@ import { StateChip } from "@/components/StateChip";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import {
+  addManySelection,
+  clearSelection,
+  readyIds,
+  toggleSelection,
+} from "@/lib/client/selection";
+import {
   type TaskLike,
   isActiveTask,
   isEquivalentTaskActive,
   taskButtonState,
 } from "@/lib/client/taskButtons";
+import {
+  type TaskSubmissionResponse,
+  failureMessage,
+  invalidateTaskSubmissionQueries,
+  summarizeTaskSubmission,
+  taskSubmissionErrorMessage,
+} from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -141,6 +154,7 @@ export default function AssetsPage() {
   const [prompt, setPrompt] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const [preview, setPreview] = useState<AssetPreviewItem | null>(null);
 
   const data = useQuery({
@@ -172,14 +186,28 @@ export default function AssetsPage() {
 
   const generate = useMutation({
     mutationFn: (assetIds: string[]) =>
-      api(`/api/projects/${projectId}/assets/generate`, { method: "POST", json: { assetIds } }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
+      api<TaskSubmissionResponse>(`/api/projects/${projectId}/assets/generate`, {
+        method: "POST",
+        json: { assetIds },
+      }),
+    onSuccess: (response) => {
+      const summary = summarizeTaskSubmission(response);
+      setOperationMessage(
+        summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
+      );
+      invalidateTaskSubmissionQueries(queryClient, projectId, [["assets", projectId]]);
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
 
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
       api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
+    onSuccess: () => {
+      setOperationMessage(null);
+      queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
   });
 
   const typeLabels: Record<AssetType, string> = {
@@ -207,30 +235,28 @@ export default function AssetsPage() {
   );
 
   function toggle(id: string) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
+    setSelected((prev) => toggleSelection(prev, id));
   }
   function selectAllUngenerated() {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      for (const a of filtered) {
-        if (isUngenerated(a) && !isAssetImageTaskActive(tasks.data?.tasks ?? [], a.id)) {
-          next.add(a.id);
-        }
-      }
-      return next;
-    });
+    setSelected((prev) =>
+      addManySelection(
+        prev,
+        filtered
+          .filter((a) => isUngenerated(a) && !isAssetImageTaskActive(tasks.data?.tasks ?? [], a.id))
+          .map((a) => a.id),
+      ),
+    );
   }
   function generateSelected() {
-    const readyIds = [...selected].filter(
-      (id) => !isAssetImageTaskActive(tasks.data?.tasks ?? [], id),
+    const ids = readyIds(
+      filtered,
+      selected,
+      (asset) => asset.id,
+      (asset) => !isAssetImageTaskActive(tasks.data?.tasks ?? [], asset.id),
     );
-    if (readyIds.length === 0) return;
-    generate.mutate(readyIds);
-    setSelected(new Set());
+    if (ids.length === 0) return;
+    generate.mutate(ids);
+    setSelected(clearSelection());
   }
   const taskRows = tasks.data?.tasks ?? [];
   const selectableUngeneratedCount = filtered.filter(
@@ -273,6 +299,12 @@ export default function AssetsPage() {
 
       <ImportRow projectId={projectId} ratio={ratio} />
 
+      {operationMessage && (
+        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+          {operationMessage}
+        </div>
+      )}
+
       {/* Batch controls */}
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -301,7 +333,7 @@ export default function AssetsPage() {
             <button
               type="button"
               className="btn-ghost text-xs"
-              onClick={() => setSelected(new Set())}
+              onClick={() => setSelected(clearSelection())}
             >
               {t.clearSelection}
             </button>
@@ -325,6 +357,7 @@ export default function AssetsPage() {
               selected={selected.has(asset.id)}
               onToggle={() => toggle(asset.id)}
               onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
+              candidatePending={selectCandidate.isPending}
               onOpenPreview={(item) => setPreview(item ?? assetLightboxPreview(asset, ratio))}
               active={isAssetImageTaskActive(taskRows, asset.id)}
             />
@@ -598,6 +631,7 @@ function AssetCard({
   selected,
   onToggle,
   onSelectCandidate,
+  candidatePending,
   onOpenPreview,
   active,
 }: {
@@ -610,6 +644,7 @@ function AssetCard({
   selected: boolean;
   onToggle: () => void;
   onSelectCandidate: (candidateId: string) => void;
+  candidatePending: boolean;
   onOpenPreview: (preview?: AssetPreviewItem) => void;
   active: boolean;
 }) {
@@ -663,7 +698,9 @@ function AssetCard({
             candidates={assetCandidates}
             kind="image"
             ratio={ratio}
-            onSelect={onSelectCandidate}
+            onSelect={(candidateId) => {
+              if (!candidatePending) onSelectCandidate(candidateId);
+            }}
             onPreview={(candidate) =>
               onOpenPreview(candidateLightboxPreview(candidate, asset.name, "image", ratio))
             }

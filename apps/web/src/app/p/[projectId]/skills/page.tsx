@@ -218,7 +218,7 @@ export default function SkillsPage() {
         <div className="flex min-w-0 flex-1 justify-end gap-2">
           <input
             className="input min-w-0 max-w-72 flex-1"
-            placeholder="Search skills"
+            placeholder={t.searchSkills}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
@@ -231,13 +231,14 @@ export default function SkillsPage() {
       {diagnostics.length > 0 && (
         <div className="panel px-4 py-3 text-xs text-zinc-300">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-white">Skill diagnostics</span>
+            <span className="font-medium text-white">{t.skillDiagnostics}</span>
             <span className="chip bg-amber-950/50 text-amber-300">
               {diagnostics.filter((diagnostic) => diagnostic.severity === "warning").length}{" "}
-              warnings
+              {t.warningsCount}
             </span>
             <span className="chip bg-red-950/50 text-red-300">
-              {diagnostics.filter((diagnostic) => diagnostic.severity === "error").length} errors
+              {diagnostics.filter((diagnostic) => diagnostic.severity === "error").length}{" "}
+              {t.errorsCount}
             </span>
           </div>
         </div>
@@ -278,7 +279,7 @@ export default function SkillsPage() {
 
       <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
         <div className="panel p-2">
-          <div className="px-2 pb-2 text-xs font-medium text-zinc-400">Skill packages</div>
+          <div className="px-2 pb-2 text-xs font-medium text-zinc-400">{t.skillPackages}</div>
           {visibleTree.length > 0 ? (
             <SkillTree
               nodes={visibleTree}
@@ -577,12 +578,13 @@ function SkillResourcesPanel({
   onSave: () => void;
   onDelete: (path: string) => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="grid gap-3 rounded border border-edge bg-zinc-950/40 p-3 lg:grid-cols-[minmax(0,260px)_1fr]">
       <div className="space-y-2">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-white">Bundled resources</span>
-          {loading && <span className="text-zinc-500">loading</span>}
+          <span className="font-medium text-white">{t.bundledResources}</span>
+          {loading && <span className="text-zinc-500">{t.loading}</span>}
         </div>
         <div className="max-h-52 space-y-1 overflow-auto">
           {resources.map((resource) => (
@@ -605,11 +607,11 @@ function SkillResourcesPanel({
                 disabled={deleting}
                 onClick={() => onDelete(resource.path)}
               >
-                delete
+                {t.delete}
               </button>
             </div>
           ))}
-          {resources.length === 0 && <p className="text-xs text-zinc-500">No resources yet.</p>}
+          {resources.length === 0 && <p className="text-xs text-zinc-500">{t.noResourcesYet}</p>}
         </div>
       </div>
       <div className="space-y-2">
@@ -621,14 +623,14 @@ function SkillResourcesPanel({
             placeholder="references/guide.md"
           />
           <button type="button" className="btn shrink-0" disabled={saving} onClick={onSave}>
-            Save resource
+            {t.saveResource}
           </button>
         </div>
         <textarea
           className="input h-40 w-full font-mono text-xs leading-relaxed"
           value={resourceContent}
           onChange={(e) => onContentChange(e.target.value)}
-          placeholder="Resource content"
+          placeholder={t.resourceContent}
         />
       </div>
     </div>

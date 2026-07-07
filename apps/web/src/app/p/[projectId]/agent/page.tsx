@@ -1,16 +1,18 @@
 "use client";
 
+import { useConfirm } from "@/components/ConfirmDialog";
 import { AgentConversation, type AgentConversationApi } from "@/components/agent/AgentConversation";
+import { useAgentConversations } from "@/components/agent/useAgentConversations";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { scenarioDisplayDescription, scenarioDisplayName } from "@/lib/scenarios/display";
 import { stageIcon } from "@/lib/scenarios/icons";
 import { type OverviewCountKey, type Scenario, getScenario } from "@/lib/scenarios/registry";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { MoreHorizontal, Plus, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 
 interface ProjectInfo {
   id: string;
@@ -29,26 +31,7 @@ type OverviewCounts = Record<OverviewCountKey, number>;
 export default function AgentPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [chat, setChat] = useState<AgentConversationApi | null>(null);
-  // The selected conversation survives leaving and returning to the console:
-  // it's component state (reset on remount), so without persistence the page
-  // fell back to the server's "active" session — not necessarily the one the
-  // user was viewing. Persist per project; restore on mount.
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
-  const selectionKey = `agentSelectedSession:${projectId}`;
-  useEffect(() => {
-    const saved = localStorage.getItem(selectionKey);
-    if (saved) setSelectedSessionId(saved);
-  }, [selectionKey]);
-  // Persist only through explicit selection (create/select/delete) so the
-  // mount-time restore can never be clobbered by a blanket persist pass.
-  const selectSession = useCallback(
-    (id: string | null) => {
-      setSelectedSessionId(id);
-      if (id) localStorage.setItem(selectionKey, id);
-      else localStorage.removeItem(selectionKey);
-    },
-    [selectionKey],
-  );
+  const agentConversations = useAgentConversations(projectId);
 
   return (
     <div className="flex h-[calc(100vh-3rem)] gap-4">
@@ -56,16 +39,11 @@ export default function AgentPage() {
         <AgentConversation
           projectId={projectId}
           context={{ stage: "agent" }}
-          sessionId={selectedSessionId}
+          sessionId={agentConversations.activeSessionId}
           onReady={setChat}
         />
       </section>
-      <ConsoleRail
-        projectId={projectId}
-        chat={chat}
-        selectedSessionId={selectedSessionId}
-        onSelectSession={selectSession}
-      />
+      <ConsoleRail projectId={projectId} chat={chat} agentConversations={agentConversations} />
     </div>
   );
 }
@@ -73,17 +51,14 @@ export default function AgentPage() {
 function ConsoleRail({
   projectId,
   chat,
-  selectedSessionId,
-  onSelectSession,
+  agentConversations,
 }: {
   projectId: string;
   chat: AgentConversationApi | null;
-  selectedSessionId: string | null;
-  onSelectSession: (sessionId: string | null) => void;
+  agentConversations: ReturnType<typeof useAgentConversations>;
 }) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
-  const [conversationLimit, setConversationLimit] = useState(5);
+  const { confirm, dialog } = useConfirm();
   const project = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => api<{ project: ProjectInfo; scenario?: Scenario }>(`/api/projects/${projectId}`),
@@ -92,40 +67,13 @@ function ConsoleRail({
     queryKey: ["overview", projectId],
     queryFn: () => api<{ counts: OverviewCounts }>(`/api/projects/${projectId}/overview`),
   });
-  const conversations = useQuery({
-    // Do NOT include conversationLimit in the key: invalidateQueries uses
-    // prefix matching, so a limit-keyed entry would be missed by the
-    // invalidation calls in onSuccess below.
-    queryKey: ["agent-conversations", projectId],
-    queryFn: () =>
-      api<{
-        activeSessionId: string | null;
-        conversations: { id: string; title: string; lastMessageAt: number; updatedAt: number }[];
-        hasMore: boolean;
-      }>(`/api/projects/${projectId}/agent/conversations?limit=${conversationLimit}`),
-  });
-  const createConversation = useMutation({
-    mutationFn: () =>
-      api<{ sessionId: string }>(`/api/projects/${projectId}/agent/conversations`, {
-        method: "POST",
-      }),
-    onSuccess: (data) => {
-      onSelectSession(data.sessionId);
-      queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
-    },
-  });
-  const deleteConversation = useMutation({
-    mutationFn: (sessionId: string) =>
-      api(`/api/projects/${projectId}/agent/conversations/${sessionId}`, { method: "DELETE" }),
-    onSuccess: (_data, deletedSessionId) => {
-      if (selectedSessionId === deletedSessionId) onSelectSession(null);
-      queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
-      // Invalidate both the deleted session's history and the active session
-      // key so neither the panel nor any history view shows stale data.
-      queryClient.invalidateQueries({ queryKey: ["agent-history", projectId, deletedSessionId] });
-      queryClient.invalidateQueries({ queryKey: ["agent-history", projectId, "active"] });
-    },
-  });
+  const {
+    conversations,
+    selectedSessionId,
+    selectSession,
+    createConversation,
+    deleteConversation,
+  } = agentConversations;
 
   const scenario = project.data?.scenario ?? getScenario(project.data?.project.projectType);
   const counts = overview.data?.counts;
@@ -141,12 +89,14 @@ function ConsoleRail({
     <aside className="w-72 shrink-0 space-y-4 overflow-y-auto">
       <div className="panel space-y-2 p-3">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[10px] uppercase tracking-wide text-zinc-500">对话历史</p>
+          <p className="text-[10px] uppercase tracking-wide text-zinc-500">
+            {t.conversationHistory}
+          </p>
           <button
             type="button"
             className="btn-ghost p-1.5"
-            title="新对话"
-            aria-label="新对话"
+            title={t.newConversation}
+            aria-label={t.newConversation}
             disabled={createConversation.isPending}
             onClick={() => createConversation.mutate()}
           >
@@ -168,20 +118,26 @@ function ConsoleRail({
                       : "text-zinc-400 hover:bg-surface/60 hover:text-zinc-200"
                   }`}
                   title={conversation.title}
-                  onClick={() => onSelectSession(conversation.id)}
+                  onClick={() => selectSession(conversation.id)}
                 >
                   <span className="block truncate">{conversation.title}</span>
                 </button>
                 <button
                   type="button"
                   className="btn-ghost p-1 text-zinc-500 hover:text-red-300"
-                  title="删除对话"
-                  aria-label="删除对话"
+                  title={t.deleteConversation}
+                  aria-label={t.deleteConversation}
                   disabled={deleteConversation.isPending}
-                  onClick={() => {
-                    if (window.confirm(`确认删除对话「${conversation.title}」？`)) {
+                  onClick={async () => {
+                    if (
+                      await confirm({
+                        title: t.deleteConversation,
+                        message: `${t.deleteConversationConfirm}\n${conversation.title}`,
+                        confirmLabel: t.delete,
+                        destructive: true,
+                      })
+                    )
                       deleteConversation.mutate(conversation.id);
-                    }
                   }}
                 >
                   <Trash2 size={12} />
@@ -193,7 +149,7 @@ function ConsoleRail({
             <button
               type="button"
               className="btn-ghost w-full justify-center text-xs"
-              onClick={() => setConversationLimit((n) => n + 5)}
+              onClick={agentConversations.loadMore}
             >
               <MoreHorizontal size={14} />
             </button>
@@ -258,6 +214,7 @@ function ConsoleRail({
           ))}
         </div>
       </div>
+      {dialog}
     </aside>
   );
 }

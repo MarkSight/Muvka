@@ -7,7 +7,7 @@ import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
 import { activitySnapshot, isActivityBusy, subscribeActivity } from "@/lib/client/activity";
 import { GenerationStreamProvider } from "@/lib/client/generationStream";
-import { projectWarmupTargets } from "@/lib/client/projectWarmup";
+import { projectStagePrimaryWarmupTarget, projectWarmupTargets } from "@/lib/client/projectWarmup";
 import { LOCALES } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
@@ -25,25 +25,6 @@ interface ConnectionStatus {
   state: "connected" | "disconnected" | "unknown";
 }
 
-/**
- * Each stage's primary query, so hovering a nav item can warm it before the
- * click — the page then mounts with data already cached (no loading flash).
- * Keys/urls must match what the destination page's useQuery uses.
- */
-const STAGE_PREFETCH: Record<string, (projectId: string) => { queryKey: unknown[]; url: string }> =
-  {
-    canvas: (p) => ({ queryKey: ["episodes", p], url: `/api/projects/${p}/episodes` }),
-    production: (p) => ({ queryKey: ["episodes", p], url: `/api/projects/${p}/episodes` }),
-    assets: (p) => ({
-      queryKey: ["assets-summary", p],
-      url: `/api/projects/${p}/assets?view=summary`,
-    }),
-    novel: (p) => ({ queryKey: ["chapters", p], url: `/api/projects/${p}/chapters?view=summary` }),
-    tasks: (p) => ({ queryKey: ["tasks", p], url: `/api/projects/${p}/tasks` }),
-    agent: (p) => ({ queryKey: ["overview", p], url: `/api/projects/${p}/overview` }),
-    skills: () => ({ queryKey: ["skills"], url: "/api/skills" }),
-  };
-
 export default function ProjectLayout({ children }: { children: React.ReactNode }) {
   const { t, locale, setLocale } = useI18n();
   const { theme, toggleTheme } = useTheme();
@@ -57,7 +38,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   // Warm the destination page's primary query on hover/focus. prefetchQuery
   // respects staleTime, so a fresh cache is left untouched.
   const prefetchStage = (stageId: string) => {
-    const entry = STAGE_PREFETCH[stageId]?.(params.projectId);
+    const entry = projectStagePrimaryWarmupTarget(params.projectId, stageId);
     if (!entry) return;
     queryClient.prefetchQuery({ queryKey: entry.queryKey, queryFn: () => api(entry.url) });
   };

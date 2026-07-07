@@ -93,7 +93,13 @@ describe("project stage progressive loading", () => {
   });
 
   it("uses lightweight warmup and active-only polling for generated content", () => {
-    expect(projectLayoutSource).toContain("view=summary");
+    const warmupSource = readFileSync(
+      fileURLToPath(new URL("../../../lib/client/projectWarmup.ts", import.meta.url)),
+      "utf8",
+    );
+    expect(projectLayoutSource).toContain("projectWarmupTargets");
+    expect(warmupSource).toContain("view=summary");
+    expect(warmupSource).toContain('cacheRole: "summary"');
     expect(assetsPageSource).toContain("activeOnlyQueryRefetchInterval");
     expect(canvasSource).toContain("activeOnlyQueryRefetchInterval");
     expect(novelPageSource).toContain("/chapters?view=summary");

@@ -26,6 +26,15 @@ describe("i18n dictionaries", () => {
       expect(dict.modelLabel_default_tts).toBeTruthy();
       expect(dict.assetDescriptionLabel).toBeTruthy();
       expect(dict.assetPromptLabel).toBeTruthy();
+      expect(dict.operationFailed).toBeTruthy();
+      expect(dict.deleteCanvasNodesBody).toBeTruthy();
+      expect(dict.deleteEpisodeBody).toBeTruthy();
+      expect(dict.conversationHistory).toBeTruthy();
+      expect(dict.deleteConversationConfirm).toBeTruthy();
+      expect(dict.selectAllRows).toBeTruthy();
+      expect(dict.searchSkills).toBeTruthy();
+      expect(dict.bundledResources).toBeTruthy();
+      expect(dict.saveResource).toBeTruthy();
     }
   });
 

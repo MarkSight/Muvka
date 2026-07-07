@@ -27,7 +27,7 @@ describe("agent stream lifecycle", () => {
   it("never lets the canvas command bar submit or cancel without an exact conversation id", () => {
     const component = source("src/components/canvas/InfiniteCanvas.tsx");
 
-    expect(component).toContain("ensureAgentSession");
+    expect(component).toContain("agentConversations.ensureActiveSession");
     expect(component).toContain("body: { sessionId }");
     expect(component).toContain(
       "`/api/projects/${projectId}/agent/stream?sessionId=${encodeURIComponent(sessionId)}`",

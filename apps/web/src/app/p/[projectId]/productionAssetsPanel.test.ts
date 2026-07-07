@@ -49,11 +49,13 @@ describe("production tab order", () => {
 describe("episode assets panel operations", () => {
   it("exposes batch generation with selection and an overwrite-confirm gate", () => {
     const panel = assetsPanelSource();
-    expect(panel).toContain("useRowSelection");
+    expect(source).toContain('from "@/lib/client/selection"');
     expect(panel).toContain('type="checkbox"');
     expect(panel).toContain("assets/generate");
     expect(panel).toContain("useConfirm");
     expect(panel).toContain("t.regenerateConfirm");
+    expect(panel).toContain("replaceAll(ungenerated)");
+    expect(panel).toContain("invalidateTaskSubmissionQueries(queryClient, projectId");
   });
 
   it("renders the extract button inside the tab, disabled once assets exist", () => {

@@ -1,0 +1,52 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  failureMessage,
+  invalidateTaskSubmissionQueries,
+  summarizeTaskSubmission,
+  taskSubmissionErrorMessage,
+} from "./taskSubmission";
+
+describe("task submission owner", () => {
+  it("summarizes created, reused, deduped and failures", () => {
+    expect(
+      summarizeTaskSubmission({
+        taskIds: ["a", "b"],
+        createdTaskIds: ["a"],
+        reusedTaskIds: ["b"],
+        deduped: true,
+        failures: [{ targetId: "track-1", code: "prompt_failed" }],
+      }),
+    ).toEqual({
+      taskCount: 2,
+      createdCount: 1,
+      reusedCount: 1,
+      deduped: true,
+      failures: [{ targetId: "track-1", code: "prompt_failed" }],
+      hasFailures: true,
+    });
+  });
+
+  it("invalidates tasks and caller-owned query keys", () => {
+    const queryClient = { invalidateQueries: vi.fn() };
+    invalidateTaskSubmissionQueries(queryClient as never, "p1", [["assets", "p1"]]);
+    expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["tasks", "p1"] });
+    expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["assets", "p1"] });
+  });
+
+  it("maps common submission errors to visible messages", () => {
+    expect(taskSubmissionErrorMessage(new Error("model_not_configured"), "fallback")).toContain(
+      "Model is not configured",
+    );
+    expect(taskSubmissionErrorMessage(new Error("invalid_input"), "fallback")).toContain(
+      "missing required input",
+    );
+    expect(taskSubmissionErrorMessage(new Error("Failed to fetch"), "fallback")).toContain(
+      "Network error",
+    );
+  });
+
+  it("formats batch failures without exposing empty objects", () => {
+    expect(failureMessage({ targetId: "track-1", code: "prompt_failed" })).toBe("prompt_failed");
+    expect(failureMessage({})).toBe("Failed");
+  });
+});

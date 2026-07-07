@@ -1,28 +1,84 @@
 export type ProjectWarmupTarget =
   | { type: "route"; url: string }
-  | { queryKey: unknown[]; type: "api"; url: string };
+  | { queryKey: unknown[]; type: "api"; url: string; cacheRole?: "page" | "summary" | "global" };
 
 const STAGE_API_TARGETS: Record<string, (projectId: string) => ProjectWarmupTarget[]> = {
   canvas: (p) => [
-    { type: "api", queryKey: ["episodes", p], url: `/api/projects/${p}/episodes` },
-    { type: "api", queryKey: ["assets-summary", p], url: `/api/projects/${p}/assets?view=summary` },
-    { type: "api", queryKey: ["tracks-summary", p], url: `/api/projects/${p}/tracks?view=summary` },
+    {
+      type: "api",
+      cacheRole: "page",
+      queryKey: ["episodes", p],
+      url: `/api/projects/${p}/episodes`,
+    },
+    {
+      type: "api",
+      cacheRole: "summary",
+      queryKey: ["assets-summary", p],
+      url: `/api/projects/${p}/assets?view=summary`,
+    },
+    {
+      type: "api",
+      cacheRole: "summary",
+      queryKey: ["tracks-summary", p],
+      url: `/api/projects/${p}/tracks?view=summary`,
+    },
   ],
   production: (p) => [
-    { type: "api", queryKey: ["episodes", p], url: `/api/projects/${p}/episodes` },
-    { type: "api", queryKey: ["assets-summary", p], url: `/api/projects/${p}/assets?view=summary` },
+    {
+      type: "api",
+      cacheRole: "page",
+      queryKey: ["episodes", p],
+      url: `/api/projects/${p}/episodes`,
+    },
+    {
+      type: "api",
+      cacheRole: "summary",
+      queryKey: ["assets-summary", p],
+      url: `/api/projects/${p}/assets?view=summary`,
+    },
   ],
   assets: (p) => [
-    { type: "api", queryKey: ["assets-summary", p], url: `/api/projects/${p}/assets?view=summary` },
+    { type: "api", cacheRole: "page", queryKey: ["assets", p], url: `/api/projects/${p}/assets` },
   ],
   novel: (p) => [
-    { type: "api", queryKey: ["chapters", p], url: `/api/projects/${p}/chapters?view=summary` },
-    { type: "api", queryKey: ["novel-bible", p], url: `/api/projects/${p}/novel/bible` },
+    {
+      type: "api",
+      cacheRole: "summary",
+      queryKey: ["chapters-summary", p],
+      url: `/api/projects/${p}/chapters?view=summary`,
+    },
+    {
+      type: "api",
+      cacheRole: "page",
+      queryKey: ["bible", p],
+      url: `/api/projects/${p}/novel/bible`,
+    },
   ],
-  tasks: (p) => [{ type: "api", queryKey: ["tasks", p], url: `/api/projects/${p}/tasks` }],
-  agent: (p) => [{ type: "api", queryKey: ["overview", p], url: `/api/projects/${p}/overview` }],
-  skills: () => [{ type: "api", queryKey: ["skills"], url: "/api/skills" }],
+  tasks: (p) => [
+    { type: "api", cacheRole: "page", queryKey: ["tasks", p], url: `/api/projects/${p}/tasks` },
+  ],
+  agent: (p) => [
+    {
+      type: "api",
+      cacheRole: "page",
+      queryKey: ["overview", p],
+      url: `/api/projects/${p}/overview`,
+    },
+  ],
+  skills: () => [{ type: "api", cacheRole: "page", queryKey: ["skills"], url: "/api/skills" }],
 };
+
+export function projectStagePrimaryWarmupTarget(
+  projectId: string,
+  stageId: string,
+): Extract<ProjectWarmupTarget, { type: "api" }> | null {
+  return (
+    STAGE_API_TARGETS[stageId]?.(projectId).find(
+      (target): target is Extract<ProjectWarmupTarget, { type: "api" }> =>
+        target.type === "api" && target.cacheRole === "page",
+    ) ?? null
+  );
+}
 
 export function projectWarmupTargets(projectId: string, stageIds: string[]): ProjectWarmupTarget[] {
   const targets: ProjectWarmupTarget[] = [];
@@ -38,6 +94,11 @@ export function projectWarmupTargets(projectId: string, stageIds: string[]): Pro
     add({ type: "route", url: `/p/${projectId}/${stageId}` });
     for (const target of STAGE_API_TARGETS[stageId]?.(projectId) ?? []) add(target);
   }
-  add({ type: "api", queryKey: ["connections"], url: "/api/status/connections" });
+  add({
+    type: "api",
+    cacheRole: "global",
+    queryKey: ["connections"],
+    url: "/api/status/connections",
+  });
   return targets;
 }

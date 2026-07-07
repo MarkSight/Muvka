@@ -171,4 +171,18 @@ describe("assets media preview consistency", () => {
     expect(source).toContain("filtered.map((asset) => (");
     expect(source).toContain("<AssetCard");
   });
+
+  it("routes batch generation and selection through shared client owners", () => {
+    expect(source).toContain('from "@/lib/client/taskSubmission"');
+    expect(source).toContain('from "@/lib/client/selection"');
+    expect(source).toContain("invalidateTaskSubmissionQueries(queryClient, projectId");
+    expect(source).toContain("readyIds(");
+    expect(source).toContain("addManySelection(");
+  });
+
+  it("surfaces candidate selection and task submission failures", () => {
+    expect(source).toContain("operationMessage");
+    expect(source).toContain("taskSubmissionErrorMessage(error, t.operationFailed)");
+    expect(source).toContain("summary.failures.map(failureMessage)");
+  });
 });

@@ -25,8 +25,24 @@ describe("video tracks panel batch controls", () => {
     expect(panel).toContain("const selectedPromptIds = tracks");
     expect(panel).toContain("const selectedVideoIds = tracks");
     expect(panel).toContain("onGeneratePrompts={() => runPrompt(selectedPromptIds)}");
+    expect(panel).toContain("replaceAll(promptUngenerated)");
+    expect(panel).toContain("replaceAll(videoUngenerated)");
     // Video generation routes through a confirm gate (overwrite protection).
     expect(panel).toContain("onGenerateVideos={() => runVideos(selectedVideoIds)}");
+  });
+
+  it("surfaces track prompt batch failures and invalidates tasks", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./production/page.tsx", import.meta.url)),
+      "utf8",
+    );
+    const panel = source.slice(
+      source.indexOf("function EpisodeTracksPanel"),
+      source.indexOf("/* ── shared bits"),
+    );
+
+    expect(panel).toContain("summary.failures.map(failureMessage)");
+    expect(panel).toContain("invalidateTaskSubmissionQueries(queryClient, projectId");
   });
 
   it("builds tracks automatically — no manual build-tracks button or mutation", () => {
