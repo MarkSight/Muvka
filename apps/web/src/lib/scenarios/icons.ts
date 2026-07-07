@@ -4,6 +4,7 @@ import {
   Boxes,
   Clapperboard,
   GraduationCap,
+  Gamepad2,
   LayoutDashboard,
   ListChecks,
   type LucideIcon,
@@ -24,6 +25,7 @@ export const STAGE_ICONS: Record<string, LucideIcon> = {
   boxes: Boxes,
   "graduation-cap": GraduationCap,
   megaphone: Megaphone,
+  "gamepad-2": Gamepad2,
 };
 
 export function stageIcon(name: string): LucideIcon {

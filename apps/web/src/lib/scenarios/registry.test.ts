@@ -1,4 +1,13 @@
 import { describe, expect, it } from "vitest";
+import {
+  findBrokenCapabilityBindings,
+  findBrokenNodeReviewGateReferences,
+  findBrokenObjectRelations,
+  findBrokenReviewGateReferences,
+  findBrokenStageEdges,
+  findBrokenStageObjectReferences,
+  findUnknownObjectIds,
+} from "@markartland/shared";
 import { isKnownStageId } from "./catalog";
 import {
   BUILTIN_SCENARIOS,
@@ -67,12 +76,17 @@ describe("getScenario fallback (D3)", () => {
     }
   });
 
-  it("returns preview builtins with no stages (P4)", () => {
-    for (const id of ["video_course", "ad_series"]) {
+  it("returns future templates with complete object workflows but unpublished creation gates (P4)", () => {
+    for (const id of ["video_course", "ad_series", "game_video"]) {
+      const config = BUILTIN_SCENARIOS.find((item) => item.id === id);
       const scenario = getScenario(id);
       expect(scenario.id).toBe(id);
-      expect(scenario.available).toBe(false);
-      expect(scenario.stages).toEqual([]);
+      expect(config?.published).toBe(false);
+      expect(scenario.available).toBe(true);
+      expect(scenario.stages.length).toBeGreaterThan(0);
+      expect(scenario.objectGraph.objects.length).toBeGreaterThan(0);
+      expect(scenario.stageGraph.nodes.length).toBeGreaterThan(0);
+      expect(scenario.reviewGates.length).toBeGreaterThan(0);
     }
   });
 });
@@ -129,6 +143,26 @@ describe("builtin configs reference only real capabilities", () => {
       for (const stage of scenario.stages) {
         expect(isKnownStageId(stage.id)).toBe(true);
       }
+    }
+  });
+
+  it("every builtin object workflow references registered objects and local nodes", () => {
+    for (const scenario of BUILTIN_SCENARIOS) {
+      expect(findUnknownObjectIds(scenario.objectGraph)).toEqual([]);
+      expect(findBrokenObjectRelations(scenario.objectGraph)).toEqual([]);
+      expect(findBrokenStageObjectReferences(scenario.objectGraph, scenario.stageGraph)).toEqual(
+        [],
+      );
+      expect(findBrokenStageEdges(scenario.stageGraph)).toEqual([]);
+      expect(findBrokenCapabilityBindings(scenario.stageGraph, scenario.capabilityBindings)).toEqual(
+        [],
+      );
+      expect(findBrokenReviewGateReferences(scenario.objectGraph, scenario.reviewGates)).toEqual(
+        [],
+      );
+      expect(findBrokenNodeReviewGateReferences(scenario.stageGraph, scenario.reviewGates)).toEqual(
+        [],
+      );
     }
   });
 });

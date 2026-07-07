@@ -5,6 +5,17 @@ import {
   ScenarioConfigUpdateSchema,
   findDuplicateStageIds,
 } from "./scenario.js";
+import {
+  findBrokenCapabilityBindings,
+  findBrokenNodeReviewGateReferences,
+  findBrokenObjectRelations,
+  findBrokenReviewGateReferences,
+  findBrokenStageEdges,
+  findBrokenStageObjectReferences,
+  findUnknownObjectIds,
+  resolveWorkflowTaskBinding,
+  workflowTaskBindingCandidates,
+} from "./workflowObject.js";
 
 describe("ScenarioConfigSchema", () => {
   it("accepts a full config and applies defaults", () => {
@@ -14,6 +25,57 @@ describe("ScenarioConfigSchema", () => {
     expect(parsed.skills).toEqual([]);
     expect(parsed.rolePrompt).toBeNull();
     expect(parsed.entryStageId).toBeNull();
+    expect(parsed.objectGraph).toEqual({ objects: [], relations: [] });
+    expect(parsed.stageGraph).toEqual({ nodes: [], edges: [] });
+    expect(parsed.capabilityBindings).toEqual([]);
+    expect(parsed.reviewGates).toEqual([]);
+  });
+
+  it("accepts object workflow fields and defaults them when omitted", () => {
+    const parsed = ScenarioConfigSchema.parse({
+      id: "course_scene",
+      name: "Course",
+      objectGraph: {
+        objects: ["lesson", "slide", "video_track"],
+        relations: [
+          { from: "lesson", to: "slide", type: "owns" },
+          { from: "slide", to: "video_track", type: "renders_to" },
+        ],
+      },
+      stageGraph: {
+        nodes: [
+          {
+            id: "lesson_script",
+            type: "generate",
+            label: "Lesson script",
+            inputObjects: ["lesson"],
+            outputObjects: ["slide"],
+            actions: ["generate_text"],
+          },
+        ],
+        edges: [],
+      },
+      capabilityBindings: [
+        {
+          nodeId: "lesson_script",
+          skillSlots: ["workflow_skill"],
+          taskTypes: ["creative_document_generation"],
+          providerKinds: ["text"],
+        },
+      ],
+      reviewGates: [
+        {
+          id: "lesson_review",
+          label: "Lesson review",
+          objectIds: ["lesson", "slide"],
+          requiredBefore: ["video_track"],
+        },
+      ],
+    });
+    expect(parsed.objectGraph.objects).toEqual(["lesson", "slide", "video_track"]);
+    expect(parsed.stageGraph.nodes[0]?.reviewGateId).toBeNull();
+    expect(parsed.capabilityBindings[0]?.providerKinds).toEqual(["text"]);
+    expect(parsed.reviewGates[0]?.requiredBefore).toEqual(["video_track"]);
   });
 
   it("rejects ids that are not snake_case slugs", () => {
@@ -33,6 +95,140 @@ describe("ScenarioConfigSchema", () => {
   it("update schema omits the id (route provides it)", () => {
     const parsed = ScenarioConfigUpdateSchema.parse({ name: "x" });
     expect("id" in parsed).toBe(false);
+  });
+});
+
+describe("workflow object graph helpers", () => {
+  it("detects unknown object ids and broken references", () => {
+    const graph = {
+      objects: ["lesson", "not_real"],
+      relations: [
+        { from: "lesson", to: "slide", type: "owns" as const },
+        { from: "not_real", to: "lesson", type: "references" as const },
+      ],
+    };
+    const stageGraph = {
+      nodes: [
+        {
+          id: "lesson_script",
+          type: "generate" as const,
+          label: "Lesson script",
+          inputObjects: ["lesson"],
+          outputObjects: ["slide"],
+          actions: ["generate_text" as const],
+          reviewGateId: null,
+        },
+      ],
+      edges: [{ from: "lesson_script", to: "missing_node" }],
+    };
+    expect(findUnknownObjectIds(graph)).toEqual(["not_real"]);
+    expect(findBrokenObjectRelations(graph)).toEqual([
+      { from: "lesson", to: "slide", type: "owns" },
+    ]);
+    expect(findBrokenStageObjectReferences(graph, stageGraph)).toEqual([
+      { nodeId: "lesson_script", objectId: "slide", field: "outputObjects" },
+    ]);
+    expect(findBrokenStageEdges(stageGraph)).toEqual([
+      { from: "lesson_script", to: "missing_node" },
+    ]);
+    expect(
+      findBrokenCapabilityBindings(stageGraph, [
+        { nodeId: "missing_node", skillSlots: [], taskTypes: [], providerKinds: [] },
+      ]),
+    ).toEqual([{ nodeId: "missing_node", skillSlots: [], taskTypes: [], providerKinds: [] }]);
+    expect(
+      findBrokenReviewGateReferences(graph, [
+        {
+          id: "review",
+          label: "Review",
+          objectIds: ["lesson"],
+          requiredBefore: ["slide"],
+        },
+      ]),
+    ).toEqual([{ gateId: "review", objectId: "slide", field: "requiredBefore" }]);
+    expect(findBrokenNodeReviewGateReferences(stageGraph, [])).toEqual([]);
+    expect(
+      findBrokenNodeReviewGateReferences(
+        {
+          ...stageGraph,
+          nodes: [{ ...stageGraph.nodes[0]!, reviewGateId: "missing_review" }],
+        },
+        [],
+      ),
+    ).toEqual([{ ...stageGraph.nodes[0]!, reviewGateId: "missing_review" }]);
+  });
+
+  it("resolves task bindings by task type, object, and provider", () => {
+    const model = {
+      objectGraph: {
+        objects: ["script_episode", "video_track", "review_note"],
+        relations: [],
+      },
+      stageGraph: {
+        nodes: [
+          {
+            id: "script_node",
+            type: "generate" as const,
+            label: "Script",
+            inputObjects: [],
+            outputObjects: ["script_episode"],
+            actions: ["generate_text" as const],
+            reviewGateId: "script_review",
+          },
+          {
+            id: "video_node",
+            type: "generate" as const,
+            label: "Video",
+            inputObjects: ["script_episode"],
+            outputObjects: ["video_track"],
+            actions: ["generate_media" as const],
+            reviewGateId: "video_review",
+          },
+        ],
+        edges: [{ from: "script_node", to: "video_node" }],
+      },
+      capabilityBindings: [
+        {
+          nodeId: "script_node",
+          skillSlots: ["script_skill"],
+          taskTypes: ["creative_document_generation"],
+          providerKinds: ["text" as const],
+        },
+        {
+          nodeId: "video_node",
+          skillSlots: ["video_skill"],
+          taskTypes: ["video_generation"],
+          providerKinds: ["video" as const],
+        },
+      ],
+      reviewGates: [
+        { id: "script_review", label: "Script review", objectIds: ["script_episode"], requiredBefore: [] },
+        { id: "video_review", label: "Video review", objectIds: ["video_track"], requiredBefore: [] },
+      ],
+    };
+
+    expect(workflowTaskBindingCandidates(model, "video_generation")).toHaveLength(1);
+    expect(
+      resolveWorkflowTaskBinding(model, {
+        taskType: "video_generation",
+        relatedObjectKind: "video_track",
+        providerKind: "video",
+      })?.node.id,
+    ).toBe("video_node");
+    expect(
+      resolveWorkflowTaskBinding(model, {
+        taskType: "video_generation",
+        relatedObjectKind: "review_note",
+        providerKind: "video",
+      }),
+    ).toBeNull();
+    expect(
+      resolveWorkflowTaskBinding(model, {
+        taskType: "video_generation",
+        relatedObjectKind: "video_track",
+        providerKind: "text",
+      }),
+    ).toBeNull();
   });
 });
 

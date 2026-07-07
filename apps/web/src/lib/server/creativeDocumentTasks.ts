@@ -17,7 +17,7 @@ import { z } from "zod";
 import { defaultModelRefForKind } from "./defaultModels";
 import { SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
-import { assertTaskEntrypoint } from "./taskCreationPolicy";
+import { assertTaskEntrypoint, resolveProjectTaskBinding } from "./taskCreationPolicy";
 
 export const CreativeDocumentTarget = z.enum([
   "skeleton",
@@ -85,6 +85,11 @@ export function enqueueCreativeDocumentGeneration(
       : undefined;
   if (activeEpisodeTask) return { task: activeEpisodeTask, reused: true };
   assertTaskEntrypoint("creative_document_generation", "page_route");
+  const workflowBinding = resolveProjectTaskBinding(db, projectId, {
+    type: "creative_document_generation",
+    relatedObjectKind: resolved.relatedObject.kind,
+    providerKind: "text",
+  });
   return taskCenter.createOrReuseActive({
     projectId,
     type: "creative_document_generation",
@@ -95,6 +100,7 @@ export function enqueueCreativeDocumentGeneration(
       target: resolved.target,
       skill: resolved.skill,
       task: resolved.task,
+      ...workflowBinding,
       ...(resolved.episodeId ? { episodeId: resolved.episodeId } : {}),
       ...(resolved.episodeNumber ? { episodeNumber: resolved.episodeNumber } : {}),
     },

@@ -25,3 +25,4 @@ export * from "./projectChanges.js";
 export * from "./promptAuthoring.js";
 export * from "./scenario.js";
 export * from "./skillRoute.js";
+export * from "./workflowObject.js";

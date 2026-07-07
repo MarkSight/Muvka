@@ -19,7 +19,13 @@
  * from both client components (nav, picker fallback) and server code.
  */
 
-import type { ScenarioConfig } from "@markartland/shared";
+import type {
+  ScenarioCapabilityBinding,
+  ScenarioConfig,
+  ScenarioObjectGraph,
+  ScenarioReviewGate,
+  ScenarioStageGraph,
+} from "@markartland/shared";
 import { type OverviewCountKey, STAGE_CAPABILITIES, findStageCapability } from "./catalog";
 
 export type { OverviewCountKey };
@@ -58,6 +64,10 @@ export interface Scenario {
   skills: string[];
   /** Optional agent role prompt override (server-side); null = engine default. */
   rolePrompt: string | null;
+  objectGraph: ScenarioObjectGraph;
+  stageGraph: ScenarioStageGraph;
+  capabilityBindings: ScenarioCapabilityBinding[];
+  reviewGates: ScenarioReviewGate[];
 }
 
 export const DEFAULT_SCENARIO_ID = "comic_drama";
@@ -86,23 +96,173 @@ const COMIC_DRAMA: ScenarioConfig = {
   ],
   skills: [],
   rolePrompt: null,
+  objectGraph: {
+    objects: [
+      "project",
+      "novel",
+      "chapter",
+      "chapter_event",
+      "script_workspace",
+      "script_episode",
+      "production_workspace",
+      "asset",
+      "derived_asset",
+      "storyboard",
+      "video_track",
+      "audio_binding",
+      "media_candidate",
+      "task",
+      "delivery_asset",
+    ],
+    relations: [
+      { from: "project", to: "novel", type: "owns" },
+      { from: "novel", to: "chapter", type: "owns" },
+      { from: "chapter", to: "chapter_event", type: "owns" },
+      { from: "chapter_event", to: "script_episode", type: "renders_to" },
+      { from: "script_episode", to: "production_workspace", type: "owns" },
+      { from: "production_workspace", to: "asset", type: "references" },
+      { from: "asset", to: "derived_asset", type: "derives_from" },
+      { from: "script_episode", to: "storyboard", type: "owns" },
+      { from: "storyboard", to: "video_track", type: "renders_to" },
+      { from: "audio_binding", to: "video_track", type: "references" },
+      { from: "video_track", to: "delivery_asset", type: "renders_to" },
+    ],
+  },
+  stageGraph: {
+    nodes: [
+      node("novel_input", "input", "Novel input", [], ["novel"], ["edit"]),
+      node("event_extract", "generate", "Event extraction", ["chapter"], ["chapter_event"], [
+        "generate_text",
+      ]),
+      node("script_adapt", "generate", "Script adaptation", ["chapter_event"], ["script_episode"], [
+        "generate_text",
+      ]),
+      node("production_plan", "generate", "Production plan", ["script_episode"], [
+        "production_workspace",
+        "asset",
+      ]),
+      node("storyboard_video", "generate", "Storyboard to video", ["storyboard", "asset"], [
+        "video_track",
+      ]),
+      node("delivery_review", "review", "Delivery review", ["video_track"], ["delivery_asset"], [
+        "review",
+        "approve",
+      ], "comic_delivery_review"),
+    ],
+    edges: [
+      { from: "novel_input", to: "event_extract" },
+      { from: "event_extract", to: "script_adapt" },
+      { from: "script_adapt", to: "production_plan" },
+      { from: "production_plan", to: "storyboard_video" },
+      { from: "storyboard_video", to: "delivery_review" },
+    ],
+  },
+  capabilityBindings: [
+    binding("event_extract", ["workflow_skill"], ["chapter_event_extraction"], ["text"]),
+    binding("script_adapt", ["workflow_skill", "genre_pack"], ["creative_document_generation"], [
+      "text",
+    ]),
+    binding("production_plan", ["workflow_skill", "style_pack"], ["creative_document_generation"], [
+      "text",
+      "image",
+    ]),
+    binding("storyboard_video", ["general_technique", "style_pack"], [
+      "storyboard_image_generation",
+      "video_generation",
+    ], ["image", "video"]),
+  ],
+  reviewGates: [
+    {
+      id: "comic_delivery_review",
+      label: "Delivery review",
+      objectIds: ["video_track", "audio_binding", "delivery_asset"],
+      requiredBefore: ["delivery_asset"],
+    },
+  ],
 };
 
 /**
- * Future scenarios — published as previews (no stages → not selectable) so the
- * multi-scenario entry stays visible. An admin can turn either into a real
- * scenario by composing stages for it in Settings → Scenarios.
+ * Future scenarios are objectized templates with complete stage/object graphs,
+ * but remain unpublished until their UI and dispatch paths are fully wired.
+ * The creation gate is `published && available`, so these stay visible to
+ * admins without opening the project-creation entry.
  */
 const VIDEO_COURSE: ScenarioConfig = {
   id: "video_course",
   name: "Video course",
   description: "Outline → lessons → slides → video",
   icon: "graduation-cap",
-  published: true,
-  entryStageId: null,
-  stages: [],
+  published: false,
+  entryStageId: "agent",
+  stages: [
+    { id: "agent", panel: false },
+    { id: "script", panel: true },
+    { id: "production", panel: true },
+    { id: "assets", panel: false },
+    { id: "tasks", panel: false },
+  ],
   skills: [],
   rolePrompt: null,
+  objectGraph: {
+    objects: [
+      "project",
+      "lesson",
+      "slide",
+      "instructor_avatar",
+      "audio_binding",
+      "video_track",
+      "review_note",
+      "delivery_asset",
+      "task",
+    ],
+    relations: [
+      { from: "project", to: "lesson", type: "owns" },
+      { from: "lesson", to: "slide", type: "owns" },
+      { from: "instructor_avatar", to: "video_track", type: "references" },
+      { from: "audio_binding", to: "video_track", type: "references" },
+      { from: "slide", to: "video_track", type: "renders_to" },
+      { from: "review_note", to: "video_track", type: "reviews" },
+      { from: "video_track", to: "delivery_asset", type: "renders_to" },
+    ],
+  },
+  stageGraph: {
+    nodes: [
+      node("course_outline", "input", "Course outline", [], ["lesson"], ["edit"]),
+      node("lesson_plan", "generate", "Lesson plan", ["lesson"], ["slide"], ["generate_text"]),
+      node("avatar_audio", "generate", "Avatar and audio", ["lesson"], [
+        "instructor_avatar",
+        "audio_binding",
+      ]),
+      node("lesson_video", "generate", "Lesson video", ["slide", "instructor_avatar"], [
+        "video_track",
+      ]),
+      node("course_review", "review", "Course review", ["video_track"], ["review_note"], [
+        "review",
+      ], "course_review"),
+    ],
+    edges: [
+      { from: "course_outline", to: "lesson_plan" },
+      { from: "lesson_plan", to: "avatar_audio" },
+      { from: "avatar_audio", to: "lesson_video" },
+      { from: "lesson_video", to: "course_review" },
+    ],
+  },
+  capabilityBindings: [
+    binding("lesson_plan", ["workflow_skill"], ["creative_document_generation"], ["text"]),
+    binding("avatar_audio", ["style_pack"], ["asset_image_generation", "tts_generation"], [
+      "image",
+      "tts",
+    ]),
+    binding("lesson_video", ["general_technique"], ["video_generation"], ["video"]),
+  ],
+  reviewGates: [
+    {
+      id: "course_review",
+      label: "Course review",
+      objectIds: ["lesson", "slide", "video_track"],
+      requiredBefore: ["delivery_asset"],
+    },
+  ],
 };
 
 const AD_SERIES: ScenarioConfig = {
@@ -110,14 +270,166 @@ const AD_SERIES: ScenarioConfig = {
   name: "Ad series",
   description: "Brief → concepts → variants → video",
   icon: "megaphone",
-  published: true,
-  entryStageId: null,
-  stages: [],
+  published: false,
+  entryStageId: "agent",
+  stages: [
+    { id: "agent", panel: false },
+    { id: "assets", panel: false },
+    { id: "production", panel: true },
+    { id: "canvas", panel: false },
+    { id: "tasks", panel: false },
+  ],
   skills: [],
   rolePrompt: null,
+  objectGraph: {
+    objects: [
+      "project",
+      "product",
+      "selling_point",
+      "campaign_concept",
+      "channel_variant",
+      "asset",
+      "video_track",
+      "review_note",
+      "delivery_asset",
+      "task",
+    ],
+    relations: [
+      { from: "project", to: "product", type: "owns" },
+      { from: "product", to: "selling_point", type: "owns" },
+      { from: "selling_point", to: "campaign_concept", type: "renders_to" },
+      { from: "product", to: "asset", type: "references" },
+      { from: "campaign_concept", to: "channel_variant", type: "renders_to" },
+      { from: "channel_variant", to: "video_track", type: "renders_to" },
+      { from: "review_note", to: "channel_variant", type: "reviews" },
+      { from: "video_track", to: "delivery_asset", type: "renders_to" },
+    ],
+  },
+  stageGraph: {
+    nodes: [
+      node("brief_input", "input", "Brief input", [], ["product", "selling_point"], ["edit"]),
+      node("concept_generate", "generate", "Concept generation", ["product", "selling_point"], [
+        "campaign_concept",
+      ]),
+      node("asset_variants", "generate", "Asset variants", ["campaign_concept"], [
+        "asset",
+        "channel_variant",
+      ]),
+      node("ad_video", "generate", "Ad video", ["channel_variant", "asset"], ["video_track"]),
+      node("ad_review", "review", "Ad review", ["channel_variant", "video_track"], [
+        "review_note",
+      ], "ad_review"),
+    ],
+    edges: [
+      { from: "brief_input", to: "concept_generate" },
+      { from: "concept_generate", to: "asset_variants" },
+      { from: "asset_variants", to: "ad_video" },
+      { from: "ad_video", to: "ad_review" },
+    ],
+  },
+  capabilityBindings: [
+    binding("concept_generate", ["workflow_skill", "genre_pack"], ["creative_document_generation"], [
+      "text",
+    ]),
+    binding("asset_variants", ["style_pack"], ["asset_image_generation"], ["image"]),
+    binding("ad_video", ["style_pack", "general_technique"], ["video_generation"], ["video"]),
+  ],
+  reviewGates: [
+    {
+      id: "ad_review",
+      label: "Ad review",
+      objectIds: ["campaign_concept", "channel_variant", "video_track"],
+      requiredBefore: ["delivery_asset"],
+    },
+  ],
 };
 
-export const BUILTIN_SCENARIOS: ScenarioConfig[] = [COMIC_DRAMA, VIDEO_COURSE, AD_SERIES];
+const GAME_VIDEO: ScenarioConfig = {
+  id: "game_video",
+  name: "Game video",
+  description: "World → levels → gameplay beats → video",
+  icon: "gamepad-2",
+  published: false,
+  entryStageId: "agent",
+  stages: [
+    { id: "agent", panel: false },
+    { id: "assets", panel: false },
+    { id: "canvas", panel: false },
+    { id: "production", panel: true },
+    { id: "tasks", panel: false },
+  ],
+  skills: [],
+  rolePrompt: null,
+  objectGraph: {
+    objects: [
+      "project",
+      "game_world",
+      "game_character",
+      "game_level",
+      "gameplay_beat",
+      "asset",
+      "video_track",
+      "review_note",
+      "delivery_asset",
+      "task",
+    ],
+    relations: [
+      { from: "project", to: "game_world", type: "owns" },
+      { from: "game_world", to: "game_character", type: "owns" },
+      { from: "game_world", to: "game_level", type: "owns" },
+      { from: "game_level", to: "gameplay_beat", type: "owns" },
+      { from: "game_character", to: "asset", type: "renders_to" },
+      { from: "gameplay_beat", to: "video_track", type: "renders_to" },
+      { from: "review_note", to: "video_track", type: "reviews" },
+      { from: "video_track", to: "delivery_asset", type: "renders_to" },
+    ],
+  },
+  stageGraph: {
+    nodes: [
+      node("world_input", "input", "World input", [], ["game_world"], ["edit"]),
+      node("level_plan", "generate", "Level plan", ["game_world"], [
+        "game_character",
+        "game_level",
+      ]),
+      node("gameplay_plan", "generate", "Gameplay beats", ["game_level"], ["gameplay_beat"]),
+      node("game_assets", "generate", "Game assets", ["game_character", "game_level"], ["asset"]),
+      node("game_video", "generate", "Gameplay video", ["gameplay_beat", "asset"], [
+        "video_track",
+      ]),
+      node("game_review", "review", "Game video review", ["video_track"], ["review_note"], [
+        "review",
+      ], "game_review"),
+    ],
+    edges: [
+      { from: "world_input", to: "level_plan" },
+      { from: "level_plan", to: "gameplay_plan" },
+      { from: "level_plan", to: "game_assets" },
+      { from: "gameplay_plan", to: "game_video" },
+      { from: "game_assets", to: "game_video" },
+      { from: "game_video", to: "game_review" },
+    ],
+  },
+  capabilityBindings: [
+    binding("level_plan", ["workflow_skill"], ["creative_document_generation"], ["text"]),
+    binding("game_assets", ["style_pack"], ["asset_image_generation"], ["image"]),
+    binding("game_video", ["general_technique"], ["video_generation"], ["video"]),
+  ],
+  reviewGates: [
+    {
+      id: "game_review",
+      label: "Game video review",
+      objectIds: ["game_level", "gameplay_beat", "video_track"],
+      requiredBefore: ["delivery_asset"],
+    },
+  ],
+};
+
+export const BUILTIN_SCENARIOS: ScenarioConfig[] = [
+  COMIC_DRAMA,
+  VIDEO_COURSE,
+  AD_SERIES,
+  GAME_VIDEO,
+];
 
 export function findBuiltinScenario(id: string | null | undefined): ScenarioConfig | undefined {
   return BUILTIN_SCENARIOS.find((s) => s.id === id);
@@ -161,6 +473,10 @@ export function composeScenario(
     stages,
     skills: config.skills,
     rolePrompt: config.rolePrompt ?? null,
+    objectGraph: config.objectGraph,
+    stageGraph: config.stageGraph,
+    capabilityBindings: config.capabilityBindings,
+    reviewGates: config.reviewGates,
   };
 }
 
@@ -175,3 +491,24 @@ export function getScenario(id: string | null | undefined): Scenario {
 }
 
 export { STAGE_CAPABILITIES };
+
+function node(
+  id: string,
+  type: ScenarioStageGraph["nodes"][number]["type"],
+  label: string,
+  inputObjects: string[],
+  outputObjects: string[],
+  actions: ScenarioStageGraph["nodes"][number]["actions"] = [],
+  reviewGateId: string | null = null,
+): ScenarioStageGraph["nodes"][number] {
+  return { id, type, label, inputObjects, outputObjects, actions, reviewGateId };
+}
+
+function binding(
+  nodeId: string,
+  skillSlots: string[],
+  taskTypes: string[],
+  providerKinds: ScenarioCapabilityBinding["providerKinds"],
+): ScenarioCapabilityBinding {
+  return { nodeId, skillSlots, taskTypes, providerKinds };
+}

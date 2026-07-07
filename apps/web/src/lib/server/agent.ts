@@ -69,7 +69,7 @@ import {
 import { auditOwner } from "./audit/auditOwner";
 import { auditedStateAccess } from "./audit/auditTurn";
 import { serverContext } from "./context";
-import { defaultModelRefForTaskType } from "./defaultModels";
+import { defaultModelRefForTaskType, modelKindForTaskType } from "./defaultModels";
 import { createProjectFlowGuard } from "./flowGuardConfig";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import {
@@ -92,6 +92,7 @@ import { strategyFallback, summarizeEpisodeRows } from "./projectStateContract";
 import { autoEnqueueObjectPrompt, enqueueObjectPromptGeneration } from "./promptGeneration";
 import { buildProjectAgentTurnContext } from "./promptInjectionPolicy";
 import { scopedSkillSource, skillSource } from "./skills";
+import { resolveProjectTaskBinding } from "./taskCreationPolicy";
 import {
   assetMentionCatalog,
   replaceStoryboardAssets,
@@ -1958,13 +1959,18 @@ function stateAccess(projectId: string): ProjectStateAccess {
         });
       }
       const explicitModel = (input.model as string | null) ?? null;
+      const workflowBinding = resolveProjectTaskBinding(db, projectId, {
+        type,
+        relatedObjectKind: relatedObject?.kind,
+        providerKind: modelKindForTaskType(type),
+      });
       const result = taskCenter.createOrReuseActive({
         projectId,
         type,
         relatedObject,
         model: defaultModelRefForTaskType(db, projectId, type, explicitModel),
         description: String(input.description ?? ""),
-        payload,
+        payload: { ...payload, ...workflowBinding },
       });
       return projectChangeResult([projectChange("tasks", { projectId })], {
         taskId: result.task.id,

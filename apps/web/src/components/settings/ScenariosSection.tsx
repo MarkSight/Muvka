@@ -12,10 +12,35 @@ import {
   summaryDisplay,
 } from "@/lib/scenarios/display";
 import { STAGE_ICONS, stageIcon } from "@/lib/scenarios/icons";
-import type { ScenarioConfigUpdate, ScenarioStageConfig } from "@markartland/shared";
+import {
+  CREATIVE_OBJECT_ACTIONS,
+  CREATIVE_OBJECT_CAPABILITIES,
+  CREATIVE_OBJECT_RELATIONS,
+  WORKFLOW_NODE_TYPES,
+  type ScenarioCapabilityBinding,
+  type ScenarioConfigUpdate,
+  type ScenarioObjectGraph,
+  type ScenarioObjectRelation,
+  type ScenarioReviewGate,
+  type ScenarioStageConfig,
+  type ScenarioStageEdge,
+type ScenarioStageGraph,
+  findBrokenCapabilityBindings,
+  findBrokenNodeReviewGateReferences,
+  findBrokenObjectRelations,
+  findBrokenReviewGateReferences,
+  findBrokenStageEdges,
+  findBrokenStageObjectReferences,
+  findUnknownObjectIds,
+} from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState } from "react";
+
+type WorkflowDraftFields = Pick<
+  ScenarioConfigUpdate,
+  "objectGraph" | "stageGraph" | "capabilityBindings" | "reviewGates"
+>;
 
 /**
  * Settings → Scenarios: the admin surface where scenario compositions are
@@ -116,6 +141,10 @@ export function ScenariosSection() {
                 stages: [],
                 skills: [],
                 rolePrompt: null,
+                objectGraph: { objects: [], relations: [] },
+                stageGraph: { nodes: [], edges: [] },
+                capabilityBindings: [],
+                reviewGates: [],
               },
             })
           }
@@ -184,6 +213,10 @@ export function ScenariosSection() {
                       stages: scenario.stages,
                       skills: scenario.skills,
                       rolePrompt: scenario.rolePrompt,
+                      objectGraph: scenario.objectGraph,
+                      stageGraph: scenario.stageGraph,
+                      capabilityBindings: scenario.capabilityBindings,
+                      reviewGates: scenario.reviewGates,
                     },
                   })
                 }
@@ -246,7 +279,16 @@ function ScenarioEditor({
   onCancel: () => void;
 }) {
   const { t } = useI18n();
+  const tr = t as Record<string, string | undefined>;
   const [draft, setDraft] = useState(initial);
+  const [relationsText, setRelationsText] = useState(serializeRelations(initial.objectGraph));
+  const [nodesText, setNodesText] = useState(serializeNodes(initial.stageGraph));
+  const [edgesText, setEdgesText] = useState(serializeEdges(initial.stageGraph));
+  const [bindingsText, setBindingsText] = useState(serializeBindings(initial.capabilityBindings));
+  const [reviewGatesText, setReviewGatesText] = useState(
+    serializeReviewGates(initial.reviewGates),
+  );
+  const [localError, setLocalError] = useState<string | null>(null);
   const allSkills = draft.skills.length === 0;
 
   const includedIds = new Set(draft.stages.map((stage) => stage.id));
@@ -282,6 +324,38 @@ function ScenarioEditor({
       ...d,
       stages: d.stages.map((stage) => (stage.id === stageId ? { ...stage, panel } : stage)),
     }));
+  }
+
+  function toggleObject(objectId: string) {
+    setDraft((d) => {
+      const objects = d.objectGraph.objects.includes(objectId)
+        ? d.objectGraph.objects.filter((id) => id !== objectId)
+        : [...d.objectGraph.objects, objectId];
+      return { ...d, objectGraph: { ...d.objectGraph, objects } };
+    });
+  }
+
+  function buildDraft(): ScenarioConfigUpdate | null {
+    const parsed = parseWorkflowText({
+      objectGraph: draft.objectGraph,
+      relationsText,
+      nodesText,
+      edgesText,
+      bindingsText,
+      reviewGatesText,
+    });
+    if ("error" in parsed) {
+      setLocalError(parsed.error);
+      return null;
+    }
+    const nextDraft = { ...draft, ...parsed.value };
+    const validationError = validateWorkflowDraft(nextDraft);
+    if (validationError) {
+      setLocalError(validationError);
+      return null;
+    }
+    setLocalError(null);
+    return nextDraft;
   }
 
   return (
@@ -449,14 +523,83 @@ function ScenarioEditor({
         />
       </label>
 
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      <div className="space-y-3 rounded-md border border-edge p-3">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-zinc-300">
+            {tr.scenarioWorkflowObjects ?? "Workflow objects"}
+          </span>
+          <span className="text-[11px] text-zinc-500">
+            {draft.objectGraph.objects.length} / {CREATIVE_OBJECT_CAPABILITIES.length}
+          </span>
+        </div>
+        <div className="grid max-h-48 grid-cols-2 gap-2 overflow-y-auto md:grid-cols-3">
+          {CREATIVE_OBJECT_CAPABILITIES.map((object) => {
+            const checked = draft.objectGraph.objects.includes(object.id);
+            return (
+              <label
+                key={object.id}
+                className="flex min-w-0 items-start gap-2 rounded border border-edge px-2 py-1.5 text-xs text-zinc-300"
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleObject(object.id)}
+                />
+                <span className="min-w-0">
+                  <span className="block truncate text-zinc-200">{object.label}</span>
+                  <span className="block truncate text-[10px] text-zinc-500">
+                    {object.id} · {object.defaultStageId ?? "stage"}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+
+        <WorkflowTextArea
+          label={tr.scenarioObjectRelations ?? "Object relations"}
+          value={relationsText}
+          onChange={setRelationsText}
+          placeholder="project | lesson | owns"
+        />
+        <WorkflowTextArea
+          label={tr.scenarioStageNodes ?? "Workflow nodes"}
+          value={nodesText}
+          onChange={setNodesText}
+          placeholder="lesson_video | generate | Lesson video | lesson,slide | video_track | generate_media |"
+          rows={5}
+        />
+        <WorkflowTextArea
+          label={tr.scenarioStageEdges ?? "Workflow edges"}
+          value={edgesText}
+          onChange={setEdgesText}
+          placeholder="lesson_script | lesson_video"
+        />
+        <WorkflowTextArea
+          label={tr.scenarioCapabilityBindings ?? "Capability bindings"}
+          value={bindingsText}
+          onChange={setBindingsText}
+          placeholder="lesson_video | general_technique | video_generation | video"
+        />
+        <WorkflowTextArea
+          label={tr.scenarioReviewGates ?? "Review gates"}
+          value={reviewGatesText}
+          onChange={setReviewGatesText}
+          placeholder="lesson_review | Lesson review | lesson,slide,video_track | delivery_asset"
+        />
+      </div>
+
+      {(localError || error) && <p className="text-xs text-red-400">{localError ?? error}</p>}
 
       <div className="flex gap-2">
         <button
           type="button"
           className="btn"
           disabled={!draft.name.trim() || saving}
-          onClick={() => onSave(draft)}
+          onClick={() => {
+            const nextDraft = buildDraft();
+            if (nextDraft) onSave(nextDraft);
+          }}
         >
           {t.save}
         </button>
@@ -466,4 +609,243 @@ function ScenarioEditor({
       </div>
     </div>
   );
+}
+
+function WorkflowTextArea({
+  label,
+  value,
+  onChange,
+  placeholder,
+  rows = 3,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  rows?: number;
+}) {
+  return (
+    <label className="block space-y-1">
+      <span className="text-xs text-zinc-400">{label}</span>
+      <textarea
+        className="input resize-y font-mono text-xs"
+        rows={rows}
+        value={value}
+        placeholder={placeholder}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function serializeRelations(graph: ScenarioObjectGraph): string {
+  return graph.relations
+    .map((relation) => joinParts(relation.from, relation.to, relation.type))
+    .join("\n");
+}
+
+function serializeNodes(graph: ScenarioStageGraph): string {
+  return graph.nodes
+    .map((node) =>
+      joinParts(
+        node.id,
+        node.type,
+        node.label,
+        node.inputObjects.join(","),
+        node.outputObjects.join(","),
+        node.actions.join(","),
+        node.reviewGateId ?? "",
+      ),
+    )
+    .join("\n");
+}
+
+function serializeEdges(graph: ScenarioStageGraph): string {
+  return graph.edges.map((edge) => joinParts(edge.from, edge.to)).join("\n");
+}
+
+function serializeBindings(bindings: ScenarioCapabilityBinding[]): string {
+  return bindings
+    .map((binding) =>
+      joinParts(
+        binding.nodeId,
+        binding.skillSlots.join(","),
+        binding.taskTypes.join(","),
+        binding.providerKinds.join(","),
+      ),
+    )
+    .join("\n");
+}
+
+function serializeReviewGates(gates: ScenarioReviewGate[]): string {
+  return gates
+    .map((gate) =>
+      joinParts(gate.id, gate.label, gate.objectIds.join(","), gate.requiredBefore.join(",")),
+    )
+    .join("\n");
+}
+
+function joinParts(...parts: string[]): string {
+  return parts.join(" | ");
+}
+
+function parseWorkflowText(input: {
+  objectGraph: ScenarioObjectGraph;
+  relationsText: string;
+  nodesText: string;
+  edgesText: string;
+  bindingsText: string;
+  reviewGatesText: string;
+}):
+  | { value: WorkflowDraftFields }
+  | { error: string } {
+  const relations = parseLines(input.relationsText, 3, "relations", (parts) => {
+    const [from, to, relationType] = parts as [string, string, string, ...string[]];
+    if (!isRelation(relationType)) return null;
+    return { from, to, type: relationType };
+  });
+  if ("error" in relations) return relations;
+
+  const nodes = parseLines(input.nodesText, 7, "nodes", (parts) => {
+    const [id, nodeType, label, inputObjects, outputObjects, rawActions, reviewGateId] = parts as [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      ...string[],
+    ];
+    if (!isNodeType(nodeType)) return null;
+    const actions = splitList(rawActions);
+    if (!actions.every(isAction)) return null;
+    const nodeActions = actions as ScenarioStageGraph["nodes"][number]["actions"];
+    return {
+      id,
+      type: nodeType,
+      label,
+      inputObjects: splitList(inputObjects),
+      outputObjects: splitList(outputObjects),
+      actions: nodeActions,
+      reviewGateId: reviewGateId || null,
+    };
+  });
+  if ("error" in nodes) return nodes;
+
+  const edges = parseLines(input.edgesText, 2, "edges", (parts) => {
+    const [from, to] = parts as [string, string, ...string[]];
+    return { from, to };
+  });
+  if ("error" in edges) return edges;
+
+  const capabilityBindings = parseLines(input.bindingsText, 4, "bindings", (parts) => {
+    const [nodeId, skillSlots, taskTypes, rawProviderKinds] = parts as [
+      string,
+      string,
+      string,
+      string,
+      ...string[],
+    ];
+    const providerKinds = splitList(rawProviderKinds);
+    if (!providerKinds.every(isProviderKind)) return null;
+    const bindingProviderKinds = providerKinds as ScenarioCapabilityBinding["providerKinds"];
+    return {
+      nodeId,
+      skillSlots: splitList(skillSlots),
+      taskTypes: splitList(taskTypes),
+      providerKinds: bindingProviderKinds,
+    };
+  });
+  if ("error" in capabilityBindings) return capabilityBindings;
+
+  const reviewGates = parseLines(input.reviewGatesText, 4, "review gates", (parts) => {
+    const [id, label, objectIds, requiredBefore] = parts as [
+      string,
+      string,
+      string,
+      string,
+      ...string[],
+    ];
+    return { id, label, objectIds: splitList(objectIds), requiredBefore: splitList(requiredBefore) };
+  });
+  if ("error" in reviewGates) return reviewGates;
+
+  return {
+    value: {
+      objectGraph: { objects: input.objectGraph.objects, relations: relations.value },
+      stageGraph: { nodes: nodes.value, edges: edges.value },
+      capabilityBindings: capabilityBindings.value,
+      reviewGates: reviewGates.value,
+    },
+  };
+}
+
+function parseLines<T>(
+  text: string,
+  minParts: number,
+  label: string,
+  parse: (parts: string[]) => T | null,
+): { value: T[] } | { error: string } {
+  const value: T[] = [];
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+  for (const [index, line] of lines.entries()) {
+    const parts = line.split("|").map((part) => part.trim());
+    if (parts.length < minParts || parts.some((part, partIndex) => partIndex < minParts && !part)) {
+      return { error: `${label} line ${index + 1} is invalid` };
+    }
+    const parsed = parse(parts);
+    if (!parsed) return { error: `${label} line ${index + 1} is invalid` };
+    value.push(parsed);
+  }
+  return { value };
+}
+
+function splitList(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function validateWorkflowDraft(draft: ScenarioConfigUpdate): string | null {
+  if (findUnknownObjectIds(draft.objectGraph).length > 0) return "Unknown workflow object";
+  if (findBrokenObjectRelations(draft.objectGraph).length > 0) return "Broken object relation";
+  if (
+    findBrokenStageObjectReferences(draft.objectGraph, draft.stageGraph).length > 0 ||
+    findBrokenStageEdges(draft.stageGraph).length > 0
+  ) {
+    return "Broken workflow node";
+  }
+  if (findBrokenCapabilityBindings(draft.stageGraph, draft.capabilityBindings).length > 0) {
+    return "Broken capability binding";
+  }
+  if (
+    findBrokenReviewGateReferences(draft.objectGraph, draft.reviewGates).length > 0 ||
+    findBrokenNodeReviewGateReferences(draft.stageGraph, draft.reviewGates).length > 0
+  ) {
+    return "Broken review gate";
+  }
+  return null;
+}
+
+function isRelation(value: string): value is ScenarioObjectRelation["type"] {
+  return CREATIVE_OBJECT_RELATIONS.includes(value as ScenarioObjectRelation["type"]);
+}
+
+function isNodeType(value: string): value is ScenarioStageGraph["nodes"][number]["type"] {
+  return WORKFLOW_NODE_TYPES.includes(value as ScenarioStageGraph["nodes"][number]["type"]);
+}
+
+function isAction(value: string): value is ScenarioStageGraph["nodes"][number]["actions"][number] {
+  return CREATIVE_OBJECT_ACTIONS.includes(
+    value as ScenarioStageGraph["nodes"][number]["actions"][number],
+  );
+}
+
+function isProviderKind(value: string): value is ScenarioCapabilityBinding["providerKinds"][number] {
+  return ["text", "image", "video", "tts"].includes(value);
 }

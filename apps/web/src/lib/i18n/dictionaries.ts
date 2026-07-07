@@ -265,6 +265,8 @@ const en = {
   scenario_video_course_desc: "Outline → lessons → slides → video",
   scenario_ad_series: "Ad series",
   scenario_ad_series_desc: "Brief → concepts → variants → video",
+  scenario_game_video: "Game video",
+  scenario_game_video_desc: "World → levels → gameplay beats → video",
   scenariosSection: "Scenarios",
   skillRoutesSection: "Skill routing",
   skillRoutesIntro:
@@ -795,6 +797,8 @@ const zh: Dict = {
   scenario_video_course_desc: "大纲 → 课节 → 幻灯 → 视频",
   scenario_ad_series: "系列广告",
   scenario_ad_series_desc: "简报 → 创意 → 变体 → 视频",
+  scenario_game_video: "游戏视频",
+  scenario_game_video_desc: "世界观 → 关卡 → 玩法片段 → 视频",
   scenariosSection: "场景配置",
   skillRoutesSection: "技能路由",
   skillRoutesIntro:
@@ -1323,6 +1327,8 @@ const ja: Dict = {
   scenario_video_course_desc: "構成 → レッスン → スライド → 動画",
   scenario_ad_series: "広告シリーズ",
   scenario_ad_series_desc: "ブリーフ → 企画 → バリエーション → 動画",
+  scenario_game_video: "ゲーム動画",
+  scenario_game_video_desc: "世界観 → レベル → ゲームプレイ → 動画",
   scenariosSection: "シナリオ設定",
   skillRoutesSection: "スキルルーティング",
   skillRoutesIntro:

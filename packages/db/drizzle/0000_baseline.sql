@@ -396,6 +396,10 @@ CREATE TABLE `scenario_configs` (
 	`stages` text NOT NULL,
 	`skills` text NOT NULL,
 	`role_prompt` text,
+	`object_graph` text DEFAULT '{"objects":[],"relations":[]}' NOT NULL,
+	`stage_graph` text DEFAULT '{"nodes":[],"edges":[]}' NOT NULL,
+	`capability_bindings` text DEFAULT '[]' NOT NULL,
+	`review_gates` text DEFAULT '[]' NOT NULL,
 	`updated_at` integer NOT NULL
 );
 --> statement-breakpoint
