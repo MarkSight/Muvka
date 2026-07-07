@@ -17,6 +17,10 @@
     "./projectOptions": {
       "types": "./dist/projectOptions.d.ts",
       "default": "./dist/projectOptions.js"
+    },
+    "./skillRoute": {
+      "types": "./dist/skillRoute.d.ts",
+      "default": "./dist/skillRoute.js"
     }
   },
   "scripts": {

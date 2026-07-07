@@ -2171,7 +2171,7 @@ function createProjectAgentSession(
     compressionThreshold: agentSettings.compressionThreshold,
     keepRecent: agentSettings.keepRecent,
     maxToolRounds: agentSettings.maxToolRounds,
-    flowGuard: createProjectFlowGuard({
+    flowGuard: createProjectFlowGuard(db, {
       genre: projectRow?.genre,
       artStyle: projectRow?.artStyle,
     }),

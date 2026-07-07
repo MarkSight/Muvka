@@ -49,6 +49,8 @@ export interface WorkflowRoute {
 
 export interface SkillWorkflowMetadata {
   stage?: WorkflowStageId | "all";
+  /** 多阶段归属（与 role/roles 同构）；提供时优先于单值 stage。 */
+  stages?: readonly (WorkflowStageId | "all")[];
   roles?: readonly WorkflowRole[];
   role?: WorkflowRole;
   skillKind?: WorkflowSkillKind;
@@ -124,7 +126,7 @@ export function assertSkillInvocable(route: WorkflowRoute, skill: Skill): SkillI
 
   const metadata = explicitSkillWorkflowMetadata(skill);
   if (!metadata) return { ok: true, metadata: inferSkillWorkflowMetadata(skill) };
-  if (metadata.stage && metadata.stage !== "all" && metadata.stage !== route.stage) {
+  if (!stageAllowed(metadata, route.stage)) {
     return skillError(skill, "wrong_stage");
   }
   const roles = metadata.roles ?? (metadata.role ? [metadata.role] : undefined);
@@ -237,6 +239,12 @@ function missingFor(stage: WorkflowStageId, input: ResolveWorkflowIntentInput): 
   return [];
 }
 
+function stageAllowed(metadata: SkillWorkflowMetadata, stage: WorkflowStageId): boolean {
+  const stages = metadata.stages ?? (metadata.stage ? [metadata.stage] : undefined);
+  if (!stages?.length) return true;
+  return stages.includes("all") || stages.includes(stage);
+}
+
 function explicitSkillWorkflowMetadata(skill: Skill): SkillWorkflowMetadata | undefined {
   const direct = (skill as { markartland?: SkillWorkflowMetadata }).markartland;
   if (direct) return direct;
@@ -252,7 +260,7 @@ function skillVisibleForRoute(route: WorkflowRoute, skill: Skill): boolean {
     return false;
   }
   const metadata = explicitSkillWorkflowMetadata(skill) ?? inferSkillWorkflowMetadata(skill);
-  if (metadata.stage && metadata.stage !== "all" && metadata.stage !== route.stage) return false;
+  if (!stageAllowed(metadata, route.stage)) return false;
   const roles = metadata.roles ?? (metadata.role ? [metadata.role] : undefined);
   if (roles?.length && !roles.includes(route.role)) return false;
   return true;

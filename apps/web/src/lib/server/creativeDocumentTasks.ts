@@ -4,6 +4,7 @@ import {
   chapterEvents,
   episodeProductionWorkspaces,
   eq,
+  projects,
   scriptEpisodeAssets,
   scriptEpisodes,
   scriptWorkspaces,
@@ -14,6 +15,8 @@ import type { CreateTaskResult, TaskCenter, TaskRow } from "@markartland/tasks";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
 import { defaultModelRefForKind } from "./defaultModels";
+import { SkillRouteError, resolveSkillRoute } from "./skillRouting";
+import { skillSource } from "./skills";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
 
 export const CreativeDocumentTarget = z.enum([
@@ -138,6 +141,38 @@ export function creativeDocumentTargetFromTask(task: TaskRow): CreativeDocumentT
   return parsed.success ? parsed.data : undefined;
 }
 
+/**
+ * 工作流技能改经技能路由矩阵（slot: workflow_skill）解析——六个创作文档目标的
+ * 原硬编码技能名已固化为内置路由行；场景级覆盖 = 加一行带 projectType 的配置。
+ * 未命中/歧义/技能失效按原语义拒绝入队（409，fail-closed）。
+ */
+function workflowSkillFor(
+  db: MarkArtLandDb,
+  projectId: string,
+  target: CreativeDocumentTarget,
+): string {
+  const projectType =
+    db
+      .select({ projectType: projects.projectType })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .get()?.projectType ?? null;
+  try {
+    const resolved = resolveSkillRoute(
+      db,
+      { slot: "workflow_skill", context: { targetKind: target, projectType } },
+      skillSource(),
+    );
+    if (resolved) return resolved.skillName;
+  } catch (error) {
+    if (error instanceof SkillRouteError) {
+      throw new CreativeDocumentTaskError(error.code, 409);
+    }
+    throw error;
+  }
+  throw new CreativeDocumentTaskError("skill_route_miss", 409);
+}
+
 function resolveCreativeDocumentTarget(
   db: MarkArtLandDb,
   projectId: string,
@@ -147,7 +182,7 @@ function resolveCreativeDocumentTarget(
     return {
       target: input.target,
       relatedObject: { kind: "script_workspace", id: `${projectId}:skeleton` },
-      skill: "story-skeleton",
+      skill: workflowSkillFor(db, projectId, "skeleton"),
       task: "生成当前项目的故事骨架。目标工作区为空，只执行首次生成并保存。",
       description: "生成故事骨架",
     };
@@ -156,7 +191,7 @@ function resolveCreativeDocumentTarget(
     return {
       target: input.target,
       relatedObject: { kind: "script_workspace", id: `${projectId}:strategy` },
-      skill: "adaptation-strategy",
+      skill: workflowSkillFor(db, projectId, "strategy"),
       task: "生成当前项目的改编策略。目标工作区为空，只执行首次生成并保存。",
       description: "生成改编策略",
     };
@@ -179,7 +214,7 @@ function resolveCreativeDocumentTarget(
         kind: "script_episode",
         id: empty?.id ?? `${projectId}:ep#${episodeNumber}`,
       },
-      skill: "script-content",
+      skill: workflowSkillFor(db, projectId, "episode_script"),
       task: `生成并保存 EP${episodeNumber} 分集剧本。只生成这一集，不修改已有剧本。`,
       description: `生成 EP${episodeNumber} 分集剧本`,
     };
@@ -200,7 +235,7 @@ function resolveCreativeDocumentTarget(
       episodeId: episode.id,
       episodeNumber: episode.episode,
       relatedObject: { kind: "episode_workspace", id: `${episode.id}:shooting_plan` },
-      skill: "director-plan",
+      skill: workflowSkillFor(db, projectId, "shooting_plan"),
       task: `为 EP${episode.episode} 生成并保存导演计划。只处理 scriptEpisodeId=${episode.id}。`,
       description: `生成 EP${episode.episode} 导演计划`,
     };
@@ -211,7 +246,7 @@ function resolveCreativeDocumentTarget(
       episodeId: episode.id,
       episodeNumber: episode.episode,
       relatedObject: { kind: "episode_derived_assets", id: episode.id },
-      skill: "derive-assets",
+      skill: workflowSkillFor(db, projectId, "derived_assets"),
       // 文案刻意不出现「导演」「拍摄计划」「分镜表」等词——FlowGuard 按 turn 文本
       // 正则匹配规则，误触会在后台任务中途注入无关技能指令（契约测试钉住）。
       task: [
@@ -227,7 +262,7 @@ function resolveCreativeDocumentTarget(
     episodeId: episode.id,
     episodeNumber: episode.episode,
     relatedObject: { kind: "storyboard_table", id: episode.id },
-    skill: "storyboard-table",
+    skill: workflowSkillFor(db, projectId, "storyboard_table"),
     task: `为 EP${episode.episode} 生成并保存完整分镜表。只处理 scriptEpisodeId=${episode.id}。`,
     description: `生成 EP${episode.episode} 分镜表`,
   };

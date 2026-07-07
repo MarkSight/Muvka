@@ -14,6 +14,7 @@ import {
   assertPromptPrerequisites,
   buildFlowGuardRules,
   flowGuardRules,
+  resolveFlowGuardSkillCandidates,
 } from "./flowGuardConfig";
 import { resolveObjectPrompt } from "./promptGeneration";
 
@@ -76,10 +77,14 @@ describe("FlowGuard prompt prerequisite config", () => {
   });
 
   it("adds project genre and art style skill expectations to agent FlowGuard rules", () => {
-    const rules = buildFlowGuardRules({
-      genre: "sweet_romance_novel",
-      artStyle: "realpeople_modern_city",
-    });
+    // 等价 golden：候选改经技能路由矩阵解析后，内置行必须给出与原字符串派生
+    // 完全相同的技能名（genre_pack / style_pack slot）。
+    const rules = buildFlowGuardRules(
+      resolveFlowGuardSkillCandidates(makeDb(), {
+        genre: "sweet_romance_novel",
+        artStyle: "realpeople_modern_city",
+      }),
+    );
     const skeleton = rules.find((rule) => rule.id === "agent.story_skeleton");
     const director = rules.find((rule) => rule.id === "agent.director_plan");
 

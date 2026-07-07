@@ -41,6 +41,7 @@ export type AuditEventCategory =
   | "assistant_text"
   | "reasoning"
   | "skill_started"
+  | "skill_route"
   | "provider_reference"
   | "guard_pass"
   | "guard_rewrite"

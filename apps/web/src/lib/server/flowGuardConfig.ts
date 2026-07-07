@@ -1,4 +1,7 @@
 import { type FlowGuardRule, createFlowGuard } from "@markartland/agent";
+import type { MarkArtLandDb } from "@markartland/db";
+import { SkillRouteError, resolveSkillRoute } from "./skillRouting";
+import { skillSource } from "./skills";
 
 type PromptLike = {
   target: { kind: string; id: string };
@@ -81,13 +84,56 @@ export type ProjectFlowGuardOptions = {
   artStyle?: string | null;
 };
 
-export function createProjectFlowGuard(options: ProjectFlowGuardOptions = {}) {
-  return createFlowGuard({ rules: buildFlowGuardRules(options) });
+export function createProjectFlowGuard(db: MarkArtLandDb, options: ProjectFlowGuardOptions = {}) {
+  return createFlowGuard({
+    rules: buildFlowGuardRules(resolveFlowGuardSkillCandidates(db, options)),
+  });
 }
 
-export function buildFlowGuardRules(options: ProjectFlowGuardOptions = {}): FlowGuardRule[] {
-  const genreSkills = genreSkillCandidates(options.genre ?? "");
-  const styleSkills = artStyleSkillCandidates(options.artStyle ?? "");
+export interface FlowGuardSkillCandidates {
+  genreSkills: string[];
+  styleSkills: string[];
+}
+
+/**
+ * 深防候选改经技能路由矩阵解析（slot: genre_pack / style_pack）。FlowGuard 是
+ * 深防不是 owner：路由未命中/技能失效时降级为「无该组要求」，绝不阻断会话创建
+ * —— 与原字符串派生「查无候选则规则不变」的语义等价。
+ */
+export function resolveFlowGuardSkillCandidates(
+  db: MarkArtLandDb,
+  options: ProjectFlowGuardOptions = {},
+): FlowGuardSkillCandidates {
+  const genreSkills: string[] = [];
+  const styleSkills: string[] = [];
+  if (options.genre?.trim()) {
+    const genreRoute = safeRoute(db, "genre_pack", { genre: options.genre });
+    if (genreRoute) genreSkills.push(genreRoute);
+  }
+  if (options.artStyle?.trim()) {
+    const styleRoute = safeRoute(db, "style_pack", { artStyle: options.artStyle });
+    if (styleRoute) styleSkills.push(styleRoute);
+  }
+  return { genreSkills, styleSkills };
+}
+
+function safeRoute(
+  db: MarkArtLandDb,
+  slot: "genre_pack" | "style_pack",
+  context: { genre?: string; artStyle?: string },
+): string | null {
+  try {
+    return (
+      resolveSkillRoute(db, { slot, context, required: false }, skillSource())?.skillName ?? null
+    );
+  } catch (error) {
+    if (error instanceof SkillRouteError) return null;
+    throw error;
+  }
+}
+
+export function buildFlowGuardRules(candidates: FlowGuardSkillCandidates): FlowGuardRule[] {
+  const { genreSkills, styleSkills } = candidates;
   return flowGuardRules.map((rule) => {
     if (rule.id === "agent.story_skeleton" && genreSkills.length > 0) {
       return {
@@ -148,16 +194,4 @@ function requireSourcePrefix(sources: Set<string>, prefix: string, reasons: stri
 
 function requireFragment(text: string, fragment: string, reasons: string[]) {
   if (!text.includes(fragment)) reasons.push(`missing prompt fragment: ${fragment}`);
-}
-
-function genreSkillCandidates(genre: string): string[] {
-  if (!genre.trim()) return [];
-  return [`genre-${genre.replaceAll("_", "-")}`];
-}
-
-function artStyleSkillCandidates(artStyle: string): string[] {
-  if (!artStyle.trim()) return [];
-  const normalized = artStyle.replaceAll("_", "-");
-  const spacedFamily = normalized.replace(/^2d-/, "2-d-").replace(/^3d-/, "3-d-");
-  return [...new Set([`style-${spacedFamily}`, `style-${normalized}`])];
 }

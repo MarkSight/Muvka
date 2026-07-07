@@ -970,3 +970,23 @@ export const comfyApiFiles = sqliteTable("comfy_api_files", {
   meta: text("meta"),
   createdAt: integer("created_at").notNull(),
 });
+
+/**
+ * 技能路由矩阵行 — admin 配置行按 id shadow 代码内置行（同 scenario_configs 模式：
+ * DELETE 覆盖行 = 重置内置）。条件列 null = 该维度不参与本行匹配；每个 slot 的
+ * 维度组合与访问顺序由 apps/web skillRouting/slots.ts 唯一定义。
+ */
+export const skillRoutes = sqliteTable("skill_routes", {
+  id: text("id").primaryKey(),
+  slot: text("slot").notNull(),
+  projectType: text("project_type"),
+  targetKind: text("target_kind"),
+  artStyle: text("art_style"),
+  genre: text("genre"),
+  modelRef: text("model_ref"),
+  skillName: text("skill_name").notNull(),
+  sectionKey: text("section_key"),
+  priority: integer("priority").notNull().default(0),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  updatedAt: integer("updated_at").notNull(),
+});

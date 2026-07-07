@@ -36,6 +36,7 @@ import { compileAssetImagePrompt, promptLooksPolished } from "./assetPrompt";
 import { defaultModelRefForKind } from "./defaultModels";
 import { assertPromptPrerequisites } from "./flowGuardConfig";
 import { buildRecordingLlmClient, resolveTextLlm } from "./llm";
+import { type ResolvedSkillRoute, SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
 import {
   artStyleAnchors,
@@ -356,7 +357,7 @@ export function resolveObjectPrompt(
     .get();
   if (!project) throw new PromptGenerationError("project_not_found", "项目不存在。");
 
-  const style = resolveStyle(db, projectId, project.artStyle);
+  const style = resolveStyle(db, projectId, project.artStyle, target.kind);
   const textModel =
     target.kind === "video_track"
       ? null
@@ -408,7 +409,14 @@ export function resolveObjectPrompt(
     ["constrain"],
     "项目风格约束",
   );
-  add("style_skill", style.name, "required", style.hash, ["constrain"], "唯一启用风格 Skill");
+  add(
+    "style_skill",
+    style.name,
+    "required",
+    { hash: style.hash, routeRowId: style.routeRowId },
+    ["constrain"],
+    "路由矩阵解析的风格 Skill",
+  );
   if (textModel) {
     add("authoring_model", "model:text", "required", textModel, ["format"], "文本生成模型");
   }
@@ -684,7 +692,32 @@ export function resolveObjectPrompt(
         content: item.content,
         structured: item.structured,
       }));
-    const general = skillSource().find("storyboard-prompt-techniques");
+    // 分镜通用技法改经技能路由矩阵（slot: general_technique）解析；
+    // 内置行等价原硬编码 storyboard-prompt-techniques。
+    let generalRoute: ResolvedSkillRoute;
+    try {
+      const resolved = resolveSkillRoute(
+        db,
+        {
+          slot: "general_technique",
+          context: { targetKind: "storyboard", artStyle: project.artStyle },
+        },
+        skillSource(),
+      );
+      if (!resolved) {
+        throw new PromptGenerationError(
+          "prompt_general_skill_missing",
+          "分镜通用提示词 Skill 不可用。",
+        );
+      }
+      generalRoute = resolved;
+    } catch (error) {
+      if (error instanceof SkillRouteError) {
+        throw new PromptGenerationError("prompt_general_skill_missing", error.message);
+      }
+      throw error;
+    }
+    const general = skillSource().find(generalRoute.skillName);
     if (!general?.enabled)
       throw new PromptGenerationError(
         "prompt_general_skill_missing",
@@ -741,7 +774,7 @@ export function resolveObjectPrompt(
       "general_skill",
       general.name,
       "required",
-      { md5: general.md5, instructions: general.instructions },
+      { md5: general.md5, instructions: general.instructions, routeRowId: generalRoute.routeRowId },
       ["constrain"],
       "分镜通用技法",
     );
@@ -925,26 +958,50 @@ export function resolveObjectPrompt(
   };
 }
 
-function resolveStyle(db: MarkArtLandDb, projectId: string, artStyle: string) {
+/**
+ * 风格技能改经技能路由矩阵（slot: style_pack）解析——原名称派生
+ * `style-<artStyle>` 已固化为内置路由行；新增画风的支持 = 加一行配置。
+ * 错误码语义保持不变：未命中/技能失效 → prompt_style_skill_missing，
+ * 配置歧义 → prompt_style_skill_ambiguous（fail-closed，不回退整包）。
+ */
+function resolveStyle(db: MarkArtLandDb, projectId: string, artStyle: string, targetKind?: string) {
   const pack = styleManualForProject(db, projectId);
-  const normalized = normalize(artStyle);
-  const matches = skillSource()
-    .all()
-    .filter(
-      (skill) =>
-        skill.enabled &&
-        skill.name.startsWith("style-") &&
-        normalize(skill.name.slice(6)) === normalized,
-    );
-  if (!pack || matches.length === 0)
+  if (!pack) {
     throw new PromptGenerationError("prompt_style_skill_missing", "项目风格没有对应的有效 Skill。");
-  if (matches.length > 1)
-    throw new PromptGenerationError("prompt_style_skill_ambiguous", "项目风格匹配到多个 Skill。");
-  const skill = matches[0];
+  }
+  let route: ResolvedSkillRoute;
+  try {
+    const resolved = resolveSkillRoute(
+      db,
+      { slot: "style_pack", context: { artStyle, targetKind: targetKind ?? null } },
+      skillSource(),
+    );
+    if (!resolved) {
+      throw new PromptGenerationError(
+        "prompt_style_skill_missing",
+        "项目风格没有对应的有效 Skill。",
+      );
+    }
+    route = resolved;
+  } catch (error) {
+    if (error instanceof SkillRouteError) {
+      if (error.code === "skill_route_ambiguous") {
+        throw new PromptGenerationError("prompt_style_skill_ambiguous", error.message);
+      }
+      throw new PromptGenerationError("prompt_style_skill_missing", error.message);
+    }
+    throw error;
+  }
+  const skill = skillSource().find(route.skillName);
   if (!skill) {
     throw new PromptGenerationError("prompt_style_skill_missing", "项目风格没有对应的有效 Skill。");
   }
-  return { name: skill.name, hash: skill.md5 || hash(skill.instructions), pack };
+  return {
+    name: skill.name,
+    hash: skill.md5 || hash(skill.instructions),
+    pack,
+    routeRowId: route.routeRowId,
+  };
 }
 
 function imagePromptProfile(db: MarkArtLandDb, projectId: string) {

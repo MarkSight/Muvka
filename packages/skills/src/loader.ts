@@ -40,6 +40,20 @@ const SkillNameSchema = z
   });
 
 const StringListSchema = z.union([z.string(), z.array(z.string())]);
+const WorkflowStageValueSchema = z.enum([
+  "project",
+  "novel",
+  "script",
+  "production",
+  "asset",
+  "storyboard",
+  "canvas",
+  "video",
+  "audio",
+  "review",
+  "delivery",
+  "all",
+]);
 const WorkflowRoleListSchema = z.union([
   z.enum(["planner", "executor", "supervisor"]),
   z.array(z.enum(["planner", "executor", "supervisor"])),
@@ -62,6 +76,7 @@ const MarkArtLandSkillSchema = z
         "all",
       ])
       .optional(),
+    stages: z.union([WorkflowStageValueSchema, z.array(WorkflowStageValueSchema)]).optional(),
     role: z.enum(["planner", "executor", "supervisor"]).optional(),
     roles: WorkflowRoleListSchema.optional(),
     skillKind: z
@@ -388,6 +403,7 @@ function normalizeMarkArtLandSkill(
   return {
     ...value,
     roles: normalizePlainList(value.roles) as SkillWorkflowMetadata["roles"],
+    stages: normalizePlainList(value.stages) as SkillWorkflowMetadata["stages"],
   };
 }
 
