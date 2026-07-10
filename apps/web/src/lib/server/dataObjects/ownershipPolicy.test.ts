@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DATA_OBJECT_OWNERSHIP, ownershipByTable } from "./ownership";
@@ -33,7 +33,9 @@ function scanDirectWriters(): DirectWriter[] {
     const path = relative(repoRoot, absolute);
     if (!sourceExtensions.has(extension(path)) || /(?:^|\.)test\.[^.]+$/.test(path)) continue;
     const source = readFileSync(absolute, "utf8");
-    for (const match of source.matchAll(/\.(?:insert|update|delete)\(\s*([A-Za-z][A-Za-z0-9_]*)/g)) {
+    for (const match of source.matchAll(
+      /\.(?:insert|update|delete)\(\s*([A-Za-z][A-Za-z0-9_]*)/g,
+    )) {
       const table = match[1];
       if (table && ownershipByTable.has(table)) out.push({ path, table });
     }
@@ -72,9 +74,7 @@ describe("data object ownership policy", () => {
       findUnauthorizedWriters([
         { path: "apps/web/src/app/api/projects/unregistered/route.ts", table: "projects" },
       ]),
-    ).toEqual([
-      { path: "apps/web/src/app/api/projects/unregistered/route.ts", table: "projects" },
-    ]);
+    ).toEqual([{ path: "apps/web/src/app/api/projects/unregistered/route.ts", table: "projects" }]);
   });
 
   it("rejects broad exception and debt paths", () => {

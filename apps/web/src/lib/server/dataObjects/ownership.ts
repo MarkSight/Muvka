@@ -57,7 +57,10 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     commandOwner:
       "apps/web/src/lib/server/dataObjects/projectCommands.ts (planned); apps/web/src/lib/server/projectDeletion.ts",
     queryOwner: "apps/web/src/lib/server/guard.ts",
-    adapters: ["apps/web/src/app/api/projects/route.ts", "apps/web/src/app/api/projects/[projectId]"],
+    adapters: [
+      "apps/web/src/app/api/projects/route.ts",
+      "apps/web/src/app/api/projects/[projectId]",
+    ],
     writePolicy: "owner_only",
     writeExceptions: [],
     temporaryDirectWriters: [
@@ -84,7 +87,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       {
         kind: "migration",
         path: "apps/web/src/lib/server/storageMigration.ts",
-        reason: "Storage root migration rewrites persisted Data Root references in one maintenance pass.",
+        reason:
+          "Storage root migration rewrites persisted Data Root references in one maintenance pass.",
       },
     ],
     temporaryDirectWriters: [
@@ -111,7 +115,10 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     commandOwner:
       "apps/web/src/lib/server/dataObjects/narrativeCommands.ts (planned); apps/web/src/lib/server/novelOrdering.ts; apps/web/src/lib/server/novelTasks.ts",
     queryOwner: "apps/web/src/lib/server/dataObjects/narrativeCommands.ts (planned)",
-    adapters: ["apps/web/src/app/api/projects/[projectId]/novel", "apps/web/src/lib/server/agent.ts"],
+    adapters: [
+      "apps/web/src/app/api/projects/[projectId]/novel",
+      "apps/web/src/lib/server/agent.ts",
+    ],
     writePolicy: "owner_only",
     writeExceptions: [purgeException],
     temporaryDirectWriters: [
@@ -189,7 +196,10 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     commandOwner:
       "apps/web/src/lib/server/dataObjects/assetCommands.ts (planned); apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/assetReconcile.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/promptGeneration.ts",
     queryOwner: "apps/web/src/lib/server/dataObjects/assetCommands.ts (planned)",
-    adapters: ["apps/web/src/app/api/projects/[projectId]/assets", "apps/web/src/lib/server/agent.ts"],
+    adapters: [
+      "apps/web/src/app/api/projects/[projectId]/assets",
+      "apps/web/src/lib/server/agent.ts",
+    ],
     writePolicy: "owner_only",
     writeExceptions: [purgeException, legacyException],
     temporaryDirectWriters: [
@@ -244,7 +254,10 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     commandOwner:
       "apps/web/src/lib/server/dataObjects/storyboardCommands.ts (planned); apps/web/src/lib/server/storyboardWrite.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/promptGeneration.ts",
     queryOwner: "apps/web/src/lib/server/dataObjects/storyboardCommands.ts (planned)",
-    adapters: ["apps/web/src/app/api/projects/[projectId]/storyboards", "apps/web/src/lib/server/agent.ts"],
+    adapters: [
+      "apps/web/src/app/api/projects/[projectId]/storyboards",
+      "apps/web/src/lib/server/agent.ts",
+    ],
     writePolicy: "owner_only",
     writeExceptions: [
       purgeException,
@@ -252,7 +265,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       {
         kind: "maintenance",
         path: "apps/web/src/lib/server/storyboardsMaintenance.ts",
-        reason: "Startup maintenance repairs duplicate storyboard rows and their relation projections.",
+        reason:
+          "Startup maintenance repairs duplicate storyboard rows and their relation projections.",
       },
       {
         kind: "migration",
@@ -296,16 +310,14 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
   },
   {
     aggregate: "video_tracks",
-    tables: [
-      "videoTracks",
-      "videoTrackStoryboards",
-      "videoTrackReferences",
-      "videoCandidates",
-    ],
+    tables: ["videoTracks", "videoTrackStoryboards", "videoTrackReferences", "videoCandidates"],
     commandOwner:
       "apps/web/src/lib/server/dataObjects/trackCommands.ts (planned); apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/trackBuild.ts",
     queryOwner: "apps/web/src/lib/server/dataObjects/trackCommands.ts (planned)",
-    adapters: ["apps/web/src/app/api/projects/[projectId]/tracks", "apps/web/src/lib/server/agent.ts"],
+    adapters: [
+      "apps/web/src/app/api/projects/[projectId]/tracks",
+      "apps/web/src/lib/server/agent.ts",
+    ],
     writePolicy: "owner_only",
     writeExceptions: [
       purgeException,
@@ -441,7 +453,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       {
         kind: "migration",
         path: "apps/web/src/lib/server/storageMigration.ts",
-        reason: "Storage migration rewrites persisted conversation chunk references after a root move.",
+        reason:
+          "Storage migration rewrites persisted conversation chunk references after a root move.",
       },
     ],
     temporaryDirectWriters: [
@@ -463,7 +476,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     tables: ["skillRegistry", "skillRoutes"],
     commandOwner:
       "apps/web/src/lib/server/skills.ts; apps/web/src/lib/server/skillRouting/config.ts",
-    queryOwner: "apps/web/src/lib/server/skills.ts; apps/web/src/lib/server/skillRouting/resolver.ts",
+    queryOwner:
+      "apps/web/src/lib/server/skills.ts; apps/web/src/lib/server/skillRouting/resolver.ts",
     adapters: ["apps/web/src/app/api/skills", "apps/web/src/app/api/settings/skill-routes"],
     writePolicy: "owner_only",
     writeExceptions: [

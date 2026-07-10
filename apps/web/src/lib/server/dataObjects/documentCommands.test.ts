@@ -11,11 +11,7 @@ import {
 } from "@markartland/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import {
-  saveEpisodeWorkspace,
-  saveScriptEpisode,
-  saveScriptWorkspace,
-} from "./documentCommands";
+import { saveEpisodeWorkspace, saveScriptEpisode, saveScriptWorkspace } from "./documentCommands";
 
 function makeDb() {
   const db = createDb(":memory:");
@@ -73,9 +69,9 @@ describe("versioned document commands", () => {
       content: "stale",
     });
     expect(stale).toMatchObject({ ok: false, code: "version_conflict", retryable: true });
-    expect(db.select().from(scriptWorkspaces).where(eq(scriptWorkspaces.id, "sws_1")).get()?.content).toBe(
-      "new",
-    );
+    expect(
+      db.select().from(scriptWorkspaces).where(eq(scriptWorkspaces.id, "sws_1")).get()?.content,
+    ).toBe("new");
     expect(db.select().from(versionSnapshots).all()).toHaveLength(1);
   });
 
@@ -158,9 +154,9 @@ describe("versioned document commands", () => {
         content: "bad",
       }),
     ).toMatchObject({ ok: false, code: "not_found" });
-    expect(db.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, "sep_1")).get()?.content).toBe(
-      "draft",
-    );
+    expect(
+      db.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, "sep_1")).get()?.content,
+    ).toBe("draft");
     expect(db.select().from(versionSnapshots).all()).toHaveLength(0);
   });
 });
