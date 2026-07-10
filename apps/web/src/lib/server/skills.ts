@@ -1,8 +1,10 @@
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -28,9 +30,14 @@ import { serverContext } from "./context";
  * disabled state persists in the skill_registry table.
  */
 
-const globalRef = globalThis as unknown as { __malSkills?: FileSkillSource };
+const globalRef = globalThis as unknown as {
+  __malSkills?: FileSkillSource;
+  __malSkillRootsKey?: string;
+};
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SKILL_RESOURCE_DIRS = new Set(["scripts", "references", "assets"]);
+export const SKILL_MD_MAX_BYTES = 512 * 1024;
+export const SKILL_RESOURCE_MAX_BYTES = 5 * 1024 * 1024;
 
 export type SkillResourceEntry = {
   kind: "scripts" | "references" | "assets";
@@ -102,8 +109,11 @@ export function scopedSkillSource(source: SkillSource, allowedNames: string[]): 
 }
 
 export function skillSource(): FileSkillSource {
-  if (!globalRef.__malSkills) {
-    globalRef.__malSkills = createValidatedSkillSource(skillDiscoveryRoots());
+  const roots = skillDiscoveryRoots();
+  const rootsKey = roots.join("\0");
+  if (!globalRef.__malSkills || globalRef.__malSkillRootsKey !== rootsKey) {
+    globalRef.__malSkills = createValidatedSkillSource(roots);
+    globalRef.__malSkillRootsKey = rootsKey;
     applyPersistedEnablement(globalRef.__malSkills);
   }
   return globalRef.__malSkills;
@@ -215,18 +225,22 @@ export function listSkillDiagnostics(): SkillDiagnostic[] {
 
 /** Write (create or shadow-edit) a skill into the user skills dir. */
 export function writeSkill(name: string, raw: string): void {
+  if (!SKILL_NAME_RE.test(name)) throw new Error(`Invalid skill name: ${name}`);
+  if (Buffer.byteLength(raw, "utf8") > SKILL_MD_MAX_BYTES) throw new Error("skill_too_large");
   const dir = join(userSkillsDir(), name);
   parseSkillFile(raw, join(dir, "SKILL.md"));
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "SKILL.md"), raw, "utf8");
+  atomicWriteText(join(dir, "SKILL.md"), raw);
   skillSource().reload();
   applyPersistedEnablement(skillSource());
 }
 
 export function writeSkillResource(name: string, resourcePath: string, content: string): string {
-  const path = skillResourceFilePath(name, resourcePath);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, content, "utf8");
+  if (Buffer.byteLength(content, "utf8") > SKILL_RESOURCE_MAX_BYTES) {
+    throw new Error("skill_resource_too_large");
+  }
+  ensureUserSkillShadow(name);
+  const path = userSkillResourceFilePath(name, resourcePath);
+  atomicWriteText(path, content);
   globalRef.__malSkills?.reload();
   return path;
 }
@@ -250,7 +264,7 @@ export function readSkillResource(name: string, resourcePath: string): string | 
 }
 
 export function deleteSkillResource(name: string, resourcePath: string): boolean {
-  const path = skillResourceFilePath(name, resourcePath);
+  const path = userSkillResourceFilePath(name, resourcePath);
   if (!existsSync(path) || !statSync(path).isFile()) return false;
   rmSync(path);
   globalRef.__malSkills?.reload();
@@ -276,6 +290,14 @@ function collectResourceEntries(
 }
 
 function skillResourceFilePath(name: string, resourcePath: string): string {
+  return join(skillRootDirForName(name), ...validatedResourceParts(name, resourcePath));
+}
+
+function userSkillResourceFilePath(name: string, resourcePath: string): string {
+  return join(userSkillsDir(), name, ...validatedResourceParts(name, resourcePath));
+}
+
+function validatedResourceParts(name: string, resourcePath: string): string[] {
   if (!SKILL_NAME_RE.test(name)) throw new Error(`Invalid skill name: ${name}`);
   if (!resourcePath || isAbsolute(resourcePath)) {
     throw new Error(`Invalid skill resource path: ${resourcePath}`);
@@ -292,7 +314,29 @@ function skillResourceFilePath(name: string, resourcePath: string): string {
     throw new Error(`Invalid skill resource path: ${resourcePath}`);
   }
 
-  return join(skillRootDirForName(name), ...parts);
+  return parts;
+}
+
+function ensureUserSkillShadow(name: string): void {
+  if (!SKILL_NAME_RE.test(name)) throw new Error(`Invalid skill name: ${name}`);
+  const userDir = join(userSkillsDir(), name);
+  if (existsSync(join(userDir, "SKILL.md"))) return;
+  const source = createValidatedSkillSource(skillDiscoveryRoots()).find(name);
+  if (source && source.rootDir !== userDir) {
+    mkdirSync(dirname(userDir), { recursive: true });
+    cpSync(source.rootDir, userDir, { recursive: true, errorOnExist: false });
+  }
+}
+
+function atomicWriteText(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const temporary = `${path}.${newId("tmp")}`;
+  try {
+    writeFileSync(temporary, content, { encoding: "utf8", mode: 0o600 });
+    renameSync(temporary, path);
+  } finally {
+    if (existsSync(temporary)) rmSync(temporary, { force: true });
+  }
 }
 
 function skillRootDirForName(name: string): string {

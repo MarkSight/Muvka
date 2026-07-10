@@ -17,6 +17,7 @@ import {
   writeBootstrapDataRoot,
 } from "@markartland/db";
 import { newId } from "@markartland/shared";
+import { fetchWithOutboundPolicy } from "./outboundPolicy";
 
 /**
  * Local object storage for generated media. Everything ComfyUI (or a remote
@@ -114,9 +115,14 @@ export async function storeRemoteAsset(
   url: string,
   category: StorageCategory,
   signal?: AbortSignal,
+  allowedPrivateOrigins: string[] = [],
 ): Promise<string> {
   if (!/^https?:|^data:/i.test(url)) return normalizeStoredRef(url) ?? url;
-  const res = await fetch(url, { signal });
+  const res = await fetchWithOutboundPolicy(url, {
+    purpose: "remote_media",
+    signal,
+    allowedPrivateOrigins,
+  });
   if (!res.ok) throw new Error(`Could not download generated asset (${res.status})`);
   const buf = Buffer.from(await res.arrayBuffer());
   const contentType = res.headers.get("content-type")?.split(";")[0]?.trim() ?? "";

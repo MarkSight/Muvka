@@ -1,5 +1,6 @@
-import { currentUserId } from "@/lib/server/auth";
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
+import { providerPolicyFetch } from "@/lib/server/outboundPolicy";
 import { providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS, checkConnection } from "@markartland/providers";
 import { now } from "@markartland/shared";
@@ -8,8 +9,8 @@ import { NextResponse } from "next/server";
 
 /** Connection test button in Model Connections. */
 export async function POST(_req: Request, ctx: { params: Promise<{ providerId: string }> }) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { providerId } = await ctx.params;
 
   const def = BUILTIN_PROVIDERS.find((p) => p.id === providerId);
@@ -23,7 +24,11 @@ export async function POST(_req: Request, ctx: { params: Promise<{ providerId: s
     .get();
   if (!config) return NextResponse.json({ error: "not_configured" }, { status: 400 });
 
-  const status = await checkConnection(def, { ...config, lastTestAt: null, lastTestOk: null });
+  const status = await checkConnection(
+    def,
+    { ...config, lastTestAt: null, lastTestOk: null },
+    providerPolicyFetch,
+  );
   db.update(providerConfigs)
     .set({ lastTestAt: now(), lastTestOk: status.state === "connected" })
     .where(eq(providerConfigs.id, config.id))

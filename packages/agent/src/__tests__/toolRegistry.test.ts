@@ -374,6 +374,35 @@ describe("ToolRegistry catalog", () => {
     ).resolves.toEqual({ ok: true });
   });
 
+  it("requires approval only for destructive core actions", async () => {
+    const tools = buildAgentToolRegistry();
+    await expect(
+      tools.execute(
+        "write_project_state",
+        { kind: "assets", action: "update", data: { id: "ast_1" } },
+        context(),
+      ),
+    ).resolves.not.toMatchObject({ error: { code: "approval_required" } });
+    for (const action of ["delete", "replace", "unlink"] as const) {
+      await expect(
+        tools.execute(
+          "write_project_state",
+          { kind: "assets", action, data: { ids: ["ast_1"] } },
+          context(),
+        ),
+      ).resolves.toEqual({
+        error: { code: "approval_required", tool: "write_project_state" },
+      });
+    }
+    await expect(tools.execute("cancel_all_tasks", {}, context())).resolves.toEqual({
+      error: { code: "approval_required", tool: "cancel_all_tasks" },
+    });
+    expect(tools.get("write_storyboard_rows")?.approval).toMatchObject({
+      required: true,
+      policyVersion: "security-dangerous-v1",
+    });
+  });
+
   it("executes an approval-required tool only with a matching approved credential", async () => {
     const calls: unknown[] = [];
 

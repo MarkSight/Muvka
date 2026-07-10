@@ -22,7 +22,7 @@ export function packagedServerCommand(paths: {
   const nextBin = join(webDir, "node_modules", "next", "dist", "bin", "next");
   return {
     command: paths.execPath,
-    args: [nextBin, "start", "-p", String(paths.port)],
+    args: [nextBin, "start", "-H", "127.0.0.1", "-p", String(paths.port)],
     cwd: webDir,
     env: {
       ...(paths.env ?? process.env),

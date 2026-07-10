@@ -1,4 +1,4 @@
-import { currentUserId } from "@/lib/server/auth";
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { deleteScenarioConfig, saveScenarioConfig } from "@/lib/server/scenarios";
 import { SCENARIO_ID_RE, ScenarioConfigUpdateSchema } from "@markartland/shared";
@@ -11,8 +11,8 @@ type Params = { params: Promise<{ id: string }> };
  * that shadows the code default; for a custom id it edits the row in place.
  */
 export async function PUT(req: Request, ctx: Params) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { id } = await ctx.params;
   if (!SCENARIO_ID_RE.test(id)) {
     return NextResponse.json({ error: "invalid_input" }, { status: 400 });
@@ -30,8 +30,8 @@ export async function PUT(req: Request, ctx: Params) {
  * removing its override row. 404 when there is no stored row to remove.
  */
 export async function DELETE(_req: Request, ctx: Params) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { id } = await ctx.params;
   const { db } = serverContext();
   const deleted = deleteScenarioConfig(db, id);

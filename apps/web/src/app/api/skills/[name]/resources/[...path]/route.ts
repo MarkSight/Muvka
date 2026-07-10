@@ -1,11 +1,17 @@
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { currentUserId } from "@/lib/server/auth";
-import { deleteSkillResource, readSkillResource, writeSkillResource } from "@/lib/server/skills";
+import {
+  SKILL_RESOURCE_MAX_BYTES,
+  deleteSkillResource,
+  readSkillResource,
+  writeSkillResource,
+} from "@/lib/server/skills";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
 type Params = { params: Promise<{ name: string; path: string[] }> };
 
-const PutBody = z.object({ content: z.string() });
+const PutBody = z.object({ content: z.string().max(SKILL_RESOURCE_MAX_BYTES) });
 
 function resourcePath(parts: string[]): string {
   return parts.join("/");
@@ -31,8 +37,8 @@ export async function GET(_req: Request, ctx: Params) {
 }
 
 export async function PUT(req: Request, ctx: Params) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { name, path } = await ctx.params;
   const parsed = PutBody.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
@@ -51,8 +57,8 @@ export async function PUT(req: Request, ctx: Params) {
 }
 
 export async function DELETE(_req: Request, ctx: Params) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { name, path } = await ctx.params;
   try {
     if (!deleteSkillResource(name, resourcePath(path))) {

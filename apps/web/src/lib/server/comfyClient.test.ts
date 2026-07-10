@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ComfyGraph } from "@markartland/providers";
 import { GenerationIntentSchema } from "@markartland/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runComfyJob } from "./comfyClient";
 
 const videoGraph: ComfyGraph = {
@@ -25,8 +25,16 @@ const videoGraph: ComfyGraph = {
 };
 
 describe("runComfyJob", () => {
+  const originalDataDir = process.env.MARKARTLAND_DATA_DIR;
+
+  beforeEach(() => {
+    process.env.MARKARTLAND_DATA_DIR = tmpdir();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
+    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
+    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
   });
 
   it("does not attach cooperative task cancellation to the multipart upload body", async () => {

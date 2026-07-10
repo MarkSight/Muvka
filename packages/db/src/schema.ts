@@ -23,9 +23,29 @@ export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
   name: text("name").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
+  role: text("role").notNull().default("user"),
   locale: text("locale").notNull().default("en"),
   createdAt: integer("created_at").notNull(),
 });
+
+export const authSessions = sqliteTable(
+  "auth_sessions",
+  {
+    id: text("id").primaryKey(),
+    tokenHash: text("token_hash").notNull().unique(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: integer("created_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    revokedAt: integer("revoked_at").notNull().default(0),
+    lastSeenAt: integer("last_seen_at").notNull(),
+  },
+  (t) => [
+    index("auth_sessions_user_idx").on(t.userId),
+    index("auth_sessions_expiry_idx").on(t.expiresAt),
+  ],
+);
 
 export const projects = sqliteTable(
   "projects",

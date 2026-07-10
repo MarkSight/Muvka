@@ -94,6 +94,7 @@ import {
   synopsisNeedsCompression,
 } from "./novelMemory";
 import { replaceChapterEventsForChapter, selectChapterEventsInStoryOrder } from "./novelOrdering";
+import { providerPolicyFetch } from "./outboundPolicy";
 import {
   autoEnqueueObjectPrompt,
   recordPromptGenerationFailure,
@@ -1465,11 +1466,15 @@ async function submitAndPoll(
   if (resolved.def.transport !== "generic_async_job") {
     throw new Error(`Provider ${resolved.def.id} cannot run generation jobs`);
   }
-  const transport = createAsyncJobTransport(resolved.def, {
-    ...resolved.config,
-    lastTestAt: null,
-    lastTestOk: null,
-  });
+  const transport = createAsyncJobTransport(
+    resolved.def,
+    {
+      ...resolved.config,
+      lastTestAt: null,
+      lastTestOk: null,
+    },
+    providerPolicyFetch,
+  );
   return runAsyncJobTransport(transport, payload, { signal, onSubmitted: onProviderSubmitted });
 }
 
@@ -1582,7 +1587,7 @@ async function dispatchVendorVideo(
     resolved.def,
     { ...resolved.config, lastTestAt: null, lastTestOk: null },
     params,
-    { signal, onSubmitted: onProviderSubmitted },
+    { signal, onSubmitted: onProviderSubmitted, fetchImpl: providerPolicyFetch },
   );
 }
 
@@ -1597,7 +1602,9 @@ async function dispatchJob(
   const providerIntent = materializeIntentForProvider(intent);
   if (isVendorVideoTransport(resolved.def.transport)) {
     const url = await dispatchVendorVideo(resolved, providerIntent, signal, onProviderSubmitted);
-    return storeRemoteAsset(db, url, "videos", signal);
+    return storeRemoteAsset(db, url, "videos", signal, [
+      new URL(resolved.config.inputValues.baseUrl || resolved.def.endpoints.baseUrl).origin,
+    ]);
   }
   const remoteUrl =
     resolved.def.transport === "comfyui"
@@ -1616,7 +1623,9 @@ async function dispatchJob(
         );
   // Pull the result off the remote server into local object storage so previews
   // never depend on the provider staying up. Already-local paths pass through.
-  return storeRemoteAsset(db, remoteUrl, kind === "video" ? "videos" : "images", signal);
+  return storeRemoteAsset(db, remoteUrl, kind === "video" ? "videos" : "images", signal, [
+    new URL(resolved.config.inputValues.baseUrl || resolved.def.endpoints.baseUrl).origin,
+  ]);
 }
 
 function materializeIntentForProvider(intent: GenerationIntent): GenerationIntent {
@@ -2454,11 +2463,15 @@ async function runTtsGeneration(
     const voiceId = resolveStoryboardVoice(db, task.projectId, storyboardId, voices);
     if (!voiceId) throw new Error("No voice available — bind a voice or enable a TTS provider");
 
-    const transport = createTtsTransport(resolved.def, {
-      ...resolved.config,
-      lastTestAt: null,
-      lastTestOk: null,
-    });
+    const transport = createTtsTransport(
+      resolved.def,
+      {
+        ...resolved.config,
+        lastTestAt: null,
+        lastTestOk: null,
+      },
+      providerPolicyFetch,
+    );
     const { bytes, contentType } = await transport.synthesize({
       text,
       voiceId,

@@ -1,5 +1,5 @@
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { reconcileAllAssets } from "@/lib/server/assetReconcile";
-import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { STORAGE_CATEGORIES, clearCategory, storageStats } from "@/lib/server/storage";
 import { NextResponse } from "next/server";
@@ -9,8 +9,8 @@ const Body = z.object({ category: z.enum(STORAGE_CATEGORIES) });
 
 /** Wipe one storage subdirectory, then reset any assets whose media it held. */
 export async function POST(req: Request) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const parsed = Body.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();

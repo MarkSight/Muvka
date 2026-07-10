@@ -56,7 +56,7 @@ describe("migrateRemoteMediaToStorage", () => {
         name: "Hero",
         description: "",
         prompt: "",
-        generatedImagePath: "http://comfy.local/view?filename=hero.png&type=output",
+        generatedImagePath: "https://comfy.test/view?filename=hero.png&type=output",
         generationState: "succeeded",
         relatedScriptIds: [],
         relatedStoryboardIds: [],
@@ -72,7 +72,7 @@ describe("migrateRemoteMediaToStorage", () => {
         kind: "pose",
         name: "Hero pose",
         prompt: "",
-        generatedImagePath: "http://comfy.local/view?filename=pose.png&type=output",
+        generatedImagePath: "https://comfy.test/view?filename=pose.png&type=output",
         generationState: "succeeded",
         usageScenario: "",
         createdAt: 1,
@@ -187,6 +187,29 @@ describe("migrateRemoteMediaToStorage", () => {
     ).toEqual([{ path: "projects/prj_1/chunks/chunk-1.md", topics: "old", createdAt: 1 }]);
     expect(db.select().from(skillRegistry).where(eq(skillRegistry.id, "skl_abs")).get()?.path).toBe(
       "skills/custom-skill/SKILL.md",
+    );
+  });
+
+  it("regression: quarantines absolute paths outside Data Root instead of preserving them", () => {
+    const db = makeDb();
+    const outside = join(root, "..", "outside-secret.png");
+    db.insert(assets)
+      .values({
+        id: "ast_escape",
+        projectId: "prj_1",
+        type: "character",
+        name: "Escape",
+        referenceImagePath: outside,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+
+    const result = migrateStoredFileRefsToDataRoot(db);
+
+    expect(result.quarantined).toBe(1);
+    expect(db.select().from(assets).where(eq(assets.id, "ast_escape")).get()?.referenceImagePath).toBe(
+      null,
     );
   });
 });

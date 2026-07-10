@@ -1,4 +1,4 @@
-import { currentUserId } from "@/lib/server/auth";
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { repairInvalidDefaultModelBindings } from "@/lib/server/defaultModels";
 import { providerConfigs } from "@markartland/db";
@@ -18,8 +18,8 @@ const Body = z.object({
 });
 
 export async function PUT(req: Request, ctx: { params: Promise<{ providerId: string }> }) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { providerId } = await ctx.params;
   const provider = BUILTIN_PROVIDERS.find((p) => p.id === providerId);
   if (!provider) {

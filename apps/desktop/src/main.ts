@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { BrowserWindow, Menu, app, nativeImage, shell } from "electron";
 import { configureDesktopAppIdentity } from "./appIdentity";
 import { resolveAppIconPath } from "./icon";
+import { decideDesktopNavigation } from "./navigationPolicy";
 import { packagedServerCommand } from "./serverCommand";
 
 /**
@@ -134,12 +135,27 @@ async function createWindow(): Promise<void> {
   // (its markdown renderer marks every link target="_blank") must stay inside
   // the shell — otherwise clicking an in-app link launches a Chrome window.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAppUrl(url)) {
+    const decision = decideDesktopNavigation(url, PORT);
+    if (decision === "app") {
       void win.loadURL(url);
-    } else {
+    } else if (decision === "external") {
       void shell.openExternal(url);
     }
     return { action: "deny" };
+  });
+
+  win.webContents.on("will-navigate", (event, url) => {
+    const decision = decideDesktopNavigation(url, PORT);
+    if (decision === "app") return;
+    event.preventDefault();
+    if (decision === "external") void shell.openExternal(url);
+  });
+  win.webContents.on("will-redirect", (event, url) => {
+    if (decideDesktopNavigation(url, PORT) !== "app") event.preventDefault();
+  });
+  win.webContents.session.setPermissionCheckHandler(() => false);
+  win.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
   });
 
   try {
@@ -147,16 +163,6 @@ async function createWindow(): Promise<void> {
     await win.loadURL(`http://127.0.0.1:${PORT}`);
   } catch (error) {
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(errorHtml(error))}`);
-  }
-}
-
-/** True for the local Next server's own pages (so they never escape to a browser). */
-function isAppUrl(url: string): boolean {
-  try {
-    const { hostname, port } = new URL(url);
-    return (hostname === "127.0.0.1" || hostname === "localhost") && port === String(PORT);
-  } catch {
-    return false;
   }
 }
 

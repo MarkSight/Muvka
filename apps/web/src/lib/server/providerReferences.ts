@@ -17,6 +17,7 @@ import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { type ProviderReference, uploadFile, uploadSkill } from "ai";
 import { and, eq } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
+import { resolveTrustedLocalFile } from "./localRefPolicy";
 
 type UploadFileFn = typeof uploadFile;
 type UploadSkillFn = typeof uploadSkill;
@@ -83,8 +84,11 @@ export async function resolveProviderFileReference(
 ): Promise<ProviderFileReferenceResult> {
   let materialized: string;
   try {
-    materialized = materializeForProvider(input.localRef);
+    materialized = resolveTrustedLocalFile(input.localRef);
   } catch (err) {
+    const missing =
+      err instanceof Error &&
+      ("code" in err ? String((err as NodeJS.ErrnoException).code) === "ENOENT" : false);
     auditProviderReference("file", "unsupported", {
       providerId: input.providerDef.id,
       modelName: input.modelName,
@@ -92,12 +96,16 @@ export async function resolveProviderFileReference(
       filename: input.filename,
       sourceKind: input.sourceKind ?? "unknown",
       sourceId: input.sourceId ?? "",
-      errorCode: "provider_reference_local_ref_invalid",
+      errorCode: missing
+        ? "provider_reference_local_file_missing"
+        : "provider_reference_local_ref_invalid",
       errorReason: errorMessage(err),
     });
     return {
       mode: "unsupported",
-      errorCode: "provider_reference_local_ref_invalid",
+      errorCode: missing
+        ? "provider_reference_local_file_missing"
+        : "provider_reference_local_ref_invalid",
       reason: errorMessage(err),
     };
   }

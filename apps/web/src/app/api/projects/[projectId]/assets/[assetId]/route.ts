@@ -28,7 +28,11 @@ export async function PATCH(req: Request, ctx: Params) {
   const { db } = serverContext();
   const patch = { ...parsed.data };
   if ("referenceImagePath" in patch) {
-    patch.referenceImagePath = normalizeStoredRef(patch.referenceImagePath);
+    try {
+      patch.referenceImagePath = normalizeStoredRef(patch.referenceImagePath);
+    } catch {
+      return NextResponse.json({ error: "invalid_local_ref" }, { status: 400 });
+    }
   }
   const current = db
     .select()

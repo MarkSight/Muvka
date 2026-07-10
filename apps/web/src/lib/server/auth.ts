@@ -1,12 +1,13 @@
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { users } from "@markartland/db";
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { authSessions, users } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
-import { eq } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { serverContext } from "./context";
 
 const COOKIE = "mal_uid";
 export const SESSION_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
+const SESSION_COOKIE_MAX_AGE_MS = SESSION_COOKIE_MAX_AGE_SECONDS * 1000;
 
 export function sessionCookieOptions() {
   return {
@@ -30,7 +31,12 @@ export function verifyPassword(password: string, stored: string): boolean {
   return timingSafeEqual(candidate, Buffer.from(hash, "hex"));
 }
 
-/** Local login: verifies an existing user or registers a new local account. */
+export type UserRole = "admin" | "user";
+
+/**
+ * Local login: verifies an existing account. Only an empty installation may
+ * initialize its first account; that account becomes the system administrator.
+ */
 export function loginOrRegister(name: string, password: string) {
   const { db } = serverContext();
   const existing = db.select().from(users).where(eq(users.name, name)).get();
@@ -40,10 +46,31 @@ export function loginOrRegister(name: string, password: string) {
     }
     return existing;
   }
+
+  const initializeFirstAdmin = db.$client.transaction(() => {
+    const count = db.select({ count: sql<number>`count(*)` }).from(users).get()?.count ?? 0;
+    if (count > 0) throw new Error("registration_closed");
+    const user = {
+      id: newId("usr"),
+      name,
+      passwordHash: hashPassword(password),
+      role: "admin" as const,
+      locale: "en",
+      createdAt: now(),
+    };
+    db.insert(users).values(user).run();
+    return user;
+  });
+  return initializeFirstAdmin();
+}
+
+export function createUserByAdmin(name: string, password: string, role: UserRole = "user") {
+  const { db } = serverContext();
   const user = {
     id: newId("usr"),
     name,
     passwordHash: hashPassword(password),
+    role,
     locale: "en",
     createdAt: now(),
   };
@@ -51,14 +78,71 @@ export function loginOrRegister(name: string, password: string) {
   return user;
 }
 
+function hashSessionToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export function createSessionToken(userId: string): string {
+  const { db } = serverContext();
+  const token = randomBytes(32).toString("base64url");
+  const timestamp = now();
+  db.insert(authSessions)
+    .values({
+      id: newId("aus"),
+      tokenHash: hashSessionToken(token),
+      userId,
+      createdAt: timestamp,
+      expiresAt: timestamp + SESSION_COOKIE_MAX_AGE_MS,
+      revokedAt: 0,
+      lastSeenAt: timestamp,
+    })
+    .run();
+  return token;
+}
+
+export function resolveSessionToken(token: string): typeof users.$inferSelect | null {
+  if (!token || token.length > 256) return null;
+  const { db } = serverContext();
+  const row = db
+    .select({ user: users })
+    .from(authSessions)
+    .innerJoin(users, eq(authSessions.userId, users.id))
+    .where(
+      and(
+        eq(authSessions.tokenHash, hashSessionToken(token)),
+        eq(authSessions.revokedAt, 0),
+        gt(authSessions.expiresAt, now()),
+      ),
+    )
+    .get();
+  return row?.user ?? null;
+}
+
+export function revokeSessionToken(token: string): void {
+  if (!token || token.length > 256) return;
+  const { db } = serverContext();
+  db.update(authSessions)
+    .set({ revokedAt: now() })
+    .where(and(eq(authSessions.tokenHash, hashSessionToken(token)), eq(authSessions.revokedAt, 0)))
+    .run();
+}
+
 export async function setSession(userId: string): Promise<void> {
-  (await cookies()).set(COOKIE, userId, sessionCookieOptions());
+  (await cookies()).set(COOKIE, createSessionToken(userId), sessionCookieOptions());
 }
 
 export async function clearSession(): Promise<void> {
-  (await cookies()).delete(COOKIE);
+  const store = await cookies();
+  const token = store.get(COOKIE)?.value;
+  if (token) revokeSessionToken(token);
+  store.delete(COOKIE);
 }
 
 export async function currentUserId(): Promise<string | null> {
-  return (await cookies()).get(COOKIE)?.value ?? null;
+  return (await currentUser())?.id ?? null;
+}
+
+export async function currentUser(): Promise<typeof users.$inferSelect | null> {
+  const token = (await cookies()).get(COOKIE)?.value;
+  return token ? resolveSessionToken(token) : null;
 }

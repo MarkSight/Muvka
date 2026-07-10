@@ -12,6 +12,8 @@ import {
   project,
 } from "@markartland/providers";
 import { type GenerationIntent, calculateVideoDimensions } from "@markartland/shared";
+import { resolveTrustedLocalFile } from "./localRefPolicy";
+import { fetchWithOutboundPolicy } from "./outboundPolicy";
 
 /**
  * ComfyUI transport — the Node-only half (fs + multipart upload + HTTP). Drives
@@ -94,7 +96,12 @@ async function comfyFetch(
     signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
     try {
-      return await fetch(url, { ...init, signal: ctrl.signal });
+      return await fetchWithOutboundPolicy(url, {
+        purpose: "provider",
+        init,
+        signal: ctrl.signal,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      });
     } catch (err) {
       // A genuine user/scheduler cancel is not a connection failure.
       if (signal?.aborted) throw new Error("cancelled");
@@ -125,7 +132,11 @@ async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name:
     const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
     let res: Response;
     try {
-      res = await fetch(pathOrUrl, { signal: ctrl.signal });
+      res = await fetchWithOutboundPolicy(pathOrUrl, {
+        purpose: "remote_media",
+        signal: ctrl.signal,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      });
     } catch (err) {
       throw new Error(
         `参考图下载失败或超时（${pathOrUrl}）：请检查该资源是否可访问。${err instanceof Error ? err.message : ""}`,
@@ -137,7 +148,7 @@ async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name:
     const name = basename(new URL(pathOrUrl).pathname) || "ref.png";
     return { bytes: await res.arrayBuffer(), name };
   }
-  const fullPath = materializeForProvider(pathOrUrl);
+  const fullPath = resolveTrustedLocalFile(pathOrUrl);
   const buf = await readFile(fullPath);
   const bytes = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
   return { bytes, name: basename(fullPath) };

@@ -139,7 +139,12 @@ function validateApprovalBeforeExecute(
   ctx: ToolContext,
   options: ToolExecutionOptions,
 ): unknown | undefined {
-  if (!tool.approval?.required) return undefined;
+  if (!tool.approval) return undefined;
+  const approvalRequired =
+    typeof tool.approval.required === "function"
+      ? tool.approval.required(parsedArgs)
+      : tool.approval.required;
+  if (!approvalRequired) return undefined;
   const credential = options.approvalCredential ?? ctx.approval?.credential;
   const hmacSecret = ctx.approval?.hmacSecret;
   const toolCallId = options.toolCallId;
@@ -416,6 +421,13 @@ export function buildCoreTools(): ToolDef<any>[] {
         action: StateAction.optional().default("upsert"),
         data: z.record(z.unknown()),
       }),
+      approval: {
+        required: (args) => {
+          const action = (args as { action?: unknown }).action;
+          return action === "replace" || action === "delete" || action === "unlink";
+        },
+        policyVersion: "security-dangerous-v1",
+      },
       execute: (args, ctx) => ctx.state.write(args.kind, args.data, args.action),
     },
     {
@@ -426,6 +438,7 @@ export function buildCoreTools(): ToolDef<any>[] {
         scriptEpisodeId: z.string(),
         rows: z.array(StoryboardRowInputSchema).min(1),
       }),
+      approval: { required: true, policyVersion: "security-dangerous-v1" },
       execute: (args, ctx) =>
         ctx.state.write(
           "storyboards",
@@ -494,6 +507,7 @@ export function buildCoreTools(): ToolDef<any>[] {
       description:
         "Cancel all unfinished asynchronous tasks in the current project. Unfinished means pending or running; completed, failed, and already-cancelled tasks are left unchanged.",
       parameters: z.object({}),
+      approval: { required: true, policyVersion: "security-dangerous-v1" },
       execute: (_args, ctx) => ctx.state.cancelAllTasks(),
     },
     {

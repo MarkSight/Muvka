@@ -1,4 +1,4 @@
-import { currentUserId } from "@/lib/server/auth";
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { setStorageRoot, storageStats } from "@/lib/server/storage";
 import { defaultDataDir } from "@markartland/db";
@@ -6,8 +6,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 export async function GET() {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { db } = serverContext();
   return NextResponse.json({ ...storageStats(db), default: defaultDataDir() });
 }
@@ -15,8 +15,8 @@ export async function GET() {
 const Body = z.object({ root: z.string() });
 
 export async function PUT(req: Request) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const parsed = Body.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();

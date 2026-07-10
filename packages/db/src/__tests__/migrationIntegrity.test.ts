@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { createDb, runMigrations } from "../index.js";
+import { createDb, ensureSecuritySchema, runMigrations } from "../index.js";
 
 /**
  * 迁移完整性守护（20260706-schema压平与迁移基线化）。
@@ -69,6 +69,7 @@ describe("migration integrity", () => {
     const required = [
       "agent_sessions",
       "approval_events",
+      "auth_sessions",
       "assets",
       "audio_bindings",
       "chapter_events",
@@ -106,6 +107,30 @@ describe("migration integrity", () => {
         )
         .run(),
     ).toThrow();
+  });
+
+  it("regression: 旧用户表补 role 时保留既有账号的管理员权限", () => {
+    const db = createDb(":memory:");
+    db.$client.exec(
+      "CREATE TABLE users (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, locale TEXT DEFAULT 'en' NOT NULL, created_at INTEGER NOT NULL)",
+    );
+    db.$client
+      .prepare(
+        "INSERT INTO users (id, name, password_hash, locale, created_at) VALUES ('usr_old', 'owner', 'hash', 'en', 1)",
+      )
+      .run();
+
+    ensureSecuritySchema(db);
+    ensureSecuritySchema(db);
+
+    const row = db.$client.prepare("SELECT role FROM users WHERE id = 'usr_old'").get() as {
+      role: string;
+    };
+    expect(row.role).toBe("admin");
+    const sessionTable = db.$client
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='auth_sessions'")
+      .get() as { name: string } | undefined;
+    expect(sessionTable?.name).toBe("auth_sessions");
   });
 
   it("regression: 旧库（bb27384 压平前的 18 条迁移记录）调和不崩溃（20260708-server_error-旧库迁移不兼容）", () => {

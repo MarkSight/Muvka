@@ -22,6 +22,7 @@ import {
 import type { LanguageModel } from "ai";
 import { and, eq, isNull } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
+import { providerPolicyFetch } from "./outboundPolicy";
 import {
   type ProviderSkillSourceForUpload,
   anthropicSkillProviderOptions,
@@ -155,7 +156,7 @@ export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): Re
         (model) => model.kind === "text" && model.modelName === match.modelName,
       ) ?? match.def.models.find((model) => model.kind === "text");
     return {
-      model: resolveTextModel(match.def, match.config, match.modelName),
+      model: resolveTextModel(match.def, match.config, match.modelName, providerPolicyFetch),
       providerDef: match.def,
       providerConfig: match.config,
       providerId: match.providerId,

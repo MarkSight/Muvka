@@ -1,4 +1,5 @@
 import { composeScenario } from "@/lib/scenarios/registry";
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { listScenarioSummaries, saveScenarioConfig } from "@/lib/server/scenarios";
@@ -29,8 +30,8 @@ export async function GET() {
 
 /** Create a custom scenario; the server assigns the id (= projectType value). */
 export async function POST(req: Request) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const parsed = ScenarioConfigUpdateSchema.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();

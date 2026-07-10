@@ -113,7 +113,7 @@ export interface ApprovalSessionEvent {
 }
 
 export interface ToolApprovalRequirement {
-  required: true;
+  required: true | ((args: unknown) => boolean);
   policyVersion: string;
 }
 

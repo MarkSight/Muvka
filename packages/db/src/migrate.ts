@@ -18,6 +18,33 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
   }
   reconcileLegacyMigrations(db, folder);
   migrate(db, { migrationsFolder: folder });
+  ensureSecuritySchema(db);
+}
+
+/**
+ * The repository keeps a squashed baseline migration. Existing local databases
+ * therefore need small, idempotent compatibility repairs after the baseline
+ * hash is reconciled. Existing accounts predate roles and retain administrative
+ * access; every account created after this repair is assigned explicitly.
+ */
+export function ensureSecuritySchema(db: MarkArtLandDb): void {
+  const columns = db.$client.prepare("PRAGMA table_info(users)").all() as { name: string }[];
+  if (!columns.some((column) => column.name === "role")) {
+    db.$client.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'");
+  }
+  db.$client.exec(`
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      id TEXT PRIMARY KEY NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL REFERENCES users(id),
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      revoked_at INTEGER NOT NULL DEFAULT 0,
+      last_seen_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);
+    CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
+  `);
 }
 
 interface JournalEntry {

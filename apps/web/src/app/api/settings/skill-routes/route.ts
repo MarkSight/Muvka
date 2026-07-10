@@ -1,4 +1,4 @@
-import { currentUserId } from "@/lib/server/auth";
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import {
   SKILL_ROUTE_SLOT_DECLARATIONS,
@@ -14,8 +14,8 @@ import { NextResponse } from "next/server";
  * 实际查找的层级来自同一声明（铁律：UI 可见层数 == 实际查找层数）。
  */
 export async function GET() {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { db } = serverContext();
   return NextResponse.json({
     slots: SKILL_ROUTE_SLOT_DECLARATIONS,
@@ -32,8 +32,8 @@ const CONFIG_ERROR_STATUS: Record<string, number> = {
 
 /** 新建自定义路由行（服务端分配 id）。同键同优先级冲突在保存期即被 409 拒绝。 */
 export async function POST(req: Request) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const parsed = SkillRouteUpsertSchema.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();

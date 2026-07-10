@@ -1,4 +1,4 @@
-import { currentUserId } from "@/lib/server/auth";
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { modelBindings } from "@markartland/db";
 import { newId } from "@markartland/shared";
@@ -8,8 +8,8 @@ import { z } from "zod";
 
 /** Global model-service bindings: one default model per capability slot. */
 export async function GET() {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { db } = serverContext();
   const bindings = db.select().from(modelBindings).where(isNull(modelBindings.projectId)).all();
   return NextResponse.json({ bindings });
@@ -24,8 +24,8 @@ const Body = z.object({
 });
 
 export async function PUT(req: Request) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const parsed = Body.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 

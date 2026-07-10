@@ -17,6 +17,8 @@ test("packaged server runs `next start` from Resources/web with the user's data 
   assert.deepEqual(command.args, [
     join(webDir, "node_modules", "next", "dist", "bin", "next"),
     "start",
+    "-H",
+    "127.0.0.1",
     "-p",
     "4520",
   ]);

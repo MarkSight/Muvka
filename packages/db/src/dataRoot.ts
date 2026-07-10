@@ -121,7 +121,9 @@ export function normalizeStoredRef(value: string | null | undefined): string | n
     try {
       return toDataRef(trimmed);
     } catch {
-      return legacyMarkArtLandRef(trimmed) ?? trimmed;
+      const legacy = legacyMarkArtLandRef(trimmed);
+      if (legacy) return legacy;
+      throw new Error(`Path is outside Data Root: ${trimmed}`);
     }
   }
   return normalizePortableRef(trimmed);
@@ -131,7 +133,8 @@ export function materializeForProvider(value: string): string {
   if (isRemoteRef(value)) return value;
   if (isAbsoluteLocalPath(value)) {
     const normalized = normalizeStoredRef(value);
-    return normalized && normalized !== value ? resolveDataPath(normalized) : value;
+    if (!normalized) throw new Error(`Invalid Data Root path: ${value}`);
+    return resolveDataPath(normalized);
   }
   return resolveDataPath(value);
 }

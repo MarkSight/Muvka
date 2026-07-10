@@ -18,6 +18,7 @@ import { type StorageCategory, storeRemoteAsset } from "./storage";
 interface MigrationResult {
   migrated: number;
   failed: number;
+  quarantined?: number;
 }
 
 type Table =
@@ -185,29 +186,32 @@ function normalizeStringRef(value: unknown): string | null {
 }
 
 function normalizePersistedSkillPath(value: unknown): string | null {
-  const normalized = normalizeStringRef(value);
-  if (normalized === null) return null;
-  return isAbsolute(normalized) ? "" : normalized;
+  const normalized = normalizeStringRefForMigration(value);
+  if (normalized.quarantined) return "";
+  if (normalized.value === null) return null;
+  return isAbsolute(normalized.value) ? "" : normalized.value;
 }
 
 /** Convert legacy machine-specific absolute file refs to Data Root-relative refs. */
 export function migrateStoredFileRefsToDataRoot(db: MarkArtLandDb): MigrationResult {
   let migrated = 0;
   let failed = 0;
+  let quarantined = 0;
 
   for (const field of STORED_REF_FIELDS) {
     const rows = db.select().from(field.table).all() as Record<string, unknown>[];
     const idName = field.id.name;
     for (const row of rows) {
       const value = row[field.key];
-      const next = normalizeStringRef(value);
-      if (!next || next === value) continue;
       try {
+        const normalized = normalizeStringRefForMigration(value);
+        if (!normalized.changed) continue;
         db.update(field.table)
-          .set({ [field.key]: next })
+          .set({ [field.key]: normalized.value })
           .where(eq(field.id, row[idName] as string))
           .run();
         migrated += 1;
+        if (normalized.quarantined) quarantined += 1;
       } catch {
         failed += 1;
       }
@@ -215,7 +219,8 @@ export function migrateStoredFileRefsToDataRoot(db: MarkArtLandDb): MigrationRes
   }
 
   for (const row of db.select().from(imageFlows).all()) {
-    const next = row.referenceImagePaths.map((value) => normalizeStoredRef(value) ?? value);
+    const normalized = row.referenceImagePaths.map((value) => normalizeStringRefForMigration(value));
+    const next = normalized.flatMap((result) => (result.value ? [result.value] : []));
     if (JSON.stringify(next) === JSON.stringify(row.referenceImagePaths)) continue;
     try {
       db.update(imageFlows)
@@ -223,6 +228,7 @@ export function migrateStoredFileRefsToDataRoot(db: MarkArtLandDb): MigrationRes
         .where(eq(imageFlows.id, row.id))
         .run();
       migrated += next.filter((value, index) => value !== row.referenceImagePaths[index]).length;
+      quarantined += normalized.filter((result) => result.quarantined).length;
     } catch {
       failed += 1;
     }
@@ -230,10 +236,14 @@ export function migrateStoredFileRefsToDataRoot(db: MarkArtLandDb): MigrationRes
 
   for (const row of db.select().from(agentSessions).all()) {
     let changed = 0;
-    const chunks = row.chunks.map((chunk) => {
-      const path = normalizeStoredRef(chunk.path) ?? chunk.path;
-      if (path !== chunk.path) changed += 1;
-      return { ...chunk, path };
+    const chunks = row.chunks.flatMap((chunk) => {
+      const normalized = normalizeStringRefForMigration(chunk.path);
+      if (normalized.changed) changed += 1;
+      if (normalized.quarantined) {
+        quarantined += 1;
+        return [];
+      }
+      return [{ ...chunk, path: normalized.value ?? chunk.path }];
     });
     if (changed === 0) continue;
     try {
@@ -255,5 +265,19 @@ export function migrateStoredFileRefsToDataRoot(db: MarkArtLandDb): MigrationRes
     }
   }
 
-  return { migrated, failed };
+  return { migrated, failed, quarantined };
+}
+
+function normalizeStringRefForMigration(value: unknown): {
+  value: string | null;
+  changed: boolean;
+  quarantined: boolean;
+} {
+  if (typeof value !== "string") return { value: null, changed: false, quarantined: false };
+  try {
+    const normalized = normalizeStoredRef(value);
+    return { value: normalized, changed: normalized !== value, quarantined: false };
+  } catch {
+    return { value: null, changed: true, quarantined: true };
+  }
 }

@@ -1,6 +1,7 @@
-import { currentUserId } from "@/lib/server/auth";
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { cachedModelDiscovery, modelDiscoveryCacheKey } from "@/lib/server/modelDiscoveryCache";
+import { providerPolicyFetch } from "@/lib/server/outboundPolicy";
 import { providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS, discoverProviderModels } from "@markartland/providers";
 import { ModelKind } from "@markartland/shared";
@@ -8,8 +9,8 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 export async function GET(req: Request, ctx: { params: Promise<{ providerId: string }> }) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
 
   const { providerId } = await ctx.params;
   const def = BUILTIN_PROVIDERS.find((provider) => provider.id === providerId);
@@ -30,7 +31,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ providerId: str
   const models = await cachedModelDiscovery(
     db,
     modelDiscoveryCacheKey(def, providerConfig, kind.data),
-    () => discoverProviderModels(def, providerConfig, kind.data),
+    () => discoverProviderModels(def, providerConfig, kind.data, providerPolicyFetch),
     { forceRefresh },
   );
 

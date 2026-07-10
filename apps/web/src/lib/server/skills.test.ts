@@ -122,6 +122,29 @@ describe("skills storage", () => {
     expect(existsSync(join(root, "escape.md"))).toBe(false);
   });
 
+  it("regression: editing a builtin resource creates a user shadow and never mutates packaged files", () => {
+    const builtin = listSkills().find(
+      (skill) => skill.builtin && listSkillResources(skill.name).length > 0,
+    );
+    expect(builtin).toBeDefined();
+    const resource = listSkillResources(builtin!.name)[0]!;
+    const packagedPath = join(builtin!.rootDir, resource.path);
+    const packagedBefore = readFileSync(packagedPath, "utf8");
+
+    const written = writeSkillResource(builtin!.name, resource.path, "shadowed resource");
+
+    expect(written).toBe(join(userSkillsDir(), builtin!.name, resource.path));
+    expect(readFileSync(packagedPath, "utf8")).toBe(packagedBefore);
+    expect(readFileSync(written, "utf8")).toBe("shadowed resource");
+  });
+
+  it("rejects oversized skill resources before creating a file", () => {
+    expect(() =>
+      writeSkillResource("custom-skill", "references/huge.md", "x".repeat(5 * 1024 * 1024 + 1)),
+    ).toThrow("skill_resource_too_large");
+    expect(existsSync(join(userSkillsDir(), "custom-skill", "references", "huge.md"))).toBe(false);
+  });
+
   it("lists package resources from official resource directories", () => {
     writeSkillResource("custom-skill", "references/schema.md", "# Schema");
     writeSkillResource("custom-skill", "scripts/build.js", "export {};");

@@ -1,4 +1,4 @@
-import { currentUserId } from "@/lib/server/auth";
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { deleteSkillRoute, saveSkillRoute } from "@/lib/server/skillRouting";
 import { SkillRouteUpsertSchema } from "@markartland/shared";
@@ -15,8 +15,8 @@ const CONFIG_ERROR_STATUS: Record<string, number> = {
 
 /** 覆盖一行：内置 id 写 shadow 行，自定义 id 就地更新。 */
 export async function PUT(req: Request, ctx: Params) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { id } = await ctx.params;
   const parsed = SkillRouteUpsertSchema.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
@@ -33,8 +33,8 @@ export async function PUT(req: Request, ctx: Params) {
 
 /** 删除：内置 id 的 shadow 行 = 重置为内置默认；自定义 id = 移除。 */
 export async function DELETE(_req: Request, ctx: Params) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { id } = await ctx.params;
   const { db } = serverContext();
   const result = deleteSkillRoute(db, id);

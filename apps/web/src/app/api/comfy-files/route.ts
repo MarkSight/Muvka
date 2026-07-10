@@ -1,4 +1,4 @@
-import { currentUserId } from "@/lib/server/auth";
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { adaptComfyWorkflow } from "@/lib/server/comfyAdapt";
 import { serverContext } from "@/lib/server/context";
 import { comfyApiFiles } from "@markartland/db";
@@ -8,8 +8,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 export async function GET() {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const { db } = serverContext();
   const files = db
     .select({
@@ -34,8 +34,8 @@ const Body = z.object({
 
 /** Register a ComfyUI API-format workflow file (multiple files supported). */
 export async function POST(req: Request) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
   const parsed = Body.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   try {
