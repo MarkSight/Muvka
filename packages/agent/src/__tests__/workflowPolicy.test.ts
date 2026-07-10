@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assertSkillInvocable,
+  assertWorkflowSideEffect,
   resolveWorkflowIntent,
   visibleSkillsForRoute,
   visibleTasksForRoute,
@@ -39,14 +40,14 @@ describe("workflow policy", () => {
     });
   });
 
-  it("reports missing targets instead of guessing a production episode", () => {
+  it("routes a storyboard action before using the shared episode target as scope", () => {
     expect(
       resolveWorkflowIntent({
         text: "给这一集生成分镜",
         surface: "production",
       }),
     ).toMatchObject({
-      stage: "production",
+      stage: "storyboard",
       missingPrerequisites: ["scriptEpisodeId"],
     });
   });
@@ -59,11 +60,61 @@ describe("workflow policy", () => {
         target: { kind: "script_episode", id: "ep_1" },
       }),
     ).toMatchObject({
-      stage: "production",
+      stage: "storyboard",
       role: "supervisor",
       completionContract: "review_report",
       taskCreatableByAgent: false,
     });
+  });
+
+  it("keeps a shared script episode target scoped to the action-selected stage", () => {
+    const target = { kind: "script_episode", id: "ep_1" };
+    expect(
+      resolveWorkflowIntent({ text: "规划本集制作", surface: "production", target }).stage,
+    ).toBe("production");
+    expect(
+      resolveWorkflowIntent({ text: "生成本集分镜", surface: "production", target }).stage,
+    ).toBe("storyboard");
+    expect(
+      resolveWorkflowIntent({ text: "生成本集视频", surface: "production", target }).stage,
+    ).toBe("video");
+  });
+
+  it("uses task type, state summary, and provider capability as deterministic route evidence", () => {
+    const route = resolveWorkflowIntent({
+      text: "开始生成",
+      surface: "production",
+      target: { kind: "script_episode", id: "ep_1" },
+      taskType: "storyboard_image_generation",
+      availableState: ["storyboards", "scriptEpisodeId"],
+      capabilities: { textModelAvailable: false, taskTypes: ["storyboard_image_generation"] },
+    });
+
+    expect(route.stage).toBe("storyboard");
+    expect(route.evidence).toContain("task:storyboard_image_generation");
+    expect(route.missingPrerequisites).toContain("storyboard_assets");
+    expect(route.missingPrerequisites).toContain("text_model");
+    expect(route.taskCreatableByAgent).toBe(false);
+  });
+
+  it("rejects side effects before execution when prerequisites or route task scope disagree", () => {
+    const missing = resolveWorkflowIntent({ text: "生成分镜", surface: "production" });
+    expect(assertWorkflowSideEffect(missing, { kind: "state_write" })).toMatchObject({
+      ok: false,
+      error: { code: "workflow_prerequisite_missing", missing: ["scriptEpisodeId"] },
+    });
+
+    const production = resolveWorkflowIntent({
+      text: "规划本集制作",
+      surface: "production",
+      target: { kind: "script_episode", id: "ep_1" },
+    });
+    expect(
+      assertWorkflowSideEffect(production, {
+        kind: "task_enqueue",
+        taskType: "video_generation",
+      }),
+    ).toMatchObject({ ok: false, error: { code: "workflow_task_wrong_stage" } });
   });
 
   it("filters visible skills by explicit workflow metadata", () => {

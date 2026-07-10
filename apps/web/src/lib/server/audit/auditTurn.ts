@@ -41,6 +41,20 @@ export function createAuditTurnListener(
         case "skill_started":
           audit.event("skill_started", { skillName: event.skillName }, { trace });
           break;
+        case "workflow_route":
+          audit.event(
+            "workflow_route",
+            {
+              stage: event.route.stage,
+              surface: event.route.surface,
+              role: event.route.role,
+              completion: event.route.completionContract,
+              missingPrerequisites: event.route.missingPrerequisites,
+              evidence: event.route.evidence,
+            },
+            { trace },
+          );
+          break;
         case "flow_guard":
           audit.event(
             `guard_${event.action}`,

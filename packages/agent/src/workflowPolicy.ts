@@ -35,6 +35,13 @@ export interface ResolveWorkflowIntentInput {
   surface?: WorkflowSurface;
   target?: { kind: string; id?: string } | null;
   taskType?: TaskType | null;
+  /** Stable state keys known to exist for this turn. Omit when the host has no summary. */
+  availableState?: readonly string[];
+  /** Runtime capabilities resolved by the host for this turn. */
+  capabilities?: {
+    textModelAvailable?: boolean;
+    taskTypes?: readonly TaskType[];
+  };
 }
 
 export interface WorkflowRoute {
@@ -45,7 +52,32 @@ export interface WorkflowRoute {
   missingPrerequisites: readonly string[];
   completionContract: WorkflowCompletionContract;
   taskCreatableByAgent: boolean;
+  evidence: readonly string[];
 }
+
+export type WorkflowSideEffect =
+  | { kind: "state_write"; satisfies?: readonly string[] }
+  | { kind: "task_enqueue"; taskType: TaskType; satisfies?: readonly string[] }
+  | {
+      kind: "object_prompt";
+      targetStage: Extract<WorkflowStageId, "asset" | "storyboard" | "video">;
+      satisfies?: readonly string[];
+    };
+
+export type WorkflowSideEffectPolicy =
+  | { ok: true }
+  | {
+      ok: false;
+      error: {
+        code:
+          | "workflow_prerequisite_missing"
+          | "workflow_task_wrong_stage"
+          | "workflow_task_unavailable";
+        stage: WorkflowStageId;
+        missing?: readonly string[];
+        taskType?: TaskType;
+      };
+    };
 
 export interface SkillWorkflowMetadata {
   stage?: WorkflowStageId | "all";
@@ -81,17 +113,34 @@ const SURFACE_STAGE: Partial<Record<WorkflowSurface, WorkflowStageId>> = {
 
 export function resolveWorkflowIntent(input: ResolveWorkflowIntentInput): WorkflowRoute {
   const surface = input.surface ?? "chat";
-  const stage =
-    targetStage(input.target?.kind) ??
-    (input.taskType
-      ? stageForTask(input.taskType)
-      : (SURFACE_STAGE[surface] ?? textStage(input.text)));
+  const explicitTextStage = textStage(input.text);
+  const target = targetStage(input.target?.kind);
+  const surfaceStage = SURFACE_STAGE[surface];
+  const stage = input.taskType
+    ? stageForTask(input.taskType, target, explicitTextStage)
+    : (explicitTextStage ?? target ?? surfaceStage ?? "project");
   const routeStage = workflowStage(stage);
   const role = roleFor(input.text, input.taskType);
-  const missingPrerequisites = missingFor(stage, input);
+  const missingPrerequisites = missingFor(routeStage.requiredState, stage, input);
   const taskCreatableByAgent = input.taskType
-    ? assertTaskCreatable({ type: input.taskType, entrypoint: "agent_tool" }).ok
+    ? routeStage.allowedTaskTypes.includes(input.taskType) &&
+      assertTaskCreatable({ type: input.taskType, entrypoint: "agent_tool" }).ok &&
+      (input.capabilities?.taskTypes?.includes(input.taskType) ?? true) &&
+      missingPrerequisites.length === 0
     : false;
+  const evidence = [
+    input.taskType
+      ? `task:${input.taskType}`
+      : explicitTextStage
+        ? `intent:${explicitTextStage}`
+        : target
+          ? `target:${input.target?.kind}`
+          : surfaceStage
+            ? `surface:${surface}`
+            : "fallback:project",
+    ...(input.target?.id ? [`targetId:${input.target.id}`] : []),
+    ...(input.capabilities?.textModelAvailable === false ? ["capability:text_model_missing"] : []),
+  ];
 
   return {
     stage,
@@ -101,7 +150,60 @@ export function resolveWorkflowIntent(input: ResolveWorkflowIntentInput): Workfl
     missingPrerequisites,
     completionContract: completionFor(role, input.taskType),
     taskCreatableByAgent,
+    evidence,
   };
+}
+
+export function assertWorkflowSideEffect(
+  route: WorkflowRoute,
+  effect: WorkflowSideEffect,
+): WorkflowSideEffectPolicy {
+  const satisfied = new Set(effect.satisfies ?? []);
+  const unresolved = route.missingPrerequisites.filter((item) => !satisfied.has(item));
+  if (unresolved.length > 0) {
+    return {
+      ok: false,
+      error: {
+        code: "workflow_prerequisite_missing",
+        stage: route.stage,
+        missing: unresolved,
+        ...(effect.kind === "task_enqueue" ? { taskType: effect.taskType } : {}),
+      },
+    };
+  }
+  if (effect.kind === "state_write") return { ok: true };
+  if (effect.kind === "object_prompt") {
+    if (route.stage === effect.targetStage || route.stage === "canvas") return { ok: true };
+    return {
+      ok: false,
+      error: {
+        code: "workflow_task_wrong_stage",
+        stage: route.stage,
+        taskType: "prompt_generation",
+      },
+    };
+  }
+  if (!route.allowedTaskTypes.includes(effect.taskType)) {
+    return {
+      ok: false,
+      error: {
+        code: "workflow_task_wrong_stage",
+        stage: route.stage,
+        taskType: effect.taskType,
+      },
+    };
+  }
+  if (!assertTaskCreatable({ type: effect.taskType, entrypoint: "agent_tool" }).ok) {
+    return {
+      ok: false,
+      error: {
+        code: "workflow_task_unavailable",
+        stage: route.stage,
+        taskType: effect.taskType,
+      },
+    };
+  }
+  return { ok: true };
 }
 
 export function visibleTasksForRoute(route: WorkflowRoute): readonly TaskType[] {
@@ -162,6 +264,7 @@ export function renderWorkflowRouteInstructions(
     `surface: ${route.surface}`,
     `role: ${route.role}`,
     `completion: ${route.completionContract}`,
+    `evidence: ${route.evidence.join(", ")}`,
     `agentCreatableTasks: ${visibleTasks.length ? visibleTasks.join(", ") : "(none)"}`,
     `visibleSkills: ${skills.length ? skills.map((skill) => skill.name).join(", ") : "(none)"}`,
   ];
@@ -174,22 +277,28 @@ export function renderWorkflowRouteInstructions(
   return lines.join("\n");
 }
 
-function stageForTask(type: TaskType): WorkflowStageId {
-  for (const stage of [
-    "project",
-    "novel",
-    "script",
-    "production",
-    "asset",
-    "storyboard",
-    "canvas",
-    "video",
-    "audio",
-    "delivery",
-  ] as const) {
-    if (workflowStage(stage).allowedTaskTypes.includes(type)) return stage;
-  }
-  return "review";
+function stageForTask(
+  type: TaskType,
+  target: WorkflowStageId | null,
+  intent: WorkflowStageId | null,
+): WorkflowStageId {
+  const candidates: WorkflowStageId[] = (
+    [
+      "project",
+      "novel",
+      "script",
+      "production",
+      "asset",
+      "storyboard",
+      "canvas",
+      "video",
+      "audio",
+      "delivery",
+    ] as const
+  ).filter((stage) => workflowStage(stage).allowedTaskTypes.includes(type));
+  if (target && candidates.includes(target)) return target;
+  if (intent && candidates.includes(intent)) return intent;
+  return candidates[0] ?? "review";
 }
 
 function targetStage(kind: string | undefined): WorkflowStageId | null {
@@ -202,7 +311,7 @@ function targetStage(kind: string | undefined): WorkflowStageId | null {
   return null;
 }
 
-function textStage(text: string): WorkflowStageId {
+function textStage(text: string): WorkflowStageId | null {
   if (/导出|交付|成片/.test(text)) return "delivery";
   if (/配音|声音|音色|tts/i.test(text)) return "audio";
   if (/视频|轨道|成片/.test(text)) return "video";
@@ -210,7 +319,8 @@ function textStage(text: string): WorkflowStageId {
   if (/资产|角色|道具|场景|图片/.test(text)) return "asset";
   if (/剧本|改编|故事骨架|分集/.test(text)) return "script";
   if (/章节|原著|小说/.test(text)) return "novel";
-  return "project";
+  if (/项目|创意|立项/.test(text)) return "project";
+  return null;
 }
 
 function roleFor(text: string, taskType: TaskType | null | undefined): WorkflowRole {
@@ -229,14 +339,33 @@ function completionFor(
   return "answer";
 }
 
-function missingFor(stage: WorkflowStageId, input: ResolveWorkflowIntentInput): readonly string[] {
+function missingFor(
+  requiredState: readonly string[],
+  stage: WorkflowStageId,
+  input: ResolveWorkflowIntentInput,
+): readonly string[] {
+  const missing = new Set<string>();
   if ((stage === "production" || stage === "storyboard") && !input.target?.id) {
-    return ["scriptEpisodeId"];
+    missing.add("scriptEpisodeId");
   }
   if ((stage === "video" || stage === "audio") && !input.target?.id && !input.taskType) {
-    return [stage === "video" ? "video_track" : "audio_binding"];
+    missing.add(stage === "video" ? "video_track" : "audio_binding");
   }
-  return [];
+  if (input.availableState) {
+    const available = new Set(input.availableState);
+    for (const key of requiredState) {
+      if (key === "scriptEpisodeId") continue;
+      if (!available.has(key)) missing.add(key);
+    }
+  }
+  if (input.capabilities?.textModelAvailable === false && roleNeedsTextModel(input.text)) {
+    missing.add("text_model");
+  }
+  return [...missing];
+}
+
+function roleNeedsTextModel(text: string): boolean {
+  return /生成|写|规划|审校|检查|改编|提取/.test(text);
 }
 
 function stageAllowed(metadata: SkillWorkflowMetadata, stage: WorkflowStageId): boolean {

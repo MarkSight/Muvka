@@ -49,6 +49,7 @@ import type {
 import {
   type WorkflowRoute,
   type WorkflowSurface,
+  assertSkillInvocable,
   renderWorkflowRouteInstructions,
   resolveWorkflowIntent,
   visibleSkillsForRoute,
@@ -83,6 +84,7 @@ export interface SessionOptions {
 
 export type SessionEvent =
   | { type: "turn_started" }
+  | { type: "workflow_route"; route: WorkflowRoute }
   | { type: "skill_started"; skillName: string }
   | {
       type: "flow_guard";
@@ -317,6 +319,7 @@ export class AgentSession {
       content: this.renderTurnWorkflowInstructions(),
       systemInjected: true,
     });
+    this.emit({ type: "workflow_route", route: this.turnWorkflowRoute });
     this.emit({ type: "turn_started" });
 
     let lastValidLength = this.messages.length;
@@ -415,6 +418,7 @@ export class AgentSession {
             content: typeof result === "string" ? result : JSON.stringify(result),
             toolCallId: call.id,
             toolName: call.name,
+            toolError: isToolResultError(result),
           });
 
           const approval = pendingApprovalFromResult(result);
@@ -787,6 +791,18 @@ export class AgentSession {
     const skill = this.skills.find(request.name);
     if (!skill?.enabled || skill.userInvocable === false) return;
 
+    if (this.turnWorkflowRoute) {
+      const policy = assertSkillInvocable(this.turnWorkflowRoute, skill);
+      if (!policy.ok) {
+        this.messages.push({
+          role: "user",
+          content: `Explicit skill invocation rejected by workflow policy: ${JSON.stringify(policy.error)}`,
+          systemInjected: true,
+        });
+        return;
+      }
+    }
+
     assertSkillToolContract(skill, this.tools);
     const instructions = await renderSkillPackageInstructionsAsync(
       skill,
@@ -890,6 +906,7 @@ export class AgentSession {
       text: userText,
       surface: opts.surface,
       target,
+      capabilities: { textModelAvailable: Boolean(this.model) },
     });
   }
 

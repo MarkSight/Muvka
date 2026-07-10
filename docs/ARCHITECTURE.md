@@ -99,12 +99,20 @@ Agent、subagent 和所有文本 worker 必须共享统一执行层。每次调�
 
 `packages/agent/src/workflowPolicy.ts` 是 agent runtime 的工作流路由 owner。每个 live `AgentSession` turn 会结合用户文本、页面 surface、目标对象和显式 task type 解析 `WorkflowRoute`，并注入一条用户不可见的 route 指令。缺少分集、资产、轨道等前置目标时，路由必须返回可恢复缺口，不得猜测最近对象。
 
+路由按“显式 task type → 动作意图 → 目标作用域 → 页面 surface → project fallback”产生带 `evidence` 的确定性结论；`script_episode` 只是 production/storyboard/video/audio 共用作用域，不再把所有动作强制归到 production。host 可附带已存在状态与本轮 provider/task capability，缺口进入同一 verdict。用户 `/skill`、模型 `invoke_skill`、`write_project_state`/`write_storyboard_rows` 与 `create_generation_task` 在副作用前消费该 verdict；工具参数已经显式携带 `scriptEpisodeId`、video track 或 audio binding 时，可满足对应缺口，但不得猜测目标。
+
 Skill catalog 按 route 收窄。`visibleSkillsForRoute` 只把当前阶段、角色和完成契约兼容的 skill 暴露给模型；`invoke_skill` 在执行前调用 `assertSkillInvocable`，对声明了显式 `markartland` 或 `metadata.markartland` 的 skill 做错误阶段、错误角色、完成契约不兼容和 disabled/overview 拦截。未迁移的 legacy skill 只参与可见性推断，不作为硬拦截依据，以保留迁移窗口。
 
 文件型 Skill 的 `markartland` frontmatter 支持 `stage`、`role`/`roles`、`skillKind` 和 `completion`。loader 会解析该显式 metadata，同时保留旧 `metadata` 字段。`allowed-tools` 和 `required-tools` 仍是工具权限与完成提交的硬契约，workflow metadata 只能进一步收窄业务语义，不能放宽工具权限。
 
 
 新建任务入口必须在进入 `TaskCenter` 前通过 `assertTaskCreatable` 或 `assertTaskEntrypoint`。`prompt_generation` 只能经标准提示词服务创建；`video_prompt_generation` 只允许旧 worker 排空，不允许新入口创建；`export` 在 worker 真正可用前保持 disabled。Agent 工具、web host、页面 route、批量入口和 worker 内部续写链路共用同一套 policy。
+
+活动 `AgentSession` 注册表由 `apps/web/src/lib/server/agent.ts` 挂到 `globalThis.__malAgentSessions`，保证 Next.js 独立 route bundle 在同一进程共享会话；DB transcript 仍是进程重启和跨进程恢复的唯一权威来源。
+
+AI SDK 7 只负责单轮 `generateText`/`streamText` provider 适配，审批、工具执行、状态写入、回滚和多轮终止继续由宿主显式控制。内部 tool message 用 `toolError` 明确成功/失败，provider history 分别映射为 SDK `text/json/error-text/error-json`；仅旧 transcript 允许按历史顶层 `error` 判别兼容。SDK 稳定 lifecycle callbacks 记录 call/step/abort 摘要，观察者异常被隔离；真实工具执行耗时仍由 `AgentSession` 记录，不伪装成 SDK 自动执行。
+
+观测分三层：本机 `audit.db` 的 `model_call` 保存完整输入/输出/reasoning 用于失败取证；`telemetry.db` 只保存性能摘要；`model_lifecycle` 只保存 call/step/tool/abort/finish 摘要。后两层禁止正文和 secrets，不改变前者的取证契约。
 
 ### Agent 循环状态机
 

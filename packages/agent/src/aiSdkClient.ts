@@ -44,7 +44,6 @@ export class AiSdkClient implements LlmClient {
 
   async call(input: LlmCallInput): Promise<LlmResponse> {
     const lifecycle = createLlmLifecycleEmitter(input);
-    lifecycle.emit({ kind: "call_start", status: "started" });
     const tools = this.buildTools(input);
     try {
       const result = await generateText({
@@ -57,6 +56,20 @@ export class AiSdkClient implements LlmClient {
         ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
         stopWhen: isStepCount(1),
         abortSignal: input.abortSignal,
+        onStart: () => lifecycle.emit({ kind: "call_start", status: "started" }),
+        onStepStart: ({ stepNumber }) =>
+          lifecycle.emit({
+            kind: "step_start",
+            status: "started",
+            stepId: `${lifecycle.callId}:step:${stepNumber}`,
+          }),
+        onStepFinish: ({ stepNumber, finishReason }) =>
+          lifecycle.emit({
+            kind: "step_end",
+            status: "completed",
+            stepId: `${lifecycle.callId}:step:${stepNumber}`,
+            finishReason: normalizeFinishReason(finishReason),
+          }),
       });
 
       const toolCalls: ToolCall[] = result.toolCalls.map((c) => ({
@@ -101,7 +114,6 @@ export class AiSdkClient implements LlmClient {
    */
   async stream(input: LlmCallInput, handlers: LlmStreamHandlers): Promise<LlmResponse> {
     const lifecycle = createLlmLifecycleEmitter(input);
-    lifecycle.emit({ kind: "call_start", status: "started" });
     const tools = this.buildTools(input);
     try {
       const result = streamText({
@@ -114,6 +126,27 @@ export class AiSdkClient implements LlmClient {
         ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
         stopWhen: isStepCount(1),
         abortSignal: input.abortSignal,
+        onStart: () => lifecycle.emit({ kind: "call_start", status: "started" }),
+        onStepStart: ({ stepNumber }) =>
+          lifecycle.emit({
+            kind: "step_start",
+            status: "started",
+            stepId: `${lifecycle.callId}:step:${stepNumber}`,
+          }),
+        onStepFinish: ({ stepNumber, finishReason }) =>
+          lifecycle.emit({
+            kind: "step_end",
+            status: "completed",
+            stepId: `${lifecycle.callId}:step:${stepNumber}`,
+            finishReason: normalizeFinishReason(finishReason),
+          }),
+        onAbort: () =>
+          lifecycle.emit({
+            kind: "error",
+            status: "cancelled",
+            errorCode: "cancelled",
+            finishReason: "error",
+          }),
       });
 
       let streamedText = "";
@@ -220,6 +253,7 @@ export function createLlmLifecycleEmitter(input: LlmCallInput): {
 } {
   const startedAtMs = Date.now();
   const callId = `llm_${startedAtMs.toString(36)}_${++lifecycleCallCounter}`;
+  let terminalEmitted = false;
   const base = {
     callId,
     idSource: "generated" as const,
@@ -229,6 +263,9 @@ export function createLlmLifecycleEmitter(input: LlmCallInput): {
   };
   const emit = (event: LlmLifecycleDraft) => {
     if (!input.onLifecycleEvent) return;
+    const terminal = event.kind === "call_end" || event.kind === "error";
+    if (terminal && terminalEmitted) return;
+    if (terminal) terminalEmitted = true;
     try {
       const nowMs = Date.now();
       const summary = sanitizeLifecycleEvent({
@@ -943,7 +980,7 @@ export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
             type: "tool-result",
             toolCallId: m.toolCallId ?? "",
             toolName: m.toolName ?? "",
-            output: toToolResultOutput(m.content),
+            output: toToolResultOutput(m.content, toolMessageIsError(m)),
           },
         ],
         ...(providerOptions ? { providerOptions } : {}),
@@ -1103,11 +1140,26 @@ function isProviderReference(value: unknown): value is Record<string, string> {
  * transports serialize them back to the same JSON string the v4 code sent),
  * everything else as plain text.
  */
-function toToolResultOutput(text: string) {
+export function toToolResultOutput(text: string, isError = false) {
   try {
     // JSON.parse returns `any`, which satisfies the SDK's JSONValue contract.
-    return { type: "json" as const, value: JSON.parse(text) };
+    return {
+      type: isError ? ("error-json" as const) : ("json" as const),
+      value: JSON.parse(text),
+    };
   } catch {
-    return { type: "text" as const, value: text };
+    return { type: isError ? ("error-text" as const) : ("text" as const), value: text };
+  }
+}
+
+function toolMessageIsError(message: AgentMessage): boolean {
+  if (message.toolError !== undefined) return message.toolError;
+  // Legacy transcripts predate the explicit flag. Their runtime used the same
+  // top-level `error` discriminator, so infer only for that compatibility path.
+  try {
+    const parsed = JSON.parse(message.content);
+    return isPlainRecord(parsed) && Object.prototype.hasOwnProperty.call(parsed, "error");
+  } catch {
+    return false;
   }
 }
