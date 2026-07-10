@@ -1,7 +1,11 @@
 import type { NextConfig } from "next";
+import { securityHeadersConfig } from "../../scripts/security-headers.mjs";
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1:4520"],
+  async headers() {
+    return securityHeadersConfig();
+  },
   // Workspace packages run as real Node ESM externals (not bundled) so they
   // can self-locate data files (drizzle migrations, the skill library) via
   // import.meta.url and load the better-sqlite3 native module.

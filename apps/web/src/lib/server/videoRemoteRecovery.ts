@@ -18,6 +18,7 @@ import type { ProviderConfig } from "@markartland/shared";
 import { now } from "@markartland/shared";
 import { desc, inArray, isNotNull } from "drizzle-orm";
 import { pollComfyJobResult } from "./comfyClient";
+import { hydrateProviderConfig } from "./secrets";
 import { storeRemoteAsset } from "./storage";
 
 type Candidate = typeof videoCandidates.$inferSelect;
@@ -284,7 +285,7 @@ async function pollRemoteCandidate(
     return { state: "failed", error: "Provider is not enabled for remote recovery." };
   }
   const providerConfig = {
-    ...config,
+    ...hydrateProviderConfig(config),
     lastTestAt: null,
     lastTestOk: null,
   } satisfies ProviderConfig;

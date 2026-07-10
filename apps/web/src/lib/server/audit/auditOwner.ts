@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { dataPath } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
@@ -103,6 +104,7 @@ interface QueuedEvent {
   category: AuditEventCategory;
   phase: string | null;
   payload: string; // pre-serialized JSON — frozen at enqueue so later mutation can't corrupt it
+  expiresAt: number;
 }
 
 interface QueuedTraceOpen {
@@ -132,6 +134,9 @@ export interface AuditOwnerOptions {
   flushMs?: number;
   /** soft cap on the in-memory queue before oldest entries are dropped */
   maxQueue?: number;
+  /** Local security audit retention. Expired rows are removed in bounded batches. */
+  retentionMs?: number;
+  cleanupBatch?: number;
 }
 
 const TRACE_CONTEXT = new AsyncLocalStorage<AuditTraceHandle>();
@@ -154,6 +159,8 @@ export class AuditOwner {
       sync: options.sync ?? false,
       flushMs: options.flushMs ?? 500,
       maxQueue: options.maxQueue ?? 50_000,
+      retentionMs: options.retentionMs ?? 30 * 24 * 60 * 60 * 1000,
+      cleanupBatch: options.cleanupBatch ?? 1_000,
     };
   }
 
@@ -189,7 +196,7 @@ export class AuditOwner {
         o: {
           trace,
           taskType: input.taskType ?? null,
-          userText: input.userText ?? null,
+          userText: input.userText ? safeStringify(contentSummary(input.userText)) : null,
           model: input.model ?? null,
         },
       });
@@ -197,7 +204,7 @@ export class AuditOwner {
         "trace_open",
         {
           kind: input.kind,
-          userText: input.userText ?? null,
+          userText: input.userText ? contentSummary(input.userText) : null,
           model: input.model ?? null,
           taskType: input.taskType ?? null,
           skillsAvailable: trace.skillsAvailable,
@@ -239,7 +246,8 @@ export class AuditOwner {
         taskId: trace.taskId,
         category,
         phase: opts.phase ?? null,
-        payload: safeStringify(payload),
+        payload: secureAuditPayload(category, payload),
+        expiresAt: now() + this.options.retentionMs,
       };
       this.enqueue({ t: "event", e });
     } catch {
@@ -381,6 +389,31 @@ export class AuditOwner {
     return rows.map(decodeTrace);
   }
 
+  cleanupExpired(at = now()): { events: number; traces: number } {
+    const db = this.connect();
+    if (!db) return { events: 0, traces: 0 };
+    this.flush();
+    const limit = this.options.cleanupBatch;
+    const events = db
+      .prepare(
+        "DELETE FROM audit_events WHERE id IN (SELECT id FROM audit_events WHERE expires_at <= ? LIMIT ?)",
+      )
+      .run(at, limit).changes;
+    const traces = db
+      .prepare(
+        `DELETE FROM audit_traces WHERE trace_id IN (
+          SELECT traces.trace_id FROM audit_traces AS traces
+          WHERE traces.expires_at <= ?
+            AND NOT EXISTS (
+              SELECT 1 FROM audit_events AS events WHERE events.trace_id = traces.trace_id
+            )
+          LIMIT ?
+        )`,
+      )
+      .run(at, limit).changes;
+    return { events, traces };
+  }
+
   /** Count of events dropped under extreme backpressure (observability). */
   droppedCount(): number {
     return this.dropped;
@@ -459,23 +492,28 @@ export class AuditOwner {
     if (this.dbBroken) return null;
     try {
       if (this.options.dbPath !== ":memory:") {
-        mkdirSync(dirname(this.options.dbPath), { recursive: true });
+        mkdirSync(dirname(this.options.dbPath), { recursive: true, mode: 0o700 });
       }
       const db = new Database(this.options.dbPath);
+      if (this.options.dbPath !== ":memory:" && process.platform !== "win32") {
+        chmodSync(this.options.dbPath, 0o600);
+      }
       db.pragma("journal_mode = WAL");
       db.pragma("busy_timeout = 3000");
       db.exec(SCHEMA_SQL);
+      ensureColumn(db, "audit_traces", "expires_at", "INTEGER NOT NULL DEFAULT 0");
+      ensureColumn(db, "audit_events", "expires_at", "INTEGER NOT NULL DEFAULT 0");
       this.insertEvent = db.prepare(
-        `INSERT INTO audit_events (id, trace_id, seq, ts, project_id, session_id, task_id, category, phase, payload)
-         VALUES (@id, @traceId, @seq, @ts, @projectId, @sessionId, @taskId, @category, @phase, @payload)`,
+        `INSERT INTO audit_events (id, trace_id, seq, ts, project_id, session_id, task_id, category, phase, payload, expires_at)
+         VALUES (@id, @traceId, @seq, @ts, @projectId, @sessionId, @taskId, @category, @phase, @payload, @expiresAt)`,
       );
       this.insertTraceStmt = db.prepare(
         `INSERT OR IGNORE INTO audit_traces
            (trace_id, kind, project_id, session_id, task_id, task_type, status, started_at,
             finished_at, user_text, model, rounds, tool_calls, truncated, skills_available,
-            skills_invoked, error, event_count, last_seq)
+            skills_invoked, error, event_count, last_seq, expires_at)
          VALUES (@traceId, @kind, @projectId, @sessionId, @taskId, @taskType, 'running', @startedAt,
-            NULL, @userText, @model, 0, 0, 0, @skillsAvailable, '[]', NULL, 0, 0)`,
+            NULL, @userText, @model, 0, 0, 0, @skillsAvailable, '[]', NULL, 0, 0, @expiresAt)`,
       );
       this.updateTraceStmt = db.prepare(
         `UPDATE audit_traces
@@ -505,6 +543,7 @@ export class AuditOwner {
       userText: o.userText,
       model: o.model,
       skillsAvailable: JSON.stringify(o.trace.skillsAvailable),
+      expiresAt: o.trace.startedAt + this.options.retentionMs,
     });
   }
 
@@ -543,6 +582,7 @@ CREATE TABLE IF NOT EXISTS audit_traces (
   error TEXT,
   event_count INTEGER NOT NULL DEFAULT 0,
   last_seq INTEGER NOT NULL DEFAULT 0
+  ,expires_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS audit_traces_project_idx ON audit_traces(project_id, started_at);
 CREATE INDEX IF NOT EXISTS audit_traces_session_idx ON audit_traces(session_id);
@@ -559,10 +599,101 @@ CREATE TABLE IF NOT EXISTS audit_events (
   category TEXT NOT NULL,
   phase TEXT,
   payload TEXT NOT NULL DEFAULT '{}'
+  ,expires_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS audit_events_trace_seq ON audit_events(trace_id, seq);
 CREATE INDEX IF NOT EXISTS audit_events_project_idx ON audit_events(project_id, ts);
 `;
+
+const AUDIT_POLICY_VERSION = "audit-redaction-v1";
+const MAX_AUDIT_STRING_BYTES = 2_048;
+const MAX_AUDIT_PAYLOAD_BYTES = 32 * 1024;
+const SECRET_FIELD =
+  /(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|credential)/i;
+const CONTENT_FIELD =
+  /^(?:text|prompt|reasoning|messages?|arguments?|args|result|output|outputText|input|error|message|stack)$/i;
+const CONTENT_CATEGORIES = new Set<AuditEventCategory>([
+  "user_message",
+  "assistant_text",
+  "reasoning",
+  "model_call",
+  "tool_call",
+  "tool_result",
+  "error",
+  "trace_close",
+]);
+
+function contentSummary(value: unknown): Record<string, unknown> {
+  const serialized = safeStringify(value);
+  return {
+    redacted: true,
+    bytes: Buffer.byteLength(serialized),
+    sha256: createHash("sha256").update(serialized).digest("hex"),
+  };
+}
+
+function sanitizeAuditValue(
+  value: unknown,
+  category: AuditEventCategory,
+  key = "",
+  depth = 0,
+): unknown {
+  if (SECRET_FIELD.test(key)) return "[redacted]";
+  if (CONTENT_CATEGORIES.has(category) && CONTENT_FIELD.test(key)) return contentSummary(value);
+  if (depth >= 8) return "[depth-limited]";
+  if (typeof value === "string") {
+    if (Buffer.byteLength(value) <= MAX_AUDIT_STRING_BYTES) return value;
+    return { ...contentSummary(value), truncated: true };
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 100).map((item) => sanitizeAuditValue(item, category, key, depth + 1));
+  }
+  if (value && typeof value === "object") {
+    if (value instanceof Error) {
+      return { name: value.name, message: sanitizeAuditValue(value.message, category, "error") };
+    }
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .slice(0, 100)
+        .map(([childKey, child]) => [
+          childKey,
+          sanitizeAuditValue(child, category, childKey, depth + 1),
+        ]),
+    );
+  }
+  return value;
+}
+
+function secureAuditPayload(
+  category: AuditEventCategory,
+  payload: Record<string, unknown>,
+): string {
+  const fields = sanitizeAuditValue(payload, category) as Record<string, unknown>;
+  const sanitized = {
+    ...fields,
+    auditPolicyVersion: AUDIT_POLICY_VERSION,
+    redactionState: "sanitized",
+  };
+  const serialized = safeStringify(sanitized);
+  if (Buffer.byteLength(serialized) <= MAX_AUDIT_PAYLOAD_BYTES) return serialized;
+  return safeStringify({
+    auditPolicyVersion: AUDIT_POLICY_VERSION,
+    redactionState: "summarized",
+    payload: contentSummary(serialized),
+  });
+}
+
+function ensureColumn(
+  db: Database.Database,
+  table: string,
+  column: string,
+  declaration: string,
+): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!columns.some((entry) => entry.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
+  }
+}
 
 /** Serialize a payload, surviving cyclic / non-serializable content. */
 function safeStringify(value: unknown): string {

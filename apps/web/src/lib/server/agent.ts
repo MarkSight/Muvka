@@ -63,9 +63,12 @@ import { readAgentSettings } from "./agentSettings";
 import {
   type AgentTranscriptMessage,
   type AgentTranscriptSnapshot,
+  finishAgentTranscriptTurn,
   normalizeAgentTranscript,
   persistedAgentTranscript,
+  projectAgentTranscriptEvent,
 } from "./agentTranscript";
+import { createApprovalContext } from "./approvalHost";
 import { auditOwner } from "./audit/auditOwner";
 import { auditedStateAccess } from "./audit/auditTurn";
 import { serverContext } from "./context";
@@ -2181,6 +2184,7 @@ function createProjectAgentSession(
       genre: projectRow?.genre,
       artStyle: projectRow?.artStyle,
     }),
+    approval: createApprovalContext(db),
     archiveChunk: async (markdown) => {
       mkdirSync(chunkDir, { recursive: true });
       const path = join(chunkDir, `chunk-${Date.now()}.md`);
@@ -2199,6 +2203,43 @@ function createProjectAgentSession(
 
   const idle = new IdleManager(session, agentSettings.idleAfterMs);
   return { session, idle };
+}
+
+export async function executeApprovedAgentTool(input: {
+  projectId: string;
+  sessionId: string;
+  turnId: string;
+  toolCallId: string;
+  credential: import("@markartland/agent").ToolApprovalCredential;
+}): Promise<unknown> {
+  const { session } = getAgentSession(input.projectId, input.sessionId);
+  return session.executeApprovedTool(input.toolCallId, input.turnId, input.credential);
+}
+
+export function recordAgentApprovalDecision(
+  projectId: string,
+  credential: import("@markartland/agent").ToolApprovalCredential,
+): void {
+  const snapshot = loadAgentTranscript(projectId, credential.sessionId);
+  const withDecision = projectAgentTranscriptEvent(snapshot, {
+    type: "approval",
+    approval: {
+      requestId: credential.requestId,
+      status: credential.status,
+      projectId: credential.projectId,
+      sessionId: credential.sessionId,
+      turnId: credential.turnId,
+      toolCallId: credential.toolCallId,
+      toolName: credential.toolName,
+      expiresAt: credential.expiresAt,
+      reason: credential.status === "approved" ? "approved_and_consumed" : "denied_by_user",
+    },
+  });
+  saveAgentTranscript(
+    projectId,
+    credential.sessionId,
+    finishAgentTranscriptTurn(withDecision, { state: "completed", finishedAt: now() }),
+  );
 }
 
 export async function runBackgroundAgentSkill(input: {

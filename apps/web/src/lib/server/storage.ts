@@ -3,6 +3,7 @@ import {
   mkdirSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -17,7 +18,9 @@ import {
   writeBootstrapDataRoot,
 } from "@markartland/db";
 import { newId } from "@markartland/shared";
+import { MAX_GENERATED_MEDIA_BYTES } from "@markartland/shared";
 import { fetchWithOutboundPolicy } from "./outboundPolicy";
+import { ResourceBudgetError, writeResponseToFile } from "./resourceBudget";
 
 /**
  * Local object storage for generated media. Everything ComfyUI (or a remote
@@ -78,7 +81,7 @@ export function setStorageRoot(_db: MarkArtLandDb, root: string): string {
 
 function categoryDir(db: MarkArtLandDb, category: StorageCategory): string {
   const dir = join(storageRoot(db), category);
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
 
@@ -124,11 +127,12 @@ export async function storeRemoteAsset(
     allowedPrivateOrigins,
   });
   if (!res.ok) throw new Error(`Could not download generated asset (${res.status})`);
-  const buf = Buffer.from(await res.arrayBuffer());
   const contentType = res.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
   const ext = EXT_BY_TYPE[contentType] ?? extFromUrl(url) ?? ".bin";
   const file = join(categoryDir(db, category), `${newId("obj")}${ext}`);
-  writeFileSync(file, buf);
+  const temporary = `${file}.${newId("tmp")}`;
+  await writeResponseToFile(res, temporary, MAX_GENERATED_MEDIA_BYTES, "generated_media");
+  renameSync(temporary, file);
   return toDataRef(file);
 }
 
@@ -143,9 +147,12 @@ export function storeBytes(
   category: StorageCategory,
   contentType: string,
 ): string {
+  if (bytes.byteLength > MAX_GENERATED_MEDIA_BYTES) {
+    throw new ResourceBudgetError("generated_media", MAX_GENERATED_MEDIA_BYTES);
+  }
   const ext = EXT_BY_TYPE[contentType.split(";")[0]?.trim() ?? ""] ?? ".bin";
   const file = join(categoryDir(db, category), `${newId("obj")}${ext}`);
-  writeFileSync(file, Buffer.from(bytes));
+  writeFileSync(file, Buffer.from(bytes), { mode: 0o600 });
   return toDataRef(file);
 }
 

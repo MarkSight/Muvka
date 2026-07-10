@@ -1,4 +1,5 @@
 import { type MarkArtLandDb, createDb, runMigrations } from "@markartland/db";
+import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { projectChange } from "@markartland/shared";
 import { TaskCenter } from "@markartland/tasks";
 import { startBackgroundWarmup } from "./backgroundWarmup";
@@ -6,6 +7,7 @@ import { repairInvalidDefaultModelBindings } from "./defaultModels";
 import { measured } from "./perf";
 import { publishProjectChanges } from "./projectChangeEvents";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
+import { migrateProviderSecrets } from "./secrets";
 import { applyTaskCancellationEffects } from "./taskCancellationEffects";
 import { taskProjectChanges } from "./taskProjectChanges";
 import { repairStaleTextGenerationStates } from "./textGenerationStateRecovery";
@@ -36,6 +38,7 @@ export function serverContext(): ServerContext {
   // The db package self-locates its bundled migrations via import.meta.url
   // (it runs unbundled as a server-external package).
   measured("startup:migrations", () => runMigrations(db));
+  measured("startup:provider-secrets", () => migrateProviderSecrets(db, BUILTIN_PROVIDERS));
   measured("startup:model-bindings", () => repairInvalidDefaultModelBindings(db));
   measured("startup:text-state-recovery", () => repairStaleTextGenerationStates(db));
 

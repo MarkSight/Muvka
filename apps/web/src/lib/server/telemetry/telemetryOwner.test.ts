@@ -42,6 +42,9 @@ describe("TelemetryOwner local storage", () => {
         sdk: "ai@7",
         prompt: "secret prompt",
         output: "secret output",
+        apiKey: "secret key",
+        cookie: "session=value",
+        reasoning: "private chain",
         traceKind: "chat_turn",
       },
     });
@@ -68,6 +71,9 @@ describe("TelemetryOwner local storage", () => {
       toolCount: 1,
     });
     expect(events[0]?.payload).toEqual({ sdk: "ai@7", traceKind: "chat_turn" });
+    expect(JSON.stringify(events)).not.toContain("secret key");
+    expect(JSON.stringify(events)).not.toContain("session=value");
+    expect(JSON.stringify(events)).not.toContain("private chain");
   });
 
   it("filters by trace id and project id", () => {
@@ -104,6 +110,19 @@ describe("TelemetryOwner local storage", () => {
     } finally {
       broken.close();
     }
+  });
+
+  it("cleans expired telemetry idempotently", () => {
+    const expiring = createTelemetryOwner({
+      dbPath: join(dir, "expiring.db"),
+      sync: true,
+      mode: "local",
+      retentionMs: 1,
+    });
+    expiring.recordModelCall(baseEvent());
+    expect(expiring.cleanupExpired(Date.now() + 1000)).toBe(1);
+    expect(expiring.cleanupExpired(Date.now() + 1000)).toBe(0);
+    expiring.close();
   });
 });
 

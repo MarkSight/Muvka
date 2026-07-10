@@ -78,6 +78,7 @@ export interface SessionOptions {
   /** Optional configurable pre-send guard that can rewrite or block malformed task routing. */
   flowGuard?: FlowGuardHook;
   onEvent?: (event: SessionEvent) => void;
+  approval?: ToolContext["approval"];
 }
 
 export type SessionEvent =
@@ -148,6 +149,8 @@ export class AgentSession {
   private readonly archiveChunk?: (markdown: string) => Promise<string>;
   private readonly maxToolRounds: number;
   private readonly llmTimeoutMs: number;
+  private readonly approval?: ToolContext["approval"];
+  private currentTurnId: string | null = null;
   private readonly flowGuard?: FlowGuardHook;
   /**
    * Event sink. Mutable on purpose: the host attaches a per-request handler
@@ -191,6 +194,7 @@ export class AgentSession {
     this.llmTimeoutMs = opts.llmTimeoutMs ?? 300_000;
     this.flowGuard = opts.flowGuard;
     this.onEvent = opts.onEvent;
+    this.approval = opts.approval;
 
     if (this.skills.index().length > 0 && !this.tools.get("invoke_skill")) {
       this.tools.register(buildInvokeSkillTool(this.skills, this.tools));
@@ -281,6 +285,7 @@ export class AgentSession {
       scriptEpisodeId?: string;
       surface?: WorkflowSurface;
       target?: { kind: string; id?: string } | null;
+      turnId?: string;
     } = {},
   ): Promise<string> {
     await this.stopMaintenance();
@@ -299,6 +304,7 @@ export class AgentSession {
     this.turnScriptEpisodeId = opts.scriptEpisodeId?.trim() || null;
     this.turnWorkflowRoute = this.resolveTurnWorkflowRoute(userText, opts);
     this.turnSignal = opts.signal;
+    this.currentTurnId = opts.turnId ?? `${this.sessionId}:${Date.now()}`;
     this.turnInvokedSkills.clear();
     this.turnFlowGuardRewrites.clear();
     this.messages.push({
@@ -393,6 +399,7 @@ export class AgentSession {
           const result = normalizeToolResult(
             await this.tools.execute(call.name, call.arguments, this.toolContext(), {
               toolCallId: call.id,
+              turnId: this.currentTurnId ?? undefined,
             }),
           );
           if (!isToolResultError(result)) successfulToolsThisTurn.add(call.name);
@@ -409,6 +416,13 @@ export class AgentSession {
             toolCallId: call.id,
             toolName: call.name,
           });
+
+          const approval = pendingApprovalFromResult(result);
+          if (approval) {
+            this.flushPendingInjections();
+            this.emit({ type: "approval", approval });
+            return "";
+          }
 
           const question = pendingQuestionFromResult(result, call.id);
           if (question) {
@@ -527,6 +541,7 @@ export class AgentSession {
       this.turnUserText = null;
       this.turnScriptEpisodeId = null;
       this.turnSignal = undefined;
+      this.currentTurnId = null;
       this.turnBudget = undefined;
       this.turnInvokedSkills.clear();
       this.turnFlowGuardRewrites.clear();
@@ -889,6 +904,7 @@ export class AgentSession {
     return {
       projectId: this.projectId,
       sessionId: this.sessionId,
+      approval: this.approval,
       state,
       enqueueInjection: (instructions, task, options, skill) => {
         this.pendingInjections.push({ instructions, task, options, skill });
@@ -913,6 +929,24 @@ export class AgentSession {
         );
       },
     };
+  }
+
+  /** Execute the exact persisted tool call after the Web host validates approval. */
+  async executeApprovedTool(
+    toolCallId: string,
+    turnId: string,
+    credential: import("./types.js").ToolApprovalCredential,
+  ): Promise<unknown> {
+    const call = [...this.messages]
+      .reverse()
+      .flatMap((message) => message.toolCalls ?? [])
+      .find((candidate) => candidate.id === toolCallId);
+    if (!call) return { error: { code: "approval_tool_call_missing", toolCallId } };
+    return this.tools.execute(call.name, call.arguments, this.toolContext(), {
+      toolCallId,
+      turnId,
+      approvalCredential: credential,
+    });
   }
 
   private emit(event: SessionEvent): void {
@@ -1095,6 +1129,26 @@ function pendingQuestionFromResult(result: unknown, callId: string): UserQuestio
   const text = (question as { question?: unknown }).question;
   if (typeof text !== "string" || !text.trim()) return null;
   return { id: callId, question: text, choices };
+}
+
+function pendingApprovalFromResult(result: unknown): ApprovalSessionEvent | null {
+  const parsed = typeof result === "string" ? safeJson(result) : result;
+  if (!parsed || typeof parsed !== "object") return null;
+  const approval = (parsed as { approval?: unknown }).approval;
+  if (!approval || typeof approval !== "object") return null;
+  const candidate = approval as Partial<ApprovalSessionEvent>;
+  if (
+    typeof candidate.requestId !== "string" ||
+    candidate.status !== "requested" ||
+    typeof candidate.projectId !== "string" ||
+    typeof candidate.sessionId !== "string" ||
+    typeof candidate.turnId !== "string" ||
+    typeof candidate.toolCallId !== "string" ||
+    typeof candidate.toolName !== "string"
+  ) {
+    return null;
+  }
+  return candidate as ApprovalSessionEvent;
 }
 
 function safeJson(text: string): unknown {

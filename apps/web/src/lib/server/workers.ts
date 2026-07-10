@@ -105,6 +105,7 @@ import {
   buildGenerationEnvelope,
   compileImageGenerationIntent,
 } from "./promptInjectionPolicy";
+import { hydrateProviderConfig } from "./secrets";
 import { skillSource } from "./skills";
 import { storeBytes, storeRemoteAsset } from "./storage";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
@@ -1398,7 +1399,12 @@ function resolveJobProvider(
   kind: "image" | "video" | "tts",
   modelRef?: string | null,
 ): ResolvedJobProvider {
-  const configs = db.select().from(providerConfigs).where(eq(providerConfigs.enabled, true)).all();
+  const configs = db
+    .select()
+    .from(providerConfigs)
+    .where(eq(providerConfigs.enabled, true))
+    .all()
+    .map(hydrateProviderConfig);
   const enabled = new Map(configs.map((c) => [c.providerId, c]));
 
   const candidates: ResolvedJobProvider[] = [];

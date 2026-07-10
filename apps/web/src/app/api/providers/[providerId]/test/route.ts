@@ -1,6 +1,7 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { providerPolicyFetch } from "@/lib/server/outboundPolicy";
+import { hydrateProviderConfig } from "@/lib/server/secrets";
 import { providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS, checkConnection } from "@markartland/providers";
 import { now } from "@markartland/shared";
@@ -26,7 +27,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ providerId: s
 
   const status = await checkConnection(
     def,
-    { ...config, lastTestAt: null, lastTestOk: null },
+    { ...hydrateProviderConfig(config), lastTestAt: null, lastTestOk: null },
     providerPolicyFetch,
   );
   db.update(providerConfigs)

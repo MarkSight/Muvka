@@ -28,6 +28,7 @@ import {
   anthropicSkillProviderOptions,
   resolveProviderSkillReference,
 } from "./providerReferences";
+import { hydrateProviderConfig } from "./secrets";
 import { type TelemetryStatus, telemetryOwner } from "./telemetry/telemetryOwner";
 import { recordTextUsage } from "./usage";
 
@@ -146,7 +147,11 @@ export function resolveTextModelCandidate(
 export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): ResolvedText {
   const configs = db.select().from(providerConfigs).where(eq(providerConfigs.enabled, true)).all();
   const match = resolveTextModelCandidate(
-    configs.map((config) => ({ ...config, lastTestAt: null, lastTestOk: null })),
+    configs.map((config) => ({
+      ...hydrateProviderConfig(config),
+      lastTestAt: null,
+      lastTestOk: null,
+    })),
     BUILTIN_PROVIDERS,
     modelName,
   );

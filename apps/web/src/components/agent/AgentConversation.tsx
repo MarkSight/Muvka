@@ -663,6 +663,7 @@ function ChatSession({
             recentSyncs={recentSyncs}
             toolErrorCodes={toolErrorCodes}
             toolTimings={toolTimings}
+            projectId={projectId}
           />
         ))}
         {thinking && (
@@ -840,6 +841,7 @@ function MessageView({
   recentSyncs,
   toolErrorCodes,
   toolTimings,
+  projectId,
 }: {
   message: UIMessage;
   isLast: boolean;
@@ -847,6 +849,7 @@ function MessageView({
   recentSyncs: RecentSyncEntry[];
   toolErrorCodes: Record<string, string>;
   toolTimings: Record<string, number>;
+  projectId: string;
 }) {
   if (message.role === "user") {
     const text = message.parts
@@ -919,7 +922,11 @@ function MessageView({
         if (group.part.type === AGENT_APPROVAL_DATA_PART_TYPE) {
           const approval = normalizeAgentApprovalDataPart(group.part);
           return approval ? (
-            <ApprovalCard key={`approval-${message.id}-${i}`} data={approval.data} />
+            <ApprovalCard
+              key={`approval-${message.id}-${i}`}
+              data={approval.data}
+              projectId={projectId}
+            />
           ) : null;
         }
         return (
@@ -1181,13 +1188,29 @@ function EffortPicker({ value, onChange }: { value: string; onChange: (next: str
   );
 }
 
-function ApprovalCard({ data }: { data: AgentApprovalUiData }) {
+function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectId: string }) {
   const { t } = useI18n();
-  const requested = data.status === "requested";
-  const isTerminal = data.status !== "requested";
-  const statusLabel = approvalStatusLabel(t, data.status);
+  const [localStatus, setLocalStatus] = useState<"approved" | "denied" | null>(null);
+  const status = localStatus ?? data.status;
+  const requested = status === "requested";
+  const isTerminal = status !== "requested";
+  const statusLabel = approvalStatusLabel(t, status);
   const [expanded, setExpanded] = useState(!isTerminal);
   const remaining = useApprovalCountdown(requested ? data.expiresAt : undefined);
+  const [submitting, setSubmitting] = useState(false);
+  const decide = async (decision: "approved" | "denied") => {
+    if (!requested || submitting) return;
+    setSubmitting(true);
+    try {
+      await api(`/api/projects/${projectId}/agent/approvals/${data.requestId}`, {
+        json: { decision },
+      });
+      setLocalStatus(decision);
+      window.setTimeout(() => window.location.reload(), 0);
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const terminalChip = isTerminal ? (
     <button
@@ -1197,9 +1220,9 @@ function ApprovalCard({ data }: { data: AgentApprovalUiData }) {
       data-approval-toggle="expand"
       aria-expanded={expanded}
     >
-      {data.status === "approved" && <span className="text-emerald-400">✓</span>}
-      {data.status === "denied" && <span className="text-red-400">✗</span>}
-      {(data.status === "expired" || data.status === "invalidated") && (
+      {status === "approved" && <span className="text-emerald-400">✓</span>}
+      {status === "denied" && <span className="text-red-400">✗</span>}
+      {(status === "expired" || status === "invalidated") && (
         <span className="text-zinc-500">⌛</span>
       )}
       <span className="font-mono">{data.toolName}</span>
@@ -1213,7 +1236,7 @@ function ApprovalCard({ data }: { data: AgentApprovalUiData }) {
     <div
       className="rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-sm"
       data-approval-request-id={data.requestId}
-      data-approval-status={data.status}
+      data-approval-status={status}
     >
       {isTerminal ? (
         <div className="flex items-center gap-2">
@@ -1252,7 +1275,8 @@ function ApprovalCard({ data }: { data: AgentApprovalUiData }) {
               type="button"
               data-approval-action="approve"
               data-approval-value={approvalActionValue(data, "approve")}
-              disabled={!requested}
+              disabled={!requested || submitting || localStatus !== null}
+              onClick={() => void decide("approved")}
               className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-xs text-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {t.approvalApprove}
@@ -1261,7 +1285,8 @@ function ApprovalCard({ data }: { data: AgentApprovalUiData }) {
               type="button"
               data-approval-action="deny"
               data-approval-value={approvalActionValue(data, "deny")}
-              disabled={!requested}
+              disabled={!requested || submitting || localStatus !== null}
+              onClick={() => void decide("denied")}
               className="rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-xs text-red-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {t.approvalDeny}

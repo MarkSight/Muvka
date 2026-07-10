@@ -5,6 +5,12 @@ import { DEFAULT_RESOLUTION } from "./projectOptions.js";
 /** Unified host-side ceiling for text context and generated output. */
 export const TEXT_GENERATION_TOKEN_LIMIT = 256 * 1024;
 
+/** Host-enforced resource ceilings shared by routes, storage and provider adapters. */
+export const MAX_AGENT_ATTACHMENTS = 8;
+export const MAX_AGENT_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+export const MAX_REFERENCE_MEDIA_BYTES = 100 * 1024 * 1024;
+export const MAX_GENERATED_MEDIA_BYTES = 512 * 1024 * 1024;
+
 /**
  * Provider configs are fully declarative and validated against this closed
  * schema. There is no vendor-supplied executable code: the `transport` field

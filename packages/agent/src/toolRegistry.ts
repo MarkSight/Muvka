@@ -97,7 +97,7 @@ export class ToolRegistry {
     }
     const parsed = tool.parameters.safeParse(args);
     if (!parsed.success) return invalidToolArgumentsResult(name, args, parsed.error, tool);
-    const approvalError = validateApprovalBeforeExecute(tool, parsed.data, ctx, options);
+    const approvalError = await validateApprovalBeforeExecute(tool, parsed.data, ctx, options);
     if (approvalError) return approvalError;
     const minimizedCtx = minimizeToolContext(tool, ctx);
     if ("error" in minimizedCtx) return minimizedCtx;
@@ -133,12 +133,12 @@ export function createToolApprovalCredential(
   };
 }
 
-function validateApprovalBeforeExecute(
+async function validateApprovalBeforeExecute(
   tool: ToolDef<any>,
   parsedArgs: unknown,
   ctx: ToolContext,
   options: ToolExecutionOptions,
-): unknown | undefined {
+): Promise<unknown | undefined> {
   if (!tool.approval) return undefined;
   const approvalRequired =
     typeof tool.approval.required === "function"
@@ -152,6 +152,19 @@ function validateApprovalBeforeExecute(
   const argsHash = toolApprovalArgsHash(parsedArgs);
 
   if (!credential || !hmacSecret || !toolCallId || !turnId) {
+    if (ctx.approval?.request && toolCallId && turnId) {
+      const approval = await ctx.approval.request({
+        projectId: ctx.projectId,
+        sessionId: ctx.sessionId,
+        turnId,
+        toolCallId,
+        toolName: tool.name,
+        toolArgs: parsedArgs as Record<string, unknown>,
+        toolArgsHash: argsHash,
+        policyVersion: tool.approval.policyVersion,
+      });
+      return { ...approvalError(APPROVAL_ERROR_CODES.required, tool.name), approval };
+    }
     return approvalError(APPROVAL_ERROR_CODES.required, tool.name);
   }
   if (credential.status === "denied") return approvalError(APPROVAL_ERROR_CODES.denied, tool.name);
@@ -205,7 +218,7 @@ function validateApprovalBeforeExecute(
 function approvalError(
   code: (typeof APPROVAL_ERROR_CODES)[keyof typeof APPROVAL_ERROR_CODES],
   tool: string,
-): unknown {
+): { error: { code: string; tool: string } } {
   return { error: { code, tool } };
 }
 
@@ -438,7 +451,6 @@ export function buildCoreTools(): ToolDef<any>[] {
         scriptEpisodeId: z.string(),
         rows: z.array(StoryboardRowInputSchema).min(1),
       }),
-      approval: { required: true, policyVersion: "security-dangerous-v1" },
       execute: (args, ctx) =>
         ctx.state.write(
           "storyboards",

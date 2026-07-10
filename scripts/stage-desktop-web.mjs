@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolvePnpmCommand } from "./markartland.mjs";
+import { securityHeadersConfig } from "./security-headers.mjs";
 
 // 把 Next.js web 应用打包成自洽运行时，放进 apps/desktop/web，由 electron-builder
 // 的 extraResources 拷进安装包的 Contents/Resources/web。
@@ -168,6 +169,9 @@ writeFileSync(
   join(STAGE_DIR, "next.config.mjs"),
   `/** @type {import('next').NextConfig} */
 const nextConfig = {
+  async headers() {
+    return ${JSON.stringify(securityHeadersConfig())};
+  },
   serverExternalPackages: [
     "better-sqlite3",
     "@markartland/shared",

@@ -12,8 +12,10 @@ import {
   project,
 } from "@markartland/providers";
 import { type GenerationIntent, calculateVideoDimensions } from "@markartland/shared";
+import { MAX_REFERENCE_MEDIA_BYTES } from "@markartland/shared";
 import { resolveTrustedLocalFile } from "./localRefPolicy";
 import { fetchWithOutboundPolicy } from "./outboundPolicy";
+import { readResponseBytes } from "./resourceBudget";
 
 /**
  * ComfyUI transport — the Node-only half (fs + multipart upload + HTTP). Drives
@@ -146,7 +148,11 @@ async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name:
     }
     if (!res.ok) throw new Error(`Could not fetch reference image (${res.status})`);
     const name = basename(new URL(pathOrUrl).pathname) || "ref.png";
-    return { bytes: await res.arrayBuffer(), name };
+    const bytes = await readResponseBytes(res, MAX_REFERENCE_MEDIA_BYTES, "reference_media");
+    return {
+      bytes: Uint8Array.from(bytes).buffer,
+      name,
+    };
   }
   const fullPath = resolveTrustedLocalFile(pathOrUrl);
   const buf = await readFile(fullPath);

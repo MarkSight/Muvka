@@ -60,6 +60,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   }
 
   const type = CONTENT_TYPES[extname(full).toLowerCase()] ?? "application/octet-stream";
+  const activeContent = type === "image/svg+xml";
+  const responseType = activeContent ? "application/octet-stream" : type;
+  const isolationHeaders: Record<string, string> = activeContent
+    ? {
+        "Content-Disposition": `attachment; filename="${encodeURIComponent(full.split(sep).at(-1) ?? "media.svg")}"`,
+        "Content-Security-Policy": "sandbox; default-src 'none'",
+        "X-Content-Type-Options": "nosniff",
+      }
+    : {};
   const size = stat.size;
   // Cheap validator keyed to size+mtime: regeneration changes both, so a
   // matching ETag means the bytes are unchanged and we can answer 304 without
@@ -77,7 +86,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   if (size === 0) {
     return new NextResponse(null, {
       status: 200,
-      headers: { "Content-Type": type, "Content-Length": "0", ETag: etag },
+      headers: {
+        "Content-Type": responseType,
+        "Content-Length": "0",
+        ETag: etag,
+        ...isolationHeaders,
+      },
     });
   }
 
@@ -101,12 +115,13 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
     return new NextResponse(toBody(start, end), {
       status: 206,
       headers: {
-        "Content-Type": type,
+        "Content-Type": responseType,
         "Content-Length": String(end - start + 1),
         "Content-Range": `bytes ${start}-${end}/${size}`,
         "Accept-Ranges": "bytes",
         "Cache-Control": cacheControl,
         ETag: etag,
+        ...isolationHeaders,
       },
     });
   }
@@ -114,11 +129,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   return new NextResponse(toBody(0, size - 1), {
     status: 200,
     headers: {
-      "Content-Type": type,
+      "Content-Type": responseType,
       "Content-Length": String(size),
       "Accept-Ranges": "bytes",
       "Cache-Control": cacheControl,
       ETag: etag,
+      ...isolationHeaders,
     },
   });
 }

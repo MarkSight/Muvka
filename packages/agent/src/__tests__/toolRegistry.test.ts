@@ -397,10 +397,7 @@ describe("ToolRegistry catalog", () => {
     await expect(tools.execute("cancel_all_tasks", {}, context())).resolves.toEqual({
       error: { code: "approval_required", tool: "cancel_all_tasks" },
     });
-    expect(tools.get("write_storyboard_rows")?.approval).toMatchObject({
-      required: true,
-      policyVersion: "security-dangerous-v1",
-    });
+    expect(tools.get("write_storyboard_rows")?.approval).toBeUndefined();
   });
 
   it("executes an approval-required tool only with a matching approved credential", async () => {
@@ -414,6 +411,41 @@ describe("ToolRegistry catalog", () => {
       }),
     ).resolves.toEqual({ ok: true });
     expect(calls).toEqual([APPROVAL_ARGS]);
+  });
+
+  it("creates a bound pending approval without executing side effects", async () => {
+    const calls: unknown[] = [];
+    const requested: unknown[] = [];
+    const ctx: ToolContext = {
+      ...approvalContext(),
+      approval: {
+        hmacSecret: APPROVAL_SECRET,
+        request: async (input) => {
+          requested.push(input);
+          return {
+            requestId: "approval-pending",
+            status: "requested",
+            projectId: input.projectId,
+            sessionId: input.sessionId,
+            turnId: input.turnId,
+            toolCallId: input.toolCallId,
+            toolName: input.toolName,
+          };
+        },
+      },
+    };
+
+    await expect(
+      approvalRegistry(calls).execute("approved_write", APPROVAL_ARGS, ctx, {
+        toolCallId: "call-1",
+        turnId: "turn-1",
+      }),
+    ).resolves.toMatchObject({
+      error: { code: "approval_required" },
+      approval: { requestId: "approval-pending", status: "requested" },
+    });
+    expect(calls).toEqual([]);
+    expect(requested).toHaveLength(1);
   });
 
   it("rejects denied and invalidated approval credentials before executing", async () => {

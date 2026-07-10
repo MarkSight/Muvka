@@ -208,8 +208,8 @@ describe("migrateRemoteMediaToStorage", () => {
     const result = migrateStoredFileRefsToDataRoot(db);
 
     expect(result.quarantined).toBe(1);
-    expect(db.select().from(assets).where(eq(assets.id, "ast_escape")).get()?.referenceImagePath).toBe(
-      null,
-    );
+    expect(
+      db.select().from(assets).where(eq(assets.id, "ast_escape")).get()?.referenceImagePath,
+    ).toBe(null);
   });
 });

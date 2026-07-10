@@ -183,9 +183,11 @@ describe("core tools", () => {
         { kind: "assets", action: "delete", data: { ids: ["ast_1"] } },
         toolContext(state),
       ),
-    ).resolves.toEqual({ ok: true });
+    ).resolves.toEqual({
+      error: { code: "approval_required", tool: "write_project_state" },
+    });
 
-    expect(calls).toEqual([{ kind: "assets", data: { ids: ["ast_1"] }, action: "delete" }]);
+    expect(calls).toEqual([]);
   });
 
   it("lets the agent cancel one task or all unfinished tasks", async () => {
@@ -209,9 +211,9 @@ describe("core tools", () => {
       registry.execute("cancel_task", { taskId: "tsk_1" }, toolContext(state)),
     ).resolves.toEqual({ taskId: "tsk_1", state: "cancelled" });
     await expect(registry.execute("cancel_all_tasks", {}, toolContext(state))).resolves.toEqual({
-      cancelled: 2,
+      error: { code: "approval_required", tool: "cancel_all_tasks" },
     });
-    expect(calls).toEqual(["one:tsk_1", "all"]);
+    expect(calls).toEqual(["one:tsk_1"]);
   });
 });
 

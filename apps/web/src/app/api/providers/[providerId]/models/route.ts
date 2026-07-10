@@ -2,6 +2,7 @@ import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { cachedModelDiscovery, modelDiscoveryCacheKey } from "@/lib/server/modelDiscoveryCache";
 import { providerPolicyFetch } from "@/lib/server/outboundPolicy";
+import { hydrateProviderConfig } from "@/lib/server/secrets";
 import { providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS, discoverProviderModels } from "@markartland/providers";
 import { ModelKind } from "@markartland/shared";
@@ -27,7 +28,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ providerId: str
     .from(providerConfigs)
     .where(eq(providerConfigs.providerId, providerId))
     .get();
-  const providerConfig = config ? { ...config, lastTestAt: null, lastTestOk: null } : null;
+  const providerConfig = config
+    ? { ...hydrateProviderConfig(config), lastTestAt: null, lastTestOk: null }
+    : null;
   const models = await cachedModelDiscovery(
     db,
     modelDiscoveryCacheKey(def, providerConfig, kind.data),

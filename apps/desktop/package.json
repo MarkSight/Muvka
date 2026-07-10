@@ -10,6 +10,7 @@
     "dev": "node ../../scripts/run-electron.mjs dist/main.js",
     "stage-web": "node ../../scripts/stage-desktop-web.mjs",
     "package": "pnpm build && pnpm stage-web && electron-builder --dir",
+    "security:probe": "node ../../scripts/desktop-security-probe.mjs",
     "package:mac": "pnpm build && pnpm stage-web && electron-builder --mac",
     "package:win": "pnpm build && pnpm stage-web && electron-builder --win"
   },

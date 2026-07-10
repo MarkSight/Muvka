@@ -1,5 +1,6 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
+import { maskedProviderInputValues } from "@/lib/server/secrets";
 import { providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { NextResponse } from "next/server";
@@ -12,7 +13,7 @@ export async function GET() {
   // Never leak secret input values to the client; only report which are set.
   const safeConfigs = configs.map((c) => ({
     ...c,
-    inputValues: Object.fromEntries(Object.keys(c.inputValues).map((k) => [k, "•••"])),
+    inputValues: maskedProviderInputValues(c),
     setKeys: Object.keys(c.inputValues),
   }));
   return NextResponse.json({ providers: BUILTIN_PROVIDERS, configs: safeConfigs });

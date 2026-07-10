@@ -219,7 +219,9 @@ export function migrateStoredFileRefsToDataRoot(db: MarkArtLandDb): MigrationRes
   }
 
   for (const row of db.select().from(imageFlows).all()) {
-    const normalized = row.referenceImagePaths.map((value) => normalizeStringRefForMigration(value));
+    const normalized = row.referenceImagePaths.map((value) =>
+      normalizeStringRefForMigration(value),
+    );
     const next = normalized.flatMap((result) => (result.value ? [result.value] : []));
     if (JSON.stringify(next) === JSON.stringify(row.referenceImagePaths)) continue;
     try {

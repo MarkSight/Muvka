@@ -48,7 +48,7 @@ describe("AuditOwner trace lifecycle", () => {
 });
 
 describe("truncation & failure never lose data", () => {
-  it("flags truncation and preserves the produced output text", () => {
+  it("flags truncation and stores only a verifiable output summary", () => {
     const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
     owner.event(
       "model_call",
@@ -60,12 +60,14 @@ describe("truncation & failure never lose data", () => {
     expect(owner.getTrace(trace.id)?.truncated).toBe(true);
     expect(owner.getTrace(trace.id)?.status).toBe("failed");
     const modelCall = owner.getEvents(trace.id).find((e) => e.category === "model_call");
-    expect((modelCall?.payload as Record<string, unknown>)?.outputText).toBe(
-      "partial answer before cutoff",
-    );
+    expect((modelCall?.payload as Record<string, any>)?.outputText).toMatchObject({
+      redacted: true,
+      bytes: expect.any(Number),
+      sha256: expect.any(String),
+    });
   });
 
-  it("captures streamed deltas in full even when the turn fails mid-stream", () => {
+  it("captures a streamed-text digest even when the turn fails mid-stream", () => {
     const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
     const { listener, finalizeStreamedText } = createAuditTurnListener(owner, trace);
     listener({ type: "assistant_delta", text: "Once " });
@@ -78,7 +80,10 @@ describe("truncation & failure never lose data", () => {
     const finalText = owner.getEvents(trace.id).find((e) => e.category === "assistant_text") as
       | Record<string, unknown>
       | undefined;
-    expect((finalText?.payload as Record<string, unknown>)?.text).toBe("Once upon a time");
+    expect((finalText?.payload as Record<string, any>)?.text).toMatchObject({
+      redacted: true,
+      sha256: expect.any(String),
+    });
     expect((finalText?.payload as Record<string, unknown>)?.streamed).toBe(true);
   });
 });
@@ -127,8 +132,8 @@ describe("model lifecycle audit events", () => {
   });
 });
 
-describe("tool results are stored in full (not the transcript's truncated copy)", () => {
-  it("keeps a >2000 char tool result intact", () => {
+describe("tool result audit policy", () => {
+  it("stores a bounded digest instead of a large tool result", () => {
     const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
     const { listener } = createAuditTurnListener(owner, trace);
     const big = "x".repeat(5000);
@@ -136,7 +141,68 @@ describe("tool results are stored in full (not the transcript's truncated copy)"
     owner.closeTrace(trace, { status: "completed" });
 
     const toolResult = owner.getEvents(trace.id).find((e) => e.category === "tool_result");
-    expect((toolResult?.payload as Record<string, unknown>)?.result).toBe(big);
+    expect((toolResult?.payload as Record<string, any>)?.result).toMatchObject({
+      redacted: true,
+      bytes: 5002,
+      sha256: expect.any(String),
+    });
+  });
+});
+
+describe("redaction and retention", () => {
+  it("removes credentials, cookies, prompts and reasoning from persisted payloads", () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
+    owner.event(
+      "model_call",
+      {
+        apiKey: "secret-value",
+        cookie: "session=value",
+        prompt: "private prompt",
+        reasoning: "private chain",
+        status: "completed",
+      },
+      { trace },
+    );
+    owner.closeTrace(trace, { status: "completed" });
+
+    const serialized = JSON.stringify(owner.getEvents(trace.id));
+    expect(serialized).not.toContain("secret-value");
+    expect(serialized).not.toContain("session=value");
+    expect(serialized).not.toContain("private prompt");
+    expect(serialized).not.toContain("private chain");
+    expect(serialized).toContain("audit-redaction-v1");
+  });
+
+  it("deletes expired rows in bounded idempotent batches", () => {
+    const expiring = createAuditOwner({
+      dbPath: join(dir, "expiring.db"),
+      sync: true,
+      retentionMs: 1,
+      cleanupBatch: 100,
+    });
+    const trace = expiring.openTrace({ kind: "chat_turn", projectId: "p1" });
+    expiring.closeTrace(trace, { status: "completed" });
+    expect(expiring.cleanupExpired(Date.now() + 1000)).toMatchObject({
+      events: 2,
+      traces: 1,
+    });
+    expect(expiring.cleanupExpired(Date.now() + 1000)).toEqual({ events: 0, traces: 0 });
+    expiring.close();
+  });
+
+  it("keeps an expired trace until every bounded event batch is removed", () => {
+    const expiring = createAuditOwner({
+      dbPath: join(dir, "expiring-small-batch.db"),
+      sync: true,
+      retentionMs: 1,
+      cleanupBatch: 1,
+    });
+    const trace = expiring.openTrace({ kind: "chat_turn", projectId: "p1" });
+    expiring.closeTrace(trace, { status: "completed" });
+
+    expect(expiring.cleanupExpired(Date.now() + 1000)).toEqual({ events: 1, traces: 0 });
+    expect(expiring.cleanupExpired(Date.now() + 1000)).toEqual({ events: 1, traces: 1 });
+    expiring.close();
   });
 });
 
@@ -171,7 +237,7 @@ describe("FlowGuard audit events", () => {
     owner.closeTrace(trace, { status: "completed" });
 
     const event = owner.getEvents(trace.id).find((item) => item.category === "guard_rewrite");
-    expect(event?.payload).toEqual({
+    expect(event?.payload).toMatchObject({
       matchedRules: ["agent.storyboard_table"],
       code: null,
       reasons: ["missing required skill: one of storyboard-table"],
@@ -244,7 +310,10 @@ describe("AsyncLocalStorage attribution", () => {
     });
     owner.closeTrace(trace, { status: "completed" });
     const call = owner.getEvents(trace.id).find((e) => e.category === "model_call");
-    expect((call?.payload as Record<string, unknown>)?.outputText).toBe("ambient");
+    expect((call?.payload as Record<string, any>)?.outputText).toMatchObject({
+      redacted: true,
+      sha256: expect.any(String),
+    });
     expect(owner.getTrace(trace.id)?.rounds).toBe(1);
   });
 });

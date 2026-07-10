@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { dataPath } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
@@ -71,6 +71,8 @@ export interface TelemetryOwnerOptions {
   mode?: TelemetryMode;
   sync?: boolean;
   sinks?: TelemetrySink[];
+  retentionMs?: number;
+  cleanupBatch?: number;
 }
 
 const DEFAULT_LIMIT = 50;
@@ -82,6 +84,8 @@ export class TelemetryOwner {
   private readonly maxQueue: number;
   private readonly sync: boolean;
   private readonly sinks: TelemetrySink[];
+  private readonly retentionMs: number;
+  private readonly cleanupBatch: number;
   private mode: TelemetryMode;
   private db: Database.Database | null = null;
   private dbBroken = false;
@@ -97,6 +101,8 @@ export class TelemetryOwner {
     this.maxQueue = options.maxQueue ?? 50_000;
     this.sync = options.sync ?? false;
     this.sinks = options.sinks ?? [];
+    this.retentionMs = options.retentionMs ?? 30 * 24 * 60 * 60 * 1000;
+    this.cleanupBatch = options.cleanupBatch ?? 1_000;
   }
 
   recordModelCall(input: ModelTelemetryInput): void {
@@ -157,6 +163,17 @@ export class TelemetryOwner {
     return this.dropped;
   }
 
+  cleanupExpired(at = now()): number {
+    const db = this.connect();
+    if (!db) return 0;
+    this.flush();
+    return db
+      .prepare(
+        "DELETE FROM ai_telemetry_events WHERE id IN (SELECT id FROM ai_telemetry_events WHERE expires_at <= ? LIMIT ?)",
+      )
+      .run(at, this.cleanupBatch).changes;
+  }
+
   currentMode(): TelemetryMode {
     return this.mode;
   }
@@ -169,7 +186,7 @@ export class TelemetryOwner {
     this.queue = [];
     try {
       const tx = db.transaction((items: TelemetryEvent[]) => {
-        for (const event of items) this.insertEvent.run(encodeEvent(event));
+        for (const event of items) this.insertEvent.run(encodeEvent(event, this.retentionMs));
       });
       tx(batch);
     } catch (error) {
@@ -213,22 +230,33 @@ export class TelemetryOwner {
     if (this.db) return this.db;
     if (this.dbBroken) return null;
     try {
-      if (this.dbPath !== ":memory:") mkdirSync(dirname(this.dbPath), { recursive: true });
+      if (this.dbPath !== ":memory:") {
+        mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
+      }
       const db = new Database(this.dbPath);
+      if (this.dbPath !== ":memory:" && process.platform !== "win32") {
+        chmodSync(this.dbPath, 0o600);
+      }
       db.pragma("journal_mode = WAL");
       db.pragma("busy_timeout = 3000");
       db.exec(SCHEMA_SQL);
+      const columns = db.prepare("PRAGMA table_info(ai_telemetry_events)").all() as Array<{
+        name: string;
+      }>;
+      if (!columns.some((entry) => entry.name === "expires_at")) {
+        db.exec("ALTER TABLE ai_telemetry_events ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0");
+      }
       this.insertEvent = db.prepare(
         `INSERT INTO ai_telemetry_events (
           id, ts, project_id, session_id, task_id, trace_id, source, provider_id, model, purpose,
           status, duration_ms, time_to_first_output_ms, output_tokens_per_second,
           prompt_tokens, completion_tokens, cache_read_tokens, cache_write_tokens,
-          finish_reason, error_code, tool_count, max_output_tokens, timeout_ms, payload
+          finish_reason, error_code, tool_count, max_output_tokens, timeout_ms, payload, expires_at
         ) VALUES (
           @id, @ts, @projectId, @sessionId, @taskId, @traceId, @source, @providerId, @model, @purpose,
           @status, @durationMs, @timeToFirstOutputMs, @outputTokensPerSecond,
           @promptTokens, @completionTokens, @cacheReadTokens, @cacheWriteTokens,
-          @finishReason, @errorCode, @toolCount, @maxOutputTokens, @timeoutMs, @payload
+          @finishReason, @errorCode, @toolCount, @maxOutputTokens, @timeoutMs, @payload, @expiresAt
         )`,
       );
       this.db = db;
@@ -267,7 +295,8 @@ CREATE TABLE IF NOT EXISTS ai_telemetry_events (
   tool_count INTEGER NOT NULL DEFAULT 0,
   max_output_tokens INTEGER NOT NULL DEFAULT 0,
   timeout_ms INTEGER NOT NULL DEFAULT 0,
-  payload TEXT NOT NULL DEFAULT '{}'
+  payload TEXT NOT NULL DEFAULT '{}',
+  expires_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ai_telemetry_project_idx ON ai_telemetry_events(project_id, ts);
 CREATE INDEX IF NOT EXISTS ai_telemetry_trace_idx ON ai_telemetry_events(trace_id);
@@ -310,10 +339,11 @@ function normalizeEvent(input: ModelTelemetryInput): TelemetryEvent {
   };
 }
 
-function encodeEvent(event: TelemetryEvent): Record<string, unknown> {
+function encodeEvent(event: TelemetryEvent, retentionMs: number): Record<string, unknown> {
   return {
     ...event,
     payload: JSON.stringify(event.payload),
+    expiresAt: event.ts + retentionMs,
   };
 }
 
@@ -375,7 +405,22 @@ function sanitizePayload(payload: Record<string, unknown> | undefined): Record<s
   if (!payload) return {};
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(payload)) {
-    if (["input", "inputs", "prompt", "prompts", "output", "outputs", "text"].includes(key)) {
+    if (
+      /(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|credential)/i.test(key) ||
+      [
+        "input",
+        "inputs",
+        "prompt",
+        "prompts",
+        "output",
+        "outputs",
+        "text",
+        "reasoning",
+        "messages",
+        "arguments",
+        "result",
+      ].includes(key)
+    ) {
       continue;
     }
     if (typeof value === "string") out[key] = value.slice(0, 512);

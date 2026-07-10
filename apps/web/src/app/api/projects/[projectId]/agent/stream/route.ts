@@ -29,6 +29,8 @@ import { requireProject } from "@/lib/server/guard";
 import { defaultTextModelName, resolveTextModelCandidate } from "@/lib/server/llm";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
 import { resolveProviderFileReference } from "@/lib/server/providerReferences";
+import { ResourceBudgetError, decodeBase64WithinBudget } from "@/lib/server/resourceBudget";
+import { hydrateProviderConfig } from "@/lib/server/secrets";
 import { listSkills } from "@/lib/server/skills";
 import {
   type AgentMessageFile,
@@ -39,6 +41,7 @@ import {
 import { dataPath, providerConfigs, toDataRef } from "@markartland/db";
 import type { MarkArtLandDb } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
+import { MAX_AGENT_ATTACHMENTS, MAX_AGENT_ATTACHMENT_BYTES } from "@markartland/shared";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -58,11 +61,14 @@ const Attachment = z.object({
  */
 const IncomingMessage = z.object({
   role: z.string(),
-  parts: z.array(z.object({ type: z.string() }).passthrough()).default([]),
+  parts: z
+    .array(z.object({ type: z.string() }).passthrough())
+    .max(64)
+    .default([]),
 });
 
 const Body = z.object({
-  messages: z.array(IncomingMessage).min(1),
+  messages: z.array(IncomingMessage).min(1).max(100),
   /** per-conversation text-model override (encoded "provider::model"); when absent the single global default is used */
   model: z.string().nullable().optional(),
   /** per-turn reasoning effort override; provider-default clears it */
@@ -128,6 +134,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const last = [...parsed.data.messages].reverse().find((m) => m.role === "user");
   const lastText = last ? messageText(last.parts) : "";
   const lastAttachments = last ? messageAttachments(last.parts) : [];
+  if (lastAttachments.length > MAX_AGENT_ATTACHMENTS) {
+    return NextResponse.json({ error: "too_many_attachments" }, { status: 413 });
+  }
   if (!lastText.trim() && lastAttachments.length === 0) {
     return NextResponse.json({ error: "empty_message" }, { status: 400 });
   }
@@ -143,13 +152,22 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!effectiveModel) {
     return NextResponse.json({ error: "model_not_configured", kind: "text" }, { status: 409 });
   }
-  const { text, transcriptAttachments, agentFiles } = await buildAgentMessage(
-    db,
-    projectId,
-    lastText,
-    lastAttachments,
-    effectiveModel,
-  );
+  let builtMessage: Awaited<ReturnType<typeof buildAgentMessage>>;
+  try {
+    builtMessage = await buildAgentMessage(
+      db,
+      projectId,
+      lastText,
+      lastAttachments,
+      effectiveModel,
+    );
+  } catch (error) {
+    if (error instanceof ResourceBudgetError) {
+      return NextResponse.json({ error: error.code, resource: error.resource }, { status: 413 });
+    }
+    throw error;
+  }
+  const { text, transcriptAttachments, agentFiles } = builtMessage;
   const projectContext = buildProjectAgentTurnContext(db, projectId, parsed.data.context);
 
   let agentRuntime: ReturnType<typeof getAgentSession>;
@@ -317,6 +335,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
             effort: parsed.data.effort,
             surface: workflowSurfaceFromStage(parsed.data.context?.stage),
             scriptEpisodeId: parsed.data.context?.scriptEpisodeId,
+            turnId: `${session.sessionId}:${activeTurn.startedAt}`,
           }),
         );
         persistTurn();
@@ -567,7 +586,12 @@ async function buildAgentMessage(
       let storedUrl = att.url;
       if (dataUrl?.[2]) {
         const path = join(dir, `${Date.now()}-${name}`);
-        writeFileSync(path, Buffer.from(dataUrl[2], "base64"));
+        const bytes = decodeBase64WithinBudget(
+          dataUrl[2],
+          MAX_AGENT_ATTACHMENT_BYTES,
+          "agent_attachment",
+        );
+        writeFileSync(path, bytes, { mode: 0o600 });
         storedUrl = toDataRef(path);
         lines.push(`- ${name} (${kind}) saved at: ${storedUrl}`);
       } else {
@@ -594,7 +618,11 @@ function resolveProviderReferenceModel(db: MarkArtLandDb, modelRef: string | und
     .from(providerConfigs)
     .where(eq(providerConfigs.enabled, true))
     .all()
-    .map((config) => ({ ...config, lastTestAt: null, lastTestOk: null }));
+    .map((config) => ({
+      ...hydrateProviderConfig(config),
+      lastTestAt: null,
+      lastTestOk: null,
+    }));
   return resolveTextModelCandidate(configs, BUILTIN_PROVIDERS, modelRef);
 }
 

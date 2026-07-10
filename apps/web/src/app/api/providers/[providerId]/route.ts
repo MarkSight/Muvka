@@ -1,6 +1,7 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { repairInvalidDefaultModelBindings } from "@/lib/server/defaultModels";
+import { sealProviderInputValues } from "@/lib/server/secrets";
 import { providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { newId, providerInputValuesSchema } from "@markartland/shared";
@@ -41,12 +42,18 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
     .get();
 
   if (existing) {
+    const inputValues = parsed.data.inputValues
+      ? sealProviderInputValues({
+          configId: existing.id,
+          def: provider,
+          existing: existing.inputValues,
+          submitted: parsed.data.inputValues,
+        })
+      : undefined;
     db.update(providerConfigs)
       .set({
         ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {}),
-        ...(parsed.data.inputValues
-          ? { inputValues: { ...existing.inputValues, ...parsed.data.inputValues } }
-          : {}),
+        ...(inputValues ? { inputValues } : {}),
         ...(parsed.data.enabledModels ? { enabledModels: parsed.data.enabledModels } : {}),
         ...(parsed.data.concurrency !== undefined ? { concurrency: parsed.data.concurrency } : {}),
         ...(parsed.data.rateLimitPerMin !== undefined
@@ -56,12 +63,19 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
       .where(eq(providerConfigs.id, existing.id))
       .run();
   } else {
+    const id = newId("pcf");
     db.insert(providerConfigs)
       .values({
-        id: newId("pcf"),
+        id,
         providerId,
         enabled: parsed.data.enabled ?? false,
-        inputValues: parsed.data.inputValues ?? {},
+        inputValues: parsed.data.inputValues
+          ? sealProviderInputValues({
+              configId: id,
+              def: provider,
+              submitted: parsed.data.inputValues,
+            })
+          : {},
         enabledModels: parsed.data.enabledModels ?? [],
         concurrency: parsed.data.concurrency ?? null,
         rateLimitPerMin: parsed.data.rateLimitPerMin ?? null,

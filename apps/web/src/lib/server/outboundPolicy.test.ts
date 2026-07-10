@@ -3,6 +3,7 @@ import {
   type OutboundPolicyError,
   assertSafeOutboundUrl,
   fetchWithOutboundPolicy,
+  resolveSafeOutboundTarget,
 } from "./outboundPolicy";
 
 const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
@@ -43,5 +44,20 @@ describe("outbound URL policy", () => {
       }),
     ).rejects.toMatchObject({ code: "url_forbidden" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("pins remote media to the same public address that passed policy validation", async () => {
+    await expect(
+      resolveSafeOutboundTarget("https://public.example/media", "remote_media", publicLookup),
+    ).resolves.toMatchObject({
+      url: expect.any(URL),
+      pinnedAddress: { address: "93.184.216.34", family: 4 },
+    });
+    await expect(
+      resolveSafeOutboundTarget("https://mixed.example/media", "remote_media", async () => [
+        { address: "93.184.216.34", family: 4 },
+        { address: "127.0.0.1", family: 4 },
+      ]),
+    ).rejects.toMatchObject({ code: "url_forbidden" });
   });
 });

@@ -82,10 +82,10 @@ describe("AgentConversation approval message parts", () => {
     );
 
     expect(source).toContain("function ApprovalCard");
-    expect(source).toContain("data-approval-status={data.status}");
+    expect(source).toContain("data-approval-status={status}");
     expect(source).toContain('data-approval-action="approve"');
     expect(source).toContain('data-approval-action="deny"');
-    expect(source).toContain("disabled={!requested}");
+    expect(source).toContain("disabled={!requested || submitting || localStatus !== null}");
     expect(source).toContain("approvalStatusInvalidated");
   });
 

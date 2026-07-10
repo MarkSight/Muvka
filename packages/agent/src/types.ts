@@ -135,6 +135,16 @@ export interface ToolApprovalContext {
   hmacSecret?: string;
   credential?: ToolApprovalCredential;
   now?: () => Date;
+  request?: (input: {
+    projectId: string;
+    sessionId: string;
+    turnId: string;
+    toolCallId: string;
+    toolName: string;
+    toolArgs: Record<string, unknown>;
+    toolArgsHash: string;
+    policyVersion: string;
+  }) => Promise<ApprovalSessionEvent>;
 }
 
 export interface ToolExecutionOptions {

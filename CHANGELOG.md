@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-07-10
+
+- Fixed 完成项目安全边界全量加固：首管理员与系统级权限、可撤销不透明会话、Host/Origin/JSON/限流、Data Root 文件策略、技能 shadow、SSRF/重定向策略、附件与远程响应预算、危险 Agent 工具 durable approval、audit/telemetry 脱敏保留期、provider secret owner、Web 安全头与 SVG 隔离、桌面导航/权限和正式包探针统一落地；新增组合安全门禁并通过根级 lint/typecheck/test/build 与真实桌面目录打包。设计见 `docs/designs/2026-07-10-项目安全审计与修复规划.md`，复盘见 `docs/fixlog/20260710-项目安全边界全量加固.md`。
+
 ## 2026-07-07
 
 - Improved 工作流任务创建开始消费对象化场景绑定：新增共享解析 helper，按 `stageGraph`、`capabilityBindings`、任务类型、对象类型和 provider kind 找到对应节点，并把 `workflowNodeId`/`workflowReviewGateId` 写入 Agent 通用任务、创作文档生成任务和视频轨道生成任务 payload。为保护旧漫画对象链，未命中绑定时保持原任务创建行为；需要强约束的入口可显式启用 `strict` 并得到 `workflow_task_unbound`。
