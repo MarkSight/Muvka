@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
@@ -15,5 +16,63 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
       `Migrations folder not found at ${folder}. Run \`pnpm --filter @markartland/db generate\` first.`,
     );
   }
+  reconcileLegacyMigrations(db, folder);
   migrate(db, { migrationsFolder: folder });
+}
+
+interface JournalEntry {
+  idx: number;
+  tag: string;
+  when: number;
+}
+
+interface DrizzleJournal {
+  entries: JournalEntry[];
+}
+
+/**
+ * bb27384 把 20 个迁移压平为单一 0000_baseline。旧库的 __drizzle_migrations
+ * 有 18 条记录，drizzle migrator 会认为 baseline（when 更大）未应用而尝试
+ * 重新 CREATE TABLE，导致 server_error。
+ *
+ * 调和策略：如果旧库已有全部业务表（说明旧迁移已跑过），直接把 baseline
+ * 的 hash 登记为已应用，让 drizzle migrate() 跳过。设计文档明确"不需要
+ * 兼容旧版本库"，此处只做"不崩溃"兜底，不保证 schema 完全等价。
+ */
+function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
+  const client = db.$client;
+
+  const tableRow = client
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'")
+    .get() as { name: string } | undefined;
+  if (!tableRow) return;
+
+  const journalPath = join(folder, "meta", "_journal.json");
+  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as DrizzleJournal;
+  if (journal.entries.length !== 1) return;
+
+  const baselineEntry = journal.entries[0];
+  if (!baselineEntry) return;
+  const baselineSqlPath = join(folder, `${baselineEntry.tag}.sql`);
+  const baselineSql = readFileSync(baselineSqlPath, "utf8");
+  const baselineHash = createHash("sha256").update(baselineSql).digest("hex");
+
+  const alreadyApplied = client
+    .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+    .get(baselineHash) as { hash: string } | undefined;
+  if (alreadyApplied) return;
+
+  const countRow = client.prepare("SELECT COUNT(*) as count FROM __drizzle_migrations").get() as {
+    count: number;
+  };
+  if (countRow.count === 0) return;
+
+  const keyTable = client
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_sessions'")
+    .get() as { name: string } | undefined;
+  if (!keyTable) return;
+
+  client
+    .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+    .run(baselineHash, baselineEntry.when);
 }

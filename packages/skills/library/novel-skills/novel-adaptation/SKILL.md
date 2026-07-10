@@ -1,6 +1,11 @@
 ---
 name: novel-adaptation
 description: Adapt a short text or novel excerpt directly into comic-drama script form when no full event pipeline is needed
+markartland:
+  stages: [novel, script]
+  roles: [executor]
+  skillKind: executor
+  completion: state_write
 allowed-tools: [read_project_state, write_project_state]
 execution: inject
 ---

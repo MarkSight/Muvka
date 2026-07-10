@@ -1,6 +1,11 @@
 ---
 name: novel-story-bible
 description: Generate a complete story bible (settings) for an original novel from a seed idea and options — genre, premise, theme, world, lore, power system, factions, characters, conflict, main plot, character arcs
+markartland:
+  stages: [project, novel]
+  roles: [executor]
+  skillKind: executor
+  completion: state_write
 allowed-tools: [read_project_state, write_project_state, request_user_feedback]
 execution: inject
 ---

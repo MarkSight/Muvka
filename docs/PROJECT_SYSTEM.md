@@ -63,10 +63,6 @@ The immediate project-level fields are:
 - `episodeDurationSec`
 - `videoRatio`
 - `imageQuality`
-- `defaultTextModel`
-- `defaultImageModel`
-- `defaultVideoModel`
-- `defaultTtsModel`
 
 ## Correction Principles
 

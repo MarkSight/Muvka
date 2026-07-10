@@ -132,6 +132,75 @@ describe("workflow policy", () => {
       error: { code: "wrong_stage", skillName: "script-write" },
     });
   });
+
+  it("keeps disabled, overview, and model-invocation-disabled skills out of visibility", () => {
+    const route = resolveWorkflowIntent({
+      text: "生成这一集的分镜提示词",
+      surface: "production",
+      target: { kind: "script_episode", id: "ep_1" },
+    });
+    const skills = [
+      {
+        name: "storyboard-prompt-techniques",
+        description: "Advanced visual prompt techniques",
+        execution: "inject" as const,
+        instructions: "",
+        markartland: {
+          stages: ["production", "storyboard"] as const,
+          roles: ["planner", "executor"] as const,
+          skillKind: "constraint" as const,
+        },
+        allowedTools: ["read_skill_resource"],
+        enabled: true,
+        version: 1,
+      },
+      {
+        name: "disabled-reference",
+        description: "Disabled imported reference",
+        execution: "inject" as const,
+        instructions: "",
+        allowedTools: ["read_skill_resource"],
+        enabled: false,
+        version: 1,
+      },
+      {
+        name: "overview-pack",
+        description: "Overview package",
+        execution: "inject" as const,
+        instructions: "",
+        allowedTools: ["invoke_skill"],
+        enabled: true,
+        version: 1,
+        isOverview: true,
+      },
+      {
+        name: "knowledge-pack",
+        description: "Read-only provider knowledge",
+        execution: "inject" as const,
+        instructions: "",
+        allowedTools: ["read_skill_resource"],
+        enabled: true,
+        version: 1,
+        disableModelInvocation: true,
+      },
+    ];
+
+    expect(visibleSkillsForRoute(route, skills).map((skill) => skill.name)).toEqual([
+      "storyboard-prompt-techniques",
+    ]);
+    expect(assertSkillInvocable(route, skills[1]!)).toMatchObject({
+      ok: false,
+      error: { code: "skill_disabled" },
+    });
+    expect(assertSkillInvocable(route, skills[2]!)).toMatchObject({
+      ok: false,
+      error: { code: "overview_skill" },
+    });
+    expect(assertSkillInvocable(route, skills[3]!)).toMatchObject({
+      ok: false,
+      error: { code: "model_invocation_disabled" },
+    });
+  });
 });
 
 describe("regression: 小说阶段不得注入画风/制作技能（20260706-技能路由矩阵与可控调用体系）", () => {

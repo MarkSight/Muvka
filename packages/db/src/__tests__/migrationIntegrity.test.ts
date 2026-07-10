@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { createDb, runMigrations } from "../index.js";
 
 /**
  * 迁移完整性守护（20260706-schema压平与迁移基线化）。
@@ -49,5 +52,94 @@ describe("migration integrity", () => {
     expect(sqlFiles).toEqual(["0000_baseline.sql"]);
     expect(journal.entries).toHaveLength(1);
     expect(journal.entries[0]?.idx).toBe(0);
+  });
+
+  it("baseline 在全新空数据库上一步建成全部业务表", () => {
+    // 20260706-schema 压平后，43 张表必须由 baseline 一次性建成。
+    // tripwire：将来手滑拆分 baseline 或漏迁表会立刻在此暴露。
+    const db = createDb(":memory:");
+    runMigrations(db, join(__dirname, "..", "..", "drizzle"));
+
+    const tableNames = db.$client
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name",
+      )
+      .all() as { name: string }[];
+
+    const required = [
+      "agent_sessions",
+      "approval_events",
+      "assets",
+      "audio_bindings",
+      "chapter_events",
+      "chapters",
+      "character_bios",
+      "comfy_api_files",
+      "creative_memory",
+      "derived_assets",
+      "director_styles",
+      "episode_outlines",
+      "episode_production_workspaces",
+      "genre_strategies",
+      "image_flows",
+      "media_candidates",
+      "model_bindings",
+      "novel_memory",
+      "novels",
+    ];
+    for (const name of required) {
+      expect(tableNames.map((r) => r.name)).toContain(name);
+    }
+    expect(tableNames.length).toBeGreaterThanOrEqual(43);
+  });
+
+  it("approval_events 的 CHECK 约束在 baseline 中生效", () => {
+    // baseline 把 status CHECK 约束直接建在表上。伪造状态必须被 SQLite 拒绝。
+    // tripwire：若约束被后续迁移误删或改写，此测试立刻报红。
+    const db = createDb(":memory:");
+    runMigrations(db, join(__dirname, "..", "..", "drizzle"));
+
+    expect(() =>
+      db.$client
+        .prepare(
+          "INSERT INTO approval_events (id, request_id, project_id, session_id, turn_id, tool_call_id, tool_name, tool_args_hash, status, expires_at, policy_version, signature, actor, created_at) VALUES ('evt_bad','req_bad','prj_1','ses_1','turn_1','call_1','tool','hash','bogus',2000,'pv','sig','system',1000)",
+        )
+        .run(),
+    ).toThrow();
+  });
+
+  it("regression: 旧库（bb27384 压平前的 18 条迁移记录）调和不崩溃（20260708-server_error-旧库迁移不兼容）", () => {
+    // 用户原话：「我现在打开后台还是server_error」
+    // 根因：bb27384 把 20 迁移压平为单 baseline，旧库 __drizzle_migrations
+    // 有 18 条记录，drizzle migrator 取 created_at 最大那条与 baseline
+    // 的 folderMillis 比较，baseline 更大 → 尝试 CREATE TABLE → 表已存在
+    // → 报错 → serverContext() 初始化抛 → 所有 API 返回 server_error。
+    // 修复：runMigrations 前调和——旧库已有全部表时把 baseline hash 登记
+    // 为已应用，让 drizzle 跳过。
+    const db = createDb(":memory:");
+    runMigrations(db, join(__dirname, "..", "..", "drizzle"));
+
+    // 模拟旧库状态：删掉 baseline 记录，插入伪造的旧迁移记录（created_at 比 baseline 小）
+    const journal = JSON.parse(readFileSync(`${drizzleDir}/meta/_journal.json`, "utf8")) as {
+      entries: { idx: number; tag: string; when: number }[];
+    };
+    const baselineWhen = journal.entries[0]!.when;
+    db.$client.exec("DELETE FROM __drizzle_migrations");
+    for (let i = 0; i < 18; i++) {
+      db.$client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(`legacy_hash_${i}`, baselineWhen - (18 - i) * 1000);
+    }
+
+    // 调和后再跑 runMigrations 不应抛
+    expect(() => runMigrations(db, join(__dirname, "..", "..", "drizzle"))).not.toThrow();
+
+    // baseline 被登记为已应用
+    const baselineSql = readFileSync(`${drizzleDir}/0000_baseline.sql`, "utf8");
+    const baselineHash = createHash("sha256").update(baselineSql).digest("hex");
+    const row = db.$client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(baselineHash) as { hash: string } | undefined;
+    expect(row?.hash).toBe(baselineHash);
   });
 });

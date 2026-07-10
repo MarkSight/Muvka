@@ -373,7 +373,7 @@ const AD_SERIES: ScenarioConfig = {
         "Ad review",
         ["channel_variant", "video_track"],
         ["review_note"],
-        ["review"],
+        ["review", "approve"],
         "ad_review",
       ),
     ],
