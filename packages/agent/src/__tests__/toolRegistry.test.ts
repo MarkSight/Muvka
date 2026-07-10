@@ -395,7 +395,7 @@ describe("ToolRegistry catalog", () => {
     await expect(
       tools.execute(
         "write_project_state",
-        { kind: "storyboards", action: "replace", data: { rows: [] } },
+        { kind: "storyboards", action: "upsert", data: { rows: [] } },
         ctx,
       ),
     ).resolves.toMatchObject({ error: { code: "workflow_prerequisite_missing" } });

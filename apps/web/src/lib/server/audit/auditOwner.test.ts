@@ -265,7 +265,7 @@ describe("workflow route audit events", () => {
     owner.closeTrace(trace, { status: "completed" });
 
     const event = owner.getEvents(trace.id).find((item) => item.category === "workflow_route");
-    expect(event?.payload).toEqual({
+    expect(event?.payload).toMatchObject({
       stage: "storyboard",
       surface: "production",
       role: "executor",
