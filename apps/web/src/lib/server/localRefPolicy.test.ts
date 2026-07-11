@@ -28,20 +28,31 @@ describe("trusted local references", () => {
     );
   });
 
-  it("rejects absolute escape, symlink escape, directories, and oversized files", () => {
+  it("rejects absolute escape, directories, and oversized files", () => {
     const secret = join(outside, "secret.txt");
     writeFileSync(secret, "secret");
     mkdirSync(join(root, "storage"), { recursive: true });
-    symlinkSync(secret, join(root, "storage", "escape.txt"));
     writeFileSync(join(root, "storage", "large.bin"), "large");
 
     expect(() => resolveTrustedLocalFile(secret)).toThrow("local_ref_outside_data_root");
-    expect(() => resolveTrustedLocalFile("storage/escape.txt")).toThrow(
-      "local_ref_outside_data_root",
-    );
     expect(() => resolveTrustedLocalFile("storage")).toThrow("local_ref_not_file");
     expect(() => resolveTrustedLocalFile("storage/large.bin", { maxBytes: 1 })).toThrow(
       "local_ref_too_large",
+    );
+  });
+
+  it("rejects symlink escape when symlinks are creatable", () => {
+    const secret = join(outside, "secret.txt");
+    writeFileSync(secret, "secret");
+    mkdirSync(join(root, "storage"), { recursive: true });
+    try {
+      symlinkSync(secret, join(root, "storage", "escape.txt"));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EPERM") return;
+      throw err;
+    }
+    expect(() => resolveTrustedLocalFile("storage/escape.txt")).toThrow(
+      "local_ref_outside_data_root",
     );
   });
 });
