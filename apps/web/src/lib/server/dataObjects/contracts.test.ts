@@ -1,10 +1,10 @@
 import { projectChange } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import {
+  type DomainErrorCode,
   createOperationContext,
   domainFailure,
   domainSuccess,
-  type DomainErrorCode,
 } from "./contracts";
 
 describe("data object command contracts", () => {
@@ -34,13 +34,15 @@ describe("data object command contracts", () => {
 
   it("builds a distinguishable success result", () => {
     const change = projectChange("assets", { projectId: "prj_1", objectId: "ast_1" });
-    expect(domainSuccess({ id: "ast_1" }, [change, change], { version: 2, reused: false })).toEqual({
-      ok: true,
-      value: { id: "ast_1" },
-      changes: [change],
-      version: 2,
-      reused: false,
-    });
+    expect(domainSuccess({ id: "ast_1" }, [change, change], { version: 2, reused: false })).toEqual(
+      {
+        ok: true,
+        value: { id: "ast_1" },
+        changes: [change],
+        version: 2,
+        reused: false,
+      },
+    );
   });
 
   it.each<DomainErrorCode>([

@@ -1,14 +1,8 @@
-import { collectProjectChanges, type ProjectChange } from "@markartland/shared";
+import { type ProjectChange, collectProjectChanges } from "@markartland/shared";
 
 export type OperationActor = "user" | "agent" | "worker" | "system";
 
-export type OperationSource =
-  | "api"
-  | "agent_tool"
-  | "canvas"
-  | "task"
-  | "recovery"
-  | "maintenance";
+export type OperationSource = "api" | "agent_tool" | "canvas" | "task" | "recovery" | "maintenance";
 
 export interface OperationContext {
   projectId?: string;

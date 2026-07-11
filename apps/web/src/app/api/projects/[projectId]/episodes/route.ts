@@ -1,7 +1,9 @@
 import { serverContext } from "@/lib/server/context";
+import { saveScriptEpisode } from "@/lib/server/dataObjects/documentCommands";
+import { domainErrorStatus } from "@/lib/server/dataObjects/http";
 import { requireProject } from "@/lib/server/guard";
 import { scriptEpisodes } from "@markartland/db";
-import { newId, nextAvailableEpisode, now, parseEpisodeNumber } from "@markartland/shared";
+import { newId, nextAvailableEpisode, parseEpisodeNumber } from "@markartland/shared";
 import { asc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -51,16 +53,18 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     .where(eq(scriptEpisodes.projectId, projectId))
     .all();
   const nextEpisode = nextAvailableEpisode(siblings.map((row) => row.episode));
-  const timestamp = now();
-  const episode = {
-    id: newId("sep"),
-    projectId,
-    episode: parsed.data.episode ?? parseEpisodeNumber(parsed.data.name) ?? nextEpisode,
-    name: parsed.data.name || `EP${String(nextEpisode).padStart(2, "0")}`,
-    content: parsed.data.content,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-  };
-  db.insert(scriptEpisodes).values(episode).run();
-  return NextResponse.json({ episode });
+  const result = saveScriptEpisode(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    {
+      id: newId("sep"),
+      episode: parsed.data.episode ?? parseEpisodeNumber(parsed.data.name) ?? nextEpisode,
+      name: parsed.data.name || `EP${String(nextEpisode).padStart(2, "0")}`,
+      content: parsed.data.content,
+    },
+  );
+  if (!result.ok) {
+    return NextResponse.json({ error: result.code }, { status: domainErrorStatus(result.code) });
+  }
+  return NextResponse.json({ episode: result.value });
 }

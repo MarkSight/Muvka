@@ -1,5 +1,7 @@
 # Changelog
 
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
+
 ## 2026-07-10
 
 - Fixed 完成项目安全边界全量加固：首管理员与系统级权限、可撤销不透明会话、Host/Origin/JSON/限流、Data Root 文件策略、技能 shadow、SSRF/重定向策略、附件与远程响应预算、危险 Agent 工具 durable approval、audit/telemetry 脱敏保留期、provider secret owner、Web 安全头与 SVG 隔离、桌面导航/权限和正式包探针统一落地；新增组合安全门禁并通过根级 lint/typecheck/test/build 与真实桌面目录打包。设计见 `docs/designs/2026-07-10-项目安全审计与修复规划.md`，复盘见 `docs/fixlog/20260710-项目安全边界全量加固.md`。

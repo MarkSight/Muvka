@@ -2,7 +2,7 @@ import {
   createAgentConversation,
   getActiveAgentSessionId,
   listAgentConversations,
-} from "@/lib/server/agent";
+} from "@/lib/server/agentConversations";
 import { requireProject } from "@/lib/server/guard";
 import { NextResponse } from "next/server";
 

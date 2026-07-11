@@ -56,7 +56,7 @@ export function WorkspaceTabs({
     mutationFn: (content: string) =>
       api(`/api/projects/${projectId}/workspaces/${active}`, {
         method: "PUT",
-        json: { content },
+        json: { content, expectedVersion: workspace.data?.workspace?.version ?? 0 },
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workspace", projectId, active] });

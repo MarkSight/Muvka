@@ -1,11 +1,11 @@
 import { serverContext } from "@/lib/server/context";
+import { updateChapter } from "@/lib/server/dataObjects/narrativeCommands";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { selectChaptersForExtractionInStoryOrder } from "@/lib/server/novelOrdering";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
-import { chapters } from "@markartland/db";
-import { eq } from "drizzle-orm";
+import { newId } from "@markartland/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -42,7 +42,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       description: `Extract events: ${chapter.title}`,
     });
     if (!result.reused) {
-      db.update(chapters).set({ eventState: "queued" }).where(eq(chapters.id, chapter.id)).run();
+      updateChapter(
+        db,
+        { projectId, actor: "user", source: "api", operationId: newId("op") },
+        chapter.id,
+        { eventState: "queued" },
+      );
     }
     addTaskSubmission(submission, result);
   }

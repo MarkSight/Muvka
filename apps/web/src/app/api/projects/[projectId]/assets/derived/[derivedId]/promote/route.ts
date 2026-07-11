@@ -1,8 +1,8 @@
 import { serverContext } from "@/lib/server/context";
+import { promoteDerivedAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
-import { hasPatchChanges } from "@/lib/server/mediaMutations";
 import { assets, derivedAssets } from "@markartland/db";
-import { now } from "@markartland/shared";
+import { newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
@@ -19,32 +19,15 @@ export async function POST(_req: Request, ctx: Params) {
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const { db } = serverContext();
-  const variation = db
-    .select()
-    .from(derivedAssets)
-    .where(and(eq(derivedAssets.id, derivedId), eq(derivedAssets.projectId, projectId)))
-    .get();
-  if (!variation) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  if (!variation.generatedImagePath) {
-    return NextResponse.json({ error: "variation_not_generated" }, { status: 400 });
-  }
-
-  const base = db
-    .select()
-    .from(assets)
-    .where(and(eq(assets.id, variation.baseAssetId), eq(assets.projectId, projectId)))
-    .get();
-  const patch = {
-    generatedImagePath: variation.generatedImagePath,
-    generationState: "succeeded",
-    errorReason: null,
-  };
-  if (base && hasPatchChanges(base, patch)) {
-    db.update(assets)
-      .set({ ...patch, updatedAt: now() })
-      .where(and(eq(assets.id, variation.baseAssetId), eq(assets.projectId, projectId)))
-      .run();
-  }
-
-  return NextResponse.json({ ok: true, baseAssetId: variation.baseAssetId });
+  const result = promoteDerivedAsset(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    derivedId,
+  );
+  if (!result.ok)
+    return NextResponse.json(
+      { error: result.code === "invalid_transition" ? "variation_not_generated" : result.code },
+      { status: result.code === "not_found" ? 404 : 400 },
+    );
+  return NextResponse.json({ ok: true, baseAssetId: result.value.baseAssetId });
 }

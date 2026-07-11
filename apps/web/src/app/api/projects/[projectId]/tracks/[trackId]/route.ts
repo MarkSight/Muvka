@@ -1,9 +1,7 @@
 import { serverContext } from "@/lib/server/context";
+import { deleteTracks, updateTrack } from "@/lib/server/dataObjects/trackCommands";
 import { requireProject } from "@/lib/server/guard";
-import { deleteVideoTrackRows, hasPatchChanges } from "@/lib/server/mediaMutations";
-import { videoCandidates, videoTracks } from "@markartland/db";
-import { now } from "@markartland/shared";
-import { and, eq } from "drizzle-orm";
+import { newId } from "@markartland/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -26,38 +24,18 @@ export async function PATCH(req: Request, ctx: Params) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
-  const current = db
-    .select()
-    .from(videoTracks)
-    .where(and(eq(videoTracks.id, trackId), eq(videoTracks.projectId, projectId)))
-    .get();
-  if (!current) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  if (parsed.data.selectedCandidateId) {
-    const candidate = db
-      .select({ id: videoCandidates.id })
-      .from(videoCandidates)
-      .where(
-        and(
-          eq(videoCandidates.id, parsed.data.selectedCandidateId),
-          eq(videoCandidates.trackId, trackId),
-          eq(videoCandidates.projectId, projectId),
-        ),
-      )
-      .get();
-    if (!candidate) return NextResponse.json({ error: "candidate_not_found" }, { status: 404 });
-  }
-  if (hasPatchChanges(current, parsed.data)) {
-    db.update(videoTracks)
-      .set({ ...parsed.data, updatedAt: now() })
-      .where(and(eq(videoTracks.id, trackId), eq(videoTracks.projectId, projectId)))
-      .run();
-  }
-  const updated = db
-    .select()
-    .from(videoTracks)
-    .where(and(eq(videoTracks.id, trackId), eq(videoTracks.projectId, projectId)))
-    .get();
-  return NextResponse.json({ track: updated ?? null });
+  const result = updateTrack(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    trackId,
+    parsed.data,
+  );
+  if (!result.ok)
+    return NextResponse.json(
+      { error: result.code },
+      { status: result.code === "not_found" ? 404 : 400 },
+    );
+  return NextResponse.json({ track: result.value });
 }
 
 export async function DELETE(_req: Request, ctx: Params) {
@@ -65,6 +43,12 @@ export async function DELETE(_req: Request, ctx: Params) {
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
   const { db, taskCenter } = serverContext();
-  const count = deleteVideoTrackRows(db, projectId, [trackId], taskCenter);
-  return NextResponse.json({ ok: true, count });
+  const result = deleteTracks(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    [trackId],
+    taskCenter,
+  );
+  if (!result.ok) return NextResponse.json({ error: result.code }, { status: 400 });
+  return NextResponse.json({ ok: true, count: result.value.count });
 }

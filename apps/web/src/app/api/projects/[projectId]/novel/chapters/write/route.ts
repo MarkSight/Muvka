@@ -1,9 +1,11 @@
 import { serverContext } from "@/lib/server/context";
+import { updateChapter } from "@/lib/server/dataObjects/narrativeCommands";
 import { requireProject } from "@/lib/server/guard";
 import { assertChapterWritingAllowed } from "@/lib/server/novelOrdering";
 import { enqueueChapterWritingResult } from "@/lib/server/novelTasks";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { chapters, storyBible } from "@markartland/db";
+import { newId } from "@markartland/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -54,7 +56,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       instruction,
     });
     if (!result.reused) {
-      db.update(chapters).set({ writeState: "queued" }).where(eq(chapters.id, id)).run();
+      updateChapter(db, { projectId, actor: "user", source: "api", operationId: newId("op") }, id, {
+        writeState: "queued",
+      });
     }
     return result;
   };

@@ -1,5 +1,7 @@
 import { type MarkArtLandDb, chapters, tasks } from "@markartland/db";
+import { newId } from "@markartland/shared";
 import { and, inArray } from "drizzle-orm";
+import { updateChapter } from "./dataObjects/narrativeCommands";
 
 const ACTIVE_TASK_STATES = ["pending", "running"];
 const ACTIVE_TEXT_STATES = ["queued", "generating"];
@@ -46,6 +48,7 @@ export function repairStaleTextGenerationStates(db: MarkArtLandDb): {
   const rows = db
     .select({
       id: chapters.id,
+      projectId: chapters.projectId,
       writeState: chapters.writeState,
       writeError: chapters.writeError,
       eventState: chapters.eventState,
@@ -57,13 +60,15 @@ export function repairStaleTextGenerationStates(db: MarkArtLandDb): {
 
   for (const row of rows) {
     if (!activeChapterWrites.has(row.id)) {
-      db.update(chapters)
-        .set({
+      updateChapter(
+        db,
+        { projectId: row.projectId, actor: "system", source: "recovery", operationId: newId("op") },
+        row.id,
+        {
           writeState: "failed",
           writeError: row.writeError?.trim() || INTERRUPTED_WRITE_ERROR,
-        })
-        .where(inArray(chapters.id, [row.id]))
-        .run();
+        },
+      );
       writeStates += 1;
     }
   }
@@ -71,6 +76,7 @@ export function repairStaleTextGenerationStates(db: MarkArtLandDb): {
   const eventRows = db
     .select({
       id: chapters.id,
+      projectId: chapters.projectId,
       eventError: chapters.eventError,
     })
     .from(chapters)
@@ -79,13 +85,15 @@ export function repairStaleTextGenerationStates(db: MarkArtLandDb): {
 
   for (const row of eventRows) {
     if (!activeChapterEvents.has(row.id)) {
-      db.update(chapters)
-        .set({
+      updateChapter(
+        db,
+        { projectId: row.projectId, actor: "system", source: "recovery", operationId: newId("op") },
+        row.id,
+        {
           eventState: "failed",
           eventError: row.eventError?.trim() || INTERRUPTED_EVENT_ERROR,
-        })
-        .where(inArray(chapters.id, [row.id]))
-        .run();
+        },
+      );
       eventStates += 1;
     }
   }

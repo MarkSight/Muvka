@@ -6,13 +6,18 @@ import {
   eq,
   imageFlows,
   inArray,
-  storyboards,
   videoCandidates,
-  videoTracks,
 } from "@markartland/db";
-import { now } from "@markartland/shared";
+import { newId, now } from "@markartland/shared";
 import type { TaskRow } from "@markartland/tasks";
-import { isNotNull, isNull } from "drizzle-orm";
+import { updateAsset } from "./dataObjects/assetCommands";
+import {
+  transitionAssetGeneration,
+  transitionStoryboardAudio,
+  transitionStoryboardGeneration,
+  transitionTrackGeneration,
+} from "./dataObjects/generationStateTransitions";
+import { discardVideoCandidate, markVideoRemoteAwaitingRecovery } from "./videoRemoteRecovery";
 
 export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): void {
   if (task.state !== "cancelled") return;
@@ -22,40 +27,28 @@ export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): 
 
   switch (task.type) {
     case "asset_image_generation":
-      db.update(assets)
-        .set({ generationState: "idle", updatedAt: timestamp })
-        .where(
-          and(
-            eq(assets.projectId, task.projectId),
-            eq(assets.id, id),
-            inArray(assets.generationState, ["queued", "generating"]),
-          ),
-        )
-        .run();
+      transitionAssetGeneration(
+        db,
+        { projectId: task.projectId, actor: "system", source: "task", operationId: newId("op") },
+        { kind: "asset", id },
+        "cancel",
+      );
       break;
     case "derived_asset_generation":
-      db.update(derivedAssets)
-        .set({ generationState: "idle" })
-        .where(
-          and(
-            eq(derivedAssets.projectId, task.projectId),
-            eq(derivedAssets.id, id),
-            inArray(derivedAssets.generationState, ["queued", "generating"]),
-          ),
-        )
-        .run();
+      transitionAssetGeneration(
+        db,
+        { projectId: task.projectId, actor: "system", source: "task", operationId: newId("op") },
+        { kind: "derived_asset", id },
+        "cancel",
+      );
       break;
     case "storyboard_image_generation":
-      db.update(storyboards)
-        .set({ generationState: "idle", updatedAt: timestamp })
-        .where(
-          and(
-            eq(storyboards.projectId, task.projectId),
-            eq(storyboards.id, id),
-            inArray(storyboards.generationState, ["queued", "generating"]),
-          ),
-        )
-        .run();
+      transitionStoryboardGeneration(
+        db,
+        { projectId: task.projectId, actor: "system", source: "task", operationId: newId("op") },
+        id,
+        "cancel",
+      );
       break;
     case "image_flow_generation":
       db.update(imageFlows)
@@ -71,67 +64,62 @@ export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): 
       break;
     case "video_prompt_generation":
     case "video_generation":
-      db.update(videoTracks)
-        .set({ state: "idle", updatedAt: timestamp })
-        .where(
-          and(
-            eq(videoTracks.projectId, task.projectId),
-            eq(videoTracks.id, id),
-            inArray(videoTracks.state, ["queued", "generating"]),
-          ),
-        )
-        .run();
-      db.update(videoCandidates)
-        .set({
-          state: "abandoned_pending",
-          remoteState: "running",
-          recoveryState: "pending",
-          errorReason: "Local task was cancelled after the remote API accepted the video job.",
-          recoverAfter: timestamp,
-        })
+      transitionTrackGeneration(
+        db,
+        { projectId: task.projectId, actor: "system", source: "task", operationId: newId("op") },
+        id,
+        "cancel",
+      );
+      for (const candidate of db
+        .select()
+        .from(videoCandidates)
         .where(
           and(
             eq(videoCandidates.projectId, task.projectId),
             eq(videoCandidates.trackId, id),
             eq(videoCandidates.state, "generating"),
-            isNotNull(videoCandidates.remoteJobId),
           ),
         )
-        .run();
-      db.delete(videoCandidates)
-        .where(
-          and(
-            eq(videoCandidates.projectId, task.projectId),
-            eq(videoCandidates.trackId, id),
-            eq(videoCandidates.state, "generating"),
-            isNull(videoCandidates.remoteJobId),
-          ),
-        )
-        .run();
+        .all()) {
+        if (candidate.remoteJobId)
+          markVideoRemoteAwaitingRecovery(db, {
+            candidateId: candidate.id,
+            state: "abandoned_pending",
+            reason: "Local task was cancelled after the remote API accepted the video job.",
+            timestamp,
+          });
+        else discardVideoCandidate(db, candidate.id);
+      }
       break;
     case "tts_generation":
-      db.update(storyboards)
-        .set({ audioState: "idle", updatedAt: timestamp })
-        .where(
-          and(
-            eq(storyboards.projectId, task.projectId),
-            eq(storyboards.id, id),
-            inArray(storyboards.audioState, ["queued", "generating"]),
-          ),
-        )
-        .run();
+      transitionStoryboardAudio(
+        db,
+        { projectId: task.projectId, actor: "system", source: "task", operationId: newId("op") },
+        id,
+        "cancel",
+      );
       break;
     case "voice_binding":
-      db.update(assets)
-        .set({ voiceBindState: "idle", updatedAt: timestamp })
-        .where(
-          and(
-            eq(assets.projectId, task.projectId),
-            eq(assets.id, id),
-            inArray(assets.voiceBindState, ["queued", "generating"]),
-          ),
-        )
-        .run();
+      if (
+        db
+          .select({ state: assets.voiceBindState })
+          .from(assets)
+          .where(
+            and(
+              eq(assets.projectId, task.projectId),
+              eq(assets.id, id),
+              inArray(assets.voiceBindState, ["queued", "generating"]),
+            ),
+          )
+          .get()
+      ) {
+        updateAsset(
+          db,
+          { projectId: task.projectId, actor: "system", source: "task", operationId: newId("op") },
+          id,
+          { voiceBindState: "idle" },
+        );
+      }
       break;
     default:
       break;

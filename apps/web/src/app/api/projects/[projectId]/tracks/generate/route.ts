@@ -1,9 +1,11 @@
 import { serverContext } from "@/lib/server/context";
+import { transitionTrackGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { videoTracks } from "@markartland/db";
+import { newId } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -53,7 +55,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       payload: workflowBinding,
     });
     if (!result.reused) {
-      db.update(videoTracks).set({ state: "queued" }).where(eq(videoTracks.id, row.id)).run();
+      transitionTrackGeneration(
+        db,
+        { projectId, actor: "user", source: "api", operationId: newId("op") },
+        row.id,
+        "queue",
+      );
     }
     addTaskSubmission(submission, result);
   }

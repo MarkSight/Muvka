@@ -1,7 +1,8 @@
 import { serverContext } from "@/lib/server/context";
+import { deleteDerivedAssets, updateDerivedAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
-import { hasPatchChanges } from "@/lib/server/mediaMutations";
 import { assets, derivedAssets } from "@markartland/db";
+import { newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -46,21 +47,11 @@ export async function PATCH(req: Request, ctx: Params) {
     patch.referenceImagePath = base?.generated ?? base?.reference ?? null;
   }
 
-  const current = db
-    .select()
-    .from(derivedAssets)
-    .where(and(eq(derivedAssets.id, derivedId), eq(derivedAssets.projectId, projectId)))
-    .get();
-  if (current && hasPatchChanges(current, patch)) {
-    db.update(derivedAssets)
-      .set(patch)
-      .where(and(eq(derivedAssets.id, derivedId), eq(derivedAssets.projectId, projectId)))
-      .run();
-  }
-  const updated = db
-    .select()
-    .from(derivedAssets)
-    .where(and(eq(derivedAssets.id, derivedId), eq(derivedAssets.projectId, projectId)))
-    .get();
-  return NextResponse.json({ derivedAsset: updated ?? null });
+  const result = updateDerivedAsset(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    derivedId,
+    patch,
+  );
+  return NextResponse.json({ derivedAsset: result.ok ? result.value : null });
 }

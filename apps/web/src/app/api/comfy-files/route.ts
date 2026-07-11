@@ -1,6 +1,10 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { adaptComfyWorkflow } from "@/lib/server/comfyAdapt";
 import { serverContext } from "@/lib/server/context";
+import {
+  createComfyWorkflowFile,
+  failComfyWorkflowFile,
+} from "@/lib/server/dataObjects/systemConfigCommands";
 import { comfyApiFiles } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { desc, eq } from "drizzle-orm";
@@ -44,15 +48,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "invalid_workflow_json" }, { status: 400 });
   }
   const { db } = serverContext();
-  const file = { id: newId("cwf"), ...parsed.data, status: "adapting", createdAt: now() };
-  db.insert(comfyApiFiles).values(file).run();
+  const file = createComfyWorkflowFile(db, parsed.data);
   // Background skill: check, adapt, and register the workflow. Fire-and-forget;
   // it writes status (ready | failed) back to the row for the UI to poll.
   void adaptComfyWorkflow(db, file.id).catch(() => {
-    db.update(comfyApiFiles)
-      .set({ status: "failed", errorReason: "adaptation crashed" })
-      .where(eq(comfyApiFiles.id, file.id))
-      .run();
+    failComfyWorkflowFile(db, file.id, "adaptation crashed");
   });
   return NextResponse.json({ file: { ...file, json: undefined } });
 }

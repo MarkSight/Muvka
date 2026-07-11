@@ -1,7 +1,8 @@
 import { serverContext } from "@/lib/server/context";
+import { deriveAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
 import { assets, derivedAssets } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -41,16 +42,21 @@ export async function POST(req: Request, ctx: Params) {
     .get();
   if (!base) return NextResponse.json({ error: "base_asset_not_found" }, { status: 404 });
 
-  const derived = {
-    id: newId("das"),
-    projectId,
-    baseAssetId: assetId,
-    ...parsed.data,
-    // The derivation inherits the base identity prompt so consistency holds.
-    prompt: parsed.data.prompt || base.prompt,
-    referenceImagePath: base.generatedImagePath ?? base.referenceImagePath,
-    createdAt: now(),
-  };
-  db.insert(derivedAssets).values(derived).run();
-  return NextResponse.json({ derivedAsset: derived });
+  const result = deriveAsset(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    {
+      baseAssetId: assetId,
+      ...parsed.data,
+      // The derivation inherits the base identity prompt so consistency holds.
+      prompt: parsed.data.prompt || base.prompt,
+      referenceImagePath: base.generatedImagePath ?? base.referenceImagePath,
+    },
+  );
+  if (!result.ok)
+    return NextResponse.json(
+      { error: result.code },
+      { status: result.code === "invalid_relation" ? 404 : 400 },
+    );
+  return NextResponse.json({ derivedAsset: result.value });
 }

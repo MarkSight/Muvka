@@ -5,10 +5,9 @@ import {
   migrateLegacyEpisodeData,
 } from "@markartland/db";
 import { BUILTIN_DIRECTOR_STYLES, BUILTIN_GENRE_STRATEGIES } from "@markartland/skills";
-import { ensureMediaCandidatesBackfilled } from "./mediaCandidates";
+import { runStartupDataRepairs } from "./dataObjects/maintenanceAdapters";
 import { measured } from "./perf";
 import { migrateStoredFileRefsToDataRoot } from "./storageMigration";
-import { ensureStoryboardRowsRepaired } from "./storyboardsMaintenance";
 import { serverWarmup } from "./warmup";
 
 export function startBackgroundWarmup(db: MarkArtLandDb, delayMs = 100): void {
@@ -28,11 +27,8 @@ export async function runBackgroundWarmup(db: MarkArtLandDb): Promise<void> {
       migrateStoredFileRefsToDataRoot(db);
     }),
   );
-  await serverWarmup.runOnce("storyboard-row-repair", () =>
-    measured("warmup:storyboard-row-repair", () => ensureStoryboardRowsRepaired(db)),
-  );
-  await serverWarmup.runOnce("media-candidate-backfill", () =>
-    measured("warmup:media-candidate-backfill", () => ensureMediaCandidatesBackfilled(db)),
+  await serverWarmup.runOnce("data-owner-repairs", () =>
+    measured("warmup:data-owner-repairs", () => runStartupDataRepairs(db)),
   );
   await serverWarmup.runOnce("seed-libraries", () =>
     measured("warmup:seed-libraries", () => seedLibraries(db)),

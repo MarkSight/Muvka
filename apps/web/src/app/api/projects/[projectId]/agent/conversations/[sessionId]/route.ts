@@ -1,5 +1,5 @@
-import { deleteAgentConversation } from "@/lib/server/agent";
 import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
+import { deleteAgentConversation } from "@/lib/server/agentConversations";
 import { requireProject } from "@/lib/server/guard";
 import { NextResponse } from "next/server";
 

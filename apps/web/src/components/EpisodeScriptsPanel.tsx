@@ -81,7 +81,7 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
     mutationFn: (next: { name: string; content: string }) =>
       api(`/api/projects/${projectId}/episodes/${selectedId}`, {
         method: "PUT",
-        json: next,
+        json: { ...next, expectedVersion: selected.data?.episode.version ?? 0 },
       }),
     onSuccess: invalidate,
   });

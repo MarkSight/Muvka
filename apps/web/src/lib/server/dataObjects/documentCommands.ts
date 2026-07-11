@@ -48,7 +48,10 @@ function versionConflict(currentVersion: number): DomainFailure {
   });
 }
 
-function invalidExistingVersion(context: OperationContext, currentVersion: number): DomainFailure | null {
+function invalidExistingVersion(
+  context: OperationContext,
+  currentVersion: number,
+): DomainFailure | null {
   if (context.expectedVersion === undefined) {
     return domainFailure("invalid_input", "expectedVersion is required for an existing document", {
       retryable: false,
@@ -66,7 +69,9 @@ function sameStructured(
 }
 
 function projectExists(db: MarkArtLandDb, projectId: string): boolean {
-  return Boolean(db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get());
+  return Boolean(
+    db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get(),
+  );
 }
 
 export function saveScriptWorkspace(
@@ -95,9 +100,13 @@ export function saveScriptWorkspace(
       updatedAt: now(),
     };
     db.insert(scriptWorkspaces).values(row).run();
-    return domainSuccess(row, [projectChange("script_workspace", { projectId, workspaceKind: input.kind })], {
-      version: 0,
-    });
+    return domainSuccess(
+      row,
+      [projectChange("script_workspace", { projectId, workspaceKind: input.kind })],
+      {
+        version: 0,
+      },
+    );
   }
 
   const invalidVersion = invalidExistingVersion(context, current.version);
@@ -116,7 +125,9 @@ export function saveScriptWorkspace(
         version: current.version + 1,
         updatedAt,
       })
-      .where(and(eq(scriptWorkspaces.id, current.id), eq(scriptWorkspaces.version, current.version)))
+      .where(
+        and(eq(scriptWorkspaces.id, current.id), eq(scriptWorkspaces.version, current.version)),
+      )
       .run();
     if (update.changes === 0) return versionConflict(current.version);
     if (current.content.length > 0) {
@@ -133,7 +144,11 @@ export function saveScriptWorkspace(
         })
         .run();
     }
-    const value = tx.select().from(scriptWorkspaces).where(eq(scriptWorkspaces.id, current.id)).get();
+    const value = tx
+      .select()
+      .from(scriptWorkspaces)
+      .where(eq(scriptWorkspaces.id, current.id))
+      .get();
     if (!value) throw new Error("Script workspace disappeared after update");
     return domainSuccess(
       value,
@@ -157,7 +172,8 @@ export function saveScriptEpisode(
   const current = input.id
     ? db.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, input.id)).get()
     : undefined;
-  if (current && current.projectId !== projectId) return domainFailure("not_found", "Episode not found");
+  if (current && current.projectId !== projectId)
+    return domainFailure("not_found", "Episode not found");
 
   if (!current) {
     const row = {
@@ -221,9 +237,13 @@ export function saveScriptEpisode(
     }
     const value = tx.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, current.id)).get();
     if (!value) throw new Error("Script episode disappeared after update");
-    return domainSuccess(value, [projectChange("script_episodes", { projectId, objectId: value.id })], {
-      version: value.version,
-    });
+    return domainSuccess(
+      value,
+      [projectChange("script_episodes", { projectId, objectId: value.id })],
+      {
+        version: value.version,
+      },
+    );
   });
 }
 
@@ -238,7 +258,9 @@ export function saveEpisodeWorkspace(
   const episode = db
     .select({ id: scriptEpisodes.id })
     .from(scriptEpisodes)
-    .where(and(eq(scriptEpisodes.id, input.scriptEpisodeId), eq(scriptEpisodes.projectId, projectId)))
+    .where(
+      and(eq(scriptEpisodes.id, input.scriptEpisodeId), eq(scriptEpisodes.projectId, projectId)),
+    )
     .get();
   if (!episode) return domainFailure("not_found", "Episode not found");
   const current = db
@@ -334,4 +356,49 @@ export function saveEpisodeWorkspace(
       { version: value.version },
     );
   });
+}
+
+export function deleteScriptWorkspaces(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  kind?: string,
+) {
+  const projectId = context.projectId?.trim();
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const where = kind
+    ? and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, kind))
+    : eq(scriptWorkspaces.projectId, projectId);
+  return domainSuccess({ count: db.delete(scriptWorkspaces).where(where).run().changes }, [
+    projectChange("script_workspace", { projectId, ...(kind ? { workspaceKind: kind } : {}) }),
+  ]);
+}
+
+export function deleteEpisodeWorkspaces(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  scriptEpisodeId: string,
+  kind?: string,
+) {
+  const projectId = context.projectId?.trim();
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const where = kind
+    ? and(
+        eq(episodeProductionWorkspaces.projectId, projectId),
+        eq(episodeProductionWorkspaces.scriptEpisodeId, scriptEpisodeId),
+        eq(episodeProductionWorkspaces.kind, kind),
+      )
+    : and(
+        eq(episodeProductionWorkspaces.projectId, projectId),
+        eq(episodeProductionWorkspaces.scriptEpisodeId, scriptEpisodeId),
+      );
+  return domainSuccess(
+    { count: db.delete(episodeProductionWorkspaces).where(where).run().changes },
+    [
+      projectChange("episode_workspace", {
+        projectId,
+        scriptEpisodeId,
+        ...(kind ? { workspaceKind: kind } : {}),
+      }),
+    ],
+  );
 }

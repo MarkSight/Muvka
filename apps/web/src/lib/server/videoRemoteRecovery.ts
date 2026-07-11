@@ -15,9 +15,10 @@ import {
   pollVendorVideoJob,
 } from "@markartland/providers";
 import type { ProviderConfig } from "@markartland/shared";
-import { now } from "@markartland/shared";
+import { newId, now } from "@markartland/shared";
 import { desc, inArray, isNotNull } from "drizzle-orm";
 import { pollComfyJobResult } from "./comfyClient";
+import { transitionTrackGeneration } from "./dataObjects/generationStateTransitions";
 import { hydrateProviderConfig } from "./secrets";
 import { storeRemoteAsset } from "./storage";
 
@@ -26,6 +27,58 @@ type Track = typeof videoTracks.$inferSelect;
 
 const RECOVERABLE_STATES = ["remote_pending", "abandoned_pending", "generating"];
 const RECOVERY_INTERVAL_MS = 30_000;
+
+export function createVideoGenerationCandidate(
+  db: MarkArtLandDb,
+  input: {
+    id: string;
+    projectId: string;
+    trackId: string;
+    taskId: string;
+    durationSec: number;
+    timestamp?: number;
+  },
+) {
+  db.insert(videoCandidates)
+    .values({
+      id: input.id,
+      projectId: input.projectId,
+      trackId: input.trackId,
+      taskId: input.taskId,
+      state: "generating",
+      durationSec: input.durationSec,
+      createdAt: input.timestamp ?? now(),
+    })
+    .run();
+}
+
+export function completeVideoCandidate(
+  db: MarkArtLandDb,
+  candidateId: string,
+  input: { filePath: string; remoteSubmitted: boolean },
+) {
+  db.update(videoCandidates)
+    .set({
+      state: "succeeded",
+      filePath: input.filePath,
+      remoteState: input.remoteSubmitted ? "succeeded" : null,
+      recoveryState: "none",
+      errorReason: null,
+    })
+    .where(eq(videoCandidates.id, candidateId))
+    .run();
+}
+
+export function failVideoCandidate(db: MarkArtLandDb, candidateId: string, reason: string) {
+  db.update(videoCandidates)
+    .set({ state: "failed", errorReason: reason, remoteState: "failed" })
+    .where(eq(videoCandidates.id, candidateId))
+    .run();
+}
+
+export function discardVideoCandidate(db: MarkArtLandDb, candidateId: string) {
+  db.delete(videoCandidates).where(eq(videoCandidates.id, candidateId)).run();
+}
 
 export function videoTrackInputFingerprint(input: {
   prompt: string;
@@ -230,15 +283,28 @@ async function recoverOneVideoCandidate(
   }
 
   const filePath = await storeRemoteAsset(db, polled.resultUrl, "videos");
+  const currentTrack = db
+    .select()
+    .from(videoTracks)
+    .where(eq(videoTracks.id, candidate.trackId))
+    .get();
+  const currentCandidate = db
+    .select()
+    .from(videoCandidates)
+    .where(eq(videoCandidates.id, candidate.id))
+    .get();
+  if (!currentTrack || !currentCandidate) return "ignored";
   const currentFingerprint = videoTrackInputFingerprint({
-    prompt: track.prompt,
-    durationSec: track.durationSec,
-    model: track.model,
+    prompt: currentTrack.prompt,
+    durationSec: currentTrack.durationSec,
+    model: currentTrack.model,
   });
   const staleInput =
     !!candidate.inputFingerprint && candidate.inputFingerprint !== currentFingerprint;
   const mayAutoSelect =
-    !track.selectedCandidateId && candidate.state !== "abandoned_pending" && !staleInput;
+    !currentTrack.selectedCandidateId &&
+    currentCandidate.state !== "abandoned_pending" &&
+    !staleInput;
 
   db.update(videoCandidates)
     .set({
@@ -252,15 +318,18 @@ async function recoverOneVideoCandidate(
     .where(eq(videoCandidates.id, candidate.id))
     .run();
   if (mayAutoSelect) {
-    db.update(videoTracks)
-      .set({
-        state: "succeeded",
-        failureReason: null,
-        selectedCandidateId: candidate.id,
-        updatedAt: timestamp,
-      })
-      .where(eq(videoTracks.id, track.id))
-      .run();
+    transitionTrackGeneration(
+      db,
+      {
+        projectId: candidate.projectId,
+        actor: "system",
+        source: "recovery",
+        operationId: newId("op"),
+      },
+      track.id,
+      "recover",
+      { selectedCandidateId: candidate.id },
+    );
   }
   return "recovered";
 }

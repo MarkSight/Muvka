@@ -23,15 +23,12 @@ describe("agent history persistence contract", () => {
       agent.indexOf("export function getAgentSession"),
       agent.indexOf("export function saveAgentSession"),
     );
-    const deleteSession = agent.slice(
-      agent.indexOf("export function deleteAgentConversation"),
-      agent.indexOf("export function getActiveAgentSessionId"),
-    );
+    const persistence = source("src/lib/server/agentConversations.ts");
 
     expect(getSession).toContain("existing.session.projectId !== projectId");
     expect(getSession).toContain("throw new AgentSessionNotFoundError");
-    expect(deleteSession).toContain("if (!existing) return false");
-    expect(deleteSession).toContain("cached?.session.projectId === projectId");
+    expect(persistence).toContain("if (!existing) return false");
+    expect(agent).toContain("cached?.session.projectId === projectId");
   });
 
   it("treats the server session as authoritative and only extracts the latest submitted user text", () => {
@@ -95,7 +92,7 @@ describe("agent history persistence contract", () => {
   });
 
   it("exposes explicit conversation list and mutation APIs", () => {
-    const agent = source("src/lib/server/agent.ts");
+    const agent = source("src/lib/server/agentConversations.ts");
 
     expect(agent).toContain("listAgentConversations");
     expect(agent).toContain("createAgentConversation");
@@ -104,7 +101,7 @@ describe("agent history persistence contract", () => {
   });
 
   it("marks newly created conversations active immediately", () => {
-    const agent = source("src/lib/server/agent.ts");
+    const agent = source("src/lib/server/agentConversations.ts");
     const createBlock = agent.slice(
       agent.indexOf("export function createAgentConversation"),
       agent.indexOf("export function deleteAgentConversation"),
@@ -114,15 +111,15 @@ describe("agent history persistence contract", () => {
   });
 
   it("titles conversations from summary first, then the first user question", () => {
-    const agent = source("src/lib/server/agent.ts");
+    const agent = source("src/lib/server/agentConversations.ts");
 
     expect(agent).toContain("conversationSummary?: string");
-    expect(agent).toContain("storedConversationTitle(existing?.title) ||");
-    expect(agent).toContain("cleanTitleSource(input.summary) ||");
-    expect(agent).toContain("cleanTitleSource(input.firstUserText) ||");
-    expect(agent).toContain("storedConversationTitle(row.title) ||");
+    expect(agent).toContain("stored(existing?.title) ||");
+    expect(agent).toContain("clean(input.summary) ||");
+    expect(agent).toContain("clean(input.firstUserText) ||");
+    expect(agent).toContain("stored(row.title) ||");
     expect(agent).toContain("source.length > 28");
-    expect(agent).toContain("title !== DEFAULT_CONVERSATION_TITLE");
+    expect(agent).toContain("valueClean !== DEFAULT_TITLE");
   });
 
   it("keeps agent project-state mutations behind one action-aware gateway", () => {
@@ -135,8 +132,39 @@ describe("agent history persistence contract", () => {
     expect(agent).toContain('case "story_bible"');
     expect(agent).toContain("deleteAssetRows");
     expect(agent).toContain("deleteStoryboardRows");
-    expect(agent).toContain("deleteVideoTrackRows");
-    expect(agent).toContain("deleteScriptEpisodeRows");
+    expect(agent).toContain("deleteTracks");
+    expect(agent).toContain("deleteScriptEpisodes");
+    expect(agent).not.toContain("function deleteScriptEpisodeRows");
+  });
+
+  it("delegates versioned document writes to the shared document owner", () => {
+    const agent = source("src/lib/server/agent.ts");
+
+    expect(agent).toContain("saveScriptWorkspace");
+    expect(agent).toContain("saveScriptEpisode");
+    expect(agent).toContain("saveEpisodeWorkspace");
+    expect(agent).toContain("expectedVersion: current?.version");
+    expect(agent).not.toContain("function upsertScriptWorkspace");
+    expect(agent).not.toContain("function upsertScriptEpisode");
+    expect(agent).not.toContain("function upsertEpisodeWorkspace");
+  });
+
+  it("keeps narrative mutations behind narrativeCommands across runtime adapters", () => {
+    const files = [
+      "src/lib/server/agent.ts",
+      "src/lib/server/workers.ts",
+      "src/lib/server/textGenerationStateRecovery.ts",
+      "src/app/api/projects/[projectId]/novel/route.ts",
+      "src/app/api/projects/[projectId]/novel/bible/route.ts",
+      "src/app/api/projects/[projectId]/chapters/extract/route.ts",
+      "src/app/api/projects/[projectId]/novel/chapters/write/route.ts",
+    ].map(source);
+    const tables =
+      "novels|storyBible|novelMemory|chapters|chapterEvents|characterBios|worldbuilding|episodeOutlines|creativeMemory";
+    for (const file of files) {
+      expect(file).not.toMatch(new RegExp(`db\\.(?:insert|update|delete)\\((?:${tables})`));
+    }
+    expect(files.join("\n")).toContain("narrativeCommands");
   });
 
   it("no longer captures storyboards from chat text — shots come only from write_storyboard_rows", () => {

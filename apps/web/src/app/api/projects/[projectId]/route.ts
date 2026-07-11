@@ -1,10 +1,9 @@
+import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { purgeOwnedProject, updateProject } from "@/lib/server/dataObjects/projectCommands";
 import { requireProject } from "@/lib/server/guard";
-import { purgeProject } from "@/lib/server/projectDeletion";
 import { resolveProjectScenario } from "@/lib/server/scenarios";
-import { projects } from "@markartland/db";
-import { now, pickEditableProjectPatch } from "@markartland/shared";
-import { eq } from "drizzle-orm";
+import { newId } from "@markartland/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -40,13 +39,17 @@ export async function PATCH(req: Request, ctx: Params) {
   const parsed = PatchBody.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
-  const { db } = serverContext();
-  db.update(projects)
-    .set({ ...pickEditableProjectPatch(parsed.data), updatedAt: now() })
-    .where(eq(projects.id, projectId))
-    .run();
-  const updated = db.select().from(projects).where(eq(projects.id, projectId)).get();
-  return NextResponse.json({ project: updated });
+  const userId = await currentUserId();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const result = updateProject(
+    serverContext().db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    userId,
+    projectId,
+    parsed.data,
+  );
+  if (!result.ok) return NextResponse.json({ error: result.code }, { status: 404 });
+  return NextResponse.json({ project: result.value });
 }
 
 const DeleteBody = z.object({
@@ -63,6 +66,9 @@ export async function DELETE(req: Request, ctx: Params) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db, taskCenter } = serverContext();
-  const result = purgeProject(db, taskCenter, projectId, parsed.data.mediaKinds);
-  return NextResponse.json(result);
+  const userId = await currentUserId();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const result = purgeOwnedProject(db, taskCenter, userId, projectId, parsed.data.mediaKinds);
+  if (!result.ok) return NextResponse.json({ error: result.code }, { status: 404 });
+  return NextResponse.json(result.value);
 }

@@ -55,27 +55,21 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     aggregate: "project",
     tables: ["projects"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/projectCommands.ts (planned); apps/web/src/lib/server/projectDeletion.ts",
+      "apps/web/src/lib/server/dataObjects/projectCommands.ts; apps/web/src/lib/server/projectDeletion.ts",
     queryOwner: "apps/web/src/lib/server/guard.ts",
-    adapters: ["apps/web/src/app/api/projects/route.ts", "apps/web/src/app/api/projects/[projectId]"],
+    adapters: [
+      "apps/web/src/app/api/projects/route.ts",
+      "apps/web/src/app/api/projects/[projectId]",
+    ],
     writePolicy: "owner_only",
     writeExceptions: [],
-    temporaryDirectWriters: [
-      {
-        path: "apps/web/src/app/api/projects/route.ts",
-        retireTask: "T-E05-F01-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/route.ts",
-        retireTask: "T-E05-F01-001",
-      },
-    ],
+    temporaryDirectWriters: [],
   },
   {
     aggregate: "system_settings",
     tables: ["settings"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/systemConfigCommands.ts (planned); apps/web/src/lib/server/agentSettings.ts",
+      "apps/web/src/lib/server/dataObjects/systemConfigCommands.ts; apps/web/src/lib/server/agentSettings.ts; apps/web/src/lib/server/agentConversations.ts; apps/web/src/lib/server/modelDiscoveryCache.ts",
     queryOwner: "apps/web/src/lib/server/agentSettings.ts",
     adapters: ["apps/web/src/app/api/settings"],
     writePolicy: "owner_only",
@@ -84,16 +78,11 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       {
         kind: "migration",
         path: "apps/web/src/lib/server/storageMigration.ts",
-        reason: "Storage root migration rewrites persisted Data Root references in one maintenance pass.",
+        reason:
+          "Storage root migration rewrites persisted Data Root references in one maintenance pass.",
       },
     ],
-    temporaryDirectWriters: [
-      { path: "apps/web/src/lib/server/agent.ts", retireTask: "T-E05-F03-001" },
-      {
-        path: "apps/web/src/lib/server/modelDiscoveryCache.ts",
-        retireTask: "T-E05-F02-001",
-      },
-    ],
+    temporaryDirectWriters: [],
   },
   {
     aggregate: "narrative",
@@ -109,35 +98,15 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "creativeMemory",
     ],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/narrativeCommands.ts (planned); apps/web/src/lib/server/novelOrdering.ts; apps/web/src/lib/server/novelTasks.ts",
-    queryOwner: "apps/web/src/lib/server/dataObjects/narrativeCommands.ts (planned)",
-    adapters: ["apps/web/src/app/api/projects/[projectId]/novel", "apps/web/src/lib/server/agent.ts"],
+      "apps/web/src/lib/server/dataObjects/narrativeCommands.ts; apps/web/src/lib/server/novelOrdering.ts; apps/web/src/lib/server/novelTasks.ts",
+    queryOwner: "apps/web/src/lib/server/dataObjects/narrativeCommands.ts",
+    adapters: [
+      "apps/web/src/app/api/projects/[projectId]/novel",
+      "apps/web/src/lib/server/agent.ts",
+    ],
     writePolicy: "owner_only",
     writeExceptions: [purgeException],
-    temporaryDirectWriters: [
-      { path: "apps/web/src/lib/server/agent.ts", retireTask: "T-E02-F06-001" },
-      { path: "apps/web/src/lib/server/workers.ts", retireTask: "T-E02-F06-001" },
-      {
-        path: "apps/web/src/lib/server/textGenerationStateRecovery.ts",
-        retireTask: "T-E02-F06-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/novel/route.ts",
-        retireTask: "T-E02-F06-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/novel/bible/route.ts",
-        retireTask: "T-E02-F06-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/chapters/extract/route.ts",
-        retireTask: "T-E02-F06-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/novel/chapters/write/route.ts",
-        retireTask: "T-E02-F06-001",
-      },
-    ],
+    temporaryDirectWriters: [],
   },
   {
     aggregate: "documents",
@@ -147,8 +116,9 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "episodeProductionWorkspaces",
       "productionWorkspaces",
     ],
-    commandOwner: "apps/web/src/lib/server/dataObjects/documentCommands.ts (planned)",
-    queryOwner: "apps/web/src/lib/server/dataObjects/documentCommands.ts (planned)",
+    commandOwner:
+      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/dataObjects/projectCommands.ts; apps/web/src/lib/server/canvasNodes.ts",
+    queryOwner: "apps/web/src/lib/server/dataObjects/documentCommands.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/workspaces",
       "apps/web/src/app/api/projects/[projectId]/episodes",
@@ -156,95 +126,32 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     ],
     writePolicy: "owner_only",
     writeExceptions: [purgeException, legacyException],
-    temporaryDirectWriters: [
-      { path: "apps/web/src/lib/server/agent.ts", retireTask: "T-E02-F03-001" },
-      { path: "apps/web/src/lib/server/canvasNodes.ts", retireTask: "T-E04-F01-001" },
-      { path: "apps/web/src/lib/server/workers.ts", retireTask: "T-E02-F03-001" },
-      { path: "apps/web/src/app/api/projects/route.ts", retireTask: "T-E02-F02-001" },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/episodes/route.ts",
-        retireTask: "T-E02-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/route.ts",
-        retireTask: "T-E02-F04-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/extract/route.ts",
-        retireTask: "T-E02-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/workspaces/[kind]/route.ts",
-        retireTask: "T-E02-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/canvas/[episodeId]/route.ts",
-        retireTask: "T-E02-F02-001",
-      },
-    ],
+    temporaryDirectWriters: [],
   },
   {
     aggregate: "assets",
     tables: ["assets", "derivedAssets", "scriptEpisodeAssets", "audioBindings"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/assetCommands.ts (planned); apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/assetReconcile.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/promptGeneration.ts",
-    queryOwner: "apps/web/src/lib/server/dataObjects/assetCommands.ts (planned)",
-    adapters: ["apps/web/src/app/api/projects/[projectId]/assets", "apps/web/src/lib/server/agent.ts"],
+      "apps/web/src/lib/server/dataObjects/assetCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/assetReconcile.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/promptGeneration.ts",
+    queryOwner: "apps/web/src/lib/server/dataObjects/assetCommands.ts",
+    adapters: [
+      "apps/web/src/app/api/projects/[projectId]/assets",
+      "apps/web/src/lib/server/agent.ts",
+    ],
     writePolicy: "owner_only",
     writeExceptions: [purgeException, legacyException],
-    temporaryDirectWriters: [
-      { path: "apps/web/src/lib/server/agent.ts", retireTask: "T-E03-F02-001" },
-      { path: "apps/web/src/lib/server/workers.ts", retireTask: "T-E03-F03-001" },
-      {
-        path: "apps/web/src/lib/server/taskCancellationEffects.ts",
-        retireTask: "T-E03-F03-001",
-      },
-      { path: "apps/web/src/lib/server/canvasNodes.ts", retireTask: "T-E03-F02-001" },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/assets/route.ts",
-        retireTask: "T-E03-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/assets/[assetId]/route.ts",
-        retireTask: "T-E03-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/assets/[assetId]/derive/route.ts",
-        retireTask: "T-E03-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/assets/derived/[derivedId]/route.ts",
-        retireTask: "T-E03-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/assets/derived/[derivedId]/promote/route.ts",
-        retireTask: "T-E03-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/assets/import/route.ts",
-        retireTask: "T-E03-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/assets/generate/route.ts",
-        retireTask: "T-E03-F03-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/canvas/edit/route.ts",
-        retireTask: "T-E03-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/route.ts",
-        retireTask: "T-E02-F04-001",
-      },
-    ],
+    temporaryDirectWriters: [],
   },
   {
     aggregate: "storyboards",
     tables: ["imageFlows", "storyboards", "storyboardAssets", "mediaCandidates"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/storyboardCommands.ts (planned); apps/web/src/lib/server/storyboardWrite.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/promptGeneration.ts",
-    queryOwner: "apps/web/src/lib/server/dataObjects/storyboardCommands.ts (planned)",
-    adapters: ["apps/web/src/app/api/projects/[projectId]/storyboards", "apps/web/src/lib/server/agent.ts"],
+      "apps/web/src/lib/server/dataObjects/storyboardCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/storyboardWrite.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/promptGeneration.ts; apps/web/src/lib/server/workers.ts; apps/web/src/lib/server/taskCancellationEffects.ts",
+    queryOwner: "apps/web/src/lib/server/dataObjects/storyboardCommands.ts",
+    adapters: [
+      "apps/web/src/app/api/projects/[projectId]/storyboards",
+      "apps/web/src/lib/server/agent.ts",
+    ],
     writePolicy: "owner_only",
     writeExceptions: [
       purgeException,
@@ -252,7 +159,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       {
         kind: "maintenance",
         path: "apps/web/src/lib/server/storyboardsMaintenance.ts",
-        reason: "Startup maintenance repairs duplicate storyboard rows and their relation projections.",
+        reason:
+          "Startup maintenance repairs duplicate storyboard rows and their relation projections.",
       },
       {
         kind: "migration",
@@ -260,52 +168,18 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
         reason: "Storage migration rewrites image-flow result references after a Data Root move.",
       },
     ],
-    temporaryDirectWriters: [
-      { path: "apps/web/src/lib/server/agent.ts", retireTask: "T-E04-F01-001" },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/canvas/link/route.ts",
-        retireTask: "T-E04-F01-001",
-      },
-      { path: "apps/web/src/lib/server/workers.ts", retireTask: "T-E04-F03-001" },
-      { path: "apps/web/src/lib/server/canvasNodes.ts", retireTask: "T-E04-F01-001" },
-      {
-        path: "apps/web/src/lib/server/taskCancellationEffects.ts",
-        retireTask: "T-E04-F03-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/canvas/edit/route.ts",
-        retireTask: "T-E04-F01-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/route.ts",
-        retireTask: "T-E02-F04-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/storyboards/route.ts",
-        retireTask: "T-E04-F01-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/storyboards/generate/route.ts",
-        retireTask: "T-E04-F03-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/storyboards/tts/route.ts",
-        retireTask: "T-E04-F03-001",
-      },
-    ],
+    temporaryDirectWriters: [],
   },
   {
     aggregate: "video_tracks",
-    tables: [
-      "videoTracks",
-      "videoTrackStoryboards",
-      "videoTrackReferences",
-      "videoCandidates",
-    ],
+    tables: ["videoTracks", "videoTrackStoryboards", "videoTrackReferences", "videoCandidates"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/trackCommands.ts (planned); apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/trackBuild.ts",
-    queryOwner: "apps/web/src/lib/server/dataObjects/trackCommands.ts (planned)",
-    adapters: ["apps/web/src/app/api/projects/[projectId]/tracks", "apps/web/src/lib/server/agent.ts"],
+      "apps/web/src/lib/server/dataObjects/trackCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/trackBuild.ts; apps/web/src/lib/server/videoRemoteRecovery.ts",
+    queryOwner: "apps/web/src/lib/server/dataObjects/trackCommands.ts",
+    adapters: [
+      "apps/web/src/app/api/projects/[projectId]/tracks",
+      "apps/web/src/lib/server/agent.ts",
+    ],
     writePolicy: "owner_only",
     writeExceptions: [
       purgeException,
@@ -316,48 +190,17 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
         reason: "Storyboard maintenance rewires video-track relations after duplicate row repair.",
       },
     ],
-    temporaryDirectWriters: [
-      { path: "apps/web/src/lib/server/agent.ts", retireTask: "T-E04-F02-001" },
-      { path: "apps/web/src/lib/server/videoRemoteRecovery.ts", retireTask: "T-E04-F03-001" },
-      { path: "apps/web/src/lib/server/workers.ts", retireTask: "T-E04-F03-001" },
-      { path: "apps/web/src/lib/server/canvasNodes.ts", retireTask: "T-E04-F02-001" },
-      {
-        path: "apps/web/src/lib/server/taskCancellationEffects.ts",
-        retireTask: "T-E04-F03-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/canvas/link/route.ts",
-        retireTask: "T-E04-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/route.ts",
-        retireTask: "T-E02-F04-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/tracks/[trackId]/route.ts",
-        retireTask: "T-E04-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/tracks/generate/route.ts",
-        retireTask: "T-E04-F03-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/tracks/prompt/route.ts",
-        retireTask: "T-E04-F03-001",
-      },
-    ],
+    temporaryDirectWriters: [],
   },
   {
     aggregate: "tasks",
     tables: ["tasks"],
-    commandOwner: "packages/tasks/src/center.ts",
+    commandOwner: "packages/tasks/src/center.ts; apps/web/src/lib/server/taskRetry.ts",
     queryOwner: "packages/tasks/src/center.ts",
     adapters: ["apps/web/src/app/api/projects/[projectId]/tasks"],
     writePolicy: "owner_only",
     writeExceptions: [purgeException],
-    temporaryDirectWriters: [
-      { path: "apps/web/src/lib/server/taskRetry.ts", retireTask: "T-E03-F03-001" },
-    ],
+    temporaryDirectWriters: [],
   },
   {
     aggregate: "providers",
@@ -368,26 +211,12 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "modelBindings",
     ],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/systemConfigCommands.ts (planned); apps/web/src/lib/server/providerReferences.ts; apps/web/src/lib/server/defaultModels.ts; apps/web/src/lib/server/secrets.ts",
+      "apps/web/src/lib/server/dataObjects/systemConfigCommands.ts; apps/web/src/lib/server/providerReferences.ts; apps/web/src/lib/server/defaultModels.ts; apps/web/src/lib/server/secrets.ts; apps/web/src/app/api/providers/[providerId]/test/route.ts",
     queryOwner: "apps/web/src/lib/server/connectionStatus.ts",
     adapters: ["apps/web/src/app/api/providers", "apps/web/src/app/api/settings/bindings/route.ts"],
     writePolicy: "owner_only",
     writeExceptions: [purgeException],
-    temporaryDirectWriters: [
-      { path: "apps/web/src/app/api/providers/route.ts", retireTask: "T-E05-F02-001" },
-      {
-        path: "apps/web/src/app/api/providers/[providerId]/route.ts",
-        retireTask: "T-E05-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/providers/[providerId]/test/route.ts",
-        retireTask: "T-E05-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/settings/bindings/route.ts",
-        retireTask: "T-E05-F02-001",
-      },
-    ],
+    temporaryDirectWriters: [],
   },
   {
     aggregate: "creative_catalogs",
@@ -409,31 +238,18 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
   {
     aggregate: "version_records",
     tables: ["versionSnapshots"],
-    commandOwner: "apps/web/src/lib/server/dataObjects/documentCommands.ts (planned)",
+    commandOwner: "apps/web/src/lib/server/dataObjects/documentCommands.ts",
     queryOwner: "apps/web/src/app/api/projects/[projectId]/workspaces/[kind]/versions/route.ts",
-    adapters: ["apps/web/src/lib/server/dataObjects/documentCommands.ts (planned)"],
+    adapters: ["apps/web/src/lib/server/dataObjects/documentCommands.ts"],
     writePolicy: "append_only",
     writeExceptions: [purgeException],
-    temporaryDirectWriters: [
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/workspaces/[kind]/route.ts",
-        retireTask: "T-E02-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/route.ts",
-        retireTask: "T-E02-F02-001",
-      },
-      {
-        path: "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/workspaces/[kind]/route.ts",
-        retireTask: "T-E02-F02-001",
-      },
-    ],
+    temporaryDirectWriters: [],
   },
   {
     aggregate: "agent_sessions",
     tables: ["agentSessions"],
-    commandOwner: "apps/web/src/lib/server/agentConversations.ts (planned)",
-    queryOwner: "apps/web/src/lib/server/agentConversations.ts (planned)",
+    commandOwner: "apps/web/src/lib/server/agentConversations.ts",
+    queryOwner: "apps/web/src/lib/server/agentConversations.ts",
     adapters: ["apps/web/src/app/api/projects/[projectId]/agent/conversations"],
     writePolicy: "owner_only",
     writeExceptions: [
@@ -441,12 +257,11 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       {
         kind: "migration",
         path: "apps/web/src/lib/server/storageMigration.ts",
-        reason: "Storage migration rewrites persisted conversation chunk references after a root move.",
+        reason:
+          "Storage migration rewrites persisted conversation chunk references after a root move.",
       },
     ],
-    temporaryDirectWriters: [
-      { path: "apps/web/src/lib/server/agent.ts", retireTask: "T-E05-F03-001" },
-    ],
+    temporaryDirectWriters: [],
   },
   {
     aggregate: "approval_records",
@@ -463,7 +278,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     tables: ["skillRegistry", "skillRoutes"],
     commandOwner:
       "apps/web/src/lib/server/skills.ts; apps/web/src/lib/server/skillRouting/config.ts",
-    queryOwner: "apps/web/src/lib/server/skills.ts; apps/web/src/lib/server/skillRouting/resolver.ts",
+    queryOwner:
+      "apps/web/src/lib/server/skills.ts; apps/web/src/lib/server/skillRouting/resolver.ts",
     adapters: ["apps/web/src/app/api/skills", "apps/web/src/app/api/settings/skill-routes"],
     writePolicy: "owner_only",
     writeExceptions: [
@@ -498,19 +314,13 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
   {
     aggregate: "workflow_files",
     tables: ["comfyApiFiles"],
-    commandOwner: "apps/web/src/lib/server/dataObjects/systemConfigCommands.ts (planned)",
+    commandOwner:
+      "apps/web/src/lib/server/dataObjects/systemConfigCommands.ts; apps/web/src/lib/server/comfyAdapt.ts",
     queryOwner: "apps/web/src/lib/server/comfyAdapt.ts",
     adapters: ["apps/web/src/app/api/comfy-files"],
     writePolicy: "owner_only",
     writeExceptions: [],
-    temporaryDirectWriters: [
-      { path: "apps/web/src/app/api/comfy-files/route.ts", retireTask: "T-E05-F02-001" },
-      {
-        path: "apps/web/src/app/api/comfy-files/[fileId]/route.ts",
-        retireTask: "T-E05-F02-001",
-      },
-      { path: "apps/web/src/lib/server/comfyAdapt.ts", retireTask: "T-E05-F02-001" },
-    ],
+    temporaryDirectWriters: [],
   },
 ] as const;
 

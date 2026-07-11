@@ -1,9 +1,10 @@
 import { serverContext } from "@/lib/server/context";
+import { upsertStoryBible } from "@/lib/server/dataObjects/narrativeCommands";
 import { requireProject } from "@/lib/server/guard";
 import { enqueueStoryBibleGenerationResult } from "@/lib/server/novelTasks";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { novels, storyBible } from "@markartland/db";
-import { now } from "@markartland/shared";
+import { newId } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -52,15 +53,11 @@ export async function PUT(req: Request, ctx: { params: Promise<{ projectId: stri
   const existing = db.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
   if (!existing) return NextResponse.json({ error: "no_bible" }, { status: 404 });
 
-  db.update(storyBible)
-    .set({
-      ...(parsed.data.structured ? { structured: parsed.data.structured } : {}),
-      ...(parsed.data.content !== undefined ? { content: parsed.data.content } : {}),
-      version: existing.version + 1,
-      updatedAt: now(),
-    })
-    .where(eq(storyBible.id, existing.id))
-    .run();
-  const bible = db.select().from(storyBible).where(eq(storyBible.id, existing.id)).get();
-  return NextResponse.json({ bible });
+  const result = upsertStoryBible(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    { novelId: existing.novelId, ...parsed.data },
+  );
+  if (!result.ok) return NextResponse.json({ error: result.code }, { status: 400 });
+  return NextResponse.json({ bible: result.value });
 }

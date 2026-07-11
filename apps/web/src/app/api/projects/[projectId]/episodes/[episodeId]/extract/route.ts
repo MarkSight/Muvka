@@ -1,9 +1,11 @@
 import { serverContext } from "@/lib/server/context";
+import { updateScriptEpisodeState } from "@/lib/server/dataObjects/scriptEpisodeCommands";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { scriptEpisodes } from "@markartland/db";
+import { newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
@@ -38,10 +40,12 @@ export async function POST(_req: Request, ctx: Params) {
     maxRetries: 0,
   });
   if (!result.reused) {
-    db.update(scriptEpisodes)
-      .set({ extractState: "queued" })
-      .where(eq(scriptEpisodes.id, episodeId))
-      .run();
+    updateScriptEpisodeState(
+      db,
+      { projectId, actor: "user", source: "api", operationId: newId("op") },
+      episodeId,
+      { extractState: "queued" },
+    );
   }
   addTaskSubmission(submission, result);
   return NextResponse.json({ ...submission, taskId: result.task.id });

@@ -27,12 +27,14 @@ import {
   type StoryboardReferenceAlias,
   VideoDescSchema,
   canonicalizeStoryboardReferences,
+  newId,
   now,
   parseAssetMentions,
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { asc } from "drizzle-orm";
 import { compileAssetImagePrompt, promptLooksPolished } from "./assetPrompt";
+import { updateAsset, updateDerivedAsset } from "./dataObjects/assetCommands";
 import { defaultModelRefForKind } from "./defaultModels";
 import { assertPromptPrerequisites } from "./flowGuardConfig";
 import { buildRecordingLlmClient, resolveTextLlm } from "./llm";
@@ -1226,15 +1228,19 @@ function compileStoryboardPromptOutput(resolved: ResolvedPrompt, modelOutput: st
 
 function writePrompt(db: MarkArtLandDb, projectId: string, target: Target, prompt: string) {
   if (target.kind === "asset") {
-    db.update(assets)
-      .set({ prompt, updatedAt: now() })
-      .where(and(eq(assets.projectId, projectId), eq(assets.id, target.id)))
-      .run();
+    updateAsset(
+      db,
+      { projectId, actor: "system", source: "task", operationId: newId("op") },
+      target.id,
+      { prompt },
+    );
   } else if (target.kind === "derived_asset") {
-    db.update(derivedAssets)
-      .set({ prompt })
-      .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, target.id)))
-      .run();
+    updateDerivedAsset(
+      db,
+      { projectId, actor: "system", source: "task", operationId: newId("op") },
+      target.id,
+      { prompt },
+    );
   } else if (target.kind === "storyboard") {
     db.update(storyboards)
       .set({ visualPrompt: prompt, updatedAt: now() })

@@ -1,4 +1,10 @@
 import { serverContext } from "@/lib/server/context";
+import {
+  linkStoryboardAsset,
+  replaceStoryboardAssetRefs,
+  unlinkStoryboardAsset,
+} from "@/lib/server/dataObjects/storyboardCommands";
+import { replaceTrackStoryboards } from "@/lib/server/dataObjects/trackCommands";
 import { requireProject } from "@/lib/server/guard";
 import {
   assets,
@@ -92,22 +98,6 @@ function hasReferencedAsset(
     : hasAsset(db, projectId, assetId);
 }
 
-function syncRelatedAssetIds(
-  db: ReturnType<typeof serverContext>["db"],
-  storyboardId: string,
-): void {
-  const refs = db
-    .select({ assetId: storyboardAssets.assetId })
-    .from(storyboardAssets)
-    .where(eq(storyboardAssets.storyboardId, storyboardId))
-    .orderBy(storyboardAssets.order)
-    .all();
-  db.update(storyboards)
-    .set({ relatedAssetIds: refs.map((ref) => ref.assetId) })
-    .where(eq(storyboards.id, storyboardId))
-    .run();
-}
-
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
@@ -119,30 +109,17 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const data = parsed.data;
 
   if (data.type === "storyboard_asset") {
-    const board = db.select().from(storyboards).where(eq(storyboards.id, data.storyboardId)).get();
-    if (!board || board.projectId !== projectId) {
-      return NextResponse.json({ error: "not_found" }, { status: 404 });
-    }
-    if (!hasReferencedAsset(db, projectId, data.assetId, data.assetKind)) {
-      return NextResponse.json({ error: "invalid_asset" }, { status: 400 });
-    }
-    const existing = db
-      .select()
-      .from(storyboardAssets)
-      .where(eq(storyboardAssets.storyboardId, data.storyboardId))
-      .all();
-    db.insert(storyboardAssets)
-      .values({
-        id: newId("sba"),
-        projectId,
-        storyboardId: data.storyboardId,
-        assetId: data.assetId,
-        assetKind: data.assetKind,
-        order: existing.length,
-      })
-      .onConflictDoNothing()
-      .run();
-    syncRelatedAssetIds(db, data.storyboardId);
+    const result = linkStoryboardAsset(
+      db,
+      { projectId, actor: "user", source: "canvas", operationId: newId("op") },
+      data.storyboardId,
+      { assetId: data.assetId, assetKind: data.assetKind },
+    );
+    if (!result.ok)
+      return NextResponse.json(
+        { error: result.code },
+        { status: result.code === "not_found" ? 404 : 400 },
+      );
     return NextResponse.json({ ok: true });
   }
 
@@ -154,27 +131,24 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!board || board.projectId !== projectId) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
-  const existing = db
-    .select()
+  const currentIds = db
+    .select({ storyboardId: videoTrackStoryboards.storyboardId })
     .from(videoTrackStoryboards)
     .where(eq(videoTrackStoryboards.videoTrackId, data.videoTrackId))
-    .all();
-  db.insert(videoTrackStoryboards)
-    .values({
-      id: newId("vts"),
-      projectId,
-      videoTrackId: data.videoTrackId,
-      storyboardId: data.storyboardId,
-      order: existing.length,
-    })
-    .onConflictDoNothing()
-    .run();
-  if (!track.storyboardId) {
-    db.update(videoTracks)
-      .set({ storyboardId: data.storyboardId })
-      .where(eq(videoTracks.id, data.videoTrackId))
-      .run();
-  }
+    .orderBy(videoTrackStoryboards.order)
+    .all()
+    .map((row) => row.storyboardId);
+  const result = replaceTrackStoryboards(
+    db,
+    { projectId, actor: "user", source: "canvas", operationId: newId("op") },
+    data.videoTrackId,
+    [...currentIds, data.storyboardId],
+  );
+  if (!result.ok)
+    return NextResponse.json(
+      { error: result.code },
+      { status: result.code === "not_found" ? 404 : 400 },
+    );
   return NextResponse.json({ ok: true });
 }
 
@@ -189,29 +163,17 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ projectId: s
   const data = parsed.data;
 
   if (data.type === "storyboard_asset") {
-    const board = db.select().from(storyboards).where(eq(storyboards.id, data.storyboardId)).get();
-    if (!board || board.projectId !== projectId) {
-      return NextResponse.json({ error: "not_found" }, { status: 404 });
-    }
-    db.delete(storyboardAssets)
-      .where(
-        and(
-          eq(storyboardAssets.storyboardId, data.storyboardId),
-          eq(storyboardAssets.assetId, data.assetId),
-          eq(storyboardAssets.assetKind, data.assetKind),
-        ),
-      )
-      .run();
-    const remaining = db
-      .select()
-      .from(storyboardAssets)
-      .where(eq(storyboardAssets.storyboardId, data.storyboardId))
-      .orderBy(storyboardAssets.order)
-      .all();
-    for (const [order, ref] of remaining.entries()) {
-      db.update(storyboardAssets).set({ order }).where(eq(storyboardAssets.id, ref.id)).run();
-    }
-    syncRelatedAssetIds(db, data.storyboardId);
+    const result = unlinkStoryboardAsset(
+      db,
+      { projectId, actor: "user", source: "canvas", operationId: newId("op") },
+      data.storyboardId,
+      { assetId: data.assetId, assetKind: data.assetKind },
+    );
+    if (!result.ok)
+      return NextResponse.json(
+        { error: result.code },
+        { status: result.code === "not_found" ? 404 : 400 },
+      );
     return NextResponse.json({ ok: true });
   }
 
@@ -219,30 +181,25 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ projectId: s
   if (!track || track.projectId !== projectId) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
-  db.delete(videoTrackStoryboards)
-    .where(
-      and(
-        eq(videoTrackStoryboards.videoTrackId, data.videoTrackId),
-        eq(videoTrackStoryboards.storyboardId, data.storyboardId),
-      ),
-    )
-    .run();
   const remaining = db
-    .select()
+    .select({ storyboardId: videoTrackStoryboards.storyboardId })
     .from(videoTrackStoryboards)
     .where(eq(videoTrackStoryboards.videoTrackId, data.videoTrackId))
     .orderBy(videoTrackStoryboards.order)
-    .all();
-  for (const [order, link] of remaining.entries()) {
-    db.update(videoTrackStoryboards)
-      .set({ order })
-      .where(eq(videoTrackStoryboards.id, link.id))
-      .run();
-  }
-  db.update(videoTracks)
-    .set({ storyboardId: remaining[0]?.storyboardId ?? null })
-    .where(eq(videoTracks.id, data.videoTrackId))
-    .run();
+    .all()
+    .map((row) => row.storyboardId)
+    .filter((id) => id !== data.storyboardId);
+  const result = replaceTrackStoryboards(
+    db,
+    { projectId, actor: "user", source: "canvas", operationId: newId("op") },
+    data.videoTrackId,
+    remaining,
+  );
+  if (!result.ok)
+    return NextResponse.json(
+      { error: result.code },
+      { status: result.code === "not_found" ? 404 : 400 },
+    );
   return NextResponse.json({ ok: true });
 }
 
@@ -255,29 +212,16 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ projectId: st
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();
   const data = parsed.data;
-  const board = db.select().from(storyboards).where(eq(storyboards.id, data.storyboardId)).get();
-  if (!board || board.projectId !== projectId) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
-  }
-  for (const ref of data.refs) {
-    if (!hasReferencedAsset(db, projectId, ref.assetId, ref.assetKind)) {
-      return NextResponse.json({ error: "invalid_asset" }, { status: 400 });
-    }
-  }
-  db.delete(storyboardAssets).where(eq(storyboardAssets.storyboardId, data.storyboardId)).run();
-  for (const [order, ref] of data.refs.entries()) {
-    db.insert(storyboardAssets)
-      .values({
-        id: newId("sba"),
-        projectId,
-        storyboardId: data.storyboardId,
-        assetId: ref.assetId,
-        assetKind: ref.assetKind,
-        order,
-      })
-      .onConflictDoNothing()
-      .run();
-  }
-  syncRelatedAssetIds(db, data.storyboardId);
+  const result = replaceStoryboardAssetRefs(
+    db,
+    { projectId, actor: "user", source: "canvas", operationId: newId("op") },
+    data.storyboardId,
+    data.refs,
+  );
+  if (!result.ok)
+    return NextResponse.json(
+      { error: result.code },
+      { status: result.code === "not_found" ? 404 : 400 },
+    );
   return NextResponse.json({ ok: true });
 }

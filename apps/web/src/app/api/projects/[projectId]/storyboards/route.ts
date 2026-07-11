@@ -1,8 +1,6 @@
 import { serverContext } from "@/lib/server/context";
+import { createStoryboard } from "@/lib/server/dataObjects/storyboardCommands";
 import { requireProject } from "@/lib/server/guard";
-import { ensureMediaCandidatesBackfilled } from "@/lib/server/mediaCandidates";
-import { scheduleMaintenance } from "@/lib/server/routeMaintenance";
-import { ensureStoryboardRowsRepaired } from "@/lib/server/storyboardsMaintenance";
 import { buildEpisodeTracks } from "@/lib/server/trackBuild";
 import { mediaCandidates, scriptEpisodes, storyboardAssets, storyboards } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
@@ -23,12 +21,6 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const summary = url.searchParams.get("view") === "summary";
 
   const { db } = serverContext();
-  scheduleMaintenance("storyboard-row-repair", () => ensureStoryboardRowsRepaired(db), {
-    ttlMs: 5 * 60_000,
-  });
-  scheduleMaintenance("media-candidate-backfill", () => ensureMediaCandidatesBackfilled(db), {
-    ttlMs: 5 * 60_000,
-  });
   const rows = db
     .select()
     .from(storyboards)
@@ -119,20 +111,24 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     .get();
 
   const timestamp = now();
-  const row = {
-    id: newId("stb"),
-    projectId,
-    scriptEpisodeId,
-    episode: episode.episode,
-    sceneNo: sceneNo ?? last?.sceneNo ?? 1,
-    order: (last?.order ?? -1) + 1,
-    durationSec,
-    visualPrompt,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-  };
-  db.insert(storyboards).values(row).run();
+  const created = createStoryboard(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    {
+      id: newId("stb"),
+      projectId,
+      scriptEpisodeId,
+      episode: episode.episode,
+      sceneNo: sceneNo ?? last?.sceneNo ?? 1,
+      order: (last?.order ?? -1) + 1,
+      durationSec,
+      visualPrompt,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    },
+  );
+  if (!created.ok) return NextResponse.json({ error: created.code }, { status: 400 });
   // Project the new shot into a video track immediately (no manual build step).
   buildEpisodeTracks(db, projectId, scriptEpisodeId);
-  return NextResponse.json({ storyboard: row });
+  return NextResponse.json({ storyboard: created.value });
 }

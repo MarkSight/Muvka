@@ -1,10 +1,11 @@
 import { splitChapters } from "@/lib/server/chapterSplit";
 import { serverContext } from "@/lib/server/context";
+import { createNovel, replaceChapters } from "@/lib/server/dataObjects/narrativeCommands";
 import { requireProject } from "@/lib/server/guard";
 import { enqueueStoryBibleGenerationResult } from "@/lib/server/novelTasks";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
-import { chapters as chaptersTable, novels } from "@markartland/db";
-import { NovelSetupSchema, newId, now } from "@markartland/shared";
+import { novels } from "@markartland/db";
+import { NovelSetupSchema, newId } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -42,51 +43,57 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const { db, taskCenter } = serverContext();
 
   if (parsed.data.mode === "authored") {
-    const novel = {
-      id: newId("nvl"),
-      projectId,
-      title: parsed.data.title,
-      author: "",
-      sourcePath: null,
-      mode: "authored",
-      idea: parsed.data.idea,
-      styleId: "",
-      setup: parsed.data.setup,
-      status: "draft",
-      createdAt: now(),
-    };
-    db.insert(novels).values(novel).run();
+    const created = createNovel(
+      db,
+      { projectId, actor: "user", source: "api", operationId: newId("op") },
+      {
+        id: newId("nvl"),
+        title: parsed.data.title,
+        author: "",
+        sourcePath: null,
+        mode: "authored",
+        idea: parsed.data.idea,
+        styleId: parsed.data.styleId,
+        setup: parsed.data.setup,
+        status: "draft",
+      },
+    );
+    if (!created.ok) return NextResponse.json({ error: created.code }, { status: 400 });
+    const novel = created.value;
     const result = enqueueStoryBibleGenerationResult(db, taskCenter, projectId, novel);
     const submission = emptyTaskSubmission();
     addTaskSubmission(submission, result);
     return NextResponse.json({ novel, ...submission, taskId: result.task.id });
   }
 
-  const novel = {
-    id: newId("nvl"),
-    projectId,
-    title: parsed.data.title,
-    author: parsed.data.author,
-    sourcePath: null,
-    mode: "import",
-    createdAt: now(),
-  };
-  db.insert(novels).values(novel).run();
+  const created = createNovel(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    {
+      id: newId("nvl"),
+      title: parsed.data.title,
+      author: parsed.data.author,
+      sourcePath: null,
+      mode: "import",
+    },
+  );
+  if (!created.ok) return NextResponse.json({ error: created.code }, { status: 400 });
+  const novel = created.value;
 
   const split = splitChapters(parsed.data.text);
-  for (const [index, chapter] of split.entries()) {
-    db.insert(chaptersTable)
-      .values({
-        id: newId("chp"),
-        novelId: novel.id,
-        projectId,
-        index,
-        title: chapter.title,
-        content: chapter.content,
-        wordCount: chapter.content.length,
-      })
-      .run();
-  }
+  replaceChapters(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    novel.id,
+    split.map((chapter, index) => ({
+      id: newId("chp"),
+      novelId: novel.id,
+      index,
+      title: chapter.title,
+      content: chapter.content,
+      wordCount: chapter.content.length,
+    })),
+  );
   return NextResponse.json({ novel, chapterCount: split.length });
 }
 

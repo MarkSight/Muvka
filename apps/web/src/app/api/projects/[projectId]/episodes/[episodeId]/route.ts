@@ -1,14 +1,10 @@
 import { serverContext } from "@/lib/server/context";
+import { saveScriptEpisode } from "@/lib/server/dataObjects/documentCommands";
+import { domainErrorStatus } from "@/lib/server/dataObjects/http";
+import { deleteScriptEpisodes } from "@/lib/server/dataObjects/scriptEpisodeCommands";
 import { requireProject } from "@/lib/server/guard";
-import {
-  episodeProductionWorkspaces,
-  scriptEpisodeAssets,
-  scriptEpisodes,
-  storyboards,
-  versionSnapshots,
-  videoTracks,
-} from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { scriptEpisodes } from "@markartland/db";
+import { newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -38,6 +34,7 @@ const PutBody = z.object({
   name: z.string().optional(),
   content: z.string().optional(),
   note: z.string().default(""),
+  expectedVersion: z.number().int().nonnegative(),
 });
 
 export async function PUT(req: Request, ctx: Params) {
@@ -51,34 +48,28 @@ export async function PUT(req: Request, ctx: Params) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
-  // Snapshot the previous version for rollback before overwriting content.
-  if (parsed.data.content !== undefined && current.content.length > 0) {
-    db.insert(versionSnapshots)
-      .values({
-        id: newId("ver"),
-        projectId,
-        objectKind: "script_episode",
-        objectId: current.id,
-        version: current.version,
-        snapshot: JSON.stringify({ name: current.name, content: current.content }),
-        note: parsed.data.note,
-        createdAt: now(),
-      })
-      .run();
+  const result = saveScriptEpisode(
+    db,
+    {
+      projectId,
+      actor: "user",
+      source: "api",
+      operationId: newId("op"),
+      expectedVersion: parsed.data.expectedVersion,
+    },
+    {
+      id: current.id,
+      episode: parsed.data.episode ?? current.episode,
+      name: parsed.data.name ?? current.name,
+      content: parsed.data.content ?? current.content,
+      structured: current.structured,
+      note: parsed.data.note,
+    },
+  );
+  if (!result.ok) {
+    return NextResponse.json({ error: result.code }, { status: domainErrorStatus(result.code) });
   }
-
-  db.update(scriptEpisodes)
-    .set({
-      ...(parsed.data.episode !== undefined ? { episode: parsed.data.episode } : {}),
-      ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
-      ...(parsed.data.content !== undefined ? { content: parsed.data.content } : {}),
-      version: current.version + 1,
-      updatedAt: now(),
-    })
-    .where(eq(scriptEpisodes.id, current.id))
-    .run();
-
-  return NextResponse.json({ episode: getEpisode(projectId, episodeId) });
+  return NextResponse.json({ episode: result.value });
 }
 
 /**
@@ -93,18 +84,13 @@ export async function DELETE(_req: Request, ctx: Params) {
   if (!current) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const { db } = serverContext();
-  db.delete(episodeProductionWorkspaces)
-    .where(eq(episodeProductionWorkspaces.scriptEpisodeId, episodeId))
-    .run();
-  db.delete(scriptEpisodeAssets).where(eq(scriptEpisodeAssets.scriptEpisodeId, episodeId)).run();
-  db.update(storyboards)
-    .set({ scriptEpisodeId: null })
-    .where(eq(storyboards.scriptEpisodeId, episodeId))
-    .run();
-  db.update(videoTracks)
-    .set({ scriptEpisodeId: null })
-    .where(eq(videoTracks.scriptEpisodeId, episodeId))
-    .run();
-  db.delete(scriptEpisodes).where(eq(scriptEpisodes.id, episodeId)).run();
+  const result = deleteScriptEpisodes(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    [episodeId],
+  );
+  if (!result.ok) {
+    return NextResponse.json({ error: result.code }, { status: domainErrorStatus(result.code) });
+  }
   return NextResponse.json({ ok: true });
 }

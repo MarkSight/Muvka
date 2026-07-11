@@ -59,28 +59,90 @@ import {
 } from "@markartland/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { type EpisodeCaptureRef, inferEpisodeCaptureRef } from "./agentCapture";
+import {
+  clearActiveAgentSessionId as clearPersistedActiveSessionId,
+  createAgentConversation as createPersistedAgentConversation,
+  deleteAgentConversation as deletePersistedAgentConversation,
+  persistAgentSession,
+  saveAgentTranscriptRow,
+  setActiveAgentSessionId as setPersistedActiveSessionId,
+} from "./agentConversations";
 import { readAgentSettings } from "./agentSettings";
 import {
   type AgentTranscriptMessage,
   type AgentTranscriptSnapshot,
   finishAgentTranscriptTurn,
   normalizeAgentTranscript,
-  persistedAgentTranscript,
+  type persistedAgentTranscript,
   projectAgentTranscriptEvent,
 } from "./agentTranscript";
 import { createApprovalContext } from "./approvalHost";
 import { auditOwner } from "./audit/auditOwner";
 import { auditedStateAccess } from "./audit/auditTurn";
 import { serverContext } from "./context";
+import {
+  createAsset,
+  deleteAssets,
+  deleteDerivedAssets,
+  deriveAsset,
+  linkEpisodeAsset,
+  replaceEpisodeAssets,
+  unlinkEpisodeAssets,
+  updateAsset,
+  updateDerivedAsset,
+} from "./dataObjects/assetCommands";
+import {
+  deleteEpisodeWorkspaces,
+  deleteScriptWorkspaces,
+  saveEpisodeWorkspace,
+  saveScriptEpisode,
+  saveScriptWorkspace,
+} from "./dataObjects/documentCommands";
+import {
+  appendChapters,
+  createCreativeMemory,
+  createNovel,
+  deleteChapterEvents,
+  deleteChapters,
+  deleteCharacterBios,
+  deleteCreativeMemory,
+  deleteEpisodeOutlines,
+  deleteNovelMemory,
+  deleteNovels,
+  deleteStoryBible,
+  deleteWorldbuilding,
+  replaceChapterEvents,
+  replaceChapters,
+  replaceCharacterBios,
+  replaceEpisodeOutlines,
+  replaceWorldbuilding,
+  updateChapter,
+  updateNovel,
+  upsertChapterEvents,
+  upsertCharacterBio,
+  upsertEpisodeOutline,
+  upsertNovelMemory,
+  upsertStoryBible,
+  upsertWorldbuilding,
+} from "./dataObjects/narrativeCommands";
+import { deleteScriptEpisodes } from "./dataObjects/scriptEpisodeCommands";
+import {
+  deleteStoryboards,
+  replaceStoryboardAssetRefs,
+  unlinkStoryboardAsset,
+  writeStoryboards,
+} from "./dataObjects/storyboardCommands";
+import {
+  createTrack,
+  deleteTracks,
+  replaceTrackReferences,
+  replaceTrackStoryboards,
+  updateTrack,
+} from "./dataObjects/trackCommands";
 import { defaultModelRefForTaskType, modelKindForTaskType } from "./defaultModels";
 import { createProjectFlowGuard } from "./flowGuardConfig";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
-import {
-  deleteAssetRows,
-  deleteDerivedAssetRows,
-  deleteStoryboardRows,
-  deleteVideoTrackRows,
-} from "./mediaMutations";
+import { deleteAssetRows, deleteDerivedAssetRows, deleteStoryboardRows } from "./mediaMutations";
 import {
   assertChapterWritingAllowed,
   deleteChapterEventsAndResequence,
@@ -184,53 +246,43 @@ function resolveCaptureEpisode(
   return all.length === 1 ? all[0] : undefined;
 }
 
-/** Upsert one script episode, keyed by id, then episode number, then name. */
-function upsertScriptEpisode(
+/** Resolve Agent addressing, then delegate one script episode write to its owner. */
+function saveAgentScriptEpisode(
   db: Db,
   projectId: string,
   data: Record<string, unknown>,
 ): ScriptEpisodeRow {
-  const timestamp = now();
   const normalized = normalizeScriptEpisodeInput(data);
   const existing = resolveEpisode(db, projectId, { ...data, ...normalized });
-  let id: string;
-  if (existing) {
-    id = existing.id;
-    db.update(scriptEpisodes)
-      .set({
-        ...(normalized.name ? { name: normalized.name } : {}),
-        ...(data.content !== undefined ? { content: normalized.content } : {}),
-        ...(normalized.episode !== undefined ? { episode: normalized.episode } : {}),
-        ...(normalized.structured ? { structured: normalized.structured } : {}),
-        version: existing.version + 1,
-        updatedAt: timestamp,
-      })
-      .where(eq(scriptEpisodes.id, id))
-      .run();
-  } else {
-    id = newId("sep");
-    const siblings = db
-      .select({ episode: scriptEpisodes.episode })
-      .from(scriptEpisodes)
-      .where(eq(scriptEpisodes.projectId, projectId))
-      .all();
-    const nextEpisode = nextAvailableEpisode(siblings.map((row) => row.episode));
-    db.insert(scriptEpisodes)
-      .values({
-        id,
-        projectId,
-        episode: normalized.episode ?? nextEpisode,
-        name: normalized.name,
-        content: normalized.content,
-        structured: normalized.structured ?? {},
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      })
-      .run();
-  }
-  const row = db.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, id)).get();
-  if (!row) throw new Error("Failed to upsert script episode");
-  return row;
+  const siblings = existing
+    ? []
+    : db
+        .select({ episode: scriptEpisodes.episode })
+        .from(scriptEpisodes)
+        .where(eq(scriptEpisodes.projectId, projectId))
+        .all();
+  const result = saveScriptEpisode(
+    db,
+    {
+      projectId,
+      actor: "agent",
+      source: "agent_tool",
+      operationId: newId("op"),
+      expectedVersion: existing?.version,
+    },
+    {
+      id: existing?.id ?? newId("sep"),
+      episode:
+        normalized.episode ??
+        existing?.episode ??
+        nextAvailableEpisode(siblings.map((row) => row.episode)),
+      name: normalized.name || existing?.name || "",
+      content: data.content !== undefined ? normalized.content : (existing?.content ?? ""),
+      structured: normalized.structured ?? existing?.structured,
+    },
+  );
+  if (!result.ok) throw new Error(result.code);
+  return result.value;
 }
 
 /**
@@ -267,39 +319,34 @@ export function ensureEpisodeSkeleton(projectId: string, episode: number): strin
     .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.episode, episode)))
     .get();
   if (existing) return existing.id;
-  const row = upsertScriptEpisode(db, projectId, { episode, name: `EP${episode}` });
+  const row = saveAgentScriptEpisode(db, projectId, { episode, name: `EP${episode}` });
   return row.id;
 }
 
-/** Upsert a project-level planning workspace (skeleton | strategy). */
-function upsertScriptWorkspace(db: Db, projectId: string, kind: string, content: string) {
-  const timestamp = now();
+/** Delegate a project-level planning workspace write to its owner. */
+function saveAgentScriptWorkspace(db: Db, projectId: string, kind: string, content: string) {
   const current = db
     .select()
     .from(scriptWorkspaces)
     .where(and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, kind)))
     .get();
-  if (current) {
-    db.update(scriptWorkspaces)
-      .set({ content, version: current.version + 1, updatedAt: timestamp })
-      .where(eq(scriptWorkspaces.id, current.id))
-      .run();
-    return projectChangeResult(
-      [projectChange("script_workspace", { projectId, workspaceKind: kind })],
-      { ok: true, kind, version: current.version + 1 },
-    );
-  }
-  db.insert(scriptWorkspaces)
-    .values({ id: newId("sws"), projectId, kind, content, updatedAt: timestamp })
-    .run();
-  return projectChangeResult(
-    [projectChange("script_workspace", { projectId, workspaceKind: kind })],
-    { ok: true, kind, version: 0 },
+  const result = saveScriptWorkspace(
+    db,
+    {
+      projectId,
+      actor: "agent",
+      source: "agent_tool",
+      operationId: newId("op"),
+      expectedVersion: current?.version,
+    },
+    { kind, content },
   );
+  if (!result.ok) throw new Error(result.code);
+  return projectChangeResult(result.changes, { ok: true, kind, version: result.value.version });
 }
 
-/** Upsert one episode-scoped production workspace. */
-function upsertEpisodeWorkspace(
+/** Delegate one episode-scoped production workspace write to its owner. */
+function saveAgentEpisodeWorkspace(
   db: Db,
   projectId: string,
   scriptEpisodeId: string,
@@ -307,7 +354,6 @@ function upsertEpisodeWorkspace(
   content: string,
   structured?: Record<string, unknown>,
 ) {
-  const timestamp = now();
   const current = db
     .select()
     .from(episodeProductionWorkspaces)
@@ -319,48 +365,24 @@ function upsertEpisodeWorkspace(
       ),
     )
     .get();
-  if (current) {
-    db.update(episodeProductionWorkspaces)
-      .set({
-        content,
-        ...(structured ? { structured } : {}),
-        version: current.version + 1,
-        updatedAt: timestamp,
-      })
-      .where(eq(episodeProductionWorkspaces.id, current.id))
-      .run();
-    return projectChangeResult(
-      [
-        projectChange("episode_workspace", {
-          projectId,
-          scriptEpisodeId,
-          workspaceKind: kind,
-        }),
-      ],
-      { ok: true, kind, scriptEpisodeId, version: current.version + 1 },
-    );
-  }
-  db.insert(episodeProductionWorkspaces)
-    .values({
-      id: newId("epw"),
+  const result = saveEpisodeWorkspace(
+    db,
+    {
       projectId,
-      scriptEpisodeId,
-      kind,
-      content,
-      structured: structured ?? {},
-      updatedAt: timestamp,
-    })
-    .run();
-  return projectChangeResult(
-    [
-      projectChange("episode_workspace", {
-        projectId,
-        scriptEpisodeId,
-        workspaceKind: kind,
-      }),
-    ],
-    { ok: true, kind, scriptEpisodeId, version: 0 },
+      actor: "agent",
+      source: "agent_tool",
+      operationId: newId("op"),
+      expectedVersion: current?.version,
+    },
+    { scriptEpisodeId, kind, content, structured },
   );
+  if (!result.ok) throw new Error(result.code);
+  return projectChangeResult(result.changes, {
+    ok: true,
+    kind,
+    scriptEpisodeId,
+    version: result.value.version,
+  });
 }
 
 interface AssetRef {
@@ -385,48 +407,6 @@ function toAssetRefs(value: unknown, defaultKind = "asset"): AssetRef[] {
       return null;
     })
     .filter((ref): ref is AssetRef => ref !== null);
-}
-
-/** Replace a video track's ordered storyboard membership. */
-function replaceTrackStoryboards(
-  db: Db,
-  projectId: string,
-  videoTrackId: string,
-  storyboardIds: string[],
-): void {
-  db.delete(videoTrackStoryboards)
-    .where(eq(videoTrackStoryboards.videoTrackId, videoTrackId))
-    .run();
-  for (const [order, storyboardId] of storyboardIds.entries()) {
-    db.insert(videoTrackStoryboards)
-      .values({ id: newId("vts"), projectId, videoTrackId, storyboardId, order })
-      .onConflictDoNothing()
-      .run();
-  }
-}
-
-/** Replace a video track's ordered media references. */
-function replaceTrackReferences(
-  db: Db,
-  projectId: string,
-  videoTrackId: string,
-  refs: { sourceKind: string; sourceId: string; role?: string }[],
-): void {
-  db.delete(videoTrackReferences).where(eq(videoTrackReferences.videoTrackId, videoTrackId)).run();
-  for (const [order, ref] of refs.entries()) {
-    db.insert(videoTrackReferences)
-      .values({
-        id: newId("vtr"),
-        projectId,
-        videoTrackId,
-        sourceKind: ref.sourceKind,
-        sourceId: ref.sourceId,
-        role: ref.role ?? "reference_image",
-        order,
-      })
-      .onConflictDoNothing()
-      .run();
-  }
 }
 
 function stateAction(action?: string): string {
@@ -469,47 +449,24 @@ function change(domain: Parameters<typeof projectChange>[0], projectId: string, 
   return projectChange(domain, { projectId, ...extra });
 }
 
-function deleteScriptEpisodeRows(db: Db, projectId: string, ids: string[]): number {
-  if (ids.length === 0) return 0;
-  db.delete(episodeProductionWorkspaces)
-    .where(
-      and(
-        eq(episodeProductionWorkspaces.projectId, projectId),
-        inArray(episodeProductionWorkspaces.scriptEpisodeId, ids),
-      ),
-    )
-    .run();
-  db.delete(scriptEpisodeAssets)
-    .where(
-      and(
-        eq(scriptEpisodeAssets.projectId, projectId),
-        inArray(scriptEpisodeAssets.scriptEpisodeId, ids),
-      ),
-    )
-    .run();
-  db.update(storyboards)
-    .set({ scriptEpisodeId: null })
-    .where(and(eq(storyboards.projectId, projectId), inArray(storyboards.scriptEpisodeId, ids)))
-    .run();
-  db.update(videoTracks)
-    .set({ scriptEpisodeId: null })
-    .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.scriptEpisodeId, ids)))
-    .run();
-  db.delete(scriptEpisodes)
-    .where(and(eq(scriptEpisodes.projectId, projectId), inArray(scriptEpisodes.id, ids)))
-    .run();
-  return ids.length;
+function deleteAgentScriptEpisodes(db: Db, projectId: string, ids: string[]): number {
+  const result = deleteScriptEpisodes(
+    db,
+    { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+    ids,
+  );
+  if (!result.ok) throw new Error(result.code);
+  return result.value.count;
 }
 
 function deleteChapterRows(db: Db, projectId: string, ids: string[]): number {
-  if (ids.length === 0) return 0;
-  db.delete(chapterEvents)
-    .where(and(eq(chapterEvents.projectId, projectId), inArray(chapterEvents.chapterId, ids)))
-    .run();
-  db.delete(chapters)
-    .where(and(eq(chapters.projectId, projectId), inArray(chapters.id, ids)))
-    .run();
-  return ids.length;
+  const result = deleteChapters(
+    db,
+    { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+    ids,
+  );
+  if (!result.ok) throw new Error(result.code);
+  return result.value.count;
 }
 
 /** Db-backed project state access — the agent's window onto structured state. */
@@ -738,17 +695,27 @@ function stateAccess(projectId: string): ProjectStateAccess {
       switch (kind) {
         case "novels": {
           if (op === "delete") {
-            const count = idsFromData(data).length;
-            if (count > 0) {
-              db.delete(novels)
-                .where(and(eq(novels.projectId, projectId), inArray(novels.id, idsFromData(data))))
-                .run();
-            }
-            return projectChangeResult([change("novels", projectId)], { ok: true, count });
+            const result = deleteNovels(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              idsFromData(data),
+            );
+            if (!result.ok) return { error: result.code };
+            return projectChangeResult(result.changes, { ok: true, count: result.value.count });
           }
           const rows = rowsFromData(data, "novels");
           if (op === "replace") {
-            db.delete(novels).where(eq(novels.projectId, projectId)).run();
+            const existingIds = db
+              .select({ id: novels.id })
+              .from(novels)
+              .where(eq(novels.projectId, projectId))
+              .all()
+              .map((row) => row.id);
+            deleteNovels(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              existingIds,
+            );
           }
           const ids: string[] = [];
           for (const row of rows) {
@@ -777,11 +744,18 @@ function stateAccess(projectId: string): ProjectStateAccess {
               status: String(row.status ?? existing?.status ?? "draft"),
             };
             if (existing) {
-              db.update(novels).set(values).where(eq(novels.id, id)).run();
+              updateNovel(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                id,
+                values,
+              );
             } else {
-              db.insert(novels)
-                .values({ id, projectId, ...values, createdAt: timestamp })
-                .run();
+              createNovel(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                { id, ...values, createdAt: timestamp },
+              );
             }
             ids.push(id);
           }
@@ -789,7 +763,12 @@ function stateAccess(projectId: string): ProjectStateAccess {
         }
         case "story_bible": {
           if (op === "delete") {
-            db.delete(storyBible).where(eq(storyBible.projectId, projectId)).run();
+            deleteStoryBible(db, {
+              projectId,
+              actor: "agent",
+              source: "agent_tool",
+              operationId: newId("op"),
+            });
             return projectChangeResult([change("story_bible", projectId)], { ok: true });
           }
           const existing = db
@@ -827,18 +806,22 @@ function stateAccess(projectId: string): ProjectStateAccess {
             version: (existing?.version ?? 0) + 1,
             updatedAt: timestamp,
           };
-          if (existing) {
-            db.update(storyBible).set(values).where(eq(storyBible.id, existing.id)).run();
-          } else {
-            db.insert(storyBible)
-              .values({ id: newId("bib"), projectId, ...values })
-              .run();
-          }
+          const bibleResult = upsertStoryBible(
+            db,
+            { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+            values,
+          );
+          if (!bibleResult.ok) return { error: bibleResult.code };
           return projectChangeResult([change("story_bible", projectId)], { ok: true });
         }
         case "novel_memory": {
           if (op === "delete") {
-            db.delete(novelMemory).where(eq(novelMemory.projectId, projectId)).run();
+            deleteNovelMemory(db, {
+              projectId,
+              actor: "agent",
+              source: "agent_tool",
+              operationId: newId("op"),
+            });
             return projectChangeResult([change("novel_memory", projectId)], { ok: true });
           }
           const existing = db
@@ -873,25 +856,22 @@ function stateAccess(projectId: string): ProjectStateAccess {
             version: (existing?.version ?? 0) + 1,
             updatedAt: timestamp,
           };
-          if (existing) {
-            db.update(novelMemory).set(values).where(eq(novelMemory.id, existing.id)).run();
-          } else {
-            db.insert(novelMemory)
-              .values({ id: newId("nmem"), projectId, ...values })
-              .run();
-          }
+          const memoryResult = upsertNovelMemory(
+            db,
+            { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+            values,
+          );
+          if (!memoryResult.ok) return { error: memoryResult.code };
           return projectChangeResult([change("novel_memory", projectId)], { ok: true });
         }
         case "script_workspace": {
           if (op === "delete") {
             const k = typeof data.kind === "string" ? data.kind : null;
-            db.delete(scriptWorkspaces)
-              .where(
-                k
-                  ? and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, k))
-                  : eq(scriptWorkspaces.projectId, projectId),
-              )
-              .run();
+            deleteScriptWorkspaces(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              k ?? undefined,
+            );
             return projectChangeResult(
               [change("script_workspace", projectId, k ? { workspaceKind: k } : {})],
               { ok: true },
@@ -908,7 +888,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
           const parsed = parseTaggedOutputs(content);
           const captured: Record<string, unknown> = {};
           if (parsed.storySkeleton) {
-            captured.skeleton = upsertScriptWorkspace(
+            captured.skeleton = saveAgentScriptWorkspace(
               db,
               projectId,
               "skeleton",
@@ -916,7 +896,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
             );
           }
           if (parsed.adaptationStrategy) {
-            captured.strategy = upsertScriptWorkspace(
+            captured.strategy = saveAgentScriptWorkspace(
               db,
               projectId,
               "strategy",
@@ -926,7 +906,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
           if (Object.keys(captured).length > 0) {
             return { ok: true, routed: captured };
           }
-          return upsertScriptWorkspace(db, projectId, k, content);
+          return saveAgentScriptWorkspace(db, projectId, k, content);
         }
         case "production_workspace":
         case "episode_production_workspace": {
@@ -935,20 +915,12 @@ function stateAccess(projectId: string): ProjectStateAccess {
             if (!episode)
               return { error: "Pass scriptEpisodeId or episode to delete production workspace" };
             const k = typeof data.kind === "string" ? data.kind : null;
-            db.delete(episodeProductionWorkspaces)
-              .where(
-                k
-                  ? and(
-                      eq(episodeProductionWorkspaces.projectId, projectId),
-                      eq(episodeProductionWorkspaces.scriptEpisodeId, episode.id),
-                      eq(episodeProductionWorkspaces.kind, k),
-                    )
-                  : and(
-                      eq(episodeProductionWorkspaces.projectId, projectId),
-                      eq(episodeProductionWorkspaces.scriptEpisodeId, episode.id),
-                    ),
-              )
-              .run();
+            deleteEpisodeWorkspaces(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              episode.id,
+              k ?? undefined,
+            );
             return projectChangeResult(
               [
                 change("episode_workspace", projectId, {
@@ -971,7 +943,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
             };
           }
           const content = String(data.content ?? "");
-          const workspaceResult = upsertEpisodeWorkspace(
+          const workspaceResult = saveAgentEpisodeWorkspace(
             db,
             projectId,
             episode.id,
@@ -991,10 +963,10 @@ function stateAccess(projectId: string): ProjectStateAccess {
           if (op === "delete") {
             const episode = resolveEpisode(db, projectId, data);
             if (!episode) return { error: "Script episode not found" };
-            const count = deleteScriptEpisodeRows(db, projectId, [episode.id]);
+            const count = deleteAgentScriptEpisodes(db, projectId, [episode.id]);
             return projectChangeResult([change("script_episodes", projectId)], { ok: true, count });
           }
-          const row = upsertScriptEpisode(db, projectId, data);
+          const row = saveAgentScriptEpisode(db, projectId, data);
           return projectChangeResult(
             [projectChange("script_episodes", { projectId, scriptEpisodeId: row.id })],
             { ok: true, scriptEpisodeId: row.id, episode: row.episode, name: row.name },
@@ -1003,7 +975,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
         case "script_episodes": {
           if (op === "delete") {
             const ids = idsFromData(data, ["ids", "scriptEpisodeIds", "id", "scriptEpisodeId"]);
-            const count = deleteScriptEpisodeRows(db, projectId, ids);
+            const count = deleteAgentScriptEpisodes(db, projectId, ids);
             return projectChangeResult([change("script_episodes", projectId)], { ok: true, count });
           }
           if (op === "replace") {
@@ -1013,11 +985,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
               .where(eq(scriptEpisodes.projectId, projectId))
               .all()
               .map((row) => row.id);
-            deleteScriptEpisodeRows(db, projectId, existing);
+            deleteAgentScriptEpisodes(db, projectId, existing);
           }
           const episodes = Array.isArray(data.episodes) ? data.episodes : [data];
           const saved = (episodes as Record<string, unknown>[]).map((ep) =>
-            upsertScriptEpisode(db, projectId, ep),
+            saveAgentScriptEpisode(db, projectId, ep),
           );
           return projectChangeResult(
             saved.map((row) =>
@@ -1041,23 +1013,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
               data.assetIds ?? data.assets,
               String(data.assetKind ?? "asset"),
             );
-            if (refs.length === 0) {
-              db.delete(scriptEpisodeAssets)
-                .where(eq(scriptEpisodeAssets.scriptEpisodeId, episode.id))
-                .run();
-            } else {
-              for (const ref of refs) {
-                db.delete(scriptEpisodeAssets)
-                  .where(
-                    and(
-                      eq(scriptEpisodeAssets.scriptEpisodeId, episode.id),
-                      eq(scriptEpisodeAssets.assetId, ref.assetId),
-                      eq(scriptEpisodeAssets.assetKind, ref.assetKind),
-                    ),
-                  )
-                  .run();
-              }
-            }
+            const result = unlinkEpisodeAssets(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              episode.id,
+              refs.length > 0 ? refs : undefined,
+            );
+            if (!result.ok) return { error: result.code };
             return projectChangeResult(
               [
                 change("assets", projectId, { scriptEpisodeId: episode.id }),
@@ -1068,22 +1030,22 @@ function stateAccess(projectId: string): ProjectStateAccess {
           }
           const refs = toAssetRefs(data.assetIds ?? data.assets, String(data.assetKind ?? "asset"));
           if (data.replace === true) {
-            db.delete(scriptEpisodeAssets)
-              .where(eq(scriptEpisodeAssets.scriptEpisodeId, episode.id))
-              .run();
-          }
-          for (const ref of refs) {
-            db.insert(scriptEpisodeAssets)
-              .values({
-                id: newId("sea"),
-                projectId,
-                scriptEpisodeId: episode.id,
-                assetId: ref.assetId,
-                assetKind: ref.assetKind,
-                createdAt: timestamp,
-              })
-              .onConflictDoNothing()
-              .run();
+            const result = replaceEpisodeAssets(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              episode.id,
+              refs,
+            );
+            if (!result.ok) return { error: result.code };
+          } else {
+            for (const ref of refs) {
+              const result = linkEpisodeAsset(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                { scriptEpisodeId: episode.id, ...ref },
+              );
+              if (!result.ok) return { error: result.code };
+            }
           }
           return projectChangeResult(
             [
@@ -1102,7 +1064,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
             };
           }
           if (op === "delete") {
-            const count = deleteStoryboardRows(db, projectId, idsFromData(data), taskCenter);
+            const deleted = deleteStoryboards(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              idsFromData(data),
+              taskCenter,
+            );
+            const count = deleted.ok ? deleted.value.count : 0;
             return projectChangeResult(
               [change("storyboards", projectId, { scriptEpisodeId: episode.id })],
               { ok: true, count },
@@ -1114,15 +1082,16 @@ function stateAccess(projectId: string): ProjectStateAccess {
           // batch) replaces the episode's storyboards atomically — no leftover
           // from a previous, longer extraction. Id-bearing rows are a targeted
           // upsert and leave siblings untouched.
-          const result = writeEpisodeStoryboardRows(
+          const written = writeStoryboards(
             db,
-            projectId,
+            { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
             episode,
             rows,
-            { replace: shouldReplaceStoryboardSet(op, rows) },
+            shouldReplaceStoryboardSet(op, rows),
             taskCenter,
           );
-          if ("error" in result) return result;
+          if (!written.ok) return { error: written.code };
+          const result = written.value;
           // First-creation injection (design gap #4): each written storyboard's
           // visual prompt is authored through the standard service so it carries
           // the storyboard technique skill, director_storyboard style section and
@@ -1157,20 +1126,22 @@ function stateAccess(projectId: string): ProjectStateAccess {
           if (op === "delete" || op === "unlink") {
             const refs = toAssetRefs(data.assetIds ?? data.assets);
             if (refs.length === 0) {
-              db.delete(storyboardAssets)
-                .where(eq(storyboardAssets.storyboardId, storyboardId))
-                .run();
+              const cleared = replaceStoryboardAssetRefs(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                storyboardId,
+                [],
+              );
+              if (!cleared.ok) return { error: cleared.code };
             } else {
               for (const ref of refs) {
-                db.delete(storyboardAssets)
-                  .where(
-                    and(
-                      eq(storyboardAssets.storyboardId, storyboardId),
-                      eq(storyboardAssets.assetId, ref.assetId),
-                      eq(storyboardAssets.assetKind, ref.assetKind),
-                    ),
-                  )
-                  .run();
+                const unlinked = unlinkStoryboardAsset(
+                  db,
+                  { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                  storyboardId,
+                  ref,
+                );
+                if (!unlinked.ok) return { error: unlinked.code };
               }
             }
             return projectChangeResult(
@@ -1190,11 +1161,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
           if (invalid.length > 0) {
             return { error: `Invalid storyboard asset reference(s): ${invalid.join(", ")}` };
           }
-          replaceStoryboardAssets(db, projectId, storyboardId, refs);
-          db.update(storyboards)
-            .set({ relatedAssetIds: refs.map((r) => r.assetId), updatedAt: timestamp })
-            .where(eq(storyboards.id, storyboardId))
-            .run();
+          const replaced = replaceStoryboardAssetRefs(
+            db,
+            { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+            storyboardId,
+            refs,
+          );
+          if (!replaced.ok) return { error: replaced.code };
           return projectChangeResult(
             [
               projectChange("storyboards", {
@@ -1214,7 +1187,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
             };
           }
           if (op === "delete") {
-            const count = deleteVideoTrackRows(db, projectId, idsFromData(data), taskCenter);
+            const deleted = deleteTracks(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              idsFromData(data),
+              taskCenter,
+            );
+            const count = deleted.ok ? deleted.value.count : 0;
             return projectChangeResult(
               [change("video_tracks", projectId, { scriptEpisodeId: episode.id })],
               { ok: true, count },
@@ -1232,7 +1211,12 @@ function stateAccess(projectId: string): ProjectStateAccess {
               )
               .all()
               .map((row) => row.id);
-            deleteVideoTrackRows(db, projectId, ids, taskCenter);
+            deleteTracks(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              ids,
+              taskCenter,
+            );
           }
           const tracks = Array.isArray(data.tracks)
             ? (data.tracks as Record<string, unknown>[])
@@ -1250,37 +1234,43 @@ function stateAccess(projectId: string): ProjectStateAccess {
               : typeof track.storyboardId === "string"
                 ? [track.storyboardId]
                 : [];
-            if (existing) {
-              db.update(videoTracks)
-                .set({
-                  scriptEpisodeId: episode.id,
-                  ...(track.order !== undefined ? { order: Number(track.order) } : {}),
-                  ...(track.prompt !== undefined ? { prompt: String(track.prompt) } : {}),
-                  ...(track.durationSec !== undefined
-                    ? { durationSec: Number(track.durationSec) }
-                    : {}),
-                  ...(storyboardIds[0] ? { storyboardId: storyboardIds[0] } : {}),
-                  updatedAt: timestamp,
-                })
-                .where(eq(videoTracks.id, id))
-                .run();
-            } else {
-              db.insert(videoTracks)
-                .values({
+            const written = existing
+              ? updateTrack(
+                  db,
+                  { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
                   id,
-                  projectId,
-                  scriptEpisodeId: episode.id,
-                  order: Number(track.order ?? i),
-                  storyboardId: storyboardIds[0] ?? null,
-                  prompt: String(track.prompt ?? ""),
-                  durationSec: Number(track.durationSec ?? 5),
-                  createdAt: timestamp,
-                  updatedAt: timestamp,
-                })
-                .run();
-            }
+                  {
+                    scriptEpisodeId: episode.id,
+                    ...(track.order !== undefined ? { order: Number(track.order) } : {}),
+                    ...(track.prompt !== undefined ? { prompt: String(track.prompt) } : {}),
+                    ...(track.durationSec !== undefined
+                      ? { durationSec: Number(track.durationSec) }
+                      : {}),
+                  },
+                )
+              : createTrack(
+                  db,
+                  { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                  {
+                    id,
+                    scriptEpisodeId: episode.id,
+                    order: Number(track.order ?? i),
+                    storyboardId: storyboardIds[0] ?? null,
+                    prompt: String(track.prompt ?? ""),
+                    durationSec: Number(track.durationSec ?? 5),
+                    createdAt: timestamp,
+                    updatedAt: timestamp,
+                  },
+                );
+            if (!written.ok) return { error: written.code };
             if (storyboardIds.length > 0) {
-              replaceTrackStoryboards(db, projectId, id, storyboardIds);
+              const related = replaceTrackStoryboards(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                id,
+                storyboardIds,
+              );
+              if (!related.ok) return { error: related.code };
             }
             ids.push(id);
           }
@@ -1300,21 +1290,28 @@ function stateAccess(projectId: string): ProjectStateAccess {
               ? (data.storyboardIds as string[])
               : [];
             if (storyboardIds.length === 0) {
-              replaceTrackStoryboards(db, projectId, videoTrackId, []);
+              replaceTrackStoryboards(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                videoTrackId,
+                [],
+              );
             } else {
-              db.delete(videoTrackStoryboards)
-                .where(
-                  and(
-                    eq(videoTrackStoryboards.videoTrackId, videoTrackId),
-                    inArray(videoTrackStoryboards.storyboardId, storyboardIds),
-                  ),
-                )
-                .run();
+              const remaining = db
+                .select({ storyboardId: videoTrackStoryboards.storyboardId })
+                .from(videoTrackStoryboards)
+                .where(eq(videoTrackStoryboards.videoTrackId, videoTrackId))
+                .orderBy(asc(videoTrackStoryboards.order))
+                .all()
+                .map((row) => row.storyboardId)
+                .filter((id) => !storyboardIds.includes(id));
+              replaceTrackStoryboards(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                videoTrackId,
+                remaining,
+              );
             }
-            db.update(videoTracks)
-              .set({ storyboardId: null, updatedAt: timestamp })
-              .where(eq(videoTracks.id, videoTrackId))
-              .run();
             return projectChangeResult(
               [
                 projectChange("video_tracks", {
@@ -1328,11 +1325,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
           const storyboardIds = Array.isArray(data.storyboardIds)
             ? (data.storyboardIds as string[])
             : [];
-          replaceTrackStoryboards(db, projectId, videoTrackId, storyboardIds);
-          db.update(videoTracks)
-            .set({ storyboardId: storyboardIds[0] ?? null, updatedAt: timestamp })
-            .where(eq(videoTracks.id, videoTrackId))
-            .run();
+          const related = replaceTrackStoryboards(
+            db,
+            { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+            videoTrackId,
+            storyboardIds,
+          );
+          if (!related.ok) return { error: related.code };
           return projectChangeResult(
             [
               projectChange("video_tracks", {
@@ -1354,21 +1353,37 @@ function stateAccess(projectId: string): ProjectStateAccess {
               ? (data.references as Record<string, unknown>[])
               : [];
             if (refs.length === 0) {
-              replaceTrackReferences(db, projectId, videoTrackId, []);
+              replaceTrackReferences(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                videoTrackId,
+                [],
+              );
             } else {
-              for (const ref of refs) {
-                if (typeof ref.sourceKind !== "string" || typeof ref.sourceId !== "string")
-                  continue;
-                db.delete(videoTrackReferences)
-                  .where(
-                    and(
-                      eq(videoTrackReferences.videoTrackId, videoTrackId),
-                      eq(videoTrackReferences.sourceKind, ref.sourceKind),
-                      eq(videoTrackReferences.sourceId, ref.sourceId),
+              const remaining = db
+                .select()
+                .from(videoTrackReferences)
+                .where(eq(videoTrackReferences.videoTrackId, videoTrackId))
+                .orderBy(asc(videoTrackReferences.order))
+                .all()
+                .filter(
+                  (current) =>
+                    !refs.some(
+                      (ref) =>
+                        ref.sourceKind === current.sourceKind && ref.sourceId === current.sourceId,
                     ),
-                  )
-                  .run();
-              }
+                )
+                .map((ref) => ({
+                  sourceKind: ref.sourceKind,
+                  sourceId: ref.sourceId,
+                  role: ref.role,
+                }));
+              replaceTrackReferences(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                videoTrackId,
+                remaining,
+              );
             }
             return projectChangeResult(
               [
@@ -1389,7 +1404,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
                   role: r.role !== undefined ? String(r.role) : undefined,
                 }))
             : [];
-          replaceTrackReferences(db, projectId, videoTrackId, refs);
+          const related = replaceTrackReferences(
+            db,
+            { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+            videoTrackId,
+            refs,
+          );
+          if (!related.ok) return { error: related.code };
           return projectChangeResult(
             [
               projectChange("video_tracks", {
@@ -1402,12 +1423,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
         }
         case "assets": {
           if (op === "delete") {
-            const count = deleteAssetRows(
+            const deleted = deleteAssets(
               db,
-              projectId,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
               idsFromData(data, ["ids", "assetIds", "id", "assetId"]),
               taskCenter,
             );
+            const count = deleted.ok ? deleted.value.count : 0;
             return projectChangeResult(
               [change("assets", projectId), change("derived_assets", projectId)],
               {
@@ -1440,41 +1462,27 @@ function stateAccess(projectId: string): ProjectStateAccess {
               row.prompt !== undefined ? String(row.prompt) : (existing?.prompt ?? "");
             const prompt = rawPrompt;
             if (existing) {
-              db.update(assets)
-                .set({
-                  type,
-                  description,
-                  prompt,
-                  updatedAt: timestamp,
-                })
-                .where(eq(assets.id, id))
-                .run();
+              updateAsset(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                id,
+                { type, description, prompt },
+              );
             } else {
-              db.insert(assets)
-                .values({
-                  id,
-                  projectId,
-                  type,
-                  name,
-                  description,
-                  prompt,
-                  createdAt: timestamp,
-                  updatedAt: timestamp,
-                })
-                .run();
+              const created = createAsset(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                { id, type, name, description, prompt },
+              );
+              if (!created.ok) return { error: created.code };
               createdAssets.push({ id, hasPrompt: prompt.trim().length > 0 });
             }
             if (episode) {
-              db.insert(scriptEpisodeAssets)
-                .values({
-                  id: newId("sea"),
-                  projectId,
-                  scriptEpisodeId: episode.id,
-                  assetId: id,
-                  createdAt: timestamp,
-                })
-                .onConflictDoNothing()
-                .run();
+              linkEpisodeAsset(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                { scriptEpisodeId: episode.id, assetId: id, assetKind: "asset" },
+              );
             }
             ids.push(id);
           }
@@ -1502,12 +1510,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
         }
         case "derived_assets": {
           if (op === "delete") {
-            const count = deleteDerivedAssetRows(
+            const deleted = deleteDerivedAssets(
               db,
-              projectId,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
               idsFromData(data, ["ids", "derivedAssetIds", "id", "derivedAssetId"]),
               taskCenter,
             );
+            const count = deleted.ok ? deleted.value.count : 0;
             return projectChangeResult([change("derived_assets", projectId)], { ok: true, count });
           }
           const rows = Array.isArray(data.derivedAssets)
@@ -1544,41 +1553,31 @@ function stateAccess(projectId: string): ProjectStateAccess {
               row.prompt !== undefined ? String(row.prompt) : (existing?.prompt ?? "");
             const prompt = rawPrompt;
             if (existing) {
-              db.update(derivedAssets)
-                .set({
+              updateDerivedAsset(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                id,
+                {
                   ...(row.kind !== undefined ? { kind: String(row.kind) } : {}),
                   prompt,
                   usageScenario,
-                })
-                .where(eq(derivedAssets.id, id))
-                .run();
+                },
+              );
             } else {
-              db.insert(derivedAssets)
-                .values({
-                  id,
-                  projectId,
-                  baseAssetId,
-                  kind: String(row.kind ?? "other"),
-                  name,
-                  prompt,
-                  usageScenario,
-                  createdAt: timestamp,
-                })
-                .run();
+              const created = deriveAsset(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                { id, baseAssetId, kind: String(row.kind ?? "other"), name, prompt, usageScenario },
+              );
+              if (!created.ok) return { error: created.code };
               createdDerived.push({ id, hasPrompt: prompt.trim().length > 0 });
             }
             if (episode) {
-              db.insert(scriptEpisodeAssets)
-                .values({
-                  id: newId("sea"),
-                  projectId,
-                  scriptEpisodeId: episode.id,
-                  assetId: id,
-                  assetKind: "derived_asset",
-                  createdAt: timestamp,
-                })
-                .onConflictDoNothing()
-                .run();
+              linkEpisodeAsset(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                { scriptEpisodeId: episode.id, assetId: id, assetKind: "derived_asset" },
+              );
             }
             ids.push(id);
           }
@@ -1611,13 +1610,18 @@ function stateAccess(projectId: string): ProjectStateAccess {
         case "chapter_events": {
           if (op === "delete") {
             const ids = idsFromData(data);
-            const count = deleteChapterEventsAndResequence(db, projectId, {
-              ids,
-              chapterId: typeof data.chapterId === "string" ? data.chapterId : undefined,
-            });
+            const deleted = deleteChapterEvents(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              {
+                ids,
+                chapterId: typeof data.chapterId === "string" ? data.chapterId : undefined,
+              },
+            );
+            if (!deleted.ok) return { error: deleted.code };
             return projectChangeResult([change("chapter_events", projectId)], {
               ok: true,
-              count,
+              count: deleted.value.count,
             });
           }
           const events = Array.isArray(data.events) ? data.events : [data];
@@ -1630,11 +1634,31 @@ function stateAccess(projectId: string): ProjectStateAccess {
           }));
           let ids: string[];
           if (op === "replace" && typeof data.chapterId === "string") {
-            ids = replaceChapterEventsForChapter(db, projectId, data.chapterId, inputs);
+            const result = replaceChapterEvents(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              { chapterId: data.chapterId },
+              inputs,
+            );
+            if (!result.ok) return { error: result.code };
+            ids = result.value;
           } else if (op === "replace") {
-            ids = replaceProjectChapterEvents(db, projectId, inputs);
+            const result = replaceChapterEvents(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              {},
+              inputs,
+            );
+            if (!result.ok) return { error: result.code };
+            ids = result.value;
           } else {
-            ids = upsertChapterEventsInStoryOrder(db, projectId, inputs);
+            const result = upsertChapterEvents(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              inputs,
+            );
+            if (!result.ok) return { error: result.code };
+            ids = result.value;
           }
           return projectChangeResult([change("chapter_events", projectId)], {
             ok: true,
@@ -1703,11 +1727,20 @@ function stateAccess(projectId: string): ProjectStateAccess {
                     : (existing?.eventError ?? null),
             };
             if (!values.novelId) return { error: "chapters require novelId" };
-            if (existing) db.update(chapters).set(values).where(eq(chapters.id, chapterId)).run();
+            if (existing)
+              updateChapter(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                chapterId,
+                values,
+              );
             else
-              db.insert(chapters)
-                .values({ id: chapterId, ...values })
-                .run();
+              appendChapters(
+                db,
+                { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+                values.novelId,
+                [{ id: chapterId, ...values }],
+              );
             ids.push(chapterId);
           }
           return projectChangeResult(
@@ -1718,18 +1751,27 @@ function stateAccess(projectId: string): ProjectStateAccess {
         case "character_bios": {
           if (op === "delete") {
             const ids = idsFromData(data);
-            if (ids.length > 0) {
-              db.delete(characterBios)
-                .where(and(eq(characterBios.projectId, projectId), inArray(characterBios.id, ids)))
-                .run();
-            }
+            const deleted = deleteCharacterBios(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              ids,
+            );
             return projectChangeResult([change("character_bios", projectId)], {
               ok: true,
-              count: ids.length,
+              count: deleted.ok ? deleted.value.count : 0,
             });
           }
           if (op === "replace")
-            db.delete(characterBios).where(eq(characterBios.projectId, projectId)).run();
+            deleteCharacterBios(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              db
+                .select({ id: characterBios.id })
+                .from(characterBios)
+                .where(eq(characterBios.projectId, projectId))
+                .all()
+                .map((row) => row.id),
+            );
           const rows = rowsFromData(data, "bios");
           const ids: string[] = [];
           for (const row of rows) {
@@ -1758,12 +1800,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
               speechStyle: String(row.speechStyle ?? existing?.speechStyle ?? ""),
               bio: String(row.bio ?? existing?.bio ?? ""),
             };
-            if (existing)
-              db.update(characterBios).set(values).where(eq(characterBios.id, id)).run();
-            else
-              db.insert(characterBios)
-                .values({ id, ...values })
-                .run();
+            upsertCharacterBio(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              { id, ...values },
+            );
             ids.push(id);
           }
           return projectChangeResult([change("character_bios", projectId)], {
@@ -1774,18 +1815,27 @@ function stateAccess(projectId: string): ProjectStateAccess {
         case "worldbuilding": {
           if (op === "delete") {
             const ids = idsFromData(data);
-            if (ids.length > 0) {
-              db.delete(worldbuilding)
-                .where(and(eq(worldbuilding.projectId, projectId), inArray(worldbuilding.id, ids)))
-                .run();
-            }
+            const deleted = deleteWorldbuilding(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              ids,
+            );
             return projectChangeResult([change("worldbuilding", projectId)], {
               ok: true,
-              count: ids.length,
+              count: deleted.ok ? deleted.value.count : 0,
             });
           }
           if (op === "replace")
-            db.delete(worldbuilding).where(eq(worldbuilding.projectId, projectId)).run();
+            deleteWorldbuilding(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              db
+                .select({ id: worldbuilding.id })
+                .from(worldbuilding)
+                .where(eq(worldbuilding.projectId, projectId))
+                .all()
+                .map((row) => row.id),
+            );
           const rows = rowsFromData(data, "entries");
           const ids: string[] = [];
           for (const row of rows) {
@@ -1809,12 +1859,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
               content: String(row.content ?? existing?.content ?? ""),
               updatedAt: timestamp,
             };
-            if (existing)
-              db.update(worldbuilding).set(values).where(eq(worldbuilding.id, id)).run();
-            else
-              db.insert(worldbuilding)
-                .values({ id, ...values })
-                .run();
+            upsertWorldbuilding(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              { id, ...values },
+            );
             ids.push(id);
           }
           return projectChangeResult([change("worldbuilding", projectId)], {
@@ -1825,20 +1874,27 @@ function stateAccess(projectId: string): ProjectStateAccess {
         case "episode_outlines": {
           if (op === "delete") {
             const ids = idsFromData(data);
-            if (ids.length > 0) {
-              db.delete(episodeOutlines)
-                .where(
-                  and(eq(episodeOutlines.projectId, projectId), inArray(episodeOutlines.id, ids)),
-                )
-                .run();
-            }
+            const deleted = deleteEpisodeOutlines(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              ids,
+            );
             return projectChangeResult([change("episode_outlines", projectId)], {
               ok: true,
-              count: ids.length,
+              count: deleted.ok ? deleted.value.count : 0,
             });
           }
           if (op === "replace")
-            db.delete(episodeOutlines).where(eq(episodeOutlines.projectId, projectId)).run();
+            deleteEpisodeOutlines(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              db
+                .select({ id: episodeOutlines.id })
+                .from(episodeOutlines)
+                .where(eq(episodeOutlines.projectId, projectId))
+                .all()
+                .map((row) => row.id),
+            );
           const rows = rowsFromData(data, "outlines");
           const ids: string[] = [];
           for (const row of rows) {
@@ -1869,12 +1925,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
                 : (existing?.coveredEventIds ?? []),
               durationSec: Number(row.durationSec ?? existing?.durationSec ?? 0),
             };
-            if (existing)
-              db.update(episodeOutlines).set(values).where(eq(episodeOutlines.id, id)).run();
-            else
-              db.insert(episodeOutlines)
-                .values({ id, ...values })
-                .run();
+            upsertEpisodeOutline(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              { id, ...values },
+            );
             ids.push(id);
           }
           return projectChangeResult([change("episode_outlines", projectId)], {
@@ -1885,29 +1940,25 @@ function stateAccess(projectId: string): ProjectStateAccess {
         case "creative_memory": {
           if (op === "delete") {
             const ids = idsFromData(data);
-            if (ids.length > 0) {
-              db.delete(creativeMemory)
-                .where(
-                  and(eq(creativeMemory.projectId, projectId), inArray(creativeMemory.id, ids)),
-                )
-                .run();
-            }
+            const deleted = deleteCreativeMemory(
+              db,
+              { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+              ids,
+            );
             return projectChangeResult([change("creative_memory", projectId)], {
               ok: true,
-              count: ids.length,
+              count: deleted.ok ? deleted.value.count : 0,
             });
           }
-          db.insert(creativeMemory)
-            .values({
-              id: newId("mem"),
-              projectId,
+          createCreativeMemory(
+            db,
+            { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
+            {
               kind: String(data.kind ?? "project_setting"),
               title: String(data.title ?? "untitled"),
               content: JSON.stringify(data),
-              createdAt: timestamp,
-              updatedAt: timestamp,
-            })
-            .run();
+            },
+          );
           return projectChangeResult([change("creative_memory", projectId)], { ok: true });
         }
         default:
@@ -2015,7 +2066,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
       const captured: Record<string, unknown> = {};
 
       if (parsed.storySkeleton) {
-        captured.storySkeleton = upsertScriptWorkspace(
+        captured.storySkeleton = saveAgentScriptWorkspace(
           db,
           projectId,
           "skeleton",
@@ -2023,7 +2074,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
         );
       }
       if (parsed.adaptationStrategy) {
-        captured.adaptationStrategy = upsertScriptWorkspace(
+        captured.adaptationStrategy = saveAgentScriptWorkspace(
           db,
           projectId,
           "strategy",
@@ -2032,7 +2083,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
       }
       if (parsed.scriptItems.length > 0) {
         const rows = parsed.scriptItems.map((item) => {
-          const row = upsertScriptEpisode(db, projectId, {
+          const row = saveAgentScriptEpisode(db, projectId, {
             name: item.name,
             content: item.content,
             ...(item.episode !== null ? { episode: item.episode } : {}),
@@ -2066,7 +2117,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
         );
         const target = resolveCaptureEpisode(db, projectId, inferredRef);
         if (target) {
-          captured[kind] = upsertEpisodeWorkspace(db, projectId, target.id, kind, block.content);
+          captured[kind] = saveAgentEpisodeWorkspace(db, projectId, target.id, kind, block.content);
         }
       }
 
@@ -2278,52 +2329,7 @@ export function saveAgentSession(
   if (!entry) return;
   const { session } = entry;
   if (session.projectId !== projectId) throw new AgentSessionNotFoundError();
-  const serialized = session.serialize();
-  const timestamp = now();
-  const db = serverContext().db;
-  const existing = db
-    .select()
-    .from(agentSessions)
-    .where(eq(agentSessions.id, session.sessionId))
-    .get();
-  const title =
-    storedConversationTitle(existing?.title) ||
-    conversationTitle({
-      summary: options.conversationSummary,
-      firstUserText: options.firstUserText,
-      messages: serialized.messages,
-    });
-
-  if (existing) {
-    db.update(agentSessions)
-      .set({
-        systemPrompt: serialized.systemPrompt,
-        messages: serialized.messages,
-        chunks: serialized.chunks,
-        title,
-        lastMessageAt: timestamp,
-        updatedAt: timestamp,
-      })
-      .where(eq(agentSessions.id, session.sessionId))
-      .run();
-  } else {
-    db.insert(agentSessions)
-      .values({
-        id: session.sessionId,
-        projectId,
-        systemPrompt: serialized.systemPrompt,
-        messages: serialized.messages,
-        chunks: serialized.chunks,
-        model: "",
-        title,
-        deletedAt: 0,
-        lastMessageAt: timestamp,
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      })
-      .run();
-  }
-  if (options.makeActive) setActiveAgentSessionId(projectId, session.sessionId);
+  persistAgentSession(projectId, { ...session.serialize(), sessionId: session.sessionId }, options);
 }
 
 export function loadAgentTranscript(
@@ -2356,11 +2362,7 @@ export function saveAgentTranscript(
   sessionId: string,
   snapshot: AgentTranscriptSnapshot | ReturnType<typeof persistedAgentTranscript>,
 ): void {
-  serverContext()
-    .db.update(agentSessions)
-    .set({ transcript: persistedAgentTranscript(normalizeAgentTranscript(snapshot)) })
-    .where(and(eq(agentSessions.projectId, projectId), eq(agentSessions.id, sessionId)))
-    .run();
+  saveAgentTranscriptRow(projectId, sessionId, snapshot);
 }
 
 export function listAgentConversations(projectId: string, offset = 0, limit = 5) {
@@ -2392,53 +2394,14 @@ export function listAgentConversations(projectId: string, offset = 0, limit = 5)
 }
 
 export function createAgentConversation(projectId: string): string {
-  const { db } = serverContext();
-  const timestamp = now();
-  const id = newId("ses");
-  db.insert(agentSessions)
-    .values({
-      id,
-      projectId,
-      systemPrompt: "",
-      messages: [],
-      chunks: [],
-      model: "",
-      title: "",
-      deletedAt: 0,
-      lastMessageAt: timestamp,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    })
-    .run();
-  setActiveAgentSessionId(projectId, id);
-  return id;
+  return createPersistedAgentConversation(projectId);
 }
 
 export function deleteAgentConversation(projectId: string, sessionId: string): boolean {
-  const { db } = serverContext();
-  const existing = db
-    .select({ id: agentSessions.id })
-    .from(agentSessions)
-    .where(
-      and(
-        eq(agentSessions.projectId, projectId),
-        eq(agentSessions.id, sessionId),
-        eq(agentSessions.deletedAt, 0),
-      ),
-    )
-    .get();
-  if (!existing) return false;
-  db.update(agentSessions)
-    .set({ deletedAt: now(), updatedAt: now() })
-    .where(and(eq(agentSessions.projectId, projectId), eq(agentSessions.id, sessionId)))
-    .run();
+  const deleted = deletePersistedAgentConversation(projectId, sessionId);
+  if (!deleted) return false;
   const cached = sessions.get(sessionId);
   if (cached?.session.projectId === projectId) sessions.delete(sessionId);
-  if (getActiveAgentSessionId(projectId) === sessionId) {
-    const next = latestAgentSession(projectId)?.id;
-    if (next) setActiveAgentSessionId(projectId, next);
-    else clearActiveAgentSessionId(projectId);
-  }
   return true;
 }
 
@@ -2464,21 +2427,11 @@ export function getActiveAgentSessionId(projectId: string): string | null {
 }
 
 function setActiveAgentSessionId(projectId: string, sessionId: string): void {
-  const db = serverContext().db;
-  db.insert(settings)
-    .values({ key: activeAgentSessionKey(projectId), value: sessionId })
-    .onConflictDoUpdate({
-      target: settings.key,
-      set: { value: sessionId },
-    })
-    .run();
+  setPersistedActiveSessionId(projectId, sessionId);
 }
 
 function clearActiveAgentSessionId(projectId: string): void {
-  serverContext()
-    .db.delete(settings)
-    .where(eq(settings.key, activeAgentSessionKey(projectId)))
-    .run();
+  clearPersistedActiveSessionId(projectId);
 }
 
 function resolveAgentSessionRow(

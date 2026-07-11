@@ -13,13 +13,15 @@ describe("media mutation architecture", () => {
     const canvasRoute = source("../../app/api/projects/[projectId]/canvas/node/route.ts");
     const agent = source("./agent.ts");
 
-    expect(assetRoute).toContain("deleteAssetRows");
-    expect(trackRoute).toContain("deleteVideoTrackRows");
-    expect(canvasRoute).toContain("deleteAssetRows");
-    expect(canvasRoute).toContain("deleteDerivedAssetRows");
+    expect(assetRoute).toContain("deleteAssets");
+    expect(trackRoute).toContain("deleteTracks");
+    expect(canvasRoute).toContain("deleteAssets");
+    expect(canvasRoute).toContain("deleteDerivedAssets");
     expect(canvasRoute).toContain("deleteStoryboardRows");
     expect(canvasRoute).toContain("deleteVideoTrackRows");
     expect(agent).toContain('from "./mediaMutations"');
+    expect(source("./dataObjects/assetCommands.ts")).toContain("deleteAssetRows");
+    expect(source("./dataObjects/assetCommands.ts")).toContain("deleteDerivedAssetRows");
   });
 
   it("does not persist failure candidates or clear prior object errors after cancellation", () => {
@@ -27,9 +29,7 @@ describe("media mutation architecture", () => {
 
     expect(workers.match(/if \(signal\?\.aborted\) \{/g)).toHaveLength(3);
     expect(workers).toContain('target.setState("idle")');
-    expect(workers).toContain('.set({ audioState: "idle", updatedAt: now() })');
-    expect(workers).toContain(
-      "db.delete(videoCandidates).where(eq(videoCandidates.id, candidateId)).run()",
-    );
+    expect(workers).toContain("transitionStoryboardAudio");
+    expect(workers).toContain("discardVideoCandidate(db, candidateId)");
   });
 });

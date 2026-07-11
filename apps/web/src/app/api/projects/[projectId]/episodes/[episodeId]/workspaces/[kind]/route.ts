@@ -1,7 +1,9 @@
 import { serverContext } from "@/lib/server/context";
+import { saveEpisodeWorkspace } from "@/lib/server/dataObjects/documentCommands";
+import { domainErrorStatus } from "@/lib/server/dataObjects/http";
 import { requireProject } from "@/lib/server/guard";
-import { episodeProductionWorkspaces, scriptEpisodes, versionSnapshots } from "@markartland/db";
-import { ProductionWorkspaceKind, newId, now } from "@markartland/shared";
+import { episodeProductionWorkspaces, scriptEpisodes } from "@markartland/db";
+import { ProductionWorkspaceKind, newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -43,6 +45,7 @@ const PutBody = z.object({
   content: z.string(),
   structured: z.record(z.unknown()).optional(),
   note: z.string().default(""),
+  expectedVersion: z.number().int().nonnegative().optional(),
 });
 
 export async function PUT(req: Request, ctx: Params) {
@@ -64,64 +67,25 @@ export async function PUT(req: Request, ctx: Params) {
     .get();
   if (!episode) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const current = db
-    .select()
-    .from(episodeProductionWorkspaces)
-    .where(
-      and(
-        eq(episodeProductionWorkspaces.projectId, projectId),
-        eq(episodeProductionWorkspaces.scriptEpisodeId, episodeId),
-        eq(episodeProductionWorkspaces.kind, kind),
-      ),
-    )
-    .get();
-
-  if (!current) {
-    // Episode workspaces are created lazily on first write.
-    const created = {
-      id: newId("epw"),
+  const result = saveEpisodeWorkspace(
+    db,
+    {
       projectId,
+      actor: "user",
+      source: "api",
+      operationId: newId("op"),
+      expectedVersion: parsed.data.expectedVersion,
+    },
+    {
       scriptEpisodeId: episodeId,
       kind,
       content: parsed.data.content,
-      structured: parsed.data.structured ?? {},
-      version: 0,
-      updatedAt: now(),
-    };
-    db.insert(episodeProductionWorkspaces).values(created).run();
-    return NextResponse.json({ workspace: created });
+      structured: parsed.data.structured,
+      note: parsed.data.note,
+    },
+  );
+  if (!result.ok) {
+    return NextResponse.json({ error: result.code }, { status: domainErrorStatus(result.code) });
   }
-
-  // Snapshot the previous version for rollback before overwriting.
-  if (current.content.length > 0) {
-    db.insert(versionSnapshots)
-      .values({
-        id: newId("ver"),
-        projectId,
-        objectKind: `episode_workspace:${kind}`,
-        objectId: current.id,
-        version: current.version,
-        snapshot: JSON.stringify({ content: current.content, structured: current.structured }),
-        note: parsed.data.note,
-        createdAt: now(),
-      })
-      .run();
-  }
-
-  db.update(episodeProductionWorkspaces)
-    .set({
-      content: parsed.data.content,
-      ...(parsed.data.structured ? { structured: parsed.data.structured } : {}),
-      version: current.version + 1,
-      updatedAt: now(),
-    })
-    .where(eq(episodeProductionWorkspaces.id, current.id))
-    .run();
-
-  const updated = db
-    .select()
-    .from(episodeProductionWorkspaces)
-    .where(eq(episodeProductionWorkspaces.id, current.id))
-    .get();
-  return NextResponse.json({ workspace: updated });
+  return NextResponse.json({ workspace: result.value });
 }

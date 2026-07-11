@@ -1,7 +1,7 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
+import { upsertGlobalModelBinding } from "@/lib/server/dataObjects/systemConfigCommands";
 import { modelBindings } from "@markartland/db";
-import { newId } from "@markartland/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -30,28 +30,6 @@ export async function PUT(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
-  const { kind, slot, providerId, modelName } = parsed.data;
-  const existing = db
-    .select()
-    .from(modelBindings)
-    .where(
-      and(
-        isNull(modelBindings.projectId),
-        eq(modelBindings.kind, kind),
-        eq(modelBindings.slot, slot),
-      ),
-    )
-    .get();
-
-  if (existing) {
-    db.update(modelBindings)
-      .set({ providerId, modelName })
-      .where(eq(modelBindings.id, existing.id))
-      .run();
-  } else {
-    db.insert(modelBindings)
-      .values({ id: newId("bnd"), projectId: null, kind, slot, providerId, modelName })
-      .run();
-  }
+  upsertGlobalModelBinding(db, parsed.data);
   return NextResponse.json({ ok: true });
 }

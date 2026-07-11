@@ -1,0 +1,126 @@
+import { join } from "node:path";
+import {
+  assets,
+  createDb,
+  derivedAssets,
+  projects,
+  runMigrations,
+  scriptEpisodeAssets,
+  scriptEpisodes,
+  users,
+} from "@markartland/db";
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import {
+  createAsset,
+  deleteAssets,
+  deriveAsset,
+  linkEpisodeAsset,
+  promoteDerivedAsset,
+} from "./assetCommands";
+
+function makeDb() {
+  const db = createDb(":memory:");
+  runMigrations(
+    db,
+    join(__dirname, "..", "..", "..", "..", "..", "..", "packages", "db", "drizzle"),
+  );
+  db.insert(users)
+    .values({ id: "usr_1", name: "User", passwordHash: "hash", locale: "en", createdAt: 1 })
+    .run();
+  for (const id of ["prj_1", "prj_2"]) {
+    db.insert(projects).values({ id, userId: "usr_1", name: id, createdAt: 1, updatedAt: 1 }).run();
+    db.insert(scriptEpisodes)
+      .values({
+        id: `sep_${id}`,
+        projectId: id,
+        episode: 1,
+        name: "EP1",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+  }
+  return db;
+}
+const context = (projectId = "prj_1") => ({
+  projectId,
+  actor: "user" as const,
+  source: "api" as const,
+  operationId: `op_${projectId}`,
+});
+
+describe("asset commands", () => {
+  it("reuses the same id or project-local type and name", () => {
+    const db = makeDb();
+    expect(
+      createAsset(db, context(), { id: "ast_1", type: "character", name: "Hero" }),
+    ).toMatchObject({ ok: true });
+    expect(
+      createAsset(db, context(), { id: "ast_other", type: "character", name: "Hero" }),
+    ).toMatchObject({ ok: true, reused: true, value: { id: "ast_1" } });
+    expect(db.select().from(assets).where(eq(assets.projectId, "prj_1")).all()).toHaveLength(1);
+  });
+
+  it("rejects a cross-project base asset", () => {
+    const db = makeDb();
+    createAsset(db, context("prj_2"), { id: "ast_foreign", type: "character", name: "Foreign" });
+    expect(
+      deriveAsset(db, context(), { baseAssetId: "ast_foreign", kind: "outfit", name: "Look" }),
+    ).toMatchObject({ ok: false, code: "invalid_relation" });
+  });
+
+  it("derives and promotes a generated variation", () => {
+    const db = makeDb();
+    createAsset(db, context(), {
+      id: "ast_1",
+      type: "character",
+      name: "Hero",
+      prompt: "identity",
+    });
+    expect(
+      deriveAsset(db, context(), {
+        id: "das_1",
+        baseAssetId: "ast_1",
+        kind: "outfit",
+        name: "Coat",
+        generatedImagePath: "local://coat.png",
+      }),
+    ).toMatchObject({ ok: true, value: { prompt: "identity" } });
+    expect(promoteDerivedAsset(db, context(), "das_1")).toMatchObject({
+      ok: true,
+      value: { baseAssetId: "ast_1" },
+    });
+    expect(db.select().from(assets).where(eq(assets.id, "ast_1")).get()).toMatchObject({
+      generatedImagePath: "local://coat.png",
+      generationState: "succeeded",
+    });
+  });
+
+  it("links an episode idempotently and rejects foreign relations", () => {
+    const db = makeDb();
+    createAsset(db, context(), { id: "ast_1", type: "prop", name: "Key" });
+    const input = { scriptEpisodeId: "sep_prj_1", assetId: "ast_1", assetKind: "asset" as const };
+    expect(linkEpisodeAsset(db, context(), input)).toMatchObject({ ok: true });
+    expect(linkEpisodeAsset(db, context(), input)).toMatchObject({ ok: true, reused: true });
+    expect(
+      linkEpisodeAsset(db, context(), { ...input, scriptEpisodeId: "sep_prj_2" }),
+    ).toMatchObject({ ok: false, code: "invalid_relation" });
+    expect(db.select().from(scriptEpisodeAssets).all()).toHaveLength(1);
+  });
+
+  it("delegates deletion to the existing cascade owner", () => {
+    const db = makeDb();
+    createAsset(db, context(), { id: "ast_1", type: "character", name: "Hero" });
+    deriveAsset(db, context(), { id: "das_1", baseAssetId: "ast_1", kind: "outfit", name: "Coat" });
+    linkEpisodeAsset(db, context(), {
+      scriptEpisodeId: "sep_prj_1",
+      assetId: "das_1",
+      assetKind: "derived_asset",
+    });
+    expect(deleteAssets(db, context(), ["ast_1"])).toMatchObject({ ok: true, value: { count: 1 } });
+    expect(db.select().from(assets).all()).toHaveLength(0);
+    expect(db.select().from(derivedAssets).all()).toHaveLength(0);
+    expect(db.select().from(scriptEpisodeAssets).all()).toHaveLength(0);
+  });
+});

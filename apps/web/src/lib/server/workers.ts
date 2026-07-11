@@ -63,6 +63,29 @@ import { compileAssetImagePrompt, isArtManualAssetType } from "./assetPrompt";
 import { auditOwner } from "./audit/auditOwner";
 import { runComfyJob } from "./comfyClient";
 import { runCreativeDocumentGeneration } from "./creativeDocumentTasks";
+import {
+  createAsset,
+  createAudioBinding,
+  linkEpisodeAsset,
+  updateAsset,
+} from "./dataObjects/assetCommands";
+import {
+  transitionAssetGeneration,
+  transitionStoryboardAudio,
+  transitionStoryboardGeneration,
+  transitionTrackGeneration,
+} from "./dataObjects/generationStateTransitions";
+import {
+  appendChapters,
+  deleteReplaceableChapters,
+  replaceChapterEvents,
+  updateChapter,
+  updateNovel,
+  upsertNovelMemory,
+  upsertStoryBible,
+} from "./dataObjects/narrativeCommands";
+import { updateScriptEpisodeState } from "./dataObjects/scriptEpisodeCommands";
+import { replaceTrackReferences, updateTrack } from "./dataObjects/trackCommands";
 import { defaultModelRefForKind } from "./defaultModels";
 import {
   type GenerationStreamRegistry,
@@ -93,7 +116,7 @@ import {
   reduceMemory,
   synopsisNeedsCompression,
 } from "./novelMemory";
-import { replaceChapterEventsForChapter, selectChapterEventsInStoryOrder } from "./novelOrdering";
+import { selectChapterEventsInStoryOrder } from "./novelOrdering";
 import { providerPolicyFetch } from "./outboundPolicy";
 import {
   autoEnqueueObjectPrompt,
@@ -113,6 +136,10 @@ import { artManualForProject, artStyleVideoTags, directorStyleFragment } from ".
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
 import { recordUnitUsage } from "./usage";
 import {
+  completeVideoCandidate,
+  createVideoGenerationCandidate,
+  discardVideoCandidate,
+  failVideoCandidate,
   markVideoRemoteAwaitingRecovery,
   markVideoRemoteSubmitted,
   videoTrackInputFingerprint,
@@ -326,7 +353,12 @@ async function runChapterEventExtraction(
   const chapter = db.select().from(chapters).where(eq(chapters.id, chapterId)).get();
   if (!chapter) throw new Error(`Chapter not found: ${chapterId}`);
 
-  db.update(chapters).set({ eventState: "generating" }).where(eq(chapters.id, chapterId)).run();
+  updateChapter(
+    db,
+    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+    chapterId,
+    { eventState: "generating" },
+  );
 
   const streamKey = generationStreamKey.events(chapterId);
   generationStream.begin(task.projectId, streamKey);
@@ -392,10 +424,10 @@ async function runChapterEventExtraction(
     if (events.length === 0) throw new Error("Model returned no extractable events");
 
     // Replace, don't append — retries and re-runs must not duplicate events.
-    replaceChapterEventsForChapter(
+    replaceChapterEvents(
       db,
-      task.projectId,
-      chapterId,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      { chapterId },
       events.map((event) => ({
         characters: toStringArray(event.characters),
         coreEvent: String(event.coreEvent ?? ""),
@@ -408,17 +440,21 @@ async function runChapterEventExtraction(
       })),
     );
 
-    db.update(chapters)
-      .set({ eventState: "succeeded", eventError: null })
-      .where(eq(chapters.id, chapterId))
-      .run();
+    updateChapter(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      chapterId,
+      { eventState: "succeeded", eventError: null },
+    );
     generationStream.finish(task.projectId, streamKey);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    db.update(chapters)
-      .set({ eventState: "failed", eventError: reason })
-      .where(eq(chapters.id, chapterId))
-      .run();
+    updateChapter(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      chapterId,
+      { eventState: "failed", eventError: reason },
+    );
     generationStream.fail(task.projectId, streamKey, reason);
     throw err; // task center owns retry/failed bookkeeping
   }
@@ -536,7 +572,12 @@ async function runStoryBibleGeneration(
       state: "succeeded",
       errorReason: null,
     });
-    db.update(novels).set({ status: "bible" }).where(eq(novels.id, novelId)).run();
+    updateNovel(
+      db,
+      { projectId: novel.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      novelId,
+      { status: "bible" },
+    );
     generationStream.finish(task.projectId, streamKey);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
@@ -655,37 +696,37 @@ async function runChapterOutlineGeneration(
 
     if (!append) {
       // Replace empty outline rows only — keep any chapter that has real text.
-      db.delete(chapters)
-        .where(
-          and(
-            eq(chapters.novelId, novelId),
-            inArray(chapters.writeState, ["idle", "failed"]),
-            eq(chapters.content, ""),
-          ),
-        )
-        .run();
+      deleteReplaceableChapters(
+        db,
+        { projectId: novel.projectId, actor: "worker", source: "task", operationId: newId("op") },
+        novelId,
+      );
     }
-    for (const [i, row] of outlines.entries()) {
-      const index = baseIndex + i;
-      db.insert(chapters)
-        .values({
+    appendChapters(
+      db,
+      { projectId: novel.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      novelId,
+      outlines.map((row, i) => {
+        const index = baseIndex + i;
+        return {
           id: newId("chp"),
           novelId,
-          projectId: novel.projectId,
           index,
           title: String(row.title ?? `第${index + 1}章`),
           content: "",
           outline: String(row.outline ?? ""),
           wordCount: 0,
           writeState: "idle",
-        })
-        .run();
-    }
+        };
+      }),
+    );
     // Appending to a finished novel reopens it; a fresh outline marks it outlined.
-    db.update(novels)
-      .set({ status: append && novel.status === "done" ? "writing" : "outlined" })
-      .where(eq(novels.id, novelId))
-      .run();
+    updateNovel(
+      db,
+      { projectId: novel.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      novelId,
+      { status: append && novel.status === "done" ? "writing" : "outlined" },
+    );
     generationStream.finish(task.projectId, streamKey);
   } catch (err) {
     generationStream.fail(
@@ -733,7 +774,12 @@ async function runChapterWriting(
   if (!novel) throw new Error("Novel not found for chapter");
   const bible = db.select().from(storyBible).where(eq(storyBible.novelId, chapter.novelId)).get();
 
-  db.update(chapters).set({ writeState: "generating" }).where(eq(chapters.id, chapterId)).run();
+  updateChapter(
+    db,
+    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+    chapterId,
+    { writeState: "generating" },
+  );
 
   try {
     const model = task.model ?? defaultTextModelName(db, task.projectId);
@@ -866,16 +912,18 @@ async function runChapterWriting(
       saveMemory(db, task.projectId, chapter.novelId, next);
     }
 
-    db.update(chapters)
-      .set({
+    updateChapter(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      chapterId,
+      {
         content,
         wordCount: content.length,
         summary,
         writeState: "succeeded",
         writeError: null,
-      })
-      .where(eq(chapters.id, chapterId))
-      .run();
+      },
+    );
 
     // Mark the novel done once every chapter is written, else "writing".
     const remaining = db
@@ -888,10 +936,12 @@ async function runChapterWriting(
         ),
       )
       .all();
-    db.update(novels)
-      .set({ status: remaining.length === 0 ? "done" : "writing" })
-      .where(eq(novels.id, chapter.novelId))
-      .run();
+    updateNovel(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      chapter.novelId,
+      { status: remaining.length === 0 ? "done" : "writing" },
+    );
 
     // "Write all": chain the next idle chapter so each sees the prior memory.
     if (task.payload?.chain) {
@@ -915,10 +965,12 @@ async function runChapterWriting(
     }
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    db.update(chapters)
-      .set({ writeState: "failed", writeError: reason })
-      .where(eq(chapters.id, chapterId))
-      .run();
+    updateChapter(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      chapterId,
+      { writeState: "failed", writeError: reason },
+    );
     generationStream.fail(task.projectId, generationStreamKey.chapter(chapterId), reason);
     throw err;
   }
@@ -1013,27 +1065,12 @@ function upsertBible(
   novelId: string,
   patch: Partial<typeof storyBible.$inferInsert>,
 ): void {
-  const existing = db.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
-  if (existing) {
-    db.update(storyBible)
-      .set({ ...patch, version: existing.version + 1, updatedAt: now() })
-      .where(eq(storyBible.id, existing.id))
-      .run();
-    return;
-  }
-  db.insert(storyBible)
-    .values({
-      id: newId("bible"),
-      projectId,
-      novelId,
-      structured: {},
-      content: "",
-      state: "idle",
-      version: 0,
-      updatedAt: now(),
-      ...patch,
-    })
-    .run();
+  const result = upsertStoryBible(
+    db,
+    { projectId, actor: "worker", source: "task", operationId: newId("op") },
+    { novelId, ...patch },
+  );
+  if (!result.ok) throw new Error(result.code);
 }
 
 /** A bounded sample of a novel's existing chapters, for reverse-engineering a
@@ -1089,24 +1126,18 @@ function saveMemory(
   novelId: string,
   state: NovelMemoryState,
 ): void {
-  const existing = db.select().from(novelMemory).where(eq(novelMemory.novelId, novelId)).get();
-  const value = {
-    rollingSynopsis: state.rollingSynopsis,
-    keyFacts: state.keyFacts as unknown as Record<string, unknown>,
-    lastChapterIndex: state.lastChapterIndex,
-    tail: state.tail,
-    updatedAt: now(),
-  };
-  if (existing) {
-    db.update(novelMemory)
-      .set({ ...value, version: existing.version + 1 })
-      .where(eq(novelMemory.id, existing.id))
-      .run();
-    return;
-  }
-  db.insert(novelMemory)
-    .values({ id: newId("nmem"), projectId, novelId, version: 0, ...value })
-    .run();
+  const result = upsertNovelMemory(
+    db,
+    { projectId, actor: "worker", source: "task", operationId: newId("op") },
+    {
+      novelId,
+      rollingSynopsis: state.rollingSynopsis,
+      keyFacts: state.keyFacts as unknown as Record<string, unknown>,
+      lastChapterIndex: state.lastChapterIndex,
+      tail: state.tail,
+    },
+  );
+  if (!result.ok) throw new Error(result.code);
 }
 
 function bibleToMarkdown(structured: Record<string, unknown>): string {
@@ -1229,10 +1260,12 @@ async function runAssetExtraction(
   const episodeByNumber = new Map(episodes.map((ep) => [ep.episode, ep]));
   const markExtract = (state: string, error?: string | null) => {
     for (const ep of episodes) {
-      db.update(scriptEpisodes)
-        .set({ extractState: state, ...(error !== undefined ? { errorReason: error } : {}) })
-        .where(eq(scriptEpisodes.id, ep.id))
-        .run();
+      updateScriptEpisodeState(
+        db,
+        { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+        ep.id,
+        { extractState: state, ...(error !== undefined ? { errorReason: error } : {}) },
+      );
     }
   };
   markExtract("generating");
@@ -1286,18 +1319,20 @@ async function runAssetExtraction(
           String(row.prompt ?? "").trim() || description,
         );
         assetId = newId("ast");
-        db.insert(assets)
-          .values({
+        const created = createAsset(
+          db,
+          { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+          {
             id: assetId,
-            projectId: task.projectId,
             type,
             name,
             description,
             prompt: imagePrompt,
             createdAt: timestamp,
             updatedAt: timestamp,
-          })
-          .run();
+          },
+        );
+        if (!created.ok) throw new Error(created.code);
         existing.set(name, assetId);
         createdAssetIds.push(assetId);
       }
@@ -1313,16 +1348,11 @@ async function runAssetExtraction(
               .filter((ep): ep is NonNullable<typeof ep> => !!ep)
           : episodes; // unlabeled asset: assume it appears in all processed EPs
       for (const ep of linkedEpisodes) {
-        db.insert(scriptEpisodeAssets)
-          .values({
-            id: newId("sea"),
-            projectId: task.projectId,
-            scriptEpisodeId: ep.id,
-            assetId,
-            createdAt: timestamp,
-          })
-          .onConflictDoNothing()
-          .run();
+        linkEpisodeAsset(
+          db,
+          { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+          { scriptEpisodeId: ep.id, assetId, assetKind: "asset" },
+        );
       }
     }
     // First-creation injection (design gap #2): the deterministic
@@ -1657,7 +1687,7 @@ async function runImageGeneration(
   const id = task.relatedObject?.id;
   if (!id) throw new Error("Task has no related object");
 
-  const target = imageTarget(db, targetKind, id);
+  const target = imageTarget(db, task.projectId, targetKind, id);
   // An edit instruction turns this into an image-to-image refinement: the
   // current result becomes the leading reference and the instruction is folded
   // into the prompt, leaving the stored prompt untouched.
@@ -1724,33 +1754,33 @@ interface ImageTargetHandle {
 }
 
 /** Uniform access to the four image-bearing tables' state/result columns. */
-function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): ImageTargetHandle {
+function imageTarget(
+  db: MarkArtLandDb,
+  projectId: string,
+  kind: ImageTargetKind,
+  id: string,
+): ImageTargetHandle {
   switch (kind) {
     case "asset": {
       const row = db.select().from(assets).where(eq(assets.id, id)).get();
       if (!row) throw new Error(`Asset not found: ${id}`);
       return {
         setState: (state: string, error?: string | null) =>
-          db
-            .update(assets)
-            .set({
-              generationState: state,
-              ...(error !== undefined ? { errorReason: error } : {}),
-              updatedAt: now(),
-            })
-            .where(eq(assets.id, id))
-            .run(),
+          transitionAssetGeneration(
+            db,
+            { projectId, actor: "worker", source: "task", operationId: newId("op") },
+            { kind: "asset", id },
+            state === "generating" ? "start" : state === "failed" ? "fail" : "interrupt",
+            { errorReason: error },
+          ),
         finish: (url: string) =>
-          db
-            .update(assets)
-            .set({
-              generationState: "succeeded",
-              errorReason: null,
-              generatedImagePath: url,
-              updatedAt: now(),
-            })
-            .where(eq(assets.id, id))
-            .run(),
+          transitionAssetGeneration(
+            db,
+            { projectId, actor: "worker", source: "task", operationId: newId("op") },
+            { kind: "asset", id },
+            "succeed",
+            { generatedImagePath: url },
+          ),
       };
     }
     case "derived_asset": {
@@ -1758,20 +1788,21 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       if (!row) throw new Error(`Derived asset not found: ${id}`);
       return {
         setState: (state: string, error?: string | null) =>
-          db
-            .update(derivedAssets)
-            .set({
-              generationState: state,
-              ...(error !== undefined ? { errorReason: error } : {}),
-            })
-            .where(eq(derivedAssets.id, id))
-            .run(),
+          transitionAssetGeneration(
+            db,
+            { projectId, actor: "worker", source: "task", operationId: newId("op") },
+            { kind: "derived_asset", id },
+            state === "generating" ? "start" : state === "failed" ? "fail" : "interrupt",
+            { errorReason: error },
+          ),
         finish: (url: string) =>
-          db
-            .update(derivedAssets)
-            .set({ generationState: "succeeded", errorReason: null, generatedImagePath: url })
-            .where(eq(derivedAssets.id, id))
-            .run(),
+          transitionAssetGeneration(
+            db,
+            { projectId, actor: "worker", source: "task", operationId: newId("op") },
+            { kind: "derived_asset", id },
+            "succeed",
+            { generatedImagePath: url },
+          ),
       };
     }
     case "storyboard": {
@@ -1779,34 +1810,42 @@ function imageTarget(db: MarkArtLandDb, kind: ImageTargetKind, id: string): Imag
       if (!row) throw new Error(`Storyboard not found: ${id}`);
       return {
         setState: (state: string, error?: string | null) =>
-          db
-            .update(storyboards)
-            .set({
-              generationState: state,
-              ...(error !== undefined ? { failureReason: error } : {}),
-              updatedAt: now(),
-            })
-            .where(eq(storyboards.id, id))
-            .run(),
+          transitionStoryboardGeneration(
+            db,
+            { projectId, actor: "worker", source: "task", operationId: newId("op") },
+            id,
+            state === "generating" ? "start" : state === "failed" ? "fail" : "interrupt",
+            { failureReason: error },
+          ),
         finish: (url: string) => {
-          db.update(storyboards)
-            .set({
-              generationState: "succeeded",
-              failureReason: null,
-              imagePath: url,
-              needsImageGeneration: false,
-              updatedAt: now(),
-            })
-            .where(eq(storyboards.id, id))
-            .run();
+          transitionStoryboardGeneration(
+            db,
+            { projectId, actor: "worker", source: "task", operationId: newId("op") },
+            id,
+            "succeed",
+            { imagePath: url },
+          );
           // Keep the downstream video track's first-frame snapshot in sync so the
           // Video tracks tab doesn't show a stale frame after a repaint. Any
           // already-generated video stays put; the panel flags it as stale by
           // comparing the storyboard's updatedAt to the chosen take's createdAt.
-          db.update(videoTracks)
-            .set({ storyboardImagePath: url, updatedAt: now() })
+          for (const track of db
+            .select({ id: videoTracks.id, projectId: videoTracks.projectId })
+            .from(videoTracks)
             .where(eq(videoTracks.storyboardId, id))
-            .run();
+            .all()) {
+            updateTrack(
+              db,
+              {
+                projectId: track.projectId,
+                actor: "worker",
+                source: "task",
+                operationId: newId("op"),
+              },
+              track.id,
+              { storyboardImagePath: url },
+            );
+          }
         },
       };
     }
@@ -1915,23 +1954,21 @@ async function runVideoGeneration(
   if (!track.prompt.trim())
     throw new Error("Track has no video prompt — generate the prompt first");
 
-  db.update(videoTracks)
-    .set({ state: "generating", updatedAt: now() })
-    .where(eq(videoTracks.id, trackId))
-    .run();
+  transitionTrackGeneration(
+    db,
+    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+    trackId,
+    "start",
+  );
 
   const candidateId = newId("cnd");
-  db.insert(videoCandidates)
-    .values({
-      id: candidateId,
-      trackId,
-      projectId: task.projectId,
-      taskId: task.id,
-      state: "generating",
-      durationSec: track.durationSec,
-      createdAt: now(),
-    })
-    .run();
+  createVideoGenerationCandidate(db, {
+    id: candidateId,
+    trackId,
+    projectId: task.projectId,
+    taskId: task.id,
+    durationSec: track.durationSec,
+  });
 
   try {
     const resolved = resolveJobProvider(db, "video", task.model ?? track.model);
@@ -1972,25 +2009,14 @@ async function runVideoGeneration(
       onProviderSubmitted?.(remoteJobId);
     });
 
-    db.update(videoCandidates)
-      .set({
-        state: "succeeded",
-        filePath: resultUrl,
-        remoteState: remoteSubmitted ? "succeeded" : null,
-        recoveryState: "none",
-        errorReason: null,
-      })
-      .where(eq(videoCandidates.id, candidateId))
-      .run();
-    db.update(videoTracks)
-      .set({
-        state: "succeeded",
-        failureReason: null,
-        selectedCandidateId: track.selectedCandidateId ?? candidateId,
-        updatedAt: now(),
-      })
-      .where(eq(videoTracks.id, trackId))
-      .run();
+    completeVideoCandidate(db, candidateId, { filePath: resultUrl, remoteSubmitted });
+    transitionTrackGeneration(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      trackId,
+      "succeed",
+      { selectedCandidateId: track.selectedCandidateId ?? candidateId },
+    );
     recordUnitUsage(db, {
       projectId: task.projectId,
       source: `task:${task.type}`,
@@ -2013,12 +2039,14 @@ async function runVideoGeneration(
           reason: "Local task was cancelled after the remote API accepted the video job.",
         });
       } else {
-        db.delete(videoCandidates).where(eq(videoCandidates.id, candidateId)).run();
+        discardVideoCandidate(db, candidateId);
       }
-      db.update(videoTracks)
-        .set({ state: "idle", updatedAt: now() })
-        .where(eq(videoTracks.id, trackId))
-        .run();
+      transitionTrackGeneration(
+        db,
+        { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+        trackId,
+        "cancel",
+      );
       throw err;
     }
     const reason = err instanceof Error ? err.message : String(err);
@@ -2029,15 +2057,15 @@ async function runVideoGeneration(
         reason,
       });
     } else {
-      db.update(videoCandidates)
-        .set({ state: "failed", errorReason: reason, remoteState: "failed" })
-        .where(eq(videoCandidates.id, candidateId))
-        .run();
+      failVideoCandidate(db, candidateId, reason);
     }
-    db.update(videoTracks)
-      .set({ state: "failed", failureReason: reason, updatedAt: now() })
-      .where(eq(videoTracks.id, trackId))
-      .run();
+    transitionTrackGeneration(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      trackId,
+      "fail",
+      { failureReason: reason },
+    );
     throw err;
   }
 }
@@ -2107,25 +2135,29 @@ async function runVideoPromptGeneration(db: MarkArtLandDb, task: TaskRow): Promi
   // "queued", so clear the state back to "idle" once the prompt is ready (or
   // "failed" on error) — otherwise the track would stay busy forever and the
   // video-generation step could never start.
-  db.update(videoTracks)
-    .set({ state: "generating", updatedAt: now() })
-    .where(eq(videoTracks.id, trackId))
-    .run();
+  transitionTrackGeneration(
+    db,
+    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+    trackId,
+    "start",
+  );
   try {
     await buildTrackVideoPrompt(db, task, track);
-    db.update(videoTracks)
-      .set({ state: "idle", failureReason: null, updatedAt: now() })
-      .where(eq(videoTracks.id, trackId))
-      .run();
+    transitionTrackGeneration(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      trackId,
+      "interrupt",
+      { failureReason: null },
+    );
   } catch (err) {
-    db.update(videoTracks)
-      .set({
-        state: "failed",
-        failureReason: err instanceof Error ? err.message : String(err),
-        updatedAt: now(),
-      })
-      .where(eq(videoTracks.id, trackId))
-      .run();
+    transitionTrackGeneration(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      trackId,
+      "fail",
+      { failureReason: err instanceof Error ? err.message : String(err) },
+    );
     throw err;
   }
 }
@@ -2316,60 +2348,49 @@ async function buildTrackVideoPrompt(
     .filter(Boolean)
     .join("\n\n");
 
-  db.update(videoTracks)
-    .set({
+  updateTrack(
+    db,
+    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+    trackId,
+    {
       prompt,
       model: resolved.modelName,
       durationSec,
       storyboardImagePath: firstFramePath ?? track.storyboardImagePath,
       lastFrameImagePath: lastFramePath ?? track.lastFrameImagePath,
       referenceAssetIds: referencedAssetIds,
-      updatedAt: now(),
-    })
-    .where(eq(videoTracks.id, trackId))
-    .run();
+    },
+  );
 
   // Persist the gathered inputs as normalized track references (audio
   // bindings are preserved — only visual references are rebuilt here).
-  db.delete(videoTrackReferences)
+  const refs = db
+    .select()
+    .from(videoTrackReferences)
     .where(
       and(
         eq(videoTrackReferences.videoTrackId, trackId),
-        inArray(videoTrackReferences.sourceKind, ["asset", "derived_asset", "storyboard_image"]),
+        eq(videoTrackReferences.sourceKind, "audio"),
       ),
     )
-    .run();
-  let order = 0;
+    .orderBy(videoTrackReferences.order)
+    .all()
+    .map((ref) => ({ sourceKind: ref.sourceKind, sourceId: ref.sourceId, role: ref.role }));
   for (const [i, row] of rows.entries()) {
     if (!row.imagePath) continue;
     const role = i === 0 ? "first_frame" : i === rows.length - 1 ? "last_frame" : "reference_image";
-    db.insert(videoTrackReferences)
-      .values({
-        id: newId("vtr"),
-        projectId: task.projectId,
-        videoTrackId: trackId,
-        sourceKind: "storyboard_image",
-        sourceId: row.id,
-        role,
-        order: order++,
-      })
-      .onConflictDoNothing()
-      .run();
+    refs.push({ sourceKind: "storyboard_image", sourceId: row.id, role });
   }
   for (const assetId of referencedAssetIds) {
-    db.insert(videoTrackReferences)
-      .values({
-        id: newId("vtr"),
-        projectId: task.projectId,
-        videoTrackId: trackId,
-        sourceKind: "asset",
-        sourceId: assetId,
-        role: "reference_image",
-        order: order++,
-      })
-      .onConflictDoNothing()
-      .run();
+    refs.push({ sourceKind: "asset", sourceId: assetId, role: "reference_image" });
   }
+  const replaced = replaceTrackReferences(
+    db,
+    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+    trackId,
+    refs,
+  );
+  if (!replaced.ok) throw new Error(replaced.code);
 }
 
 /* ── voice binding (deterministic matching, no LLM) ───────────────────── */
@@ -2380,7 +2401,12 @@ async function runVoiceBinding(db: MarkArtLandDb, task: TaskRow): Promise<void> 
   const asset = db.select().from(assets).where(eq(assets.id, assetId)).get();
   if (!asset) throw new Error(`Asset not found: ${assetId}`);
 
-  db.update(assets).set({ voiceBindState: "generating" }).where(eq(assets.id, assetId)).run();
+  updateAsset(
+    db,
+    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+    assetId,
+    { voiceBindState: "generating" },
+  );
   try {
     const resolved = resolveJobProvider(db, "tts", task.model);
     const ttsModel = resolved.def.models.find(
@@ -2406,24 +2432,30 @@ async function runVoiceBinding(db: MarkArtLandDb, task: TaskRow): Promise<void> 
     );
     if (!voice) throw new Error("No suitable voice found in the enabled TTS provider");
 
-    db.update(assets)
-      .set({ voiceId: voice.voiceId, voiceBindState: "succeeded", updatedAt: now() })
-      .where(eq(assets.id, assetId))
-      .run();
-    db.insert(audioBindings)
-      .values({
-        id: newId("abd"),
-        projectId: task.projectId,
+    updateAsset(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      assetId,
+      { voiceId: voice.voiceId, voiceBindState: "succeeded" },
+    );
+    createAudioBinding(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      {
         characterAssetId: assetId,
         ttsModel: resolved.modelName,
         voiceId: voice.voiceId,
         matchedOn: { gender: bio?.gender ?? "", age: bio?.age ?? "" },
         state: "succeeded",
-        createdAt: now(),
-      })
-      .run();
+      },
+    );
   } catch (err) {
-    db.update(assets).set({ voiceBindState: "failed" }).where(eq(assets.id, assetId)).run();
+    updateAsset(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      assetId,
+      { voiceBindState: "failed" },
+    );
     throw err;
   }
 }
@@ -2449,10 +2481,12 @@ async function runTtsGeneration(
   const text = board.subtitle.trim();
   if (!text) throw new Error("Storyboard has no subtitle line to voice");
 
-  db.update(storyboards)
-    .set({ audioState: "generating", updatedAt: now() })
-    .where(eq(storyboards.id, storyboardId))
-    .run();
+  transitionStoryboardAudio(
+    db,
+    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+    storyboardId,
+    "start",
+  );
 
   try {
     if (signal?.aborted) throw new Error("cancelled");
@@ -2486,10 +2520,13 @@ async function runTtsGeneration(
     if (signal?.aborted) throw new Error("cancelled");
     const filePath = storeBytes(db, bytes, "audio", contentType);
 
-    db.update(storyboards)
-      .set({ audioState: "succeeded", audioError: null, audioPath: filePath, updatedAt: now() })
-      .where(eq(storyboards.id, storyboardId))
-      .run();
+    transitionStoryboardAudio(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      storyboardId,
+      "succeed",
+      { audioPath: filePath },
+    );
     recordMediaCandidate(db, {
       projectId: task.projectId,
       targetKind: "storyboard",
@@ -2511,21 +2548,22 @@ async function runTtsGeneration(
     });
   } catch (err) {
     if (signal?.aborted) {
-      db.update(storyboards)
-        .set({ audioState: "idle", updatedAt: now() })
-        .where(eq(storyboards.id, storyboardId))
-        .run();
+      transitionStoryboardAudio(
+        db,
+        { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+        storyboardId,
+        "cancel",
+      );
       throw err;
     }
     const reason = err instanceof Error ? err.message : String(err);
-    db.update(storyboards)
-      .set({
-        audioState: "failed",
-        audioError: reason,
-        updatedAt: now(),
-      })
-      .where(eq(storyboards.id, storyboardId))
-      .run();
+    transitionStoryboardAudio(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      storyboardId,
+      "fail",
+      { audioError: reason },
+    );
     recordMediaCandidate(db, {
       projectId: task.projectId,
       targetKind: "storyboard",

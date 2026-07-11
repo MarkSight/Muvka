@@ -1,8 +1,6 @@
-import { reconcileProjectAssets } from "@/lib/server/assetReconcile";
 import { serverContext } from "@/lib/server/context";
+import { createAsset, linkEpisodeAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
-import { ensureMediaCandidatesBackfilled } from "@/lib/server/mediaCandidates";
-import { scheduleMaintenance } from "@/lib/server/routeMaintenance";
 import {
   assets,
   derivedAssets,
@@ -10,7 +8,7 @@ import {
   scriptEpisodeAssets,
   scriptEpisodes,
 } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { newId } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -28,12 +26,6 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const summary = new URL(req.url).searchParams.get("view") === "summary";
 
   const { db } = serverContext();
-  // Self-heal and legacy candidate backfill are maintenance work. Keep the GET
-  // path fast; the next poll sees any repairs the background pass made.
-  scheduleMaintenance(`assets:reconcile:${projectId}`, () => reconcileProjectAssets(db, projectId));
-  scheduleMaintenance("media-candidate-backfill", () => ensureMediaCandidatesBackfilled(db), {
-    ttlMs: 5 * 60_000,
-  });
   if (!scriptEpisodeId) {
     const baseAssets = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
     const derived = db
@@ -116,16 +108,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
-  const timestamp = now();
   const { scriptEpisodeId, ...fields } = parsed.data;
-  const asset = {
-    id: newId("ast"),
-    projectId,
-    ...fields,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-  };
-  db.insert(assets).values(asset).run();
+  const created = createAsset(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    fields,
+  );
+  if (!created.ok) return NextResponse.json({ error: created.code }, { status: 400 });
+  const asset = created.value;
 
   if (scriptEpisodeId) {
     const episode = db
@@ -134,17 +124,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, scriptEpisodeId)))
       .get();
     if (episode) {
-      db.insert(scriptEpisodeAssets)
-        .values({
-          id: newId("sea"),
-          projectId,
-          scriptEpisodeId,
-          assetId: asset.id,
-          assetKind: "asset",
-          createdAt: timestamp,
-        })
-        .onConflictDoNothing()
-        .run();
+      linkEpisodeAsset(
+        db,
+        { projectId, actor: "user", source: "api", operationId: newId("op") },
+        { scriptEpisodeId, assetId: asset.id, assetKind: "asset" },
+      );
     }
   }
   return NextResponse.json({ asset });

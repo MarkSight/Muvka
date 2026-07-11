@@ -1,14 +1,10 @@
 import { CanvasNodeCreationError, createConnectedCanvasNode } from "@/lib/server/canvasNodes";
 import { serverContext } from "@/lib/server/context";
+import { deleteAssets, deleteDerivedAssets } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
-import {
-  deleteAssetRows,
-  deleteDerivedAssetRows,
-  deleteStoryboardRows,
-  deleteVideoTrackRows,
-} from "@/lib/server/mediaMutations";
+import { deleteStoryboardRows, deleteVideoTrackRows } from "@/lib/server/mediaMutations";
 import { autoEnqueueObjectPrompt } from "@/lib/server/promptGeneration";
-import type { PromptTargetKind } from "@markartland/shared";
+import { type PromptTargetKind, newId } from "@markartland/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -93,15 +89,27 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ projectId: s
 
   switch (kind) {
     case "asset": {
+      const result = deleteAssets(
+        db,
+        { projectId, actor: "user", source: "canvas", operationId: newId("op") },
+        [id],
+        taskCenter,
+      );
       return NextResponse.json({
         ok: true,
-        count: deleteAssetRows(db, projectId, [id], taskCenter),
+        count: result.ok ? result.value.count : 0,
       });
     }
     case "derived": {
+      const result = deleteDerivedAssets(
+        db,
+        { projectId, actor: "user", source: "canvas", operationId: newId("op") },
+        [id],
+        taskCenter,
+      );
       return NextResponse.json({
         ok: true,
-        count: deleteDerivedAssetRows(db, projectId, [id], taskCenter),
+        count: result.ok ? result.value.count : 0,
       });
     }
     case "storyboard": {

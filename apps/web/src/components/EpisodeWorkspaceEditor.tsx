@@ -72,7 +72,12 @@ export function EpisodeWorkspaceEditor({
     mutationFn: (content: string) =>
       api(`/api/projects/${projectId}/episodes/${episodeId}/workspaces/${kind}`, {
         method: "PUT",
-        json: { content },
+        json: {
+          content,
+          ...(workspace.data?.workspace
+            ? { expectedVersion: workspace.data.workspace.version }
+            : {}),
+        },
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey });

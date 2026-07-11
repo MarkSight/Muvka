@@ -1,10 +1,11 @@
 import { serverContext } from "@/lib/server/context";
+import { transitionStoryboardAudio } from "@/lib/server/dataObjects/generationStateTransitions";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { storyboards } from "@markartland/db";
-import { now } from "@markartland/shared";
+import { newId } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -47,10 +48,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       description: `Generate dialogue audio: ${row.sceneNo}-${row.order + 1}`,
     });
     if (!result.reused) {
-      db.update(storyboards)
-        .set({ audioState: "queued", updatedAt: now() })
-        .where(eq(storyboards.id, row.id))
-        .run();
+      transitionStoryboardAudio(
+        db,
+        { projectId, actor: "user", source: "api", operationId: newId("op") },
+        row.id,
+        "queue",
+      );
     }
     addTaskSubmission(submission, result);
   }

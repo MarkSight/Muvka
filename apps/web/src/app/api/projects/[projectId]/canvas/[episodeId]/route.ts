@@ -1,4 +1,5 @@
 import { serverContext } from "@/lib/server/context";
+import { saveEpisodeWorkspace } from "@/lib/server/dataObjects/documentCommands";
 import { requireProject } from "@/lib/server/guard";
 import { episodeProductionWorkspaces, scriptEpisodes } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
@@ -73,23 +74,26 @@ export async function PUT(
     )
     .get();
 
-  if (current) {
-    db.update(episodeProductionWorkspaces)
-      .set({ structured: parsed.data.layout, updatedAt: now() })
-      .where(eq(episodeProductionWorkspaces.id, current.id))
-      .run();
-  } else {
-    db.insert(episodeProductionWorkspaces)
-      .values({
-        id: newId("epw"),
-        projectId,
-        scriptEpisodeId: episodeId,
-        kind: KIND,
-        content: "",
-        structured: parsed.data.layout,
-        updatedAt: now(),
-      })
-      .run();
-  }
+  const result = saveEpisodeWorkspace(
+    db,
+    {
+      projectId,
+      actor: "user",
+      source: "api",
+      operationId: newId("op"),
+      expectedVersion: current?.version,
+    },
+    {
+      scriptEpisodeId: episodeId,
+      kind: KIND,
+      content: current?.content ?? "",
+      structured: parsed.data.layout,
+    },
+  );
+  if (!result.ok)
+    return NextResponse.json(
+      { error: result.code },
+      { status: result.code === "version_conflict" ? 409 : 400 },
+    );
   return NextResponse.json({ ok: true });
 }

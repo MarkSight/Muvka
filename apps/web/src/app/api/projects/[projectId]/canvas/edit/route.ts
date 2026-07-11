@@ -1,10 +1,12 @@
 import { serverContext } from "@/lib/server/context";
+import { updateAsset, updateDerivedAsset } from "@/lib/server/dataObjects/assetCommands";
+import { transitionStoryboardGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { assets, derivedAssets, storyboards } from "@markartland/db";
-import { now } from "@markartland/shared";
+import { newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -78,20 +80,26 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   });
   if (!result.reused) {
     if (kind === "asset") {
-      db.update(assets)
-        .set({ generationState: "queued", updatedAt: now() })
-        .where(eq(assets.id, id))
-        .run();
+      updateAsset(
+        db,
+        { projectId, actor: "user", source: "canvas", operationId: newId("op") },
+        id,
+        { generationState: "queued" },
+      );
     } else if (kind === "derived") {
-      db.update(derivedAssets)
-        .set({ generationState: "queued" })
-        .where(eq(derivedAssets.id, id))
-        .run();
+      updateDerivedAsset(
+        db,
+        { projectId, actor: "user", source: "canvas", operationId: newId("op") },
+        id,
+        { generationState: "queued" },
+      );
     } else {
-      db.update(storyboards)
-        .set({ generationState: "queued", updatedAt: now() })
-        .where(eq(storyboards.id, id))
-        .run();
+      transitionStoryboardGeneration(
+        db,
+        { projectId, actor: "user", source: "canvas", operationId: newId("op") },
+        id,
+        "queue",
+      );
     }
   }
 

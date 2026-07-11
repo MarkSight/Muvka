@@ -39,10 +39,11 @@ import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 import { buildEpisodeTracks } from "./trackBuild";
 
 type AssetRef = { assetId: string; assetKind: "asset" | "derived_asset" };
+type StoryboardRelationDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
 
 /** The asset catalog (base + derived) used to resolve storyboard references. */
 export function assetMentionCatalog(
-  db: MarkArtLandDb,
+  db: StoryboardRelationDb,
   projectId: string,
 ): AssetMentionCatalogItem[] {
   const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
@@ -96,7 +97,7 @@ export function validateAssetRefs(refs: AssetRef[], catalog: AssetMentionCatalog
 
 /** Replace a storyboard row's ordered asset references. */
 export function replaceStoryboardAssets(
-  db: MarkArtLandDb,
+  db: StoryboardRelationDb,
   projectId: string,
   storyboardId: string,
   refs: AssetRef[],

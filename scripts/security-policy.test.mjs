@@ -8,12 +8,14 @@ test("security owners are wired into live request, agent, storage and packaged p
   const middleware = read("apps/web/src/middleware.ts");
   const agent = read("apps/web/src/lib/server/agent.ts");
   const providerRoute = read("apps/web/src/app/api/providers/[providerId]/route.ts");
+  const systemConfigOwner = read("apps/web/src/lib/server/dataObjects/systemConfigCommands.ts");
   const stage = read("scripts/stage-desktop-web.mjs");
 
   assert.match(middleware, /validateMutationMetadata/);
   assert.match(agent, /createApprovalContext/);
   assert.match(agent, /executeApprovedTool/);
-  assert.match(providerRoute, /sealProviderInputValues/);
+  assert.match(providerRoute, /upsertProviderConfig/);
+  assert.match(systemConfigOwner, /sealProviderInputValues/);
   assert.match(stage, /securityHeadersConfig/);
   assert.match(stage, /"-H",\s*"127\.0\.0\.1"|securityHeadersConfig/);
 });

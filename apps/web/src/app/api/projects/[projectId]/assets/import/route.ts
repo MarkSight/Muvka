@@ -1,7 +1,8 @@
 import { serverContext } from "@/lib/server/context";
+import { importAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
 import { assets } from "@markartland/db";
-import { newId, now } from "@markartland/shared";
+import { newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -39,16 +40,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     .get();
   if (!source) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const timestamp = now();
-  const copy = {
-    ...source,
-    id: newId("ast"),
-    projectId,
-    relatedScriptIds: [],
-    relatedStoryboardIds: [],
-    createdAt: timestamp,
-    updatedAt: timestamp,
-  };
-  db.insert(assets).values(copy).run();
-  return NextResponse.json({ asset: copy });
+  const result = importAsset(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    source,
+  );
+  if (!result.ok) return NextResponse.json({ error: result.code }, { status: 400 });
+  return NextResponse.json({ asset: result.value });
 }

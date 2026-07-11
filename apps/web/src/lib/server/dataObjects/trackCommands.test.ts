@@ -1,0 +1,129 @@
+import { join } from "node:path";
+import {
+  assets,
+  createDb,
+  projects,
+  runMigrations,
+  storyboards,
+  users,
+  videoTrackReferences,
+  videoTrackStoryboards,
+  videoTracks,
+} from "@markartland/db";
+import { asc } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import {
+  createTrack,
+  deleteTracks,
+  replaceTrackReferences,
+  replaceTrackStoryboards,
+} from "./trackCommands";
+
+function fixture() {
+  const db = createDb(":memory:");
+  runMigrations(
+    db,
+    join(__dirname, "..", "..", "..", "..", "..", "..", "packages", "db", "drizzle"),
+  );
+  db.insert(users)
+    .values({ id: "usr_1", name: "User", passwordHash: "hash", locale: "en", createdAt: 1 })
+    .run();
+  for (const id of ["prj_1", "prj_2"])
+    db.insert(projects).values({ id, userId: "usr_1", name: id, createdAt: 1, updatedAt: 1 }).run();
+  db.insert(storyboards)
+    .values([
+      { id: "stb_1", projectId: "prj_1", order: 0, createdAt: 1, updatedAt: 1 },
+      { id: "stb_2", projectId: "prj_1", order: 1, createdAt: 1, updatedAt: 1 },
+      { id: "stb_foreign", projectId: "prj_2", order: 0, createdAt: 1, updatedAt: 1 },
+    ])
+    .run();
+  db.insert(assets)
+    .values([
+      {
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "Hero",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      { id: "aud_1", projectId: "prj_1", type: "audio", name: "Voice", createdAt: 1, updatedAt: 1 },
+    ])
+    .run();
+  createTrack(
+    db,
+    { projectId: "prj_1", actor: "user", source: "api", operationId: "op_create" },
+    { id: "trk_1", order: 0 },
+  );
+  return db;
+}
+const context = {
+  projectId: "prj_1",
+  actor: "user" as const,
+  source: "api" as const,
+  operationId: "op_track",
+};
+
+describe("track relation commands", () => {
+  it("deduplicates and reorders storyboard membership with legacy projection", () => {
+    const db = fixture();
+    expect(
+      replaceTrackStoryboards(db, context, "trk_1", ["stb_2", "stb_1", "stb_2"]),
+    ).toMatchObject({ ok: true, value: { count: 2 } });
+    expect(
+      db
+        .select({
+          storyboardId: videoTrackStoryboards.storyboardId,
+          order: videoTrackStoryboards.order,
+        })
+        .from(videoTrackStoryboards)
+        .orderBy(asc(videoTrackStoryboards.order))
+        .all(),
+    ).toEqual([
+      { storyboardId: "stb_2", order: 0 },
+      { storyboardId: "stb_1", order: 1 },
+    ]);
+    expect(db.select().from(videoTracks).get()?.storyboardId).toBe("stb_2");
+  });
+
+  it("supports empty replace and rejects foreign storyboard endpoints", () => {
+    const db = fixture();
+    replaceTrackStoryboards(db, context, "trk_1", ["stb_1"]);
+    expect(replaceTrackStoryboards(db, context, "trk_1", ["stb_foreign"])).toMatchObject({
+      ok: false,
+      code: "invalid_relation",
+    });
+    expect(db.select().from(videoTrackStoryboards).all()).toHaveLength(1);
+    expect(replaceTrackStoryboards(db, context, "trk_1", [])).toMatchObject({
+      ok: true,
+      value: { count: 0 },
+    });
+    expect(db.select().from(videoTracks).get()?.storyboardId).toBeNull();
+  });
+
+  it("projects ordered visual and audio references", () => {
+    const db = fixture();
+    expect(
+      replaceTrackReferences(db, context, "trk_1", [
+        { sourceKind: "audio", sourceId: "aud_1", role: "voice" },
+        { sourceKind: "asset", sourceId: "ast_1" },
+        { sourceKind: "asset", sourceId: "ast_1" },
+      ]),
+    ).toMatchObject({ ok: true, value: { count: 2 } });
+    expect(db.select().from(videoTracks).get()).toMatchObject({
+      referenceAssetIds: ["ast_1"],
+      audioAssetIds: ["aud_1"],
+    });
+    expect(db.select().from(videoTrackReferences).all()).toHaveLength(2);
+  });
+
+  it("delegates deletion and relation cleanup to mediaMutations", () => {
+    const db = fixture();
+    replaceTrackStoryboards(db, context, "trk_1", ["stb_1"]);
+    replaceTrackReferences(db, context, "trk_1", [{ sourceKind: "asset", sourceId: "ast_1" }]);
+    expect(deleteTracks(db, context, ["trk_1"])).toMatchObject({ ok: true, value: { count: 1 } });
+    expect(db.select().from(videoTracks).all()).toHaveLength(0);
+    expect(db.select().from(videoTrackStoryboards).all()).toHaveLength(0);
+    expect(db.select().from(videoTrackReferences).all()).toHaveLength(0);
+  });
+});

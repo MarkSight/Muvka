@@ -1,4 +1,5 @@
 import { serverContext } from "@/lib/server/context";
+import { transitionTrackGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
 import { requireProject } from "@/lib/server/guard";
 import {
   PromptGenerationError,
@@ -6,7 +7,7 @@ import {
 } from "@/lib/server/promptGeneration";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { videoTracks } from "@markartland/db";
-import { now } from "@markartland/shared";
+import { newId } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -49,10 +50,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         authoringModel: null,
       });
       if (!result.reused) {
-        db.update(videoTracks)
-          .set({ state: "queued", updatedAt: now() })
-          .where(eq(videoTracks.id, row.id))
-          .run();
+        transitionTrackGeneration(
+          db,
+          { projectId, actor: "user", source: "api", operationId: newId("op") },
+          row.id,
+          "queue",
+        );
       }
       addTaskSubmission(submission, result);
     } catch (error) {
@@ -61,10 +64,25 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       const code = error instanceof PromptGenerationError ? error.code : "prompt_generation_failed";
       const message = error instanceof Error ? error.message : String(error);
       failures.push({ trackId: row.id, code, message });
-      db.update(videoTracks)
-        .set({ state: "failed", failureReason: message, updatedAt: now() })
+      const current = db
+        .select({ state: videoTracks.state })
+        .from(videoTracks)
         .where(eq(videoTracks.id, row.id))
-        .run();
+        .get();
+      if (current?.state === "idle" || current?.state === "failed")
+        transitionTrackGeneration(
+          db,
+          { projectId, actor: "user", source: "api", operationId: newId("op") },
+          row.id,
+          "queue",
+        );
+      transitionTrackGeneration(
+        db,
+        { projectId, actor: "user", source: "api", operationId: newId("op") },
+        row.id,
+        "fail",
+        { failureReason: message },
+      );
     }
   }
 

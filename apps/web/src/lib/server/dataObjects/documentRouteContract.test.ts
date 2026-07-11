@@ -9,12 +9,14 @@ const read = (path: string) => readFileSync(resolve(webSrc, path), "utf8");
 describe("versioned document route contract", () => {
   it("keeps document routes thin", () => {
     const projectWorkspace = read("app/api/projects/[projectId]/workspaces/[kind]/route.ts");
+    const episodes = read("app/api/projects/[projectId]/episodes/route.ts");
     const episode = read("app/api/projects/[projectId]/episodes/[episodeId]/route.ts");
     const episodeWorkspace = read(
       "app/api/projects/[projectId]/episodes/[episodeId]/workspaces/[kind]/route.ts",
     );
 
     expect(projectWorkspace).toContain("saveScriptWorkspace");
+    expect(episodes).toContain("saveScriptEpisode");
     expect(episode).toContain("saveScriptEpisode");
     expect(episodeWorkspace).toContain("saveEpisodeWorkspace");
     for (const route of [projectWorkspace, episode, episodeWorkspace]) {
@@ -22,6 +24,7 @@ describe("versioned document route contract", () => {
       expect(route).not.toContain("insert(versionSnapshots)");
     }
     expect(projectWorkspace).not.toContain("update(scriptWorkspaces)");
+    expect(episodes).not.toContain("insert(scriptEpisodes)");
     expect(episode).not.toContain("update(scriptEpisodes)");
     expect(episodeWorkspace).not.toContain("update(episodeProductionWorkspaces)");
   });

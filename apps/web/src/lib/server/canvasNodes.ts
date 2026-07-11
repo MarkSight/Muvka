@@ -6,11 +6,13 @@ import {
   scriptEpisodes,
   storyboardAssets,
   storyboards,
-  videoTrackStoryboards,
   videoTracks,
 } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { and, desc, eq } from "drizzle-orm";
+import { deriveAsset } from "./dataObjects/assetCommands";
+import { createStoryboard, linkStoryboardAsset } from "./dataObjects/storyboardCommands";
+import { createTrack, replaceTrackStoryboards } from "./dataObjects/trackCommands";
 
 export type ConnectedCanvasNodeInput = {
   projectId: string;
@@ -56,18 +58,20 @@ export function createConnectedCanvasNode(db: MarkArtLandDb, input: ConnectedCan
       if (!base) throw new CanvasNodeCreationError("source_not_found");
       nodeId = newId("das");
       nodeKind = "derived";
-      tx.insert(derivedAssets)
-        .values({
+      const result = deriveAsset(
+        tx,
+        { projectId: input.projectId, actor: "user", source: "canvas", operationId: newId("op") },
+        {
           id: nodeId,
-          projectId: input.projectId,
           baseAssetId: base.id,
           kind: input.variationKind || "other",
           name: input.name.trim(),
           prompt: base.prompt,
           referenceImagePath: base.generatedImagePath ?? base.referenceImagePath,
           createdAt: timestamp,
-        })
-        .run();
+        },
+      );
+      if (!result.ok) throw new CanvasNodeCreationError("source_not_found");
       createdPositions[`da:${nodeId}`] = input.position;
     } else if (input.nodeType === "storyboard") {
       if (input.source.kind !== "asset" && input.source.kind !== "derived") {
@@ -104,10 +108,11 @@ export function createConnectedCanvasNode(db: MarkArtLandDb, input: ConnectedCan
         .get();
       nodeId = newId("stb");
       nodeKind = "storyboard";
-      tx.insert(storyboards)
-        .values({
+      const createdBoard = createStoryboard(
+        tx,
+        { projectId: input.projectId, actor: "user", source: "canvas", operationId: newId("op") },
+        {
           id: nodeId,
-          projectId: input.projectId,
           scriptEpisodeId: input.episodeId,
           episode: episode.episode,
           sceneNo: last?.sceneNo ?? 1,
@@ -116,18 +121,19 @@ export function createConnectedCanvasNode(db: MarkArtLandDb, input: ConnectedCan
           relatedAssetIds: [input.source.id],
           createdAt: timestamp,
           updatedAt: timestamp,
-        })
-        .run();
-      tx.insert(storyboardAssets)
-        .values({
-          id: newId("sba"),
-          projectId: input.projectId,
-          storyboardId: nodeId,
+        },
+      );
+      if (!createdBoard.ok) throw new CanvasNodeCreationError("invalid_connection");
+      const linked = linkStoryboardAsset(
+        tx,
+        { projectId: input.projectId, actor: "user", source: "canvas", operationId: newId("op") },
+        nodeId,
+        {
           assetId: input.source.id,
           assetKind: input.source.kind === "derived" ? "derived_asset" : "asset",
-          order: 0,
-        })
-        .run();
+        },
+      );
+      if (!linked.ok) throw new CanvasNodeCreationError("source_not_found");
       createdPositions[`sb:${nodeId}`] = input.position;
 
       const lastTrack = tx
@@ -142,8 +148,10 @@ export function createConnectedCanvasNode(db: MarkArtLandDb, input: ConnectedCan
         .orderBy(desc(videoTracks.order))
         .get();
       const trackId = newId("trk");
-      tx.insert(videoTracks)
-        .values({
+      const createdTrack = createTrack(
+        tx,
+        { projectId: input.projectId, actor: "user", source: "canvas", operationId: newId("op") },
+        {
           id: trackId,
           projectId: input.projectId,
           scriptEpisodeId: input.episodeId,
@@ -152,17 +160,18 @@ export function createConnectedCanvasNode(db: MarkArtLandDb, input: ConnectedCan
           durationSec: 3,
           createdAt: timestamp,
           updatedAt: timestamp,
-        })
-        .run();
-      tx.insert(videoTrackStoryboards)
-        .values({
-          id: newId("vts"),
-          projectId: input.projectId,
-          videoTrackId: trackId,
-          storyboardId: nodeId,
-          order: 0,
-        })
-        .run();
+        },
+      );
+      if (
+        !createdTrack.ok ||
+        !replaceTrackStoryboards(
+          tx,
+          { projectId: input.projectId, actor: "user", source: "canvas", operationId: newId("op") },
+          trackId,
+          [nodeId],
+        ).ok
+      )
+        throw new CanvasNodeCreationError("invalid_connection");
       createdPositions[`tr:${trackId}`] = { x: input.position.x + 320, y: input.position.y };
     } else {
       if (input.source.kind !== "storyboard") {
@@ -189,8 +198,10 @@ export function createConnectedCanvasNode(db: MarkArtLandDb, input: ConnectedCan
         .get();
       nodeId = newId("trk");
       nodeKind = "track";
-      tx.insert(videoTracks)
-        .values({
+      const createdTrack = createTrack(
+        tx,
+        { projectId: input.projectId, actor: "user", source: "canvas", operationId: newId("op") },
+        {
           id: nodeId,
           projectId: input.projectId,
           scriptEpisodeId: input.episodeId,
@@ -200,17 +211,18 @@ export function createConnectedCanvasNode(db: MarkArtLandDb, input: ConnectedCan
           durationSec: board.durationSec > 0 ? board.durationSec : 5,
           createdAt: timestamp,
           updatedAt: timestamp,
-        })
-        .run();
-      tx.insert(videoTrackStoryboards)
-        .values({
-          id: newId("vts"),
-          projectId: input.projectId,
-          videoTrackId: nodeId,
-          storyboardId: board.id,
-          order: 0,
-        })
-        .run();
+        },
+      );
+      if (
+        !createdTrack.ok ||
+        !replaceTrackStoryboards(
+          tx,
+          { projectId: input.projectId, actor: "user", source: "canvas", operationId: newId("op") },
+          nodeId,
+          [board.id],
+        ).ok
+      )
+        throw new CanvasNodeCreationError("invalid_connection");
       createdPositions[`tr:${nodeId}`] = input.position;
     }
 
