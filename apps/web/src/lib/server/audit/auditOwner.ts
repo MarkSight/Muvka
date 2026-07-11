@@ -43,6 +43,7 @@ export type AuditEventCategory =
   | "reasoning"
   | "skill_started"
   | "skill_route"
+  | "workflow_route"
   | "workflow_task_binding"
   | "provider_reference"
   | "guard_pass"

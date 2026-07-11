@@ -89,6 +89,7 @@ const STREAM_EVENT_ROUTE_DECISIONS: Record<
   "serialize" | "persist" | "buffer" | "ignore"
 > = {
   turn_started: "persist",
+  workflow_route: "persist",
   skill_started: "ignore",
   flow_guard: "persist",
   assistant_delta: "serialize",

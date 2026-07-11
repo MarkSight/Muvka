@@ -245,6 +245,37 @@ describe("FlowGuard audit events", () => {
   });
 });
 
+describe("workflow route audit events", () => {
+  it("records the deterministic route evidence without prompt text", () => {
+    const trace = owner.openTrace({ kind: "chat_turn", projectId: "p1" });
+    const { listener } = createAuditTurnListener(owner, trace);
+    listener({
+      type: "workflow_route",
+      route: {
+        stage: "storyboard",
+        surface: "production",
+        role: "executor",
+        allowedTaskTypes: ["storyboard_image_generation"],
+        missingPrerequisites: [],
+        completionContract: "state_write",
+        taskCreatableByAgent: false,
+        evidence: ["intent:storyboard", "targetId:ep_1"],
+      },
+    });
+    owner.closeTrace(trace, { status: "completed" });
+
+    const event = owner.getEvents(trace.id).find((item) => item.category === "workflow_route");
+    expect(event?.payload).toMatchObject({
+      stage: "storyboard",
+      surface: "production",
+      role: "executor",
+      completion: "state_write",
+      missingPrerequisites: [],
+      evidence: ["intent:storyboard", "targetId:ep_1"],
+    });
+  });
+});
+
 describe("non-blocking writes", () => {
   it("does not write to disk until flushed (request path stays I/O-free)", () => {
     const path = join(dir, "async.db");

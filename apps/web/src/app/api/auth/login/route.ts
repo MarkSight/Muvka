@@ -7,12 +7,7 @@ import {
   resetLoginAttempts,
 } from "@/lib/server/requestSecurity";
 import { NextResponse } from "next/server";
-import { z } from "zod";
-
-const Body = z.object({
-  name: z.string().trim().min(1).max(128),
-  password: z.string().min(8).max(1024),
-});
+import { loginBody } from "./body";
 
 export async function POST(req: Request) {
   let raw: unknown;
@@ -24,7 +19,7 @@ export async function POST(req: Request) {
     }
     throw error;
   }
-  const parsed = Body.safeParse(raw);
+  const parsed = loginBody.safeParse(raw);
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   }

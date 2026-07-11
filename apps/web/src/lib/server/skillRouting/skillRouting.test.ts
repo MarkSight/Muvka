@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type MarkArtLandDb, createDb, runMigrations, skillRoutes } from "@markartland/db";
+import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
 import { describe, expect, it } from "vitest";
-import { skillSource } from "../skills";
 import { BUILTIN_SKILL_ROUTES } from "./builtin";
 import { deleteSkillRoute, listSkillRouteSummaries, saveSkillRoute } from "./config";
 import { SkillRouteError, resolveSkillRoute } from "./resolver";
@@ -13,7 +13,9 @@ function makeDb(): MarkArtLandDb {
   return db;
 }
 
-const skills = skillSource();
+// Route-matrix contracts describe the shipped inventory. They must not inherit
+// a developer's persisted enable/disable overrides from the local application DB.
+const skills = new FileSkillSource([builtinLibraryDir()]);
 
 describe("技能路由矩阵 resolver（决策管线四件套，20260706-技能路由矩阵）", () => {
   it("等价 golden：内置行必须复刻矩阵落地前的全部硬编码取值", () => {

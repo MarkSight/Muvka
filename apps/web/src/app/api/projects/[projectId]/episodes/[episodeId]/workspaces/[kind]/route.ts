@@ -1,9 +1,10 @@
 import { serverContext } from "@/lib/server/context";
+import { type OperationContext, createOperationContext } from "@/lib/server/dataObjects/contracts";
 import { saveEpisodeWorkspace } from "@/lib/server/dataObjects/documentCommands";
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";
 import { requireProject } from "@/lib/server/guard";
 import { episodeProductionWorkspaces, scriptEpisodes } from "@markartland/db";
-import { ProductionWorkspaceKind, newId } from "@markartland/shared";
+import { ProductionWorkspaceKind } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -60,32 +61,31 @@ export async function PUT(req: Request, ctx: Params) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
-  const episode = db
-    .select({ id: scriptEpisodes.id })
-    .from(scriptEpisodes)
-    .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, episodeId)))
-    .get();
-  if (!episode) return NextResponse.json({ error: "not_found" }, { status: 404 });
-
-  const result = saveEpisodeWorkspace(
-    db,
-    {
-      projectId,
-      actor: "user",
-      source: "api",
-      operationId: newId("op"),
-      expectedVersion: parsed.data.expectedVersion,
-    },
-    {
-      scriptEpisodeId: episodeId,
-      kind,
-      content: parsed.data.content,
-      structured: parsed.data.structured,
-      note: parsed.data.note,
-    },
-  );
+  const context: OperationContext = createOperationContext({
+    projectId,
+    actor: "user",
+    source: "api",
+    operationId: `put-episode-workspace-${episodeId}-${kind}-${crypto.randomUUID()}`,
+    ...(parsed.data.expectedVersion === undefined
+      ? {}
+      : { expectedVersion: parsed.data.expectedVersion }),
+  });
+  const result = saveEpisodeWorkspace(db, context, {
+    scriptEpisodeId: episodeId,
+    kind,
+    content: parsed.data.content,
+    ...(parsed.data.structured ? { structured: parsed.data.structured } : {}),
+    note: parsed.data.note,
+  });
   if (!result.ok) {
-    return NextResponse.json({ error: result.code }, { status: domainErrorStatus(result.code) });
+    return NextResponse.json(
+      { error: result.code, message: result.message },
+      { status: domainErrorStatus(result.code) },
+    );
   }
-  return NextResponse.json({ workspace: result.value });
+  return NextResponse.json({
+    workspace: result.value,
+    version: result.version,
+    reused: result.reused,
+  });
 }

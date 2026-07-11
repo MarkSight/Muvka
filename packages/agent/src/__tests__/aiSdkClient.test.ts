@@ -1,6 +1,8 @@
 import { NoSuchToolError } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 import {
+  AiSdkClient,
   createInlineReasoningDeltaFilter,
   createLlmLifecycleEmitter,
   createTextProtocolDeltaFilter,
@@ -17,6 +19,7 @@ import {
   skillEffortOptions,
   stripInlineReasoningBlocks,
   toModelMessages,
+  toToolResultOutput,
   withVisibleAnswerGuard,
 } from "../aiSdkClient.js";
 import { applyCacheMarkers } from "../cacheMarkers.js";
@@ -111,6 +114,151 @@ describe("lifecycle audit summaries", () => {
     expect(() =>
       emitter.emitError(Object.assign(new Error("provider failed"), { code: "provider_error" })),
     ).not.toThrow();
+  });
+
+  it("receives real AI SDK 7 start/step/finish callbacks without exposing payload bodies", async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: {
+        content: [{ type: "text", text: "done" }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: {
+          inputTokens: { total: 2, noCache: 2, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 1, text: 1, reasoning: 0 },
+        },
+        warnings: [],
+      },
+    });
+    const events: NonNullable<ReturnType<typeof sanitizeLifecycleEvent>>[] = [];
+    const client = new AiSdkClient(() => model);
+
+    await expect(
+      client.call(
+        baseLifecycleInput({
+          messages: [{ role: "user", content: "private prompt" }],
+          onLifecycleEvent: (event) => events.push(event),
+        }),
+      ),
+    ).resolves.toMatchObject({ text: "done", finishReason: "stop" });
+
+    expect(events.map((event) => event.kind)).toEqual([
+      "call_start",
+      "step_start",
+      "step_end",
+      "call_end",
+    ]);
+    expect(events[1]?.stepId).toMatch(/:step:0$/);
+    expect(events[2]).toMatchObject({ status: "completed", finishReason: "stop" });
+    expect(JSON.stringify(events)).not.toContain("private prompt");
+  });
+
+  it("keeps the model call successful when the real SDK lifecycle observer throws", async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: {
+        content: [{ type: "text", text: "safe" }],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 1, text: 1, reasoning: 0 },
+        },
+        warnings: [],
+      },
+    });
+    const client = new AiSdkClient(() => model);
+
+    await expect(
+      client.call(
+        baseLifecycleInput({
+          onLifecycleEvent: () => {
+            throw new Error("observer failure");
+          },
+        }),
+      ),
+    ).resolves.toMatchObject({ text: "safe" });
+  });
+
+  it("reports a real streaming abort as a cancelled lifecycle event", async () => {
+    const controller = new AbortController();
+    let streamReady!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      streamReady = resolve;
+    });
+    const model = new MockLanguageModelV4({
+      doStream: async ({ abortSignal }) => ({
+        stream: new ReadableStream({
+          start(streamController) {
+            streamController.enqueue({ type: "stream-start", warnings: [] });
+            abortSignal?.addEventListener("abort", () => {
+              streamController.error(new DOMException("Aborted", "AbortError"));
+            });
+            streamReady();
+          },
+        }),
+      }),
+    });
+    const events: NonNullable<ReturnType<typeof sanitizeLifecycleEvent>>[] = [];
+    const client = new AiSdkClient(() => model);
+    const pending = client.stream(
+      baseLifecycleInput({
+        abortSignal: controller.signal,
+        onLifecycleEvent: (event) => events.push(event),
+      }),
+      {},
+    );
+
+    await ready;
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    expect(events).toContainEqual(
+      expect.objectContaining({ kind: "error", status: "cancelled", errorCode: "cancelled" }),
+    );
+    expect(events.filter((event) => event.kind === "error")).toHaveLength(1);
+  });
+});
+
+describe("AI SDK 7 tool result output", () => {
+  it("maps explicit failures to error-json/error-text and successes to json/text", () => {
+    expect(toToolResultOutput('{"error":{"code":"denied"}}', true)).toEqual({
+      type: "error-json",
+      value: { error: { code: "denied" } },
+    });
+    expect(toToolResultOutput("provider failed", true)).toEqual({
+      type: "error-text",
+      value: "provider failed",
+    });
+    expect(toToolResultOutput('{"ok":true}', false)).toEqual({
+      type: "json",
+      value: { ok: true },
+    });
+    expect(toToolResultOutput("done", false)).toEqual({ type: "text", value: "done" });
+  });
+
+  it("replays explicit and legacy tool failures with SDK error output semantics", () => {
+    const messages = toModelMessages([
+      {
+        role: "tool",
+        content: '{"error":{"code":"wrong_stage"}}',
+        toolCallId: "new_error",
+        toolName: "invoke_skill",
+        toolError: true,
+      },
+      {
+        role: "tool",
+        content: '{"error":{"code":"legacy"}}',
+        toolCallId: "legacy_error",
+        toolName: "invoke_skill",
+      },
+      {
+        role: "tool",
+        content: '{"error":"diagnostic field","ok":true}',
+        toolCallId: "new_success",
+        toolName: "read_project_state",
+        toolError: false,
+      },
+    ]);
+
+    expect(messages[0]).toMatchObject({ content: [{ output: { type: "error-json" } }] });
+    expect(messages[1]).toMatchObject({ content: [{ output: { type: "error-json" } }] });
+    expect(messages[2]).toMatchObject({ content: [{ output: { type: "json" } }] });
   });
 });
 

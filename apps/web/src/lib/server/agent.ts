@@ -166,8 +166,26 @@ import {
 } from "./storyboardWrite";
 import { resolveProjectTaskBinding } from "./taskCreationPolicy";
 
-/** One live session per conversation, kept for the whole process lifetime. */
-const sessions = new Map<string, { session: AgentSession; idle: IdleManager }>();
+type LiveAgentSession = { session: AgentSession; idle: IdleManager };
+
+/**
+ * One live session per conversation, shared by every Next.js route bundle in
+ * this process. Route handlers are bundled independently in production, so a
+ * module-scoped Map would split POST/GET/DELETE onto different registries.
+ * The persisted transcript remains the restart/cross-process recovery owner.
+ */
+const agentSessionGlobal = globalThis as typeof globalThis & {
+  __malAgentSessions?: Map<string, LiveAgentSession>;
+};
+if (!agentSessionGlobal.__malAgentSessions) {
+  agentSessionGlobal.__malAgentSessions = new Map();
+}
+const sessions = agentSessionGlobal.__malAgentSessions;
+
+/** Test seam for proving that independently evaluated route bundles converge. */
+export function agentSessionRegistryIdentity(): object {
+  return sessions;
+}
 
 type Db = ReturnType<typeof serverContext>["db"];
 type ScriptEpisodeRow = typeof scriptEpisodes.$inferSelect;

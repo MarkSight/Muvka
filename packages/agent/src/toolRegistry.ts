@@ -19,6 +19,7 @@ import type {
   ToolPolicyValidation,
   ToolVisibilityPolicy,
 } from "./types.js";
+import { assertWorkflowSideEffect } from "./workflowPolicy.js";
 
 /**
  * Minimal core toolset. Tool count is deliberately small: comic-drama
@@ -441,7 +442,12 @@ export function buildCoreTools(): ToolDef<any>[] {
         },
         policyVersion: "security-dangerous-v1",
       },
-      execute: (args, ctx) => ctx.state.write(args.kind, args.data, args.action),
+      execute: (args, ctx) =>
+        executeGuardedStateWrite(
+          ctx,
+          () => ctx.state.write(args.kind, args.data, args.action),
+          stateWriteSatisfiedPrerequisites(args.data),
+        ),
     },
     {
       name: "write_storyboard_rows",
@@ -452,13 +458,18 @@ export function buildCoreTools(): ToolDef<any>[] {
         rows: z.array(StoryboardRowInputSchema).min(1),
       }),
       execute: (args, ctx) =>
-        ctx.state.write(
-          "storyboards",
-          {
-            scriptEpisodeId: args.scriptEpisodeId,
-            rows: args.rows.map(storyboardRowInputToWriteRow),
-          },
-          "replace",
+        executeGuardedStateWrite(
+          ctx,
+          () =>
+            ctx.state.write(
+              "storyboards",
+              {
+                scriptEpisodeId: args.scriptEpisodeId,
+                rows: args.rows.map(storyboardRowInputToWriteRow),
+              },
+              "replace",
+            ),
+          ["scriptEpisodeId"],
         ),
     },
     {
@@ -482,6 +493,19 @@ export function buildCoreTools(): ToolDef<any>[] {
         authoringModel: z.string().nullable().default(null),
       }),
       execute: async (args, ctx) => {
+        if (ctx.workflowRoute) {
+          const routePolicy = assertWorkflowSideEffect(ctx.workflowRoute, {
+            kind: "object_prompt",
+            targetStage:
+              args.target.kind === "storyboard"
+                ? "storyboard"
+                : args.target.kind === "video_track"
+                  ? "video"
+                  : "asset",
+            satisfies: args.target.kind === "storyboard" ? ["scriptEpisodeId"] : [],
+          });
+          if (!routePolicy.ok) return { error: routePolicy.error };
+        }
         if (!ctx.state.generateObjectPrompt) {
           return { error: "generate_object_prompt is unavailable in this host" };
         }
@@ -500,6 +524,14 @@ export function buildCoreTools(): ToolDef<any>[] {
         payload: z.record(z.unknown()).default({}),
       }),
       execute: async (args, ctx) => {
+        if (ctx.workflowRoute) {
+          const routePolicy = assertWorkflowSideEffect(ctx.workflowRoute, {
+            kind: "task_enqueue",
+            taskType: args.type,
+            satisfies: taskSatisfiedPrerequisites(args.relatedObject, args.payload),
+          });
+          if (!routePolicy.ok) return { error: routePolicy.error };
+        }
         const policy = assertTaskCreatable({ type: args.type, entrypoint: "agent_tool" });
         if (!policy.ok) return { error: policy.error };
         return ctx.state.createTask(args);
@@ -559,6 +591,41 @@ export function buildCoreTools(): ToolDef<any>[] {
       }),
     },
   ];
+}
+
+async function executeGuardedStateWrite(
+  ctx: ToolContext,
+  write: () => Promise<unknown>,
+  satisfies: readonly string[] = [],
+): Promise<unknown> {
+  if (ctx.workflowRoute) {
+    const policy = assertWorkflowSideEffect(ctx.workflowRoute, { kind: "state_write", satisfies });
+    if (!policy.ok) return { error: policy.error };
+  }
+  return await write();
+}
+
+function stateWriteSatisfiedPrerequisites(data: Record<string, unknown>): string[] {
+  return typeof data.scriptEpisodeId === "string" && data.scriptEpisodeId
+    ? ["scriptEpisodeId"]
+    : [];
+}
+
+function taskSatisfiedPrerequisites(
+  relatedObject: { kind: string; id: string } | null,
+  payload: Record<string, unknown>,
+): string[] {
+  const satisfied: string[] = [];
+  if (typeof payload.scriptEpisodeId === "string" && payload.scriptEpisodeId) {
+    satisfied.push("scriptEpisodeId");
+  }
+  if (relatedObject?.id) {
+    if (relatedObject.kind === "video_track") satisfied.push("video_track");
+    if (relatedObject.kind === "audio_binding" || relatedObject.kind === "storyboard") {
+      satisfied.push("audio_binding");
+    }
+  }
+  return satisfied;
 }
 
 export function buildAgentToolRegistry(skills?: SkillSource): ToolRegistry {

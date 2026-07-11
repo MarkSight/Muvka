@@ -85,6 +85,7 @@ export async function runToolLoop(
         content: typeof result === "string" ? result : JSON.stringify(result),
         toolCallId: toolCall.id,
         toolName: toolCall.name,
+        toolError: isToolResultError(result),
       });
     }
     const toolRoundFingerprint = stableStringify(

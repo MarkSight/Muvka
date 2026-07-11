@@ -239,6 +239,7 @@ describe("agent session event subscriptions", () => {
     await session.send("again");
 
     expect(first).toEqual([
+      "workflow_route",
       "turn_started",
       "reasoning_delta",
       "assistant_delta",
@@ -246,11 +247,13 @@ describe("agent session event subscriptions", () => {
       "assistant_text",
     ]);
     expect(second).toEqual([
+      "workflow_route",
       "turn_started",
       "reasoning_delta",
       "assistant_delta",
       "usage",
       "assistant_text",
+      "workflow_route",
       "turn_started",
       "reasoning_delta",
       "assistant_delta",
@@ -279,7 +282,7 @@ describe("agent session event subscriptions", () => {
 
     try {
       await expect(session.send("hello")).resolves.toBe("done");
-      expect(seen).toEqual(["turn_started", "usage", "assistant_text"]);
+      expect(seen).toEqual(["workflow_route", "turn_started", "usage", "assistant_text"]);
       expect(consoleError).toHaveBeenCalledWith(
         "agent session event handler failed:",
         expect.any(Error),
@@ -2173,6 +2176,42 @@ describe("AgentSession", () => {
       false,
     );
     expect(events.some((event) => event.type === "skill_started")).toBe(false);
+  });
+
+  it("rejects a direct slash skill at the same workflow boundary as invoke_skill", async () => {
+    const skill: Skill = {
+      name: "script-only",
+      description: "Write script",
+      execution: "inject",
+      instructions: "MUST NOT BE INJECTED",
+      markartland: { stage: "script", roles: ["executor"], skillKind: "executor" },
+      allowedTools: ["write_project_state"],
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([{ text: "rejected safely", toolCalls: [], usage: noUsage }]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+
+    await expect(
+      session.send("/script-only write", {
+        surface: "production",
+        scriptEpisodeId: "ep_1",
+      }),
+    ).resolves.toBe("rejected safely");
+    expect(llm.calls[0]?.messages.some((message) => message.content.includes("wrong_stage"))).toBe(
+      true,
+    );
+    expect(
+      llm.calls[0]?.messages.some((message) => message.content.includes("MUST NOT BE INJECTED")),
+    ).toBe(false);
   });
 
   it("invoke_skill (subagent) isolates skill messages from the main history", async () => {

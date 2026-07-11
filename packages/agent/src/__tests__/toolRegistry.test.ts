@@ -12,6 +12,7 @@ import type {
   ToolApprovalCredentialStatus,
   ToolContext,
 } from "../types.js";
+import { resolveWorkflowIntent } from "../workflowPolicy.js";
 
 function state(): ProjectStateAccess {
   return {
@@ -355,6 +356,67 @@ describe("ToolRegistry catalog", () => {
       },
     });
 
+    expect(calls).toEqual([]);
+  });
+
+  it("rejects route-incompatible tasks and missing-prerequisite writes before host side effects", async () => {
+    const calls: unknown[] = [];
+    const ctx = context();
+    ctx.state.createTask = async (input) => {
+      calls.push(input);
+      return { taskId: "unexpected" };
+    };
+    ctx.state.write = async (...args) => {
+      calls.push(args);
+      return { ok: true };
+    };
+    const tools = buildAgentToolRegistry();
+
+    ctx.workflowRoute = resolveWorkflowIntent({
+      text: "规划本集制作",
+      surface: "production",
+      target: { kind: "script_episode", id: "ep_1" },
+    });
+    await expect(
+      tools.execute(
+        "create_generation_task",
+        {
+          type: "video_generation",
+          relatedObject: { kind: "video_track", id: "trk_1" },
+          model: null,
+          description: "wrong stage",
+          payload: {},
+        },
+        ctx,
+      ),
+    ).resolves.toMatchObject({ error: { code: "workflow_task_wrong_stage" } });
+
+    ctx.workflowRoute = resolveWorkflowIntent({ text: "生成分镜", surface: "production" });
+    await expect(
+      tools.execute(
+        "write_project_state",
+        { kind: "storyboards", action: "upsert", data: { rows: [] } },
+        ctx,
+      ),
+    ).resolves.toMatchObject({ error: { code: "workflow_prerequisite_missing" } });
+
+    ctx.workflowRoute = resolveWorkflowIntent({
+      text: "规划本集制作",
+      surface: "production",
+      target: { kind: "script_episode", id: "ep_1" },
+    });
+    await expect(
+      tools.execute(
+        "generate_object_prompt",
+        {
+          target: { kind: "video_track", id: "trk_1" },
+          mode: "generate",
+          expectedPromptFingerprint: null,
+          authoringModel: null,
+        },
+        ctx,
+      ),
+    ).resolves.toMatchObject({ error: { code: "workflow_task_wrong_stage" } });
     expect(calls).toEqual([]);
   });
 

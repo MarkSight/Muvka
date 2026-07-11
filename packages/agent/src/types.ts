@@ -23,6 +23,8 @@ export interface AgentMessage {
   /** id of the tool call this tool-result message answers */
   toolCallId?: string;
   toolName?: string;
+  /** Explicit tool execution outcome for AI SDK provider-history replay. */
+  toolError?: boolean;
   /** injected by the runtime, hidden from the chat UI */
   systemInjected?: boolean;
   /** this message is a compressed-history summary */
@@ -66,6 +68,7 @@ export const INTERNAL_FIELDS = [
   "chunkPath",
   "topics",
   "cacheMarker",
+  "toolError",
 ] as const;
 
 export interface ToolDef<P extends z.ZodTypeAny = z.ZodTypeAny> {

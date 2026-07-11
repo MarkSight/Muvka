@@ -2,6 +2,15 @@
 
 - Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
+## 2026-07-11
+
+### Improved
+
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
+
 ## 2026-07-10
 
 - Fixed 完成项目安全边界全量加固：首管理员与系统级权限、可撤销不透明会话、Host/Origin/JSON/限流、Data Root 文件策略、技能 shadow、SSRF/重定向策略、附件与远程响应预算、危险 Agent 工具 durable approval、audit/telemetry 脱敏保留期、provider secret owner、Web 安全头与 SVG 隔离、桌面导航/权限和正式包探针统一落地；新增组合安全门禁并通过根级 lint/typecheck/test/build 与真实桌面目录打包。设计见 `docs/designs/2026-07-10-项目安全审计与修复规划.md`，复盘见 `docs/fixlog/20260710-项目安全边界全量加固.md`。
