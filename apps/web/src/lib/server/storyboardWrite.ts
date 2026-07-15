@@ -149,18 +149,17 @@ export function writeEpisodeStoryboardRows(
   taskCenter?: TaskCenter,
 ): WriteEpisodeStoryboardRowsResult | { error: string } {
   const timestamp = now();
-  if (opts.replace) {
-    const existing = db
-      .select({ id: storyboards.id })
-      .from(storyboards)
-      .where(and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, episode.id)))
-      .all()
-      .map((row) => row.id);
-    deleteStoryboardRows(db, projectId, existing, taskCenter);
-  }
-
   const catalog = assetMentionCatalog(db, projectId);
-  const storyboardIds: string[] = [];
+  const preparedRows: {
+    row: Record<string, unknown>;
+    normalized: ReturnType<typeof normalizeStoryboardInput>;
+    shouldReplaceRefs: boolean;
+    refs: AssetRef[];
+  }[] = [];
+
+  // Validate and normalize the entire replacement before its existing rows are
+  // touched. A malformed asset mention is a recoverable input error, never a
+  // reason to cascade-delete the episode's usable storyboards and tracks.
   for (const [i, row] of rows.entries()) {
     const normalized = normalizeStoryboardInput(row, i);
     const shouldReplaceRefs = rowCarriesAssetRefs(row);
@@ -172,30 +171,53 @@ export function writeEpisodeStoryboardRows(
     if (invalid.length > 0) {
       return { error: `Invalid storyboard asset reference(s): ${invalid.join(", ")}` };
     }
-    const { id } = upsertStoryboardRowBySlot(db, {
-      id: typeof row.id === "string" ? row.id : undefined,
-      projectId,
-      scriptEpisodeId: episode.id,
-      episode: episode.episode,
-      sceneNo: normalized.sceneNo,
-      order: normalized.order,
-      durationSec: normalized.durationSec,
-      trackId: normalized.trackId,
-      visualPrompt: normalized.visualPrompt,
-      videoDesc: normalized.videoDesc,
-      relatedAssetIds: shouldReplaceRefs ? refs.map((r) => r.assetId) : undefined,
-      subtitle: normalized.subtitle,
-      timestamp,
-    });
-    if (shouldReplaceRefs) replaceStoryboardAssets(db, projectId, id, refs);
-    storyboardIds.push(id);
+    preparedRows.push({ row, normalized, shouldReplaceRefs, refs });
   }
-  // Storyboards are the source of truth for video tracks (one shot → one
-  // track). Project them eagerly so tracks are ready the moment the shots are,
-  // with no manual "build tracks" step. Idempotent: a `replace` cascaded its
-  // old tracks away above, and re-runs only pick up newly added shots.
-  buildEpisodeTracks(db, projectId, episode.id);
-  return { ok: true, scriptEpisodeId: episode.id, storyboardIds };
+
+  return db.transaction((tx) => {
+    // Drizzle exposes the same query surface on a transaction, but its
+    // transaction type deliberately omits the root client's `$client` field.
+    // The command owners below only use that shared query surface.
+    const transactionalDb = tx as unknown as MarkArtLandDb;
+    if (opts.replace) {
+      const existing = tx
+        .select({ id: storyboards.id })
+        .from(storyboards)
+        .where(
+          and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, episode.id)),
+        )
+        .all()
+        .map((row) => row.id);
+      deleteStoryboardRows(transactionalDb, projectId, existing, taskCenter);
+    }
+
+    const storyboardIds: string[] = [];
+    for (const { row, normalized, shouldReplaceRefs, refs } of preparedRows) {
+      const { id } = upsertStoryboardRowBySlot(transactionalDb, {
+        id: typeof row.id === "string" ? row.id : undefined,
+        projectId,
+        scriptEpisodeId: episode.id,
+        episode: episode.episode,
+        sceneNo: normalized.sceneNo,
+        order: normalized.order,
+        durationSec: normalized.durationSec,
+        trackId: normalized.trackId,
+        visualPrompt: normalized.visualPrompt,
+        videoDesc: normalized.videoDesc,
+        relatedAssetIds: shouldReplaceRefs ? refs.map((r) => r.assetId) : undefined,
+        subtitle: normalized.subtitle,
+        timestamp,
+      });
+      if (shouldReplaceRefs) replaceStoryboardAssets(tx, projectId, id, refs);
+      storyboardIds.push(id);
+    }
+    // Storyboards are the source of truth for video tracks (one shot → one
+    // track). Project them eagerly so tracks are ready the moment the shots are,
+    // with no manual "build tracks" step. Idempotent: a `replace` cascaded its
+    // old tracks away above, and re-runs only pick up newly added shots.
+    buildEpisodeTracks(transactionalDb, projectId, episode.id);
+    return { ok: true, scriptEpisodeId: episode.id, storyboardIds };
+  });
 }
 
 /** Patch accepted by {@link applyStoryboardEdit} — every field optional. */

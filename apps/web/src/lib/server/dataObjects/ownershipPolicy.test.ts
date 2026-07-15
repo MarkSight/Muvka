@@ -30,7 +30,7 @@ function extension(path: string): string {
 function scanDirectWriters(): DirectWriter[] {
   const out: DirectWriter[] = [];
   for (const absolute of sourceRoots.flatMap(sourceFiles)) {
-    const path = relative(repoRoot, absolute);
+    const path = relative(repoRoot, absolute).replace(/\\/g, "/");
     if (!sourceExtensions.has(extension(path)) || /(?:^|\.)test\.[^.]+$/.test(path)) continue;
     const source = readFileSync(absolute, "utf8");
     for (const match of source.matchAll(

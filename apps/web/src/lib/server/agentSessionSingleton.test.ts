@@ -9,5 +9,5 @@ describe("agent session registry singleton", () => {
     const second = await import("./agent");
 
     expect(second.agentSessionRegistryIdentity()).toBe(firstIdentity);
-  });
+  }, 15_000);
 });

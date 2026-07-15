@@ -7,6 +7,7 @@ import {
   storyboardAssets,
   storyboards,
   users,
+  videoTracks,
 } from "@markartland/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
@@ -72,6 +73,55 @@ describe("writeEpisodeStoryboardRows (full refresh)", () => {
       .map((r) => r.p)
       .sort();
     expect(prompts).toEqual(["v2-1", "v2-2"]);
+  });
+
+  it("regression: invalid full-refresh references preserve the existing episode — 20260716", () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_known",
+        projectId: "prj_1",
+        type: "character",
+        name: "Known character",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    writeEpisodeStoryboardRows(
+      db,
+      "prj_1",
+      EP,
+      [{ sceneNo: 1, order: 0, visualPrompt: "kept", assetIds: ["ast_known"], videoDesc: {} }],
+      { replace: true },
+    );
+
+    const before = {
+      rows: episodeRowCount(db),
+      links: db.select().from(storyboardAssets).all().length,
+      tracks: db.select().from(videoTracks).where(eq(videoTracks.scriptEpisodeId, EP.id)).all()
+        .length,
+    };
+    const result = writeEpisodeStoryboardRows(
+      db,
+      "prj_1",
+      EP,
+      [{ sceneNo: 1, order: 0, visualPrompt: "bad", assetIds: ["ast_missing"], videoDesc: {} }],
+      { replace: true },
+    );
+
+    expect(result).toEqual({ error: "Invalid storyboard asset reference(s): ast_missing" });
+    expect(episodeRowCount(db)).toBe(before.rows);
+    expect(
+      db
+        .select({ prompt: storyboards.visualPrompt })
+        .from(storyboards)
+        .where(eq(storyboards.scriptEpisodeId, EP.id))
+        .get()?.prompt,
+    ).toBe("kept");
+    expect(db.select().from(storyboardAssets).all().length).toBe(before.links);
+    expect(
+      db.select().from(videoTracks).where(eq(videoTracks.scriptEpisodeId, EP.id)).all().length,
+    ).toBe(before.tracks);
   });
 
   it("a targeted upsert (replace=false) updates one slot without wiping siblings", () => {
