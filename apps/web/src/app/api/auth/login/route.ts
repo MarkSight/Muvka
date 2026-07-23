@@ -1,10 +1,11 @@
 import { loginOrRegister, setSession } from "@/lib/server/auth";
+import { emitAuthAudit } from "@/lib/server/authAudit";
+import { consumeLoginAttempt, loginAttemptKey, resetLoginAttempts } from "@/lib/server/loginRateLimit";
 import {
   LOGIN_BODY_MAX_BYTES,
   RequestBodyError,
-  consumeLoginAttempt,
+  clientIp,
   readJsonBody,
-  resetLoginAttempts,
 } from "@/lib/server/requestSecurity";
 import { NextResponse } from "next/server";
 import { loginBody } from "./body";
@@ -23,20 +24,25 @@ export async function POST(req: Request) {
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   }
-  const attemptKey = parsed.data.name.toLocaleLowerCase("en-US");
+  const ip = clientIp(req);
+  const attemptKey = loginAttemptKey(parsed.data.name, ip);
   if (!consumeLoginAttempt(attemptKey)) {
+    emitAuthAudit({ event: "login_rate_limited", username: parsed.data.name, ip });
     return NextResponse.json({ error: "too_many_attempts" }, { status: 429 });
   }
   try {
     const user = loginOrRegister(parsed.data.name, parsed.data.password);
     await setSession(user.id);
     resetLoginAttempts(attemptKey);
+    emitAuthAudit({ event: "login_success", username: user.name, userId: user.id, ip });
     return NextResponse.json({ id: user.id, name: user.name, locale: user.locale });
   } catch (err) {
     if (err instanceof Error && err.message === "invalid_credentials") {
+      emitAuthAudit({ event: "login_failure", username: parsed.data.name, ip, detail: "invalid_credentials" });
       return NextResponse.json({ error: "invalid_credentials" }, { status: 401 });
     }
     if (err instanceof Error && err.message === "registration_closed") {
+      emitAuthAudit({ event: "login_failure", username: parsed.data.name, ip, detail: "registration_closed" });
       return NextResponse.json({ error: "registration_closed" }, { status: 403 });
     }
     console.error("login failed:", err);

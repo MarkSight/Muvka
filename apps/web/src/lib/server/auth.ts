@@ -127,6 +127,25 @@ export function revokeSessionToken(token: string): void {
     .run();
 }
 
+/** Revoke every active session for a user (e.g. after password change). */
+export function revokeAllUserSessions(userId: string): void {
+  const { db } = serverContext();
+  db.update(authSessions)
+    .set({ revokedAt: now() })
+    .where(and(eq(authSessions.userId, userId), eq(authSessions.revokedAt, 0)))
+    .run();
+}
+
+/** Change password for the given user; revokes all existing sessions. */
+export function changeUserPassword(userId: string, newPassword: string): void {
+  const { db } = serverContext();
+  db.update(users)
+    .set({ passwordHash: hashPassword(newPassword) })
+    .where(eq(users.id, userId))
+    .run();
+  revokeAllUserSessions(userId);
+}
+
 export async function setSession(userId: string): Promise<void> {
   (await cookies()).set(COOKIE, createSessionToken(userId), sessionCookieOptions());
 }

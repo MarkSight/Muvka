@@ -6,6 +6,7 @@ import { startBackgroundWarmup } from "./backgroundWarmup";
 import { repairInvalidDefaultModelBindings } from "./defaultModels";
 import { measured } from "./perf";
 import { publishProjectChanges } from "./projectChangeEvents";
+import { purgeExpiredLoginAttempts } from "./loginRateLimit";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
 import { migrateProviderSecrets } from "./secrets";
 import { applyTaskCancellationEffects } from "./taskCancellationEffects";
@@ -41,6 +42,7 @@ export function serverContext(): ServerContext {
   measured("startup:provider-secrets", () => migrateProviderSecrets(db, BUILTIN_PROVIDERS));
   measured("startup:model-bindings", () => repairInvalidDefaultModelBindings(db));
   measured("startup:text-state-recovery", () => repairStaleTextGenerationStates(db));
+  measured("startup:purge-login-attempts", () => purgeExpiredLoginAttempts(Date.now(), db));
 
   // Each model connection is a managed pool; the scheduler reads per-provider
   // concurrency/rate/health live via this policy. maxConcurrency is the overall

@@ -44,6 +44,23 @@ export function ensureSecuritySchema(db: MarkArtLandDb): void {
     );
     CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);
     CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
+
+    CREATE TABLE IF NOT EXISTS login_attempts (
+      key TEXT PRIMARY KEY NOT NULL,
+      count INTEGER NOT NULL DEFAULT 1,
+      window_started_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_audit (
+      id TEXT PRIMARY KEY NOT NULL,
+      ts INTEGER NOT NULL,
+      event TEXT NOT NULL,
+      username TEXT,
+      user_id TEXT,
+      ip TEXT,
+      detail TEXT
+    );
+    CREATE INDEX IF NOT EXISTS auth_audit_ts_idx ON auth_audit(ts);
   `);
 }
 

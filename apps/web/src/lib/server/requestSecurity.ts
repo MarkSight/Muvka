@@ -107,26 +107,11 @@ export class RequestBodyError extends Error {
   }
 }
 
-type AttemptState = { count: number; windowStartedAt: number };
-const globalRef = globalThis as unknown as { __malLoginAttempts?: Map<string, AttemptState> };
-
-function loginAttempts(): Map<string, AttemptState> {
-  globalRef.__malLoginAttempts ??= new Map();
-  return globalRef.__malLoginAttempts;
-}
-
-export function consumeLoginAttempt(key: string, timestamp = Date.now()): boolean {
-  const attempts = loginAttempts();
-  const current = attempts.get(key);
-  if (!current || timestamp - current.windowStartedAt >= LOGIN_ATTEMPT_WINDOW_MS) {
-    attempts.set(key, { count: 1, windowStartedAt: timestamp });
-    return true;
-  }
-  if (current.count >= LOGIN_ATTEMPT_LIMIT) return false;
-  current.count += 1;
-  return true;
-}
-
-export function resetLoginAttempts(key: string): void {
-  loginAttempts().delete(key);
+/** Extract client IP from a Next.js request (loopback-only app). */
+export function clientIp(req: Request): string {
+  return (
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    req.headers.get("x-real-ip") ??
+    "127.0.0.1"
+  );
 }

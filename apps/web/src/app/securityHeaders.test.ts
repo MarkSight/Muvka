@@ -8,9 +8,8 @@ describe("web security headers", () => {
       (entries?.[0]?.headers ?? []).map((header) => [header.key, header.value]),
     );
 
-    expect(headers["Content-Security-Policy"]).toContain("frame-ancestors 'none'");
-    expect(headers["Content-Security-Policy"]).toContain("object-src 'none'");
-    expect(headers["Content-Security-Policy"]).toContain("form-action 'self'");
+    // CSP is now emitted per-request by middleware.ts (nonce-based);
+    // static config retains only nonce-independent headers.
     expect(headers["X-Content-Type-Options"]).toBe("nosniff");
     expect(headers["X-Frame-Options"]).toBe("DENY");
     expect(headers["Referrer-Policy"]).toBe("no-referrer");

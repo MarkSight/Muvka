@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-07-23
+
+### Improved
+
+- 认证安全加固四项定点修复：① 新增 `PATCH /api/auth/password` 密码修改 API，验证旧密码后更新哈希并撤销全部会话、重发新会话；② 登录限流从内存迁移到 SQLite 持久化（`login_attempts` 表），限流键升级为 `username|ip` 双维度，服务重启不再清零；③ 新增 `auth_audit` 审计表，login/logout/password_change/rate_limited 事件全量记录（观察者隔离，永不阻断认证流）；④ CSP 从静态 `unsafe-inline` 升级为中间件每请求 nonce + `strict-dynamic`，彻底移除内联脚本执行许可。设计见 `docs/designs/2026-07-23-认证安全加固-密码修改-限流持久化-审计日志-CSP-nonce.md`。
+
 ## 2026-07-16
 
 ### Fixed
