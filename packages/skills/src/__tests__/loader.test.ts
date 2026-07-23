@@ -434,14 +434,25 @@ describe("FileSkillSource", () => {
     expect(knowledge?.enabled).toBe(true);
     expect(knowledge?.disableModelInvocation).toBe(true);
     expect(knowledge?.packagePath).toBe("media-knowledge");
-    // B6 负分支：流水线/技法/引擎约定/编排包适配前必须禁用。
-    for (const name of [
-      "pipeline-animation",
-      "image-gen-usage",
-      "ffmpeg-conventions",
-      "creative-intake",
-    ]) {
+    // B6 负分支：编排包适配前必须禁用。
+    for (const name of ["creative-intake"]) {
       expect(source.find(name)?.enabled, name).toBe(false);
+    }
+    // B6 适配完成正分支：已适配技法/流水线/引擎约定包 enabled + DMI + 契约有效。
+    for (const name of [
+      "image-gen-usage",
+      "image-provider-usage",
+      "pipeline-explainer",
+      "pipeline-cinematic",
+      "pipeline-animation",
+      "pipeline-talking-head",
+      "ffmpeg-conventions",
+      "video-reference-analyst",
+    ]) {
+      const skill = source.find(name);
+      expect(skill?.enabled, name).toBe(true);
+      expect(skill?.disableModelInvocation, name).toBe(true);
+      expect(skill?.allowedTools?.length, name).toBeGreaterThan(0);
     }
     // 与既有技能名不冲突：核心执行技能仍在原组。
     expect(source.find("storyboard-table")?.packagePath).toBe("execution");

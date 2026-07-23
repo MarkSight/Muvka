@@ -24,3 +24,17 @@ project-level and per-episode workspaces.
 Every pack here is host-routed (`disable-model-invocation: true`): the skill
 routing matrix picks it from the target and the project type, which keeps the
 model-visible skill index — and therefore the frozen system prompt — unchanged.
+
+## Members (9)
+
+| 技能 | 场景 | 职责 |
+|------|------|------|
+| course-outline | 视频课程 | 课程大纲工作区 |
+| course-teaching-strategy | 视频课程 | 教学策略规划 |
+| lesson-script | 视频课程 | 单课脚本编写 |
+| ad-campaign-blueprint | 广告系列 | 广告战役蓝图 |
+| ad-channel-strategy | 广告系列 | 渠道策略规划 |
+| ad-spot-script | 广告系列 | 单条广告脚本 |
+| game-video-blueprint | 游戏视频 | 世界观/内容蓝图 |
+| game-content-strategy | 游戏视频 | 内容策略规划 |
+| gameplay-beat-script | 游戏视频 | 单集节拍脚本 |
