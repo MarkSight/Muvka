@@ -218,7 +218,16 @@ export function buildReadSkillResourceTool(skills: SkillSource): ToolDef<any> {
       skill_name: z.string().describe("Name of the skill package"),
       path: z.string().describe("Relative resource path, e.g. 'references/schema.md'"),
     }),
-    execute: async (args) => {
+    execute: async (args, ctx) => {
+      // Stage guard: block resource reads from skills not invocable at the
+      // current workflow stage (e.g. art-style prompts during novel writing).
+      if (ctx.workflowRoute) {
+        const targetSkill = skills.find(args.skill_name);
+        if (targetSkill) {
+          const policy = assertSkillInvocable(ctx.workflowRoute, targetSkill);
+          if (!policy.ok) return { error: policy.error };
+        }
+      }
       if (!skills.readResource) {
         return { error: "Skill resource reading is not supported by this source" };
       }
