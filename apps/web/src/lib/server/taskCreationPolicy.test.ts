@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type MarkArtLandDb, createDb, projects, runMigrations, users } from "@markartland/db";
+import { type ScenarioConfig, ScenarioConfigSchema, type TaskType } from "@markartland/shared";
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { auditOwner } from "./audit/auditOwner";
+import { saveScenarioConfig } from "./scenarios";
 import { resolveProjectTaskBinding } from "./taskCreationPolicy";
 
 const root = join(__dirname, "..", "..", "..");
@@ -26,6 +29,29 @@ function makeDb(): MarkArtLandDb {
     })
     .run();
   return db;
+}
+
+/**
+ * A pre-objectization custom scenario: stages only, no workflow model. Parsed
+ * through the schema so newly added config fields keep their defaults here
+ * instead of breaking the fixture.
+ */
+function emptyWorkflowScenario(): ScenarioConfig {
+  return ScenarioConfigSchema.parse({
+    id: "legacy_custom",
+    name: "Legacy custom",
+    description: "",
+    icon: "boxes",
+    published: true,
+    entryStageId: "tasks",
+    stages: [{ id: "tasks", panel: false }],
+    skills: [],
+    rolePrompt: null,
+    objectGraph: { objects: [], relations: [] },
+    stageGraph: { nodes: [], edges: [] },
+    capabilityBindings: [],
+    reviewGates: [],
+  });
 }
 
 describe("task creation policy", () => {
@@ -102,22 +128,132 @@ describe("task creation policy", () => {
 });
 
 describe("resolveProjectTaskBinding runtime", () => {
+  /**
+   * The pairs the product actually emits. Every creative-document target maps
+   * its `relatedObject.kind` here, including the three persisted kinds that
+   * predate the object catalog and reach it through CREATIVE_OBJECT_KIND_ALIASES
+   * (episode_workspace, storyboard_table, episode_derived_assets). Before these
+   * were aliased and given nodes, four of the six targets resolved to
+   * `unmatched` and the workflow view stayed permanently empty.
+   */
+  const EMITTED_PAIRS: Array<{
+    type: TaskType;
+    relatedObjectKind: string;
+    providerKind?: "text" | "image" | "video" | "tts";
+    node: string;
+  }> = [
+    { type: "story_bible_generation", relatedObjectKind: "novel", node: "novel_input" },
+    { type: "chapter_outline_generation", relatedObjectKind: "novel", node: "novel_input" },
+    { type: "chapter_writing", relatedObjectKind: "chapter", node: "novel_input" },
+    { type: "chapter_event_extraction", relatedObjectKind: "chapter", node: "event_extract" },
+    {
+      type: "creative_document_generation",
+      relatedObjectKind: "script_workspace",
+      providerKind: "text",
+      node: "series_plan",
+    },
+    {
+      type: "creative_document_generation",
+      relatedObjectKind: "script_episode",
+      providerKind: "text",
+      node: "script_adapt",
+    },
+    {
+      type: "creative_document_generation",
+      relatedObjectKind: "episode_workspace",
+      providerKind: "text",
+      node: "production_plan",
+    },
+    {
+      type: "creative_document_generation",
+      relatedObjectKind: "episode_derived_assets",
+      providerKind: "text",
+      node: "asset_design",
+    },
+    {
+      type: "creative_document_generation",
+      relatedObjectKind: "storyboard_table",
+      providerKind: "text",
+      node: "storyboard_plan",
+    },
+    { type: "asset_extraction", relatedObjectKind: "script_episode", node: "production_plan" },
+    {
+      type: "asset_image_generation",
+      relatedObjectKind: "asset",
+      providerKind: "image",
+      node: "asset_design",
+    },
+    {
+      type: "derived_asset_generation",
+      relatedObjectKind: "derived_asset",
+      providerKind: "image",
+      node: "asset_design",
+    },
+    {
+      type: "storyboard_image_generation",
+      relatedObjectKind: "storyboard",
+      providerKind: "image",
+      node: "storyboard_plan",
+    },
+    { type: "tts_generation", relatedObjectKind: "storyboard", node: "storyboard_plan" },
+    {
+      type: "video_generation",
+      relatedObjectKind: "video_track",
+      providerKind: "video",
+      node: "storyboard_video",
+    },
+    {
+      type: "video_prompt_generation",
+      relatedObjectKind: "video_track",
+      providerKind: "text",
+      node: "storyboard_video",
+    },
+  ];
+
+  it.each(EMITTED_PAIRS)(
+    "binds $type on $relatedObjectKind to $node",
+    ({ type, relatedObjectKind, providerKind, node }) => {
+      const db = makeDb();
+      const result = resolveProjectTaskBinding(db, "prj_1", {
+        type,
+        relatedObjectKind,
+        providerKind: providerKind ?? null,
+      });
+      expect(result.workflowNodeId).toBe(node);
+    },
+  );
+
   it("returns workflowNodeId and workflowReviewGateId when a binding matches", () => {
     const db = makeDb();
     const result = resolveProjectTaskBinding(db, "prj_1", {
       type: "creative_document_generation",
-      relatedObjectKind: "chapter_event",
+      relatedObjectKind: "script_episode",
       providerKind: "text",
     });
     expect(result.workflowNodeId).toBe("script_adapt");
     expect(result.workflowReviewGateId).toBeNull();
   });
 
+  it("prefers the node that produces the object over one that only consumes it", () => {
+    const db = makeDb();
+    // script_episode is script_adapt's output and production_plan's input; both
+    // bind creative_document_generation. The producer must win regardless of
+    // where each binding sits in the array.
+    const result = resolveProjectTaskBinding(db, "prj_1", {
+      type: "creative_document_generation",
+      relatedObjectKind: "script_episode",
+      providerKind: "text",
+    });
+    expect(result.workflowNodeId).toBe("script_adapt");
+  });
+
   it("returns empty object when no candidates exist (non-strict)", () => {
     const db = makeDb();
-    const result = resolveProjectTaskBinding(db, "prj_1", {
-      type: "tts_generation",
-    });
+    // A scenario without an object workflow (legacy custom config) has no
+    // bindings at all, so nothing can be a candidate.
+    saveScenarioConfig(db, emptyWorkflowScenario());
+    db.update(projects).set({ projectType: "legacy_custom" }).where(eq(projects.id, "prj_1")).run();
+    const result = resolveProjectTaskBinding(db, "prj_1", { type: "tts_generation" });
     expect(result).toEqual({});
   });
 
@@ -132,6 +268,8 @@ describe("resolveProjectTaskBinding runtime", () => {
 
   it("does not throw on no_candidates even in strict mode (legacy task types pass through)", () => {
     const db = makeDb();
+    saveScenarioConfig(db, emptyWorkflowScenario());
+    db.update(projects).set({ projectType: "legacy_custom" }).where(eq(projects.id, "prj_1")).run();
     const result = resolveProjectTaskBinding(db, "prj_1", {
       type: "tts_generation",
       strict: true,
@@ -154,7 +292,7 @@ describe("resolveProjectTaskBinding runtime", () => {
     const db = makeDb();
     const result = resolveProjectTaskBinding(db, "prj_1", {
       type: "creative_document_generation",
-      relatedObjectKind: "chapter_event",
+      relatedObjectKind: "script_episode",
       providerKind: "text",
       strict: true,
     });
@@ -167,7 +305,7 @@ describe("resolveProjectTaskBinding runtime", () => {
     auditOwner.runInTrace(trace, () => {
       resolveProjectTaskBinding(db, "prj_1", {
         type: "creative_document_generation",
-        relatedObjectKind: "chapter_event",
+        relatedObjectKind: "script_episode",
         providerKind: "text",
       });
     });
@@ -207,11 +345,11 @@ describe("resolveProjectTaskBinding runtime", () => {
 
   it("writes audit events for the no_candidates outcome", () => {
     const db = makeDb();
+    saveScenarioConfig(db, emptyWorkflowScenario());
+    db.update(projects).set({ projectType: "legacy_custom" }).where(eq(projects.id, "prj_1")).run();
     const trace = auditOwner.openTrace({ kind: "task", projectId: "prj_1" });
     auditOwner.runInTrace(trace, () => {
-      resolveProjectTaskBinding(db, "prj_1", {
-        type: "tts_generation",
-      });
+      resolveProjectTaskBinding(db, "prj_1", { type: "tts_generation" });
     });
     auditOwner.flush();
     const events = auditOwner
@@ -229,7 +367,7 @@ describe("resolveProjectTaskBinding runtime", () => {
     // Task creation must still succeed.
     const result = resolveProjectTaskBinding(db, "prj_1", {
       type: "creative_document_generation",
-      relatedObjectKind: "chapter_event",
+      relatedObjectKind: "script_episode",
       providerKind: "text",
     });
     expect(result.workflowNodeId).toBe("script_adapt");

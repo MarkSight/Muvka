@@ -172,17 +172,27 @@ describe("listScenarioSummaries (D7)", () => {
     expect(custom?.builtin).toBe(false);
     expect(custom?.available).toBe(true);
     const template = summaries.find((s) => s.config.id === "video_course");
-    expect(template?.config.published).toBe(false);
+    expect(template?.config.published).toBe(true);
     expect(template?.available).toBe(true);
   });
 });
 
 describe("resolveCreatableScenario (D6)", () => {
-  it("allows published+available and blocks unpublished objectized templates", () => {
+  it("allows published+available scenarios and blocks unpublished ones", () => {
     const db = makeDb();
     expect(resolveCreatableScenario(db, "comic_drama")?.id).toBe("comic_drama");
+    // The brief-sourced templates ship published — they run the same entity
+    // chain as comic_drama and are creatable.
+    expect(resolveCreatableScenario(db, "video_course")?.id).toBe("video_course");
+    expect(resolveCreatableScenario(db, "ad_series")?.id).toBe("ad_series");
+    expect(resolveCreatableScenario(db, "game_video")?.id).toBe("game_video");
+    // Unpublishing a builtin still closes its creation entry.
+    saveScenarioConfig(db, {
+      ...(listScenarioSummaries(db).find((s) => s.config.id === "video_course")
+        ?.config as ScenarioConfig),
+      published: false,
+    });
     expect(resolveCreatableScenario(db, "video_course")).toBeNull();
-    expect(resolveCreatableScenario(db, "game_video")).toBeNull();
     saveScenarioConfig(db, { ...CUSTOM, published: false });
     expect(resolveCreatableScenario(db, "teaching_video")).toBeNull();
     saveScenarioConfig(db, CUSTOM);

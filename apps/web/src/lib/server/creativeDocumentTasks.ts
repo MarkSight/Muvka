@@ -10,11 +10,12 @@ import {
   scriptWorkspaces,
   storyboards,
 } from "@markartland/db";
-import { nextAvailableEpisode } from "@markartland/shared";
+import { nextAvailableEpisode, scenarioSourceKind } from "@markartland/shared";
 import type { CreateTaskResult, TaskCenter, TaskRow } from "@markartland/tasks";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
 import { defaultModelRefForKind } from "./defaultModels";
+import { resolveProjectScenario } from "./scenarios";
 import { SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "./taskCreationPolicy";
@@ -296,36 +297,54 @@ function resolvedTargetFromTask(task: TaskRow): ResolvedCreativeDocumentTarget {
   };
 }
 
+/**
+ * The seed the project-level planning documents are generated from.
+ *
+ * A novel-sourced scenario (comic_drama) must have chapter events before the
+ * skeleton can be written — that is the material being adapted. A brief-sourced
+ * scenario has no novel at all, so demanding chapter events would make its
+ * first document permanently un-generatable; its seed is the project brief
+ * (`projects.intro`), which the per-turn project context already carries into
+ * the model.
+ */
+function assertSourceMaterial(db: MarkArtLandDb, projectId: string): void {
+  const project = db
+    .select({ projectType: projects.projectType, intro: projects.intro })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get();
+  const scenario = resolveProjectScenario(db, project?.projectType ?? null);
+  if (scenarioSourceKind(scenario) === "brief") {
+    if (!project?.intro.trim()) {
+      throw new CreativeDocumentTaskError("project_brief_required", 409);
+    }
+    return;
+  }
+  if (
+    !db
+      .select({ id: chapterEvents.id })
+      .from(chapterEvents)
+      .where(eq(chapterEvents.projectId, projectId))
+      .get()
+  ) {
+    throw new CreativeDocumentTaskError("chapter_events_required", 409);
+  }
+}
+
 function assertCreativeDocumentPrerequisites(
   db: MarkArtLandDb,
   projectId: string,
   target: ResolvedCreativeDocumentTarget,
 ): void {
   if (target.target === "skeleton") {
-    if (
-      !db
-        .select({ id: chapterEvents.id })
-        .from(chapterEvents)
-        .where(eq(chapterEvents.projectId, projectId))
-        .get()
-    ) {
-      throw new CreativeDocumentTaskError("chapter_events_required", 409);
-    }
+    assertSourceMaterial(db, projectId);
     return;
   }
   if (target.target === "strategy") {
     if (!workspaceContent(db, projectId, "skeleton")) {
       throw new CreativeDocumentTaskError("story_skeleton_required", 409);
     }
-    if (
-      !db
-        .select({ id: chapterEvents.id })
-        .from(chapterEvents)
-        .where(eq(chapterEvents.projectId, projectId))
-        .get()
-    ) {
-      throw new CreativeDocumentTaskError("chapter_events_required", 409);
-    }
+    assertSourceMaterial(db, projectId);
     return;
   }
   if (target.target === "episode_script") {

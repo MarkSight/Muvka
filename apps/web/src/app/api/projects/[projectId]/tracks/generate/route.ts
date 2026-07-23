@@ -40,12 +40,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const submission = emptyTaskSubmission();
   assertTaskEntrypoint("video_generation", "page_route");
+  // Batch-invariant: every selected track resolves the same node. Resolving it
+  // per row would repeat two scenario reads and one audit event per track.
+  const workflowBinding = resolveProjectTaskBinding(db, projectId, {
+    type: "video_generation",
+    relatedObjectKind: "video_track",
+    providerKind: "video",
+  });
   for (const row of rows) {
-    const workflowBinding = resolveProjectTaskBinding(db, projectId, {
-      type: "video_generation",
-      relatedObjectKind: "video_track",
-      providerKind: "video",
-    });
     const result = taskCenter.createOrReuseActive({
       projectId,
       type: "video_generation",

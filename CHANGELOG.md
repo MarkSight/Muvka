@@ -2,6 +2,16 @@
 
 ## 2026-07-23
 
+### Fixed
+
+- 修复 2026-07-07 工作流对象化落地后的六处缺陷：① 对象词表与运行时 `relatedObject.kind` 对不上（`episode_workspace`/`storyboard_table`/`episode_derived_assets` 不在目录，`script_workspace` 无产出节点），导致六个创作文档目标中四个解析为未绑定、小说侧任务全部无候选、项目工作流对象实例视图恒为空——新增持久化 kind 别名解析并补全 comic_drama 节点流与全部 16 个任务类型的能力绑定，绑定改为「产出节点优先于消费节点」，16 条真实 (任务类型, 对象 kind) 对逐条回归锁定；② 审核门要求的 `review_note` 任务全仓无人创建，任何接入方都会被永久阻断——门的可达性成为一等概念，不可达时返回 `review_unreachable` 且不阻断；③ `tracks/generate` 把入参恒定的工作流绑定解析放在每轨循环内，批量生成产生成倍的查询与重复审计事件；④ 能力绑定的 `taskTypes` 在保存边界未按 `TaskType` 校验，拼写错误可持久化成永不命中的死节点；⑤ 每轮项目上下文把「comic-drama package」硬编码给所有场景；⑥ `pnpm lint` 在 main 上失败（上一次提交遗留 4 个文件）。
+
+### New
+
+- 视频课程、系列广告、游戏视频三个场景正式可用（原为未发布模板）：它们不再声明没有表支撑的领域对象，而是运行与漫剧相同的实体链——项目简介 → 规划文档 → 单元脚本 → 导演计划 → 资产 → 分镜 → 视频轨道，一节课 / 一条广告 / 一个玩法片段各自就是一个 script episode，因此生成、任务、流式、画布与导出全部开箱可用。新增场景源材料契约 `scenarioSourceKind`（`novel` 以章节事件为前置，`brief` 以项目简介为前置，派生自对象图、不新增存储字段也不新增迁移），brief 场景缺简介时返回 `project_brief_required` 并在创建入口即拦截。新增 `packages/skills/library/scenario-workflows/` 九个场景工作流技能（课程大纲/教学策略/课节脚本、战役蓝图/投放策略/广告脚本、世界观蓝图/内容策略/片段脚本），经技能路由矩阵按「目标 + 项目类型」选中；导演计划、分镜表、衍生资产刻意不设场景行，直接复用通用技能。九个包均不进模型技能索引（仍为 43 项），冻结提示词与前缀缓存逐字节不变。剧本区三个规划文档标签按场景显示（三语言），漫剧与自定义场景文案不受影响。设计见 `docs/designs/2026-07-23-新场景可用化与对象化缺陷修复.md`。
+
+## 2026-07-23
+
 ### Improved
 
 - 认证安全加固四项定点修复：① 新增 `PATCH /api/auth/password` 密码修改 API，验证旧密码后更新哈希并撤销全部会话、重发新会话；② 登录限流从内存迁移到 SQLite 持久化（`login_attempts` 表），限流键升级为 `username|ip` 双维度，服务重启不再清零；③ 新增 `auth_audit` 审计表，login/logout/password_change/rate_limited 事件全量记录（观察者隔离，永不阻断认证流）；④ CSP 从静态 `unsafe-inline` 升级为中间件每请求 nonce + `strict-dynamic`，彻底移除内联脚本执行许可。设计见 `docs/designs/2026-07-23-认证安全加固-密码修改-限流持久化-审计日志-CSP-nonce.md`。

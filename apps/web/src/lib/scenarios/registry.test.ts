@@ -5,8 +5,11 @@ import {
   findBrokenReviewGateReferences,
   findBrokenStageEdges,
   findBrokenStageObjectReferences,
+  findUnknownBindingTaskTypes,
   findUnknownObjectIds,
+  scenarioSourceKind,
 } from "@markartland/shared";
+import { ScenarioConfigSchema } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { isKnownStageId } from "./catalog";
 import {
@@ -16,6 +19,9 @@ import {
   composeScenario,
   getScenario,
 } from "./registry";
+
+/** The scenarios seeded by the project brief rather than a source novel. */
+const BRIEF_SOURCED_IDS = ["video_course", "ad_series", "game_video"] as const;
 
 /**
  * P1 invariant lock: the builtin comic_drama composition must reproduce the
@@ -83,18 +89,45 @@ describe("getScenario fallback (D3)", () => {
     }
   });
 
-  it("returns future templates with complete object workflows but unpublished creation gates (P4)", () => {
-    for (const id of ["video_course", "ad_series", "game_video"]) {
+  it("ships the brief-sourced templates as published, creatable scenarios", () => {
+    for (const id of BRIEF_SOURCED_IDS) {
       const config = BUILTIN_SCENARIOS.find((item) => item.id === id);
       const scenario = getScenario(id);
       expect(scenario.id).toBe(id);
-      expect(config?.published).toBe(false);
+      expect(config?.published).toBe(true);
       expect(scenario.available).toBe(true);
       expect(scenario.stages.length).toBeGreaterThan(0);
       expect(scenario.objectGraph.objects.length).toBeGreaterThan(0);
       expect(scenario.stageGraph.nodes.length).toBeGreaterThan(0);
       expect(scenario.reviewGates.length).toBeGreaterThan(0);
     }
+  });
+
+  it("keeps brief-sourced templates off the novel chain and on the shared entity chain", () => {
+    for (const id of BRIEF_SOURCED_IDS) {
+      const scenario = getScenario(id);
+      // No novel object → scenarioSourceKind is "brief" → the first planning
+      // document is generated from the project brief, not from chapter events.
+      expect(scenarioSourceKind(scenario)).toBe("brief");
+      expect(scenario.stages.map((stage) => stage.id)).not.toContain("novel");
+      // …and every object it does declare is one the product can actually
+      // produce rows for, so no node renders permanently empty.
+      expect(scenario.objectGraph.objects).toEqual(
+        expect.arrayContaining([
+          "script_workspace",
+          "script_episode",
+          "production_workspace",
+          "asset",
+          "storyboard",
+          "video_track",
+        ]),
+      );
+      expect(scenario.entryStageId).toBe("script");
+    }
+  });
+
+  it("keeps comic_drama novel-sourced", () => {
+    expect(scenarioSourceKind(getScenario(DEFAULT_SCENARIO_ID))).toBe("novel");
   });
 });
 
@@ -157,19 +190,31 @@ describe("builtin configs reference only real capabilities", () => {
 
   it("every builtin object workflow references registered objects and local nodes", () => {
     for (const scenario of BUILTIN_SCENARIOS) {
-      // Builtin configs are known to be complete; use any to bypass input type optionality
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const objectGraph = scenario.objectGraph as any;
-      const stageGraph = scenario.stageGraph as any;
-      const capabilityBindings = scenario.capabilityBindings as any;
-      const reviewGates = scenario.reviewGates as any;
-      expect(findUnknownObjectIds(objectGraph)).toEqual([]);
-      expect(findBrokenObjectRelations(objectGraph)).toEqual([]);
-      expect(findBrokenStageObjectReferences(objectGraph, stageGraph)).toEqual([]);
-      expect(findBrokenStageEdges(stageGraph)).toEqual([]);
-      expect(findBrokenCapabilityBindings(stageGraph, capabilityBindings)).toEqual([]);
-      expect(findBrokenReviewGateReferences(objectGraph, reviewGates)).toEqual([]);
-      expect(findBrokenNodeReviewGateReferences(stageGraph, reviewGates)).toEqual([]);
+      // BUILTIN_SCENARIOS is ScenarioConfigInput[] (optional defaulted fields);
+      // parsing once yields fully-resolved values, so these assertions need no
+      // casts and check what the resolver will actually see.
+      const resolved = ScenarioConfigSchema.parse(scenario);
+      expect(findUnknownObjectIds(resolved.objectGraph, resolved.customObjects)).toEqual([]);
+      expect(findBrokenObjectRelations(resolved.objectGraph)).toEqual([]);
+      expect(findBrokenStageObjectReferences(resolved.objectGraph, resolved.stageGraph)).toEqual(
+        [],
+      );
+      expect(findBrokenStageEdges(resolved.stageGraph)).toEqual([]);
+      expect(
+        findBrokenCapabilityBindings(resolved.stageGraph, resolved.capabilityBindings),
+      ).toEqual([]);
+      expect(findBrokenReviewGateReferences(resolved.objectGraph, resolved.reviewGates)).toEqual(
+        [],
+      );
+      expect(findBrokenNodeReviewGateReferences(resolved.stageGraph, resolved.reviewGates)).toEqual(
+        [],
+      );
+      // A binding naming a task type that is neither builtin nor registered by
+      // the scenario is a node that can never fire; the save boundary rejects
+      // it, so a builtin must never ship one either.
+      expect(
+        findUnknownBindingTaskTypes(resolved.capabilityBindings, resolved.customTaskTypes),
+      ).toEqual([]);
     }
   });
 });

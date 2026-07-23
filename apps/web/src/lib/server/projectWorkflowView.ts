@@ -1,4 +1,5 @@
 import { type MarkArtLandDb, eq, projects, tasks } from "@markartland/db";
+import { resolveCreativeObjectId } from "@markartland/shared";
 import { desc } from "drizzle-orm";
 import { resolveProjectScenario } from "./scenarios";
 
@@ -70,7 +71,9 @@ export function readProjectWorkflowView(db: MarkArtLandDb, projectId: string): P
   const nodeIds = new Set(scenario.stageGraph.nodes.map((node) => node.id));
 
   const objects = scenario.objectGraph.objects.map((objectId) => {
-    const instanceTasks = taskRefs.filter((task) => task.relatedObject?.kind === objectId);
+    const instanceTasks = taskRefs.filter(
+      (task) => resolveCreativeObjectId(task.relatedObject?.kind) === objectId,
+    );
     const byInstance = new Map<string, string[]>();
     for (const task of instanceTasks) {
       const objectRefId = task.relatedObject?.id;
@@ -103,7 +106,8 @@ export function readProjectWorkflowView(db: MarkArtLandDb, projectId: string): P
 
   const unboundTasks = taskRefs.filter((task) => {
     if (task.workflowNodeId && nodeIds.has(task.workflowNodeId)) return false;
-    return Boolean(task.relatedObject?.kind && objectIds.has(task.relatedObject.kind));
+    const objectId = resolveCreativeObjectId(task.relatedObject?.kind);
+    return Boolean(objectId && objectIds.has(objectId));
   });
 
   return {

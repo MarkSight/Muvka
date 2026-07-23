@@ -25,6 +25,37 @@ export const SCENARIO_ID_RE = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 /** Guardrail: a runaway role prompt would bloat the frozen agent prompt. */
 export const SCENARIO_ROLE_PROMPT_MAX = 8000;
 
+/**
+ * Where a scenario's creative work starts from.
+ *
+ * - `novel`: an imported/authored source novel drives chapters → chapter events
+ *   → planning documents. This is comic_drama and stays the default so every
+ *   existing config keeps its current prerequisites.
+ * - `brief`: there is no source novel; the project brief (`projects.intro`) is
+ *   the seed the first planning document is generated from.
+ *
+ * Consumed by the creative-document prerequisites owner
+ * (`creativeDocumentTasks`) and the per-turn project context, so a non-novel
+ * scenario never asks the user for chapter events it has no way to produce.
+ *
+ * Deliberately *derived* from the object graph rather than stored as its own
+ * column: "this scenario has a novel object" and "this scenario is seeded by a
+ * novel" are the same statement, and a second stored field could only ever
+ * disagree with the graph the rest of the workflow model is validated against.
+ */
+export const SCENARIO_SOURCE_KINDS = ["novel", "brief"] as const;
+export const ScenarioSourceKindSchema = z.enum(SCENARIO_SOURCE_KINDS);
+export type ScenarioSourceKind = z.infer<typeof ScenarioSourceKindSchema>;
+
+export function scenarioSourceKind(scenario: {
+  objectGraph: { objects: string[] };
+}): ScenarioSourceKind {
+  // An empty graph is a pre-objectization config, not a declaration that the
+  // scenario has no novel — those keep the legacy novel-sourced prerequisites.
+  if (scenario.objectGraph.objects.length === 0) return "novel";
+  return scenario.objectGraph.objects.includes("novel") ? "novel" : "brief";
+}
+
 export const ScenarioStageConfigSchema = z.object({
   /** Stage capability id — must exist in the capability catalog. */
   id: z.string().min(1),

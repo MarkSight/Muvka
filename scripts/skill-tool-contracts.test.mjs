@@ -58,8 +58,9 @@ function parseAllowedTools(raw, path) {
 
 test("every built-in skill declares only canonical runtime tools", async () => {
   const files = await skillFiles(libraryRoot);
-  // 195 = 原五组 48 + 参考库导入 142 包 + 5 个导入组概览（20260706 治理导入）。
-  assert.equal(files.length, 195, "unexpected built-in skill count");
+  // 205 = 原五组 48 + 参考库导入 142 包 + 5 个导入组概览（20260706 治理导入）
+  // + scenario-workflows 组概览 1 + 9 个场景工作流技能（20260723 新场景落地）。
+  assert.equal(files.length, 205, "unexpected built-in skill count");
 
   const errors = [];
   for (const file of files) {

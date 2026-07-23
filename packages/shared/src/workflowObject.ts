@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { TaskType } from "./enums.js";
+import { type TaskType, TaskType as TaskTypeEnum } from "./enums.js";
 
 export const CREATIVE_OBJECT_FIELD_TYPES = [
   "text",
@@ -379,8 +379,58 @@ export type CreativeObjectId = (typeof CREATIVE_OBJECT_CAPABILITIES)[number]["id
 
 const CREATIVE_OBJECT_IDS = new Set<string>(CREATIVE_OBJECT_CAPABILITIES.map((item) => item.id));
 
+/**
+ * Runtime `tasks.relatedObject.kind` values are persisted strings owned by the
+ * task emitters; several of them predate this catalog and name the same
+ * creative object under a different label (an episode-scoped production
+ * workspace row, the storyboard table document, the per-episode derived-asset
+ * batch). Renaming the persisted kinds would rewrite history and break dedupe
+ * keys, so the catalog resolves them through this alias map instead. Every
+ * emitted kind must resolve to a catalog id — `workflowObjectVocabulary.test.ts`
+ * enumerates the emitters and locks that.
+ */
+export const CREATIVE_OBJECT_KIND_ALIASES: Readonly<Record<string, CreativeObjectId>> = {
+  episode_workspace: "production_workspace",
+  episode_production_workspace: "production_workspace",
+  episode_derived_assets: "derived_asset",
+  storyboard_table: "storyboard",
+};
+
+/** Persisted relatedObject.kind → catalog object id (identity when already canonical). */
+export function resolveCreativeObjectId(kind: string | null | undefined): string | null {
+  if (!kind) return null;
+  return CREATIVE_OBJECT_KIND_ALIASES[kind] ?? kind;
+}
+
 export function isKnownCreativeObjectId(id: string): boolean {
   return CREATIVE_OBJECT_IDS.has(id);
+}
+
+/**
+ * Capability bindings carry task types as plain strings so a stored admin row
+ * can round-trip unknown values without throwing at parse time; the save
+ * boundary rejects them here instead. A binding that names a task type that is
+ * neither builtin nor registered by the scenario can never match
+ * `workflowTaskBindingCandidates`, so letting one persist would produce a
+ * silently dead node — the same failure mode the task center already guards
+ * against for `tasks.type`.
+ *
+ * `customTaskTypes` mirrors `customObjects` below: a scenario that registers
+ * its own task type is allowed to bind it.
+ */
+export function findUnknownBindingTaskTypes(
+  bindings: ScenarioCapabilityBinding[],
+  customTaskTypes?: readonly { id: string }[],
+): string[] {
+  const custom = new Set((customTaskTypes ?? []).map((entry) => entry.id));
+  const unknown = new Set<string>();
+  for (const binding of bindings) {
+    for (const taskType of binding.taskTypes) {
+      if (custom.has(taskType)) continue;
+      if (!TaskTypeEnum.safeParse(taskType).success) unknown.add(taskType);
+    }
+  }
+  return [...unknown];
 }
 
 /**
@@ -492,16 +542,19 @@ export function resolveWorkflowTaskBinding(
 ): WorkflowTaskBindingResolution | null {
   const candidates = workflowTaskBindingCandidates(model, input.taskType);
   if (candidates.length === 0) return null;
+  const objectId = resolveCreativeObjectId(input.relatedObjectKind);
+  const providerMatches = (candidate: WorkflowTaskBindingResolution) =>
+    !input.providerKind || candidate.binding.providerKinds.includes(input.providerKind);
+  const eligible = candidates.filter(providerMatches);
+  if (!objectId) return eligible[0] ?? null;
+  // Producing node wins over consuming node: one object flows through several
+  // nodes (a script episode is written by one and read by the next), and a task
+  // that names it belongs to the node that writes it. Without this the answer
+  // would depend on binding array order.
   return (
-    candidates.find((candidate) => {
-      const providerMatches =
-        !input.providerKind || candidate.binding.providerKinds.includes(input.providerKind);
-      const objectMatches =
-        !input.relatedObjectKind ||
-        candidate.node.inputObjects.includes(input.relatedObjectKind) ||
-        candidate.node.outputObjects.includes(input.relatedObjectKind);
-      return providerMatches && objectMatches;
-    }) ?? null
+    eligible.find((candidate) => candidate.node.outputObjects.includes(objectId)) ??
+    eligible.find((candidate) => candidate.node.inputObjects.includes(objectId)) ??
+    null
   );
 }
 

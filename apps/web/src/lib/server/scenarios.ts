@@ -18,6 +18,7 @@ import {
   findBrokenStageEdges,
   findBrokenStageObjectReferences,
   findDuplicateStageIds,
+  findUnknownBindingTaskTypes,
   findUnknownObjectIds,
   now,
 } from "@markartland/shared";
@@ -148,6 +149,7 @@ export type ScenarioSaveError =
   | "broken_object_relations"
   | "broken_stage_graph"
   | "broken_capability_bindings"
+  | "unknown_binding_task_types"
   | "broken_review_gates";
 
 /**
@@ -180,6 +182,12 @@ export function saveScenarioConfig(
   }
   if (findBrokenCapabilityBindings(parsed.stageGraph, parsed.capabilityBindings).length > 0) {
     return { error: "broken_capability_bindings" };
+  }
+  // A binding naming a non-TaskType can never match a real task, so it would
+  // persist as a node that silently never fires. Same rule the task center
+  // applies to tasks.type — enforced here at the config boundary.
+  if (findUnknownBindingTaskTypes(parsed.capabilityBindings, parsed.customTaskTypes).length > 0) {
+    return { error: "unknown_binding_task_types" };
   }
   if (
     findBrokenReviewGateReferences(parsed.objectGraph, parsed.reviewGates).length > 0 ||

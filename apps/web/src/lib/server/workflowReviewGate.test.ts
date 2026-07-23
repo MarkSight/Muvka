@@ -31,15 +31,42 @@ describe("workflow review gate contract", () => {
   });
 });
 
+/**
+ * A gate is only evaluated as blocking when its scenario can actually produce
+ * evidence for it: a dispatchable `review` node that writes a review_note and
+ * names the gate. `makeView` wires that node per gate by default so these tests
+ * exercise the blocking semantics; `reachable: false` covers the misconfigured
+ * scenario instead.
+ */
 function makeView(
   gates: ProjectWorkflowView["reviewGates"],
   tasks: WorkflowTaskRef[],
+  options: { reachable?: boolean } = {},
 ): ProjectWorkflowView {
+  const reachable = options.reachable ?? true;
+  const nodes = reachable
+    ? gates.map((gate): ProjectWorkflowView["stageGraph"]["nodes"][number] => ({
+        id: `${gate.id}_node`,
+        type: "review",
+        label: gate.label,
+        inputObjects: gate.objectIds,
+        outputObjects: ["review_note"],
+        actions: ["review"],
+        reviewGateId: gate.id,
+        parallel: false,
+        when: null,
+      }))
+    : [];
   return {
     scenarioId: "test_scenario",
     objectGraph: { objects: [], relations: [] },
-    stageGraph: { nodes: [], edges: [] },
-    capabilityBindings: [],
+    stageGraph: { nodes, edges: [] },
+    capabilityBindings: nodes.map((node) => ({
+      nodeId: node.id,
+      skillSlots: [],
+      taskTypes: ["export"],
+      providerKinds: [],
+    })),
     reviewGates: gates,
     tasks,
     objects: [],
@@ -173,6 +200,27 @@ describe("evaluateWorkflowReviewGates runtime", () => {
     const result = evaluateWorkflowReviewGates(view, ["nonexistent_object"]);
     expect(result.gates).toEqual([]);
     expect(result.blocked).toBe(false);
+  });
+
+  it("does not block on a gate no review node can ever supply evidence for", () => {
+    // The scenario declares a gate but has no dispatchable review node writing
+    // review_note, so no task can ever carry this gate id. Reporting that as
+    // "review_missing" would block the guarded entry forever and read as a user
+    // problem; it is a scenario-configuration problem and is named as one.
+    const view = makeView(GATES, [], { reachable: false });
+    const result = evaluateWorkflowReviewGates(view);
+    expect(result.blocked).toBe(false);
+    for (const gate of result.gates) {
+      expect(gate.satisfied).toBe(true);
+      expect(gate.reason).toBe("review_unreachable");
+    }
+  });
+
+  it("blocks again as soon as the scenario gains a dispatchable review node", () => {
+    const view = makeView(GATES, []);
+    const result = evaluateWorkflowReviewGates(view);
+    expect(result.blocked).toBe(true);
+    expect(result.gates.every((gate) => gate.reason === "review_missing")).toBe(true);
   });
 
   it("blocked=false only when every evaluated gate is satisfied", () => {

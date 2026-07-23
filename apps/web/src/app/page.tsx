@@ -10,6 +10,7 @@ import {
   summaryDisplay,
 } from "@/lib/scenarios/display";
 import { DEFAULT_ENTRY_STAGE_ID, DEFAULT_SCENARIO_ID } from "@/lib/scenarios/registry";
+import { scenarioSourceKind } from "@markartland/shared";
 import {
   DEFAULT_RESOLUTION,
   DEFAULT_VIDEO_RATIO,
@@ -111,6 +112,16 @@ export default function ProjectsPage() {
     const fallback = selectable.find((s) => s.id === DEFAULT_SCENARIO_ID) ?? selectable[0];
     if (fallback) setProjectType(fallback.id);
   }, [scenarios.data, selectable, projectType]);
+
+  /**
+   * A brief-sourced scenario has no source novel to adapt: the project brief is
+   * the material its first planning document is generated from, so an empty
+   * brief would create a project that cannot generate anything. The server
+   * enforces this too (`project_brief_required`); blocking here just avoids
+   * handing the user a dead project.
+   */
+  const selectedScenario = scenarios.data?.scenarios.find((s) => s.id === projectType);
+  const briefRequired = selectedScenario ? scenarioSourceKind(selectedScenario) === "brief" : false;
 
   /** Landing stage for a project's scenario (deleted/custom types → novel). */
   const entryStageFor = (type: string): string =>
@@ -331,13 +342,16 @@ export default function ProjectsPage() {
               <Field label={t.projectName}>
                 <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
               </Field>
-              <Field label={t.projectIntro}>
+              <Field label={briefRequired ? `${t.projectIntro} *` : t.projectIntro}>
                 <textarea
                   className="input min-h-24 resize-y"
                   value={intro}
                   onChange={(e) => setIntro(e.target.value)}
                 />
               </Field>
+              {briefRequired && (
+                <p className="-mt-2 text-xs text-zinc-500">{t.projectBriefRequired}</p>
+              )}
               <div className="flex gap-3">
                 <Field label={t.genre}>
                   <select
@@ -421,6 +435,7 @@ export default function ProjectsPage() {
                   className="btn"
                   disabled={
                     !name ||
+                    (briefRequired && !intro.trim()) ||
                     createProject.isPending ||
                     !selectable.some((s) => s.id === projectType)
                   }

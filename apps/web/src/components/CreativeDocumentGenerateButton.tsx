@@ -87,6 +87,9 @@ function friendlySubmissionError(
 ): string | null {
   if (!error) return null;
   if (error === "content_exists") return t.contentAlreadyExists;
+  // Brief-sourced scenarios have no previous step to complete — the fix is to
+  // write the project brief, so it gets its own message.
+  if (error === "project_brief_required") return t.projectBriefRequired;
   if (
     [
       "chapter_events_required",

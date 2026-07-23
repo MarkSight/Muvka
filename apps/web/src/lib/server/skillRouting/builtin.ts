@@ -71,6 +71,29 @@ const WORKFLOW_TARGETS: Array<[string, string]> = [
   ["derived_assets", "derive-assets"],
 ];
 
+/**
+ * Brief-sourced scenarios override only the three *planning* targets — what a
+ * course outline, a campaign blueprint and a game blueprint say is entirely
+ * different per domain. The production targets (shooting_plan,
+ * storyboard_table, derived_assets) deliberately have no per-scenario row: they
+ * turn a written script into shots and assets, which is the same job in every
+ * domain, so they fall through to the generic `[targetKind]` ladder level.
+ *
+ * This is the extension point the matrix was built for — supporting a new
+ * scenario workflow is adding rows here, not touching resolution code.
+ */
+const SCENARIO_WORKFLOW_TARGETS: Array<[string, string, string]> = [
+  ["video_course", "skeleton", "course-outline"],
+  ["video_course", "strategy", "course-teaching-strategy"],
+  ["video_course", "episode_script", "lesson-script"],
+  ["ad_series", "skeleton", "ad-campaign-blueprint"],
+  ["ad_series", "strategy", "ad-channel-strategy"],
+  ["ad_series", "episode_script", "ad-spot-script"],
+  ["game_video", "skeleton", "game-video-blueprint"],
+  ["game_video", "strategy", "game-content-strategy"],
+  ["game_video", "episode_script", "gameplay-beat-script"],
+];
+
 export const BUILTIN_SKILL_ROUTES: readonly SkillRouteRow[] = [
   ...STYLE_PACKS.map((style) => row("style_pack", style, { artStyle: style }, `style-${style}`)),
   ...GENRE_PACKS.map((genre) => row("genre_pack", genre, { genre }, `genre-${genre}`)),
@@ -79,6 +102,12 @@ export const BUILTIN_SKILL_ROUTES: readonly SkillRouteRow[] = [
     "storyboard",
     { targetKind: "storyboard" },
     "storyboard-prompt-techniques",
+  ),
+  // Most specific first is a documentation nicety only — the resolver walks the
+  // declared ladder ([targetKind, projectType] then [targetKind]), so scenario
+  // rows win over generic rows regardless of array order.
+  ...SCENARIO_WORKFLOW_TARGETS.map(([projectType, target, skill]) =>
+    row("workflow_skill", `${projectType}:${target}`, { targetKind: target, projectType }, skill),
   ),
   ...WORKFLOW_TARGETS.map(([target, skill]) =>
     row("workflow_skill", target, { targetKind: target }, skill),

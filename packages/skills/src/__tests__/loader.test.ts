@@ -340,10 +340,12 @@ describe("FileSkillSource", () => {
         "production-skills",
       ]),
     );
-    // 195 = 原五组 48 + 参考库导入 142 包 + 5 个导入组概览（20260706 治理导入）。
-    // 模型索引仍是 43：导入组全部索引隔离，冻结提示词逐字节不变。
-    expect(names).toHaveLength(195);
-    expect(new Set(names).size).toBe(195);
+    // 205 = 原五组 48 + 参考库导入 142 包 + 5 个导入组概览（20260706 治理导入）
+    // + scenario-workflows 组概览 1 + 9 个场景工作流技能（20260723 新场景落地）。
+    // 模型索引仍是 43：导入组与场景工作流组全部索引隔离（后者靠
+    // disable-model-invocation），冻结提示词与前缀缓存逐字节不变。
+    expect(names).toHaveLength(205);
+    expect(new Set(names).size).toBe(205);
     expect(source.index()).toHaveLength(43);
     expect(source.diagnostics().filter((diagnostic) => diagnostic.severity === "error")).toEqual(
       [],
