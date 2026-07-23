@@ -1,6 +1,10 @@
 import { loginOrRegister, setSession } from "@/lib/server/auth";
 import { emitAuthAudit } from "@/lib/server/authAudit";
-import { consumeLoginAttempt, loginAttemptKey, resetLoginAttempts } from "@/lib/server/loginRateLimit";
+import {
+  consumeLoginAttempt,
+  loginAttemptKey,
+  resetLoginAttempts,
+} from "@/lib/server/loginRateLimit";
 import {
   LOGIN_BODY_MAX_BYTES,
   RequestBodyError,
@@ -38,11 +42,21 @@ export async function POST(req: Request) {
     return NextResponse.json({ id: user.id, name: user.name, locale: user.locale });
   } catch (err) {
     if (err instanceof Error && err.message === "invalid_credentials") {
-      emitAuthAudit({ event: "login_failure", username: parsed.data.name, ip, detail: "invalid_credentials" });
+      emitAuthAudit({
+        event: "login_failure",
+        username: parsed.data.name,
+        ip,
+        detail: "invalid_credentials",
+      });
       return NextResponse.json({ error: "invalid_credentials" }, { status: 401 });
     }
     if (err instanceof Error && err.message === "registration_closed") {
-      emitAuthAudit({ event: "login_failure", username: parsed.data.name, ip, detail: "registration_closed" });
+      emitAuthAudit({
+        event: "login_failure",
+        username: parsed.data.name,
+        ip,
+        detail: "registration_closed",
+      });
       return NextResponse.json({ error: "registration_closed" }, { status: 403 });
     }
     console.error("login failed:", err);

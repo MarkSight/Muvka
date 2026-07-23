@@ -117,9 +117,11 @@ describe("workflow object graph helpers", () => {
           outputObjects: ["slide"],
           actions: ["generate_text" as const],
           reviewGateId: null,
+          parallel: false,
+          when: null,
         },
       ],
-      edges: [{ from: "lesson_script", to: "missing_node" }],
+      edges: [{ from: "lesson_script", to: "missing_node", condition: null }],
     };
     expect(findUnknownObjectIds(graph)).toEqual(["not_real"]);
     expect(findBrokenObjectRelations(graph)).toEqual([
@@ -129,7 +131,7 @@ describe("workflow object graph helpers", () => {
       { nodeId: "lesson_script", objectId: "slide", field: "outputObjects" },
     ]);
     expect(findBrokenStageEdges(stageGraph)).toEqual([
-      { from: "lesson_script", to: "missing_node" },
+      { from: "lesson_script", to: "missing_node", condition: null },
     ]);
     expect(
       findBrokenCapabilityBindings(stageGraph, [
@@ -143,6 +145,10 @@ describe("workflow object graph helpers", () => {
           label: "Review",
           objectIds: ["lesson"],
           requiredBefore: ["slide"],
+          approvers: [],
+          timeoutHours: null,
+          autoApproveOnTimeout: false,
+          conditions: [],
         },
       ]),
     ).toEqual([{ gateId: "review", objectId: "slide", field: "requiredBefore" }]);
@@ -174,6 +180,8 @@ describe("workflow object graph helpers", () => {
             outputObjects: ["script_episode"],
             actions: ["generate_text" as const],
             reviewGateId: "script_review",
+            parallel: false,
+            when: null,
           },
           {
             id: "video_node",
@@ -183,9 +191,11 @@ describe("workflow object graph helpers", () => {
             outputObjects: ["video_track"],
             actions: ["generate_media" as const],
             reviewGateId: "video_review",
+            parallel: false,
+            when: null,
           },
         ],
-        edges: [{ from: "script_node", to: "video_node" }],
+        edges: [{ from: "script_node", to: "video_node", condition: null }],
       },
       capabilityBindings: [
         {
@@ -207,12 +217,20 @@ describe("workflow object graph helpers", () => {
           label: "Script review",
           objectIds: ["script_episode"],
           requiredBefore: [],
+          approvers: [],
+          timeoutHours: null,
+          autoApproveOnTimeout: false,
+          conditions: [],
         },
         {
           id: "video_review",
           label: "Video review",
           objectIds: ["video_track"],
           requiredBefore: [],
+          approvers: [],
+          timeoutHours: null,
+          autoApproveOnTimeout: false,
+          conditions: [],
         },
       ],
     };

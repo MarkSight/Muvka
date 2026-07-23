@@ -47,6 +47,8 @@ const CUSTOM: ScenarioConfig = {
         outputObjects: ["video_track"],
         actions: ["generate_media"],
         reviewGateId: null,
+        parallel: false,
+        when: null,
       },
     ],
     edges: [],
@@ -65,8 +67,17 @@ const CUSTOM: ScenarioConfig = {
       label: "Lesson review",
       objectIds: ["lesson", "slide", "video_track"],
       requiredBefore: ["video_track"],
+      approvers: [],
+      timeoutHours: null,
+      autoApproveOnTimeout: false,
+      conditions: [],
     },
   ],
+  customObjects: [],
+  extends: null,
+  parameters: [],
+  requiredProviders: [],
+  customTaskTypes: [],
 };
 
 describe("resolveProjectScenario", () => {
@@ -235,6 +246,8 @@ describe("saveScenarioConfig validation (D9)", () => {
               outputObjects: ["missing_object"],
               actions: ["generate_text"],
               reviewGateId: null,
+              parallel: false,
+              when: null,
             },
           ],
           edges: [],
@@ -244,7 +257,10 @@ describe("saveScenarioConfig validation (D9)", () => {
     expect(
       saveScenarioConfig(db, {
         ...CUSTOM,
-        stageGraph: { ...CUSTOM.stageGraph, edges: [{ from: "lesson_video", to: "missing_node" }] },
+        stageGraph: {
+          ...CUSTOM.stageGraph,
+          edges: [{ from: "lesson_video", to: "missing_node", condition: null }],
+        },
       }),
     ).toEqual({ error: "broken_stage_graph" });
     expect(
@@ -269,6 +285,10 @@ describe("saveScenarioConfig validation (D9)", () => {
             label: "Bad review",
             objectIds: ["lesson"],
             requiredBefore: ["missing_object"],
+            approvers: [],
+            timeoutHours: null,
+            autoApproveOnTimeout: false,
+            conditions: [],
           },
         ],
       }),

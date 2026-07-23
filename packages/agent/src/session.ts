@@ -1,4 +1,8 @@
-import { type ProjectChange, collectProjectChanges } from "@markartland/shared";
+import {
+  type ProjectChange,
+  type ScenarioWorkflowModel,
+  collectProjectChanges,
+} from "@markartland/shared";
 import { applyCacheMarkers } from "./cacheMarkers.js";
 import {
   type ChunkRef,
@@ -80,6 +84,12 @@ export interface SessionOptions {
   flowGuard?: FlowGuardHook;
   onEvent?: (event: SessionEvent) => void;
   approval?: ToolContext["approval"];
+  /**
+   * Scenario workflow model for scenario-aware Agent routing (Phase 1.5).
+   * When provided, the Agent uses the scenario's stageGraph and
+   * capabilityBindings to determine stages and allowed tasks.
+   */
+  scenarioModel?: ScenarioWorkflowModel | null;
 }
 
 export type SessionEvent =
@@ -155,6 +165,10 @@ export class AgentSession {
   private currentTurnId: string | null = null;
   private readonly flowGuard?: FlowGuardHook;
   /**
+   * Scenario workflow model for scenario-aware routing (Phase 1.5).
+   */
+  private readonly scenarioModel?: ScenarioWorkflowModel | null;
+  /**
    * Event sink. Mutable on purpose: the host attaches a per-request handler
    * to stream one turn (deltas, tool steps, usage) and detaches afterwards.
    */
@@ -195,6 +209,7 @@ export class AgentSession {
     this.maxToolRounds = opts.maxToolRounds ?? 24;
     this.llmTimeoutMs = opts.llmTimeoutMs ?? 300_000;
     this.flowGuard = opts.flowGuard;
+    this.scenarioModel = opts.scenarioModel;
     this.onEvent = opts.onEvent;
     this.approval = opts.approval;
 
@@ -907,6 +922,7 @@ export class AgentSession {
       surface: opts.surface,
       target,
       capabilities: { textModelAvailable: Boolean(this.model) },
+      scenarioModel: this.scenarioModel,
     });
   }
 

@@ -9,6 +9,7 @@ import {
 import { type MarkArtLandDb, scenarioConfigs } from "@markartland/db";
 import {
   type ScenarioConfig,
+  type ScenarioConfigInput,
   ScenarioConfigSchema,
   findBrokenCapabilityBindings,
   findBrokenNodeReviewGateReferences,
@@ -57,6 +58,10 @@ function rowToConfig(row: typeof scenarioConfigs.$inferSelect): ScenarioConfig {
     stageGraph: row.stageGraph,
     capabilityBindings: row.capabilityBindings,
     reviewGates: row.reviewGates,
+    customObjects: row.customObjects ?? [],
+    extends: row.extends ?? null,
+    parameters: row.parameters ?? [],
+    requiredProviders: row.requiredProviders ?? [],
   });
 }
 
@@ -68,7 +73,7 @@ export function listScenarioSummaries(db: MarkArtLandDb): ScenarioSummary[] {
   for (const builtin of BUILTIN_SCENARIOS) {
     const row = byId.get(builtin.id);
     byId.delete(builtin.id);
-    const config = row ? rowToConfig(row) : builtin;
+    const config = row ? rowToConfig(row) : ScenarioConfigSchema.parse(builtin);
     summaries.push({
       config,
       builtin: true,
@@ -120,6 +125,21 @@ export function resolveCreatableScenario(db: MarkArtLandDb, projectType: string)
   });
 }
 
+/**
+ * Check provider prerequisites for a scenario (Phase 4.1).
+ * Returns missing provider kinds that produce warnings (not blocking).
+ */
+export function checkProviderPrerequisites(
+  db: MarkArtLandDb,
+  projectType: string,
+  configuredProviderKinds: Set<string>,
+): string[] {
+  const summary = listScenarioSummaries(db).find((s) => s.config.id === projectType);
+  if (!summary) return [];
+  const required = summary.config.requiredProviders ?? [];
+  return required.filter((kind) => !configuredProviderKinds.has(kind));
+}
+
 export type ScenarioSaveError =
   | "invalid_stages"
   | "duplicate_stages"
@@ -146,7 +166,9 @@ export function saveScenarioConfig(
   if (parsed.entryStageId && !parsed.stages.some((stage) => stage.id === parsed.entryStageId)) {
     return { error: "invalid_entry_stage" };
   }
-  if (findUnknownObjectIds(parsed.objectGraph).length > 0) return { error: "invalid_objects" };
+  if (findUnknownObjectIds(parsed.objectGraph, parsed.customObjects).length > 0) {
+    return { error: "invalid_objects" };
+  }
   if (findBrokenObjectRelations(parsed.objectGraph).length > 0) {
     return { error: "broken_object_relations" };
   }
@@ -179,6 +201,10 @@ export function saveScenarioConfig(
     stageGraph: parsed.stageGraph,
     capabilityBindings: parsed.capabilityBindings,
     reviewGates: parsed.reviewGates,
+    customObjects: parsed.customObjects,
+    extends: parsed.extends,
+    parameters: parsed.parameters,
+    requiredProviders: parsed.requiredProviders,
     updatedAt: now(),
   };
   db.insert(scenarioConfigs)
@@ -197,4 +223,83 @@ export function deleteScenarioConfig(db: MarkArtLandDb, id: string): boolean {
   if (!row) return false;
   db.delete(scenarioConfigs).where(eq(scenarioConfigs.id, id)).run();
   return true;
+}
+
+/**
+ * Resolve scenario inheritance (Phase 3.2).
+ *
+ * Recursively merges a child scenario config with its base scenario.
+ * Merge strategy:
+ * - stages/objectGraph/stageGraph/capabilityBindings/reviewGates/customObjects:
+ *   use child value if non-empty, otherwise use base value
+ * - skills: union of base and child skills
+ * - rolePrompt: use child value if non-null, otherwise use base value
+ * - extends/parameters: always use child value
+ * - id/name/description/icon/published/entryStageId: always use child value
+ *
+ * @param config - The child scenario config (may have extends set)
+ * @param allConfigs - Map of all available configs by id
+ * @param visited - Internal: set of visited ids for cycle detection
+ * @returns Fully resolved config with inheritance applied
+ * @throws Error if circular inheritance is detected
+ */
+export function resolveInheritance(
+  config: ScenarioConfigInput,
+  allConfigs: Map<string, ScenarioConfigInput>,
+  visited: Set<string> = new Set(),
+): ScenarioConfig {
+  // Parse to get fully defaulted config
+  const parsed = ScenarioConfigSchema.parse(config);
+
+  // No inheritance — return as-is
+  if (!parsed.extends) {
+    return parsed;
+  }
+
+  // Cycle detection
+  if (visited.has(parsed.id)) {
+    throw new Error(
+      `Circular scenario inheritance detected: ${[...visited, parsed.id].join(" → ")}`,
+    );
+  }
+  visited.add(parsed.id);
+
+  // Find base scenario
+  const baseInput = allConfigs.get(parsed.extends);
+  if (!baseInput) {
+    throw new Error(`Base scenario not found: ${parsed.extends}`);
+  }
+
+  // Recursively resolve base (it may also extend another scenario)
+  const base = resolveInheritance(baseInput, allConfigs, visited);
+
+  // Merge: child overlays base
+  return ScenarioConfigSchema.parse({
+    // Identity fields always from child
+    id: parsed.id,
+    name: parsed.name,
+    description: parsed.description,
+    icon: parsed.icon,
+    published: parsed.published,
+    entryStageId: parsed.entryStageId,
+
+    // Collection fields: use child if non-empty, else base
+    stages: parsed.stages.length > 0 ? parsed.stages : base.stages,
+    objectGraph: parsed.objectGraph.objects.length > 0 ? parsed.objectGraph : base.objectGraph,
+    stageGraph: parsed.stageGraph.nodes.length > 0 ? parsed.stageGraph : base.stageGraph,
+    capabilityBindings:
+      parsed.capabilityBindings.length > 0 ? parsed.capabilityBindings : base.capabilityBindings,
+    reviewGates: parsed.reviewGates.length > 0 ? parsed.reviewGates : base.reviewGates,
+    customObjects: parsed.customObjects.length > 0 ? parsed.customObjects : base.customObjects,
+
+    // Skills: union
+    skills: [...new Set([...base.skills, ...parsed.skills])],
+
+    // RolePrompt: child if non-null, else base
+    rolePrompt: parsed.rolePrompt ?? base.rolePrompt,
+
+    // Inheritance fields from child
+    extends: null, // Resolved, no longer extends
+    parameters: parsed.parameters,
+  });
 }

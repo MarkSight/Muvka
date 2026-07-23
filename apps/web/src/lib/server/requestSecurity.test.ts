@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { consumeLoginAttempt, resetLoginAttempts } from "./loginRateLimit";
-import { LOGIN_ATTEMPT_LIMIT, type RequestBodyError, readJsonBody, validateMutationMetadata } from "./requestSecurity";
+import {
+  LOGIN_ATTEMPT_LIMIT,
+  type RequestBodyError,
+  readJsonBody,
+  validateMutationMetadata,
+} from "./requestSecurity";
 
 function request(headers: Record<string, string> = {}, body = "{}") {
   return new Request("http://127.0.0.1:4520/api/test", {

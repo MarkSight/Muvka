@@ -67,12 +67,20 @@ const GATES = [
     label: "Gate 1",
     objectIds: ["video_track"],
     requiredBefore: ["delivery_asset"],
+    approvers: [],
+    timeoutHours: null,
+    autoApproveOnTimeout: false,
+    conditions: [],
   },
   {
     id: "gate_2",
     label: "Gate 2",
     objectIds: ["audio_binding"],
     requiredBefore: ["video_track"],
+    approvers: [],
+    timeoutHours: null,
+    autoApproveOnTimeout: false,
+    conditions: [],
   },
 ];
 
@@ -84,6 +92,10 @@ describe("evaluateWorkflowReviewGates runtime", () => {
         label: "Gate 1",
         objectIds: ["video_track"],
         requiredBefore: ["delivery_asset"],
+        approvers: [],
+        timeoutHours: null,
+        autoApproveOnTimeout: false,
+        conditions: [],
       },
     ];
     const view = makeView(singleGate, [
@@ -170,6 +182,10 @@ describe("evaluateWorkflowReviewGates runtime", () => {
         label: "Gate 1",
         objectIds: ["video_track"],
         requiredBefore: ["delivery_asset"],
+        approvers: [],
+        timeoutHours: null,
+        autoApproveOnTimeout: false,
+        conditions: [],
       },
     ];
     const viewOk = makeView(singleGate, [

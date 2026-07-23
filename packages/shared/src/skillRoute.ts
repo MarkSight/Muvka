@@ -18,6 +18,13 @@ export const SKILL_ROUTE_SLOTS = [
   "general_technique",
   /** 创作文档目标 → 执行工作流技能（确定性任务入口） */
   "workflow_skill",
+  // Phase 5.4: extended slots for new scenarios
+  /** 教学法包（视频课程场景） */
+  "pedagogy_pack",
+  /** 品牌指南（广告场景） */
+  "brand_guideline",
+  /** 游戏机制（游戏视频场景） */
+  "game_mechanic",
 ] as const;
 
 export type SkillRouteSlot = (typeof SKILL_ROUTE_SLOTS)[number];

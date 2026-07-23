@@ -2254,6 +2254,15 @@ function createProjectAgentSession(
       artStyle: projectRow?.artStyle,
     }),
     approval: createApprovalContext(db),
+    // Phase 1.5: Pass scenario workflow model for scenario-aware Agent routing.
+    // For comic_drama, the model has empty stageGraph/capabilityBindings so
+    // the builtin routing logic is used (behavior unchanged).
+    scenarioModel: {
+      objectGraph: scenario.objectGraph,
+      stageGraph: scenario.stageGraph,
+      capabilityBindings: scenario.capabilityBindings,
+      reviewGates: scenario.reviewGates,
+    },
     archiveChunk: async (markdown) => {
       mkdirSync(chunkDir, { recursive: true });
       const path = join(chunkDir, `chunk-${Date.now()}.md`);

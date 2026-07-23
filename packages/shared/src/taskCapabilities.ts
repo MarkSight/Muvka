@@ -175,6 +175,66 @@ const TASK_CAPABILITIES = {
     disabledReason:
       "Export is not available in this build yet; use the video tracks workspace until delivery export is wired.",
   },
+  // --- Scenario-specific task types (Phase 1.2) ---
+  // video_course scenario
+  lesson_plan_generation: {
+    type: "lesson_plan_generation",
+    stage: "script",
+    availability: "public",
+    creatableEntrypoints: ["page_route", "agent_tool"],
+    agentCreatable: true,
+    legacyDrain: false,
+  },
+  slide_generation: {
+    type: "slide_generation",
+    stage: "production",
+    availability: "public",
+    creatableEntrypoints: ["page_route", "agent_tool"],
+    agentCreatable: true,
+    legacyDrain: false,
+  },
+  avatar_generation: {
+    type: "avatar_generation",
+    stage: "asset",
+    availability: "public",
+    creatableEntrypoints: ["page_route", "agent_tool"],
+    agentCreatable: true,
+    legacyDrain: false,
+  },
+  // ad_series scenario
+  concept_generation: {
+    type: "concept_generation",
+    stage: "script",
+    availability: "public",
+    creatableEntrypoints: ["page_route", "agent_tool"],
+    agentCreatable: true,
+    legacyDrain: false,
+  },
+  variant_generation: {
+    type: "variant_generation",
+    stage: "production",
+    availability: "public",
+    creatableEntrypoints: ["page_route", "agent_tool"],
+    agentCreatable: true,
+    legacyDrain: false,
+  },
+  // game_video scenario
+  level_generation: {
+    type: "level_generation",
+    stage: "script",
+    availability: "public",
+    creatableEntrypoints: ["page_route", "agent_tool"],
+    agentCreatable: true,
+    legacyDrain: false,
+  },
+  gameplay_capture: {
+    type: "gameplay_capture",
+    stage: "video",
+    availability: "public",
+    creatableEntrypoints: ["page_route", "agent_tool"],
+    agentCreatable: true,
+    legacyDrain: false,
+  },
 } as const satisfies Record<TaskType, TaskCapability>;
 
 export function taskCapability(type: TaskType): TaskCapability {

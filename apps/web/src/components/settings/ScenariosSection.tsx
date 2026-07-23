@@ -144,6 +144,11 @@ export function ScenariosSection() {
                 stageGraph: { nodes: [], edges: [] },
                 capabilityBindings: [],
                 reviewGates: [],
+                customObjects: [],
+                extends: null,
+                parameters: [],
+                requiredProviders: [],
+                customTaskTypes: [],
               },
             })
           }
@@ -216,6 +221,11 @@ export function ScenariosSection() {
                       stageGraph: scenario.stageGraph,
                       capabilityBindings: scenario.capabilityBindings,
                       reviewGates: scenario.reviewGates,
+                      customObjects: scenario.customObjects,
+                      extends: scenario.extends,
+                      parameters: scenario.parameters,
+                      requiredProviders: scenario.requiredProviders,
+                      customTaskTypes: scenario.customTaskTypes,
                     },
                   })
                 }
@@ -720,13 +730,15 @@ function parseWorkflowText(input: {
       outputObjects: splitList(outputObjects),
       actions: nodeActions,
       reviewGateId: reviewGateId || null,
+      parallel: false,
+      when: null,
     };
   });
   if ("error" in nodes) return nodes;
 
   const edges = parseLines(input.edgesText, 2, "edges", (parts) => {
     const [from, to] = parts as [string, string, ...string[]];
-    return { from, to };
+    return { from, to, condition: null };
   });
   if ("error" in edges) return edges;
 
@@ -763,6 +775,10 @@ function parseWorkflowText(input: {
       label,
       objectIds: splitList(objectIds),
       requiredBefore: splitList(requiredBefore),
+      approvers: [],
+      timeoutHours: null,
+      autoApproveOnTimeout: false,
+      conditions: [],
     };
   });
   if ("error" in reviewGates) return reviewGates;

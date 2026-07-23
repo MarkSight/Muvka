@@ -1,8 +1,10 @@
 import {
+  type ScenarioWorkflowModel,
   type TaskType,
   type WorkflowRole,
   type WorkflowStageId,
   assertTaskCreatable,
+  scenarioWorkflowStage,
   workflowStage,
 } from "@markartland/shared";
 import type { Skill } from "./skills.js";
@@ -42,6 +44,13 @@ export interface ResolveWorkflowIntentInput {
     textModelAvailable?: boolean;
     taskTypes?: readonly TaskType[];
   };
+  /**
+   * Scenario workflow model for scenario-aware routing.
+   * When provided, the resolver uses the scenario's stageGraph and
+   * capabilityBindings to determine stages and allowed tasks.
+   * When null/undefined, falls back to builtin comic-drama routing.
+   */
+  scenarioModel?: ScenarioWorkflowModel | null;
 }
 
 export interface WorkflowRoute {
@@ -113,6 +122,14 @@ const SURFACE_STAGE: Partial<Record<WorkflowSurface, WorkflowStageId>> = {
 
 export function resolveWorkflowIntent(input: ResolveWorkflowIntentInput): WorkflowRoute {
   const surface = input.surface ?? "chat";
+
+  // Scenario-aware routing: when a scenario model is provided, try to resolve
+  // the stage from the scenario's stageGraph first.
+  if (input.scenarioModel) {
+    return resolveScenarioWorkflowIntent(input, surface);
+  }
+
+  // Builtin routing (comic_drama and legacy behavior)
   const explicitTextStage = textStage(input.text);
   const target = targetStage(input.target?.kind);
   const surfaceStage = SURFACE_STAGE[surface];
@@ -152,6 +169,175 @@ export function resolveWorkflowIntent(input: ResolveWorkflowIntentInput): Workfl
     taskCreatableByAgent,
     evidence,
   };
+}
+
+/**
+ * Scenario-aware workflow intent resolution.
+ * Uses the scenario's stageGraph nodes and capabilityBindings to determine
+ * the current stage and allowed tasks.
+ */
+function resolveScenarioWorkflowIntent(
+  input: ResolveWorkflowIntentInput,
+  surface: WorkflowSurface,
+): WorkflowRoute {
+  const model = input.scenarioModel as ScenarioWorkflowModel;
+
+  // Try to match text to a scenario stage node
+  const matchedByText = matchScenarioTextStage(input.text, model);
+  // Try to match task type to a scenario node via capabilityBindings
+  const matchedByTask = input.taskType ? matchScenarioTaskStage(input.taskType, model) : null;
+  // Try to match target kind to a scenario object
+  const matchedByTarget = matchScenarioTargetStage(input.target?.kind, model);
+
+  // Priority: taskType match > text match > target match > surface fallback
+  const nodeId = matchedByTask ?? matchedByText ?? matchedByTarget;
+
+  if (nodeId) {
+    const stage = scenarioWorkflowStage(model, nodeId);
+    const role = roleFor(input.text, input.taskType);
+    const missingPrerequisites = missingForScenario(stage.requiredState, input);
+    const taskCreatableByAgent = input.taskType
+      ? stage.allowedTaskTypes.includes(input.taskType) &&
+        assertTaskCreatable({ type: input.taskType, entrypoint: "agent_tool" }).ok &&
+        (input.capabilities?.taskTypes?.includes(input.taskType) ?? true) &&
+        missingPrerequisites.length === 0
+      : false;
+    const evidence = [
+      input.taskType
+        ? `task:${input.taskType}`
+        : matchedByText
+          ? `scenario_intent:${nodeId}`
+          : matchedByTarget
+            ? `scenario_target:${input.target?.kind}`
+            : `scenario_node:${nodeId}`,
+      ...(input.target?.id ? [`targetId:${input.target.id}`] : []),
+      ...(input.capabilities?.textModelAvailable === false
+        ? ["capability:text_model_missing"]
+        : []),
+    ];
+
+    return {
+      stage: stage.id,
+      surface,
+      role,
+      allowedTaskTypes: stage.allowedTaskTypes,
+      missingPrerequisites,
+      completionContract: completionFor(role, input.taskType),
+      taskCreatableByAgent,
+      evidence,
+    };
+  }
+
+  // Fallback: no scenario node matched, use builtin routing
+  const explicitTextStage = textStage(input.text);
+  const target = targetStage(input.target?.kind);
+  const surfaceStage = SURFACE_STAGE[surface];
+  const stage = input.taskType
+    ? stageForTask(input.taskType, target, explicitTextStage)
+    : (explicitTextStage ?? target ?? surfaceStage ?? "project");
+  const routeStage = workflowStage(stage);
+  const role = roleFor(input.text, input.taskType);
+  const missingPrerequisites = missingFor(routeStage.requiredState, stage, input);
+  const taskCreatableByAgent = input.taskType
+    ? routeStage.allowedTaskTypes.includes(input.taskType) &&
+      assertTaskCreatable({ type: input.taskType, entrypoint: "agent_tool" }).ok &&
+      (input.capabilities?.taskTypes?.includes(input.taskType) ?? true) &&
+      missingPrerequisites.length === 0
+    : false;
+  const evidence = [
+    input.taskType
+      ? `task:${input.taskType}`
+      : explicitTextStage
+        ? `intent:${explicitTextStage}`
+        : target
+          ? `target:${input.target?.kind}`
+          : surfaceStage
+            ? `surface:${surface}`
+            : "fallback:project",
+    ...(input.target?.id ? [`targetId:${input.target.id}`] : []),
+    ...(input.capabilities?.textModelAvailable === false ? ["capability:text_model_missing"] : []),
+  ];
+
+  return {
+    stage,
+    surface,
+    role,
+    allowedTaskTypes: routeStage.allowedTaskTypes,
+    missingPrerequisites,
+    completionContract: completionFor(role, input.taskType),
+    taskCreatableByAgent,
+    evidence,
+  };
+}
+
+/**
+ * Match user text to a scenario stageGraph node by label or input/output objects.
+ */
+function matchScenarioTextStage(text: string, model: ScenarioWorkflowModel): string | null {
+  const lowerText = text.toLowerCase();
+  for (const node of model.stageGraph.nodes) {
+    // Match by node label
+    if (node.label && lowerText.includes(node.label.toLowerCase())) {
+      return node.id;
+    }
+    // Match by input/output object names
+    for (const obj of [...node.inputObjects, ...node.outputObjects]) {
+      // Convert snake_case to readable words for matching
+      const readable = obj.replace(/_/g, " ");
+      if (lowerText.includes(readable) || lowerText.includes(obj)) {
+        return node.id;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Find the scenario node that handles a given task type via capabilityBindings.
+ */
+function matchScenarioTaskStage(taskType: TaskType, model: ScenarioWorkflowModel): string | null {
+  for (const binding of model.capabilityBindings) {
+    if (binding.taskTypes.includes(taskType)) {
+      return binding.nodeId;
+    }
+  }
+  return null;
+}
+
+/**
+ * Match a target kind to a scenario node that produces or consumes that object.
+ */
+function matchScenarioTargetStage(
+  kind: string | undefined,
+  model: ScenarioWorkflowModel,
+): string | null {
+  if (!kind) return null;
+  for (const node of model.stageGraph.nodes) {
+    if (node.inputObjects.includes(kind) || node.outputObjects.includes(kind)) {
+      return node.id;
+    }
+  }
+  return null;
+}
+
+/**
+ * Compute missing prerequisites for a scenario-derived stage.
+ */
+function missingForScenario(
+  requiredState: readonly string[],
+  input: ResolveWorkflowIntentInput,
+): readonly string[] {
+  const missing = new Set<string>();
+  if (input.availableState) {
+    const available = new Set(input.availableState);
+    for (const key of requiredState) {
+      if (!available.has(key)) missing.add(key);
+    }
+  }
+  if (input.capabilities?.textModelAvailable === false && roleNeedsTextModel(input.text)) {
+    missing.add("text_model");
+  }
+  return [...missing];
 }
 
 export function assertWorkflowSideEffect(

@@ -31,10 +31,34 @@ export const TaskType = z.enum([
   "voice_binding",
   "tts_generation",
   "export",
+  // --- Scenario-specific task types (Phase 1.2) ---
+  // video_course scenario
+  "lesson_plan_generation",
+  "slide_generation",
+  "avatar_generation",
+  // ad_series scenario
+  "concept_generation",
+  "variant_generation",
+  // game_video scenario
+  "level_generation",
+  "gameplay_capture",
 ]);
 export type TaskType = z.infer<typeof TaskType>;
 
-export const AssetType = z.enum(["character", "scene", "prop", "clip", "audio"]);
+export const AssetType = z.enum([
+  "character",
+  "scene",
+  "prop",
+  "clip",
+  "audio",
+  // Phase 4.3: extended asset types for game/ad scenarios
+  "environment",
+  "weapon",
+  "vehicle",
+  "logo",
+  "product_shot",
+  "ui_element",
+]);
 export type AssetType = z.infer<typeof AssetType>;
 
 /** Derived-asset variation categories (outfit change, injured state, day/night …). */

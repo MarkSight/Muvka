@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  type CreativeObjectCapability,
+  CreativeObjectCapabilitySchema,
   EMPTY_SCENARIO_OBJECT_GRAPH,
   EMPTY_SCENARIO_STAGE_GRAPH,
   ScenarioCapabilityBindingSchema,
@@ -31,6 +33,24 @@ export const ScenarioStageConfigSchema = z.object({
 });
 export type ScenarioStageConfig = z.infer<typeof ScenarioStageConfigSchema>;
 
+/**
+ * Scenario parameter definition for parameterized scenarios (Phase 3.1).
+ * Parameters allow scenarios to be customized at instantiation time.
+ */
+export const ScenarioParameterSchema = z.object({
+  /** Parameter key used in context and condition evaluation. */
+  key: z.string().min(1).max(80),
+  /** Parameter value type. */
+  type: z.enum(["boolean", "number", "string", "enum"]),
+  /** Default value when not specified at instantiation. */
+  default: z.unknown(),
+  /** Allowed values for enum type parameters. */
+  options: z.array(z.string()).optional(),
+  /** Human-readable label for UI display. */
+  label: z.string().max(120).default(""),
+});
+export type ScenarioParameter = z.infer<typeof ScenarioParameterSchema>;
+
 export const ScenarioConfigSchema = z.object({
   /** Stored into projects.projectType; snake_case slug. */
   id: z.string().regex(SCENARIO_ID_RE),
@@ -57,8 +77,50 @@ export const ScenarioConfigSchema = z.object({
   stageGraph: ScenarioStageGraphSchema.default(EMPTY_SCENARIO_STAGE_GRAPH),
   capabilityBindings: z.array(ScenarioCapabilityBindingSchema).default([]),
   reviewGates: z.array(ScenarioReviewGateSchema).default([]),
+  /**
+   * Scenario-specific custom object capabilities (Phase 1.4).
+   * These extend the builtin CREATIVE_OBJECT_CAPABILITIES for this scenario only.
+   * Objects defined here are valid within this scenario's objectGraph.
+   */
+  customObjects: z.array(CreativeObjectCapabilitySchema).default([]),
+  /**
+   * Inheritance: this scenario extends another scenario (Phase 3.1).
+   * The base scenario's config is merged with this overlay.
+   * Null means no inheritance (standalone scenario).
+   */
+  extends: z.string().regex(SCENARIO_ID_RE).nullable().default(null),
+  /**
+   * Parameterized scenario definitions (Phase 3.1).
+   * Parameters allow scenarios to be customized at instantiation time.
+   */
+  parameters: z.array(ScenarioParameterSchema).default([]),
+  /**
+   * Provider prerequisites (Phase 4.1).
+   * Lists provider kinds required for this scenario to function fully.
+   * Missing providers produce warnings (not blocking) at project creation.
+   */
+  requiredProviders: z.array(z.enum(["text", "image", "video", "tts"])).default([]),
+  /**
+   * Custom task types (Phase 5.2).
+   * Allows scenarios to register task types beyond the builtin TaskType enum.
+   */
+  customTaskTypes: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        stage: z.string().min(1),
+        providerKind: z.enum(["text", "image", "video", "tts"]).nullable().default(null),
+        agentCreatable: z.boolean().default(false),
+      }),
+    )
+    .default([]),
 });
 export type ScenarioConfig = z.infer<typeof ScenarioConfigSchema>;
+/**
+ * Input type for scenario configs — allows omitting fields with defaults.
+ * Use this for builtin scenario definitions in registry.ts.
+ */
+export type ScenarioConfigInput = z.input<typeof ScenarioConfigSchema>;
 
 /** Payload accepted by PUT /api/scenarios/:id (id comes from the route). */
 export const ScenarioConfigUpdateSchema = ScenarioConfigSchema.omit({ id: true });

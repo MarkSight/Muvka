@@ -2717,6 +2717,14 @@
           "autoincrement": false,
           "default": "'[]'"
         },
+        "custom_objects": {
+          "name": "custom_objects",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
+        },
         "updated_at": {
           "name": "updated_at",
           "type": "integer",

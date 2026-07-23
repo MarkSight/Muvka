@@ -1,6 +1,8 @@
 import type {
+  CreativeObjectCapability,
   ScenarioCapabilityBinding,
   ScenarioObjectGraph,
+  ScenarioParameter,
   ScenarioReviewGate,
   ScenarioStageGraph,
 } from "@markartland/shared";
@@ -972,6 +974,23 @@ export const scenarioConfigs = sqliteTable("scenario_configs", {
   reviewGates: text("review_gates", { mode: "json" })
     .notNull()
     .$type<ScenarioReviewGate[]>()
+    .default([]),
+  /** JSON: scenario-specific custom object capabilities (Phase 1.4). */
+  customObjects: text("custom_objects", { mode: "json" })
+    .notNull()
+    .$type<CreativeObjectCapability[]>()
+    .default([]),
+  /** Inheritance: base scenario id this scenario extends (Phase 3.1). */
+  extends: text("extends"),
+  /** JSON: parameterized scenario definitions (Phase 3.1). */
+  parameters: text("parameters", { mode: "json" })
+    .notNull()
+    .$type<ScenarioParameter[]>()
+    .default([]),
+  /** JSON: required provider kinds for this scenario (Phase 4.1). */
+  requiredProviders: text("required_providers", { mode: "json" })
+    .notNull()
+    .$type<string[]>()
     .default([]),
   updatedAt: integer("updated_at").notNull(),
 });

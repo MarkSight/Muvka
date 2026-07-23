@@ -22,10 +22,12 @@
 import type {
   ScenarioCapabilityBinding,
   ScenarioConfig,
+  ScenarioConfigInput,
   ScenarioObjectGraph,
   ScenarioReviewGate,
   ScenarioStageGraph,
 } from "@markartland/shared";
+import { ScenarioConfigSchema } from "@markartland/shared";
 import { type OverviewCountKey, STAGE_CAPABILITIES, findStageCapability } from "./catalog";
 
 export type { OverviewCountKey };
@@ -76,7 +78,7 @@ export const DEFAULT_SCENARIO_ID = "comic_drama";
 export const DEFAULT_ENTRY_STAGE_ID = "novel";
 
 /** The current, fully-built workflow: novel → script → production → video. */
-const COMIC_DRAMA: ScenarioConfig = {
+const COMIC_DRAMA: ScenarioConfigInput = {
   id: "comic_drama",
   name: "Comic drama",
   description: "Novel → script → production → video",
@@ -216,7 +218,7 @@ const COMIC_DRAMA: ScenarioConfig = {
  * The creation gate is `published && available`, so these stay visible to
  * admins without opening the project-creation entry.
  */
-const VIDEO_COURSE: ScenarioConfig = {
+const VIDEO_COURSE: ScenarioConfigInput = {
   id: "video_course",
   name: "Video course",
   description: "Outline → lessons → slides → video",
@@ -309,7 +311,7 @@ const VIDEO_COURSE: ScenarioConfig = {
   ],
 };
 
-const AD_SERIES: ScenarioConfig = {
+const AD_SERIES: ScenarioConfigInput = {
   id: "ad_series",
   name: "Ad series",
   description: "Brief → concepts → variants → video",
@@ -336,6 +338,7 @@ const AD_SERIES: ScenarioConfig = {
       "video_track",
       "review_note",
       "delivery_asset",
+      "delivery_variant",
       "task",
     ],
     relations: [
@@ -347,6 +350,7 @@ const AD_SERIES: ScenarioConfig = {
       { from: "channel_variant", to: "video_track", type: "renders_to" },
       { from: "review_note", to: "channel_variant", type: "reviews" },
       { from: "video_track", to: "delivery_asset", type: "renders_to" },
+      { from: "delivery_asset", to: "delivery_variant", type: "renders_to" },
     ],
   },
   stageGraph: {
@@ -378,10 +382,14 @@ const AD_SERIES: ScenarioConfig = {
       ),
     ],
     edges: [
-      { from: "brief_input", to: "concept_generate" },
-      { from: "concept_generate", to: "asset_variants" },
-      { from: "asset_variants", to: "ad_video" },
-      { from: "ad_video", to: "ad_review" },
+      {
+        from: "brief_input",
+        to: "concept_generate",
+        condition: { field: "budget_tier", operator: "gt", value: 1 },
+      },
+      { from: "concept_generate", to: "asset_variants", condition: null },
+      { from: "asset_variants", to: "ad_video", condition: null },
+      { from: "ad_video", to: "ad_review", condition: null },
     ],
   },
   capabilityBindings: [
@@ -404,7 +412,7 @@ const AD_SERIES: ScenarioConfig = {
   ],
 };
 
-const GAME_VIDEO: ScenarioConfig = {
+const GAME_VIDEO: ScenarioConfigInput = {
   id: "game_video",
   name: "Game video",
   description: "World → levels → gameplay beats → video",
@@ -456,7 +464,16 @@ const GAME_VIDEO: ScenarioConfig = {
       ),
       node("gameplay_plan", "generate", "Gameplay beats", ["game_level"], ["gameplay_beat"]),
       node("game_assets", "generate", "Game assets", ["game_character", "game_level"], ["asset"]),
-      node("game_video", "generate", "Gameplay video", ["gameplay_beat", "asset"], ["video_track"]),
+      node(
+        "game_video",
+        "generate",
+        "Gameplay video",
+        ["gameplay_beat", "asset"],
+        ["video_track"],
+        [],
+        null,
+        true,
+      ),
       node(
         "game_review",
         "review",
@@ -491,14 +508,16 @@ const GAME_VIDEO: ScenarioConfig = {
   ],
 };
 
-export const BUILTIN_SCENARIOS: ScenarioConfig[] = [
+export const BUILTIN_SCENARIOS: ScenarioConfigInput[] = [
   COMIC_DRAMA,
   VIDEO_COURSE,
   AD_SERIES,
   GAME_VIDEO,
 ];
 
-export function findBuiltinScenario(id: string | null | undefined): ScenarioConfig | undefined {
+export function findBuiltinScenario(
+  id: string | null | undefined,
+): ScenarioConfigInput | undefined {
   return BUILTIN_SCENARIOS.find((s) => s.id === id);
 }
 
@@ -506,11 +525,17 @@ export function findBuiltinScenario(id: string | null | undefined): ScenarioConf
  * Compose a config against the capability catalog. Stage ids that no longer
  * exist in the catalog are dropped (D5) so a stale stored row can never render
  * a route that doesn't exist.
+ *
+ * Accepts both ScenarioConfigInput (with optional defaulted fields) and
+ * ScenarioConfig (fully resolved). Input configs are parsed through the
+ * Zod schema to apply defaults.
  */
 export function composeScenario(
-  config: ScenarioConfig,
+  configInput: ScenarioConfigInput,
   options?: { builtinDisplay?: boolean },
 ): Scenario {
+  // Parse through schema to apply defaults
+  const config: ScenarioConfig = ScenarioConfigSchema.parse(configInput);
   const stages: ScenarioStage[] = [];
   for (const stage of config.stages) {
     const capability = findStageCapability(stage.id);
@@ -567,8 +592,10 @@ function node(
   outputObjects: string[],
   actions: ScenarioStageGraph["nodes"][number]["actions"] = [],
   reviewGateId: string | null = null,
+  parallel = false,
+  when: Record<string, unknown> | null = null,
 ): ScenarioStageGraph["nodes"][number] {
-  return { id, type, label, inputObjects, outputObjects, actions, reviewGateId };
+  return { id, type, label, inputObjects, outputObjects, actions, reviewGateId, parallel, when };
 }
 
 function binding(

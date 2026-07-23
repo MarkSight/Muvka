@@ -93,20 +93,68 @@ export const ScenarioStageNodeSchema = z.object({
   outputObjects: z.array(z.string().min(1)).default([]),
   actions: z.array(z.enum(CREATIVE_OBJECT_ACTIONS)).default([]),
   reviewGateId: z.string().min(1).nullable().default(null),
+  /**
+   * Fork/Join semantics: when true, this node is a join point that
+   * waits for ALL incoming edges to complete before activating.
+   * Used for parallel workflows (e.g., game_video waits for both
+   * gameplay_plan and game_assets to finish).
+   */
+  parallel: z.boolean().default(false),
+  /**
+   * Conditional node activation (Phase 3.3).
+   * When set, the node is only active if all key-value pairs match
+   * the scenario parameters/context. Null means unconditional.
+   * Example: { "budget_tier": "premium" } activates only for premium budget.
+   */
+  when: z.record(z.unknown()).nullable().default(null),
 });
 export type ScenarioStageNode = z.infer<typeof ScenarioStageNodeSchema>;
+/** Input type allowing omission of defaulted fields. */
+export type ScenarioStageNodeInput = z.input<typeof ScenarioStageNodeSchema>;
+
+/**
+ * Condition operators for edge conditions and conditional nodes.
+ */
+export const EDGE_CONDITION_OPERATORS = [
+  "eq",
+  "neq",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "in",
+  "exists",
+] as const;
+
+/**
+ * Edge condition schema for conditional workflow transitions.
+ * When a condition is present, the edge is only traversed if the
+ * condition evaluates to true against the workflow context.
+ */
+export const EdgeConditionSchema = z.object({
+  field: z.string().min(1),
+  operator: z.enum(EDGE_CONDITION_OPERATORS),
+  value: z.unknown().optional(),
+});
+export type EdgeCondition = z.infer<typeof EdgeConditionSchema>;
 
 export const ScenarioStageEdgeSchema = z.object({
   from: z.string().min(1),
   to: z.string().min(1),
+  /** Optional condition for conditional edges. Null means unconditional. */
+  condition: EdgeConditionSchema.nullable().default(null),
 });
 export type ScenarioStageEdge = z.infer<typeof ScenarioStageEdgeSchema>;
+/** Input type allowing omission of defaulted fields. */
+export type ScenarioStageEdgeInput = z.input<typeof ScenarioStageEdgeSchema>;
 
 export const ScenarioStageGraphSchema = z.object({
   nodes: z.array(ScenarioStageNodeSchema).default([]),
   edges: z.array(ScenarioStageEdgeSchema).default([]),
 });
 export type ScenarioStageGraph = z.infer<typeof ScenarioStageGraphSchema>;
+/** Input type allowing omission of defaulted fields. */
+export type ScenarioStageGraphInput = z.input<typeof ScenarioStageGraphSchema>;
 
 export const ScenarioCapabilityBindingSchema = z.object({
   nodeId: z.string().min(1),
@@ -121,6 +169,18 @@ export const ScenarioReviewGateSchema = z.object({
   label: z.string().min(1).max(120),
   objectIds: z.array(z.string().min(1)).default([]),
   requiredBefore: z.array(z.string().min(1)).default([]),
+  // Phase 5.1: enhanced review gate fields
+  approvers: z
+    .array(
+      z.object({
+        role: z.string().min(1),
+        required: z.boolean().default(true),
+      }),
+    )
+    .default([]),
+  timeoutHours: z.number().positive().nullable().default(null),
+  autoApproveOnTimeout: z.boolean().default(false),
+  conditions: z.array(EdgeConditionSchema).default([]),
 });
 export type ScenarioReviewGate = z.infer<typeof ScenarioReviewGateSchema>;
 
@@ -306,6 +366,13 @@ export const CREATIVE_OBJECT_CAPABILITIES = [
     ["export", "review"],
     "tasks",
   ),
+  objectCapability(
+    "delivery_variant",
+    "Delivery variant",
+    ["video", "image", "audio"],
+    ["generate_media", "export", "review"],
+    "tasks",
+  ),
 ] as const satisfies readonly CreativeObjectCapability[];
 
 export type CreativeObjectId = (typeof CREATIVE_OBJECT_CAPABILITIES)[number]["id"];
@@ -316,11 +383,31 @@ export function isKnownCreativeObjectId(id: string): boolean {
   return CREATIVE_OBJECT_IDS.has(id);
 }
 
-export function findUnknownObjectIds(graph: ScenarioObjectGraph): string[] {
+/**
+ * Check if an object id is known, considering both builtin and custom objects.
+ */
+export function isKnownObjectId(
+  id: string,
+  customObjects?: readonly CreativeObjectCapability[],
+): boolean {
+  if (CREATIVE_OBJECT_IDS.has(id)) return true;
+  if (customObjects?.some((obj) => obj.id === id)) return true;
+  return false;
+}
+
+/**
+ * Find object ids in the graph that are not known (neither builtin nor custom).
+ * @param graph - The object graph to check
+ * @param customObjects - Optional scenario-specific custom object capabilities
+ */
+export function findUnknownObjectIds(
+  graph: ScenarioObjectGraph,
+  customObjects?: readonly CreativeObjectCapability[],
+): string[] {
   const ids = new Set(graph.objects);
   const unknown = new Set<string>();
   for (const id of ids) {
-    if (!isKnownCreativeObjectId(id)) unknown.add(id);
+    if (!isKnownObjectId(id, customObjects)) unknown.add(id);
   }
   return [...unknown];
 }

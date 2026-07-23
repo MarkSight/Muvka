@@ -414,6 +414,10 @@ CREATE TABLE `scenario_configs` (
 	`stage_graph` text DEFAULT '{"nodes":[],"edges":[]}' NOT NULL,
 	`capability_bindings` text DEFAULT '[]' NOT NULL,
 	`review_gates` text DEFAULT '[]' NOT NULL,
+	`custom_objects` text DEFAULT '[]' NOT NULL,
+	`extends` text,
+	`parameters` text DEFAULT '[]' NOT NULL,
+	`required_providers` text DEFAULT '[]' NOT NULL,
 	`updated_at` integer NOT NULL
 );
 --> statement-breakpoint

@@ -50,6 +50,25 @@ export const SKILL_ROUTE_SLOT_DECLARATIONS: Record<SkillRouteSlot, SkillRouteSlo
     ladder: [["targetKind", "projectType"], ["targetKind"]],
     consumers: ["creativeDocumentTasks.resolveCreativeDocumentTarget"],
   },
+  // Phase 5.4: extended slot declarations
+  pedagogy_pack: {
+    slot: "pedagogy_pack",
+    required: false,
+    ladder: [["projectType", "targetKind"], ["projectType"]],
+    consumers: ["videoCourse.pedagogy"],
+  },
+  brand_guideline: {
+    slot: "brand_guideline",
+    required: false,
+    ladder: [["projectType", "targetKind"], ["projectType"]],
+    consumers: ["adSeries.brand"],
+  },
+  game_mechanic: {
+    slot: "game_mechanic",
+    required: false,
+    ladder: [["projectType", "targetKind"], ["projectType"]],
+    consumers: ["gameVideo.mechanics"],
+  },
 };
 
 /** 维度值归一：画风/题材历史上存在 `2d_flat_design` / `2-d-flat-design` 等写法。 */

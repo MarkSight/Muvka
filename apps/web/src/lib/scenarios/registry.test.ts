@@ -149,7 +149,7 @@ describe("composeScenario", () => {
 describe("builtin configs reference only real capabilities", () => {
   it("every builtin stage id exists in the catalog", () => {
     for (const scenario of BUILTIN_SCENARIOS) {
-      for (const stage of scenario.stages) {
+      for (const stage of scenario.stages ?? []) {
         expect(isKnownStageId(stage.id)).toBe(true);
       }
     }
@@ -157,21 +157,19 @@ describe("builtin configs reference only real capabilities", () => {
 
   it("every builtin object workflow references registered objects and local nodes", () => {
     for (const scenario of BUILTIN_SCENARIOS) {
-      expect(findUnknownObjectIds(scenario.objectGraph)).toEqual([]);
-      expect(findBrokenObjectRelations(scenario.objectGraph)).toEqual([]);
-      expect(findBrokenStageObjectReferences(scenario.objectGraph, scenario.stageGraph)).toEqual(
-        [],
-      );
-      expect(findBrokenStageEdges(scenario.stageGraph)).toEqual([]);
-      expect(
-        findBrokenCapabilityBindings(scenario.stageGraph, scenario.capabilityBindings),
-      ).toEqual([]);
-      expect(findBrokenReviewGateReferences(scenario.objectGraph, scenario.reviewGates)).toEqual(
-        [],
-      );
-      expect(findBrokenNodeReviewGateReferences(scenario.stageGraph, scenario.reviewGates)).toEqual(
-        [],
-      );
+      // Builtin configs are known to be complete; use any to bypass input type optionality
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const objectGraph = scenario.objectGraph as any;
+      const stageGraph = scenario.stageGraph as any;
+      const capabilityBindings = scenario.capabilityBindings as any;
+      const reviewGates = scenario.reviewGates as any;
+      expect(findUnknownObjectIds(objectGraph)).toEqual([]);
+      expect(findBrokenObjectRelations(objectGraph)).toEqual([]);
+      expect(findBrokenStageObjectReferences(objectGraph, stageGraph)).toEqual([]);
+      expect(findBrokenStageEdges(stageGraph)).toEqual([]);
+      expect(findBrokenCapabilityBindings(stageGraph, capabilityBindings)).toEqual([]);
+      expect(findBrokenReviewGateReferences(objectGraph, reviewGates)).toEqual([]);
+      expect(findBrokenNodeReviewGateReferences(stageGraph, reviewGates)).toEqual([]);
     }
   });
 });
