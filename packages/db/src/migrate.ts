@@ -92,7 +92,15 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
   if (!tableRow) return;
 
   const journalPath = join(folder, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as DrizzleJournal;
+  let journal: DrizzleJournal;
+  try {
+    journal = JSON.parse(readFileSync(journalPath, "utf8")) as DrizzleJournal;
+  } catch {
+    // This reconciliation is a best-effort safety net; a missing/corrupt
+    // journal must not be the thing that crashes startup. Bail and let
+    // drizzle's own migrator surface an actionable error if it also fails.
+    return;
+  }
   if (journal.entries.length !== 1) return;
 
   const baselineEntry = journal.entries[0];

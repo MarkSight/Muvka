@@ -84,7 +84,6 @@ function fakeTaskCenter() {
         created.push(input);
         return { task: { id: `tsk_${created.length}`, state: "pending", ...input }, reused: false };
       },
-      // biome-ignore lint/suspicious/noExplicitAny: narrow test double
     } as any,
   };
 }

@@ -17,7 +17,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       const send = (event: string, data: unknown) => {
-        controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        try {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          /* stream already closed — heartbeat/subscriber raced the disconnect */
+        }
       };
       send("ready", { projectId });
       heartbeat = setInterval(() => send("ping", { t: Date.now() }), 25_000);

@@ -137,9 +137,9 @@ async function createWindow(): Promise<void> {
   win.webContents.setWindowOpenHandler(({ url }) => {
     const decision = decideDesktopNavigation(url, PORT);
     if (decision === "app") {
-      void win.loadURL(url);
+      win.loadURL(url).catch((error) => console.error("loadURL failed:", error));
     } else if (decision === "external") {
-      void shell.openExternal(url);
+      shell.openExternal(url).catch((error) => console.error("openExternal failed:", error));
     }
     return { action: "deny" };
   });
@@ -148,7 +148,9 @@ async function createWindow(): Promise<void> {
     const decision = decideDesktopNavigation(url, PORT);
     if (decision === "app") return;
     event.preventDefault();
-    if (decision === "external") void shell.openExternal(url);
+    if (decision === "external") {
+      shell.openExternal(url).catch((error) => console.error("openExternal failed:", error));
+    }
   });
   win.webContents.on("will-redirect", (event, url) => {
     if (decideDesktopNavigation(url, PORT) !== "app") event.preventDefault();
@@ -177,7 +179,9 @@ app
     startServer();
     await createWindow();
     app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow().catch((error) => console.error("createWindow failed:", error));
+      }
     });
   })
   .catch((error) => {

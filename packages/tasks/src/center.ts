@@ -228,7 +228,7 @@ export class TaskCenter {
     // Process restart is an execution boundary: unfinished rows belonged to a
     // previous app session, so do not resume them in the background.
     this.cancelPersistedUnfinished();
-    this.timer = setInterval(() => void this.tick(), this.options.pollMs ?? 1000);
+    this.timer = setInterval(() => this.safeTick(), this.options.pollMs ?? 1000);
     this.requestTick();
   }
 
@@ -273,7 +273,19 @@ export class TaskCenter {
     this.tickScheduled = true;
     queueMicrotask(() => {
       this.tickScheduled = false;
-      if (this.timer) void this.tick();
+      if (this.timer) this.safeTick();
+    });
+  }
+
+  /**
+   * Fire-and-forget scheduling pass. tick() is async and is invoked from
+   * timers/microtasks with no awaiter, so a rejection (e.g. a transient DB
+   * error while reading pending tasks) would otherwise surface as an unhandled
+   * rejection and crash the process (Node >= 15). Log and retry next poll.
+   */
+  private safeTick(): void {
+    this.tick().catch((error) => {
+      console.error("[task-center] scheduling pass failed:", error);
     });
   }
 
