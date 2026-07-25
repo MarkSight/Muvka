@@ -3,6 +3,8 @@ import { securityHeadersConfig } from "../../scripts/security-headers.mjs";
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1:4520"],
+  compress: true,
+  poweredByHeader: false,
   async headers() {
     return securityHeadersConfig();
   },

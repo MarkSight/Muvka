@@ -47,7 +47,9 @@ export interface VendorPollResult {
   error?: string;
 }
 
-const DEFAULT_POLL_INTERVAL = 3000;
+const DEFAULT_POLL_INTERVAL = 5000;
+const DEFAULT_POLL_BACKOFF = 1.5;
+const DEFAULT_POLL_MAX_INTERVAL = 15_000;
 const DEFAULT_POLL_TIMEOUT = 8 * 60_000;
 
 interface Resolved {
@@ -76,15 +78,17 @@ function resolve(def: ProviderDef, config: ProviderConfig, deps: VendorJobDeps):
   };
 }
 
-/** Generic poll loop: call `step` until it returns a url or throws. */
+/** Generic poll loop with progressive backoff: call `step` until it returns a url or throws. */
 async function pollUntil(
   r: Resolved,
   step: () => Promise<{ done: boolean; url?: string; error?: string }>,
 ): Promise<string> {
   const deadline = Date.now() + r.timeoutMs;
+  let interval = r.intervalMs;
   while (Date.now() < deadline) {
     if (r.signal?.aborted) throw new Error("cancelled");
-    await r.sleep(r.intervalMs);
+    await r.sleep(interval);
+    interval = Math.min(interval * DEFAULT_POLL_BACKOFF, DEFAULT_POLL_MAX_INTERVAL);
     const res = await step();
     if (res.error) throw new Error(res.error);
     if (res.done) {

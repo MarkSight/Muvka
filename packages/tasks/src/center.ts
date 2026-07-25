@@ -114,6 +114,8 @@ export class TaskCenter {
   private readonly maxConcurrency: number;
   private readonly localConcurrency: number;
   private readonly policy: PoolPolicy;
+  /** When false and no in-flight work, the periodic tick skips the DB query. */
+  private dirty = true;
 
   constructor(
     private readonly db: MarkArtLandDb,
@@ -238,19 +240,21 @@ export class TaskCenter {
   }
 
   private cancelPersistedUnfinished(): void {
-    const unfinished = this.db
-      .select()
+    const ids = this.db
+      .select({ id: tasks.id })
       .from(tasks)
       .where(inArray(tasks.state, ["pending", "running"]))
       .all()
-      .filter((t) => !this.inFlight.has(t.id));
-    for (const task of unfinished) {
-      this.db
-        .update(tasks)
-        .set({ state: "cancelled", endTime: now() })
-        .where(eq(tasks.id, task.id))
-        .run();
-      const updated = this.get(task.id);
+      .filter((t) => !this.inFlight.has(t.id))
+      .map((t) => t.id);
+    if (ids.length === 0) return;
+    this.db
+      .update(tasks)
+      .set({ state: "cancelled", endTime: now() })
+      .where(inArray(tasks.id, ids))
+      .run();
+    for (const id of ids) {
+      const updated = this.get(id);
       if (updated) this.notifyTaskChange("updated", updated);
     }
   }
@@ -269,6 +273,7 @@ export class TaskCenter {
   }
 
   private requestTick(): void {
+    this.dirty = true;
     if (!this.timer || this.tickScheduled) return;
     this.tickScheduled = true;
     queueMicrotask(() => {
@@ -311,6 +316,9 @@ export class TaskCenter {
    * yields to one that isn't, so no project monopolizes a provider).
    */
   async tick(): Promise<void> {
+    // Fast path: nothing changed since last tick and no in-flight work.
+    if (!this.dirty && this.inFlight.size === 0) return;
+
     let freeGlobal =
       this.maxConcurrency -
       [...this.inFlight.values()].filter((running) => !running.slotReleased).length;
@@ -335,7 +343,10 @@ export class TaskCenter {
       .where(eq(tasks.state, "pending"))
       .all()
       .filter((t) => !this.inFlight.has(t.id) && this.workers.has(t.type));
-    if (candidates.length === 0) return;
+    if (candidates.length === 0) {
+      this.dirty = false; // no pending work — safe to skip future timer ticks
+      return;
+    }
 
     // Projected counters include picks made earlier in THIS tick, so fairness
     // and limits hold within a single pass (not just across passes).

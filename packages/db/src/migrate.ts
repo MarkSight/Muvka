@@ -19,6 +19,7 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
   reconcileLegacyMigrations(db, folder);
   migrate(db, { migrationsFolder: folder });
   ensureSecuritySchema(db);
+  ensurePerformanceIndexes(db);
 }
 
 /**
@@ -61,6 +62,18 @@ export function ensureSecuritySchema(db: MarkArtLandDb): void {
       detail TEXT
     );
     CREATE INDEX IF NOT EXISTS auth_audit_ts_idx ON auth_audit(ts);
+  `);
+}
+
+/**
+ * Idempotent creation of performance-oriented composite indexes.
+ * Mirrors the index definitions in schema.ts for databases created
+ * before those indexes existed.
+ */
+export function ensurePerformanceIndexes(db: MarkArtLandDb): void {
+  db.$client.exec(`
+    CREATE INDEX IF NOT EXISTS tasks_state_created_idx ON tasks(state, created_at);
+    CREATE INDEX IF NOT EXISTS candidates_state_recover_idx ON video_candidates(state, recover_after);
   `);
 }
 

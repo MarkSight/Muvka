@@ -655,7 +655,10 @@ export const videoCandidates = sqliteTable(
     durationSec: real("duration_sec").notNull().default(0),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [index("candidates_track_idx").on(t.trackId)],
+  (t) => [
+    index("candidates_track_idx").on(t.trackId),
+    index("candidates_state_recover_idx").on(t.state, t.recoverAfter),
+  ],
 );
 
 export const mediaCandidates = sqliteTable(
@@ -705,7 +708,11 @@ export const tasks = sqliteTable(
       .default({}),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [index("tasks_project_idx").on(t.projectId), index("tasks_state_idx").on(t.state)],
+  (t) => [
+    index("tasks_project_idx").on(t.projectId),
+    index("tasks_state_idx").on(t.state),
+    index("tasks_state_created_idx").on(t.state, t.createdAt),
+  ],
 );
 
 export const providerConfigs = sqliteTable("provider_configs", {

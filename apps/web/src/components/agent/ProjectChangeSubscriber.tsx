@@ -9,10 +9,27 @@ export function ProjectChangeSubscriber({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
 
   useEffect(() => {
+    let pendingChanges: ProjectChange[] = [];
+    let flushScheduled = false;
+
+    const flush = () => {
+      flushScheduled = false;
+      if (pendingChanges.length === 0) return;
+      const batch = pendingChanges;
+      pendingChanges = [];
+      invalidateProjectChanges(queryClient, projectId, batch);
+    };
+
     const source = new EventSource(`/api/projects/${projectId}/changes/stream`);
     source.addEventListener("project_changes", (event) => {
       const changes = parseProjectChanges(event);
-      if (changes) invalidateProjectChanges(queryClient, projectId, changes);
+      if (!changes) return;
+      pendingChanges.push(...changes);
+      // Microtask debounce: coalesce rapid-fire events into one invalidation.
+      if (!flushScheduled) {
+        flushScheduled = true;
+        queueMicrotask(flush);
+      }
     });
     source.onerror = () => {
       invalidateProjectChanges(queryClient, projectId, [{ domain: "tasks", projectId }]);

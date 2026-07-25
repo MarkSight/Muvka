@@ -24,7 +24,9 @@ import { readResponseBytes } from "./resourceBudget";
  * nodes, queue the prompt, poll history, and return the result file URL.
  */
 
-const POLL_INTERVAL_MS = 2000;
+const POLL_INTERVAL_FAST_MS = 1500;
+const POLL_INTERVAL_SLOW_MS = 3000;
+const POLL_FAST_ROUNDS = 10;
 const POLL_TIMEOUT_MS = 10 * 60_000;
 /** Per-request ceiling: a submit/upload/poll request that gets no response in
  * this long is treated as a stuck connection and aborted — so a dead keep-alive
@@ -228,9 +230,12 @@ async function pollHistory(
   signal?: AbortSignal,
 ): Promise<ComfyOutputRef> {
   const deadline = Date.now() + POLL_TIMEOUT_MS;
+  let round = 0;
   while (Date.now() < deadline) {
     throwIfAborted(signal);
-    await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+    const interval = round < POLL_FAST_ROUNDS ? POLL_INTERVAL_FAST_MS : POLL_INTERVAL_SLOW_MS;
+    await new Promise((r) => setTimeout(r, interval));
+    round += 1;
     // A transient connection blip while the job is still generating must NOT
     // fail the job — keep polling until the deadline. comfyFetch already
     // retries within one poll; a final connection error just skips this tick.

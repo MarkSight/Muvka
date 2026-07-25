@@ -39,16 +39,20 @@ export function serverContext(): ServerContext {
   // The db package self-locates its bundled migrations via import.meta.url
   // (it runs unbundled as a server-external package).
   measured("startup:migrations", () => runMigrations(db));
-  measured("startup:provider-secrets", () => migrateProviderSecrets(db, BUILTIN_PROVIDERS));
-  measured("startup:model-bindings", () => repairInvalidDefaultModelBindings(db));
-  measured("startup:text-state-recovery", () => repairStaleTextGenerationStates(db));
-  measured("startup:purge-login-attempts", () => purgeExpiredLoginAttempts(Date.now(), db));
+  // Independent startup repairs — batched into one measured block to reduce
+  // per-call overhead (all are synchronous on the same SQLite connection).
+  measured("startup:repairs", () => {
+    migrateProviderSecrets(db, BUILTIN_PROVIDERS);
+    repairInvalidDefaultModelBindings(db);
+    repairStaleTextGenerationStates(db);
+    purgeExpiredLoginAttempts(Date.now(), db);
+  });
 
   // Each model connection is a managed pool; the scheduler reads per-provider
   // concurrency/rate/health live via this policy. maxConcurrency is the overall
   // safety cap across all pools.
   const taskCenter = new TaskCenter(db, {
-    pollMs: 1500,
+    pollMs: 3000, // fallback cadence; actual dispatch is driven by requestTick microtasks
     maxConcurrency: 16,
     policy: buildPoolPolicy(db),
     onTaskChange: (event) => {

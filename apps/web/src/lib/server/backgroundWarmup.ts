@@ -36,10 +36,12 @@ export async function runBackgroundWarmup(db: MarkArtLandDb): Promise<void> {
 }
 
 function seedLibraries(db: MarkArtLandDb): void {
-  for (const style of BUILTIN_DIRECTOR_STYLES) {
-    db.insert(directorStyles).values(style).onConflictDoNothing().run();
-  }
-  for (const strategy of BUILTIN_GENRE_STRATEGIES) {
-    db.insert(genreStrategies).values(strategy).onConflictDoNothing().run();
-  }
+  db.transaction(() => {
+    for (const style of BUILTIN_DIRECTOR_STYLES) {
+      db.insert(directorStyles).values(style).onConflictDoNothing().run();
+    }
+    for (const strategy of BUILTIN_GENRE_STRATEGIES) {
+      db.insert(genreStrategies).values(strategy).onConflictDoNothing().run();
+    }
+  });
 }
