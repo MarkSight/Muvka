@@ -179,6 +179,66 @@ describe("composeScenario", () => {
   });
 });
 
+describe("ad_series independent pipeline", () => {
+  it("has dedicated product/selling-point/concept nodes beyond the shared chain", () => {
+    const scenario = getScenario("ad_series");
+    const nodeIds = scenario.stageGraph.nodes.map((n) => n.id);
+    expect(nodeIds).toContain("product_intake");
+    expect(nodeIds).toContain("selling_point_extract");
+    expect(nodeIds).toContain("campaign_concept");
+    expect(nodeIds).toContain("channel_variant_plan");
+    expect(nodeIds).toContain("channel_variant_render");
+    expect(nodeIds).toContain("spot_video");
+    expect(nodeIds).toContain("delivery_review");
+  });
+
+  it("declares ad-specific objects in the object graph", () => {
+    const scenario = getScenario("ad_series");
+    expect(scenario.objectGraph.objects).toEqual(
+      expect.arrayContaining([
+        "product",
+        "selling_point",
+        "campaign_concept",
+        "channel_variant",
+        "delivery_variant",
+      ]),
+    );
+  });
+
+  it("has conditional edges for multi_channel branching", () => {
+    const scenario = getScenario("ad_series");
+    const conditionalEdges = scenario.stageGraph.edges.filter((e) => e.condition !== null);
+    expect(conditionalEdges.length).toBeGreaterThanOrEqual(2);
+    const multiChannelEdges = conditionalEdges.filter(
+      (e) => e.condition?.field === "multi_channel",
+    );
+    expect(multiChannelEdges.length).toBe(2);
+  });
+
+  it("registers parameters and custom task types", () => {
+    const config = BUILTIN_SCENARIOS.find((s) => s.id === "ad_series");
+    const resolved = ScenarioConfigSchema.parse(config);
+    expect(resolved.parameters.length).toBe(3);
+    expect(resolved.parameters.map((p) => p.key)).toEqual([
+      "budget_tier",
+      "multi_channel",
+      "target_platform",
+    ]);
+    expect(resolved.customTaskTypes.length).toBe(1);
+    expect(resolved.customTaskTypes[0]?.id).toBe("channel_variant_render");
+    expect(resolved.requiredProviders).toEqual(["text", "image", "video", "tts"]);
+  });
+
+  it("has a review gate with approver and timeout", () => {
+    const scenario = getScenario("ad_series");
+    const gate = scenario.reviewGates.find((g) => g.id === "ad_series_delivery_review");
+    expect(gate).toBeDefined();
+    expect(gate?.approvers).toEqual([{ role: "creative_director", required: true }]);
+    expect(gate?.timeoutHours).toBe(48);
+    expect(gate?.autoApproveOnTimeout).toBe(false);
+  });
+});
+
 describe("builtin configs reference only real capabilities", () => {
   it("every builtin stage id exists in the catalog", () => {
     for (const scenario of BUILTIN_SCENARIOS) {

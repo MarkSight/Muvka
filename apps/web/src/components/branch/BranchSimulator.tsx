@@ -97,7 +97,7 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
 
           {currentNode.type === "decision" && currentNode.choices && (
             <div className="space-y-2">
-              <div className="text-xs text-zinc-500">Choose a path:</div>
+              <div className="text-xs text-zinc-500">{t.branchChoosePath}</div>
               {currentNode.choices.map((choice) => (
                 <button
                   key={choice.id}
@@ -127,7 +127,7 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
                       className="mt-2 flex items-center gap-1 text-blue-300 hover:text-blue-200"
                     >
                       <ChevronRight className="h-3 w-3" />
-                      Continue to {next.label}
+                      {t.branchContinueTo} {next.label}
                     </button>
                   ) : null;
                 })}

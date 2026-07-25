@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import type { Dict } from "@/lib/i18n/dictionaries";
 import { invalidateTasksQuery } from "./queryInvalidation";
 
 export interface TaskSubmissionResponse {
@@ -54,15 +55,14 @@ export function invalidateTaskSubmissionQueries(
   }
 }
 
-export function taskSubmissionErrorMessage(error: unknown, fallback: string): string {
+export function taskSubmissionErrorMessage(error: unknown, t: Dict): string {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  if (message.includes("model_not_configured"))
-    return "Model is not configured for this operation.";
-  if (message.includes("invalid_input")) return "The request is missing required input.";
+  if (message.includes("model_not_configured")) return t.errModelNotConfigured;
+  if (message.includes("invalid_input")) return t.errInvalidInput;
   if (message.includes("Failed to fetch") || message.includes("NetworkError")) {
-    return "Network error. Please retry.";
+    return t.errNetwork;
   }
-  return message || fallback;
+  return message || t.operationFailed;
 }
 
 export function failureMessage(failure: TaskSubmissionFailure): string {

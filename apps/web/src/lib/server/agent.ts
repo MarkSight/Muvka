@@ -56,6 +56,7 @@ import {
   projectChange,
   projectChangeResult,
   resolveStoryboardAssetRefs,
+  UNTITLED_NOVEL,
 } from "@markartland/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { type EpisodeCaptureRef, inferEpisodeCaptureRef } from "./agentCapture";
@@ -744,7 +745,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
               .where(and(eq(novels.projectId, projectId), eq(novels.id, id)))
               .get();
             const values = {
-              title: String(row.title ?? existing?.title ?? "Untitled Novel"),
+              title: String(row.title ?? existing?.title ?? UNTITLED_NOVEL),
               author: String(row.author ?? existing?.author ?? ""),
               sourcePath:
                 row.sourcePath === null

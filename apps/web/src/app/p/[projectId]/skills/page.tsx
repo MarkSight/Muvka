@@ -422,6 +422,7 @@ function SkillTree({
   togglePending: boolean;
   depth?: number;
 }) {
+  const { t } = useI18n();
   return (
     <div className="space-y-0.5">
       {nodes.map((node) => {
@@ -449,7 +450,7 @@ function SkillTree({
                 <button
                   type="button"
                   className="flex h-3 w-3 shrink-0 items-center justify-center p-0 text-zinc-600 hover:text-white"
-                  aria-label={expanded ? `Collapse ${node.label}` : `Expand ${node.label}`}
+                  aria-label={expanded ? `${t.collapseNode} ${node.label}` : `${t.expandNode} ${node.label}`}
                   aria-expanded={expanded}
                   onClick={() => onToggleExpanded(node.id)}
                 >

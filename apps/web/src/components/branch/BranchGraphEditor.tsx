@@ -143,7 +143,7 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
   };
 
   if (graphQuery.isLoading) {
-    return <div className="animate-pulse text-sm text-zinc-500">Loading branch graph…</div>;
+    return <div className="animate-pulse text-sm text-zinc-500">{t.loading}</div>;
   }
 
   return (

@@ -833,7 +833,7 @@ export function InfiniteCanvas({
   const generate = useMutation({
     mutationFn: generateOne,
     onSuccess: invalidate,
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const generateSelected = useMutation({
     mutationFn: async () => {
@@ -843,7 +843,7 @@ export function InfiniteCanvas({
       }
     },
     onSuccess: invalidate,
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
   // A node already carries a result when it has generated media (a track's
@@ -880,7 +880,7 @@ export function InfiniteCanvas({
       });
     },
     onSuccess: invalidate,
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const runGeneratePrompt = async (node: CanvasNode) => {
     if (!(await confirmRegenerate(!!node.prompt.trim(), () => confirm(t.regenerateConfirm))))
@@ -895,7 +895,7 @@ export function InfiniteCanvas({
         json: { storyboardIds: [storyboardRefId] },
       }),
     onSuccess: invalidate,
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
   const selectMediaCandidate = useMutation({
@@ -905,7 +905,7 @@ export function InfiniteCanvas({
       setOperationMessage(null);
       invalidate();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
   const selectVideoCandidate = useMutation({
@@ -918,7 +918,7 @@ export function InfiniteCanvas({
       setOperationMessage(null);
       invalidate();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
   const editImage = useMutation({

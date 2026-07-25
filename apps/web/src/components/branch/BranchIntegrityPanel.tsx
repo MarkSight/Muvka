@@ -1,6 +1,7 @@
 "use client";
 
 import { useI18n } from "@/lib/i18n/provider";
+import type { Dict } from "@/lib/i18n/dictionaries";
 import { AlertTriangle, CheckCircle2, Download } from "lucide-react";
 import { useMemo } from "react";
 import type { BranchGraphData } from "./BranchGraphEditor";
@@ -20,7 +21,7 @@ interface IntegrityIssue {
 export function BranchIntegrityPanel({ graph }: { graph: BranchGraphData }) {
   const { t } = useI18n();
 
-  const issues = useMemo(() => checkIntegrity(graph), [graph]);
+  const issues = useMemo(() => checkIntegrity(graph, t), [graph, t]);
   const errors = issues.filter((i) => i.level === "error");
   const warnings = issues.filter((i) => i.level === "warning");
   const passed = errors.length === 0;
@@ -97,7 +98,7 @@ export function BranchIntegrityPanel({ graph }: { graph: BranchGraphData }) {
   );
 }
 
-function checkIntegrity(graph: BranchGraphData): IntegrityIssue[] {
+function checkIntegrity(graph: BranchGraphData, t: Dict): IntegrityIssue[] {
   const issues: IntegrityIssue[] = [];
   if (graph.nodes.length === 0) return issues;
 
@@ -133,7 +134,7 @@ function checkIntegrity(graph: BranchGraphData): IntegrityIssue[] {
     if (node.type !== "ending" && node.type !== "start" && outgoing === 0) {
       issues.push({
         level: "error",
-        message: `Dead end: "${node.label}" has no outgoing connections`,
+        message: `${t.branchDeadEnd}: "${node.label}"`,
         nodeId: node.id,
       });
     }
@@ -142,7 +143,7 @@ function checkIntegrity(graph: BranchGraphData): IntegrityIssue[] {
     if (node.id !== startNode?.id && incoming === 0 && node.type !== "start") {
       issues.push({
         level: "error",
-        message: `Orphan node: "${node.label}" is unreachable`,
+        message: `${t.branchOrphanNode}: "${node.label}"`,
         nodeId: node.id,
       });
     }
@@ -153,7 +154,7 @@ function checkIntegrity(graph: BranchGraphData): IntegrityIssue[] {
   if (endings.length === 0 && graph.nodes.length > 1) {
     issues.push({
       level: "error",
-      message: "No ending nodes defined — all paths need endings",
+      message: t.branchNoEndings,
     });
   }
 
@@ -162,7 +163,7 @@ function checkIntegrity(graph: BranchGraphData): IntegrityIssue[] {
     if (node.type === "decision" && (node.choices?.length ?? 0) < 2) {
       issues.push({
         level: "warning",
-        message: `Decision "${node.label}" has fewer than 2 choices`,
+        message: `${t.branchFewChoices}: "${node.label}"`,
         nodeId: node.id,
       });
     }
