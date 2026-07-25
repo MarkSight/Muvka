@@ -1,5 +1,9 @@
 "use client";
 
+import { CampaignConceptBoard } from "@/components/ad/CampaignConceptBoard";
+import { ProductBriefPanel } from "@/components/ad/ProductBriefPanel";
+import { SellingPointsPanel } from "@/components/ad/SellingPointsPanel";
+import { BranchGraphEditor } from "@/components/branch/BranchGraphEditor";
 import { EpisodeScriptsPanel } from "@/components/EpisodeScriptsPanel";
 import { WorkspaceTabs } from "@/components/WorkspaceTabs";
 import { api } from "@/lib/api";
@@ -13,6 +17,9 @@ import { useParams } from "next/navigation";
  * scripts share one peer tab set. The three documents are the same rows in
  * every scenario; only their names are scenario-specific (a course outline is
  * not a story skeleton).
+ *
+ * For ad_series, additional tabs expose the product brief, selling points and
+ * campaign concept panels that drive the advertising pipeline.
  */
 export default function ScriptPage() {
   const { t } = useI18n();
@@ -24,21 +31,53 @@ export default function ScriptPage() {
     queryFn: () => api<{ project: { projectType: string } }>(`/api/projects/${projectId}`),
   });
   const scenarioId = project.data?.project.projectType ?? null;
+  const isAdSeries = scenarioId === "ad_series";
+  const isGameVideo = scenarioId === "game_video";
+
+  const baseTabs = [
+    { kind: "skeleton", label: scenarioDocumentLabel(t, scenarioId, "skeleton") },
+    // Branch structure tab — only for game_video scenario
+    ...(isGameVideo
+      ? [
+          {
+            kind: "branch-graph",
+            label: scenarioDocumentLabel(t, scenarioId, "branchGraph"),
+            children: <BranchGraphEditor projectId={projectId} />,
+          },
+        ]
+      : []),
+    { kind: "strategy", label: scenarioDocumentLabel(t, scenarioId, "strategy") },
+    {
+      kind: "episode-scripts",
+      label: scenarioDocumentLabel(t, scenarioId, "episodeScripts"),
+      children: <EpisodeScriptsPanel projectId={projectId} />,
+    },
+  ];
+
+  const adTabs = isAdSeries
+    ? [
+        {
+          kind: "ad-product",
+          label: t.adProductBrief,
+          children: <ProductBriefPanel projectId={projectId} />,
+        },
+        {
+          kind: "ad-selling-points",
+          label: t.adSellingPoints,
+          children: <SellingPointsPanel projectId={projectId} />,
+        },
+        {
+          kind: "ad-concept",
+          label: t.adCampaignConcept,
+          children: <CampaignConceptBoard projectId={projectId} />,
+        },
+      ]
+    : [];
+
   return (
     <div className="space-y-6">
       <h1 className="text-lg font-semibold text-white">{t.script}</h1>
-      <WorkspaceTabs
-        projectId={projectId}
-        tabs={[
-          { kind: "skeleton", label: scenarioDocumentLabel(t, scenarioId, "skeleton") },
-          { kind: "strategy", label: scenarioDocumentLabel(t, scenarioId, "strategy") },
-          {
-            kind: "episode-scripts",
-            label: scenarioDocumentLabel(t, scenarioId, "episodeScripts"),
-            children: <EpisodeScriptsPanel projectId={projectId} />,
-          },
-        ]}
-      />
+      <WorkspaceTabs projectId={projectId} tabs={[...adTabs, ...baseTabs]} />
     </div>
   );
 }

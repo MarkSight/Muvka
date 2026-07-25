@@ -33,17 +33,19 @@ Any abbreviated examples later in this document describe intent only; issue the 
 |------|------|
 | 读取蓝图 | `read_project_state({ kind: "script_workspace", query: { kind: "skeleton" } })` |
 | 读取内容策略 | `read_project_state({ kind: "script_workspace", query: { kind: "strategy" } })` |
+| 读取分支图 | `read_project_state({ kind: "script_workspace", query: { kind: "branch_graph" } })` |
 | 读取已完成的片段 | `read_project_state({ kind: "script_episodes", query: { ids } })` |
 | 写入本片段 | `write_project_state({ kind: "script_episode", action: "upsert", data: { episode: number, name: "EPx: 标题", content: "正文" } })` |
 
 ## 执行流程
 
-1. 读取蓝图与内容策略；若已有上一段脚本 id，读取最后一段用于衔接空间位置与角色状态。
+1. 读取蓝图与内容策略；读取分支图确认本段所属路径、入口决策点和出口去向；若已有上一段脚本 id，读取最后一段用于衔接空间位置与角色状态。
 2. 从蓝图中**只提取当前任务段**的信息：所属关卡、主看点、玩法动作、结尾钩子、时长。**忽略其他段次**。
 3. 从策略中取本段的画面形态、信息密度、UI 策略与音效锚点。
-4. 在内部完成节拍切分与镜头设计，不单独输出规划说明。
-5. 严格调用一次 `write_project_state({ kind: "script_episode", action: "upsert", data: { episode: number, name: "EPx: 标题", content: "正文" } })` 写入。`episode` 必须等于本次任务指定的编号。
-6. 工具返回成功后立即停止；宿主会直接完成当前 Skill。禁止再次调用同一写工具，禁止在工具调用之外复述正文。工具返回错误时，修正后再重试。
+4. 从分支图中取本段的分支上下文：入口决策点、玩家选择文本、出口去向（下一个决策点或结局）。
+5. 在内部完成节拍切分与镜头设计，不单独输出规划说明。
+6. 严格调用一次 `write_project_state({ kind: "script_episode", action: "upsert", data: { episode: number, name: "EPx: 标题", content: "正文" } })` 写入。`episode` 必须等于本次任务指定的编号。
+7. 工具返回成功后立即停止；宿主会直接完成当前 Skill。禁止再次调用同一写工具，禁止在工具调用之外复述正文。工具返回错误时，修正后再重试。
 
 ## 约束
 
@@ -84,6 +86,9 @@ Any abbreviated examples later in this document describe intent only; issue the 
 ```
 # EP{N}: {片段标题}
 **所属关卡：** {…}
+**所属路径：** {path_id}
+**入口决策：** {decision_point_id} → 玩家选择了「{choice_label}」
+**出口去向：** {next_decision_id / ending_id}
 **主看点：** {单个}
 **画面形态：** {词表取值}
 **信息密度：** {高/中/低}
@@ -124,6 +129,7 @@ Any abbreviated examples later in this document describe intent only; issue the 
 - [ ] 高潮是前文铺垫的结算，无凭空新机制
 - [ ] 命名与蓝图一致，未跨关卡
 - [ ] 结尾有 ≥1.5 秒结果停留与钩子
+- [ ] 分支上下文完整（入口决策、选择文本、出口去向）
 
 ## 完成约束
 

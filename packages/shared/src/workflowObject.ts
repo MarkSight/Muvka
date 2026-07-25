@@ -373,6 +373,28 @@ export const CREATIVE_OBJECT_CAPABILITIES = [
     ["generate_media", "export", "review"],
     "tasks",
   ),
+  // game_video branching objects
+  objectCapability(
+    "decision_point",
+    "Decision point",
+    ["text", "image"],
+    ["generate_text", "edit", "review"],
+    "script",
+  ),
+  objectCapability(
+    "branch_path",
+    "Branch path",
+    ["text", "video"],
+    ["generate_text", "generate_media", "edit"],
+    "script",
+  ),
+  objectCapability(
+    "branch_graph",
+    "Branch graph",
+    ["document"],
+    ["generate_text", "edit", "review"],
+    "agent",
+  ),
 ] as const satisfies readonly CreativeObjectCapability[];
 
 export type CreativeObjectId = (typeof CREATIVE_OBJECT_CAPABILITIES)[number]["id"];

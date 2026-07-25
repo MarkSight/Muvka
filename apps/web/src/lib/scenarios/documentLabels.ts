@@ -12,7 +12,7 @@ import type { Dict } from "@/lib/i18n/dictionaries";
  * A scenario without an entry here keeps the base label, so comic_drama and
  * every admin-defined custom scenario are unaffected.
  */
-export type ScenarioDocumentSlot = "skeleton" | "strategy" | "episodeScripts";
+export type ScenarioDocumentSlot = "skeleton" | "strategy" | "episodeScripts" | "branchGraph";
 
 const SCENARIO_DOCUMENT_LABELS: Record<
   string,
@@ -31,7 +31,8 @@ const SCENARIO_DOCUMENT_LABELS: Record<
   game_video: {
     skeleton: "docGameBlueprint",
     strategy: "docGameContentStrategy",
-    episodeScripts: "docBeatScripts",
+    episodeScripts: "docPathScripts",
+    branchGraph: "docBranchStructure",
   },
 };
 

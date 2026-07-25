@@ -89,6 +89,16 @@ export function isKnownStageId(id: string): boolean {
  */
 export const scenarioStagePlugins: StagePluginCapability[] = [];
 
+// Register the branch_map stage for the game_video branching scenario.
+registerStagePlugin({
+  id: "branch_map",
+  labelKey: "branchMap",
+  icon: "git-branch",
+  defaultPanel: false,
+  renderMode: "builtin",
+  countKey: "scriptEpisodes",
+});
+
 /**
  * Register a plugin stage capability.
  * Returns false if the id is already registered (builtin or plugin).
