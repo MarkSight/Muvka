@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { GenerationState } from "./enums.js";
 
+/** Sentinel title stored when no title is provided; the client resolves it via i18n. */
+export const UNTITLED_NOVEL = "__untitled_novel__";
+
 export const NovelSchema = z.object({
   id: z.string(),
   projectId: z.string(),

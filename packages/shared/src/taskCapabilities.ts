@@ -235,6 +235,22 @@ const TASK_CAPABILITIES = {
     agentCreatable: true,
     legacyDrain: false,
   },
+  branch_design_generation: {
+    type: "branch_design_generation",
+    stage: "script",
+    availability: "public",
+    creatableEntrypoints: ["page_route", "agent_tool"],
+    agentCreatable: true,
+    legacyDrain: false,
+  },
+  branch_assembly: {
+    type: "branch_assembly",
+    stage: "production",
+    availability: "public",
+    creatableEntrypoints: ["page_route", "agent_tool"],
+    agentCreatable: true,
+    legacyDrain: false,
+  },
 } as const satisfies Record<TaskType, TaskCapability>;
 
 export function taskCapability(type: TaskType): TaskCapability {

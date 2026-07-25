@@ -42,6 +42,8 @@ export const TaskType = z.enum([
   // game_video scenario
   "level_generation",
   "gameplay_capture",
+  "branch_design_generation",
+  "branch_assembly",
 ]);
 export type TaskType = z.infer<typeof TaskType>;
 

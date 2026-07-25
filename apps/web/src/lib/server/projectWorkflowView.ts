@@ -24,6 +24,8 @@ export interface WorkflowObjectRuntimeView {
 export interface WorkflowNodeRuntimeView {
   id: string;
   label: string;
+  /** i18n key for builtin scenario node labels; undefined for custom scenarios. */
+  labelKey?: string;
   type: string;
   inputObjects: string[];
   outputObjects: string[];
@@ -94,6 +96,7 @@ export function readProjectWorkflowView(db: MarkArtLandDb, projectId: string): P
     return {
       id: node.id,
       label: node.label,
+      labelKey: `stageNode_${scenario.id}_${node.id}`,
       type: node.type,
       inputObjects: node.inputObjects,
       outputObjects: node.outputObjects,

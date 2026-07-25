@@ -197,7 +197,7 @@ export default function AssetsPage() {
       );
       invalidateTaskSubmissionQueries(queryClient, projectId, [["assets", projectId]]);
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
   const selectCandidate = useMutation({
@@ -207,7 +207,7 @@ export default function AssetsPage() {
       setOperationMessage(null);
       queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
   const typeLabels: Record<AssetType, string> = {

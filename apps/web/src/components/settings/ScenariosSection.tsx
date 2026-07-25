@@ -4,6 +4,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { api } from "@/lib/api";
 import { invalidateQuery } from "@/lib/client/queryInvalidation";
 import { useI18n } from "@/lib/i18n/provider";
+import type { Dict } from "@/lib/i18n/dictionaries";
 import { STAGE_CAPABILITIES } from "@/lib/scenarios/catalog";
 import {
   type ScenarioSummaryDto,
@@ -356,7 +357,7 @@ function ScenarioEditor({
       return null;
     }
     const nextDraft = { ...draft, ...parsed.value };
-    const validationError = validateWorkflowDraft(nextDraft);
+    const validationError = validateWorkflowDraft(nextDraft, t);
     if (validationError) {
       setLocalError(validationError);
       return null;
@@ -533,7 +534,7 @@ function ScenarioEditor({
       <div className="space-y-3 rounded-md border border-edge p-3">
         <div className="flex items-center justify-between">
           <span className="text-xs font-medium text-zinc-300">
-            {tr.scenarioWorkflowObjects ?? "Workflow objects"}
+            {tr.scenarioWorkflowObjects ?? t.scenarioWorkflowObjects}
           </span>
           <span className="text-[11px] text-zinc-500">
             {draft.objectGraph.objects.length} / {CREATIVE_OBJECT_CAPABILITIES.length}
@@ -560,32 +561,32 @@ function ScenarioEditor({
         </div>
 
         <WorkflowTextArea
-          label={tr.scenarioObjectRelations ?? "Object relations"}
+          label={tr.scenarioObjectRelations ?? t.scenarioObjectRelations}
           value={relationsText}
           onChange={setRelationsText}
           placeholder="project | lesson | owns"
         />
         <WorkflowTextArea
-          label={tr.scenarioStageNodes ?? "Workflow nodes"}
+          label={tr.scenarioStageNodes ?? t.scenarioStageNodes}
           value={nodesText}
           onChange={setNodesText}
           placeholder="lesson_video | generate | Lesson video | lesson,slide | video_track | generate_media |"
           rows={5}
         />
         <WorkflowTextArea
-          label={tr.scenarioStageEdges ?? "Workflow edges"}
+          label={tr.scenarioStageEdges ?? t.scenarioStageEdges}
           value={edgesText}
           onChange={setEdgesText}
           placeholder="lesson_script | lesson_video"
         />
         <WorkflowTextArea
-          label={tr.scenarioCapabilityBindings ?? "Capability bindings"}
+          label={tr.scenarioCapabilityBindings ?? t.scenarioCapabilityBindings}
           value={bindingsText}
           onChange={setBindingsText}
           placeholder="lesson_video | general_technique | video_generation | video"
         />
         <WorkflowTextArea
-          label={tr.scenarioReviewGates ?? "Review gates"}
+          label={tr.scenarioReviewGates ?? t.scenarioReviewGates}
           value={reviewGatesText}
           onChange={setReviewGatesText}
           placeholder="lesson_review | Lesson review | lesson,slide,video_track | delivery_asset"
@@ -823,23 +824,23 @@ function splitList(value: string): string[] {
     .filter(Boolean);
 }
 
-function validateWorkflowDraft(draft: ScenarioConfigUpdate): string | null {
-  if (findUnknownObjectIds(draft.objectGraph).length > 0) return "Unknown workflow object";
-  if (findBrokenObjectRelations(draft.objectGraph).length > 0) return "Broken object relation";
+function validateWorkflowDraft(draft: ScenarioConfigUpdate, t: Dict): string | null {
+  if (findUnknownObjectIds(draft.objectGraph).length > 0) return t.scenarioErrUnknownObject;
+  if (findBrokenObjectRelations(draft.objectGraph).length > 0) return t.scenarioErrBrokenRelation;
   if (
     findBrokenStageObjectReferences(draft.objectGraph, draft.stageGraph).length > 0 ||
     findBrokenStageEdges(draft.stageGraph).length > 0
   ) {
-    return "Broken workflow node";
+    return t.scenarioErrBrokenNode;
   }
   if (findBrokenCapabilityBindings(draft.stageGraph, draft.capabilityBindings).length > 0) {
-    return "Broken capability binding";
+    return t.scenarioErrBrokenBinding;
   }
   if (
     findBrokenReviewGateReferences(draft.objectGraph, draft.reviewGates).length > 0 ||
     findBrokenNodeReviewGateReferences(draft.stageGraph, draft.reviewGates).length > 0
   ) {
-    return "Broken review gate";
+    return t.scenarioErrBrokenGate;
   }
   return null;
 }

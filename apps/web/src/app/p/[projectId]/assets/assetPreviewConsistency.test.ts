@@ -182,7 +182,7 @@ describe("assets media preview consistency", () => {
 
   it("surfaces candidate selection and task submission failures", () => {
     expect(source).toContain("operationMessage");
-    expect(source).toContain("taskSubmissionErrorMessage(error, t.operationFailed)");
+    expect(source).toContain("taskSubmissionErrorMessage(error, t)");
     expect(source).toContain("summary.failures.map(failureMessage)");
   });
 });

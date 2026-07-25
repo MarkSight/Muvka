@@ -19,6 +19,7 @@ import {
 } from "@/lib/client/taskSubmission";
 import { estimateTextareaRows } from "@/lib/client/textareaRows";
 import { useI18n } from "@/lib/i18n/provider";
+import { UNTITLED_NOVEL } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
@@ -316,7 +317,7 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
     const setup = novel.setup ?? {};
     return (
       <div className="panel space-y-2 p-4 text-sm">
-        <Row label={t.novelTitle}>{novel.title}</Row>
+        <Row label={t.novelTitle}>{novel.title === UNTITLED_NOVEL ? t.untitledNovel : novel.title}</Row>
         <Row label={t.novelMode}>{novel.mode === "authored" ? t.authorNew : t.importExisting}</Row>
         {novel.mode === "authored" && (
           <>
@@ -502,7 +503,7 @@ function BibleSheet({
       setOperationMessage(null);
       onChanged();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const save = useMutation({
     mutationFn: () =>
@@ -522,7 +523,7 @@ function BibleSheet({
       setOperationMessage(null);
       onChanged();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
   if (!hasNovel) {
@@ -785,7 +786,7 @@ function ChaptersSheet({
       ]);
       onChanged();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const extend = useMutation({
     mutationFn: () =>
@@ -797,7 +798,7 @@ function ChaptersSheet({
       setOperationMessage(null);
       onChanged();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   // Fresh outline: the first step before any chapter can be written.
   const outline = useMutation({
@@ -810,7 +811,7 @@ function ChaptersSheet({
       setOperationMessage(null);
       onChanged();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const extract = useMutation({
     mutationFn: (chapterIds: string[]) =>
@@ -824,7 +825,7 @@ function ChaptersSheet({
       invalidateTaskSubmissionQueries(queryClient, projectId, [["events", projectId]]);
       onChanged();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const nextWritableId =
     chapters.find((chapter) => chapter.writeState === "idle" || chapter.writeState === "failed")

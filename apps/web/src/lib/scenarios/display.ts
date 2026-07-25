@@ -42,3 +42,18 @@ export function scenarioDisplayDescription(
 ): string {
   return (scenario.descriptionKey ? t[scenario.descriptionKey] : undefined) ?? scenario.description;
 }
+
+/**
+ * Resolve a localized label for a builtin stageGraph node.
+ * Convention: `stageNode_<scenarioId>_<nodeId>` maps to the i18n dictionary.
+ * Falls back to the raw config label for custom/overridden scenarios.
+ */
+export function stageNodeDisplayLabel(
+  scenarioId: string,
+  nodeId: string,
+  rawLabel: string,
+  t: Record<string, string | undefined>,
+): string {
+  const key = `stageNode_${scenarioId}_${nodeId}`;
+  return t[key] ?? rawLabel;
+}

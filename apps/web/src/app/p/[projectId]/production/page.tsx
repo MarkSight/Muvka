@@ -1,5 +1,7 @@
 "use client";
 
+import { ChannelVariantMatrix } from "@/components/ad/ChannelVariantMatrix";
+import { DeliveryChecklist } from "@/components/ad/DeliveryChecklist";
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
 import { AssetDerivedRows, type DerivedAssetPreviewItem } from "@/components/AssetDerivedRows";
 import { AssetMentionText } from "@/components/AssetMentionText";
@@ -141,6 +143,12 @@ export default function ProductionPage() {
     ),
   );
 
+  const project = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () => api<{ project: { projectType: string } }>(`/api/projects/${projectId}`),
+  });
+  const isAdSeries = project.data?.project.projectType === "ad_series";
+
   const episodes = useQuery({
     queryKey: ["episodes", projectId],
     queryFn: () => api<{ episodes: EpisodeSummary[] }>(`/api/projects/${projectId}/episodes`),
@@ -159,12 +167,18 @@ export default function ProductionPage() {
 
   // Ordered by the production pipeline: assets feed storyboard images, which
   // project into video tracks. The shooting plan is a free-form notes workspace
-  // and sits last.
+  // and sits last. Ad series adds channel variants and delivery tabs.
   const tabs = [
     { kind: "asset_list", label: t.assetList },
     { kind: "storyboard_table", label: t.storyboardTable },
     { kind: "video_tracks", label: t.videoTracks },
     { kind: "shooting_plan", label: t.shootingPlan },
+    ...(isAdSeries
+      ? [
+          { kind: "channel_variants", label: t.adChannelVariants },
+          { kind: "delivery", label: t.adDelivery },
+        ]
+      : []),
   ];
 
   // Detect any in-flight shooting_plan or storyboard streams. When the agent is
@@ -275,6 +289,8 @@ export default function ProductionPage() {
           {active === "video_tracks" && (
             <EpisodeTracksPanel projectId={projectId} episodeId={episodeId} />
           )}
+          {active === "channel_variants" && <ChannelVariantMatrix projectId={projectId} />}
+          {active === "delivery" && <DeliveryChecklist projectId={projectId} />}
         </>
       )}
     </div>
@@ -403,7 +419,7 @@ function EpisodeAssetsPanel({
       setOperationMessage(null);
       invalidate();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const generate = useMutation({
     mutationFn: (assetIds: string[]) =>
@@ -420,7 +436,7 @@ function EpisodeAssetsPanel({
         ["episode-assets", projectId, episodeId],
       ]);
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const generatePrompt = useMutation({
     mutationFn: (input: {
@@ -440,7 +456,7 @@ function EpisodeAssetsPanel({
         ["episode-assets", projectId, episodeId],
       ]);
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const runPrompt = async (kind: "asset" | "derived_asset", id: string, hasPrompt: boolean) => {
     if (!(await confirmRegenerate(hasPrompt, () => confirm(t.regenerateConfirm)))) return;
@@ -801,7 +817,7 @@ function EpisodeStoryboardTable({
       setOperationMessage(null);
       invalidate();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const generateImages = useMutation({
     mutationFn: (storyboardIds: string[]) =>
@@ -818,7 +834,7 @@ function EpisodeStoryboardTable({
         ["episode-storyboard-table", projectId, episodeId],
       ]);
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const generateAudio = useMutation({
     mutationFn: (storyboardIds: string[]) =>
@@ -835,7 +851,7 @@ function EpisodeStoryboardTable({
         ["episode-storyboard-table", projectId, episodeId],
       ]);
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const generatePrompt = useMutation({
     mutationFn: (row: StoryboardRow) =>
@@ -851,7 +867,7 @@ function EpisodeStoryboardTable({
         ["episode-storyboard-table", projectId, episodeId],
       ]);
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const runPrompt = async (row: StoryboardRow) => {
     if (!(await confirmRegenerate(!!row.visualPrompt.trim(), () => confirm(t.regenerateConfirm))))
@@ -1332,7 +1348,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
         ["episode-tracks", projectId, episodeId],
       ]);
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
   const generate = useMutation({
@@ -1350,7 +1366,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
         ["episode-tracks", projectId, episodeId],
       ]);
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
   const select = useMutation({
@@ -1363,7 +1379,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
       setOperationMessage(null);
       invalidate();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t.operationFailed)),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
   const tracks = data.data?.tracks ?? [];

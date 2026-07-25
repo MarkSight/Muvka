@@ -34,13 +34,19 @@ describe("task submission owner", () => {
   });
 
   it("maps common submission errors to visible messages", () => {
-    expect(taskSubmissionErrorMessage(new Error("model_not_configured"), "fallback")).toContain(
+    const t = {
+      errModelNotConfigured: "Model is not configured for this operation.",
+      errInvalidInput: "The request is missing required input.",
+      errNetwork: "Network error. Please retry.",
+      operationFailed: "Operation failed.",
+    } as never;
+    expect(taskSubmissionErrorMessage(new Error("model_not_configured"), t)).toContain(
       "Model is not configured",
     );
-    expect(taskSubmissionErrorMessage(new Error("invalid_input"), "fallback")).toContain(
+    expect(taskSubmissionErrorMessage(new Error("invalid_input"), t)).toContain(
       "missing required input",
     );
-    expect(taskSubmissionErrorMessage(new Error("Failed to fetch"), "fallback")).toContain(
+    expect(taskSubmissionErrorMessage(new Error("Failed to fetch"), t)).toContain(
       "Network error",
     );
   });
