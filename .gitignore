@@ -13,6 +13,10 @@ apps/desktop/web/
 *.log
 
 # Local assistant/tooling config
+.markgate/logs/
+.markgate/traces/
+.markgate/state/
+.markgate/runtime/
 .claude/
 .codex/
 .codex-bin/

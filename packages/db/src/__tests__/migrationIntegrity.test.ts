@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { createDb, ensureSecuritySchema, runMigrations } from "../index.js";
+import { createDb, ensureSecuritySchema, projects, runMigrations } from "../index.js";
 
 /**
  * 迁移完整性守护（20260706-schema压平与迁移基线化）。
@@ -17,7 +17,7 @@ import { createDb, ensureSecuritySchema, runMigrations } from "../index.js";
 const drizzleDir = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
 interface Journal {
-  entries: { idx: number; tag: string }[];
+  entries: { idx: number; tag: string; when: number }[];
 }
 
 function loadJournal(): Journal {
@@ -166,5 +166,105 @@ describe("migration integrity", () => {
       .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
       .get(baselineHash) as { hash: string } | undefined;
     expect(row?.hash).toBe(baselineHash);
+  });
+
+  it("regression: 14 条迁移的旧项目数据在当前版本仍可读取（2026-07-28-旧数据读取兼容回归）", () => {
+    const db = createDb(":memory:");
+    db.$client.exec(`
+      CREATE TABLE __drizzle_migrations (
+        id SERIAL PRIMARY KEY,
+        hash TEXT NOT NULL,
+        created_at NUMERIC
+      );
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        locale TEXT NOT NULL DEFAULT 'en',
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE projects (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        intro TEXT NOT NULL DEFAULT '',
+        project_type TEXT NOT NULL DEFAULT 'comic_drama',
+        art_style TEXT NOT NULL DEFAULT '',
+        director_style_id TEXT,
+        genre TEXT NOT NULL DEFAULT '',
+        episode_count INTEGER NOT NULL DEFAULT 60,
+        episode_duration_sec INTEGER NOT NULL DEFAULT 90,
+        video_ratio TEXT NOT NULL DEFAULT '9:16',
+        image_quality TEXT NOT NULL DEFAULT '720p',
+        default_text_model TEXT,
+        default_image_model TEXT,
+        default_video_model TEXT,
+        default_tts_model TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE agent_sessions (id TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY NOT NULL,
+        state TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE video_candidates (
+        id TEXT PRIMARY KEY NOT NULL,
+        state TEXT NOT NULL,
+        recover_after INTEGER
+      );
+      INSERT INTO users (id, name, password_hash, locale, created_at)
+        VALUES ('usr_legacy', 'legacy-owner', 'hash', 'zh-CN', 1);
+      INSERT INTO projects (
+        id, user_id, name, intro, project_type, art_style, genre,
+        episode_count, episode_duration_sec, video_ratio, image_quality,
+        created_at, updated_at
+      ) VALUES (
+        'prj_legacy', 'usr_legacy', '保留下来的旧项目', '旧数据简介',
+        'comic_drama', 'ink', 'fantasy', 12, 90, '9:16', '720p', 1, 2
+      );
+    `);
+
+    const journal = loadJournal();
+    const baselineWhen = journal.entries[0]!.when;
+    for (let i = 0; i < 14; i++) {
+      db.$client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(`legacy_hash_${i}`, baselineWhen - (14 - i) * 1000);
+    }
+
+    expect(() => runMigrations(db, drizzleDir)).not.toThrow();
+    expect(() => runMigrations(db, drizzleDir)).not.toThrow();
+
+    const project = db
+      .select()
+      .from(projects)
+      .all()
+      .find((row) => row.id === "prj_legacy");
+    expect(project).toMatchObject({
+      id: "prj_legacy",
+      userId: "usr_legacy",
+      name: "保留下来的旧项目",
+      intro: "旧数据简介",
+      deletedAt: 0,
+      purgeMediaKinds: [],
+    });
+
+    const requiredTables = [
+      "approval_events",
+      "auth_sessions",
+      "provider_file_references",
+      "provider_skill_references",
+      "scenario_configs",
+      "skill_routes",
+    ];
+    for (const table of requiredTables) {
+      expect(
+        db.$client
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+          .get(table),
+      ).toBeDefined();
+    }
   });
 });
