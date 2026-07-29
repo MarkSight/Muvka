@@ -7,6 +7,7 @@ describe("maintenance adapters", () => {
   it("documents every bypass with trigger, tables, action and settlement", () => {
     expect(MAINTENANCE_WRITE_CONTRACTS.map((row) => row.id)).toEqual([
       "legacy_rows",
+      "legacy_asset_session_media",
       "data_root_refs",
       "storyboard_repair",
       "project_purge",

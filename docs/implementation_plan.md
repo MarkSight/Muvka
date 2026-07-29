@@ -1,12 +1,10 @@
-# Windows 安装包打包方案
+# 本地浏览器运行方案
 
-本文件保留为工作区入口说明；当前生效设计见：
-
-- `docs/designs/2026-06-23-windows-installer-runtime-boundary-design.md`
+当前生效设计见 [浏览器运行时迁移设计](designs/2026-07-28-桌面壳轻量化迁移设计.md)。
 
 核心边界：
 
-- Web 资源必须来自 Next standalone 输出，不允许把 `apps/web/src`、测试、`.turbo`、`.next/cache` 或 pnpm store 打进安装包。
-- Windows 安装器必须允许选择安装目录和取消退出，卸载不得删除用户数据目录。
-- 安装版继续使用默认 `~/.markartland` 或用户显式设置的 `MARKARTLAND_DATA_DIR`，不得把数据目录改到安装目录。
-- 一键安装入口必须按镜像源顺序尝试依赖与 Electron 组件下载。
+- 一键入口构建 Next 生产服务，健康校验后只调用系统默认浏览器。
+- 服务仅监听 `127.0.0.1`；运行锁、日志和 Data Root 都由 `scripts/runtime-host.mjs` 统一管理。
+- 用户数据继续使用默认 `~/.markartland` 或显式的 `MARKARTLAND_DATA_DIR`，不得写入源码或安装目录。
+- 不下载、打包或运行浏览器内核、原生桌面壳或系统编译工具链。

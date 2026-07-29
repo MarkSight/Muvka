@@ -6,8 +6,6 @@ dist/
 .turbo/
 out/
 coverage/
-apps/desktop/release/
-apps/desktop/web/
 *.tsbuildinfo
 .DS_Store
 *.log

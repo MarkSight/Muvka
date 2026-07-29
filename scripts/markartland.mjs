@@ -1,49 +1,48 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { isManagedDocumentPath, mergeDocuments } from "./document-merge.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
+import { acquireRuntimeInstance, resolveRuntimeLayout, startRuntime, stopRuntime } from "./runtime-host.mjs";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const requireFromWeb = createRequire(join(ROOT_DIR, "apps", "web", "package.json"));
 const DEFAULT_PORT = process.env.MARKARTLAND_PORT ?? "4520";
 const BIOME_VERSION = "1.9.4";
+const SQLITE_PREBUILD_MIRROR = "https://npmmirror.com/mirrors/better-sqlite3";
 const INSTALL_REGISTRIES = [
   {
     name: "npmjs",
     registry: "https://registry.npmjs.org/",
-    electronMirror: "https://github.com/electron/electron/releases/download/",
   },
   {
     name: "aliyun",
     registry: "https://registry.npmmirror.com/",
-    electronMirror: "https://npmmirror.com/mirrors/electron/",
   },
   {
     name: "tsinghua",
     registry: "https://mirrors.tuna.tsinghua.edu.cn/npm/",
-    electronMirror: "https://mirrors.tuna.tsinghua.edu.cn/electron/",
   },
   {
     name: "tencent",
     registry: "https://mirrors.cloud.tencent.com/npm/",
-    electronMirror: "https://mirrors.cloud.tencent.com/electron/",
   },
 ];
 
 const MENU = [
   ["1", "安装或修复依赖", installWorkspace],
   ["2", "启动 Web 应用", startWeb],
-  ["3", "启动桌面应用", startDesktop],
+  ["3", "启动本地应用（默认浏览器）", startDesktop],
   ["4", "拉取最新 main", pullLatestMain],
   ["5", "提交当前工作到 main", submitAndMergePr],
-  ["6", "打包当前系统安装包", packageInstaller],
-  ["7", "执行集成/发布", releaseVersion],
-  ["8", "退出", null],
+  ["6", "执行集成/发布", releaseVersion],
+  ["7", "退出", null],
 ];
 
 function printMenu() {
@@ -61,12 +60,11 @@ Commands:
   menu                 Show the interactive double-click menu
   install              Install dependencies, refresh DB migrations, build
   start-web            Start the Web app at http://localhost:${DEFAULT_PORT}
-  start-desktop        Start the Web server and open Electron
+  start-desktop        Start the local runtime and open the system browser
   pull-main            Safely align local main with origin/main
   branch [topic]       Create a short-lived work branch from origin/main
   submit-merge [msg]   Commit, rebase latest origin/main, validate, PR, merge
                        If a rebase was just resolved, the same command resumes
-  package              Build the installer for the current OS
   release <tag>        Validate latest main and push a version tag
 
 Options:
@@ -158,10 +156,7 @@ export function registryEnv(registry = INSTALL_REGISTRIES[0], baseEnv = process.
   return {
     ...baseEnv,
     npm_config_registry: registry.registry,
-    ELECTRON_MIRROR: registry.electronMirror,
-    electron_mirror: registry.electronMirror,
-    ELECTRON_CUSTOM_DIR: "",
-    npm_config_electron_mirror: registry.electronMirror,
+    npm_config_better_sqlite3_binary_host_mirror: SQLITE_PREBUILD_MIRROR,
   };
 }
 
@@ -179,6 +174,42 @@ export function pnpmArgsWithInstallDefaults(args) {
     return args;
   }
   return [...args, "--config.confirmModulesPurge=false"];
+}
+
+export function sqlitePrebuildCommand({ resolveModule = requireFromWeb.resolve } = {}) {
+  const packageDir = dirname(resolveModule("better-sqlite3/package.json"));
+  return {
+    command: process.execPath,
+    args: [resolveModule("prebuild-install/bin.js", { paths: [packageDir] }), "--verbose"],
+    cwd: packageDir,
+  };
+}
+
+function installSqlitePrebuild() {
+  const plan = sqlitePrebuildCommand();
+  const result = run(plan.command, plan.args, {
+    cwd: plan.cwd,
+    env: registryEnv(),
+    allowFailure: true,
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      "Database prebuild download failed. The installer will not fall back to a local C++ build.",
+    );
+  }
+}
+
+export function hasRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
+  return existsSync(join(rootDir, "apps", "web", ".next", "BUILD_ID"));
+}
+
+function ensureRuntimeWebBuild() {
+  if (hasRuntimeWebBuild()) {
+    console.log("Reusing the existing production Web build.");
+    return;
+  }
+  console.log("Production Web build is missing; building it once before startup.");
+  pnpm(["--filter", "@markartland/web", "build"]);
 }
 
 function removeInstallPath(path) {
@@ -309,21 +340,6 @@ export function installShellExitCleanup(
   }
 }
 
-export async function shouldSkipWebStart({
-  port = DEFAULT_PORT,
-  fetchImpl = fetch,
-  log = console.log,
-} = {}) {
-  try {
-    const response = await fetchImpl(`http://127.0.0.1:${port}/api/auth/me`);
-    if (!response.ok) return false;
-    log(`Web app is already running at http://127.0.0.1:${port}`);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function git(args, options) {
   return run("git", args, options);
 }
@@ -342,110 +358,6 @@ function ensureDependencies() {
   if (!existsSync(resolve(ROOT_DIR, "node_modules"))) {
     throw new Error("Dependencies are missing. Choose option 1 first.");
   }
-}
-
-function electronExecutablePath(electronDir, platform = process.platform) {
-  if (platform === "win32") {
-    const exe = join(electronDir, "dist", "electron.exe");
-    return existsSync(exe) ? exe : null;
-  }
-  if (platform === "darwin") {
-    const exe = join(electronDir, "dist", "Electron.app", "Contents", "MacOS", "Electron");
-    return existsSync(exe) ? exe : null;
-  }
-  const exe = join(electronDir, "dist", "electron");
-  return existsSync(exe) ? exe : null;
-}
-
-export function electronInstallState(rootDir = ROOT_DIR, platform = process.platform) {
-  const electronDir = resolve(rootDir, "apps", "desktop", "node_modules", "electron");
-  const installScript = join(electronDir, "install.js");
-  const executable = electronExecutablePath(electronDir, platform);
-  return {
-    installed: existsSync(join(electronDir, "path.txt")) || !!executable,
-    executable,
-    installScript,
-  };
-}
-
-export function electronInstallEnv(baseEnv = process.env, platform = process.platform) {
-  if (platform !== "win32") return baseEnv;
-  const existing = baseEnv.NODE_OPTIONS ?? "";
-  if (existing.split(/\s+/).includes("--use-system-ca")) return baseEnv;
-  return {
-    ...baseEnv,
-    NODE_OPTIONS: [existing, "--use-system-ca"].filter(Boolean).join(" "),
-  };
-}
-
-function ensureElectronInstalled() {
-  const state = electronInstallState();
-  if (state.installed) return state;
-  if (!existsSync(state.installScript)) {
-    throw new Error(
-      "Electron package is incomplete (install.js missing). " +
-        "Choose option 1 to repair dependencies.",
-    );
-  }
-  console.log("Repairing Electron install...");
-  run(process.execPath, [state.installScript], {
-    cwd: dirname(state.installScript),
-    env: electronInstallEnv(),
-  });
-  const after = electronInstallState();
-  if (!after.installed) {
-    throw new Error(
-      "Electron failed to install correctly. Re-run option 1 to reinstall dependencies.",
-    );
-  }
-  return after;
-}
-
-function repairElectronInstall() {
-  if (electronInstallState().installed) return;
-
-  const electronDir = resolve(ROOT_DIR, "apps", "desktop", "node_modules", "electron");
-
-  // Step 1: Force reinstall — re-extracts packages from pnpm store
-  console.log("Electron is incomplete, forcing reinstall...");
-  pnpmWithRegistryFallback(["install", "--force"], { label: "Repair Electron (force)" });
-  if (electronInstallState().installed) {
-    console.log("Electron repaired successfully.");
-    return;
-  }
-
-  // Step 2: Delete corrupted electron from pnpm virtual store and retry
-  const pnpmDir = resolve(ROOT_DIR, "node_modules", ".pnpm");
-  if (existsSync(pnpmDir)) {
-    for (const entry of readdirSync(pnpmDir, { withFileTypes: true })) {
-      if (
-        entry.isDirectory() &&
-        entry.name.startsWith("electron@") &&
-        !entry.name.startsWith("electron-builder")
-      ) {
-        const pnpmElectronDir = resolve(pnpmDir, entry.name, "node_modules", "electron");
-        if (existsSync(pnpmElectronDir)) {
-          console.log(`Deleting corrupted electron from pnpm store (${entry.name})...`);
-          rmSync(pnpmElectronDir, { recursive: true, force: true });
-        }
-      }
-    }
-  }
-  if (existsSync(electronDir)) {
-    rmSync(electronDir, { recursive: true, force: true });
-  }
-
-  console.log("Reinstalling electron from scratch...");
-  pnpmWithRegistryFallback(["install", "--force"], { label: "Repair Electron (clean)" });
-  if (electronInstallState().installed) {
-    console.log("Electron repaired successfully.");
-    return;
-  }
-
-  throw new Error(
-    "Failed to repair Electron installation. " +
-      "Try deleting node_modules and running option 1 again.",
-  );
 }
 
 function currentBranch() {
@@ -544,73 +456,48 @@ async function askReleaseTag() {
 
 function installWorkspace() {
   requireCommand("node", "Install Node.js 20 or newer.");
-  pnpmWithRegistryFallback(["install"], { label: "Install dependencies" });
+  pnpmWithRegistryFallback(["install", "--ignore-scripts"], { label: "Install dependencies" });
+  installSqlitePrebuild();
   pnpm(["--filter", "@markartland/db", "generate"]);
   pnpm(["build"]);
-  if (!electronInstallState().installed) {
-    repairElectronInstall();
-  }
-  ensureElectronInstalled();
 }
 
 async function startWeb() {
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
-  if (await shouldSkipWebStart()) return;
-  // Run a production build + `next start`, never `next dev`. Dev mode compiles
-  // each route on demand (a ~0.7s stall the first time you open a page) and
-  // ships ~15 MB of unminified JS per page, which is what made navigating feel
-  // sluggish. A prod build is pre-compiled and minified (~130 KB/page), so
-  // pages open near-instantly. Turbo caches the build, so this only does real
-  // work on the first run or after source changes. Developers who want hot
-  // reload can still run `pnpm --filter @markartland/web dev` directly.
-  pnpm(["build"]);
-  if (await shouldSkipWebStart()) return;
-  pnpm(["--filter", "@markartland/web", "start"]);
-}
-
-function sleep(ms) {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
-}
-
-async function waitForWeb() {
-  const url = `http://127.0.0.1:${DEFAULT_PORT}/api/auth/me`;
-  for (let i = 0; i < 75; i += 1) {
-    try {
-      const response = await fetch(url);
-      if (response.ok) return;
-    } catch {
-      // Server is still starting.
-    }
-    await sleep(400);
-  }
-  throw new Error(`Web server did not become ready at http://127.0.0.1:${DEFAULT_PORT}`);
+  // Keep production navigation responsive without rebuilding unchanged sources.
+  // Developers who need hot reload can still run `pnpm --filter @markartland/web dev` directly.
+  ensureRuntimeWebBuild();
+  const runtime = await launchRuntime();
+  console.log(`Web app is ready at ${runtime.origin}`);
+  if (!runtime.child) return;
+  const cleanup = () => stopRuntime(runtime, "launcher_exit").finally(() => process.exit());
+  installShellExitCleanup(cleanup);
+  await new Promise((resolveDone) => runtime.child?.once("exit", resolveDone));
 }
 
 async function startDesktop() {
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
-  if (!electronInstallState().installed) {
-    repairElectronInstall();
-  }
-  ensureElectronInstalled();
-  // Build everything for production first (turbo-cached: only real work on the
-  // first run or after changes), then host it with `next start`. This is the
-  // fix for sluggish page switching — see startWeb for the full reasoning.
-  pnpm(["build"]);
-  const web = (await shouldSkipWebStart())
-    ? null
-    : spawnPnpm(["--filter", "@markartland/web", "start"]);
-  const stopWeb = () => {
-    terminateProcessTree(web);
-  };
-  installShellExitCleanup(stopWeb);
-  try {
-    await waitForWeb();
-    pnpm(["--filter", "@markartland/desktop", "dev"]);
-  } finally {
-    stopWeb();
-  }
+  ensureRuntimeWebBuild();
+  const runtime = await launchRuntime();
+  openSystemBrowser(runtime.origin);
+  if (!runtime.child) return;
+  const cleanup = () => stopRuntime(runtime, "launcher_exit").finally(() => process.exit());
+  installShellExitCleanup(cleanup);
+  await new Promise((resolveDone) => runtime.child.once("exit", resolveDone));
+}
+
+async function launchRuntime() {
+  const layout = resolveRuntimeLayout({ root: ROOT_DIR });
+  const instance = await acquireRuntimeInstance(layout, { port: Number(DEFAULT_PORT) });
+  return startRuntime(layout, instance);
+}
+
+export function openSystemBrowser(url, { platform = process.platform, spawnImpl = spawn } = {}) {
+  if (platform === "win32") return spawnImpl("cmd", ["/d", "/s", "/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true });
+  if (platform === "darwin") return spawnImpl("open", [url], { detached: true, stdio: "ignore" });
+  return spawnImpl("xdg-open", [url], { detached: true, stdio: "ignore" });
 }
 
 export function pullLatestMain({ rootDir = ROOT_DIR, log = console.log } = {}) {
@@ -954,62 +841,6 @@ After rebase finishes, choose option 5 again.`);
   pushPrAndMerge(branch);
 }
 
-function removePath(path) {
-  if (!existsSync(path)) return;
-  try {
-    rmSync(path, {
-      recursive: true,
-      force: true,
-      maxRetries: 3,
-      retryDelay: 300,
-    });
-    return;
-  } catch (error) {
-    const staleParent = resolve(ROOT_DIR, ".tmp", "stale-packaging");
-    mkdirSync(staleParent, { recursive: true });
-    const stalePath = join(staleParent, `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-    try {
-      renameSync(path, stalePath);
-      console.warn(`Moved undeletable packaging directory aside: ${stalePath}`);
-      return;
-    } catch {
-      throw error;
-    }
-  }
-}
-
-function packageInstaller() {
-  // 打包期 biome 自动修复后不要 git add（避免污染用户工作树）。
-  process.env.MARKARTLAND_NO_GIT = "true";
-
-  // 清理上一次打包残留：staging 的 web 运行时与 electron-builder 的 release 产物。
-  // removePath 在 Windows 上若目录被占用删不掉，会改名搬到 .tmp/stale-packaging，
-  // 不让残留阻塞本次打包。
-  removePath(resolve(ROOT_DIR, "apps", "desktop", "web"));
-  removePath(resolve(ROOT_DIR, "apps", "desktop", "release"));
-
-  requireCommand("node", "Install Node.js 20 or newer.");
-  ensureDependencies();
-  if (!electronInstallState().installed) {
-    repairElectronInstall();
-  }
-  ensureElectronInstalled();
-  validateWorkspace();
-
-  // web 运行时 staging 由 desktop 包的 package:mac / package:win 里的 `stage-web`
-  // （scripts/stage-desktop-web.mjs：pnpm deploy --prod + 同步 .next + 落地 next.config.mjs）
-  // 负责，保证打包用的 staging 与 main.ts 启动消费的 Resources/web 是同一条契约。
-  if (process.platform === "darwin") {
-    pnpm(["--filter", "@markartland/desktop", "package:mac"]);
-    return;
-  }
-  if (process.platform === "win32") {
-    pnpm(["--filter", "@markartland/desktop", "package:win"]);
-    return;
-  }
-  throw new Error("Installer packaging is only supported from macOS or Windows.");
-}
-
 async function releaseVersion(tagArg) {
   ensureGitAndGh();
   const tag = tagArg ?? (await askReleaseTag());
@@ -1056,7 +887,6 @@ async function main() {
   if (command === "pull-main") return pullLatestMain();
   if (command === "branch") return createWorkBranch(args[0]);
   if (command === "submit-merge") return submitAndMergePr(args.join(" ") || undefined);
-  if (command === "package") return packageInstaller();
   if (command === "release") return releaseVersion(args[0]);
   usage();
   throw new Error(`Unknown command: ${command}`);

@@ -273,6 +273,15 @@ export default function ProjectsPage() {
             </div>
           </header>
 
+          {me.isError && (
+            <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+              <div>{t.errNetwork}</div>
+              <button type="button" className="btn-ghost mt-2" onClick={() => void me.refetch()}>
+                {t.retry}
+              </button>
+            </div>
+          )}
+
           {showCreate && (
             <div className="panel space-y-3 p-4">
               <div className="space-y-1">

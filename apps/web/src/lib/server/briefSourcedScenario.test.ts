@@ -38,18 +38,24 @@ const BRIEF_SCENARIOS = [
     skeleton: "course-outline",
     strategy: "course-teaching-strategy",
     episode: "lesson-script",
+    planningNode: "series_plan",
+    scriptNode: "script_adapt",
   },
   {
     id: "ad_series",
     skeleton: "ad-campaign-blueprint",
     strategy: "ad-channel-strategy",
     episode: "ad-spot-script",
+    planningNode: undefined,
+    scriptNode: "spot_script",
   },
   {
     id: "game_video",
     skeleton: "game-video-blueprint",
     strategy: "game-content-strategy",
     episode: "gameplay-beat-script",
+    planningNode: "series_plan",
+    scriptNode: "script_adapt",
   },
 ] as const;
 
@@ -162,8 +168,10 @@ describe.each(BRIEF_SCENARIOS)("$id (brief-sourced)", (scenarioCase) => {
     expect(created.at(-1)?.payload).toMatchObject({
       target: "skeleton",
       skill: scenarioCase.skeleton,
-      workflowNodeId: "series_plan",
     });
+    expect((created.at(-1)?.payload as Record<string, unknown> | undefined)?.workflowNodeId).toBe(
+      scenarioCase.planningNode,
+    );
 
     // 2. Strategy, once the planning document exists.
     db.insert(scriptWorkspaces)
@@ -181,8 +189,10 @@ describe.each(BRIEF_SCENARIOS)("$id (brief-sourced)", (scenarioCase) => {
     expect(created.at(-1)?.payload).toMatchObject({
       target: "strategy",
       skill: scenarioCase.strategy,
-      workflowNodeId: "series_plan",
     });
+    expect((created.at(-1)?.payload as Record<string, unknown> | undefined)?.workflowNodeId).toBe(
+      scenarioCase.planningNode,
+    );
 
     // 3. First unit script.
     db.insert(scriptWorkspaces)
@@ -200,7 +210,7 @@ describe.each(BRIEF_SCENARIOS)("$id (brief-sourced)", (scenarioCase) => {
     expect(created.at(-1)?.payload).toMatchObject({
       target: "episode_script",
       skill: scenarioCase.episode,
-      workflowNodeId: "script_adapt",
+      workflowNodeId: scenarioCase.scriptNode,
     });
 
     // 4. Per-unit production plan — reuses the shared production skill and the

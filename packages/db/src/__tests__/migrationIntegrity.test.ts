@@ -211,8 +211,7 @@ describe("migration integrity", () => {
       );
       CREATE TABLE video_candidates (
         id TEXT PRIMARY KEY NOT NULL,
-        state TEXT NOT NULL,
-        recover_after INTEGER
+        state TEXT NOT NULL
       );
       INSERT INTO users (id, name, password_hash, locale, created_at)
         VALUES ('usr_legacy', 'legacy-owner', 'hash', 'zh-CN', 1);
@@ -250,6 +249,23 @@ describe("migration integrity", () => {
       deletedAt: 0,
       purgeMediaKinds: [],
     });
+
+    const candidateColumns = db.$client.prepare("PRAGMA table_info(video_candidates)").all() as {
+      name: string;
+    }[];
+    expect(candidateColumns.map((column) => column.name)).toEqual(
+      expect.arrayContaining([
+        "task_id",
+        "remote_provider_id",
+        "remote_model",
+        "remote_state",
+        "recovery_state",
+        "remote_submitted_at",
+        "last_polled_at",
+        "recover_after",
+        "input_fingerprint",
+      ]),
+    );
 
     const requiredTables = [
       "approval_events",

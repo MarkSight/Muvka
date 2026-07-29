@@ -2,6 +2,7 @@ import { join } from "node:path";
 import {
   createDb,
   projects,
+  mediaCandidates,
   runMigrations,
   scriptEpisodes,
   storyboardAssets,
@@ -189,6 +190,34 @@ describe("storyboard row maintenance", () => {
         order: 0,
       })
       .run();
+    db.insert(mediaCandidates)
+      .values([
+        {
+          id: "mcd_old",
+          projectId: "prj_1",
+          targetKind: "storyboard",
+          targetId: "sb_old",
+          mediaKind: "image",
+          filePath: "storage/images/recovered-old.png",
+          state: "succeeded",
+          selected: true,
+          createdAt: 30,
+          selectedAt: 30,
+        },
+        {
+          id: "mcd_new",
+          projectId: "prj_1",
+          targetKind: "storyboard",
+          targetId: "sb_new",
+          mediaKind: "image",
+          filePath: "storage/images/newer-selection.png",
+          state: "succeeded",
+          selected: true,
+          createdAt: 40,
+          selectedAt: 40,
+        },
+      ])
+      .run();
 
     const result = repairStoryboardRows(db);
 
@@ -203,7 +232,12 @@ describe("storyboard row maintenance", () => {
       .where(eq(storyboards.scriptEpisodeId, "sep_1"))
       .all();
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ id: "sb_new", visualPrompt: "新提示词" });
+    expect(rows[0]).toMatchObject({
+      id: "sb_new",
+      visualPrompt: "新提示词",
+      imagePath: "storage/images/newer-selection.png",
+      needsImageGeneration: false,
+    });
     // The legacy video_tracks.storyboardId pointer must be repointed onto the
     // surviving row, never left dangling at the deleted duplicate.
     expect(db.select({ storyboardId: videoTracks.storyboardId }).from(videoTracks).all()).toEqual([
@@ -212,6 +246,16 @@ describe("storyboard row maintenance", () => {
     expect(
       db.select().from(storyboardAssets).where(eq(storyboardAssets.storyboardId, "sb_old")).all(),
     ).toEqual([]);
+    expect(
+      db
+        .select({ id: mediaCandidates.id, targetId: mediaCandidates.targetId, selected: mediaCandidates.selected })
+        .from(mediaCandidates)
+        .where(eq(mediaCandidates.targetKind, "storyboard"))
+        .all(),
+    ).toEqual([
+      { id: "mcd_old", targetId: "sb_new", selected: false },
+      { id: "mcd_new", targetId: "sb_new", selected: true },
+    ]);
     expect(
       db
         .select()

@@ -1,0 +1,241 @@
+#!/usr/bin/env node
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const PRODUCT = "markartland";
+const VERSION = "0.2.20";
+const LOOPBACK = "127.0.0.1";
+const DEFAULT_PORT = 4520;
+const START_TIMEOUT_MS = 30_000;
+
+export function resolveRuntimeLayout({ root = ROOT, env = process.env, home = homedir() } = {}) {
+  const bootstrap = env.MARKARTLAND_BOOTSTRAP_CONFIG || join(home, ".markartland-bootstrap.json");
+  let configuredDataRoot = null;
+  try {
+    const parsed = JSON.parse(readFileSync(bootstrap, "utf8"));
+    configuredDataRoot =
+      typeof parsed.dataRoot === "string" && parsed.dataRoot.trim() ? parsed.dataRoot : null;
+  } catch {}
+  const dataRoot = resolve(
+    env.MARKARTLAND_DATA_DIR || configuredDataRoot || join(home, ".markartland"),
+  );
+  const webDir = resolve(env.MARKARTLAND_RUNTIME_WEB_DIR || join(root, "apps", "web"));
+  return {
+    root,
+    dataRoot,
+    webDir,
+    node: env.MARKARTLAND_RUNTIME_NODE || process.execPath,
+    nextBin: join(webDir, "node_modules", "next", "dist", "bin", "next"),
+    lockPath: join(dataRoot, "runtime-host.json"),
+    logPath: join(dataRoot, "logs", "runtime-host.log"),
+  };
+}
+
+export function decideNavigation(url, origin) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.origin === origin) return "app";
+    return ["http:", "https:", "mailto:"].includes(parsed.protocol) ? "external" : "deny";
+  } catch {
+    return "deny";
+  }
+}
+
+function readLock(layout) {
+  try {
+    const parsed = JSON.parse(readFileSync(layout.lockPath, "utf8"));
+    return parsed?.product === PRODUCT &&
+      typeof parsed.pid === "number" &&
+      typeof parsed.port === "number"
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function processExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function requestHealth(port, token, fetchImpl = fetch) {
+  try {
+    const response = await fetchImpl(`http://${LOOPBACK}:${port}/api/runtime/health`, {
+      headers: { "x-markartland-runtime-token": token },
+    });
+    if (!response.ok) return null;
+    const body = await response.json();
+    return body?.product === PRODUCT && body?.version === VERSION && body?.token === token
+      ? body
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function isPortAvailable(port) {
+  return new Promise((resolveAvailable) => {
+    const server = createServer();
+    server.once("error", () => resolveAvailable(false));
+    server.listen({ host: LOOPBACK, port }, () => server.close(() => resolveAvailable(true)));
+  });
+}
+
+async function choosePort(preferredPort) {
+  if (await isPortAvailable(preferredPort)) return preferredPort;
+  return new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen({ host: LOOPBACK, port: 0 }, () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : null;
+      server.close((error) => (error ? reject(error) : resolvePort(port)));
+    });
+  });
+}
+
+export async function acquireRuntimeInstance(
+  layout,
+  { port = DEFAULT_PORT, fetchImpl = fetch } = {},
+) {
+  mkdirSync(layout.dataRoot, { recursive: true });
+  const locked = readLock(layout);
+  if (locked && processExists(locked.pid)) {
+    if (await requestHealth(locked.port, locked.token, fetchImpl))
+      return { kind: "reused", ...locked };
+    throw new Error("Runtime lock belongs to a live process that does not prove product identity");
+  }
+  if (locked) rmSync(layout.lockPath, { force: true });
+  return {
+    kind: "new",
+    pid: null,
+    port: await choosePort(port),
+    token: randomBytes(24).toString("hex"),
+  };
+}
+
+function appendLog(layout, value) {
+  mkdirSync(dirname(layout.logPath), { recursive: true });
+  writeFileSync(layout.logPath, `${new Date().toISOString()} ${value}\n`, {
+    encoding: "utf8",
+    flag: "a",
+  });
+}
+
+export async function startRuntime(
+  layout,
+  instance,
+  { timeoutMs = START_TIMEOUT_MS, spawnImpl = spawn, fetchImpl = fetch } = {},
+) {
+  if (instance.kind === "reused")
+    return { ...instance, origin: `http://${LOOPBACK}:${instance.port}`, child: null };
+  if (!existsSync(layout.nextBin)) throw new Error(`Runtime resource missing: ${layout.nextBin}`);
+  const child = spawnImpl(
+    layout.node,
+    [layout.nextBin, "start", "-H", LOOPBACK, "-p", String(instance.port)],
+    {
+      cwd: layout.webDir,
+      env: {
+        ...process.env,
+        MARKARTLAND_DATA_DIR: layout.dataRoot,
+        MARKARTLAND_RUNTIME_TOKEN: instance.token,
+        MARKARTLAND_RUNTIME_VERSION: VERSION,
+        NODE_ENV: "production",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    },
+  );
+  let stderr = "";
+  child.stdout?.on("data", (chunk) => appendLog(layout, String(chunk).trim()));
+  child.stderr?.on("data", (chunk) => {
+    stderr = `${stderr}${String(chunk)}`.slice(-4000);
+    appendLog(layout, String(chunk).trim());
+  });
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (child.exitCode !== null)
+      throw new Error(`Runtime exited early: ${stderr || child.exitCode}`);
+    if (await requestHealth(instance.port, instance.token, fetchImpl)) {
+      const owned = {
+        product: PRODUCT,
+        version: VERSION,
+        pid: child.pid,
+        port: instance.port,
+        token: instance.token,
+        createdAt: Date.now(),
+      };
+      writeFileSync(layout.lockPath, JSON.stringify(owned), "utf8");
+      return {
+        kind: "owned",
+        ...owned,
+        origin: `http://${LOOPBACK}:${instance.port}`,
+        child,
+        logPath: layout.logPath,
+      };
+    }
+    await new Promise((resolveDone) => setTimeout(resolveDone, 250));
+  }
+  await stopRuntime(
+    { kind: "owned", pid: child.pid, child, lockPath: layout.lockPath },
+    "health_timeout",
+  );
+  throw new Error(
+    `Runtime health timed out; log: ${layout.logPath}; stderr: ${stderr.replaceAll(/token=[^\s]+/g, "token=[redacted]")}`,
+  );
+}
+
+export async function stopRuntime(instance, reason = "shutdown") {
+  if (instance.kind === "reused") return;
+  if (process.platform === "win32" && instance.pid) {
+    spawnSync("taskkill", ["/PID", String(instance.pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+  } else if (instance.child && !instance.child.killed) {
+    instance.child.kill("SIGTERM");
+  }
+  if (instance.lockPath) rmSync(instance.lockPath, { force: true });
+  return reason;
+}
+
+async function main() {
+  const layout = resolveRuntimeLayout();
+  if (process.argv[2] === "stop") {
+    const locked = readLock(layout);
+    if (!locked || !(await requestHealth(locked.port, locked.token))) {
+      if (locked) rmSync(layout.lockPath, { force: true });
+      return;
+    }
+    await stopRuntime({ kind: "owned", ...locked, lockPath: layout.lockPath }, "host_stop");
+    return;
+  }
+  if (process.argv[2] !== "start")
+    throw new Error("Usage: node scripts/runtime-host.mjs <start [port]|stop>");
+  const instance = await acquireRuntimeInstance(layout, {
+    port: Number(process.argv[3] || DEFAULT_PORT),
+  });
+  const runtime = await startRuntime(layout, instance);
+  console.log(`Runtime ready at http://${LOOPBACK}:${runtime.port}`);
+  const stop = () =>
+    stopRuntime({ ...runtime, lockPath: layout.lockPath }, "signal").finally(() => process.exit());
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  main().catch((error) => {
+    console.error(`Runtime startup failed: ${error.message}`);
+    process.exitCode = 1;
+  });

@@ -139,7 +139,16 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "apps/web/src/lib/server/agent.ts",
     ],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException, legacyException],
+    writeExceptions: [
+      purgeException,
+      legacyException,
+      {
+        kind: "maintenance",
+        path: "apps/web/src/lib/server/legacyAssetMediaRecovery.ts",
+        reason:
+          "Startup recovery restores only transcript-evidenced legacy asset images that still exist under Data Root.",
+      },
+    ],
     temporaryDirectWriters: [],
   },
   {

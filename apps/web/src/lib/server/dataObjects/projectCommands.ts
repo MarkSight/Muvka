@@ -45,7 +45,7 @@ export function createProject(db: MarkArtLandDb, context: OperationContext, inpu
     videoRatio: input.videoRatio ?? "16:9",
     imageQuality: input.imageQuality ?? "standard",
     deletedAt: 0,
-    purgeMediaKinds: "[]",
+    purgeMediaKinds: [],
     createdAt: timestamp,
     updatedAt: timestamp,
   };

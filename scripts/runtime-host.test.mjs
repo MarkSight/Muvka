@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  acquireRuntimeInstance,
+  decideNavigation,
+  resolveRuntimeLayout,
+} from "./runtime-host.mjs";
+
+test("runtime layout preserves Data Root precedence", () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
+  const home = join(root, "home");
+  const bootstrap = join(root, "bootstrap.json");
+  writeFileSync(bootstrap, JSON.stringify({ dataRoot: join(root, "bootstrap-data") }));
+  assert.equal(
+    resolveRuntimeLayout({ root, home, env: { MARKARTLAND_BOOTSTRAP_CONFIG: bootstrap } }).dataRoot,
+    join(root, "bootstrap-data"),
+  );
+  assert.equal(
+    resolveRuntimeLayout({
+      root,
+      home,
+      env: {
+        MARKARTLAND_BOOTSTRAP_CONFIG: bootstrap,
+        MARKARTLAND_DATA_DIR: join(root, "env-data"),
+      },
+    }).dataRoot,
+    join(root, "env-data"),
+  );
+});
+
+test("navigation keeps only the exact origin in-app", () => {
+  const origin = "http://127.0.0.1:4520";
+  assert.equal(decideNavigation(`${origin}/p/one`, origin), "app");
+  assert.equal(decideNavigation("https://example.test", origin), "external");
+  assert.equal(decideNavigation("mailto:test@example.test", origin), "external");
+  assert.equal(decideNavigation("http://localhost:4520", origin), "external");
+  assert.equal(decideNavigation("file:///secret", origin), "deny");
+  assert.equal(decideNavigation("not a url", origin), "deny");
+});
+
+
+test("runtime host reuses only a lock that proves product identity", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
+  const dataRoot = join(root, "data");
+  mkdirSync(dataRoot);
+  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+  writeFileSync(
+    layout.lockPath,
+    JSON.stringify({ product: "markartland", pid: process.pid, port: 4567, token: "trusted" }),
+  );
+  const reused = await acquireRuntimeInstance(layout, {
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({ product: "markartland", version: "0.2.20", token: "trusted" }),
+        { status: 200 },
+      ),
+  });
+  assert.equal(reused.kind, "reused");
+  writeFileSync(
+    layout.lockPath,
+    JSON.stringify({ product: "markartland", pid: process.pid, port: 4567, token: "wrong" }),
+  );
+  await assert.rejects(
+    () =>
+      acquireRuntimeInstance(layout, {
+        fetchImpl: async () => new Response("no", { status: 403 }),
+      }),
+    /does not prove product identity/,
+  );
+});
+
+test("runtime host selects a dynamic loopback port without touching an unrelated listener", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
+  const dataRoot = join(root, "data");
+  mkdirSync(dataRoot);
+  const listener = createServer();
+  await new Promise((resolveReady) => listener.listen(0, "127.0.0.1", resolveReady));
+  const occupied = listener.address().port;
+  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+  const instance = await acquireRuntimeInstance(layout, { port: occupied });
+  assert.equal(instance.kind, "new");
+  assert.notEqual(instance.port, occupied);
+  assert.equal(listener.listening, true);
+  await new Promise((resolveDone) => listener.close(resolveDone));
+});

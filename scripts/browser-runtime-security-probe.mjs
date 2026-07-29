@@ -1,26 +1,24 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const webDir = resolve(process.argv[2] ?? join(root, "apps", "desktop", "web"));
+const webDir = resolve(process.argv[2] ?? join(root, "apps", "web"));
 const port = Number(process.env.MARKARTLAND_SECURITY_PROBE_PORT ?? 4537);
 const origin = `http://127.0.0.1:${port}`;
 const dataDir = mkdtempSync(join(tmpdir(), "markartland-security-probe-"));
-const require = createRequire(import.meta.url);
-const electronBinary = require(join(root, "apps", "desktop", "node_modules", "electron"));
-const nextEntry = join(webDir, "node_modules", "next", "dist", "bin", "next");
+const runtimeHost = join(root, "scripts", "runtime-host.mjs");
 
-const server = spawn(electronBinary, [nextEntry, "start", "-H", "127.0.0.1", "-p", String(port)], {
+const server = spawn(process.execPath, [runtimeHost, "start", String(port)], {
   cwd: webDir,
   env: {
     ...process.env,
-    ELECTRON_RUN_AS_NODE: "1",
     MARKARTLAND_DATA_DIR: dataDir,
+    MARKARTLAND_RUNTIME_WEB_DIR: webDir,
+    MARKARTLAND_RUNTIME_NODE: process.execPath,
     NODE_ENV: "production",
   },
   stdio: ["ignore", "pipe", "pipe"],
@@ -40,6 +38,7 @@ try {
   const loginPage = await fetch(`${origin}/login`);
   assert(loginPage.status === 200, `login page status ${loginPage.status}`);
   assertHeaders(loginPage.headers);
+  assertHydratableScriptPolicy(await loginPage.text(), loginPage.headers);
 
   const forgedHost = await rawJsonRequest("/api/auth/login", {
     Host: "attacker.invalid",
@@ -90,8 +89,14 @@ try {
     "SVG lacks active-content isolation policy",
   );
 
-  console.log("desktop security probe: PASS");
+  console.log("browser runtime security probe: PASS");
 } finally {
+  spawnSync(process.execPath, [runtimeHost, "stop"], {
+    cwd: webDir,
+    env: { ...process.env, MARKARTLAND_DATA_DIR: dataDir, MARKARTLAND_RUNTIME_WEB_DIR: webDir },
+    stdio: "ignore",
+    windowsHide: true,
+  });
   server.kill("SIGTERM");
   await Promise.race([
     new Promise((resolveDone) => server.once("exit", resolveDone)),
@@ -121,6 +126,22 @@ function assertHeaders(headers) {
   const csp = headers.get("content-security-policy") ?? "";
   assert(csp.includes("frame-ancestors 'none'"), "CSP frame-ancestors missing");
   assert(csp.includes("object-src 'none'"), "CSP object-src missing");
+}
+
+function assertHydratableScriptPolicy(html, headers) {
+  const csp = headers.get("content-security-policy") ?? "";
+  const scripts = [...html.matchAll(/<script\b[^>]*>/gi)];
+  assert(scripts.length > 0, "login page has no application scripts");
+
+  // `strict-dynamic` ignores the `self` source once a nonce is present. Next's
+  // production external bundles are not nonced, so allowing that combination
+  // would turn the server-rendered page into an inert, non-hydrated UI.
+  if (csp.includes("'strict-dynamic'")) {
+    assert(
+      scripts.every(([tag]) => /\bnonce=["'][^"']+["']/i.test(tag)),
+      "strict-dynamic blocks nonce-less Next application scripts",
+    );
+  }
 }
 
 function assertLoopbackListener() {

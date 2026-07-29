@@ -67,7 +67,10 @@ export const projects = sqliteTable(
     videoRatio: text("video_ratio").notNull().default(DEFAULT_VIDEO_RATIO),
     imageQuality: text("image_quality").notNull().default(DEFAULT_RESOLUTION),
     deletedAt: integer("deleted_at").notNull().default(0),
-    purgeMediaKinds: text("purge_media_kinds").notNull().default("[]"),
+    purgeMediaKinds: text("purge_media_kinds", { mode: "json" })
+      .$type<Array<"image" | "video" | "audio">>()
+      .notNull()
+      .default([]),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },

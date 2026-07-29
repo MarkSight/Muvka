@@ -103,7 +103,7 @@ export function moveProjectToTrash(
   db.update(projects)
     .set({
       deletedAt: timestamp,
-      purgeMediaKinds: JSON.stringify(normalizeMediaKinds(purgeMediaKinds)),
+      purgeMediaKinds: normalizeMediaKinds(purgeMediaKinds),
       updatedAt: timestamp,
     })
     .where(and(eq(projects.id, projectId), eq(projects.deletedAt, 0)))
@@ -114,7 +114,7 @@ export function moveProjectToTrash(
 
 export function restoreProject(db: MarkArtLandDb, projectId: string): { ok: true } {
   db.update(projects)
-    .set({ deletedAt: 0, purgeMediaKinds: "[]", updatedAt: now() })
+    .set({ deletedAt: 0, purgeMediaKinds: [], updatedAt: now() })
     .where(eq(projects.id, projectId))
     .run();
   console.info("[project-deletion] restored", { projectId });
@@ -316,7 +316,8 @@ function normalizeMediaKinds(values: ProjectMediaKind[]): ProjectMediaKind[] {
   return MEDIA_KINDS.filter((kind) => values.includes(kind));
 }
 
-function parseStoredMediaKinds(value: string | undefined): ProjectMediaKind[] {
+function parseStoredMediaKinds(value: ProjectMediaKind[] | string | undefined): ProjectMediaKind[] {
+  if (Array.isArray(value)) return value.filter(isMediaKind);
   if (!value) return [];
   try {
     const parsed = JSON.parse(value) as unknown;

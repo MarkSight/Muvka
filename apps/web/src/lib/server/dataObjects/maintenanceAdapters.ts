@@ -1,6 +1,7 @@
 import type { MarkArtLandDb } from "@markartland/db";
 import { projects } from "@markartland/db";
 import { reconcileProjectAssets } from "../assetReconcile";
+import { recoverLegacyAssetMediaFromSessionSnapshots } from "../legacyAssetMediaRecovery";
 import { ensureMediaCandidatesBackfilled } from "../mediaCandidates";
 import { ensureStoryboardRowsRepaired } from "../storyboardsMaintenance";
 
@@ -23,6 +24,14 @@ export const MAINTENANCE_WRITE_CONTRACTS: readonly MaintenanceWriteContract[] = 
     settlement: "idempotent once legacy rows and missing joins no longer exist",
   },
   {
+    id: "legacy_asset_session_media",
+    path: "apps/web/src/lib/server/legacyAssetMediaRecovery.ts",
+    trigger: "startup_once",
+    tables: ["agentSessions", "assets"],
+    action: "restore missing asset image paths from exact durable session snapshots",
+    settlement: "idempotent once every evidenced existing image path is restored or no evidence exists",
+  },
+  {
     id: "data_root_refs",
     path: "apps/web/src/lib/server/storageMigration.ts",
     trigger: "startup_once",
@@ -34,9 +43,9 @@ export const MAINTENANCE_WRITE_CONTRACTS: readonly MaintenanceWriteContract[] = 
     id: "storyboard_repair",
     path: "apps/web/src/lib/server/storyboardsMaintenance.ts",
     trigger: "startup_once",
-    tables: ["storyboards", "videoTracks"],
-    action: "merge duplicate storyboard rows and rewire normalized relations",
-    settlement: "idempotent once duplicate logical keys and dangling pointers are absent",
+    tables: ["storyboards", "videoTracks", "mediaCandidates"],
+    action: "merge duplicate storyboard rows and rewire normalized relations plus media candidate targets",
+    settlement: "idempotent once duplicate logical keys and dangling pointers or candidate targets are absent",
   },
   {
     id: "project_purge",
@@ -57,6 +66,7 @@ export const MAINTENANCE_WRITE_CONTRACTS: readonly MaintenanceWriteContract[] = 
 ];
 
 export function runStartupDataRepairs(db: MarkArtLandDb): void {
+  recoverLegacyAssetMediaFromSessionSnapshots(db);
   ensureStoryboardRowsRepaired(db);
   ensureMediaCandidatesBackfilled(db);
   for (const project of db.select({ id: projects.id }).from(projects).all())

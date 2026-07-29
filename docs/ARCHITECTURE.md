@@ -14,7 +14,6 @@ MarkArtLand 是一个本地优先、缓存优先的 AI 漫剧创作智能体工�
 
 ```text
 apps/
-  desktop/        Electron 桌面壳、主进程、IPC 和打包
   web/            Next.js 界面、工作区和中英日国际化
 packages/
   shared/         跨模块 Zod 领域 schema 与类型
@@ -268,7 +267,7 @@ Agent 在 Skill 通过存在性、启用状态、递归深度和工具契约校�
 
 ## UI 与桌面
 
-Next.js 应用运行在 Electron 中，主要工作区包括：
+Next.js 应用由本地服务宿主运行，健康检查通过后由系统默认浏览器访问同一回环 origin，主要工作区包括：
 
 - 小说和章节事件；
 - 剧本：故事骨架、改编策略和分集剧本；
@@ -291,5 +290,5 @@ Next.js 应用运行在 Electron 中，主要工作区包括：
 
 - Agent stream 和 worker pipeline 使用 mock compatible endpoint 与临时数据目录做 E2E，不消耗真实额度。
 - 结构化任务验证正常结束、无限流、无结束标记、非法 JSON、提前闭合、取消、断网、5xx、输出超限和部分恢复。
-- 修改 web 后重建桌面产物，并在 Electron 验证停止、切模型、恢复和缓存观测。
+- 修改 web 后重建生产运行时，并在系统浏览器入口验证停止、切模型、恢复和缓存观测。
 - build/typecheck 只能证明静态完整性，不能替代运行时分支验证。

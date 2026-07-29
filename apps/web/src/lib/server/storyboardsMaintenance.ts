@@ -1,6 +1,7 @@
 import {
   type MarkArtLandDb,
   storyboardAssets,
+  mediaCandidates,
   storyboards,
   videoTrackReferences,
   videoTrackStoryboards,
@@ -188,6 +189,7 @@ export function repairStoryboardRows(db: MarkArtLandDb): {
       .set({ storyboardId: to })
       .where(eq(videoTracks.storyboardId, from))
       .run();
+    reparentStoryboardMediaCandidates(db, from, to);
   }
 
   db.delete(storyboardAssets).where(inArray(storyboardAssets.storyboardId, duplicateIds)).run();
@@ -198,6 +200,86 @@ export function repairStoryboardRows(db: MarkArtLandDb): {
   db.delete(storyboards).where(inArray(storyboards.id, duplicateIds)).run();
 
   return { repairedPrompts, removedDuplicates: duplicateIds.length, canonicalizedReferences };
+}
+
+/**
+ * `media_candidates.target_id` is a soft reference. Legacy duplicate repair
+ * used to delete its storyboard target without moving that reference, leaving
+ * a perfectly valid file invisible to every current storyboard query.
+ *
+ * This mutation is idempotent: a second run sees no duplicate source IDs. If
+ * two legacy rows both had a selected candidate for the same media kind, retain
+ * the latest explicit selection and make the surviving storyboard mirror it.
+ */
+function reparentStoryboardMediaCandidates(db: MarkArtLandDb, from: string, to: string): void {
+  const sourceCandidates = db
+    .select()
+    .from(mediaCandidates)
+    .where(and(eq(mediaCandidates.targetKind, "storyboard"), eq(mediaCandidates.targetId, from)))
+    .all();
+  if (sourceCandidates.length === 0) return;
+
+  const projectId = sourceCandidates[0]!.projectId;
+  db.update(mediaCandidates)
+    .set({ targetId: to })
+    .where(
+      and(
+        eq(mediaCandidates.projectId, projectId),
+        eq(mediaCandidates.targetKind, "storyboard"),
+        eq(mediaCandidates.targetId, from),
+      ),
+    )
+    .run();
+
+  const candidates = db
+    .select()
+    .from(mediaCandidates)
+    .where(
+      and(
+        eq(mediaCandidates.projectId, projectId),
+        eq(mediaCandidates.targetKind, "storyboard"),
+        eq(mediaCandidates.targetId, to),
+      ),
+    )
+    .all();
+  for (const mediaKind of ["image", "audio"] as const) {
+    const selected = candidates
+      .filter((candidate) => candidate.mediaKind === mediaKind && candidate.selected && candidate.filePath)
+      .sort(
+        (a, b) =>
+          (b.selectedAt ?? b.createdAt) - (a.selectedAt ?? a.createdAt) ||
+          b.createdAt - a.createdAt,
+      )[0];
+    if (!selected?.filePath) continue;
+
+    db.update(mediaCandidates)
+      .set({ selected: false })
+      .where(
+        and(
+          eq(mediaCandidates.projectId, projectId),
+          eq(mediaCandidates.targetKind, "storyboard"),
+          eq(mediaCandidates.targetId, to),
+          eq(mediaCandidates.mediaKind, mediaKind),
+        ),
+      )
+      .run();
+    db.update(mediaCandidates)
+      .set({ selected: true, selectedAt: selected.selectedAt ?? selected.createdAt })
+      .where(eq(mediaCandidates.id, selected.id))
+      .run();
+
+    if (mediaKind === "image") {
+      db.update(storyboards)
+        .set({ imagePath: selected.filePath, needsImageGeneration: false, updatedAt: selected.selectedAt ?? selected.createdAt })
+        .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, to)))
+        .run();
+    } else {
+      db.update(storyboards)
+        .set({ audioPath: selected.filePath, updatedAt: selected.selectedAt ?? selected.createdAt })
+        .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, to)))
+        .run();
+    }
+  }
 }
 
 export function ensureStoryboardRowsRepaired(db: MarkArtLandDb): void {

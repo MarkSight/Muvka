@@ -9,15 +9,15 @@ test("security owners are wired into live request, agent, storage and packaged p
   const agent = read("apps/web/src/lib/server/agent.ts");
   const providerRoute = read("apps/web/src/app/api/providers/[providerId]/route.ts");
   const systemConfigOwner = read("apps/web/src/lib/server/dataObjects/systemConfigCommands.ts");
-  const stage = read("scripts/stage-desktop-web.mjs");
+  const runtimeHost = read("scripts/runtime-host.mjs");
 
   assert.match(middleware, /validateMutationMetadata/);
   assert.match(agent, /createApprovalContext/);
   assert.match(agent, /executeApprovedTool/);
   assert.match(providerRoute, /upsertProviderConfig/);
   assert.match(systemConfigOwner, /sealProviderInputValues/);
-  assert.match(stage, /securityHeadersConfig/);
-  assert.match(stage, /"-H",\s*"127\.0\.0\.1"|securityHeadersConfig/);
+  assert.match(runtimeHost, /LOOPBACK = "127\.0\.0\.1"/);
+  assert.match(runtimeHost, /MARKARTLAND_RUNTIME_TOKEN/);
 });
 
 test("bounded media paths contain no whole-response or unchecked base64 buffering", () => {
@@ -56,8 +56,8 @@ test("negative security fixtures cover trust boundaries and replay", () => {
     "apps/web/src/lib/server/resourceBudget.test.ts",
     "apps/web/src/lib/server/approvalHost.test.ts",
     "apps/web/src/lib/server/secrets.test.ts",
-    "apps/desktop/src/navigationPolicy.test.ts",
-    "apps/desktop/src/serverCommand.test.ts",
+    "scripts/runtime-host.test.mjs",
+    "apps/web/src/app/api/runtime/health/route.ts",
   ];
   for (const path of fixtures) assert.ok(read(path).length > 100, `${path} is missing`);
 });

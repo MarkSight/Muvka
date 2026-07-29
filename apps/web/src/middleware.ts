@@ -2,9 +2,9 @@ import { validateMutationMetadata } from "@/lib/server/requestSecurity";
 import { type NextRequest, NextResponse } from "next/server";
 
 /**
- * Per-request CSP nonce. Next.js App Router reads `x-nonce` from the forwarded
- * request headers and applies it to framework-injected inline <script> tags,
- * allowing us to drop 'unsafe-inline' from script-src entirely.
+ * Per-request CSP nonce. Next.js App Router reads the forwarded CSP header and
+ * applies its nonce to framework-injected inline and external <script> tags,
+ * allowing us to keep 'strict-dynamic' without 'unsafe-inline'.
  */
 function generateNonce(): string {
   const bytes = new Uint8Array(16);
@@ -35,11 +35,13 @@ export function middleware(request: NextRequest) {
   }
 
   const nonce = generateNonce();
+  const csp = buildCsp(nonce);
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("content-security-policy", csp);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
-  response.headers.set("Content-Security-Policy", buildCsp(nonce));
+  response.headers.set("Content-Security-Policy", csp);
   return response;
 }
 

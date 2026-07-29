@@ -7,8 +7,6 @@ import test from "node:test";
 
 import {
   cleanupStaleInstallArtifacts,
-  electronInstallEnv,
-  electronInstallState,
   installShellExitCleanup,
   isRegistryNetworkFailure,
   pnpmArgsWithInstallDefaults,
@@ -18,15 +16,12 @@ import {
   quarantineIncompleteNodeModules,
   registryEnv,
   resolvePnpmCommand,
-  shouldSkipWebStart,
+  hasRuntimeWebBuild,
+  sqlitePrebuildCommand,
   terminateProcessTree,
 } from "./markartland.mjs";
+import { openSystemBrowser } from "./markartland.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
-import {
-  electronBin,
-  electronSpawnOptions,
-  shouldSuppressElectronStderrLine,
-} from "./run-electron.mjs";
 
 test("uses pnpm.cmd on Windows when only the command shim is available", () => {
   const result = resolvePnpmCommand(["test"], {
@@ -72,82 +67,35 @@ test("keeps direct process execution on macOS and Linux", () => {
   assert.deepEqual(result, ["pnpm", ["test"], { shell: false }]);
 });
 
-test("detects missing Electron install marker", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-electron-"));
-  const electronDir = join(rootDir, "apps", "desktop", "node_modules", "electron");
-  await mkdir(electronDir, { recursive: true });
-  await writeFile(join(electronDir, "install.js"), "");
-
-  assert.deepEqual(electronInstallState(rootDir), {
-    installed: false,
-    executable: null,
-    installScript: join(electronDir, "install.js"),
+test("opens the browser with the native platform handoff", () => {
+  const calls = [];
+  const spawnImpl = (command, args, options) => {
+    calls.push({ command, args, options });
+    return {};
+  };
+  openSystemBrowser("http://127.0.0.1:4520", { platform: "win32", spawnImpl });
+  assert.deepEqual(calls[0], {
+    command: "cmd",
+    args: ["/d", "/s", "/c", "start", "", "http://127.0.0.1:4520"],
+    options: { detached: true, stdio: "ignore", windowsHide: true },
   });
 });
 
-test("treats extracted Electron executable as installed even when path.txt is missing", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-electron-exe-"));
-  const electronDir = join(rootDir, "apps", "desktop", "node_modules", "electron");
-  const executable = join(electronDir, "dist", "electron.exe");
-  await mkdir(join(electronDir, "dist"), { recursive: true });
-  await writeFile(join(electronDir, "install.js"), "");
-  await writeFile(executable, "");
-
-  assert.deepEqual(electronInstallState(rootDir, "win32"), {
-    installed: true,
-    executable,
-    installScript: join(electronDir, "install.js"),
-  });
-});
-
-test("suppresses the known macOS Electron IMK wakeup warning only on darwin", () => {
-  const line =
-    "2026-06-16 18:55:05.076 Electron[41210:24048142] error messaging the mach port for IMKCFRunLoopWakeUpReliable";
-
-  assert.equal(shouldSuppressElectronStderrLine(line, "darwin"), true);
-  assert.equal(shouldSuppressElectronStderrLine(line, "win32"), false);
-  assert.equal(shouldSuppressElectronStderrLine("real electron failure", "darwin"), false);
-});
-
-test("resolves Electron from the invoking package directory", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-run-electron-"));
-  const desktopDir = join(rootDir, "apps", "desktop");
-  const electronDir = join(desktopDir, "node_modules", "electron");
-  await mkdir(electronDir, { recursive: true });
-  await writeFile(join(electronDir, "index.js"), "module.exports = '/fake/electron';\n");
-
-  assert.equal(electronBin(desktopDir), "/fake/electron");
-});
-
-test("runs Electron from the invoking package directory", () => {
-  assert.deepEqual(electronSpawnOptions("/repo/apps/desktop", { MARKARTLAND: "1" }), {
-    cwd: "/repo/apps/desktop",
-    env: { MARKARTLAND: "1" },
-    stdio: ["inherit", "inherit", "pipe"],
-  });
-});
-
-test("adds system CA support when repairing Electron on Windows", () => {
-  const env = electronInstallEnv({ NODE_OPTIONS: "--max-old-space-size=4096" }, "win32");
-
-  assert.match(env.NODE_OPTIONS, /--max-old-space-size=4096/);
-  assert.match(env.NODE_OPTIONS, /--use-system-ca/);
-});
-
-test("uses paired npm and Electron mirrors for dependency install fallback", () => {
+test("uses the configured npm mirror for dependency install fallback", () => {
   const env = registryEnv(
     {
       name: "mirror",
       registry: "https://registry.example.test/",
-      electronMirror: "https://electron.example.test/",
     },
     { NODE_ENV: "test" },
   );
 
   assert.equal(env.NODE_ENV, "test");
   assert.equal(env.npm_config_registry, "https://registry.example.test/");
-  assert.equal(env.ELECTRON_MIRROR, "https://electron.example.test/");
-  assert.equal(env.npm_config_electron_mirror, "https://electron.example.test/");
+  assert.equal(
+    env.npm_config_better_sqlite3_binary_host_mirror,
+    "https://npmmirror.com/mirrors/better-sqlite3",
+  );
 });
 
 test("adds non-interactive pnpm install purge confirmation default", () => {
@@ -160,6 +108,39 @@ test("adds non-interactive pnpm install purge confirmation default", () => {
     "--config.confirmModulesPurge=false",
   ]);
   assert.deepEqual(pnpmArgsWithInstallDefaults(["build"]), ["build"]);
+});
+
+test("downloads the database prebuild explicitly instead of falling back to a local C++ build", () => {
+  const resolved = [];
+  const result = sqlitePrebuildCommand({
+    resolveModule: (request, options) => {
+      resolved.push(request);
+      if (request === "better-sqlite3/package.json") return "D:\\deps\\better-sqlite3\\package.json";
+      assert.deepEqual(options, { paths: ["D:\\deps\\better-sqlite3"] });
+      return "D:\\deps\\prebuild-install\\bin.js";
+    },
+  });
+
+  assert.equal(result.command, process.execPath);
+  assert.deepEqual(result.args, ["D:\\deps\\prebuild-install\\bin.js", "--verbose"]);
+  assert.equal(result.cwd, "D:\\deps\\better-sqlite3");
+  assert.deepEqual(resolved, ["better-sqlite3/package.json", "prebuild-install/bin.js"]);
+});
+
+test("reuses an existing production Web build even when sources change", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-"));
+  const appDir = join(rootDir, "apps", "web", "src");
+  const buildDir = join(rootDir, "apps", "web", ".next");
+  await mkdir(appDir, { recursive: true });
+  await mkdir(buildDir, { recursive: true });
+  await writeFile(join(rootDir, "package.json"), '{"name":"runtime-build-test"}\n');
+  await writeFile(join(appDir, "page.tsx"), "export default function Page() { return null; }\n");
+  await writeFile(join(buildDir, "BUILD_ID"), "test-build\n");
+
+  assert.equal(hasRuntimeWebBuild({ rootDir }), true);
+  await writeFile(join(appDir, "page.tsx"), "export default function Page() { return <main />; }\n");
+  assert.equal(hasRuntimeWebBuild({ rootDir }), true);
+  assert.equal(hasRuntimeWebBuild({ rootDir: join(rootDir, "missing") }), false);
 });
 
 test("detects registry tarball network failures without treating lockfile errors as mirrors", () => {
@@ -189,12 +170,10 @@ test("switches registry on tarball timeout and cleans incomplete install residue
       {
         name: "npmjs",
         registry: "https://registry.npmjs.org/",
-        electronMirror: "https://github.com/electron/electron/releases/download/",
       },
       {
         name: "aliyun",
         registry: "https://registry.npmmirror.com/",
-        electronMirror: "https://npmmirror.com/mirrors/electron/",
       },
     ],
     log: (message) => calls.push(["log", message]),
@@ -235,12 +214,10 @@ test("does not switch registry for non-network install failures", async () => {
           {
             name: "npmjs",
             registry: "https://registry.npmjs.org/",
-            electronMirror: "https://github.com/electron/electron/releases/download/",
           },
           {
             name: "aliyun",
             registry: "https://registry.npmmirror.com/",
-            electronMirror: "https://npmmirror.com/mirrors/electron/",
           },
         ],
         log: () => {},
@@ -271,34 +248,6 @@ test("quarantines incomplete node_modules and removes stale install artifacts", 
   const removed = cleanupStaleInstallArtifacts({ rootDir, log: () => {} });
   assert.ok(removed.some((path) => path.endsWith(join(".tmp", "stale-install"))));
   assert.equal(existsSync(join(rootDir, ".tmp", "stale-install")), false);
-});
-
-test("does not duplicate the system CA flag for Electron repair", () => {
-  const env = electronInstallEnv({ NODE_OPTIONS: "--use-system-ca" }, "win32");
-
-  assert.equal(env.NODE_OPTIONS, "--use-system-ca");
-});
-
-test("skips starting the web server when the health endpoint is already available", async () => {
-  assert.equal(
-    await shouldSkipWebStart({
-      fetchImpl: async () => ({ ok: true }),
-      log: () => {},
-    }),
-    true,
-  );
-});
-
-test("starts the web server when the health endpoint is unavailable", async () => {
-  assert.equal(
-    await shouldSkipWebStart({
-      fetchImpl: async () => {
-        throw new Error("not listening");
-      },
-      log: () => {},
-    }),
-    false,
-  );
 });
 
 test("terminates the spawned web process tree on Windows", () => {

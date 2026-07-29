@@ -38,8 +38,8 @@ assert_executable "$ROOT_DIR/scripts/markartland.mjs"
   fail "scripts/markartland.mjs --help does not print usage"
 "$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "提交当前工作到 main" ||
   fail "menu does not expose PR merge workflow"
-"$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "打包当前系统安装包" ||
-  fail "menu does not expose OS installer packaging"
+"$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "启动本地应用（默认浏览器）" ||
+  fail "menu does not expose system-browser launch"
 "$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "创建工作分支" &&
   fail "work branch creation should be internal, not a menu item"
 "$ROOT_DIR/scripts/markartland.mjs" --menu-text | grep -Fq "冲突后继续" &&

@@ -49,6 +49,19 @@ const REQUIRED_LEGACY_COLUMNS: readonly RequiredColumn[] = [
     name: "required_providers",
     definition: "TEXT NOT NULL DEFAULT '[]'",
   },
+  { table: "video_candidates", name: "task_id", definition: "TEXT" },
+  { table: "video_candidates", name: "remote_provider_id", definition: "TEXT" },
+  { table: "video_candidates", name: "remote_model", definition: "TEXT" },
+  { table: "video_candidates", name: "remote_state", definition: "TEXT" },
+  {
+    table: "video_candidates",
+    name: "recovery_state",
+    definition: "TEXT NOT NULL DEFAULT 'none'",
+  },
+  { table: "video_candidates", name: "remote_submitted_at", definition: "INTEGER" },
+  { table: "video_candidates", name: "last_polled_at", definition: "INTEGER" },
+  { table: "video_candidates", name: "recover_after", definition: "INTEGER" },
+  { table: "video_candidates", name: "input_fingerprint", definition: "TEXT" },
 ];
 
 /**
