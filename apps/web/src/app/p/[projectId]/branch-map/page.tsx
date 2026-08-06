@@ -1,6 +1,6 @@
 "use client";
 
-import { BranchGraphEditor, type BranchGraphData } from "@/components/branch/BranchGraphEditor";
+import { type BranchGraphData, BranchGraphEditor } from "@/components/branch/BranchGraphEditor";
 import { BranchIntegrityPanel } from "@/components/branch/BranchIntegrityPanel";
 import { BranchSimulator } from "@/components/branch/BranchSimulator";
 import { api } from "@/lib/api";

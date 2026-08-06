@@ -4,11 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import {
-  acquireRuntimeInstance,
-  decideNavigation,
-  resolveRuntimeLayout,
-} from "./runtime-host.mjs";
+import { acquireRuntimeInstance, decideNavigation, resolveRuntimeLayout } from "./runtime-host.mjs";
 
 test("runtime layout preserves Data Root precedence", () => {
   const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
@@ -41,7 +37,6 @@ test("navigation keeps only the exact origin in-app", () => {
   assert.equal(decideNavigation("file:///secret", origin), "deny");
   assert.equal(decideNavigation("not a url", origin), "deny");
 });
-
 
 test("runtime host reuses only a lock that proves product identity", async () => {
   const root = mkdtempSync(join(tmpdir(), "runtime-host-"));

@@ -13,6 +13,7 @@ import type { TaskRow } from "@markartland/tasks";
 import { updateAsset } from "./dataObjects/assetCommands";
 import {
   transitionAssetGeneration,
+  transitionImageFlowGeneration,
   transitionStoryboardAudio,
   transitionStoryboardGeneration,
   transitionTrackGeneration,
@@ -51,16 +52,12 @@ export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): 
       );
       break;
     case "image_flow_generation":
-      db.update(imageFlows)
-        .set({ state: "idle" })
-        .where(
-          and(
-            eq(imageFlows.projectId, task.projectId),
-            eq(imageFlows.id, id),
-            inArray(imageFlows.state, ["queued", "generating"]),
-          ),
-        )
-        .run();
+      transitionImageFlowGeneration(
+        db,
+        { projectId: task.projectId, actor: "system", source: "task", operationId: newId("op") },
+        id,
+        "cancel",
+      );
       break;
     case "video_prompt_generation":
     case "video_generation":

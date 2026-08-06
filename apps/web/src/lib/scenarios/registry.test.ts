@@ -215,7 +215,7 @@ describe("ad_series independent pipeline", () => {
     expect(multiChannelEdges.length).toBe(2);
   });
 
-  it("registers parameters and custom task types", () => {
+  it("registers parameters and required providers", () => {
     const config = BUILTIN_SCENARIOS.find((s) => s.id === "ad_series");
     const resolved = ScenarioConfigSchema.parse(config);
     expect(resolved.parameters.length).toBe(3);
@@ -224,9 +224,18 @@ describe("ad_series independent pipeline", () => {
       "multi_channel",
       "target_platform",
     ]);
-    expect(resolved.customTaskTypes.length).toBe(1);
-    expect(resolved.customTaskTypes[0]?.id).toBe("channel_variant_render");
     expect(resolved.requiredProviders).toEqual(["text", "image", "video", "tts"]);
+  });
+
+  it("does not carry a scenario-level custom task type escape hatch", () => {
+    // `channel_variant_render` is a STAGE id, not a task type. It used to be
+    // duplicated into `customTaskTypes`, which nothing persisted or executed and
+    // which only weakened the unknown-task-type check.
+    const resolved = ScenarioConfigSchema.parse(
+      BUILTIN_SCENARIOS.find((s) => s.id === "ad_series"),
+    );
+    expect("customTaskTypes" in resolved).toBe(false);
+    expect(resolved.stageGraph.nodes.map((node) => node.id)).toContain("channel_variant_render");
   });
 
   it("has a review gate with approver and timeout", () => {
@@ -269,12 +278,10 @@ describe("builtin configs reference only real capabilities", () => {
       expect(findBrokenNodeReviewGateReferences(resolved.stageGraph, resolved.reviewGates)).toEqual(
         [],
       );
-      // A binding naming a task type that is neither builtin nor registered by
-      // the scenario is a node that can never fire; the save boundary rejects
+      // A binding naming a non-builtin task type is a node that can never fire
+      // (and could never be persisted as a task row); the save boundary rejects
       // it, so a builtin must never ship one either.
-      expect(
-        findUnknownBindingTaskTypes(resolved.capabilityBindings, resolved.customTaskTypes),
-      ).toEqual([]);
+      expect(findUnknownBindingTaskTypes(resolved.capabilityBindings)).toEqual([]);
     }
   });
 });

@@ -18,8 +18,16 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="en" className="dark" suppressHydrationWarning>
       <head>
         {/* Apply the saved theme before paint to avoid a flash of the wrong theme. */}
+        {/*
+          suppressHydrationWarning is for the nonce, not the script body: browsers
+          blank the nonce content attribute once the script is parsed, so React
+          reads "" on the client, compares it to the server-rendered value and
+          reports an unpatchable mismatch on every single page load. The one on
+          <html> does not cover a nested element's attributes.
+        */}
         <script
           nonce={nonce}
+          suppressHydrationWarning
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var t=localStorage.getItem('mal_theme');if(t!=='light'&&t!=='dark')t='dark';var r=document.documentElement;r.classList.toggle('dark',t==='dark');r.classList.toggle('light',t==='light');r.style.colorScheme=t;}catch(e){}})();`,
           }}

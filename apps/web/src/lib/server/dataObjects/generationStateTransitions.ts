@@ -2,6 +2,7 @@ import {
   type MarkArtLandDb,
   assets,
   derivedAssets,
+  imageFlows,
   storyboards,
   videoTracks,
 } from "@markartland/db";
@@ -24,7 +25,12 @@ const rule: Record<AssetGenerationAction, { from: string[]; to: string }> = {
   retry: { from: ["failed", "idle"], to: "queued" },
   start: { from: ["queued"], to: "generating" },
   succeed: { from: ["generating"], to: "succeeded" },
-  fail: { from: ["generating"], to: "failed" },
+  // `queued` is a legal source, exactly as in `mediaRule` below: a worker can
+  // fail before it ever reaches `start` (no related object, row deleted, empty
+  // prompt, provider unresolvable). Without this the row would be stranded at
+  // `queued` forever while the task shows failed — the card renders as "queued"
+  // with no error the user can act on.
+  fail: { from: ["queued", "generating"], to: "failed" },
   cancel: { from: ["queued", "generating"], to: "idle" },
   interrupt: { from: ["queued", "generating"], to: "idle" },
 };
@@ -213,6 +219,61 @@ export function transitionTrackGeneration(
   const value = db.select().from(videoTracks).where(eq(videoTracks.id, id)).get();
   if (!value) return domainFailure("operation_failed", "Video track disappeared after transition");
   return domainSuccess(value, [projectChange("video_tracks", { projectId, objectId: id })]);
+}
+
+/**
+ * Image flows use the media rule too. Before this existed the worker and the
+ * cancellation handler wrote `image_flows.state` with bare `db.update()` calls
+ * that had no from-state validation, no optimistic concurrency guard and (in the
+ * worker) no projectId in the WHERE clause — the only one of the four image
+ * targets not owned by this module.
+ */
+export function transitionImageFlowGeneration(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  id: string,
+  action: MediaGenerationAction,
+  payload: { errorReason?: string | null; resultImagePath?: string } = {},
+) {
+  const projectId = context.projectId?.trim();
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const current = db
+    .select()
+    .from(imageFlows)
+    .where(and(eq(imageFlows.projectId, projectId), eq(imageFlows.id, id)))
+    .get();
+  if (!current) return domainFailure("not_found", "Image flow not found");
+  const transition = mediaRule[action];
+  if (current.state === transition.to) return domainSuccess(current, [], { reused: true });
+  if (!transition.from.includes(current.state))
+    return domainFailure("invalid_transition", `${current.state} cannot ${action}`);
+  const values = {
+    state: transition.to,
+    ...(payload.errorReason !== undefined
+      ? { errorReason: payload.errorReason }
+      : action === "succeed" || action === "recover"
+        ? { errorReason: null }
+        : {}),
+    ...(payload.resultImagePath !== undefined ? { resultImagePath: payload.resultImagePath } : {}),
+  };
+  const result = db
+    .update(imageFlows)
+    .set(values)
+    .where(
+      and(
+        eq(imageFlows.projectId, projectId),
+        eq(imageFlows.id, id),
+        eq(imageFlows.state, current.state),
+      ),
+    )
+    .run();
+  if (result.changes === 0)
+    return domainFailure("invalid_transition", "Image flow state changed concurrently", {
+      retryable: true,
+    });
+  const value = db.select().from(imageFlows).where(eq(imageFlows.id, id)).get();
+  if (!value) return domainFailure("operation_failed", "Image flow disappeared after transition");
+  return domainSuccess(value, []);
 }
 
 export function transitionStoryboardAudio(

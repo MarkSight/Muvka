@@ -6,8 +6,8 @@ import {
   dataPath,
   normalizeStoredRef,
 } from "@markartland/db";
-import { and, eq } from "drizzle-orm";
 import { now } from "@markartland/shared";
+import { and, eq } from "drizzle-orm";
 
 interface LegacyAssetSnapshot {
   id: string;

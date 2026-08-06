@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { authSessions, users } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, lt, or, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { serverContext } from "./context";
 
@@ -28,7 +28,14 @@ export function verifyPassword(password: string, stored: string): boolean {
   const [salt, hash] = stored.split(":");
   if (!salt || !hash) return false;
   const candidate = scryptSync(password, salt, 32);
-  return timingSafeEqual(candidate, Buffer.from(hash, "hex"));
+  const expected = Buffer.from(hash, "hex");
+  // `Buffer.from(…, "hex")` silently truncates at the first invalid pair, so a
+  // stored hash that isn't exactly 32 bytes yields a short buffer and
+  // timingSafeEqual THROWS ("Input buffers must have the same byte length").
+  // That turned a bad/legacy credential row into a 500 out of /auth/login and
+  // /auth/password instead of a clean invalid_credentials.
+  if (expected.length !== candidate.length) return false;
+  return timingSafeEqual(candidate, expected);
 }
 
 export type UserRole = "admin" | "user";
@@ -82,10 +89,23 @@ function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+/**
+ * Drop sessions that can never authenticate again. Without this the table only
+ * ever grows: every login adds a row, and every password change revokes all of
+ * a user's rows and issues one more. Called on issue, which is the only moment
+ * the table gains a row.
+ */
+function purgeDeadSessions(db: ReturnType<typeof serverContext>["db"], timestamp: number): void {
+  db.delete(authSessions)
+    .where(or(lt(authSessions.expiresAt, timestamp), gt(authSessions.revokedAt, 0)))
+    .run();
+}
+
 export function createSessionToken(userId: string): string {
   const { db } = serverContext();
   const token = randomBytes(32).toString("base64url");
   const timestamp = now();
+  purgeDeadSessions(db, timestamp);
   db.insert(authSessions)
     .values({
       id: newId("aus"),
@@ -100,22 +120,39 @@ export function createSessionToken(userId: string): string {
   return token;
 }
 
+/**
+ * How stale `lastSeenAt` may get before a resolve refreshes it. Every API call
+ * resolves the session, so writing on each one would add a row update to every
+ * request for a column nothing reads that precisely; an hourly granularity is
+ * enough to tell a live session from an abandoned one and costs one write/hour.
+ */
+const LAST_SEEN_REFRESH_MS = 60 * 60 * 1000;
+
 export function resolveSessionToken(token: string): typeof users.$inferSelect | null {
   if (!token || token.length > 256) return null;
   const { db } = serverContext();
+  const timestamp = now();
+  const tokenHash = hashSessionToken(token);
   const row = db
-    .select({ user: users })
+    .select({ user: users, sessionId: authSessions.id, lastSeenAt: authSessions.lastSeenAt })
     .from(authSessions)
     .innerJoin(users, eq(authSessions.userId, users.id))
     .where(
       and(
-        eq(authSessions.tokenHash, hashSessionToken(token)),
+        eq(authSessions.tokenHash, tokenHash),
         eq(authSessions.revokedAt, 0),
-        gt(authSessions.expiresAt, now()),
+        gt(authSessions.expiresAt, timestamp),
       ),
     )
     .get();
-  return row?.user ?? null;
+  if (!row) return null;
+  if (timestamp - row.lastSeenAt >= LAST_SEEN_REFRESH_MS) {
+    db.update(authSessions)
+      .set({ lastSeenAt: timestamp })
+      .where(eq(authSessions.id, row.sessionId))
+      .run();
+  }
+  return row.user;
 }
 
 export function revokeSessionToken(token: string): void {

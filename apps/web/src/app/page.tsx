@@ -320,7 +320,8 @@ export default function ProjectsPage() {
                 {templateScenarios.length > 0 && (
                   <div className="space-y-1 pt-2">
                     <span className="text-xs text-zinc-500">
-                      {(t as Record<string, string | undefined>).scenarioTemplates ?? t.scenarioTemplates}
+                      {(t as Record<string, string | undefined>).scenarioTemplates ??
+                        t.scenarioTemplates}
                     </span>
                     <div className="grid grid-cols-3 gap-2">
                       {templateScenarios.map((scenario) => {
@@ -667,8 +668,13 @@ function formatDate(value: number): string {
   return new Date(value).toLocaleString();
 }
 
+const MEDIA_KIND_LABEL_KEYS: Record<MediaKind, string> = {
+  image: "cat_images",
+  video: "cat_videos",
+  audio: "cat_audio",
+};
+
 function mediaKindLabel(t: Record<string, string>, kind: MediaKind): string {
-  if (kind === "image") return t.cat_images!;
-  if (kind === "video") return t.cat_videos!;
-  return t.cat_audio!;
+  const key = MEDIA_KIND_LABEL_KEYS[kind];
+  return t[key] ?? key;
 }

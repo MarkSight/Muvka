@@ -131,20 +131,17 @@ export const ScenarioConfigSchema = z.object({
    * Missing providers produce warnings (not blocking) at project creation.
    */
   requiredProviders: z.array(z.enum(["text", "image", "video", "tts"])).default([]),
-  /**
-   * Custom task types (Phase 5.2).
-   * Allows scenarios to register task types beyond the builtin TaskType enum.
-   */
-  customTaskTypes: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        stage: z.string().min(1),
-        providerKind: z.enum(["text", "image", "video", "tts"]).nullable().default(null),
-        agentCreatable: z.boolean().default(false),
-      }),
-    )
-    .default([]),
+  //
+  // There is deliberately no `customTaskTypes` here. A scenario-registered task
+  // type had no execution path at any layer: `TaskCenter.create` parses
+  // `input.type` against the builtin `TaskType` enum and throws for anything
+  // else, workers are registered per builtin type, and `scenario_configs` never
+  // had a column for it — `saveScenarioConfig` validated against the field and
+  // then dropped it, so it silently vanished on reload. Its only real effect was
+  // to exempt a capability binding from `findUnknownBindingTaskTypes`, i.e. to
+  // permit exactly the silently-dead workflow node that check exists to prevent.
+  // Registering a new task type means adding it to the `TaskType` enum, giving
+  // it a capability entry and registering a worker.
 });
 export type ScenarioConfig = z.infer<typeof ScenarioConfigSchema>;
 /**

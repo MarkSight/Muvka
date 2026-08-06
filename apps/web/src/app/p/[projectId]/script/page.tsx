@@ -1,11 +1,11 @@
 "use client";
 
+import { EpisodeScriptsPanel } from "@/components/EpisodeScriptsPanel";
+import { WorkspaceTabs } from "@/components/WorkspaceTabs";
 import { CampaignConceptBoard } from "@/components/ad/CampaignConceptBoard";
 import { ProductBriefPanel } from "@/components/ad/ProductBriefPanel";
 import { SellingPointsPanel } from "@/components/ad/SellingPointsPanel";
 import { BranchGraphEditor } from "@/components/branch/BranchGraphEditor";
-import { EpisodeScriptsPanel } from "@/components/EpisodeScriptsPanel";
-import { WorkspaceTabs } from "@/components/WorkspaceTabs";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { scenarioDocumentLabel } from "@/lib/scenarios/documentLabels";

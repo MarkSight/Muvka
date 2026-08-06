@@ -28,3 +28,27 @@ export function addTaskSubmission(
     response.createdTaskIds.push(result.task.id);
   }
 }
+
+/**
+ * Single-object submission in the same shape as a batch one.
+ *
+ * Every generation entrypoint — batch or single — answers with the standard
+ * {@link TaskSubmissionResponse} so the client's `summarizeTaskSubmission` sees
+ * real counts. The legacy `taskId`/`state`/`reused` fields stay on the payload
+ * because older callers still read them; they are a superset, not a second
+ * contract.
+ */
+export function singleTaskSubmission(result: CreateTaskResult): TaskSubmissionResponse & {
+  taskId: string;
+  state: CreateTaskResult["task"]["state"];
+  reused: boolean;
+} {
+  const submission = emptyTaskSubmission();
+  addTaskSubmission(submission, result);
+  return {
+    ...submission,
+    taskId: result.task.id,
+    state: result.task.state,
+    reused: result.reused,
+  };
+}

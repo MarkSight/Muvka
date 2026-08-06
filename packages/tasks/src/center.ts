@@ -194,7 +194,16 @@ export class TaskCenter {
     if (!task || task.state !== "failed") return task;
     this.db
       .update(tasks)
-      .set({ state: "pending", failureReason: null, retryCount: task.retryCount + 1 })
+      // startTime/endTime describe the ATTEMPT, not the row: leaving the failed
+      // attempt's endTime in place gives the re-queued task an endTime that
+      // precedes the startTime run() is about to write.
+      .set({
+        state: "pending",
+        failureReason: null,
+        retryCount: task.retryCount + 1,
+        startTime: null,
+        endTime: null,
+      })
       .where(eq(tasks.id, id))
       .run();
     const updated = this.get(id);
@@ -473,7 +482,13 @@ export class TaskCenter {
     if (retryAllowed && retryCount < maxRetries) {
       this.db
         .update(tasks)
-        .set({ state: "pending", retryCount: retryCount + 1, failureReason: reason })
+        .set({
+          state: "pending",
+          retryCount: retryCount + 1,
+          failureReason: reason,
+          startTime: null,
+          endTime: null,
+        })
         .where(eq(tasks.id, id))
         .run();
       const updated = this.get(id);

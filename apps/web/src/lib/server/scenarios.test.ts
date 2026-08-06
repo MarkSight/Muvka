@@ -77,7 +77,6 @@ const CUSTOM: ScenarioConfig = {
   extends: null,
   parameters: [],
   requiredProviders: [],
-  customTaskTypes: [],
 };
 
 describe("resolveProjectScenario", () => {

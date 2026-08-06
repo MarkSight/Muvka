@@ -431,24 +431,17 @@ export function isKnownCreativeObjectId(id: string): boolean {
 /**
  * Capability bindings carry task types as plain strings so a stored admin row
  * can round-trip unknown values without throwing at parse time; the save
- * boundary rejects them here instead. A binding that names a task type that is
- * neither builtin nor registered by the scenario can never match
- * `workflowTaskBindingCandidates`, so letting one persist would produce a
- * silently dead node — the same failure mode the task center already guards
- * against for `tasks.type`.
- *
- * `customTaskTypes` mirrors `customObjects` below: a scenario that registers
- * its own task type is allowed to bind it.
+ * boundary rejects them here instead. A binding naming a task type that is not
+ * in the builtin `TaskType` enum can never match `workflowTaskBindingCandidates`
+ * — and could never be persisted as a task row anyway, since `TaskCenter.create`
+ * parses the same enum — so letting one through would produce a silently dead
+ * node. Unlike `customObjects`, there is no scenario-level escape hatch here:
+ * see the note in `scenario.ts` on why `customTaskTypes` was removed.
  */
-export function findUnknownBindingTaskTypes(
-  bindings: ScenarioCapabilityBinding[],
-  customTaskTypes?: readonly { id: string }[],
-): string[] {
-  const custom = new Set((customTaskTypes ?? []).map((entry) => entry.id));
+export function findUnknownBindingTaskTypes(bindings: ScenarioCapabilityBinding[]): string[] {
   const unknown = new Set<string>();
   for (const binding of bindings) {
     for (const taskType of binding.taskTypes) {
-      if (custom.has(taskType)) continue;
       if (!TaskTypeEnum.safeParse(taskType).success) unknown.add(taskType);
     }
   }

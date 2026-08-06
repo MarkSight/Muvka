@@ -1,12 +1,13 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { enqueueObjectPromptGeneration } from "@/lib/server/promptGeneration";
+import { respondToPromptGeneration } from "@/lib/server/promptGenerationResponse";
 import { storyboards } from "@markartland/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
+/** Adapter over the standard prompt service — see promptGenerationResponse.ts. */
 export async function POST(
-  req: Request,
+  _req: Request,
   ctx: { params: Promise<{ projectId: string; storyboardId: string }> },
 ) {
   const { projectId, storyboardId } = await ctx.params;
@@ -21,13 +22,8 @@ export async function POST(
     .get();
   if (!storyboard) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const result = enqueueObjectPromptGeneration(db, taskCenter, projectId, {
+  return respondToPromptGeneration(db, taskCenter, projectId, {
     target: { kind: "storyboard", id: storyboardId },
     mode: storyboard.visualPrompt.trim() ? "regenerate" : "generate",
-  });
-  return NextResponse.json({
-    taskId: result.task.id,
-    state: result.task.state,
-    reused: result.reused,
   });
 }

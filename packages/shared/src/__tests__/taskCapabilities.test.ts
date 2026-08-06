@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TaskType } from "../enums.js";
 import {
+  SCENARIO_TASK_TYPES_WITHOUT_WORKER,
   allTaskCapabilities,
   assertTaskCreatable,
   taskAvailability,
@@ -21,7 +22,6 @@ describe("task capabilities", () => {
       "asset_image_generation",
       "derived_asset_generation",
       "storyboard_image_generation",
-      "image_flow_generation",
       "video_generation",
       "voice_binding",
       "tts_generation",
@@ -29,6 +29,23 @@ describe("task capabilities", () => {
       expect(assertTaskCreatable({ type, entrypoint: "agent_tool" })).toMatchObject({
         ok: true,
         capability: { type, agentCreatable: true },
+      });
+    }
+  });
+
+  it("closes every task type whose object has no creation path in this build", () => {
+    // image_flow_generation has a working worker but nothing inserts an
+    // image_flows row, so an enqueued task could only fail with "not found".
+    // The nine Phase-1.2 scenario stages have no worker at all, which would
+    // strand the row in `pending` forever.
+    for (const type of ["image_flow_generation", ...SCENARIO_TASK_TYPES_WITHOUT_WORKER] as const) {
+      const capability = taskCapability(type);
+      expect(capability.availability).toBe("disabled");
+      expect(capability.agentCreatable).toBe(false);
+      expect(capability.creatableEntrypoints).toEqual([]);
+      expect(assertTaskCreatable({ type, entrypoint: "agent_tool" })).toMatchObject({
+        ok: false,
+        error: { code: "disabled_task_type", type },
       });
     }
   });

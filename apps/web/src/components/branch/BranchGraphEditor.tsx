@@ -174,21 +174,34 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
             {graph.nodes
               .sort((a, b) => a.depth - b.depth)
               .map((node) => (
+                // The card holds its own action buttons, so the card itself
+                // cannot be a <button> (nested buttons are invalid HTML). The
+                // select affordance is a real <button> stretched behind the
+                // content, which keeps it focusable and keyboard-operable.
                 <div
                   key={node.id}
-                  onClick={() => setSelectedNode(node.id)}
-                  className={`group relative cursor-pointer rounded-lg border px-3 py-2 text-xs transition-colors ${
+                  className={`group relative rounded-lg border px-3 py-2 text-xs transition-colors ${
                     nodeTypeStyles[node.type]
                   } ${selectedNode === node.id ? "ring-1 ring-white/40" : ""}`}
                 >
-                  <div className="font-medium text-zinc-200">{node.label}</div>
-                  <div className="mt-0.5 text-[10px] text-zinc-500">
+                  <button
+                    type="button"
+                    aria-pressed={selectedNode === node.id}
+                    onClick={() => setSelectedNode(node.id)}
+                    className="absolute inset-0 cursor-pointer rounded-lg"
+                  >
+                    <span className="sr-only">{node.label}</span>
+                  </button>
+                  <div className="pointer-events-none relative font-medium text-zinc-200">
+                    {node.label}
+                  </div>
+                  <div className="pointer-events-none relative mt-0.5 text-[10px] text-zinc-500">
                     {node.type === "decision" && `${node.choices?.length ?? 0} choices`}
                     {node.type === "segment" && `${node.episodeIds?.length ?? 0} episodes`}
                     {node.type === "ending" && t.branchEnding}
                   </div>
-                  {/* Actions */}
-                  <div className="absolute -right-1 -top-1 hidden gap-0.5 group-hover:flex">
+                  {/* Actions — above the stretched select button */}
+                  <div className="absolute -right-1 -top-1 z-10 hidden gap-0.5 group-hover:flex">
                     {node.type === "decision" && (
                       <button
                         type="button"
@@ -236,7 +249,8 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
       {graph.edges.length > 0 && (
         <div className="text-xs text-zinc-500">
           {graph.edges.length} connections ·{" "}
-          {graph.nodes.filter((n) => n.type === "decision").length} {t.branchAddDecision.toLowerCase()}
+          {graph.nodes.filter((n) => n.type === "decision").length}{" "}
+          {t.branchAddDecision.toLowerCase()}
         </div>
       )}
     </div>

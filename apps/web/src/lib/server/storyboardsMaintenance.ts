@@ -1,7 +1,7 @@
 import {
   type MarkArtLandDb,
-  storyboardAssets,
   mediaCandidates,
+  storyboardAssets,
   storyboards,
   videoTrackReferences,
   videoTrackStoryboards,
@@ -217,9 +217,10 @@ function reparentStoryboardMediaCandidates(db: MarkArtLandDb, from: string, to: 
     .from(mediaCandidates)
     .where(and(eq(mediaCandidates.targetKind, "storyboard"), eq(mediaCandidates.targetId, from)))
     .all();
-  if (sourceCandidates.length === 0) return;
+  const [firstCandidate] = sourceCandidates;
+  if (!firstCandidate) return;
 
-  const projectId = sourceCandidates[0]!.projectId;
+  const projectId = firstCandidate.projectId;
   db.update(mediaCandidates)
     .set({ targetId: to })
     .where(
@@ -244,7 +245,10 @@ function reparentStoryboardMediaCandidates(db: MarkArtLandDb, from: string, to: 
     .all();
   for (const mediaKind of ["image", "audio"] as const) {
     const selected = candidates
-      .filter((candidate) => candidate.mediaKind === mediaKind && candidate.selected && candidate.filePath)
+      .filter(
+        (candidate) =>
+          candidate.mediaKind === mediaKind && candidate.selected && candidate.filePath,
+      )
       .sort(
         (a, b) =>
           (b.selectedAt ?? b.createdAt) - (a.selectedAt ?? a.createdAt) ||
@@ -270,7 +274,11 @@ function reparentStoryboardMediaCandidates(db: MarkArtLandDb, from: string, to: 
 
     if (mediaKind === "image") {
       db.update(storyboards)
-        .set({ imagePath: selected.filePath, needsImageGeneration: false, updatedAt: selected.selectedAt ?? selected.createdAt })
+        .set({
+          imagePath: selected.filePath,
+          needsImageGeneration: false,
+          updatedAt: selected.selectedAt ?? selected.createdAt,
+        })
         .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, to)))
         .run();
     } else {

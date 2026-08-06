@@ -42,6 +42,14 @@ export type TaskCreationPolicy =
   | { ok: true; capability: TaskCapability }
   | { ok: false; error: TaskCreationError };
 
+/**
+ * Shared `disabledReason` for scenario task types that are declared in the
+ * enum but have no worker yet. Kept as one constant so the tripwire test can
+ * identify the set without hardcoding names.
+ */
+export const SCENARIO_TASK_DISABLED_REASON =
+  "This scenario task type has no generation worker in this build yet — run the stage from its page workflow instead.";
+
 const TASK_CAPABILITIES = {
   creative_document_generation: {
     type: "creative_document_generation",
@@ -124,13 +132,20 @@ const TASK_CAPABILITIES = {
     agentCreatable: true,
     legacyDrain: false,
   },
+  // The worker and the image_flows table are complete, but no route, page or
+  // canvas action inserts an image flow row — only tests do. Enqueuing this
+  // task can therefore only ever fail with "Image flow not found", so the
+  // entrypoints stay closed rather than advertising the capability to the agent.
+  // The worker stays registered so any row from an older build still drains.
   image_flow_generation: {
     type: "image_flow_generation",
     stage: "asset",
-    availability: "public",
-    creatableEntrypoints: ["page_route", "agent_tool"],
-    agentCreatable: true,
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
     legacyDrain: false,
+    disabledReason:
+      "Image flows have no creation entrypoint in this build — generate the image from its asset, derived asset or storyboard instead.",
   },
   video_prompt_generation: {
     type: "video_prompt_generation",
@@ -176,82 +191,104 @@ const TASK_CAPABILITIES = {
       "Export is not available in this build yet; use the video tracks workspace until delivery export is wired.",
   },
   // --- Scenario-specific task types (Phase 1.2) ---
+  //
+  // These are declared enum members with NO worker registered in
+  // `registerWorkers`. The task center only dispatches types it has a worker
+  // for, so a row of one of these types would sit "pending" forever — never
+  // dispatched, never failed, never timed out. They stay `disabled` until a
+  // worker exists, so the failure is a clear rejection at the entrypoint
+  // instead of a silent hang. The worker/capability tripwire test
+  // (`workerCoverage.test.ts`) fails if a type is opened up without a worker.
   // video_course scenario
   lesson_plan_generation: {
     type: "lesson_plan_generation",
     stage: "script",
-    availability: "public",
-    creatableEntrypoints: ["page_route", "agent_tool"],
-    agentCreatable: true,
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
     legacyDrain: false,
+    disabledReason: SCENARIO_TASK_DISABLED_REASON,
   },
   slide_generation: {
     type: "slide_generation",
     stage: "production",
-    availability: "public",
-    creatableEntrypoints: ["page_route", "agent_tool"],
-    agentCreatable: true,
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
     legacyDrain: false,
+    disabledReason: SCENARIO_TASK_DISABLED_REASON,
   },
   avatar_generation: {
     type: "avatar_generation",
     stage: "asset",
-    availability: "public",
-    creatableEntrypoints: ["page_route", "agent_tool"],
-    agentCreatable: true,
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
     legacyDrain: false,
+    disabledReason: SCENARIO_TASK_DISABLED_REASON,
   },
   // ad_series scenario
   concept_generation: {
     type: "concept_generation",
     stage: "script",
-    availability: "public",
-    creatableEntrypoints: ["page_route", "agent_tool"],
-    agentCreatable: true,
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
     legacyDrain: false,
+    disabledReason: SCENARIO_TASK_DISABLED_REASON,
   },
   variant_generation: {
     type: "variant_generation",
     stage: "production",
-    availability: "public",
-    creatableEntrypoints: ["page_route", "agent_tool"],
-    agentCreatable: true,
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
     legacyDrain: false,
+    disabledReason: SCENARIO_TASK_DISABLED_REASON,
   },
   // game_video scenario
   level_generation: {
     type: "level_generation",
     stage: "script",
-    availability: "public",
-    creatableEntrypoints: ["page_route", "agent_tool"],
-    agentCreatable: true,
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
     legacyDrain: false,
+    disabledReason: SCENARIO_TASK_DISABLED_REASON,
   },
   gameplay_capture: {
     type: "gameplay_capture",
     stage: "video",
-    availability: "public",
-    creatableEntrypoints: ["page_route", "agent_tool"],
-    agentCreatable: true,
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
     legacyDrain: false,
+    disabledReason: SCENARIO_TASK_DISABLED_REASON,
   },
   branch_design_generation: {
     type: "branch_design_generation",
     stage: "script",
-    availability: "public",
-    creatableEntrypoints: ["page_route", "agent_tool"],
-    agentCreatable: true,
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
     legacyDrain: false,
+    disabledReason: SCENARIO_TASK_DISABLED_REASON,
   },
   branch_assembly: {
     type: "branch_assembly",
     stage: "production",
-    availability: "public",
-    creatableEntrypoints: ["page_route", "agent_tool"],
-    agentCreatable: true,
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
     legacyDrain: false,
+    disabledReason: SCENARIO_TASK_DISABLED_REASON,
   },
 } as const satisfies Record<TaskType, TaskCapability>;
+
+/** Task types whose scenario stage exists but whose worker has not been built. */
+export const SCENARIO_TASK_TYPES_WITHOUT_WORKER = allTaskCapabilities()
+  .filter((capability) => capability.disabledReason === SCENARIO_TASK_DISABLED_REASON)
+  .map((capability) => capability.type);
 
 export function taskCapability(type: TaskType): TaskCapability {
   return TASK_CAPABILITIES[type];

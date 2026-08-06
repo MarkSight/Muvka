@@ -700,7 +700,12 @@ const AD_SERIES: ScenarioConfigInput = {
   },
   capabilityBindings: [
     binding("product_intake", [], [], []),
-    binding("selling_point_extract", ["workflow_skill"], ["creative_document_generation"], ["text"]),
+    binding(
+      "selling_point_extract",
+      ["workflow_skill"],
+      ["creative_document_generation"],
+      ["text"],
+    ),
     binding(
       "campaign_concept",
       ["workflow_skill", "style_pack"],
@@ -729,12 +734,7 @@ const AD_SERIES: ScenarioConfigInput = {
     binding(
       "storyboard_plan",
       ["workflow_skill", "general_technique", "style_pack"],
-      [
-        "prompt_generation",
-        "storyboard_image_generation",
-        "tts_generation",
-        "voice_binding",
-      ],
+      ["prompt_generation", "storyboard_image_generation", "tts_generation", "voice_binding"],
       ["text", "image", "tts"],
     ),
     binding(
@@ -770,14 +770,6 @@ const AD_SERIES: ScenarioConfigInput = {
     },
   ],
   requiredProviders: ["text", "image", "video", "tts"],
-  customTaskTypes: [
-    {
-      id: "channel_variant_render",
-      stage: "channel_variant_render",
-      providerKind: "video",
-      agentCreatable: true,
-    },
-  ],
 };
 
 const GAME_VIDEO = briefSourcedScenario({

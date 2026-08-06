@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { isManagedDocumentPath, mergeDocuments } from "./document-merge.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
-import { acquireRuntimeInstance, resolveRuntimeLayout, startRuntime, stopRuntime } from "./runtime-host.mjs";
+import {
+  acquireRuntimeInstance,
+  resolveRuntimeLayout,
+  startRuntime,
+  stopRuntime,
+} from "./runtime-host.mjs";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const requireFromWeb = createRequire(join(ROOT_DIR, "apps", "web", "package.json"));
@@ -495,7 +500,12 @@ async function launchRuntime() {
 }
 
 export function openSystemBrowser(url, { platform = process.platform, spawnImpl = spawn } = {}) {
-  if (platform === "win32") return spawnImpl("cmd", ["/d", "/s", "/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true });
+  if (platform === "win32")
+    return spawnImpl("cmd", ["/d", "/s", "/c", "start", "", url], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
   if (platform === "darwin") return spawnImpl("open", [url], { detached: true, stdio: "ignore" });
   return spawnImpl("xdg-open", [url], { detached: true, stdio: "ignore" });
 }

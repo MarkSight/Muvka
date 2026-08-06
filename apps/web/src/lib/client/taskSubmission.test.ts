@@ -46,9 +46,7 @@ describe("task submission owner", () => {
     expect(taskSubmissionErrorMessage(new Error("invalid_input"), t)).toContain(
       "missing required input",
     );
-    expect(taskSubmissionErrorMessage(new Error("Failed to fetch"), t)).toContain(
-      "Network error",
-    );
+    expect(taskSubmissionErrorMessage(new Error("Failed to fetch"), t)).toContain("Network error");
   });
 
   it("formats batch failures without exposing empty objects", () => {

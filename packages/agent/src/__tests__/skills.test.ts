@@ -140,9 +140,7 @@ describe("read_skill_resource stage guard", () => {
       find: (name) => map.get(name),
       index: () => [],
       readResource: async (name, path) =>
-        map.has(name)
-          ? { skill: name, path, content: `content of ${name}/${path}` }
-          : undefined,
+        map.has(name) ? { skill: name, path, content: `content of ${name}/${path}` } : undefined,
     };
   }
 

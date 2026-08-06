@@ -6,6 +6,7 @@ dist/
 .turbo/
 out/
 coverage/
+release/
 *.tsbuildinfo
 .DS_Store
 *.log
@@ -21,6 +22,11 @@ coverage/
 .codex-manual-cache/
 .worktrees/
 .qoder/
+
+# Retired desktop shell (removed from the tree in b29eee7 — the browser runtime
+# is the only supported entrypoint). Build residue can linger on a machine that
+# once packaged it; keep it out of git and out of the lint/format walk.
+apps/desktop/
 
 # Local data
 .markartland/

@@ -317,7 +317,9 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
     const setup = novel.setup ?? {};
     return (
       <div className="panel space-y-2 p-4 text-sm">
-        <Row label={t.novelTitle}>{novel.title === UNTITLED_NOVEL ? t.untitledNovel : novel.title}</Row>
+        <Row label={t.novelTitle}>
+          {novel.title === UNTITLED_NOVEL ? t.untitledNovel : novel.title}
+        </Row>
         <Row label={t.novelMode}>{novel.mode === "authored" ? t.authorNew : t.importExisting}</Row>
         {novel.mode === "authored" && (
           <>

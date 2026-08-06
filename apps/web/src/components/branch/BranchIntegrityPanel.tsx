@@ -1,7 +1,7 @@
 "use client";
 
-import { useI18n } from "@/lib/i18n/provider";
 import type { Dict } from "@/lib/i18n/dictionaries";
+import { useI18n } from "@/lib/i18n/provider";
 import { AlertTriangle, CheckCircle2, Download } from "lucide-react";
 import { useMemo } from "react";
 import type { BranchGraphData } from "./BranchGraphEditor";
@@ -73,13 +73,25 @@ export function BranchIntegrityPanel({ graph }: { graph: BranchGraphData }) {
 
       {/* Checklist */}
       <ul className="space-y-1.5 text-xs">
-        <li className={errors.some((e) => e.message.includes("dead")) ? "text-red-400" : "text-green-400"}>
+        <li
+          className={
+            errors.some((e) => e.message.includes("dead")) ? "text-red-400" : "text-green-400"
+          }
+        >
           {errors.some((e) => e.message.includes("dead")) ? "✗" : "✓"} {t.branchNoDeadEnds}
         </li>
-        <li className={errors.some((e) => e.message.includes("orphan")) ? "text-red-400" : "text-green-400"}>
+        <li
+          className={
+            errors.some((e) => e.message.includes("orphan")) ? "text-red-400" : "text-green-400"
+          }
+        >
           {errors.some((e) => e.message.includes("orphan")) ? "✗" : "✓"} {t.branchNoOrphans}
         </li>
-        <li className={errors.some((e) => e.message.includes("ending")) ? "text-red-400" : "text-green-400"}>
+        <li
+          className={
+            errors.some((e) => e.message.includes("ending")) ? "text-red-400" : "text-green-400"
+          }
+        >
           {errors.some((e) => e.message.includes("ending")) ? "✗" : "✓"} {t.branchAllEndings}
         </li>
       </ul>
@@ -87,8 +99,8 @@ export function BranchIntegrityPanel({ graph }: { graph: BranchGraphData }) {
       {/* Warnings */}
       {warnings.length > 0 && (
         <div className="space-y-1">
-          {warnings.map((w, i) => (
-            <div key={i} className="text-xs text-amber-400">
+          {warnings.map((w) => (
+            <div key={`${w.nodeId ?? ""}:${w.message}`} className="text-xs text-amber-400">
               ⚠ {w.message}
             </div>
           ))}

@@ -15,10 +15,30 @@ describe("单对象提示词入口 policy tripwire", () => {
     ];
     for (const path of routes) {
       const source = read(path);
-      expect(source).toContain("enqueueObjectPromptGeneration");
+      // Either the service directly, or the shared responder that wraps it and
+      // adds the standard task-submission shape + PromptGenerationError mapping.
+      expect(source).toMatch(/enqueueObjectPromptGeneration|respondToPromptGeneration/);
       expect(source).not.toContain("buildRecordingLlmClient");
       expect(source).not.toMatch(/db\.update\((assets|derivedAssets|storyboards)\)/);
       expect(source).not.toContain("professional comic storyboard image prompt generator");
+    }
+  });
+
+  it("四个旧 route 与 /prompts/generate 返回同一提交结构与同一错误映射", () => {
+    // 单对象入口曾各自返回 {taskId,state,reused}，客户端却按 TaskSubmissionResponse
+    // 解析 → summarizeTaskSubmission 恒为 0；三个 route 还完全没有 catch，
+    // PromptGenerationError 直接变成不可读的 500。
+    const responder = read("src/lib/server/promptGenerationResponse.ts");
+    expect(responder).toContain("singleTaskSubmission");
+    expect(responder).toContain("PromptGenerationError");
+
+    for (const path of [
+      "src/app/api/projects/[projectId]/prompts/generate/route.ts",
+      "src/app/api/projects/[projectId]/assets/[assetId]/prompt/route.ts",
+      "src/app/api/projects/[projectId]/assets/derived/[derivedId]/prompt/route.ts",
+      "src/app/api/projects/[projectId]/storyboards/[storyboardId]/prompt/route.ts",
+    ]) {
+      expect(read(path)).toContain("respondToPromptGeneration");
     }
   });
 

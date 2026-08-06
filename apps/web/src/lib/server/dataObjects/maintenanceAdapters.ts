@@ -29,7 +29,8 @@ export const MAINTENANCE_WRITE_CONTRACTS: readonly MaintenanceWriteContract[] = 
     trigger: "startup_once",
     tables: ["agentSessions", "assets"],
     action: "restore missing asset image paths from exact durable session snapshots",
-    settlement: "idempotent once every evidenced existing image path is restored or no evidence exists",
+    settlement:
+      "idempotent once every evidenced existing image path is restored or no evidence exists",
   },
   {
     id: "data_root_refs",
@@ -44,8 +45,10 @@ export const MAINTENANCE_WRITE_CONTRACTS: readonly MaintenanceWriteContract[] = 
     path: "apps/web/src/lib/server/storyboardsMaintenance.ts",
     trigger: "startup_once",
     tables: ["storyboards", "videoTracks", "mediaCandidates"],
-    action: "merge duplicate storyboard rows and rewire normalized relations plus media candidate targets",
-    settlement: "idempotent once duplicate logical keys and dangling pointers or candidate targets are absent",
+    action:
+      "merge duplicate storyboard rows and rewire normalized relations plus media candidate targets",
+    settlement:
+      "idempotent once duplicate logical keys and dangling pointers or candidate targets are absent",
   },
   {
     id: "project_purge",

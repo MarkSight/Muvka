@@ -186,7 +186,7 @@ export function saveScenarioConfig(
   // A binding naming a non-TaskType can never match a real task, so it would
   // persist as a node that silently never fires. Same rule the task center
   // applies to tasks.type — enforced here at the config boundary.
-  if (findUnknownBindingTaskTypes(parsed.capabilityBindings, parsed.customTaskTypes).length > 0) {
+  if (findUnknownBindingTaskTypes(parsed.capabilityBindings).length > 0) {
     return { error: "unknown_binding_task_types" };
   }
   if (

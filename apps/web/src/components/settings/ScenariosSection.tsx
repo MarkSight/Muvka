@@ -3,8 +3,8 @@
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api } from "@/lib/api";
 import { invalidateQuery } from "@/lib/client/queryInvalidation";
-import { useI18n } from "@/lib/i18n/provider";
 import type { Dict } from "@/lib/i18n/dictionaries";
+import { useI18n } from "@/lib/i18n/provider";
 import { STAGE_CAPABILITIES } from "@/lib/scenarios/catalog";
 import {
   type ScenarioSummaryDto,
@@ -149,7 +149,6 @@ export function ScenariosSection() {
                 extends: null,
                 parameters: [],
                 requiredProviders: [],
-                customTaskTypes: [],
               },
             })
           }
@@ -226,7 +225,6 @@ export function ScenariosSection() {
                       extends: scenario.extends,
                       parameters: scenario.parameters,
                       requiredProviders: scenario.requiredProviders,
-                      customTaskTypes: scenario.customTaskTypes,
                     },
                   })
                 }

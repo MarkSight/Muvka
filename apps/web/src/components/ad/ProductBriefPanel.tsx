@@ -66,13 +66,9 @@ export function ProductBriefPanel({ projectId }: { projectId: string }) {
                 {item.category && (
                   <span className="chip bg-zinc-800 text-zinc-400">{item.category}</span>
                 )}
-                {item.specs && (
-                  <p className="text-xs leading-5 text-zinc-400">{item.specs}</p>
-                )}
+                {item.specs && <p className="text-xs leading-5 text-zinc-400">{item.specs}</p>}
                 {item.description && (
-                  <p className="line-clamp-3 text-xs leading-5 text-zinc-500">
-                    {item.description}
-                  </p>
+                  <p className="line-clamp-3 text-xs leading-5 text-zinc-500">{item.description}</p>
                 )}
               </div>
             </div>

@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-08-06
+
+### Fixed
+
+- 修复九类场景任务与图片流任务可被 Agent 创建、却因没有注册 worker 而永远停在「排队中」且不报错、不超时的问题；这些能力现在在入口即被拒绝并给出可读原因，同时新增「每个可创建任务类型必须有 worker」的对账测试。详见 [修复复盘](docs/fixlog/20260806-全系统流程与逻辑缺陷清查修复.md)。
+- 修复图片/视频/语音 worker 在前置检查阶段失败时，资产、分镜、视频轨道永远停在「排队中」且无失败原因的问题；任务终止态对账现在同时覆盖 cancelled 与 failed，资产状态机也补齐了 `queued -> failed`。
+- 修复单对象提示词生成的四个入口返回结构与批量入口不一致、导致去重/复用提示恒不显示，且三个旧 route 把 `PromptGenerationError` 泄漏成 500 的问题；四个入口现在共用同一提交结构与同一错误映射。
+- 修复历史口令哈希长度异常时登录与改密返回 500 而非 `invalid_credentials` 的问题。
+- 修复 `auth_sessions` 中已过期/已吊销会话从不清理导致表无界增长，且 `lastSeenAt` 只写不读的问题。
+- 修复 `pnpm dev` 起来的开发态页面渲染正常却完全无法交互的问题：CSP 拦截 Next 开发运行时的 `eval`，React 从不 hydrate；`'unsafe-eval'` 现在只在非生产构建下加入，线上策略不变。
+- 修复主题脚本 nonce 在每次页面加载都触发 hydration mismatch 告警、淹没真实 hydration 问题的情况。
+- 修复重新入队的任务保留上一次失败的 `endTime`（早于新的 `startTime`）的问题。
+- 修复 `pnpm validate` 发布闸门实际不可用的问题：`pnpm lint` 在 main 上有 33 项未修复诊断，`pnpm test` 中一条脚本测试因硬编码 Windows 路径在 macOS/Linux 恒失败。
+
+### Improved
+
+- 图片流状态改由统一状态机接管，四类图片目标不再有裸 SQL 写状态的例外，并补齐此前缺失的 `projectId` 作用域。
+- 移除场景配置中的 `customTaskTypes`：该字段既无持久化列也无执行路径，唯一实际作用是放行它自己声称要防止的「静默死节点」。
+- lint 与 git 扫描范围排除构建产物（`release`、`out`、`coverage`、`**/*.app`）与已退役的 `apps/desktop/`。
+
 ## 2026-07-29
 
 ### Fixed

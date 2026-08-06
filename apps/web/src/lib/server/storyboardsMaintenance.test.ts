@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import {
   createDb,
-  projects,
   mediaCandidates,
+  projects,
   runMigrations,
   scriptEpisodes,
   storyboardAssets,
@@ -248,7 +248,11 @@ describe("storyboard row maintenance", () => {
     ).toEqual([]);
     expect(
       db
-        .select({ id: mediaCandidates.id, targetId: mediaCandidates.targetId, selected: mediaCandidates.selected })
+        .select({
+          id: mediaCandidates.id,
+          targetId: mediaCandidates.targetId,
+          selected: mediaCandidates.selected,
+        })
         .from(mediaCandidates)
         .where(eq(mediaCandidates.targetKind, "storyboard"))
         .all(),

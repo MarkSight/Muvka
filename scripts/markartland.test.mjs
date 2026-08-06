@@ -7,6 +7,7 @@ import test from "node:test";
 
 import {
   cleanupStaleInstallArtifacts,
+  hasRuntimeWebBuild,
   installShellExitCleanup,
   isRegistryNetworkFailure,
   pnpmArgsWithInstallDefaults,
@@ -16,7 +17,6 @@ import {
   quarantineIncompleteNodeModules,
   registryEnv,
   resolvePnpmCommand,
-  hasRuntimeWebBuild,
   sqlitePrebuildCommand,
   terminateProcessTree,
 } from "./markartland.mjs";
@@ -111,19 +111,26 @@ test("adds non-interactive pnpm install purge confirmation default", () => {
 });
 
 test("downloads the database prebuild explicitly instead of falling back to a local C++ build", () => {
+  // Paths must be built with the host separator: sqlitePrebuildCommand derives
+  // the package directory with node:path `dirname`, which only understands the
+  // running platform's separator. Hardcoded Windows paths made this assertion
+  // pass on Windows and fail everywhere else (dirname("D:\\a\\b.json") is ".").
+  const packageDir = join("deps", "better-sqlite3");
+  const packageJson = join(packageDir, "package.json");
+  const prebuildBin = join("deps", "prebuild-install", "bin.js");
   const resolved = [];
   const result = sqlitePrebuildCommand({
     resolveModule: (request, options) => {
       resolved.push(request);
-      if (request === "better-sqlite3/package.json") return "D:\\deps\\better-sqlite3\\package.json";
-      assert.deepEqual(options, { paths: ["D:\\deps\\better-sqlite3"] });
-      return "D:\\deps\\prebuild-install\\bin.js";
+      if (request === "better-sqlite3/package.json") return packageJson;
+      assert.deepEqual(options, { paths: [packageDir] });
+      return prebuildBin;
     },
   });
 
   assert.equal(result.command, process.execPath);
-  assert.deepEqual(result.args, ["D:\\deps\\prebuild-install\\bin.js", "--verbose"]);
-  assert.equal(result.cwd, "D:\\deps\\better-sqlite3");
+  assert.deepEqual(result.args, [prebuildBin, "--verbose"]);
+  assert.equal(result.cwd, packageDir);
   assert.deepEqual(resolved, ["better-sqlite3/package.json", "prebuild-install/bin.js"]);
 });
 
@@ -138,7 +145,10 @@ test("reuses an existing production Web build even when sources change", async (
   await writeFile(join(buildDir, "BUILD_ID"), "test-build\n");
 
   assert.equal(hasRuntimeWebBuild({ rootDir }), true);
-  await writeFile(join(appDir, "page.tsx"), "export default function Page() { return <main />; }\n");
+  await writeFile(
+    join(appDir, "page.tsx"),
+    "export default function Page() { return <main />; }\n",
+  );
   assert.equal(hasRuntimeWebBuild({ rootDir }), true);
   assert.equal(hasRuntimeWebBuild({ rootDir: join(rootDir, "missing") }), false);
 });

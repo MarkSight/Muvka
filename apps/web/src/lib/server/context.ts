@@ -10,6 +10,7 @@ import { publishProjectChanges } from "./projectChangeEvents";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
 import { migrateProviderSecrets } from "./secrets";
 import { applyTaskCancellationEffects } from "./taskCancellationEffects";
+import { applyTaskFailureEffects } from "./taskFailureEffects";
 import { taskProjectChanges } from "./taskProjectChanges";
 import { repairStaleTextGenerationStates } from "./textGenerationStateRecovery";
 import { startVideoRemoteRecoveryLoop } from "./videoRemoteRecovery";
@@ -57,6 +58,7 @@ export function serverContext(): ServerContext {
     policy: buildPoolPolicy(db),
     onTaskChange: (event) => {
       applyTaskCancellationEffects(db, event.task);
+      applyTaskFailureEffects(db, event.task);
       publishProjectChanges({
         projectId: event.task.projectId,
         changes: taskProjectChanges(db, event.task),

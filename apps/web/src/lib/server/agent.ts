@@ -46,6 +46,7 @@ import {
   ProductionWorkspaceKind,
   ScriptWorkspaceKind,
   type TaskType,
+  UNTITLED_NOVEL,
   assertTaskCreatable,
   newId,
   nextAvailableEpisode,
@@ -56,7 +57,6 @@ import {
   projectChange,
   projectChangeResult,
   resolveStoryboardAssetRefs,
-  UNTITLED_NOVEL,
 } from "@markartland/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { type EpisodeCaptureRef, inferEpisodeCaptureRef } from "./agentCapture";

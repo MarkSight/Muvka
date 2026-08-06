@@ -49,12 +49,14 @@ import {
   type GenerationIntent,
   GenerationIntentSchema,
   type ModelDef,
+  SCENARIO_TASK_TYPES_WITHOUT_WORKER,
   StoryBibleSchema,
   type StoryboardAssetRef,
   VideoDescSchema,
   type VideoPromptFormat,
   newId,
   now,
+  taskCapability,
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
@@ -71,6 +73,7 @@ import {
 } from "./dataObjects/assetCommands";
 import {
   transitionAssetGeneration,
+  transitionImageFlowGeneration,
   transitionStoryboardAudio,
   transitionStoryboardGeneration,
   transitionTrackGeneration,
@@ -282,6 +285,18 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
       "Export is not available in this build yet — select clips in the video tracks workspace and export manually.",
     );
   });
+  // Scenario stages whose worker has not been built yet. Their capability entry
+  // is `disabled`, so no entrypoint can enqueue one — but a type with NO
+  // registered worker is invisible to the scheduler and would sit "pending"
+  // forever if a row ever appeared (an older build, a direct create()). A
+  // throwing worker turns that silent hang into an immediate, readable failure.
+  for (const type of SCENARIO_TASK_TYPES_WITHOUT_WORKER) {
+    registerAuditedWorker(taskCenter, type, async () => {
+      throw new Error(
+        taskCapability(type).disabledReason ?? `${type} has no worker in this build.`,
+      );
+    });
+  }
 }
 
 /* ── live streaming of long-text generation ───────────────────────────── */
@@ -1850,21 +1865,29 @@ function imageTarget(
       };
     }
     case "image_flow": {
-      const row = db.select().from(imageFlows).where(eq(imageFlows.id, id)).get();
+      const row = db
+        .select()
+        .from(imageFlows)
+        .where(and(eq(imageFlows.projectId, projectId), eq(imageFlows.id, id)))
+        .get();
       if (!row) throw new Error(`Image flow not found: ${id}`);
       return {
         setState: (state: string, error?: string | null) =>
-          db
-            .update(imageFlows)
-            .set({ state, ...(error !== undefined ? { errorReason: error } : {}) })
-            .where(eq(imageFlows.id, id))
-            .run(),
+          transitionImageFlowGeneration(
+            db,
+            { projectId, actor: "worker", source: "task", operationId: newId("op") },
+            id,
+            state === "generating" ? "start" : state === "failed" ? "fail" : "interrupt",
+            { errorReason: error },
+          ),
         finish: (url: string) =>
-          db
-            .update(imageFlows)
-            .set({ state: "succeeded", errorReason: null, resultImagePath: url })
-            .where(eq(imageFlows.id, id))
-            .run(),
+          transitionImageFlowGeneration(
+            db,
+            { projectId, actor: "worker", source: "task", operationId: newId("op") },
+            id,
+            "succeed",
+            { resultImagePath: url },
+          ),
       };
     }
   }

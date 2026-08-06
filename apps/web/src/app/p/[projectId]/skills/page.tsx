@@ -450,7 +450,9 @@ function SkillTree({
                 <button
                   type="button"
                   className="flex h-3 w-3 shrink-0 items-center justify-center p-0 text-zinc-600 hover:text-white"
-                  aria-label={expanded ? `${t.collapseNode} ${node.label}` : `${t.expandNode} ${node.label}`}
+                  aria-label={
+                    expanded ? `${t.collapseNode} ${node.label}` : `${t.expandNode} ${node.label}`
+                  }
                   aria-expanded={expanded}
                   onClick={() => onToggleExpanded(node.id)}
                 >

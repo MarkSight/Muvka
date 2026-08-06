@@ -35,11 +35,7 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
   }
 
   if (graph.nodes.length === 0) {
-    return (
-      <div className="text-sm text-zinc-600">
-        {t.branchAddDecision}
-      </div>
-    );
+    return <div className="text-sm text-zinc-600">{t.branchAddDecision}</div>;
   }
 
   return (
@@ -78,9 +74,7 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
               <span key={nodeId} className="flex items-center gap-1">
                 {i > 0 && <ChevronRight className="h-3 w-3 text-zinc-600" />}
                 <span
-                  className={
-                    nodeId === currentNodeId ? "font-medium text-white" : "text-zinc-400"
-                  }
+                  className={nodeId === currentNodeId ? "font-medium text-white" : "text-zinc-400"}
                 >
                   {node?.label ?? nodeId}
                 </span>

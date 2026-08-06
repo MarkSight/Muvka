@@ -12,9 +12,12 @@ import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+// No `model` field: `enqueueObjectPromptGeneration` resolves a video track's
+// model from the track row (falling back to the global video default) and
+// ignores `authoringModel` for this target kind, so accepting one here would
+// advertise a choice the service does not honour.
 const Body = z.object({
   trackIds: z.array(z.string()).min(1),
-  model: z.string().nullable().default(null),
 });
 
 /**
@@ -35,7 +38,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db, taskCenter } = serverContext();
   const rows = db
-    .select({ id: videoTracks.id, order: videoTracks.order, model: videoTracks.model })
+    .select({ id: videoTracks.id })
     .from(videoTracks)
     .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.id, parsed.data.trackIds)))
     .all();
