@@ -9,6 +9,7 @@ import {
   scriptEpisodes,
 } from "@markartland/db";
 import { newId } from "@markartland/shared";
+import { AssetType } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -91,7 +92,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
 }
 
 const CreateBody = z.object({
-  type: z.enum(["character", "scene", "prop", "clip", "audio"]),
+  type: AssetType,
   name: z.string().min(1),
   description: z.string().default(""),
   prompt: z.string().default(""),

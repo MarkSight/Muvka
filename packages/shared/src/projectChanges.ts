@@ -16,6 +16,7 @@ export const ProjectChangeDomain = z.enum([
   "derived_assets",
   "storyboards",
   "video_tracks",
+  "promo_batches",
   "creative_memory",
   "tasks",
   "agent_history",

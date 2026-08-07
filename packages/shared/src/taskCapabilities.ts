@@ -99,6 +99,14 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
   },
+  asset_feature_extraction: {
+    type: "asset_feature_extraction",
+    stage: "asset",
+    availability: "internal",
+    creatableEntrypoints: ["worker_internal"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
   prompt_generation: {
     type: "prompt_generation",
     stage: "prompt",
@@ -162,6 +170,22 @@ const TASK_CAPABILITIES = {
     availability: "public",
     creatableEntrypoints: ["page_route", "agent_tool"],
     agentCreatable: true,
+    legacyDrain: false,
+  },
+  video_composite: {
+    type: "video_composite",
+    stage: "video",
+    availability: "internal",
+    creatableEntrypoints: ["worker_internal"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
+  delivery_gate_check: {
+    type: "delivery_gate_check",
+    stage: "delivery",
+    availability: "internal",
+    creatableEntrypoints: ["worker_internal"],
+    agentCreatable: false,
     legacyDrain: false,
   },
   voice_binding: {

@@ -6,6 +6,7 @@ import { CampaignConceptBoard } from "@/components/ad/CampaignConceptBoard";
 import { ProductBriefPanel } from "@/components/ad/ProductBriefPanel";
 import { SellingPointsPanel } from "@/components/ad/SellingPointsPanel";
 import { BranchGraphEditor } from "@/components/branch/BranchGraphEditor";
+import { PromoPlanningFlow } from "@/components/promo/PromoPlanningFlow";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { scenarioDocumentLabel } from "@/lib/scenarios/documentLabels";
@@ -33,6 +34,16 @@ export default function ScriptPage() {
   const scenarioId = project.data?.project.projectType ?? null;
   const isAdSeries = scenarioId === "ad_series";
   const isGameVideo = scenarioId === "game_video";
+  const isGamePromo = scenarioId === "game_promo";
+
+  if (isGamePromo) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-lg font-semibold text-white">{t.script}</h1>
+        <PromoPlanningFlow projectId={projectId} />
+      </div>
+    );
+  }
 
   const baseTabs = [
     { kind: "skeleton", label: scenarioDocumentLabel(t, scenarioId, "skeleton") },

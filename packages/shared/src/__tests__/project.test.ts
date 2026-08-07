@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { ProjectCreateSchema } from "../project.js";
+import {
+  DEFAULT_PROMO_PURPOSE,
+  ProjectCreateSchema,
+  PromoPurposeSchema,
+  getPromoPurposePolicy,
+  resolvePromoPurpose,
+  validatePromoPurposeContent,
+} from "../project.js";
 
 describe("ProjectCreateSchema", () => {
   it("normalizes a complete comic-drama project package from minimal creation input", () => {
@@ -39,5 +46,48 @@ describe("ProjectCreateSchema", () => {
     expect(parsed.episodeDurationSec).toBe(75);
     expect(parsed.videoRatio).toBe("16:9");
     expect(parsed.imageQuality).toBe("1080p");
+  });
+});
+
+describe("promo purpose policy", () => {
+  it("defaults legacy and new projects to ua_creative", () => {
+    expect(DEFAULT_PROMO_PURPOSE).toBe("ua_creative");
+    expect(ProjectCreateSchema.parse({ name: "Legacy" }).promoPurpose).toBe("ua_creative");
+    expect(resolvePromoPurpose()).toBe("ua_creative");
+    expect(resolvePromoPurpose({ projectPurpose: "social_short" })).toBe("social_short");
+    expect(
+      resolvePromoPurpose({ projectPurpose: "ua_creative", loopPurpose: "official_trailer" }),
+    ).toBe("official_trailer");
+  });
+
+  it("applies purpose-specific proof, gate, and disclosure policies", () => {
+    expect(getPromoPurposePolicy("ua_creative")).toEqual({
+      gameplayProofRequired: true,
+      uncertainGate: "manual",
+      disclosureRequired: false,
+    });
+    expect(getPromoPurposePolicy("social_short")).toEqual({
+      gameplayProofRequired: false,
+      uncertainGate: "manual",
+      disclosureRequired: true,
+    });
+    expect(getPromoPurposePolicy("official_trailer")).toEqual({
+      gameplayProofRequired: true,
+      uncertainGate: "fail",
+      disclosureRequired: true,
+    });
+  });
+
+  it("rejects all hard-prohibited content regardless of purpose", () => {
+    expect(validatePromoPurposeContent("ua_creative", { fakePlayerTestimonial: true })).toEqual([
+      "fake_player_testimonial",
+    ]);
+    expect(validatePromoPurposeContent("social_short", { impersonatedPerson: true })).toEqual([
+      "impersonated_person",
+    ]);
+    expect(
+      validatePromoPurposeContent("official_trailer", { syntheticFootageAsGameplay: true }),
+    ).toEqual(["synthetic_footage_as_gameplay"]);
+    expect(PromoPurposeSchema.safeParse("unknown").success).toBe(false);
   });
 });

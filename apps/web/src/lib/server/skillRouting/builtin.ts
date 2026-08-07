@@ -94,6 +94,9 @@ const SCENARIO_WORKFLOW_TARGETS: Array<[string, string, string]> = [
   ["game_video", "episode_script", "gameplay-beat-script"],
   ["game_video", "branch_graph", "game-branch-design"],
   ["game_video", "branch_assembly", "game-branch-assembly"],
+  ["game_promo", "skeleton", "promo-world-bible"],
+  ["game_promo", "strategy", "promo-narrative-strategy"],
+  ["game_promo", "episode_script", "promo-clip-script"],
 ];
 
 export const BUILTIN_SKILL_ROUTES: readonly SkillRouteRow[] = [

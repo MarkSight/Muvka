@@ -10,8 +10,9 @@ import {
   users,
 } from "@markartland/db";
 import type { TaskRow } from "@markartland/tasks";
-import { describe, expect, it } from "vitest";
-import { buildPoolPolicy } from "./schedulerPolicy";
+import { describe, expect, it, vi } from "vitest";
+import { probeLocalDependencies } from "./connectionStatus";
+import { buildPoolPolicy, getLocalEndpointLease, localEndpointLease } from "./schedulerPolicy";
 
 function makeDb() {
   const db = createDb(":memory:");
@@ -178,5 +179,83 @@ describe("buildPoolPolicy", () => {
     expect(policy.serialKey?.(mediaTask("video_generation", "video_track", "trk_1"))).toBe(
       "media:video:prj_1:video_track:trk_1",
     );
+  });
+});
+
+describe("local endpoint lease", () => {
+  it("uses one global lease instance and queues a different local endpoint kind", async () => {
+    expect(getLocalEndpointLease()).toBe(localEndpointLease);
+
+    let releaseComfy!: () => void;
+    let comfyEntered!: () => void;
+    const comfyReady = new Promise<void>((resolve) => {
+      comfyEntered = resolve;
+    });
+    const comfyRelease = new Promise<void>((resolve) => {
+      releaseComfy = resolve;
+    });
+    const comfy = localEndpointLease.run(
+      "comfyui",
+      async () => {
+        comfyEntered();
+        await comfyRelease;
+        return "comfy";
+      },
+      { switchWaitMs: 5, timeoutMs: 100 },
+    );
+    await comfyReady;
+
+    let lmstudioStarted = false;
+    const lmstudio = localEndpointLease.run(
+      "lmstudio",
+      async () => {
+        lmstudioStarted = true;
+        return "lmstudio";
+      },
+      { switchWaitMs: 5, timeoutMs: 100 },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(lmstudioStarted).toBe(false);
+
+    releaseComfy();
+    await expect(comfy).resolves.toBe("comfy");
+    await expect(lmstudio).resolves.toBe("lmstudio");
+    expect(lmstudioStarted).toBe(true);
+  });
+
+  it("releases the lease after an exception so the next kind can proceed", async () => {
+    await expect(
+      localEndpointLease.run(
+        "comfyui",
+        async () => {
+          throw new Error("boom");
+        },
+        { switchWaitMs: 0, timeoutMs: 100 },
+      ),
+    ).rejects.toThrow("boom");
+
+    await expect(
+      localEndpointLease.run("lmstudio", async () => "recovered", {
+        switchWaitMs: 0,
+        timeoutMs: 100,
+      }),
+    ).resolves.toBe("recovered");
+  });
+
+  it("returns deterministic one-shot errors for all three local dependency probes", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      throw new Error("offline");
+    });
+    const runCommand = vi.fn(async () => {
+      throw new Error("missing");
+    });
+
+    await expect(probeLocalDependencies({ fetchImpl, runCommand })).resolves.toEqual({
+      lmstudio: { ok: false, code: "lmstudio_unreachable" },
+      comfyui: { ok: false, code: "comfyui_unreachable" },
+      ffmpeg: { ok: false, code: "ffmpeg_not_found" },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(runCommand).toHaveBeenCalledTimes(1);
   });
 });

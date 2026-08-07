@@ -10,11 +10,7 @@ import { useParams } from "next/navigation";
 
 const EMPTY_GRAPH: BranchGraphData = { nodes: [], edges: [] };
 
-/**
- * Branch map page — the dedicated workspace for visualizing, editing and
- * simulating the branch structure of a game video project. Combines the
- * DAG editor, simulator and integrity checker in a three-panel layout.
- */
+/** Branch map page for the snake_case stage id used by the scenario catalog. */
 export default function BranchMapPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
@@ -41,12 +37,10 @@ export default function BranchMapPage() {
       <h1 className="text-lg font-semibold text-white">{t.branchMapTitle}</h1>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        {/* Main panel: DAG editor */}
         <div className="space-y-6">
           <BranchGraphEditor projectId={projectId} />
         </div>
 
-        {/* Side panel: simulator + integrity */}
         <div className="space-y-6">
           <div className="rounded-lg border border-zinc-800 bg-zinc-900/30 p-4">
             <BranchSimulator graph={graph} />

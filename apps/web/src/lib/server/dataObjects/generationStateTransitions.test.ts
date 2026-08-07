@@ -49,7 +49,11 @@ describe("asset generation transitions", () => {
       }),
     ).toMatchObject({
       ok: true,
-      value: { generationState: "succeeded", generatedImagePath: "local://result.png" },
+      value: {
+        generationState: "succeeded",
+        generatedImagePath: "local://result.png",
+        structured: { provenance: "synthesized" },
+      },
     });
   });
 

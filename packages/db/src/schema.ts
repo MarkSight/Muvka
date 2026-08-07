@@ -59,6 +59,7 @@ export const projects = sqliteTable(
     name: text("name").notNull(),
     intro: text("intro").notNull().default(""),
     projectType: text("project_type").notNull().default("comic_drama"),
+    promoPurpose: text("promo_purpose").notNull().default("ua_creative"),
     artStyle: text("art_style").notNull().default(""),
     directorStyleId: text("director_style_id"),
     genre: text("genre").notNull().default(""),
@@ -383,6 +384,13 @@ export const assets = sqliteTable(
     voiceId: text("voice_id"),
     voiceBindState: text("voice_bind_state").notNull().default("idle"),
     filePath: text("file_path"),
+    /** Open-ended structured asset metadata, including the promo feature card. */
+    structured: text("structured", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    /** three_view sheets keep the source sheet; null preserves legacy single assets. */
+    sheetKind: text("sheet_kind"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
@@ -571,6 +579,9 @@ export const videoTracks = sqliteTable(
     durationSec: real("duration_sec").notNull().default(5),
     model: text("model"),
     selectedCandidateId: text("selected_candidate_id"),
+    /** null falls back to the project-level videoRatio/imageQuality. */
+    aspectRatio: text("aspect_ratio"),
+    resolution: text("resolution"),
     state: text("state").notNull().default("idle"),
     failureReason: text("failure_reason"),
     audioAssetIds: text("audio_asset_ids", { mode: "json" })
@@ -584,6 +595,22 @@ export const videoTracks = sqliteTable(
     index("tracks_project_idx").on(t.projectId),
     index("tracks_script_ep_idx").on(t.scriptEpisodeId),
   ],
+);
+
+/** Immutable-at-start parameters and mutable lifecycle state for a promo loop. */
+export const promoBatchRuns = sqliteTable(
+  "promo_batch_runs",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    name: text("name").notNull().default(""),
+    params: text("params", { mode: "json" }).notNull().$type<Record<string, unknown>>().default({}),
+    state: text("state").notNull().default("pending"),
+    stopRequested: integer("stop_requested", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("promo_batch_runs_project_idx").on(t.projectId)],
 );
 
 /**

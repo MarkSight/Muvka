@@ -10,7 +10,7 @@ import {
   summaryDisplay,
 } from "@/lib/scenarios/display";
 import { DEFAULT_ENTRY_STAGE_ID, DEFAULT_SCENARIO_ID } from "@/lib/scenarios/registry";
-import { scenarioSourceKind } from "@markartland/shared";
+import { DEFAULT_PROMO_PURPOSE, PromoPurposeSchema, scenarioSourceKind } from "@markartland/shared";
 import {
   DEFAULT_RESOLUTION,
   DEFAULT_VIDEO_RATIO,
@@ -51,7 +51,55 @@ interface DeletionPreview {
   media: Record<MediaKind, { count: number; bytes: number; missingCount: number }>;
 }
 
-export default function ProjectsPage() {
+const PROMO_ASPECT_OPTIONS = ["16:9", "9:16"] as const;
+const PROMO_LOCALE_OPTIONS = ["zh", "en"] as const;
+type PromoAspect = (typeof PROMO_ASPECT_OPTIONS)[number];
+type PromoLocale = (typeof PROMO_LOCALE_OPTIONS)[number];
+
+export type ProjectCreateDefaults = {
+  episodeCount: number;
+  episodeDurationSec: number;
+  videoRatio: string;
+  aspectSet: PromoAspect[];
+  localeSet: PromoLocale[];
+  promoPurpose: typeof DEFAULT_PROMO_PURPOSE;
+};
+
+const COMIC_DRAMA_CREATE_DEFAULTS = {
+  episodeCount: 60,
+  episodeDurationSec: 90,
+  videoRatio: DEFAULT_VIDEO_RATIO,
+  aspectSet: ["9:16"],
+  localeSet: ["en"],
+  promoPurpose: DEFAULT_PROMO_PURPOSE,
+} satisfies Omit<ProjectCreateDefaults, "aspectSet" | "localeSet"> & {
+  aspectSet: readonly [PromoAspect];
+  localeSet: readonly [PromoLocale];
+};
+
+const GAME_PROMO_CREATE_DEFAULTS = {
+  episodeCount: 12,
+  episodeDurationSec: 30,
+  videoRatio: "16:9",
+  aspectSet: PROMO_ASPECT_OPTIONS,
+  localeSet: PROMO_LOCALE_OPTIONS,
+  promoPurpose: DEFAULT_PROMO_PURPOSE,
+} satisfies Omit<ProjectCreateDefaults, "aspectSet" | "localeSet"> & {
+  aspectSet: readonly [PromoAspect, PromoAspect];
+  localeSet: readonly [PromoLocale, PromoLocale];
+};
+
+function getProjectCreateDefaults(projectType: string): ProjectCreateDefaults {
+  const defaults =
+    projectType === "game_promo" ? GAME_PROMO_CREATE_DEFAULTS : COMIC_DRAMA_CREATE_DEFAULTS;
+  return {
+    ...defaults,
+    aspectSet: [...defaults.aspectSet],
+    localeSet: [...defaults.localeSet],
+  };
+}
+
+function ProjectsPage() {
   const { t } = useI18n();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -66,10 +114,16 @@ export default function ProjectsPage() {
   const [artStyle, setArtStyle] = useState<(typeof PROJECT_ART_STYLE_OPTIONS)[number]>(
     PROJECT_ART_STYLE_OPTIONS[0],
   );
-  const [episodeCount, setEpisodeCount] = useState(60);
-  const [episodeDurationSec, setEpisodeDurationSec] = useState(90);
-  const [videoRatio, setVideoRatio] = useState(DEFAULT_VIDEO_RATIO);
+  const initialCreateDefaults = getProjectCreateDefaults(DEFAULT_SCENARIO_ID);
+  const [episodeCount, setEpisodeCount] = useState(initialCreateDefaults.episodeCount);
+  const [episodeDurationSec, setEpisodeDurationSec] = useState(
+    initialCreateDefaults.episodeDurationSec,
+  );
+  const [videoRatio, setVideoRatio] = useState(initialCreateDefaults.videoRatio);
   const [imageQuality, setImageQuality] = useState(DEFAULT_RESOLUTION);
+  const [promoPurpose, setPromoPurpose] = useState(DEFAULT_PROMO_PURPOSE);
+  const [aspectSet, setAspectSet] = useState<PromoAspect[]>(initialCreateDefaults.aspectSet);
+  const [localeSet, setLocaleSet] = useState<PromoLocale[]>(initialCreateDefaults.localeSet);
   const [deleteProject, setDeleteProject] = useState<Project | null>(null);
   const [deletePreview, setDeletePreview] = useState<DeletionPreview | null>(null);
   const [deleteMode, setDeleteMode] = useState<"trash" | "purge">("trash");
@@ -113,6 +167,16 @@ export default function ProjectsPage() {
     if (fallback) setProjectType(fallback.id);
   }, [scenarios.data, selectable, projectType]);
 
+  useEffect(() => {
+    const defaults = getProjectCreateDefaults(projectType);
+    setEpisodeCount(defaults.episodeCount);
+    setEpisodeDurationSec(defaults.episodeDurationSec);
+    setVideoRatio(defaults.videoRatio);
+    setAspectSet(defaults.aspectSet);
+    setLocaleSet(defaults.localeSet);
+    setPromoPurpose(defaults.promoPurpose);
+  }, [projectType]);
+
   /**
    * A brief-sourced scenario has no source novel to adapt: the project brief is
    * the material its first planning document is generated from, so an empty
@@ -141,6 +205,7 @@ export default function ProjectsPage() {
           episodeDurationSec,
           videoRatio,
           imageQuality,
+          promoPurpose,
         },
       }),
     onSuccess: (data) => {
@@ -155,6 +220,9 @@ export default function ProjectsPage() {
       setEpisodeDurationSec(90);
       setVideoRatio(DEFAULT_VIDEO_RATIO);
       setImageQuality(DEFAULT_RESOLUTION);
+      setPromoPurpose(DEFAULT_PROMO_PURPOSE);
+      setAspectSet(getProjectCreateDefaults(DEFAULT_SCENARIO_ID).aspectSet);
+      setLocaleSet(getProjectCreateDefaults(DEFAULT_SCENARIO_ID).localeSet);
       router.push(`/p/${data.project.id}/${entryStageFor(data.project.projectType)}`);
     },
   });
@@ -219,6 +287,23 @@ export default function ProjectsPage() {
     setSelectedMediaKinds([]);
     setReleasedBytes(null);
     setDeleteMode("trash");
+  }
+
+  function updateAspectSet(aspect: PromoAspect, checked: boolean) {
+    const next = checked
+      ? [...new Set([...aspectSet, aspect])]
+      : aspectSet.filter((value) => value !== aspect);
+    if (next.length === 0) return;
+    setAspectSet(next);
+    setVideoRatio(next[0] ?? DEFAULT_VIDEO_RATIO);
+  }
+
+  function updateLocaleSet(locale: PromoLocale, checked: boolean) {
+    const next = checked
+      ? [...new Set([...localeSet, locale])]
+      : localeSet.filter((value) => value !== locale);
+    if (next.length === 0) return;
+    setLocaleSet(next);
   }
 
   function toggleMediaKind(kind: MediaKind) {
@@ -391,7 +476,7 @@ export default function ProjectsPage() {
                 </Field>
               </div>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                <Field label={t.episodeCount}>
+                <Field label={projectType === "game_promo" ? t.promoPlanClipCount : t.episodeCount}>
                   <input
                     className="input"
                     type="number"
@@ -400,7 +485,11 @@ export default function ProjectsPage() {
                     onChange={(e) => setEpisodeCount(Number(e.target.value))}
                   />
                 </Field>
-                <Field label={t.episodeDurationSec}>
+                <Field
+                  label={
+                    projectType === "game_promo" ? t.promoDefaultClipDuration : t.episodeDurationSec
+                  }
+                >
                   <input
                     className="input"
                     type="number"
@@ -436,9 +525,65 @@ export default function ProjectsPage() {
                   </select>
                 </Field>
               </div>
+              {projectType === "game_promo" && (
+                <div className="flex gap-3">
+                  <Field label={t.promoDefaultAspectSet}>
+                    <div className="flex min-h-10 items-center gap-3 rounded-md border border-edge px-3">
+                      {PROMO_ASPECT_OPTIONS.map((aspect) => (
+                        <label key={aspect} className="inline-flex items-center gap-1.5 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={aspectSet.includes(aspect)}
+                            disabled={aspectSet.length === 1 && aspectSet.includes(aspect)}
+                            onChange={(event) => updateAspectSet(aspect, event.target.checked)}
+                          />
+                          {aspect}
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                  <Field label={t.promoDefaultLocales}>
+                    <div className="flex min-h-10 items-center gap-3 rounded-md border border-edge px-3">
+                      {PROMO_LOCALE_OPTIONS.map((locale) => (
+                        <label key={locale} className="inline-flex items-center gap-1.5 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={localeSet.includes(locale)}
+                            disabled={localeSet.length === 1 && localeSet.includes(locale)}
+                            onChange={(event) => updateLocaleSet(locale, event.target.checked)}
+                          />
+                          {t[`promoLocale_${locale}` as keyof typeof t]}
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                </div>
+              )}
               <p className="text-xs text-zinc-500">
                 {t.outputSize}: {formatDimensions(videoRatio, imageQuality)}
               </p>
+              {projectType === "game_promo" && (
+                <Field label={t.promoPurpose}>
+                  <div>
+                    <select
+                      className="input"
+                      value={promoPurpose}
+                      onChange={(e) => setPromoPurpose(e.target.value as typeof promoPurpose)}
+                    >
+                      {PromoPurposeSchema.options.map((purpose) => (
+                        <option key={purpose} value={purpose}>
+                          {t[`promoPurpose_${purpose}` as keyof typeof t]}
+                        </option>
+                      ))}
+                    </select>
+                    {promoPurpose === "official_trailer" && (
+                      <span className="mt-1 block text-xs text-amber-400">
+                        {t.promoPurposeOfficialWarning}
+                      </span>
+                    )}
+                  </div>
+                </Field>
+              )}
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -678,3 +823,5 @@ function mediaKindLabel(t: Record<string, string>, kind: MediaKind): string {
   const key = MEDIA_KIND_LABEL_KEYS[kind];
   return t[key] ?? key;
 }
+
+export default Object.assign(ProjectsPage, { getProjectCreateDefaults });

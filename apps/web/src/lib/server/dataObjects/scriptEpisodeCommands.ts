@@ -1,12 +1,15 @@
 import {
   type MarkArtLandDb,
+  assets,
+  derivedAssets,
   episodeProductionWorkspaces,
   scriptEpisodeAssets,
   scriptEpisodes,
+  scriptWorkspaces,
   storyboards,
   videoTracks,
 } from "@markartland/db";
-import { projectChange } from "@markartland/shared";
+import { ClipBriefSchema, newId, now, projectChange } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   type DomainResult,
@@ -89,4 +92,118 @@ export function deleteScriptEpisodes(
   return domainSuccess({ count: deletedIds.length, deletedIds }, [
     projectChange("script_episodes", { projectId }),
   ]);
+}
+
+export type ClipPlanCommitResult =
+  | { ok: false; error: "not_found"; message: string }
+  | { ok: false; error: "missing_assets"; ids: string[] }
+  | { ok: true; reused: boolean; episodeId: string; episode: number };
+
+/** Atomically snapshots one recipe into a script episode and marks the row committed. */
+export function commitClipPlanRow(
+  db: MarkArtLandDb,
+  projectId: string,
+  rowId: string,
+): ClipPlanCommitResult {
+  const workspace = db
+    .select()
+    .from(scriptWorkspaces)
+    .where(and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, "clip_plan")))
+    .get();
+  if (!workspace) return { ok: false, error: "not_found", message: "Clip plan not found" };
+
+  const rows = Array.isArray(workspace.structured?.rows) ? workspace.structured.rows : [];
+  const rowIndex = rows.findIndex(
+    (candidate) =>
+      candidate && typeof candidate === "object" && (candidate as { id?: unknown }).id === rowId,
+  );
+  if (rowIndex < 0) return { ok: false, error: "not_found", message: "Clip recipe not found" };
+  const parsed = ClipBriefSchema.safeParse(rows[rowIndex]);
+  if (!parsed.success) return { ok: false, error: "not_found", message: "Clip recipe is invalid" };
+  const row = parsed.data;
+
+  if (row.scriptEpisodeId) {
+    const committedEpisode = db
+      .select({ id: scriptEpisodes.id, episode: scriptEpisodes.episode })
+      .from(scriptEpisodes)
+      .where(
+        and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, row.scriptEpisodeId)),
+      )
+      .get();
+    if (committedEpisode) {
+      return {
+        ok: true,
+        reused: true,
+        episodeId: committedEpisode.id,
+        episode: committedEpisode.episode,
+      };
+    }
+  }
+
+  const referencedIds = [...new Set([...row.castAssetIds, ...row.sceneAssetIds])];
+  const baseIds =
+    referencedIds.length > 0
+      ? db
+          .select({ id: assets.id })
+          .from(assets)
+          .where(and(eq(assets.projectId, projectId), inArray(assets.id, referencedIds)))
+          .all()
+          .map((asset) => asset.id)
+      : [];
+  const derivedIds =
+    referencedIds.length > 0
+      ? db
+          .select({ id: derivedAssets.id })
+          .from(derivedAssets)
+          .where(
+            and(eq(derivedAssets.projectId, projectId), inArray(derivedAssets.id, referencedIds)),
+          )
+          .all()
+          .map((asset) => asset.id)
+      : [];
+  const foundIds = new Set([...baseIds, ...derivedIds]);
+  const missingIds = referencedIds.filter((id) => !foundIds.has(id));
+  if (missingIds.length > 0) return { ok: false, error: "missing_assets", ids: missingIds };
+
+  const episodes = db
+    .select({ episode: scriptEpisodes.episode })
+    .from(scriptEpisodes)
+    .where(eq(scriptEpisodes.projectId, projectId))
+    .all();
+  const episodeNumber =
+    episodes.length === 0 ? 1 : Math.max(...episodes.map((episode) => episode.episode)) + 1;
+  const episodeId = newId("sep");
+  const committedRow = { ...row, status: "committed" as const, scriptEpisodeId: episodeId };
+  const nextRows = rows.map((candidate, index) => (index === rowIndex ? committedRow : candidate));
+  const timestamp = now();
+
+  db.transaction((tx) => {
+    tx.insert(scriptEpisodes)
+      .values({
+        id: episodeId,
+        projectId,
+        episode: episodeNumber,
+        name: row.title,
+        content: "",
+        structured: { clipBrief: committedRow },
+        extractState: "idle",
+        errorReason: null,
+        version: 0,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+    tx.update(scriptWorkspaces)
+      .set({
+        structured: { ...workspace.structured, rows: nextRows },
+        version: workspace.version + 1,
+        updatedAt: timestamp,
+      })
+      .where(
+        and(eq(scriptWorkspaces.id, workspace.id), eq(scriptWorkspaces.version, workspace.version)),
+      )
+      .run();
+  });
+
+  return { ok: true, reused: false, episodeId, episode: episodeNumber };
 }

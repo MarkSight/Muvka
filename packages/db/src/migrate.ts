@@ -92,7 +92,8 @@ interface DrizzleJournal {
 /**
  * bb27384 把 20 个迁移压平为单一 0000_baseline。旧库的 __drizzle_migrations
  * 有 18 条记录，drizzle migrator 会认为 baseline（when 更大）未应用而尝试
- * 重新 CREATE TABLE，导致 server_error。
+ * 重新 CREATE TABLE，导致 server_error。后续迁移仍必须在登记 baseline 后按
+ * 目标表是否存在决定是否执行，不能因为新增 0001 重新触发 baseline。
  *
  * 调和策略：如果旧库已有全部业务表（说明旧迁移已跑过），直接把 baseline
  * 的 hash 登记为已应用，让 drizzle migrate() 跳过。设计文档明确"不需要
@@ -116,18 +117,13 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
     // drizzle's own migrator surface an actionable error if it also fails.
     return;
   }
-  if (journal.entries.length !== 1) return;
+  if (journal.entries.length === 0) return;
 
   const baselineEntry = journal.entries[0];
   if (!baselineEntry) return;
   const baselineSqlPath = join(folder, `${baselineEntry.tag}.sql`);
   const baselineSql = readFileSync(baselineSqlPath, "utf8");
   const baselineHash = createHash("sha256").update(baselineSql).digest("hex");
-
-  const alreadyApplied = client
-    .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
-    .get(baselineHash) as { hash: string } | undefined;
-  if (alreadyApplied) return;
 
   const countRow = client.prepare("SELECT COUNT(*) as count FROM __drizzle_migrations").get() as {
     count: number;
@@ -139,7 +135,48 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
     .get() as { name: string } | undefined;
   if (!keyTable) return;
 
-  client
-    .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
-    .run(baselineHash, baselineEntry.when);
+  const alreadyApplied = client
+    .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+    .get(baselineHash) as { hash: string } | undefined;
+  if (!alreadyApplied) {
+    client
+      .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+      .run(baselineHash, baselineEntry.when);
+  }
+
+  // Some historical fixtures/databases intentionally contain only the minimum
+  // compatibility tables. The promo migration targets these two baseline
+  // tables; if both are not present, registering it as applied preserves the old
+  // no-recreate behavior and lets ensureLegacySchemaCompatibility finish its
+  // existing repair path. A complete legacy database still runs 0001 normally.
+  const promoEntry = journal.entries.find((entry) => entry.idx === 1);
+  const targetTablesPresent = ["assets", "video_tracks"].every((table) => tableExists(db, table));
+  const promoSchemaAlreadyPresent =
+    tableExists(db, "promo_batch_runs") &&
+    columnExists(db, "assets", "sheet_kind") &&
+    columnExists(db, "video_tracks", "aspect_ratio") &&
+    columnExists(db, "video_tracks", "resolution");
+  if (promoEntry && (!targetTablesPresent || promoSchemaAlreadyPresent)) {
+    const promoSqlPath = join(folder, `${promoEntry.tag}.sql`);
+    const promoHash = createHash("sha256").update(readFileSync(promoSqlPath, "utf8")).digest("hex");
+    const promoAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(promoHash) as { hash: string } | undefined;
+    if (!promoAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(promoHash, promoEntry.when);
+    }
+  }
+}
+
+function tableExists(db: MarkArtLandDb, table: string): boolean {
+  return Boolean(
+    db.$client.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
+  );
+}
+
+function columnExists(db: MarkArtLandDb, table: string, column: string): boolean {
+  const columns = db.$client.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[];
+  return columns.some((candidate) => candidate.name === column);
 }

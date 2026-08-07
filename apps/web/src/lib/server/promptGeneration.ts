@@ -10,6 +10,7 @@ import {
   projects,
   providerConfigs,
   scriptEpisodes,
+  scriptWorkspaces,
   storyboardAssets,
   storyboards,
   videoTrackReferences,
@@ -18,6 +19,8 @@ import {
 } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import {
+  type AssetFeatureCard,
+  AssetFeatureCardSchema,
   GenerateObjectPromptInputSchema,
   type PromptDependencyConsumption,
   type PromptDependencyManifest,
@@ -36,6 +39,7 @@ import { asc } from "drizzle-orm";
 import { compileAssetImagePrompt, promptLooksPolished } from "./assetPrompt";
 import { updateAsset, updateDerivedAsset } from "./dataObjects/assetCommands";
 import { defaultModelRefForKind } from "./defaultModels";
+import { buildTextFallbackCard } from "./featureCards";
 import { assertPromptPrerequisites } from "./flowGuardConfig";
 import { buildRecordingLlmClient, resolveTextLlm } from "./llm";
 import { type ResolvedSkillRoute, SkillRouteError, resolveSkillRoute } from "./skillRouting";
@@ -50,6 +54,7 @@ import {
   styleManualForProject,
 } from "./styleManual";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
+import { resolveTrackAspect } from "./trackAspect";
 
 type Target = { kind: PromptTargetKind; id: string };
 
@@ -69,7 +74,322 @@ type ResolvedPrompt = {
   assetType: "character" | "scene" | "prop" | null;
   storyboardFacts: string[];
   forbiddenTexts: string[];
+  videoAspectInstruction: string | null;
 };
+
+type PromoAspect = "16:9" | "9:16";
+type PromoAspectNotes = Record<PromoAspect, string>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function readPromoAspectNotes(value: unknown): PromoAspectNotes | null {
+  if (!isRecord(value) || !isRecord(value.aspectNotes)) return null;
+  const notes = value.aspectNotes;
+  const wide = typeof notes["16:9"] === "string" ? notes["16:9"].trim() : "";
+  const vertical = typeof notes["9:16"] === "string" ? notes["9:16"].trim() : "";
+  return wide && vertical ? { "16:9": wide, "9:16": vertical } : null;
+}
+
+function promoAspectNotesFromStructured(structured: unknown): PromoAspectNotes | null {
+  const candidates: unknown[] = [structured];
+  if (isRecord(structured)) {
+    candidates.push(structured.script, structured.clipScript, structured.promoClipScript);
+  }
+  for (const candidate of candidates) {
+    const notes = readPromoAspectNotes(candidate);
+    if (notes) return notes;
+  }
+  return null;
+}
+
+/** The sole prompt-generation owner for game_promo's aspect-specific composition. */
+export function buildPromoAspectReframeInstruction(
+  projectType: string | null | undefined,
+  aspect: string | null | undefined,
+  aspectNotes: PromoAspectNotes | null | undefined,
+): string {
+  if (projectType !== "game_promo" || (aspect !== "16:9" && aspect !== "9:16")) return "";
+  const note = aspectNotes?.[aspect];
+  if (!note) return "";
+  if (aspect === "9:16") {
+    return [
+      "画幅约束：9:16。必须重新构图，不得把16:9画面裁切成竖屏。",
+      "主体放大；上下安全区；关键信息不贴边；钩子主体居中偏上。",
+      `剧本 aspectNotes：${note}`,
+    ].join(" ");
+  }
+  return [
+    "画幅约束：16:9。按横屏重新构图，不套用竖屏构图。",
+    "主体与玩法信息横向展开；左右保留安全区；关键信息不贴边。",
+    `剧本 aspectNotes：${note}`,
+  ].join(" ");
+}
+
+type PromoFeatureCardInput = {
+  assetId: string;
+  assetName: string;
+  assetDescription?: string;
+  card: AssetFeatureCard | null;
+};
+
+export type GamePromoPromptAssemblyInput = {
+  worldVisualAnchors: readonly string[];
+  narrativeStylePack: string;
+  leadCharacters: readonly PromoFeatureCardInput[];
+  supportingCharacters: readonly PromoFeatureCardInput[];
+  sceneFeatureCards: readonly PromoFeatureCardInput[];
+  aspect: string;
+  engineDialect: string;
+};
+
+function nonEmptyPromoStrings(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
+function uniquePromoStrings(values: readonly string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+function readPromoRecord(value: unknown): Record<string, unknown> | null {
+  return isRecord(value) && !Array.isArray(value) ? value : null;
+}
+
+function parsePromoJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+function readStoredPromoFeatureCard(value: unknown): AssetFeatureCard | null {
+  const structured = readPromoRecord(value);
+  const parsed = AssetFeatureCardSchema.safeParse(structured?.featureCard);
+  return parsed.success ? parsed.data : null;
+}
+
+function fallbackPromoFeatureCard(input: PromoFeatureCardInput): AssetFeatureCard {
+  return buildTextFallbackCard({
+    assetName: input.assetName,
+    assetDescription: input.assetDescription,
+    imageSha256: hash(`promo-feature-card:${input.assetId}`),
+    visionModelId: "feature-card-fallback",
+    featurePromptVersion: "feature-card-v1",
+  });
+}
+
+function promoFeatureCard(input: PromoFeatureCardInput): AssetFeatureCard {
+  return input.card ?? fallbackPromoFeatureCard(input);
+}
+
+function promoFeatureCardMarker(input: PromoFeatureCardInput): string {
+  return input.card ? "" : '降级标记 source:"text_fallback" confidence:"low" card_missing:true';
+}
+
+function promoMakeupLock(card: AssetFeatureCard): Record<string, unknown> {
+  return {
+    silhouette: card.silhouette,
+    palette: card.palette,
+    costumeDetails: card.costumeDetails,
+    signatureMarks: card.signatureMarks,
+    lightingNotes: card.lightingNotes,
+  };
+}
+
+function renderPromoCharacterCard(input: PromoFeatureCardInput, role: "主角" | "配角"): string {
+  const card = promoFeatureCard(input);
+  const marker = promoFeatureCardMarker(input);
+  return [
+    `- ${role} assetId=${input.assetId} assetName=${input.assetName}${marker ? ` ${marker}` : ""}`,
+    `角色身份描述锁：${stableJson(card)}`,
+    `定妆位锁：${stableJson(promoMakeupLock(card))}`,
+  ].join("\n");
+}
+
+function renderPromoSceneCard(input: PromoFeatureCardInput): string {
+  const card = promoFeatureCard(input);
+  const marker = promoFeatureCardMarker(input);
+  return [
+    `- assetId=${input.assetId} assetName=${input.assetName}${marker ? ` ${marker}` : ""}`,
+    `场景特征描述锁：${stableJson(card)}`,
+  ].join("\n");
+}
+
+/**
+ * Stable game-promo prompt contract. The card locks are rendered independently
+ * from world/style prose so repeated use of one card remains byte-identical.
+ */
+export function buildGamePromoPromptAssembly(input: GamePromoPromptAssemblyInput): string {
+  const anchors = uniquePromoStrings(input.worldVisualAnchors);
+  const lead = input.leadCharacters.map((item) => renderPromoCharacterCard(item, "主角"));
+  const supporting = input.supportingCharacters.map((item) =>
+    renderPromoCharacterCard(item, "配角"),
+  );
+  const scenes = input.sceneFeatureCards.map(renderPromoSceneCard);
+  return [
+    `世界观视觉锚点：${anchors.length ? anchors.join("；") : "世界观视觉锚点缺失"}`,
+    `叙事风格包：${input.narrativeStylePack.trim() || "叙事风格包缺失"}`,
+    "主角优先角色特征卡：",
+    ...(lead.length ? lead : ['- 主角特征卡缺失 降级标记 source:"text_fallback" confidence:"low"']),
+    ...(supporting.length ? ["配角特征卡：", ...supporting] : []),
+    "场景特征卡：",
+    ...(scenes.length
+      ? scenes
+      : ['- 场景特征卡缺失 降级标记 source:"text_fallback" confidence:"low"']),
+    `画幅约束：${input.aspect.trim() || "画幅未指定"}`,
+    `引擎方言：${input.engineDialect.trim() || "引擎方言未指定"}`,
+    "确定性拼装完成；仅允许一次模型润色。润色不得新增角色或场景，不得改写角色身份描述锁、定妆位锁、画幅约束或引擎方言。",
+  ].join("\n");
+}
+
+function promoWorkspaceRow(db: MarkArtLandDb, projectId: string, kind: string) {
+  return db
+    .select()
+    .from(scriptWorkspaces)
+    .where(and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, kind)))
+    .get();
+}
+
+function promoWorkspaceCandidates(
+  row: typeof scriptWorkspaces.$inferSelect | undefined,
+): unknown[] {
+  if (!row) return [];
+  return [row.structured, parsePromoJson(row.content)];
+}
+
+function readPromoWorldVisualAnchors(
+  db: MarkArtLandDb,
+  projectId: string,
+  projectIntro: string,
+): string[] {
+  const candidates = promoWorkspaceCandidates(promoWorkspaceRow(db, projectId, "skeleton"));
+  for (const candidate of candidates) {
+    const record = readPromoRecord(candidate);
+    const worldBible = readPromoRecord(record?.worldBible);
+    const anchors = uniquePromoStrings([
+      ...nonEmptyPromoStrings(worldBible?.visualAnchors),
+      ...nonEmptyPromoStrings(record?.visualAnchors),
+    ]);
+    if (anchors.length) return anchors;
+  }
+  const intro = projectIntro.trim();
+  return intro
+    ? [`项目世界观：${intro}`]
+    : ['降级标记 source:"world_visual_anchors" confidence:"low"'];
+}
+
+function readPromoClipBrief(structured: unknown): Record<string, unknown> {
+  const record = readPromoRecord(structured);
+  return readPromoRecord(record?.clipBrief) ?? {};
+}
+
+function readPromoNarrativeStylePack(
+  db: MarkArtLandDb,
+  projectId: string,
+  clipBrief: Record<string, unknown>,
+): string {
+  const strategy = promoWorkspaceRow(db, projectId, "strategy");
+  const candidates = promoWorkspaceCandidates(strategy);
+  const values: string[] = [];
+  const clipStyleId =
+    typeof clipBrief.narrativeStyleId === "string" ? clipBrief.narrativeStyleId : "";
+  if (clipStyleId.trim()) values.push(clipStyleId);
+  if (typeof clipBrief.sceneStyleId === "string" && clipBrief.sceneStyleId.trim()) {
+    values.push(`scene:${clipBrief.sceneStyleId}`);
+  }
+  for (const candidate of candidates) {
+    const record = readPromoRecord(candidate);
+    const pack = [record?.narrativeStylePack, record?.narrativeStylePackage, record?.narrativeStyle]
+      .filter((value): value is string => typeof value === "string")
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (pack.length) values.push(...pack);
+    const styles = nonEmptyPromoStrings(record?.narrativeStyles);
+    const firstStyle = styles[0];
+    if (firstStyle) values.push(firstStyle);
+  }
+  return uniquePromoStrings(values).join("；") || "叙事风格包缺失";
+}
+
+function promoFeatureCardInput(
+  db: MarkArtLandDb,
+  projectId: string,
+  assetId: string,
+): PromoFeatureCardInput & { assetType: string | null } {
+  const asset = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, assetId)))
+    .get();
+  if (asset) {
+    return {
+      assetId,
+      assetName: asset.name,
+      assetDescription: asset.description,
+      card: readStoredPromoFeatureCard(asset.structured),
+      assetType: asset.type,
+    };
+  }
+  const derived = db
+    .select()
+    .from(derivedAssets)
+    .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, assetId)))
+    .get();
+  if (derived) {
+    const base = db
+      .select()
+      .from(assets)
+      .where(and(eq(assets.projectId, projectId), eq(assets.id, derived.baseAssetId)))
+      .get();
+    return {
+      assetId,
+      assetName: derived.name,
+      assetDescription: derived.usageScenario,
+      card: readStoredPromoFeatureCard(base?.structured),
+      assetType: base?.type ?? null,
+    };
+  }
+  return { assetId, assetName: assetId, assetDescription: "", card: null, assetType: null };
+}
+
+function readPromoFeatureCardInputs(
+  db: MarkArtLandDb,
+  projectId: string,
+  memberRows: readonly (typeof storyboards.$inferSelect)[],
+  clipBrief: Record<string, unknown>,
+) {
+  const castIds = nonEmptyPromoStrings(clipBrief.castAssetIds);
+  const sceneIds = nonEmptyPromoStrings(clipBrief.sceneAssetIds);
+  const discoveredIds: string[] = [];
+  for (const member of memberRows) {
+    const description = VideoDescSchema.safeParse(member.videoDesc);
+    if (description.success) discoveredIds.push(...description.data.assetIds);
+    const links = db
+      .select()
+      .from(storyboardAssets)
+      .where(eq(storyboardAssets.storyboardId, member.id))
+      .orderBy(asc(storyboardAssets.order))
+      .all();
+    discoveredIds.push(...links.map((link) => link.assetId));
+  }
+  const orderedIds = uniquePromoStrings([...castIds, ...sceneIds, ...discoveredIds]);
+  const resolved = orderedIds.map((id) => promoFeatureCardInput(db, projectId, id));
+  const byId = new Map(resolved.map((item) => [item.assetId, item]));
+  const cast = castIds.length
+    ? castIds.map((id) => byId.get(id) ?? promoFeatureCardInput(db, projectId, id))
+    : resolved.filter((item) => item.assetType === "character");
+  const scenes = sceneIds.length
+    ? sceneIds.map((id) => byId.get(id) ?? promoFeatureCardInput(db, projectId, id))
+    : resolved.filter((item) => item.assetType === "scene");
+  return {
+    leadCharacters: cast.slice(0, 1),
+    supportingCharacters: cast.slice(1),
+    sceneFeatureCards: scenes,
+  };
+}
 
 export class PromptGenerationError extends Error {
   readonly retry = {
@@ -182,7 +502,7 @@ export function autoEnqueueObjectPrompt(
 export async function runObjectPromptGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
-  buildVideoPrompt: (task: TaskRow) => Promise<void>,
+  buildVideoPrompt: (task: TaskRow, resolved: ResolvedPrompt) => Promise<void>,
 ): Promise<void> {
   const target = parseTaskTarget(task);
   promptTrace({
@@ -220,7 +540,7 @@ export async function runObjectPromptGeneration(
   }
 
   if (target.kind === "video_track") {
-    await buildVideoPrompt(task);
+    await buildVideoPrompt(task, before);
     const after = resolveObjectPrompt(db, task.projectId, target, task.model);
     if (!after.currentPrompt.trim()) {
       throw new PromptGenerationError("prompt_empty_response", "生成器没有返回有效提示词。");
@@ -430,6 +750,9 @@ export function resolveObjectPrompt(
   let assetType: ResolvedPrompt["assetType"] = null;
   let resolvedStoryboardFacts: string[] = [];
   let forbiddenTexts: string[] = [];
+  let videoAspectInstruction: string | null = null;
+  let promoAspect: string | null = null;
+  let promoEpisode: typeof scriptEpisodes.$inferSelect | undefined;
 
   if (target.kind === "asset") {
     const row = db
@@ -869,8 +1192,125 @@ export function resolveObjectPrompt(
       durationSec: member.durationSec,
       visualPrompt: member.visualPrompt,
     }));
+    if (project.projectType === "game_promo") {
+      promoAspect = resolveTrackAspect(db, projectId, row.id).aspect;
+      const scriptEpisodeId = memberRows[0]?.scriptEpisodeId ?? row.scriptEpisodeId;
+      promoEpisode = scriptEpisodeId
+        ? db
+            .select()
+            .from(scriptEpisodes)
+            .where(
+              and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, scriptEpisodeId)),
+            )
+            .get()
+        : undefined;
+      if (promoAspect === "16:9" || promoAspect === "9:16") {
+        const aspectNotes = promoAspectNotesFromStructured(promoEpisode?.structured);
+        if (!aspectNotes) {
+          throw new PromptGenerationError(
+            "prompt_aspect_notes_missing",
+            "宣发片段缺少完整的 16:9/9:16 aspectNotes，未覆盖既有视频提示词。",
+          );
+        }
+        videoAspectInstruction = buildPromoAspectReframeInstruction(
+          project.projectType,
+          promoAspect,
+          aspectNotes,
+        );
+        add(
+          "aspect_notes",
+          "script_episodes.aspectNotes",
+          "required",
+          { aspect: promoAspect, notes: aspectNotes },
+          ["constrain", "validate", "audit"],
+          "宣发双画幅重新构图约束",
+        );
+      }
+    }
     const model = row.model ?? defaultModelRefForKind(db, projectId, "video");
     const profile = videoPromptProfile(db, model);
+    if (project.projectType === "game_promo") {
+      const clipBrief = readPromoClipBrief(promoEpisode?.structured);
+      const featureCards = readPromoFeatureCardInputs(db, projectId, memberRows, clipBrief);
+      const worldVisualAnchors = readPromoWorldVisualAnchors(db, projectId, project.intro);
+      const narrativeStylePack = readPromoNarrativeStylePack(db, projectId, clipBrief);
+      const aspectConstraint =
+        videoAspectInstruction?.replace(/^画幅约束：/u, "") || promoAspect || project.videoRatio;
+      const assembly = buildGamePromoPromptAssembly({
+        worldVisualAnchors,
+        narrativeStylePack,
+        ...featureCards,
+        aspect: aspectConstraint,
+        engineDialect: profile.promptFormat,
+      });
+      videoAspectInstruction = assembly;
+      const cardEvidence = (items: readonly PromoFeatureCardInput[]) =>
+        items.map((item) => ({
+          assetId: item.assetId,
+          assetName: item.assetName,
+          featureCard: item.card,
+          degraded: item.card === null,
+        }));
+      add(
+        "promo_world_visual_anchors",
+        "script_workspaces.skeleton",
+        "required",
+        worldVisualAnchors,
+        ["constrain", "audit"],
+        "世界观视觉锚点",
+      );
+      add(
+        "promo_narrative_style_pack",
+        "script_workspaces.strategy",
+        "required",
+        narrativeStylePack,
+        ["constrain", "audit"],
+        "叙事风格包",
+      );
+      add(
+        "promo_character_feature_cards",
+        "assets.structured.featureCard",
+        "required",
+        {
+          lead: cardEvidence(featureCards.leadCharacters),
+          supporting: cardEvidence(featureCards.supportingCharacters),
+        },
+        ["constrain", "emit", "audit"],
+        "主角优先角色身份与定妆位锁",
+      );
+      add(
+        "promo_scene_feature_cards",
+        "assets.structured.featureCard",
+        "required",
+        cardEvidence(featureCards.sceneFeatureCards),
+        ["constrain", "emit", "audit"],
+        "场景特征卡",
+      );
+      add(
+        "promo_aspect",
+        "video_tracks.aspectRatio",
+        "required",
+        promoAspect ?? project.videoRatio,
+        ["constrain", "emit", "audit"],
+        "画幅约束",
+      );
+      add(
+        "promo_engine_dialect",
+        "model:video.promptFormat",
+        "required",
+        profile.promptFormat,
+        ["format", "emit", "audit"],
+        "引擎方言",
+      );
+      add(
+        "promo_prompt_assembly",
+        "promptGeneration.game_promo",
+        "required",
+        assembly,
+        ["emit", "audit"],
+        "固定公式确定性拼装后一次润色",
+      );
+    }
     // Keyframe closure preflight. The format contracts in
     // packages/providers/src/videoPrompt.ts hard-require keyframe images at
     // build time; without this check a track whose storyboard images are not
@@ -905,6 +1345,7 @@ export function resolveObjectPrompt(
       .where(eq(videoTrackReferences.videoTrackId, row.id))
       .orderBy(asc(videoTrackReferences.order))
       .all();
+    const resolvedRefs = resolveVideoTrackReferenceClosure(db, projectId, refs);
     const tags = artStyleVideoTags(db, projectId);
     add(
       "target",
@@ -926,8 +1367,8 @@ export function resolveObjectPrompt(
       "track_references",
       "video_track_references",
       "optional",
-      refs,
-      refs.length ? ["bind", "reference", "audit"] : ["omit"],
+      resolvedRefs,
+      resolvedRefs.length ? ["bind", "reference", "audit"] : ["omit"],
       "有序轨道引用",
     );
     add("target_profile", "model:video", "required", profile, ["format"], "视频模型格式");
@@ -957,6 +1398,7 @@ export function resolveObjectPrompt(
     assetType,
     storyboardFacts: resolvedStoryboardFacts,
     forbiddenTexts,
+    videoAspectInstruction,
   };
 }
 
@@ -1299,6 +1741,67 @@ function resolveAssetDependency(
     .get();
   if (!asset) throw new PromptGenerationError("prompt_reference_missing", `关联资产不存在：${id}`);
   return { source: "assets", name: asset.name, value: pickAsset(asset), base: null };
+}
+
+export type VideoTrackReferenceClosureItem = {
+  sourceKind: string;
+  sourceId: string;
+  role: string;
+  order: number;
+  referenceWarning?: "three_view_fallback";
+  [key: string]: unknown;
+};
+
+/**
+ * Resolve video identity references without changing legacy reference values.
+ * A character three-view sheet is an authoring fallback only: once pose rows
+ * exist, the video closure points at those derived rows instead. The warning
+ * remains data on the fallback row so the production surface can explain the
+ * risk without inventing a prompt template.
+ */
+export function resolveVideoTrackReferenceClosure(
+  db: MarkArtLandDb,
+  projectId: string,
+  refs: readonly VideoTrackReferenceClosureItem[],
+): VideoTrackReferenceClosureItem[] {
+  const resolved: VideoTrackReferenceClosureItem[] = [];
+  for (const ref of refs) {
+    if (ref.sourceKind !== "asset") {
+      resolved.push(ref);
+      continue;
+    }
+
+    const asset = db
+      .select({ type: assets.type, sheetKind: assets.sheetKind })
+      .from(assets)
+      .where(and(eq(assets.projectId, projectId), eq(assets.id, ref.sourceId)))
+      .get();
+    if (asset?.type !== "character" || asset.sheetKind !== "three_view") {
+      resolved.push(ref);
+      continue;
+    }
+
+    const poses = db
+      .select({ id: derivedAssets.id })
+      .from(derivedAssets)
+      .where(
+        and(
+          eq(derivedAssets.projectId, projectId),
+          eq(derivedAssets.baseAssetId, ref.sourceId),
+          eq(derivedAssets.kind, "pose"),
+        ),
+      )
+      .orderBy(asc(derivedAssets.createdAt), asc(derivedAssets.name))
+      .all();
+    if (poses.length === 0) {
+      resolved.push({ ...ref, referenceWarning: "three_view_fallback" });
+      continue;
+    }
+    for (const pose of poses) {
+      resolved.push({ ...ref, sourceKind: "derived_asset", sourceId: pose.id });
+    }
+  }
+  return resolved;
 }
 
 function storyboardFacts(

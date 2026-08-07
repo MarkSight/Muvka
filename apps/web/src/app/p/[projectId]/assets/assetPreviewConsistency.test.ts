@@ -167,7 +167,7 @@ describe("assets media preview consistency", () => {
   });
 
   it("applies the same AssetCard preview contract to every asset tab", () => {
-    expect(source).toContain('const TYPES = ["character", "scene", "prop", "clip", "audio"]');
+    expect(source).toContain('"gameplay_clip"');
     expect(source).toContain("filtered.map((asset) => (");
     expect(source).toContain("<AssetCard");
   });

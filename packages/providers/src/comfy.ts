@@ -46,7 +46,8 @@ export interface ComfyWorkflowMapping {
   /** ordered LoadAudio targets — driving clips for audio-driven (lipsync) video */
   audioPaths: string[];
   promptPath?: string;
-  negativePath?: string;
+  /** positive/negative CLIPTextEncode injection point for suppression text */
+  negativePromptPath?: string;
   /** INTConstant titled "秒数"/seconds — receives raw seconds */
   durationPath?: string;
   /**
@@ -77,6 +78,13 @@ const FPS_RE = /帧率|帧速|fps|frame.?rate/i;
 /** ComfyUI's default video fps when a workflow declares none (Hunyuan/Comfy). */
 const DEFAULT_FPS = 24;
 const OUTPUT_PRIORITY = ["SaveVideo", "CreateVideo", "VHS_VideoCombine", "SaveImage", "SaveAudio"];
+/**
+ * External LTX workflows sometimes calculate latent length through a linked
+ * INTConstant → math node chain. These node types are the only safe fallback
+ * targets: replacing `length` on the cloned submit graph bypasses the chain
+ * without mutating the user-owned workflow file.
+ */
+const LTX_DURATION_NODE_TYPES = new Set(["EmptyLTXVLatentVideo", "EmptyLTXVLatentVideoAudio"]);
 
 function title(node: ComfyNode): string {
   return node._meta?.title ?? "";
@@ -94,14 +102,89 @@ function constValue(node: ComfyNode): number | undefined {
 
 /**
  * Convert a clip's duration in seconds to a valid ComfyUI latent frame count.
- * Video-latent length nodes require a count of the form 4n+1 (the `length`
- * widget steps by 4; e.g. Hunyuan default 25 = 4·6+1, Wan 81 = 4·20+1). We take
- * round(seconds·fps) then snap to the nearest 4n+1 — the user's "秒×N+1" form.
+ * Video-latent length nodes require a count of the form `n * step + 1`; the
+ * legacy/default widget step is 4 (e.g. Hunyuan default 25 = 4·6+1, Wan 81 =
+ * 4·20+1). We take round(seconds·fps) then snap to the nearest valid count.
+ * A non-positive, fractional, or non-finite step is invalid and falls back to
+ * the legacy step so callers cannot emit a malformed latent length.
  */
-export function framesForDuration(seconds: number, fps: number): number {
+export function framesForDuration(seconds: number, fps: number, step = 4): number {
+  const safeStep = Number.isInteger(step) && step > 0 ? step : 4;
   const raw = Math.round(Math.max(0, seconds) * (fps > 0 ? fps : DEFAULT_FPS));
-  const snapped = Math.round((raw - 1) / 4) * 4 + 1;
+  const snapped = Math.round((raw - 1) / safeStep) * safeStep + 1;
   return Math.max(1, snapped);
+}
+
+export type LtxTierId = "preview" | "master" | "vertical";
+
+export interface LtxTierConfigRow {
+  tier: LtxTierId;
+  width: number;
+  height: number;
+  frames: number;
+  steps: number;
+  guidance: number;
+}
+
+function validTierRow(value: unknown): LtxTierConfigRow {
+  if (value == null || typeof value !== "object") {
+    throw new TypeError("LTX tier row must be an object");
+  }
+  const row = value as Record<string, unknown>;
+  if (row.tier !== "preview" && row.tier !== "master" && row.tier !== "vertical") {
+    throw new RangeError("LTX tier must be preview, master or vertical");
+  }
+  const positiveNumber = (key: "width" | "height" | "frames" | "steps" | "guidance"): number => {
+    const value = row[key];
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+      throw new RangeError(`LTX tier ${key} must be a positive finite number`);
+    }
+    return value;
+  };
+  const width = positiveNumber("width");
+  const height = positiveNumber("height");
+  const frames = positiveNumber("frames");
+  const steps = positiveNumber("steps");
+  const guidance = positiveNumber("guidance");
+  if (!Number.isInteger(width) || !Number.isInteger(height) || !Number.isInteger(frames)) {
+    throw new RangeError("LTX tier dimensions and frames must be integers");
+  }
+  return {
+    tier: row.tier,
+    width,
+    height,
+    frames,
+    steps,
+    guidance,
+  };
+}
+
+/** Serialize the documentation-owned JSONL tier rows for storage/transport. */
+export function serializeLtxTierConfigRows(rows: readonly LtxTierConfigRow[]): string {
+  if (rows.length === 0) throw new RangeError("at least one LTX tier row is required");
+  return rows.map((row) => JSON.stringify(validTierRow(row))).join("\n");
+}
+
+/** Parse and validate the JSONL tier rows without silently accepting bad config. */
+export function parseLtxTierConfigRows(text: string): LtxTierConfigRow[] {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) throw new RangeError("at least one LTX tier row is required");
+  return lines.map((line, index) => {
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch (error) {
+      throw new SyntaxError(`invalid LTX tier row ${index + 1}: ${String(error)}`);
+    }
+    return validTierRow(value);
+  });
+}
+
+function isLtxDurationFallbackNode(node: ComfyNode): boolean {
+  return LTX_DURATION_NODE_TYPES.has(node.class_type);
 }
 
 /** Detect injection points from a ComfyUI API-format graph. Deterministic. */
@@ -118,6 +201,7 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
   const dimensionPaths: { width: string; height: string }[] = [];
   let durationPath: string | undefined;
   let frameLengthPath: string | undefined;
+  let ltxDurationFallbackPath: string | undefined;
   let fps: number | undefined;
   let outputNodeId: string | undefined;
   let outputRank = OUTPUT_PRIORITY.length;
@@ -151,6 +235,14 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
       if (!frameLengthPath && typeof node.inputs.length === "number") {
         frameLengthPath = `${id}.inputs.length`;
       }
+      // The placed LTX workflow may link length through a math chain rather
+      // than expose a literal. The whitelist fallback deliberately targets
+      // only its latent node; when the chain already exposed a named frame
+      // source, keep that source so submitting does not sever the graph edge.
+      if (isLtxDurationFallbackNode(node) && "length" in node.inputs) {
+        if (!frameLengthPath) frameLengthPath = `${id}.inputs.length`;
+        if (!ltxDurationFallbackPath) ltxDurationFallbackPath = frameLengthPath;
+      }
     }
     // An inline fps/frame_rate widget (CreateVideo, VHS_VideoCombine, …).
     if (fps === undefined) {
@@ -174,12 +266,16 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     }
   }
 
+  // Prefer an explicit seconds node regardless of numeric node ordering. Only
+  // use the LTX whitelist path after the complete graph has been inspected.
+  if (!durationPath) durationPath = ltxDurationFallbackPath;
+
   return {
     kind: sawVideoOutput ? "video" : "image",
     imagePaths,
     audioPaths,
     promptPath: clipPositive[0],
-    negativePath: clipNegative[0],
+    negativePromptPath: clipNegative[0],
     durationPath,
     frameLengthPath,
     ...(fps !== undefined ? { fps } : {}),
@@ -314,7 +410,7 @@ export function inputContractFromComfy(mapping: ComfyWorkflowMapping): InputCont
     kind: mapping.kind,
     // Expose a negative slot only when the workflow actually has a negative CLIP
     // node, so the projector forwards the suppression prompt to runComfyJob.
-    scalarFields: mapping.negativePath ? { negative: "negative" } : {},
+    scalarFields: mapping.negativePromptPath ? { negative: "negative" } : {},
     slots: [
       ...(capacity > 0
         ? [
@@ -389,8 +485,8 @@ export function applyWorkflowInputs(
 ): ComfyGraph {
   const clone = structuredClone(graph);
   if (values.prompt && mapping.promptPath) setByPath(clone, mapping.promptPath, values.prompt);
-  if (values.negativePrompt && mapping.negativePath) {
-    setByPath(clone, mapping.negativePath, values.negativePrompt);
+  if (values.negativePrompt && mapping.negativePromptPath) {
+    setByPath(clone, mapping.negativePromptPath, values.negativePrompt);
   }
 
   const names = values.imageNames ?? [];

@@ -34,6 +34,11 @@ const SCENARIO_DOCUMENT_LABELS: Record<
     episodeScripts: "docPathScripts",
     branchGraph: "docBranchStructure",
   },
+  game_promo: {
+    skeleton: "docGamePromoWorldBible",
+    strategy: "docGamePromoNarrativeStrategy",
+    episodeScripts: "docGamePromoClipPlan",
+  },
 };
 
 export function scenarioDocumentLabel(

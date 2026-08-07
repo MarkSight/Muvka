@@ -8,6 +8,8 @@ import {
   extractComfyOutput,
   framesForDuration,
   inputContractFromComfy,
+  parseLtxTierConfigRows,
+  serializeLtxTierConfigRows,
 } from "../comfy.js";
 import { project } from "../project.js";
 
@@ -44,6 +46,97 @@ const videoGraph: ComfyGraph = {
   },
 };
 
+const ltxWorkflowGraph: ComfyGraph = {
+  "3": {
+    class_type: "LoadImage",
+    inputs: { image: "gameplay.png" },
+    _meta: { title: "LoadImage (single reference)" },
+  },
+  "4": {
+    class_type: "CLIPTextEncode",
+    inputs: { text: "old positive", clip: ["1", 0] },
+    _meta: { title: "LTX positive prompt" },
+  },
+  "5": {
+    class_type: "CLIPTextEncode",
+    inputs: { text: "old negative", clip: ["1", 0] },
+    _meta: { title: "LTX negative prompt" },
+  },
+  "6": {
+    class_type: "INTConstant",
+    inputs: { value: 49 },
+    _meta: { title: "LTX frames" },
+  },
+  "7": {
+    class_type: "SimpleMath+",
+    inputs: { a: ["6", 0], b: 0 },
+    _meta: { title: "LTX frame length calculation" },
+  },
+  "8": {
+    class_type: "EmptyLTXVLatentVideo",
+    inputs: { width: 1280, height: 704, length: ["7", 0] },
+    _meta: { title: "LTX latent video" },
+  },
+  "9": { class_type: "LTXVEmptyLatentAudio", inputs: {} },
+  "10": {
+    class_type: "LTXVAudioVAEDecode",
+    inputs: { audio: ["9", 0] },
+  },
+  "11": { class_type: "SamplerCustom", inputs: { noise_seed: 7 } },
+  "12": {
+    class_type: "SaveVideo",
+    inputs: { video: ["11", 0], audio: ["10", 0] },
+    _meta: { title: "LTX SaveVideo" },
+  },
+};
+
+describe("LTX-2.3 workflow registration contract", () => {
+  it("detects the single reference, both prompt paths, output and indirect duration fallback", () => {
+    const mapping = analyzeComfyWorkflow(ltxWorkflowGraph);
+    expect(mapping).toMatchObject({
+      promptPath: "4.inputs.text",
+      negativePromptPath: "5.inputs.text",
+      imagePaths: ["3.inputs.image"],
+      outputNodeId: "12",
+      durationPath: "6.inputs.value",
+    });
+    expect(mapping.frameLengthPath).toBe("6.inputs.value");
+  });
+
+  it("prefers an explicit seconds node found after the LTX latent node", () => {
+    const graph: ComfyGraph = {
+      "23": {
+        class_type: "EmptyLTXVLatentVideo",
+        inputs: { width: 1280, height: 704, length: ["36", 0] },
+      },
+      "36": { class_type: "SimpleMath+", inputs: { a: ["38", 0], b: ["39", 0] } },
+      "38": { class_type: "INTConstant", inputs: { value: 5 }, _meta: { title: "秒数" } },
+      "39": { class_type: "INTConstant", inputs: { value: 25 }, _meta: { title: "帧率" } },
+      "110": { class_type: "SaveVideo", inputs: { video: ["23", 0] } },
+    };
+    const mapping = analyzeComfyWorkflow(graph);
+    expect(mapping.durationPath).toBe("38.inputs.value");
+    expect(mapping.frameLengthPath).toBe("23.inputs.length");
+    expect(mapping.fps).toBe(25);
+  });
+
+  it("round-trips tier configuration rows without changing their injection settings", () => {
+    const rows = [
+      { tier: "preview", width: 1280, height: 704, frames: 121, steps: 20, guidance: 3 },
+      { tier: "master", width: 1920, height: 1056, frames: 193, steps: 30, guidance: 4 },
+      { tier: "vertical", width: 704, height: 1280, frames: 121, steps: 20, guidance: 3 },
+    ] as const;
+    expect(parseLtxTierConfigRows(serializeLtxTierConfigRows(rows))).toEqual(rows);
+  });
+
+  it("rejects malformed tier rows instead of silently accepting invalid runtime config", () => {
+    expect(() => parseLtxTierConfigRows('{"tier":"unknown"}')).toThrow(
+      "LTX tier must be preview, master or vertical",
+    );
+    expect(() => parseLtxTierConfigRows("not-json")).toThrow("invalid LTX tier row 1");
+  });
+});
+
 const imageGraph: ComfyGraph = {
   "76": { class_type: "LoadImage", inputs: { image: "a.jpg" }, _meta: { title: "加载图像" } },
   "108": {
@@ -77,7 +170,7 @@ describe("analyzeComfyWorkflow — auto-detect injection points", () => {
       imagePaths: ["10.inputs.image"],
       audioPaths: [],
       promptPath: "14.inputs.text",
-      negativePath: "15.inputs.text",
+      negativePromptPath: "15.inputs.text",
       durationPath: "38.inputs.value",
       fps: 25,
       dimensionPaths: [],
@@ -332,6 +425,27 @@ describe("framesForDuration — ComfyUI 4n+1 latent frame rule", () => {
     expect(framesForDuration(0, 24)).toBe(1);
     // a fps of 0 falls back to the default rather than producing 1 frame
     expect(framesForDuration(2, 0)).toBe(framesForDuration(2, 24));
+  });
+
+  it("keeps the old default result for 4s @16fps", () => {
+    expect(framesForDuration(4, 16)).toBe(65);
+  });
+
+  it("supports an LTX step of 8 for 200 deterministic inputs", () => {
+    for (let i = 0; i < 200; i += 1) {
+      const seconds = ((i * 37) % 601) / 10;
+      const fps = 8 + ((i * 11) % 25);
+      const frames = framesForDuration(seconds, fps, 8);
+      expect((frames - 1) % 8).toBe(0);
+      expect(frames).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("falls back to the legacy step for invalid step values", () => {
+    const legacy = framesForDuration(4, 16);
+    for (const invalidStep of [0, -8, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(framesForDuration(4, 16, invalidStep)).toBe(legacy);
+    }
   });
 });
 

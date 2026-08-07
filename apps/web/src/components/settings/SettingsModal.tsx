@@ -3,6 +3,10 @@
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import {
+  DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE,
+  PROMO_EXPORT_FILENAME_TEMPLATE_STORAGE_KEY,
+} from "@/lib/server/exportFilename";
+import {
   DEFAULT_VIDEO_RATIO,
   PROJECT_ART_STYLE_OPTIONS,
   PROJECT_GENRE_OPTIONS,
@@ -13,6 +17,7 @@ import {
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, FolderCog, HardDrive, Layers, Plug, Route, Server, X } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ModelPicker } from "./ModelPicker";
 import { ScenariosSection } from "./ScenariosSection";
@@ -128,6 +133,7 @@ interface Project {
   id: string;
   name: string;
   intro: string;
+  projectType: string;
   genre: string;
   artStyle: string;
   episodeCount: number;
@@ -140,6 +146,10 @@ function ProjectSection({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [form, setForm] = useState<Partial<Project>>({});
+  const [exportFilenameTemplate, setExportFilenameTemplate] = useState(
+    DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE,
+  );
+  const exportTemplateStorageKey = `${PROMO_EXPORT_FILENAME_TEMPLATE_STORAGE_KEY}:${projectId}`;
 
   const project = useQuery({
     queryKey: ["project", projectId],
@@ -148,6 +158,10 @@ function ProjectSection({ projectId }: { projectId: string }) {
   useEffect(() => {
     if (project.data) setForm(project.data.project);
   }, [project.data]);
+  useEffect(() => {
+    const stored = window.localStorage.getItem(exportTemplateStorageKey);
+    setExportFilenameTemplate(stored || DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE);
+  }, [exportTemplateStorageKey]);
 
   const save = useMutation({
     mutationFn: () =>
@@ -158,7 +172,15 @@ function ProjectSection({ projectId }: { projectId: string }) {
           intro: form.intro,
         },
       }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["project", projectId] }),
+    onSuccess: () => {
+      if (form.projectType === "game_promo") {
+        window.localStorage.setItem(
+          exportTemplateStorageKey,
+          exportFilenameTemplate.trim() || DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE,
+        );
+      }
+      return queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+    },
   });
 
   function set<K extends keyof Project>(key: K, value: Project[K]) {
@@ -253,11 +275,34 @@ function ProjectSection({ projectId }: { projectId: string }) {
             </select>
           </div>
         </Field>
+        {form.projectType === "game_promo" && (
+          <div className="col-span-2">
+            <Field label="导出文件名模板">
+              <input
+                className="input w-full font-mono text-xs"
+                aria-label="导出文件名模板"
+                value={exportFilenameTemplate}
+                placeholder={DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE}
+                onChange={(e) => setExportFilenameTemplate(e.target.value)}
+              />
+              <p className="mt-1 text-xs text-zinc-500">
+                可用占位符：{"{gameName}"}、{"{sequence}"}、{"{narrativeStyle}"}、{"{durationSec}"}
+                、{"{aspect}"}、{"{locale}"}；画幅会写成 16x9 或 9x16。
+              </p>
+            </Field>
+          </div>
+        )}
       </div>
       <p className="text-xs text-zinc-500">
         {t.lockedAfterCreate} {t.outputSize}: {formatDimensions(form.videoRatio, form.imageQuality)}
       </p>
       <p className="text-xs text-zinc-500">{t.projectModelsMovedHint}</p>
+
+      {form.projectType === "game_promo" && (
+        <Link className="btn-ghost inline-flex" href={`/p/${projectId}/skills`}>
+          {t.skills}
+        </Link>
+      )}
 
       <button type="button" className="btn" disabled={save.isPending} onClick={() => save.mutate()}>
         {t.save}
@@ -717,6 +762,11 @@ interface AgentSettings {
 function ServicesSection() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  const ffmpeg = useQuery({
+    queryKey: ["ffmpeg-runtime"],
+    queryFn: () =>
+      api<{ available: boolean; version?: string; code?: string }>("/api/settings/ffmpeg"),
+  });
   const bindings = useQuery({
     queryKey: ["bindings"],
     queryFn: () => api<{ bindings: Binding[] }>("/api/settings/bindings"),
@@ -791,6 +841,17 @@ function ServicesSection() {
         </div>
       </div>
       <p className="text-xs text-zinc-500">{t.subagentModelHint}</p>
+      <div className="rounded-md border border-edge bg-surface/40 p-3 text-xs">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-zinc-400">{t.compositorStatus}</span>
+          <span className={ffmpeg.data?.available ? "text-emerald-400" : "text-amber-400"}>
+            {ffmpeg.data?.available
+              ? `${t.compositorAvailable} · ${ffmpeg.data.version}`
+              : t.compositorUnavailable}
+          </span>
+        </div>
+        {!ffmpeg.data?.available && <p className="mt-1 text-zinc-500">{t.compositorInstallHint}</p>}
+      </div>
     </div>
   );
 }

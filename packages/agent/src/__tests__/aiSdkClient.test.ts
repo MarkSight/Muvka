@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { NoSuchToolError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
@@ -530,6 +532,52 @@ describe("extractCacheUsageFromMetadata", () => {
 });
 
 describe("toModelMessages", () => {
+  it("keeps the pre-image pure-text provider payload byte-for-byte", () => {
+    const baseline = JSON.parse(
+      readFileSync(
+        fileURLToPath(
+          new URL("./fixtures/agent-message-text-payload.baseline.json", import.meta.url),
+        ),
+        "utf8",
+      ),
+    );
+    const messages: AgentMessage[] = [
+      { role: "user", content: "纯文本用户消息" },
+      { role: "assistant", content: "纯文本助手消息" },
+      {
+        role: "tool",
+        content: '{"ok":true}',
+        toolCallId: "call-1",
+        toolName: "read_project_state",
+        toolError: false,
+      },
+    ];
+
+    expect(JSON.stringify(toModelMessages(messages))).toBe(JSON.stringify(baseline));
+  });
+
+  it("maps image content blocks to the AI SDK image part without changing the text block", () => {
+    const core = toModelMessages([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Extract the visible character traits." },
+          { type: "image_url", image_url: { url: "https://assets.example.test/hero.png" } },
+        ],
+      },
+    ]);
+
+    expect(core).toEqual([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Extract the visible character traits." },
+          { type: "image", image: new URL("https://assets.example.test/hero.png") },
+        ],
+      },
+    ]);
+  });
+
   it("emits Anthropic cache-control provider options on the two durable breakpoints", () => {
     const messages: AgentMessage[] = [
       { role: "user", content: "dynamic project context", systemInjected: true },

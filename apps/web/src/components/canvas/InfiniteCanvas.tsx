@@ -20,8 +20,9 @@ import {
   taskSubmissionErrorMessage,
 } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
+import type { TrackAspectSource } from "@/lib/server/trackAspect";
 import { useChat } from "@ai-sdk/react";
-import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
+import { DEFAULT_VIDEO_RATIO, assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DefaultChatTransport } from "ai";
 import {
@@ -41,7 +42,8 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// biome-ignore lint/style/useImportType: the current JSX test transform needs the React runtime value.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasAssetConnectionLabel } from "./CanvasAssetConnectionLabel";
 import {
   type CanvasCreateNodeKind,
@@ -90,11 +92,54 @@ interface CanvasNode {
   dialogue?: string;
   audioPath?: string | null;
   audioState?: string;
+  /** promo workbench delivery aspect; legacy tracks leave this unset */
+  aspectRatio?: string | null;
+  /** Optional resolved source supplied by a track view; absent legacy rows use the same ladder locally. */
+  aspectSource?: TrackAspectSource | null;
   /** storyboard scene number, used by the "by scene" auto-layout */
   sceneNo?: number;
 }
 
 type LayoutMode = "type" | "scene";
+
+/**
+ * The badge vocabulary is the UI projection of resolveTrackAspect's source
+ * union. `satisfies` makes adding/removing a resolver layer a compile-time
+ * change in this owner instead of a silently stale label map.
+ */
+export const TRACK_ASPECT_SOURCE_BADGES = {
+  request: "请求",
+  track: "轨道",
+  project: "项目",
+  default: "默认",
+} satisfies Record<TrackAspectSource, string>;
+
+const TRACK_ASPECT_LOOKUP_DEPTH = {
+  request: 1,
+  track: 2,
+  project: 3,
+  default: 4,
+} satisfies Record<TrackAspectSource, number>;
+
+export function TrackAspectBadge({
+  aspect,
+  source,
+}: {
+  aspect: string;
+  source: TrackAspectSource;
+}) {
+  return (
+    <span
+      data-testid="track-aspect-badge"
+      data-aspect-source={source}
+      data-aspect-lookup-depth={TRACK_ASPECT_LOOKUP_DEPTH[source]}
+      className="chip shrink-0 bg-surface px-1 py-0 text-[10px] text-zinc-300"
+      title={`画幅解析：${TRACK_ASPECT_LOOKUP_DEPTH[source]} 层`}
+    >
+      {aspect} · {TRACK_ASPECT_SOURCE_BADGES[source]} · {TRACK_ASPECT_LOOKUP_DEPTH[source]}层
+    </span>
+  );
+}
 
 type EdgeKind = "storyboard_asset" | "track_storyboard" | "asset_variation";
 
@@ -126,7 +171,12 @@ interface CanvasLightboxItem {
   ratio: string;
 }
 
-const COL_X: Record<"left" | "mid" | "right", number> = { left: 40, mid: 460, right: 780 };
+const COL_X: Record<"left" | "mid" | "right" | "portrait", number> = {
+  left: 40,
+  mid: 460,
+  right: 780,
+  portrait: 1120,
+};
 const ROW_GAP = 60;
 const NODE_CLICK_MOVE_THRESHOLD = 4;
 
@@ -192,6 +242,8 @@ interface TrackRow {
   state: string;
   selectedCandidateId: string | null;
   storyboardImagePath: string | null;
+  aspectRatio?: string | null;
+  aspectSource?: TrackAspectSource | null;
 }
 interface CandidateRow {
   id: string;
@@ -256,14 +308,44 @@ function isStoryboardAudioTaskActive(tasks: TaskLike[], storyboard: CanvasNode):
   );
 }
 
+/**
+ * The canvas must use the same prompt-generation entrypoint as every other
+ * surface. Keep request construction separate from the mutation so the
+ * inspector cannot grow a page-local prompt template or a task-type bypass.
+ */
+export function buildPromptGenerationRequest(
+  projectId: string,
+  node: Pick<CanvasNode, "kind" | "refId" | "prompt">,
+): {
+  path: string;
+  init: RequestInit & {
+    json: { target: { kind: string; id: string }; mode: "generate" | "regenerate" };
+  };
+} {
+  const kind =
+    node.kind === "track" ? "video_track" : node.kind === "derived" ? "derived_asset" : node.kind;
+  return {
+    path: `/api/projects/${projectId}/prompts/generate`,
+    init: {
+      method: "POST",
+      json: {
+        target: { kind, id: node.refId },
+        mode: promptGenerationMode(!!node.prompt.trim()),
+      },
+    },
+  };
+}
+
 export function InfiniteCanvas({
   projectId,
   episodeId,
   ratio,
+  promoMode = false,
 }: {
   projectId: string;
   episodeId: string;
   ratio: string;
+  promoMode?: boolean;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -400,6 +482,8 @@ export function InfiniteCanvas({
         prompt: tr.prompt,
         name: trName,
         state: tr.state,
+        aspectRatio: tr.aspectRatio,
+        aspectSource: tr.aspectSource,
         media: cand?.filePath
           ? { kind: "video", src: cand.filePath }
           : { kind: "image", src: tr.storyboardImagePath },
@@ -456,8 +540,8 @@ export function InfiniteCanvas({
 
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("type");
   const autoPos = useMemo(
-    () => computeAutoLayout(nodes, edges, ratio, layoutMode),
-    [nodes, edges, ratio, layoutMode],
+    () => computeAutoLayout(nodes, edges, ratio, layoutMode, promoMode),
+    [nodes, edges, ratio, layoutMode, promoMode],
   );
 
   const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
@@ -791,7 +875,7 @@ export function InfiniteCanvas({
   /* ── auto-layout: switch arrangement / tidy ──────────────────────────── */
   const arrange = (mode: LayoutMode) => {
     setLayoutMode(mode);
-    const pos = computeAutoLayout(nodes, edges, ratio, mode);
+    const pos = computeAutoLayout(nodes, edges, ratio, mode, promoMode);
     setOverrides(pos); // overrides win over saved → the arrangement shows at once
     persist({ ...saved, ...pos }, viewRef.current);
   };
@@ -865,19 +949,8 @@ export function InfiniteCanvas({
 
   const generatePrompt = useMutation({
     mutationFn: async (node: CanvasNode) => {
-      const kind =
-        node.kind === "track"
-          ? "video_track"
-          : node.kind === "derived"
-            ? "derived_asset"
-            : node.kind;
-      return api(`/api/projects/${projectId}/prompts/generate`, {
-        method: "POST",
-        json: {
-          target: { kind, id: node.refId },
-          mode: promptGenerationMode(!!node.prompt.trim()),
-        },
-      });
+      const request = buildPromptGenerationRequest(projectId, node);
+      return api(request.path, request.init);
     },
     onSuccess: invalidate,
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
@@ -1340,6 +1413,27 @@ export function InfiniteCanvas({
           className="relative h-full w-full origin-top-left"
           style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
         >
+          {promoMode && (
+            <div
+              data-testid="canvas-track-columns"
+              className="pointer-events-none absolute left-0 top-0 z-10 text-[11px] font-semibold uppercase tracking-wide text-zinc-500"
+            >
+              <div
+                data-testid="canvas-track-column-16-9"
+                className="absolute whitespace-nowrap"
+                style={{ left: COL_X.right, top: 12 }}
+              >
+                16:9
+              </div>
+              <div
+                data-testid="canvas-track-column-9-16"
+                className="absolute whitespace-nowrap"
+                style={{ left: COL_X.portrait, top: 12 }}
+              >
+                9:16
+              </div>
+            </div>
+          )}
           {/* edges */}
           <svg
             className="pointer-events-none absolute left-0 top-0 overflow-visible"
@@ -1422,6 +1516,8 @@ export function InfiniteCanvas({
             });
             const previewRatio = nodePreviewRatio(node, ratio);
             const dimensions = nodeDimensions(node, ratio);
+            const trackAspect =
+              promoMode && node.kind === "track" ? canvasTrackAspect(node, ratio) : null;
             return (
               <div
                 key={node.id}
@@ -1461,6 +1557,7 @@ export function InfiniteCanvas({
                   >
                     {node.title}
                   </span>
+                  {trackAspect && <TrackAspectBadge {...trackAspect} />}
                   {node.kind === "asset" && (variationCount.get(node.refId) ?? 0) > 0 && (
                     <span
                       className="chip bg-amber-900 px-1 py-0 text-[10px] text-amber-300"
@@ -2063,6 +2160,24 @@ function Inspector({
 const colForKind = (kind: NodeKind): "left" | "mid" | "right" =>
   kind === "storyboard" ? "mid" : kind === "track" ? "right" : "left";
 
+const trackAspectColumn = (node: CanvasNode): "landscape" | "portrait" =>
+  node.kind === "track" && node.aspectRatio === "9:16" ? "portrait" : "landscape";
+
+function canvasTrackAspect(
+  node: Pick<CanvasNode, "kind" | "aspectRatio" | "aspectSource">,
+  projectRatio: string,
+): { aspect: string; source: TrackAspectSource } | null {
+  if (node.kind !== "track") return null;
+
+  const trackAspect = node.aspectRatio?.trim();
+  if (trackAspect) return { aspect: trackAspect, source: node.aspectSource ?? "track" };
+
+  const projectAspect = projectRatio.trim();
+  if (projectAspect) return { aspect: projectAspect, source: "project" };
+
+  return { aspect: DEFAULT_VIDEO_RATIO, source: "default" };
+}
+
 /** indent of a variation node from its base asset's column */
 const VAR_INDENT = 28;
 
@@ -2077,6 +2192,7 @@ function computeAutoLayout(
   edges: Edge[],
   ratio: string,
   mode: LayoutMode,
+  splitTracks = false,
 ): Record<string, XY> {
   const pos: Record<string, XY> = {};
 
@@ -2116,16 +2232,22 @@ function computeAutoLayout(
     }
     let midY = top;
     let rightY = top;
+    let portraitY = top;
     for (const n of scope) {
       if (n.kind === "storyboard") {
         pos[n.id] = { x: COL_X.mid, y: midY };
         midY += nodeDimensions(n, ratio).height + ROW_GAP;
       } else if (n.kind === "track") {
-        pos[n.id] = { x: COL_X.right, y: rightY };
-        rightY += nodeDimensions(n, ratio).height + ROW_GAP;
+        if (splitTracks && trackAspectColumn(n) === "portrait") {
+          pos[n.id] = { x: COL_X.portrait, y: portraitY };
+          portraitY += nodeDimensions(n, ratio).height + ROW_GAP;
+        } else {
+          pos[n.id] = { x: COL_X.right, y: rightY };
+          rightY += nodeDimensions(n, ratio).height + ROW_GAP;
+        }
       }
     }
-    return Math.max(leftY, midY, rightY);
+    return Math.max(leftY, midY, rightY, portraitY);
   };
 
   if (mode === "type") {

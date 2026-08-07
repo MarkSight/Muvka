@@ -11,6 +11,7 @@ import type {
   LlmResponse,
   ProjectStateAccess,
 } from "../types.js";
+import { agentMessageText } from "../types.js";
 
 const noUsage = { promptTokens: 0, completionTokens: 0 };
 
@@ -138,9 +139,11 @@ describe("AgentSession FlowGuard integration", () => {
     await expect(session.send("/storyboard-table 生成分镜表")).resolves.toBe("ok");
 
     expect(llm.calls).toHaveLength(1);
-    expect(llm.calls[0]!.messages.some((message) => message.content.includes("FLOWGUARD"))).toBe(
-      false,
-    );
+    expect(
+      llm.calls[0]!.messages.some((message) =>
+        agentMessageText(message.content).includes("FLOWGUARD"),
+      ),
+    ).toBe(false);
   });
 
   it("regression: FlowGuard rewrite 决策进入 session 事件流（20260623-flowguard-direct-skill-state-and-audit）", async () => {

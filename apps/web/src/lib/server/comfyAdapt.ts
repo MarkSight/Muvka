@@ -27,22 +27,36 @@ export interface ComfyAdaptMeta {
   supportsAudio: boolean;
   styleFamily: "2d" | "3d" | "realpeople" | null;
   summary: string;
+  /** deterministic injection points are persisted with the adaptation result */
+  mapping: ComfyWorkflowMapping;
   /** whether the LLM enrichment succeeded, or we fell back to heuristics */
   source: "heuristic" | "llm";
 }
 
-function heuristicMeta(mapping: ComfyWorkflowMapping): ComfyAdaptMeta {
+function hasNativeAudio(graph: ComfyGraph): boolean {
+  return Object.values(graph).some((node) =>
+    ["LTXVEmptyLatentAudio", "LTXVAudioVAEDecode"].includes(node.class_type),
+  );
+}
+
+function heuristicMeta(mapping: ComfyWorkflowMapping, graph: ComfyGraph): ComfyAdaptMeta {
   return {
     kind: mapping.kind,
     maxReferenceImages: mapping.imagePaths.length,
     hasPrompt: Boolean(mapping.promptPath),
     hasOutput: Boolean(mapping.outputNodeId),
     durationControllable: Boolean(mapping.durationPath),
-    supportsAudio: false,
+    supportsAudio: mapping.audioPaths.length > 0 || hasNativeAudio(graph),
     styleFamily: null,
     summary: `${mapping.kind === "video" ? "Video" : "Image"} workflow with ${mapping.imagePaths.length} reference input(s)`,
+    mapping,
     source: "heuristic",
   };
+}
+
+/** Analyze an uploaded API graph without touching the database or the file. */
+export function buildComfyAdaptMeta(graph: ComfyGraph): ComfyAdaptMeta {
+  return heuristicMeta(analyzeComfyWorkflow(graph), graph);
 }
 
 /** Pull the first JSON object out of an LLM reply (tolerates ``` fences / prose). */
@@ -104,7 +118,7 @@ export async function adaptComfyWorkflow(db: MarkArtLandDb, fileId: string): Pro
   try {
     const graph = JSON.parse(file.json) as ComfyGraph;
     const mapping = analyzeComfyWorkflow(graph);
-    let meta = heuristicMeta(mapping);
+    let meta = buildComfyAdaptMeta(graph);
 
     try {
       const enrichment = await enrichWithLlm(db, file.json, mapping);

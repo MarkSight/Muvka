@@ -6,9 +6,14 @@ import {
   scriptEpisodeAssets,
   scriptEpisodes,
 } from "@markartland/db";
-import { newId, now, projectChange } from "@markartland/shared";
+import { newId, now, projectChange, withAssetProvenance } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
 import { and, eq } from "drizzle-orm";
+import {
+  THREE_VIEW_POSE_NAMES,
+  type ThreeViewPoseName,
+  buildThreeViewPosePrompt,
+} from "../assetPrompt";
 import { deleteAssetRows, deleteDerivedAssetRows, hasPatchChanges } from "../mediaMutations";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
@@ -63,6 +68,11 @@ export function createAsset(db: MarkArtLandDb, context: OperationContext, input:
     voiceId: input.voiceId ?? null,
     voiceBindState: input.voiceBindState ?? "idle",
     filePath: input.filePath ?? null,
+    sheetKind: input.sheetKind ?? null,
+    structured: withAssetProvenance(
+      input.structured,
+      input.generatedImagePath ? "synthesized" : "imported",
+    ),
     createdAt: input.createdAt ?? timestamp,
     updatedAt: input.updatedAt ?? timestamp,
   };
@@ -109,6 +119,7 @@ export function importAsset(
     projectId,
     relatedScriptIds: [],
     relatedStoryboardIds: [],
+    structured: { ...source.structured, provenance: "imported" },
     createdAt: timestamp,
     updatedAt: timestamp,
   };
@@ -161,6 +172,88 @@ export function deriveAsset(db: AssetWriteDb, context: OperationContext, input: 
   };
   db.insert(derivedAssets).values(row).run();
   return domainSuccess(row, [projectChange("derived_assets", { projectId, objectId: row.id })]);
+}
+
+/** Create or overwrite the three canonical pose rows for a character sheet. */
+export function deriveThreeViewPoses(
+  db: AssetWriteDb,
+  context: OperationContext,
+  baseAssetId: string,
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const base = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, baseAssetId)))
+    .get();
+  if (!base) return domainFailure("invalid_relation", "Base asset does not belong to project");
+  if (base.type !== "character" || base.sheetKind !== "three_view") {
+    return domainFailure(
+      "invalid_transition",
+      "Only a character asset marked three_view can derive poses",
+    );
+  }
+  if (!base.referenceImagePath) {
+    return domainFailure("invalid_transition", "A three-view asset needs a reference image");
+  }
+
+  const rows: (typeof derivedAssets.$inferSelect)[] = [];
+  let reused = true;
+  for (const name of THREE_VIEW_POSE_NAMES) {
+    const prompt = buildThreeViewPosePrompt(base.prompt, name as ThreeViewPoseName);
+    const current = db
+      .select()
+      .from(derivedAssets)
+      .where(
+        and(
+          eq(derivedAssets.projectId, projectId),
+          eq(derivedAssets.baseAssetId, base.id),
+          eq(derivedAssets.kind, "pose"),
+          eq(derivedAssets.name, name),
+        ),
+      )
+      .get();
+    if (current) {
+      db.update(derivedAssets)
+        .set({
+          prompt,
+          referenceImagePath: base.referenceImagePath,
+          generatedImagePath: null,
+          generationState: "idle",
+          errorReason: null,
+        })
+        .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, current.id)))
+        .run();
+      const updated = db.select().from(derivedAssets).where(eq(derivedAssets.id, current.id)).get();
+      if (!updated)
+        return domainFailure("operation_failed", "Derived pose disappeared after update");
+      rows.push(updated);
+      continue;
+    }
+
+    reused = false;
+    const row = {
+      id: newId("das"),
+      projectId,
+      baseAssetId: base.id,
+      kind: "pose",
+      name,
+      prompt,
+      referenceImagePath: base.referenceImagePath,
+      generatedImagePath: null,
+      generationState: "idle",
+      errorReason: null,
+      usageScenario: "",
+      createdAt: now(),
+    };
+    db.insert(derivedAssets).values(row).run();
+    rows.push(row as typeof derivedAssets.$inferSelect);
+  }
+
+  return domainSuccess(rows, [projectChange("derived_assets", { projectId, objectId: base.id })], {
+    reused,
+  });
 }
 
 export function updateDerivedAsset(

@@ -25,6 +25,19 @@ describe("project production options", () => {
     expect(calculateVideoDimensions("4:3", "1080p")).toEqual({ width: 1440, height: 1080 });
   });
 
+  it("snaps both dimensions down to a provider multiple when requested", () => {
+    expect(calculateVideoDimensions("16:9", "720p", 32)).toEqual({ width: 1280, height: 704 });
+    expect(calculateVideoDimensions("16:9", "1080p", 32)).toEqual({ width: 1920, height: 1056 });
+    expect(calculateVideoDimensions("9:16", "720p", 32)).toEqual({ width: 704, height: 1280 });
+    for (const dimensions of [
+      calculateVideoDimensions("16:9", "720p", 32),
+      calculateVideoDimensions("9:16", "720p", 32),
+    ]) {
+      expect(dimensions.width % 32).toBe(0);
+      expect(dimensions.height % 32).toBe(0);
+    }
+  });
+
   it("normalizes legacy quality values to a resolution tier", () => {
     expect(normalizeResolution("high")).toBe("1080p");
     expect(normalizeResolution("standard")).toBe("720p");

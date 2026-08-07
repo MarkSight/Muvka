@@ -62,6 +62,116 @@ const MEDIA_SERIAL_KIND: Record<string, "image" | "video" | "audio" | undefined>
   tts_generation: "audio",
 };
 
+export type LocalEndpointKind = "lmstudio" | "comfyui";
+
+export type LocalEndpointLeaseOptions = {
+  switchWaitMs?: number;
+  timeoutMs?: number;
+};
+
+const LOCAL_ENDPOINT_LEASE_GLOBAL_KEY = "__markartland_local_endpoint_lease__";
+
+class LocalEndpointLease {
+  private activeKind: LocalEndpointKind | null = null;
+  private activeCount = 0;
+  private lastKind: LocalEndpointKind | null = null;
+  private switchReadyAt = 0;
+  private readonly waiters = new Set<() => void>();
+
+  private notify(): void {
+    for (const wake of this.waiters) wake();
+  }
+
+  private waitForChange(timeoutMs: number): Promise<void> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const wake = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.waiters.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, timeoutMs);
+      this.waiters.add(wake);
+    });
+  }
+
+  private canAcquire(kind: LocalEndpointKind, now: number): boolean {
+    if (this.activeKind !== null && this.activeKind !== kind) return false;
+    if (this.activeKind === kind) return true;
+    if (this.lastKind === null || this.lastKind === kind) return true;
+    return now >= this.switchReadyAt;
+  }
+
+  async acquire(
+    kind: LocalEndpointKind,
+    options: LocalEndpointLeaseOptions = {},
+  ): Promise<() => void> {
+    const switchWaitMs = Math.max(0, options.switchWaitMs ?? 60_000);
+    const timeoutMs = Math.max(0, options.timeoutMs ?? 60_000);
+    const deadline = Date.now() + timeoutMs;
+    while (!this.canAcquire(kind, Date.now())) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error("local_endpoint_lease_timeout");
+      const switchRemaining =
+        this.activeKind === null && this.lastKind !== kind
+          ? Math.max(0, this.switchReadyAt - Date.now())
+          : remaining;
+      await this.waitForChange(Math.min(remaining, switchRemaining || remaining));
+    }
+
+    if (this.activeKind === null && this.lastKind !== kind && this.lastKind !== null) {
+      this.switchReadyAt = Date.now() + switchWaitMs;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error("local_endpoint_lease_timeout");
+      if (switchWaitMs > 0) await this.waitForChange(Math.min(remaining, switchWaitMs));
+      if (!this.canAcquire(kind, Date.now())) {
+        throw new Error("local_endpoint_lease_timeout");
+      }
+    }
+
+    this.activeKind = kind;
+    this.activeCount += 1;
+    this.lastKind = kind;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.activeCount -= 1;
+      if (this.activeCount === 0) {
+        this.activeKind = null;
+        this.switchReadyAt = Date.now();
+      }
+      this.notify();
+    };
+  }
+
+  async run<T>(
+    kind: LocalEndpointKind,
+    operation: () => Promise<T> | T,
+    options: LocalEndpointLeaseOptions = {},
+  ): Promise<T> {
+    const release = await this.acquire(kind, options);
+    try {
+      return await operation();
+    } finally {
+      release();
+    }
+  }
+}
+
+const processGlobal = globalThis as typeof globalThis &
+  Record<string, LocalEndpointLease | undefined>;
+export function getLocalEndpointLease(): LocalEndpointLease {
+  const existing = processGlobal[LOCAL_ENDPOINT_LEASE_GLOBAL_KEY];
+  if (existing) return existing;
+  const created = new LocalEndpointLease();
+  processGlobal[LOCAL_ENDPOINT_LEASE_GLOBAL_KEY] = created;
+  return created;
+}
+export const localEndpointLease = getLocalEndpointLease();
+
 function parseProviderRef(raw?: string | null): { providerId?: string; modelName?: string } {
   if (!raw) return {};
   let providerId: string | undefined;

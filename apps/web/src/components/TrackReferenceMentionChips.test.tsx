@@ -65,4 +65,32 @@ describe("TrackReferenceMentionChips", () => {
       ),
     ).toEqual({ kind: "plain", label: DICTIONARIES.zh.audio });
   });
+
+  it("三视图回退参考显示并排三人的风险提示", () => {
+    const html = renderToStaticMarkup(
+      <TrackReferenceMentionChips
+        refs={[
+          {
+            videoTrackId: "track-1",
+            sourceKind: "asset",
+            sourceId: "three-view-id",
+            role: "reference_image",
+            order: 0,
+            referenceWarning: "three_view_fallback",
+          },
+        ]}
+        catalog={[
+          {
+            assetId: "three-view-id",
+            assetKind: "asset",
+            name: "三视图角色",
+            type: "character",
+          },
+        ]}
+        t={DICTIONARIES.zh}
+      />,
+    );
+
+    expect(html).toContain("参考为三视图，画面可能出现并排三人");
+  });
 });

@@ -37,6 +37,7 @@ export function createProject(db: MarkArtLandDb, context: OperationContext, inpu
     name: input.name,
     intro: input.intro ?? "",
     projectType: input.projectType,
+    promoPurpose: input.promoPurpose ?? "ua_creative",
     artStyle: input.artStyle ?? "",
     directorStyleId: input.directorStyleId ?? null,
     genre: input.genre ?? "",

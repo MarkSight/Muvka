@@ -21,6 +21,7 @@ export const TaskType = z.enum([
   "chapter_writing",
   "chapter_event_extraction",
   "asset_extraction",
+  "asset_feature_extraction",
   "prompt_generation",
   "asset_image_generation",
   "derived_asset_generation",
@@ -28,6 +29,8 @@ export const TaskType = z.enum([
   "image_flow_generation",
   "video_prompt_generation",
   "video_generation",
+  "video_composite",
+  "delivery_gate_check",
   "voice_binding",
   "tts_generation",
   "export",
@@ -60,6 +63,9 @@ export const AssetType = z.enum([
   "logo",
   "product_shot",
   "ui_element",
+  "gameplay_clip",
+  "card_art",
+  "ui_capture",
 ]);
 export type AssetType = z.infer<typeof AssetType>;
 
@@ -80,7 +86,7 @@ export type DerivationKind = z.infer<typeof DerivationKind>;
  * Project-level script planning workspaces. Generated episode scripts are NOT
  * a workspace kind — they live as script_episodes rows (Project 1:N).
  */
-export const ScriptWorkspaceKind = z.enum(["skeleton", "strategy"]);
+export const ScriptWorkspaceKind = z.enum(["skeleton", "strategy", "clip_plan"]);
 export type ScriptWorkspaceKind = z.infer<typeof ScriptWorkspaceKind>;
 
 /**
@@ -115,6 +121,8 @@ export const VideoPromptFormat = z.enum([
   "first_last_frame",
   "seedance_2",
   "wan_2_6_single_image",
+  "ltx_paragraph",
+  "minimax_h3_reference",
 ]);
 export type VideoPromptFormat = z.infer<typeof VideoPromptFormat>;
 

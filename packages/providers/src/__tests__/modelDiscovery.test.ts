@@ -49,6 +49,32 @@ const config: ProviderConfig = {
 };
 
 describe("discoverProviderModels", () => {
+  it("keeps the legacy local-model declaration byte-for-byte and adds a vision model", () => {
+    const lmstudio = BUILTIN_PROVIDERS.find((provider) => provider.id === "lmstudio");
+    const local = lmstudio?.models.find((model) => model.modelName === "local-model");
+    expect(JSON.stringify(local)).toBe(
+      JSON.stringify({
+        kind: "text",
+        name: "Loaded local model",
+        modelName: "local-model",
+        supportsThinking: false,
+        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
+        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
+        supportsPromptCache: false,
+      }),
+    );
+    expect(lmstudio?.models).toContainEqual(
+      expect.objectContaining({
+        kind: "text",
+        name: "Qwen3.6 27B (vision)",
+        modelName: "qwen3.6-27b",
+        supportsVision: true,
+        contextWindow: 262144,
+        supportsPromptCache: false,
+      }),
+    );
+  });
+
   it("regression: 内置文本模型不会把生成对象截断在 256k 以下（20260622-生成对象32k异常截断.md）", () => {
     const textModels = BUILTIN_PROVIDERS.flatMap((provider) =>
       provider.models.filter((model) => model.kind === "text"),

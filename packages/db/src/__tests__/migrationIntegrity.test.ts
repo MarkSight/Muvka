@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -47,11 +55,87 @@ describe("migration integrity", () => {
     expect(new Set(prefixes).size).toBe(prefixes.length);
   });
 
-  it("已基线化为单一迁移：目录只有一个 baseline，无历史累积", () => {
-    // 压平的既定终态。将来正常演进会增加迁移，届时应更新此断言并写明原因。
-    expect(sqlFiles).toEqual(["0000_baseline.sql"]);
-    expect(journal.entries).toHaveLength(1);
-    expect(journal.entries[0]?.idx).toBe(0);
+  it("压平后只有一个 baseline，并登记本次唯一的 0001 promo 迁移", () => {
+    // 0000 是压平基线；本 backlog 只允许这一条首次结构增量迁移。
+    expect(sqlFiles).toEqual(["0000_baseline.sql", "0001_promo_pipeline.sql"]);
+    expect(journal.entries).toHaveLength(2);
+    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1]);
+    expect(journal.entries.map((entry) => entry.tag)).toEqual([
+      "0000_baseline",
+      "0001_promo_pipeline",
+    ]);
+  });
+
+  it("promo pipeline schema includes nullable fallback columns and one project-scoped batch table", () => {
+    const db = createDb(":memory:");
+    runMigrations(db, join(__dirname, "..", "..", "drizzle"));
+
+    const columns = (table: string) =>
+      (db.$client.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+        (column) => column.name,
+      );
+
+    expect(columns("projects")).toEqual(expect.arrayContaining(["promo_purpose"]));
+    expect(columns("assets")).toEqual(expect.arrayContaining(["sheet_kind", "structured"]));
+    expect(columns("video_tracks")).toEqual(expect.arrayContaining(["aspect_ratio", "resolution"]));
+    expect(columns("promo_batch_runs")).toEqual(
+      expect.arrayContaining([
+        "id",
+        "project_id",
+        "name",
+        "params",
+        "state",
+        "stop_requested",
+        "created_at",
+        "updated_at",
+      ]),
+    );
+    expect(
+      db.$client
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'promo_batch_runs_project_idx'",
+        )
+        .get(),
+    ).toBeDefined();
+  });
+
+  it("旧 video_tracks 行升级后保留既有字段值，新增字段仍为空回退", () => {
+    const db = createDb(":memory:");
+    const baselineOnly = mkdtempSync(join(tmpdir(), "markartland-baseline-"));
+    mkdirSync(join(baselineOnly, "meta"));
+    copyFileSync(`${drizzleDir}/0000_baseline.sql`, join(baselineOnly, "0000_baseline.sql"));
+    copyFileSync(
+      `${drizzleDir}/meta/0000_snapshot.json`,
+      join(baselineOnly, "meta", "0000_snapshot.json"),
+    );
+    const baselineEntry = journal.entries[0]!;
+    writeFileSync(
+      join(baselineOnly, "meta", "_journal.json"),
+      JSON.stringify({ version: "7", dialect: "sqlite", entries: [baselineEntry] }),
+    );
+
+    runMigrations(db, baselineOnly);
+    db.$client
+      .prepare(
+        "INSERT INTO video_tracks (id, project_id, ord, prompt, reference_asset_ids, duration_sec, state, audio_asset_ids, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run("track_legacy", "project_legacy", 2, "旧提示词", '["asset_1"]', 5, "idle", "[]", 11, 12);
+    const before = db.$client
+      .prepare(
+        "SELECT id, project_id, ord, prompt, reference_asset_ids, duration_sec, state, audio_asset_ids, created_at, updated_at FROM video_tracks WHERE id = ?",
+      )
+      .get("track_legacy");
+
+    runMigrations(db, drizzleDir);
+
+    const after = db.$client
+      .prepare(
+        "SELECT id, project_id, ord, prompt, reference_asset_ids, duration_sec, state, audio_asset_ids, created_at, updated_at, aspect_ratio, resolution FROM video_tracks WHERE id = ?",
+      )
+      .get("track_legacy") as Record<string, unknown>;
+    expect(after).toMatchObject(before as Record<string, unknown>);
+    expect(after.aspect_ratio).toBeNull();
+    expect(after.resolution).toBeNull();
   });
 
   it("baseline 在全新空数据库上一步建成全部业务表", () => {
@@ -244,6 +328,7 @@ describe("migration integrity", () => {
     expect(project).toMatchObject({
       id: "prj_legacy",
       userId: "usr_legacy",
+      promoPurpose: "ua_creative",
       name: "保留下来的旧项目",
       intro: "旧数据简介",
       deletedAt: 0,

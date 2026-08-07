@@ -8,7 +8,7 @@ import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-const SCRIPT_KINDS = new Set(["skeleton", "strategy"]);
+const SCRIPT_KINDS = new Set(["skeleton", "strategy", "clip_plan"]);
 
 function tableFor(kind: string) {
   if (SCRIPT_KINDS.has(kind)) return scriptWorkspaces;

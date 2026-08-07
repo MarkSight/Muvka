@@ -194,6 +194,17 @@ export function ensureLegacySchemaCompatibility(db: MarkArtLandDb): void {
       if (!tableExists(db, column.table) || columnExists(db, column.table, column.name)) continue;
       client.exec(`ALTER TABLE "${column.table}" ADD COLUMN "${column.name}" ${column.definition}`);
     }
+    // Minimal historical fixtures may not have the promo migration's target
+    // tables, so they cannot execute 0001; repair the project default directly.
+    if (
+      tableExists(db, "projects") &&
+      !columnExists(db, "projects", "promo_purpose") &&
+      (!tableExists(db, "assets") || !tableExists(db, "video_tracks"))
+    ) {
+      client.exec(
+        `ALTER TABLE "projects" ADD COLUMN "promo_purpose" TEXT NOT NULL DEFAULT 'ua_creative'`,
+      );
+    }
   })();
 }
 

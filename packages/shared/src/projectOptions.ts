@@ -78,6 +78,7 @@ export function assetSheetAspectForType(type: string | null | undefined): string
 export function calculateVideoDimensions(
   ratio: string | null | undefined,
   resolution: string | null | undefined,
+  multipleOf?: number,
 ): { width: number; height: number } {
   const parts = (ratio ?? DEFAULT_VIDEO_RATIO).split(":").map(Number);
   const rawWidth = parts[0] ?? 9;
@@ -85,11 +86,23 @@ export function calculateVideoDimensions(
   const ratioWidth = rawWidth > 0 ? rawWidth : 9;
   const ratioHeight = rawHeight > 0 ? rawHeight : 16;
   const base = Number.parseInt(normalizeResolution(resolution), 10);
+  const dimensionMultiple =
+    Number.isFinite(multipleOf) && (multipleOf ?? 0) > 0 ? Math.floor(multipleOf ?? 0) : 0;
+  const snap = (value: number) =>
+    dimensionMultiple > 0
+      ? Math.max(dimensionMultiple, Math.floor(value / dimensionMultiple) * dimensionMultiple)
+      : value;
 
   if (ratioWidth >= ratioHeight) {
-    return { width: Math.round((base * ratioWidth) / ratioHeight), height: base };
+    return {
+      width: snap(Math.round((base * ratioWidth) / ratioHeight)),
+      height: snap(base),
+    };
   }
-  return { width: base, height: Math.round((base * ratioHeight) / ratioWidth) };
+  return {
+    width: snap(base),
+    height: snap(Math.round((base * ratioHeight) / ratioWidth)),
+  };
 }
 
 export type EditableProjectPatch = {

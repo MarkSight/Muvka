@@ -35,6 +35,7 @@ import {
 import type { FrozenPrompt } from "./systemPrompt.js";
 import { runToolLoop } from "./toolLoop.js";
 import type { ToolRegistry } from "./toolRegistry.js";
+import { agentMessageText } from "./types.js";
 import type {
   AgentMessage,
   ApprovalSessionEvent,
@@ -267,10 +268,11 @@ export class AgentSession {
     const out: { id: string; role: "user" | "assistant"; content: string }[] = [];
     for (const message of this.messages) {
       if (message.role === "system" || message.systemInjected) continue;
-      if ((message.role === "user" || message.role === "assistant") && message.content) {
-        out.push({ id: `history-${out.length + 1}`, role: message.role, content: message.content });
+      const text = agentMessageText(message.content);
+      if ((message.role === "user" || message.role === "assistant") && text) {
+        out.push({ id: `history-${out.length + 1}`, role: message.role, content: text });
       } else if (message.role === "tool") {
-        const question = pendingQuestionFromResult(message.content, message.toolCallId ?? "");
+        const question = pendingQuestionFromResult(text, message.toolCallId ?? "");
         if (question) {
           out.push({
             id: `history-${out.length + 1}`,
@@ -602,7 +604,9 @@ export class AgentSession {
 
     let chunkPath: string | undefined;
     if (this.archiveChunk) {
-      const archive = nonSystem.map((m) => `### ${m.role}\n${m.content}`).join("\n\n");
+      const archive = nonSystem
+        .map((m) => `### ${m.role}\n${agentMessageText(m.content)}`)
+        .join("\n\n");
       chunkPath = await this.archiveChunk(archive);
       this.chunks.push({ path: chunkPath, topics: topics ?? "", createdAt: Date.now() });
     }

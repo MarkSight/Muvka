@@ -1,7 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { compileAssetImagePrompt, isArtManualAssetType, promptLooksPolished } from "./assetPrompt";
+import {
+  THREE_VIEW_POSE_NAMES,
+  buildThreeViewPosePrompt,
+  compileAssetImagePrompt,
+  isArtManualAssetType,
+  promptLooksPolished,
+} from "./assetPrompt";
 
 describe("asset prompt deterministic helpers", () => {
+  it("builds one-pose prompts that preserve identity and palette", () => {
+    expect(THREE_VIEW_POSE_NAMES).toEqual(["正面全身", "半身近景", "战斗姿态"]);
+    const prompt = buildThreeViewPosePrompt(
+      "银发女骑士，深蓝披风，金色肩甲，左眼有星形疤痕",
+      "战斗姿态",
+    );
+    expect(prompt).toContain("只取一个身位");
+    expect(prompt).toContain("同一角色身份");
+    expect(prompt).toContain("配色");
+    expect(prompt).toContain("银发女骑士");
+    expect(prompt).toContain("战斗姿态");
+    expect(prompt).toContain("不得出现并排多身位");
+  });
+
   it("does not treat a short in-scene character description as a reusable asset prompt", () => {
     expect(
       promptLooksPolished(

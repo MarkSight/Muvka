@@ -10,6 +10,7 @@ export type TrackReferenceMention = {
   sourceId: string;
   role: string;
   order: number;
+  referenceWarning?: "three_view_fallback";
 };
 
 type TrackReferenceDisplay = { kind: "mention"; text: string } | { kind: "plain"; label: string };
@@ -71,6 +72,10 @@ export function TrackReferenceMentionChips({
         if (!display) return null;
         const role = referenceRoleLabel(ref.role, t);
         const title = display.kind === "mention" ? undefined : `${role} ${display.label}`;
+        const warning =
+          ref.referenceWarning === "three_view_fallback"
+            ? "参考为三视图，画面可能出现并排三人"
+            : null;
         return (
           <span
             key={`${ref.sourceKind}:${ref.sourceId}:${ref.role}:${ref.order}`}
@@ -83,6 +88,7 @@ export function TrackReferenceMentionChips({
             ) : (
               display.label
             )}
+            {warning && <span className="ml-1 text-amber-300">{warning}</span>}
           </span>
         );
       })}

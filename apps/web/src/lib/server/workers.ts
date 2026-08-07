@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { LlmCallInput, LlmClient, LlmResponse, LlmStreamHandlers } from "@markartland/agent";
 import {
   type MarkArtLandDb,
@@ -10,6 +12,7 @@ import {
   derivedAssets,
   imageFlows,
   materializeForProvider,
+  mediaCandidates,
   modelBindings,
   novelMemory,
   novels,
@@ -20,6 +23,7 @@ import {
   storyBible,
   storyboardAssets,
   storyboards,
+  tasks,
   videoCandidates,
   videoTrackReferences,
   videoTrackStoryboards,
@@ -40,7 +44,9 @@ import {
 } from "@markartland/providers";
 import type { VendorVideoTransport, VideoJobParams } from "@markartland/providers";
 import {
+  AssetFeatureCardSchema,
   type AssetMentionCatalogItem,
+  AssetStructuredSchema,
   ChapterEventSchema,
   ChapterOutlineItemSchema,
   ChapterOutlineSchema,
@@ -90,6 +96,13 @@ import {
 import { updateScriptEpisodeState } from "./dataObjects/scriptEpisodeCommands";
 import { replaceTrackReferences, updateTrack } from "./dataObjects/trackCommands";
 import { defaultModelRefForKind } from "./defaultModels";
+import { buildTextFallbackCard, getOrCreateFeatureCard, persistFeatureCard } from "./featureCards";
+import {
+  type FfmpegCommandRunner,
+  buildCompositeFfmpegArgs,
+  buildPromoExportFileName,
+  runFfmpeg,
+} from "./ffmpeg";
 import {
   type GenerationStreamRegistry,
   generationStream,
@@ -241,10 +254,13 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
   registerAuditedWorker(taskCenter, "asset_extraction", (task, signal) =>
     runAssetExtraction(db, taskCenter, task, signal),
   );
+  registerAuditedWorker(taskCenter, "asset_feature_extraction", (task, signal) =>
+    runAssetFeatureExtraction(db, task, signal),
+  );
   registerAuditedWorker(taskCenter, "prompt_generation", async (task) => {
     try {
-      await runObjectPromptGeneration(db, task, (videoTask) =>
-        runVideoPromptGeneration(db, videoTask),
+      await runObjectPromptGeneration(db, task, (videoTask, resolved) =>
+        runVideoPromptGeneration(db, videoTask, resolved.videoAspectInstruction),
       );
     } catch (error) {
       recordPromptGenerationFailure(task, error);
@@ -266,6 +282,12 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
   registerAuditedWorker(taskCenter, "video_generation", (task, signal, controls) =>
     runVideoGeneration(db, task, signal, () => controls.releaseSchedulingSlot()),
   );
+  registerAuditedWorker(taskCenter, "video_composite", (task, signal) =>
+    runVideoComposite(db, task, signal),
+  );
+  registerAuditedWorker(taskCenter, "delivery_gate_check", (task) =>
+    runDeliveryGateCheck(db, task),
+  );
   // RETIRED entry — no code creates `video_prompt_generation` anymore; the
   // `tracks/prompt` route routes every track (single or batch) through the
   // guarded standard `prompt_generation` service. Kept ONLY so a task persisted
@@ -280,11 +302,7 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
   registerAuditedWorker(taskCenter, "tts_generation", (task, signal) =>
     runTtsGeneration(db, task, signal),
   );
-  registerAuditedWorker(taskCenter, "export", async () => {
-    throw new Error(
-      "Export is not available in this build yet — select clips in the video tracks workspace and export manually.",
-    );
-  });
+  registerAuditedWorker(taskCenter, "export", (task, signal) => runExport(db, task, signal));
   // Scenario stages whose worker has not been built yet. Their capability entry
   // is `disabled`, so no entrypoint can enqueue one — but a type with NO
   // registered worker is invisible to the scheduler and would sit "pending"
@@ -297,6 +315,309 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
       );
     });
   }
+}
+
+export const DELIVERY_GATE_CHECK_IDS = [
+  "anatomy",
+  "temporal_consistency",
+  "object_continuity",
+  "text_integrity",
+  "material_integrity",
+  "physics",
+] as const;
+
+export type DeliveryGateCheckId = (typeof DELIVERY_GATE_CHECK_IDS)[number];
+export type DeliveryGateCheckStatus = "pass" | "fail" | "uncertain";
+
+export interface DeliveryGateCheck {
+  id: DeliveryGateCheckId;
+  status: DeliveryGateCheckStatus;
+  evidenceFrames: number[];
+}
+
+export interface DeliveryGateResult {
+  gate: "pass" | "manual" | "fail";
+  checks: DeliveryGateCheck[];
+  reason?: "synthetic_gameplay_impersonation";
+}
+
+/** Deterministic six-item first-pass gate; human review remains authoritative. */
+export function evaluateDeliveryGate(input: {
+  checks: DeliveryGateCheck[];
+  promoPurpose?: "ua_creative" | "social_short" | "official_trailer";
+  gameplayProofProvenance?: "imported" | "synthesized";
+  syntheticGameplayImpersonation?: boolean;
+}): DeliveryGateResult {
+  const byId = new Map(input.checks.map((check) => [check.id, check]));
+  const checks = DELIVERY_GATE_CHECK_IDS.map(
+    (id) => byId.get(id) ?? { id, status: "uncertain" as const, evidenceFrames: [] },
+  );
+  if (input.gameplayProofProvenance === "synthesized" && input.syntheticGameplayImpersonation) {
+    return { gate: "fail", checks, reason: "synthetic_gameplay_impersonation" };
+  }
+  if (checks.some((check) => check.status === "fail")) return { gate: "fail", checks };
+  if (checks.some((check) => check.status === "uncertain")) {
+    return { gate: input.promoPurpose === "official_trailer" ? "fail" : "manual", checks };
+  }
+  return { gate: "pass", checks };
+}
+
+const CompositeTaskPayloadSchema = z.object({
+  segments: z
+    .array(
+      z.object({
+        path: z.string().min(1),
+        kind: z.enum(["cg", "gameplay", "card"]),
+      }),
+    )
+    .min(1),
+  overlays: z.array(z.string().min(1)).default([]),
+  outputPath: z.string().min(1),
+  candidateId: z.string().min(1).optional(),
+});
+
+async function runVideoComposite(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) throw new Error("composite_cancelled");
+  const payload = CompositeTaskPayloadSchema.parse(task.payload);
+  await runFfmpeg(
+    buildCompositeFfmpegArgs({
+      segments: payload.segments,
+      overlays: payload.overlays,
+      outputPath: payload.outputPath,
+    }),
+    {},
+  );
+  if (payload.candidateId) {
+    db.update(mediaCandidates)
+      .set({ filePath: payload.outputPath, state: "succeeded", errorReason: null })
+      .where(
+        and(
+          eq(mediaCandidates.id, payload.candidateId),
+          eq(mediaCandidates.projectId, task.projectId),
+        ),
+      )
+      .run();
+  } else if (task.relatedObject?.kind === "video_track") {
+    db.insert(mediaCandidates)
+      .values({
+        id: newId("cmp"),
+        projectId: task.projectId,
+        targetKind: "video_track",
+        targetId: task.relatedObject.id,
+        mediaKind: "video_composite",
+        filePath: payload.outputPath,
+        state: "succeeded",
+        createdAt: now(),
+      })
+      .run();
+  }
+}
+
+const DeliveryGatePayloadSchema = z.object({
+  checks: z.array(
+    z.object({
+      id: z.enum(DELIVERY_GATE_CHECK_IDS),
+      status: z.enum(["pass", "fail", "uncertain"]),
+      evidenceFrames: z.array(z.number().int().nonnegative()).default([]),
+    }),
+  ),
+  promoPurpose: z.enum(["ua_creative", "social_short", "official_trailer"]).optional(),
+  gameplayProofProvenance: z.enum(["imported", "synthesized"]).optional(),
+  syntheticGameplayImpersonation: z.boolean().optional(),
+  candidateId: z.string().min(1).optional(),
+});
+
+async function runDeliveryGateCheck(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+  const payload = DeliveryGatePayloadSchema.parse(task.payload);
+  const result = evaluateDeliveryGate(payload);
+  if (payload.candidateId) {
+    db.update(mediaCandidates)
+      .set({
+        state: result.gate === "pass" ? "succeeded" : "reviewing",
+        // Keep the passing gate result as durable evidence so export cannot
+        // mistake a freshly composed but not-yet-gated candidate for a pass.
+        errorReason: JSON.stringify(result),
+      })
+      .where(
+        and(
+          eq(mediaCandidates.id, payload.candidateId),
+          eq(mediaCandidates.projectId, task.projectId),
+        ),
+      )
+      .run();
+  }
+  if (result.gate === "fail") throw new Error(result.reason ?? "delivery_gate_failed");
+}
+
+const ExportAiDisclosureSchema = z.object({
+  generationModel: z.string().trim().min(1),
+  generatedRatio: z.number().finite().min(0).max(1),
+  humanIntervention: z.array(z.string().trim().min(1)).min(1),
+});
+
+const ExportTaskPayloadSchema = z.object({
+  candidateId: z.string().trim().min(1),
+  outputDirectory: z.string().trim().min(1),
+  filenameTemplate: z.string().trim().min(1).max(200).optional(),
+  sequence: z.number().int().nonnegative(),
+  narrativeStyle: z.string().trim().min(1),
+  durationSec: z.number().finite().positive(),
+  aspect: z.enum(["16:9", "9:16"]),
+  locale: z.enum(["zh", "en"]),
+  aiDisclosure: ExportAiDisclosureSchema.optional(),
+});
+
+class ExportWorkerError extends Error {
+  readonly retry = { retry: false as const };
+
+  constructor(readonly code: string) {
+    super(code);
+    this.name = "ExportWorkerError";
+  }
+}
+
+function deliveryGatePassed(errorReason: string | null): boolean {
+  if (!errorReason) return false;
+  try {
+    const parsed: unknown = JSON.parse(errorReason);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "gate" in parsed &&
+      (parsed as { gate?: unknown }).gate === "pass"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface ExportWorkerOptions {
+  runCommand?: FfmpegCommandRunner;
+}
+
+/**
+ * Export one selected, composed, gated candidate through the existing task
+ * worker path. The optional command runner is a deterministic test seam; the
+ * production registration uses the system ffmpeg/ffprobe binaries.
+ */
+export async function runExport(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal: AbortSignal,
+  options: ExportWorkerOptions = {},
+): Promise<void> {
+  if (signal.aborted) throw new ExportWorkerError("export_cancelled");
+
+  let payload: z.infer<typeof ExportTaskPayloadSchema>;
+  try {
+    payload = ExportTaskPayloadSchema.parse(task.payload);
+  } catch {
+    throw new ExportWorkerError("export_payload_invalid");
+  }
+
+  const projectRow = db
+    .select({ name: projects.name, promoPurpose: projects.promoPurpose })
+    .from(projects)
+    .where(eq(projects.id, task.projectId))
+    .get();
+  if (!projectRow) throw new ExportWorkerError("export_project_not_found");
+  const promoPurpose = z
+    .enum(["ua_creative", "social_short", "official_trailer"])
+    .safeParse(projectRow.promoPurpose);
+  if (!promoPurpose.success) throw new ExportWorkerError("export_promo_purpose_invalid");
+
+  const candidate = db
+    .select()
+    .from(mediaCandidates)
+    .where(
+      and(
+        eq(mediaCandidates.id, payload.candidateId),
+        eq(mediaCandidates.projectId, task.projectId),
+      ),
+    )
+    .get();
+  if (!candidate) throw new ExportWorkerError("export_candidate_not_found");
+  if (candidate.targetKind !== "video_track" || candidate.mediaKind !== "video_composite") {
+    throw new ExportWorkerError("export_candidate_not_selected");
+  }
+  if (!deliveryGatePassed(candidate.errorReason)) {
+    throw new ExportWorkerError("export_delivery_gate_failed");
+  }
+  const selectedTrack = db
+    .select({ selectedCandidateId: videoTracks.selectedCandidateId })
+    .from(videoTracks)
+    .where(and(eq(videoTracks.id, candidate.targetId), eq(videoTracks.projectId, task.projectId)))
+    .get();
+  const isSelected = candidate.selected || Boolean(selectedTrack?.selectedCandidateId);
+  if (!isSelected || candidate.state !== "succeeded" || !candidate.filePath) {
+    throw new ExportWorkerError("export_candidate_not_selected");
+  }
+
+  const aiDisclosure = payload.aiDisclosure
+    ? ExportAiDisclosureSchema.safeParse(payload.aiDisclosure)
+    : null;
+  if (promoPurpose.data !== "ua_creative" && (!aiDisclosure || !aiDisclosure.success)) {
+    throw new ExportWorkerError("export_ai_disclosure_required");
+  }
+  const disclosure = aiDisclosure?.success ? aiDisclosure.data : undefined;
+  const fileName = buildPromoExportFileName({
+    gameName: projectRow.name,
+    sequence: payload.sequence,
+    narrativeStyle: payload.narrativeStyle,
+    durationSec: payload.durationSec,
+    aspect: payload.aspect,
+    locale: payload.locale,
+    template: payload.filenameTemplate,
+  });
+  const outputPath = join(payload.outputDirectory, fileName);
+  const mediaMetadata = {
+    aiGenerated: promoPurpose.data !== "ua_creative" || disclosure !== undefined,
+    promoPurpose: promoPurpose.data,
+  };
+  const ffmpegArgs = [
+    "-y",
+    "-i",
+    candidate.filePath,
+    "-map_metadata",
+    "-1",
+    "-metadata",
+    `ai_generated=${mediaMetadata.aiGenerated}`,
+    "-metadata",
+    `promo_purpose=${mediaMetadata.promoPurpose}`,
+    ...(disclosure
+      ? [
+          "-metadata",
+          `ai_disclosure_model=${disclosure.generationModel}`,
+          "-metadata",
+          `ai_disclosure_generated_ratio=${disclosure.generatedRatio}`,
+          "-metadata",
+          `ai_disclosure_human_intervention=${disclosure.humanIntervention.join(";")}`,
+        ]
+      : []),
+    "-c",
+    "copy",
+    outputPath,
+  ];
+
+  if (signal.aborted) throw new ExportWorkerError("export_cancelled");
+  await runFfmpeg(ffmpegArgs, { runCommand: options.runCommand });
+  if (signal.aborted) throw new ExportWorkerError("export_cancelled");
+
+  const exportResult = {
+    candidateId: candidate.id,
+    fileName,
+    outputPath,
+    mediaMetadata,
+    ...(disclosure ? { aiDisclosure: disclosure } : {}),
+  };
+  db.update(tasks)
+    .set({ payload: { ...task.payload, exportResult } })
+    .where(and(eq(tasks.id, task.id), eq(tasks.projectId, task.projectId)))
+    .run();
 }
 
 /* ── live streaming of long-text generation ───────────────────────────── */
@@ -1192,6 +1513,191 @@ function bibleToMarkdown(structured: Record<string, unknown>): string {
     out.push(`## 人物弧光\n${arcs.map((a) => `- ${String(a)}`).join("\n")}`);
   }
   return out.join("\n\n");
+}
+
+const ASSET_FEATURE_MODEL_OUTPUT_SCHEMA = AssetFeatureCardSchema.pick({
+  subjectType: true,
+  silhouette: true,
+  palette: true,
+  costumeDetails: true,
+  props: true,
+  signatureMarks: true,
+  negativeTraits: true,
+  recommendedShotSizes: true,
+  lightingNotes: true,
+  confidence: true,
+});
+
+const ASSET_FEATURE_EXTRACTION_SYSTEM =
+  "Read the supplied game asset reference image and return only one JSON object. " +
+  "Describe stable visual identity rather than a complete generation prompt. Use these fields: " +
+  "subjectType, silhouette, palette, costumeDetails, props, signatureMarks, negativeTraits, " +
+  "recommendedShotSizes, lightingNotes, confidence. confidence must be high, medium, or low. " +
+  "Arrays must contain concise strings. Do not invent text, logos, or gameplay facts.";
+
+type AssetFeatureCardCall = (input: LlmCallInput) => Promise<LlmResponse>;
+
+export function featureCardImageReference(asset: {
+  generatedImagePath: string | null;
+  referenceImagePath: string | null;
+}): string {
+  const reference = asset.generatedImagePath || asset.referenceImagePath;
+  if (!reference) throw new Error("feature_image_missing");
+  return reference;
+}
+
+export async function extractAssetFeatureCard(input: {
+  assetName: string;
+  assetDescription: string;
+  imageUrl: string;
+  model: string;
+  imageSha256: string;
+  promptVersion: string;
+  call: AssetFeatureCardCall;
+}): Promise<z.infer<typeof AssetFeatureCardSchema>> {
+  let response: LlmResponse;
+  try {
+    response = await input.call({
+      system: ASSET_FEATURE_EXTRACTION_SYSTEM,
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `Asset name: ${input.assetName}\nAsset description: ${input.assetDescription || "(none)"}`,
+            },
+            { type: "image_url", image_url: { url: input.imageUrl } },
+          ],
+        },
+      ],
+      tools: [],
+      model: input.model,
+      purpose: "structured_generation",
+    });
+  } catch (error) {
+    throw new Error(
+      `vision_model_unavailable: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  const modelOutput = parseJsonObjectWithSchema(
+    response.text,
+    ASSET_FEATURE_MODEL_OUTPUT_SCHEMA,
+    "asset feature card",
+  );
+  return AssetFeatureCardSchema.parse({
+    ...modelOutput,
+    source: "vision",
+    modelId: input.model,
+    imageSha256: input.imageSha256,
+    promptVersion: input.promptVersion,
+  });
+}
+
+function imageMimeType(reference: string): string {
+  const path = reference.split("?", 1)[0]?.toLowerCase() ?? reference.toLowerCase();
+  if (path.endsWith(".jpg") || path.endsWith(".jpeg")) return "image/jpeg";
+  if (path.endsWith(".webp")) return "image/webp";
+  if (path.endsWith(".gif")) return "image/gif";
+  if (path.endsWith(".avif")) return "image/avif";
+  return "image/png";
+}
+
+async function materializeFeatureCardImage(
+  reference: string,
+  providedSha256?: string,
+): Promise<{ imageUrl: string; imageSha256: string }> {
+  if (/^(https?:|data:|blob:)/i.test(reference)) {
+    return {
+      imageUrl: reference,
+      imageSha256: providedSha256 ?? createHash("sha256").update(reference, "utf8").digest("hex"),
+    };
+  }
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(materializeForProvider(reference));
+  } catch {
+    throw new Error("feature_image_missing");
+  }
+  return {
+    imageUrl: `data:${imageMimeType(reference)};base64,${bytes.toString("base64")}`,
+    imageSha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+}
+
+async function runAssetFeatureExtraction(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+): Promise<void> {
+  const assetId = task.relatedObject?.kind === "asset" ? task.relatedObject.id : undefined;
+  if (!assetId) throw new Error("Task has no related asset");
+  const asset = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, task.projectId), eq(assets.id, assetId)))
+    .get();
+  if (!asset) throw new Error(`Asset not found: ${assetId}`);
+  const payload = task.payload ?? {};
+  const featurePromptVersion =
+    typeof payload.promptVersion === "string" && payload.promptVersion.trim()
+      ? payload.promptVersion
+      : "feature-card-v1";
+  const fallback = (imageSha256: string, visionModelId: string) =>
+    buildTextFallbackCard({
+      assetName: asset.name,
+      assetDescription: asset.description,
+      imageSha256,
+      visionModelId,
+      featurePromptVersion,
+    });
+  const suppliedImageSha256 = typeof payload.imageSha256 === "string" ? payload.imageSha256 : "";
+  let reference: string;
+  try {
+    reference = featureCardImageReference(asset);
+  } catch {
+    persistFeatureCard(db, asset, fallback(suppliedImageSha256, "vision-unavailable"));
+    return;
+  }
+
+  let materialized: { imageUrl: string; imageSha256: string };
+  try {
+    materialized = await materializeFeatureCardImage(reference, suppliedImageSha256 || undefined);
+  } catch {
+    persistFeatureCard(db, asset, fallback(suppliedImageSha256, "vision-unavailable"));
+    return;
+  }
+
+  const model = task.model ?? defaultTextModelName(db, task.projectId);
+  if (!model) {
+    persistFeatureCard(db, asset, fallback(materialized.imageSha256, "vision-unavailable"));
+    return;
+  }
+  await getOrCreateFeatureCard({
+    db,
+    asset,
+    key: {
+      imageSha256: materialized.imageSha256,
+      visionModelId: model,
+      featurePromptVersion,
+    },
+    create: (key) =>
+      extractAssetFeatureCard({
+        assetName: asset.name,
+        assetDescription: asset.description,
+        imageUrl: materialized.imageUrl,
+        model: key.visionModelId,
+        imageSha256: key.imageSha256,
+        promptVersion: key.featurePromptVersion,
+        call: (input) =>
+          buildRecordingLlmClient(db, task.projectId, `task:${task.type}`).call({
+            ...input,
+            abortSignal: signal,
+          }),
+      }),
+    fallback: (key) => fallback(key.imageSha256, key.visionModelId),
+  });
 }
 
 /* ── asset extraction (text LLM) ──────────────────────────────────────── */
@@ -2148,7 +2654,11 @@ function resolveTrackReferenceImages(db: MarkArtLandDb, trackId: string): string
 
 /* ── video prompt generation (pure reformat, no LLM) ──────────────────── */
 
-async function runVideoPromptGeneration(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+async function runVideoPromptGeneration(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  videoAspectInstruction?: string | null,
+): Promise<void> {
   const trackId = task.relatedObject?.id;
   if (!trackId) throw new Error("Task has no related video track");
   const track = db.select().from(videoTracks).where(eq(videoTracks.id, trackId)).get();
@@ -2165,7 +2675,7 @@ async function runVideoPromptGeneration(db: MarkArtLandDb, task: TaskRow): Promi
     "start",
   );
   try {
-    await buildTrackVideoPrompt(db, task, track);
+    await buildTrackVideoPrompt(db, task, track, videoAspectInstruction);
     transitionTrackGeneration(
       db,
       { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
@@ -2263,6 +2773,7 @@ async function buildTrackVideoPrompt(
   db: MarkArtLandDb,
   task: TaskRow,
   track: typeof videoTracks.$inferSelect,
+  videoAspectInstruction?: string | null,
 ): Promise<void> {
   const trackId = track.id;
 
@@ -2307,7 +2818,9 @@ async function buildTrackVideoPrompt(
   const videoTags = artStyleVideoTags(db, task.projectId);
   const artTags = format === "seedance_2" ? videoTags.seedanceCn : videoTags.english;
   const styleFragment =
-    [artTags, directorStyleFragment(db, task.projectId)].filter(Boolean).join(", ") || undefined;
+    [artTags, directorStyleFragment(db, task.projectId), videoAspectInstruction]
+      .filter(Boolean)
+      .join(", ") || undefined;
 
   // One prompt segment per storyboard row, in track order; identity
   // references come from each row's ordered storyboard_assets join.

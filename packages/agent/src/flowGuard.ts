@@ -1,4 +1,9 @@
-import type { AgentMessage, LlmCallInput, LlmPurpose } from "./types.js";
+import {
+  type AgentMessage,
+  type LlmCallInput,
+  type LlmPurpose,
+  agentMessageText,
+} from "./types.js";
 
 export type FlowGuardRule = {
   id: string;
@@ -120,7 +125,7 @@ function matchesRule(rule: FlowGuardRule, input: LlmCallInput, context: FlowGuar
   }
   if (rule.when.messagePattern) {
     const re = new RegExp(rule.when.messagePattern, "i");
-    if (!input.messages.some((message) => re.test(message.content))) return false;
+    if (!input.messages.some((message) => re.test(agentMessageText(message.content)))) return false;
   }
   return true;
 }
@@ -157,9 +162,10 @@ function missingReasons(
   if (rule.requireAnyTool?.length && !rule.requireAnyTool.some((tool) => toolNames.has(tool))) {
     reasons.push(`missing required tool route: one of ${rule.requireAnyTool.join(", ")}`);
   }
-  const combinedPrompt = [input.system, ...input.messages.map((message) => message.content)].join(
-    "\n",
-  );
+  const combinedPrompt = [
+    input.system,
+    ...input.messages.map((message) => agentMessageText(message.content)),
+  ].join("\n");
   for (const fragment of rule.requireAllPromptFragments ?? []) {
     if (!combinedPrompt.includes(fragment)) reasons.push(`missing prompt fragment: ${fragment}`);
   }

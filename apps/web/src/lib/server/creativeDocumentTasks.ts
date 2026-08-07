@@ -10,11 +10,17 @@ import {
   scriptWorkspaces,
   storyboards,
 } from "@markartland/db";
-import { nextAvailableEpisode, scenarioSourceKind } from "@markartland/shared";
+import {
+  PROMO_CLIP_PLAN_MAX_COUNT,
+  PROMO_CLIP_PLAN_MIN_COUNT,
+  nextAvailableEpisode,
+  scenarioSourceKind,
+} from "@markartland/shared";
 import type { CreateTaskResult, TaskCenter, TaskRow } from "@markartland/tasks";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
 import { defaultModelRefForKind } from "./defaultModels";
+import { appendClipPlanRows, parseClipPlanRows } from "./promoClipPlan";
 import { resolveProjectScenario } from "./scenarios";
 import { SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
@@ -23,6 +29,7 @@ import { assertTaskEntrypoint, resolveProjectTaskBinding } from "./taskCreationP
 export const CreativeDocumentTarget = z.enum([
   "skeleton",
   "strategy",
+  "clip_plan",
   "episode_script",
   "shooting_plan",
   "storyboard_table",
@@ -33,6 +40,11 @@ export type CreativeDocumentTarget = z.infer<typeof CreativeDocumentTarget>;
 export interface EnqueueCreativeDocumentInput {
   target: CreativeDocumentTarget;
   episodeId?: string;
+}
+
+export interface ClipPlanGenerationInput {
+  count: number;
+  hint?: string;
 }
 
 /**
@@ -109,6 +121,70 @@ export function enqueueCreativeDocumentGeneration(
   });
 }
 
+export function enqueueClipPlanGeneration(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  projectId: string,
+  input: ClipPlanGenerationInput,
+): CreateTaskResult {
+  if (
+    !Number.isInteger(input.count) ||
+    input.count < PROMO_CLIP_PLAN_MIN_COUNT ||
+    input.count > PROMO_CLIP_PLAN_MAX_COUNT
+  ) {
+    throw new CreativeDocumentTaskError("invalid_input", 400);
+  }
+  if (!workspaceContent(db, projectId, "skeleton")) {
+    throw new CreativeDocumentTaskError("world_bible_required", 409);
+  }
+
+  const workspace = db
+    .select()
+    .from(scriptWorkspaces)
+    .where(and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, "clip_plan")))
+    .get();
+  const existingRows = parseClipPlanRows(workspace?.structured);
+  const activeTask = taskCenter
+    .list(projectId, ["pending", "running"])
+    .find(
+      (task) =>
+        task.type === "creative_document_generation" && task.payload?.target === "clip_plan",
+    );
+  if (activeTask) return { task: activeTask, reused: true };
+
+  assertTaskEntrypoint("creative_document_generation", "page_route");
+  const workflowBinding = resolveProjectTaskBinding(db, projectId, {
+    type: "creative_document_generation",
+    relatedObjectKind: "clip_plan",
+    providerKind: "text",
+  });
+  return taskCenter.createOrReuseActive({
+    projectId,
+    type: "creative_document_generation",
+    relatedObject: { kind: "clip_plan", id: `${projectId}:clip_plan` },
+    model: defaultModelRefForKind(db, projectId, "text"),
+    description: `追加生成 ${input.count} 条片段配方`,
+    payload: {
+      target: "clip_plan",
+      skill: "promo-clip-script",
+      task: [
+        `追加生成 ${input.count} 条片段配方，不得删除或覆盖已有配方。`,
+        `已有配方标题：${existingRows.map((row) => row.title).join("、") || "无"}。`,
+        input.hint ? `用户补充要求：${input.hint}` : "",
+        "将结果作为 ClipBrief JSON rows 写入 clip_plan 工作区；重复标题先重试一次，仍重复则加序号改名。",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      count: input.count,
+      hint: input.hint ?? "",
+      existingRowIds: existingRows.map((row) => row.id),
+      existingRowCount: existingRows.length,
+      ...workflowBinding,
+    },
+    maxRetries: 0,
+  });
+}
+
 export async function runCreativeDocumentGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
@@ -125,6 +201,30 @@ export async function runCreativeDocumentGeneration(
 ): Promise<void> {
   const resolved = resolvedTargetFromTask(task);
   assertCreativeDocumentPrerequisites(db, task.projectId, resolved);
+  if (resolved.target === "clip_plan") {
+    const existingRowCount =
+      typeof task.payload?.existingRowCount === "number" ? task.payload.existingRowCount : 0;
+    await runSkill({
+      projectId: task.projectId,
+      taskId: task.id,
+      skill: resolved.skill,
+      task: resolved.task,
+      signal,
+      writeGuard: (kind, data, action) =>
+        creativeDocumentWriteGuard(db, task.projectId, resolved, kind, data, action),
+    });
+    const workspace = db
+      .select()
+      .from(scriptWorkspaces)
+      .where(
+        and(eq(scriptWorkspaces.projectId, task.projectId), eq(scriptWorkspaces.kind, "clip_plan")),
+      )
+      .get();
+    if (parseClipPlanRows(workspace?.structured).length <= existingRowCount) {
+      throw new CreativeDocumentTaskError("generated_content_missing", 500);
+    }
+    return;
+  }
   if (!isCreativeDocumentEmpty(db, task.projectId, resolved)) return;
 
   const skillOutcome = await runSkill({
@@ -201,6 +301,15 @@ function resolveCreativeDocumentTarget(
       skill: workflowSkillFor(db, projectId, "strategy"),
       task: "生成当前项目的改编策略。目标工作区为空，只执行首次生成并保存。",
       description: "生成改编策略",
+    };
+  }
+  if (input.target === "clip_plan") {
+    return {
+      target: input.target,
+      relatedObject: { kind: "clip_plan", id: `${projectId}:clip_plan` },
+      skill: "promo-clip-script",
+      task: "追加生成片段配方，只能向 clip_plan 工作区追加 ClipBrief rows，不得覆盖已有行。",
+      description: "追加生成片段配方",
     };
   }
   if (input.target === "episode_script") {
@@ -347,6 +456,12 @@ function assertCreativeDocumentPrerequisites(
     assertSourceMaterial(db, projectId);
     return;
   }
+  if (target.target === "clip_plan") {
+    if (!workspaceContent(db, projectId, "skeleton")) {
+      throw new CreativeDocumentTaskError("world_bible_required", 409);
+    }
+    return;
+  }
   if (target.target === "episode_script") {
     if (!workspaceContent(db, projectId, "skeleton")) {
       throw new CreativeDocumentTaskError("story_skeleton_required", 409);
@@ -421,6 +536,8 @@ function isCreativeDocumentEmpty(
     case "skeleton":
     case "strategy":
       return !workspaceContent(db, projectId, target.target);
+    case "clip_plan":
+      return false;
     case "episode_script":
       return !episodeContent(db, projectId, target.episodeId, target.episodeNumber);
     case "shooting_plan":
@@ -473,6 +590,9 @@ function creativeDocumentWriteGuard(
       return null;
     }
     return "background_generation_write_out_of_scope";
+  }
+  if (target.target === "clip_plan" && kind === "script_workspace" && data.kind === "clip_plan") {
+    return parseClipPlanRows(data.structured).length > 0 ? null : "clip_plan_rows_required";
   }
   if (target.target === "skeleton" && kind === "script_workspace" && data.kind === "skeleton") {
     return workspaceContent(db, projectId, "skeleton") ? "content_exists" : null;

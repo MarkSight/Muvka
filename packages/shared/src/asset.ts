@@ -2,6 +2,51 @@ import { z } from "zod";
 import { AssetType, DerivationKind, GenerationState } from "./enums.js";
 import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "./projectOptions.js";
 
+/**
+ * Structured visual evidence extracted once from an asset reference image.
+ * The card is deliberately provider-neutral: providers produce the data, while
+ * downstream prompt assembly decides how to render it for an engine.
+ */
+export const AssetFeatureCardSchema = z
+  .object({
+    subjectType: z.string().min(1),
+    silhouette: z.string().min(1),
+    palette: z.array(z.string().min(1)),
+    costumeDetails: z.array(z.string().min(1)),
+    props: z.array(z.string().min(1)),
+    signatureMarks: z.array(z.string().min(1)),
+    negativeTraits: z.array(z.string().min(1)),
+    recommendedShotSizes: z.array(z.string().min(1)),
+    lightingNotes: z.string().min(1),
+    source: z.enum(["vision", "text_fallback"]),
+    confidence: z.enum(["high", "medium", "low"]),
+    modelId: z.string(),
+    imageSha256: z.string(),
+    promptVersion: z.string(),
+    reusedFrom: z.string().min(1).optional(),
+  })
+  .strict();
+export type AssetFeatureCard = z.infer<typeof AssetFeatureCardSchema>;
+
+export const AssetProvenanceSchema = z.enum(["imported", "synthesized"]);
+export type AssetProvenance = z.infer<typeof AssetProvenanceSchema>;
+
+/**
+ * Legacy asset structured values are open-ended. Keeping this parser separate
+ * means adding a feature-card contract does not rewrite older JSON payloads.
+ */
+export const AssetStructuredSchema = z.record(z.unknown()).default({});
+export type AssetStructured = z.infer<typeof AssetStructuredSchema>;
+
+export function withAssetProvenance(
+  structured: AssetStructured | undefined,
+  fallback: AssetProvenance,
+): AssetStructured {
+  const value = structured ?? {};
+  const provenance = AssetProvenanceSchema.safeParse(value.provenance);
+  return { ...value, provenance: provenance.success ? provenance.data : fallback };
+}
+
 export const AssetSchema = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -19,6 +64,7 @@ export const AssetSchema = z.object({
   voiceId: z.string().nullable().default(null),
   voiceBindState: GenerationState.default("idle"),
   filePath: z.string().nullable().default(null),
+  structured: AssetStructuredSchema.transform((value) => withAssetProvenance(value, "imported")),
   createdAt: z.number(),
   updatedAt: z.number(),
 });

@@ -231,6 +231,13 @@ export const CREATIVE_OBJECT_CAPABILITIES = [
     "script",
   ),
   objectCapability(
+    "clip_plan",
+    "Clip plan",
+    ["document", "text"],
+    ["generate_text", "edit", "review"],
+    "script",
+  ),
+  objectCapability(
     "script_episode",
     "Script episode",
     ["text"],

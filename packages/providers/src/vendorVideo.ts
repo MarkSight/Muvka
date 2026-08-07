@@ -24,6 +24,8 @@ export interface VideoJobParams {
   /** ordered image inputs (base64 data URL or public URL) */
   firstFrame?: string;
   lastFrame?: string;
+  /** ordered Hailuo H3 reference images with an explicit visual duty */
+  referenceImages?: { url: string; role: string }[];
   durationSec: number;
   /** model-native resolution token, e.g. "720p" / "768P" / "1080P" */
   resolution: string;
@@ -172,6 +174,19 @@ async function runSeedance(r: Resolved, p: VideoJobParams): Promise<string> {
 // GET /v1/query/video_generation?task_id= → { status, file_id }; then
 // GET /v1/files/retrieve?file_id= → { file:{ download_url } }. Bearer auth.
 export function buildHailuoBody(p: VideoJobParams): Record<string, unknown> {
+  if (p.modelName === "MiniMax-Hailuo-H3") {
+    return {
+      model: p.modelName,
+      prompt: p.prompt,
+      duration: p.durationSec,
+      resolution: p.resolution,
+      aspect_ratio: p.aspect,
+      reference_images: (p.referenceImages ?? []).slice(0, 9),
+      prompt_optimizer: true,
+      aigc_watermark: false,
+    };
+  }
+
   const body: Record<string, unknown> = {
     model: p.modelName,
     prompt: p.prompt,

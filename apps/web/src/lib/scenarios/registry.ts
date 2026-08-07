@@ -791,11 +791,210 @@ const GAME_VIDEO = briefSourcedScenario({
   parallelNodeIds: ["storyboard_video"],
 });
 
+// The historical game-video template remains resolvable for existing projects;
+// its creation entry is closed independently below.
+GAME_VIDEO.published = false;
+
+/**
+ * Independent game promotion scenario. `game_video` is the frozen historical
+ * brief template; this graph owns the new promotion workflow and never shares
+ * its scenario nodes or skill routing with that legacy scenario.
+ */
+const GAME_PROMO: ScenarioConfigInput = {
+  id: "game_promo",
+  name: "Game promotion",
+  description: "World bible → promotion strategy → clips → delivery",
+  icon: "megaphone",
+  published: true,
+  entryStageId: "script",
+  stages: [
+    { id: "script", panel: true },
+    { id: "assets", panel: false },
+    { id: "canvas", panel: true },
+    { id: "production", panel: true },
+    { id: "promo_batch", panel: false },
+    { id: "delivery", panel: false },
+  ],
+  skills: [],
+  rolePrompt: null,
+  objectGraph: {
+    objects: [
+      "project",
+      "script_workspace",
+      "script_episode",
+      "clip_plan",
+      "production_workspace",
+      "asset",
+      "derived_asset",
+      "storyboard",
+      "video_track",
+      "audio_binding",
+      "media_candidate",
+      "task",
+      "delivery_asset",
+      "delivery_variant",
+    ],
+    relations: [
+      { from: "project", to: "script_workspace", type: "owns" },
+      { from: "script_workspace", to: "clip_plan", type: "owns" },
+      { from: "clip_plan", to: "script_episode", type: "renders_to" },
+      { from: "script_episode", to: "production_workspace", type: "owns" },
+      { from: "production_workspace", to: "asset", type: "references" },
+      { from: "asset", to: "derived_asset", type: "derives_from" },
+      { from: "script_episode", to: "storyboard", type: "owns" },
+      { from: "storyboard", to: "video_track", type: "renders_to" },
+      { from: "audio_binding", to: "video_track", type: "references" },
+      { from: "video_track", to: "delivery_asset", type: "renders_to" },
+      { from: "video_track", to: "delivery_variant", type: "renders_to" },
+    ],
+  },
+  stageGraph: {
+    nodes: [
+      node("brief_input", "input", "Game promotion brief", [], ["project"], ["edit"]),
+      node(
+        "world_bible",
+        "generate",
+        "World bible",
+        ["project"],
+        ["script_workspace"],
+        ["generate_text"],
+      ),
+      node(
+        "promo_strategy",
+        "generate",
+        "Promotion strategy",
+        ["script_workspace"],
+        ["script_workspace"],
+        ["generate_text"],
+      ),
+      node(
+        "clip_plan",
+        "generate",
+        "Clip plan",
+        ["script_workspace"],
+        ["clip_plan"],
+        ["generate_text", "edit"],
+      ),
+      node(
+        "clip_script",
+        "generate",
+        "Clip script",
+        ["clip_plan"],
+        ["script_episode"],
+        ["generate_text"],
+      ),
+      node(
+        "production_plan",
+        "generate",
+        "Clip production plan",
+        ["script_episode"],
+        ["production_workspace"],
+        ["generate_text"],
+      ),
+      node(
+        "asset_design",
+        "generate",
+        "Gameplay and cast assets",
+        ["production_workspace", "script_episode"],
+        ["asset", "derived_asset"],
+        ["generate_text", "generate_prompt", "generate_media"],
+      ),
+      node(
+        "storyboard_plan",
+        "generate",
+        "Clip storyboard",
+        ["script_episode", "production_workspace", "asset"],
+        ["storyboard"],
+        ["generate_text", "generate_prompt", "generate_media"],
+      ),
+      node(
+        "clip_video",
+        "generate",
+        "Clip video",
+        ["storyboard", "asset"],
+        ["video_track"],
+        ["generate_prompt", "generate_media"],
+        null,
+        true,
+      ),
+      node(
+        "delivery_review",
+        "review",
+        "Promotion delivery review",
+        ["video_track"],
+        ["delivery_asset"],
+        ["review", "approve"],
+        "game_promo_delivery_review",
+      ),
+    ],
+    edges: [
+      { from: "brief_input", to: "world_bible", condition: null },
+      { from: "world_bible", to: "promo_strategy", condition: null },
+      { from: "promo_strategy", to: "clip_plan", condition: null },
+      { from: "clip_plan", to: "clip_script", condition: null },
+      { from: "clip_script", to: "production_plan", condition: null },
+      { from: "production_plan", to: "asset_design", condition: null },
+      { from: "production_plan", to: "storyboard_plan", condition: null },
+      { from: "asset_design", to: "storyboard_plan", condition: null },
+      { from: "storyboard_plan", to: "clip_video", condition: null },
+      { from: "clip_video", to: "delivery_review", condition: null },
+    ],
+  },
+  capabilityBindings: [
+    binding("brief_input", [], [], []),
+    binding("world_bible", ["workflow_skill"], ["creative_document_generation"], ["text"]),
+    binding("promo_strategy", ["workflow_skill"], ["creative_document_generation"], ["text"]),
+    binding("clip_plan", ["workflow_skill"], ["creative_document_generation"], ["text"]),
+    binding("clip_script", ["workflow_skill"], ["creative_document_generation"], ["text"]),
+    binding(
+      "production_plan",
+      ["workflow_skill"],
+      ["creative_document_generation", "asset_extraction"],
+      ["text"],
+    ),
+    binding(
+      "asset_design",
+      ["workflow_skill", "style_pack"],
+      [
+        "creative_document_generation",
+        "prompt_generation",
+        "asset_image_generation",
+        "derived_asset_generation",
+        "image_flow_generation",
+      ],
+      ["text", "image"],
+    ),
+    binding(
+      "storyboard_plan",
+      ["workflow_skill", "general_technique", "style_pack"],
+      ["creative_document_generation", "prompt_generation", "storyboard_image_generation"],
+      ["text", "image"],
+    ),
+    binding(
+      "clip_video",
+      ["general_technique", "style_pack"],
+      ["prompt_generation", "video_prompt_generation", "video_generation"],
+      ["text", "image", "video"],
+    ),
+    binding("delivery_review", [], ["export"], []),
+  ],
+  reviewGates: [
+    {
+      id: "game_promo_delivery_review",
+      label: "Promotion delivery review",
+      objectIds: ["clip_plan", "script_episode", "storyboard", "video_track"],
+      requiredBefore: ["delivery_asset"],
+    },
+  ],
+  requiredProviders: ["text", "image", "video"],
+};
+
 export const BUILTIN_SCENARIOS: ScenarioConfigInput[] = [
   COMIC_DRAMA,
   VIDEO_COURSE,
   AD_SERIES,
   GAME_VIDEO,
+  GAME_PROMO,
 ];
 
 export function findBuiltinScenario(

@@ -1,4 +1,4 @@
-import type { AgentMessage } from "./types.js";
+import { type AgentMessage, agentMessageText } from "./types.js";
 
 /**
  * Insert-then-Compress.
@@ -140,7 +140,7 @@ export function recentTail(messages: AgentMessage[], keep: number): AgentMessage
 export function estimateTokens(messages: AgentMessage[]): number {
   let tokens = 0;
   for (const m of messages) {
-    tokens += countStringTokens(m.content);
+    tokens += countStringTokens(agentMessageText(m.content));
     if (m.toolCalls) {
       tokens += countStringTokens(JSON.stringify(m.toolCalls));
     }

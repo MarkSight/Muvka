@@ -6,7 +6,7 @@ import {
   storyboards,
   videoTracks,
 } from "@markartland/db";
-import { now, projectChange } from "@markartland/shared";
+import { now, projectChange, withAssetProvenance } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
@@ -68,6 +68,14 @@ export function transitionAssetGeneration(
         : {}),
     ...(payload.generatedImagePath !== undefined
       ? { generatedImagePath: payload.generatedImagePath }
+      : {}),
+    ...(target.kind === "asset" && action === "succeed"
+      ? {
+          structured: withAssetProvenance(
+            (current as typeof assets.$inferSelect).structured,
+            "synthesized",
+          ),
+        }
       : {}),
     ...(target.kind === "asset" ? { updatedAt: now() } : {}),
   };

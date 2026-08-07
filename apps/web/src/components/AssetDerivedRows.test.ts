@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { threeViewDerivationEntry, threeViewReferenceHint } from "./AssetDerivedRows";
 import {
   type DerivedAssetRow,
   derivedAssetPreviewItem,
@@ -16,6 +17,21 @@ const derived: DerivedAssetRow = {
 };
 
 describe("AssetDerivedRows preview contract", () => {
+  it("B2.2 hides the derivation entry for non-three-view assets", () => {
+    expect(
+      threeViewDerivationEntry({ type: "character", sheetKind: "single", referenceImagePath: "x" }),
+    ).toBeNull();
+  });
+
+  it("B2.4 distinguishes pose references from the three-view fallback hint", () => {
+    expect(threeViewReferenceHint({ sheetKind: "three_view", poseCount: 3 })).toBe(
+      "derived_pose_reference",
+    );
+    expect(threeViewReferenceHint({ sheetKind: "three_view", poseCount: 0 })).toBe(
+      "three_view_sheet_reference_warning",
+    );
+  });
+
   it("regression: derived image previews include usage scenario and prompt（2026-06-29）", () => {
     expect(derivedAssetPreviewItem(derived, "16:9")).toEqual({
       kind: "image",

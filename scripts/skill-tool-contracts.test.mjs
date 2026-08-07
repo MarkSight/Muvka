@@ -59,12 +59,19 @@ function parseAllowedTools(raw, path) {
 test("every built-in skill declares only canonical runtime tools", async () => {
   const files = await skillFiles(libraryRoot);
   // 当前已跟踪库总数；新增或删除库内容时应同时更新本断言与 loader 契约。
-  assert.equal(files.length, 207, "unexpected built-in skill count");
+  assert.equal(files.length, 216, "unexpected built-in skill count");
 
   const errors = [];
   for (const file of files) {
     const raw = await readFile(file, "utf8");
     const path = relative(repoRoot, file);
+    if (path.startsWith("packages/skills/library/scenario-workflows/")) {
+      assert.match(
+        raw,
+        /^disable-model-invocation:\s*true\s*$/m,
+        `${path}: scenario-workflows must disable model invocation`,
+      );
+    }
     const tools = parseAllowedTools(raw, path);
     if (tools.length === 0) errors.push(`${path}: allowed-tools is empty`);
     for (const tool of tools) {

@@ -1,13 +1,16 @@
 import {
+  type ImagePart,
   type LanguageModel,
   type ModelMessage,
   NoSuchToolError,
+  type TextPart,
   generateText,
   isStepCount,
   jsonSchema,
   streamText,
   tool,
 } from "ai";
+import { agentMessageText } from "./types.js";
 import type {
   AgentMessage,
   AgentMessageFile,
@@ -954,7 +957,7 @@ export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
     if (m.role === "system") continue; // system is passed separately
     const reasoningPart = reasoningPartsForMessage(m);
     const providerOptions = providerOptionsForMessage(m, reasoningPart);
-    const textPart = m.content ? [{ type: "text" as const, text: m.content }] : [];
+    const contentParts = modelContentParts(m.content);
     const fileParts = filePartsForMessage(m.files);
 
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
@@ -962,14 +965,14 @@ export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
         role: "assistant",
         content: [
           ...reasoningPart,
-          ...textPart,
+          ...contentParts,
           ...m.toolCalls.map((c) => ({
             type: "tool-call" as const,
             toolCallId: c.id,
             toolName: c.name,
             input: c.arguments,
           })),
-        ],
+        ] as any,
         ...(providerOptions ? { providerOptions } : {}),
       });
     } else if (m.role === "tool") {
@@ -980,7 +983,7 @@ export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
             type: "tool-result",
             toolCallId: m.toolCallId ?? "",
             toolName: m.toolName ?? "",
-            output: toToolResultOutput(m.content, toolMessageIsError(m)),
+            output: toToolResultOutput(agentMessageText(m.content), toolMessageIsError(m)),
           },
         ],
         ...(providerOptions ? { providerOptions } : {}),
@@ -988,18 +991,36 @@ export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
     } else if (m.role === "user") {
       out.push({
         role: "user",
-        content: fileParts.length > 0 ? [...textPart, ...fileParts] : m.content,
+        content:
+          typeof m.content === "string" && fileParts.length === 0
+            ? m.content
+            : ([...contentParts, ...fileParts] as any),
         ...(providerOptions ? { providerOptions } : {}),
       });
     } else {
       out.push({
         role: "assistant",
-        content: reasoningPart.length > 0 ? [...reasoningPart, ...textPart] : m.content,
+        content:
+          reasoningPart.length > 0
+            ? ([...reasoningPart, ...contentParts] as any)
+            : typeof m.content === "string"
+              ? m.content
+              : contentParts,
         ...(providerOptions ? { providerOptions } : {}),
       });
     }
   }
   return out;
+}
+
+function modelContentParts(content: AgentMessage["content"]): Array<TextPart | ImagePart> {
+  if (typeof content === "string") {
+    return content ? [{ type: "text", text: content }] : [];
+  }
+  return content.map((part) => {
+    if (part.type === "text") return part;
+    return { type: "image" as const, image: new URL(part.image_url.url) };
+  });
 }
 
 function providerOptionsForMessage(
@@ -1157,7 +1178,7 @@ function toolMessageIsError(message: AgentMessage): boolean {
   // Legacy transcripts predate the explicit flag. Their runtime used the same
   // top-level `error` discriminator, so infer only for that compatibility path.
   try {
-    const parsed = JSON.parse(message.content);
+    const parsed = JSON.parse(agentMessageText(message.content));
     return isPlainRecord(parsed) && Object.prototype.hasOwnProperty.call(parsed, "error");
   } catch {
     return false;

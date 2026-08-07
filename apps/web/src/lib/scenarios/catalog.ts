@@ -99,6 +99,25 @@ registerStagePlugin({
   countKey: "scriptEpisodes",
 });
 
+// Game promotion stages are registered here; their page implementations land
+// in the separate entry-page tasks so capability composition stays decoupled.
+registerStagePlugin({
+  id: "promo_batch",
+  labelKey: "promoBatch",
+  icon: "layers",
+  defaultPanel: false,
+  renderMode: "builtin",
+  countKey: "tasks",
+});
+
+registerStagePlugin({
+  id: "delivery",
+  labelKey: "delivery",
+  icon: "package-check",
+  defaultPanel: false,
+  renderMode: "builtin",
+});
+
 /**
  * Register a plugin stage capability.
  * Returns false if the id is already registered (builtin or plugin).

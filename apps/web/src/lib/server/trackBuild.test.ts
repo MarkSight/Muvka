@@ -3,6 +3,7 @@ import {
   createDb,
   projects,
   runMigrations,
+  scriptEpisodes,
   users,
   videoTrackStoryboards,
   videoTracks,
@@ -75,5 +76,43 @@ describe("buildEpisodeTracks", () => {
       { replace: false },
     );
     expect(trackCount(db)).toBe(3);
+  });
+
+  it("creates one track per storyboard row and configured promo aspect", () => {
+    const db = makeDb();
+    db.insert(scriptEpisodes)
+      .values({
+        id: EP.id,
+        projectId: "prj_1",
+        episode: EP.episode,
+        name: "Promo clip",
+        structured: {
+          clipBrief: {
+            id: "brief_1",
+            title: "Promo",
+            narrativeStyleId: "worldbuild",
+            sceneStyleId: "cinematic",
+            hookType: "motion",
+            durationSec: 15,
+            aspects: ["16:9", "9:16"],
+            cta: "Play now",
+          },
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("promo", 5), { replace: true });
+
+    expect(trackCount(db)).toBe(10);
+    expect(
+      db
+        .select({ aspect: videoTracks.aspectRatio, resolution: videoTracks.resolution })
+        .from(videoTracks)
+        .where(eq(videoTracks.scriptEpisodeId, EP.id))
+        .all()
+        .map((track) => track.aspect)
+        .sort(),
+    ).toEqual([...Array(5).fill("16:9"), ...Array(5).fill("9:16")].sort());
   });
 });

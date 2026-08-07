@@ -1,8 +1,8 @@
-import type { VideoDesc } from "@markartland/shared";
+import { type VideoDesc, VideoPromptFormat } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import { ProviderRegistry } from "../registry.js";
-import { buildVideoPrompt } from "../videoPrompt.js";
+import { buildVideoPrompt, registerVideoPromptRenderer } from "../videoPrompt.js";
 import { matchVoice } from "../voiceMatch.js";
 
 const desc: VideoDesc = {
@@ -28,6 +28,159 @@ const base = {
 };
 
 describe("buildVideoPrompt", () => {
+  it("exposes the LTX and H3 dialect names in the shared format contract", () => {
+    expect(VideoPromptFormat.options).toEqual([
+      "multi_reference",
+      "first_frame",
+      "first_last_frame",
+      "seedance_2",
+      "wan_2_6_single_image",
+      "ltx_paragraph",
+      "minimax_h3_reference",
+    ]);
+  });
+
+  it("dispatches a newly registered dialect through the renderer extension point", () => {
+    const unregister = registerVideoPromptRenderer("ltx_paragraph", () => ({
+      prompt: "registered dialect",
+      images: [],
+      durationSec: 5,
+    }));
+    try {
+      expect(buildVideoPrompt("ltx_paragraph", base)).toEqual({
+        format: "ltx_paragraph",
+        prompt: "registered dialect",
+        images: [],
+        durationSec: 5,
+      });
+    } finally {
+      unregister();
+    }
+  });
+
+  it("ltx_paragraph stays a short present-tense paragraph with motion and synced audio cues", () => {
+    const built = buildVideoPrompt("ltx_paragraph", {
+      ...base,
+      styleFragment: "cinematic fantasy style",
+      firstFramePath: "/img/kf1.png",
+    });
+    const sentences = built.prompt.match(/[^.!?]+[.!?]+/g) ?? [];
+
+    expect(built.images).toEqual(["/img/kf1.png"]);
+    expect(sentences.length).toBeGreaterThanOrEqual(4);
+    expect(sentences.length).toBeLessThanOrEqual(8);
+    expect(built.prompt).toContain("slow dolly in");
+    expect(built.prompt).toContain('"You came."');
+    expect(built.prompt).toContain("rain");
+    expect(built.prompt).toContain("soft volume");
+    expect(built.prompt).not.toMatch(
+      /cinematic|display(?:ed)? text|title card|game logo|watermark/i,
+    );
+    expect(built.prompt).not.toMatch(/\b(?:sad|confused|angry)\b/i);
+    expect(built.prompt).not.toContain("\n");
+  });
+
+  it("minimax_h3_reference emits ordered roles, timecodes, audio, and negatives", () => {
+    const built = buildVideoPrompt("minimax_h3_reference", {
+      ...base,
+      durationSec: 6,
+      referenceImagePaths: ["/img/linyan.png", "/img/rooftop.png", "/img/sword.png"],
+    });
+
+    expect(built.images).toEqual(["/img/linyan.png", "/img/rooftop.png", "/img/sword.png"]);
+    expect(built.prompt).toContain("REFERENCE IMAGE ROLES");
+    expect(built.prompt).toContain("Reference 1 | role: character identity | subject: Lin Yan");
+    expect(built.prompt).toContain("Reference 2 | role: scene | subject: City rooftop");
+    expect(built.prompt).toContain("[0 to 3 seconds]");
+    expect(built.prompt).toContain("[3 to 6 seconds]");
+    expect(built.prompt).toContain("AUDIO INSTRUCTIONS");
+    expect(built.prompt).toContain('Lin Yan says: "You came."');
+    expect(built.prompt).toContain("NEGATIVE");
+    expect(built.prompt.length).toBeLessThanOrEqual(7000);
+    expect(built.prompt.indexOf("REFERENCE IMAGE ROLES")).toBeLessThan(
+      built.prompt.indexOf("[0 to 3 seconds]"),
+    );
+    expect(built.prompt.indexOf("AUDIO INSTRUCTIONS")).toBeLessThan(
+      built.prompt.indexOf("NEGATIVE"),
+    );
+  });
+
+  it("minimax_h3_reference drops whole optional sections before secondary roles when oversized", () => {
+    const longName = "reference detail ".repeat(70).trim();
+    const built = buildVideoPrompt("minimax_h3_reference", {
+      ...base,
+      assetNames: Array.from({ length: 9 }, () => longName),
+      referenceImagePaths: Array.from({ length: 9 }, (_, index) => `/img/ref-${index}.png`),
+      desc: {
+        ...desc,
+        soundEffects: Array.from({ length: 80 }, () => "very loud environmental sound detail"),
+      },
+    });
+
+    expect(built.prompt.length).toBeLessThanOrEqual(7000);
+    expect(built.prompt).not.toContain("NEGATIVE");
+    expect(built.prompt).not.toContain("AUDIO INSTRUCTIONS");
+    expect((built.prompt.match(/Reference \d+ \| role:/g) ?? []).length).toBeLessThan(9);
+  });
+
+  it("baseline: preserves every existing dialect output byte-for-byte before the renderer refactor", () => {
+    const outputs = [
+      buildVideoPrompt("multi_reference", {
+        ...base,
+        referenceImagePaths: ["/img/linyan.png", "/img/rooftop.png"],
+      }),
+      buildVideoPrompt("first_frame", { ...base, firstFramePath: "/img/kf1.png" }),
+      buildVideoPrompt("first_last_frame", {
+        ...base,
+        firstFramePath: "/img/kf1.png",
+        lastFramePath: "/img/kf2.png",
+      }),
+      buildVideoPrompt("seedance_2", {
+        ...base,
+        referenceImagePaths: ["/img/linyan.png"],
+      }),
+      buildVideoPrompt("wan_2_6_single_image", { ...base, firstFramePath: "/img/kf1.png" }),
+    ];
+
+    expect(outputs).toEqual([
+      {
+        format: "multi_reference",
+        prompt:
+          "[Image 1] is Lin Yan. [Image 2] is City rooftop. stylized 3D cinematic render Scene: city rooftop at night, heavy rain Lin Yan stands at the rooftop edge under rain Featuring: Lin Yan, City rooftop close-up camera pushes in Action: turns slowly toward the door Emotion: cold fury Lighting: neon backlight through rain Dialogue action: Lin Yan speaks SFX: rain, distant thunder no subtitles, no captions, no watermark, no title overlay, no UI text",
+        images: ["/img/linyan.png", "/img/rooftop.png"],
+        durationSec: 5,
+      },
+      {
+        format: "first_frame",
+        prompt:
+          "stylized 3D cinematic render close-up camera pushes in Action: turns slowly toward the door Emotion: cold fury Dialogue action: Lin Yan speaks SFX: rain, distant thunder no subtitles, no captions, no watermark, no title overlay, no UI text",
+        images: ["/img/kf1.png"],
+        durationSec: 5,
+      },
+      {
+        format: "first_last_frame",
+        prompt:
+          "Transition from the first frame to the last frame. stylized 3D cinematic render close-up camera pushes in Action: turns slowly toward the door Emotion: cold fury Dialogue action: Lin Yan speaks SFX: rain, distant thunder no subtitles, no captions, no watermark, no title overlay, no UI text No new elements may appear mid-shot.",
+        images: ["/img/kf1.png", "/img/kf2.png"],
+        durationSec: 5,
+      },
+      {
+        format: "seedance_2",
+        prompt:
+          "stylized 3D cinematic render -- subjects: Lin Yan, City rooftop -- scene: city rooftop at night, heavy rain -- Lin Yan stands at the rooftop edge under rain -- close-up -- camera pushes in -- action: turns slowly toward the door -- mood: cold fury -- lighting: neon backlight through rain -- dialogue action: Lin Yan speaks -- sfx: rain, distant thunder -- no subtitles, no captions, no watermark, no title overlay, no UI text",
+        images: ["/img/linyan.png"],
+        durationSec: 5,
+      },
+      {
+        format: "wan_2_6_single_image",
+        prompt:
+          "camera pushes in, turns slowly toward the door, cold fury mood, dialogue action: Lin Yan speaks, no subtitles, no captions, no watermark, no title overlay, no UI text",
+        images: ["/img/kf1.png"],
+        durationSec: 5,
+      },
+    ]);
+  });
+
   it("multi_reference names each reference's role and keeps all desc fields", () => {
     const built = buildVideoPrompt("multi_reference", {
       ...base,

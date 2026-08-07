@@ -317,6 +317,24 @@ describe("FileSkillSource", () => {
     expect(names).not.toContain("reference-skills");
     expect(names).toContain("novel-story-bible");
     expect(names).toContain("story-skeleton");
+    expect(names).toContain("promo-clip-script");
+    expect(source.find("promo-clip-script")?.disableModelInvocation).toBe(true);
+    expect(names).toContain("promo-world-bible");
+    expect(names).toContain("promo-narrative-strategy");
+    expect(source.find("promo-world-bible")?.disableModelInvocation).toBe(true);
+    expect(source.find("promo-narrative-strategy")?.disableModelInvocation).toBe(true);
+    for (const name of [
+      "promo-narrative-worldbuild-epic",
+      "promo-narrative-character-spotlight",
+      "promo-narrative-mechanic-showcase",
+      "promo-narrative-cinematic-teaser",
+      "promo-narrative-versus-clash",
+      "promo-narrative-card-reveal",
+    ]) {
+      expect(names).toContain(name);
+      expect(source.find(name)?.disableModelInvocation).toBe(true);
+      expect(source.find(name)?.markartland?.stages).toEqual(["script"]);
+    }
     expect(source.find("story-skeleton")?.packagePath).toBe("execution");
     expect(source.find("story-skeleton")?.relativePath).toBe("execution/story-skeleton");
     expect(source.find("novel-story-bible")?.packagePath).toBe("novel-skills");
@@ -343,9 +361,11 @@ describe("FileSkillSource", () => {
     // 当前已跟踪库总数；新增或删除库内容时应同时更新此契约和脚本契约。
     // 模型索引仍是 43：导入组与场景工作流组全部索引隔离（后者靠
     // disable-model-invocation），冻结提示词与前缀缓存逐字节不变。
-    expect(names).toHaveLength(207);
-    expect(new Set(names).size).toBe(207);
-    expect(source.index()).toHaveLength(43);
+    expect(names).toHaveLength(216);
+    expect(new Set(names).size).toBe(216);
+    const modelIndexBeforePromoSkills = 43;
+    expect(source.index()).toHaveLength(modelIndexBeforePromoSkills);
+    expect(source.index().length).toBe(modelIndexBeforePromoSkills);
     expect(source.diagnostics().filter((diagnostic) => diagnostic.severity === "error")).toEqual(
       [],
     );

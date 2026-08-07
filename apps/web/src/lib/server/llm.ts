@@ -12,7 +12,12 @@ import {
   clampOutputTokens,
   errorCodeForFinishReason,
 } from "@markartland/agent";
-import { type MarkArtLandDb, modelBindings, providerConfigs } from "@markartland/db";
+import {
+  type MarkArtLandDb,
+  materializeForProvider,
+  modelBindings,
+  providerConfigs,
+} from "@markartland/db";
 import { BUILTIN_PROVIDERS, resolveTextModel } from "@markartland/providers";
 import {
   type ProviderConfig,
@@ -161,7 +166,13 @@ export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): Re
         (model) => model.kind === "text" && model.modelName === match.modelName,
       ) ?? match.def.models.find((model) => model.kind === "text");
     return {
-      model: resolveTextModel(match.def, match.config, match.modelName, providerPolicyFetch),
+      model: resolveTextModel(
+        match.def,
+        match.config,
+        match.modelName,
+        providerPolicyFetch,
+        materializeForProvider,
+      ),
       providerDef: match.def,
       providerConfig: match.config,
       providerId: match.providerId,

@@ -48,6 +48,8 @@ The corrected model is:
 - ScriptEpisode: one generated episode script. A project may contain many.
 - Episode production workspace: shooting plan, asset list, storyboard, and
   video tracks for one script episode.
+- 宣发视频关系：一个宣发片段 = 一个 `script_episode`；一个片段 × 画幅 = 一组
+  `video_tracks`。横屏与竖屏是同权交付维度，语言变体在合成层复用同一组视频轨道。
 - Asset library: reusable creative assets may cross projects/novels, but asset
   usage must be attached to the project or episode that uses the asset.
 

@@ -1,0 +1,26 @@
+[
+  {
+    "role": "user",
+    "content": "纯文本用户消息"
+  },
+  {
+    "role": "assistant",
+    "content": "纯文本助手消息"
+  },
+  {
+    "role": "tool",
+    "content": [
+      {
+        "type": "tool-result",
+        "toolCallId": "call-1",
+        "toolName": "read_project_state",
+        "output": {
+          "type": "json",
+          "value": {
+            "ok": true
+          }
+        }
+      }
+    ]
+  }
+]

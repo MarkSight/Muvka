@@ -1,5 +1,21 @@
 import type { ArtManualAssetType } from "./styleManual";
 
+export const THREE_VIEW_POSE_NAMES = ["正面全身", "半身近景", "战斗姿态"] as const;
+export type ThreeViewPoseName = (typeof THREE_VIEW_POSE_NAMES)[number];
+
+/** Build a deterministic single-pose prompt from a character three-view sheet. */
+export function buildThreeViewPosePrompt(source: string, pose: ThreeViewPoseName): string {
+  const description = source.trim();
+  return [
+    `从三视图参考图中只取一个身位：${pose}。`,
+    "保持同一角色身份、脸部特征、发型、服装、材质与配色。",
+    "画面只出现一个角色，不得出现并排多身位、三视图或角色设定表。",
+    description,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /**
  * Deterministic asset-prompt structure checks and compiler.
  *

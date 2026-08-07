@@ -19,6 +19,11 @@ const base = {
   generateAudio: true,
 };
 
+const HAILUO_23_BODY_BEFORE_H3 =
+  '{"model":"MiniMax-Hailuo-2.3","prompt":"a hero turns","duration":6,"resolution":"720p","prompt_optimizer":true,"aigc_watermark":false,"first_frame_image":"data:img1","last_frame_image":"data:img2"}';
+const HAILUO_02_BODY_BEFORE_H3 =
+  '{"model":"MiniMax-Hailuo-02","prompt":"a hero turns","duration":6,"resolution":"720p","prompt_optimizer":true,"aigc_watermark":false,"first_frame_image":"data:img1","last_frame_image":"data:img2"}';
+
 describe("vendor video body builders", () => {
   it("Seedance uses a content[] array with first/last frame roles", () => {
     const body = buildSeedanceBody({ ...base, firstFrame: "data:img1", lastFrame: "data:img2" });
@@ -38,6 +43,51 @@ describe("vendor video body builders", () => {
       first_frame_image: "data:img1",
     });
     expect(body.last_frame_image).toBeUndefined();
+  });
+
+  it("Hailuo H3 sends aspect ratio and nine role-labeled reference images", () => {
+    const roles = ["atmosphere", "character identity", "scene", "prop", "style"];
+    const references = Array.from({ length: 10 }, (_, index) => ({
+      url: `data:ref${index + 1}`,
+      role: roles[index % roles.length] ?? "visual reference",
+    }));
+    const body = buildHailuoBody({
+      ...base,
+      modelName: "MiniMax-Hailuo-H3",
+      aspect: "9:16",
+      referenceImages: references,
+    });
+
+    expect(body.aspect_ratio).toBe("9:16");
+    expect(body.reference_images).toEqual(references.slice(0, 9));
+    expect(
+      (body.reference_images as { url: string; role: string }[]).every(
+        (reference) => reference.url && reference.role,
+      ),
+    ).toBe(true);
+  });
+
+  it("preserves the pre-H3 Hailuo 2.3 and 02 bodies byte-for-byte", () => {
+    expect(
+      JSON.stringify(
+        buildHailuoBody({
+          ...base,
+          modelName: "MiniMax-Hailuo-2.3",
+          firstFrame: "data:img1",
+          lastFrame: "data:img2",
+        }),
+      ),
+    ).toBe(HAILUO_23_BODY_BEFORE_H3);
+    expect(
+      JSON.stringify(
+        buildHailuoBody({
+          ...base,
+          modelName: "MiniMax-Hailuo-02",
+          firstFrame: "data:img1",
+          lastFrame: "data:img2",
+        }),
+      ),
+    ).toBe(HAILUO_02_BODY_BEFORE_H3);
   });
 
   it("Vidu picks the endpoint by image count and uses an images[] array", () => {

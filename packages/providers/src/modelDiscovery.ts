@@ -6,6 +6,7 @@ export interface DiscoveredProviderModel {
   name: string;
   modelName: string;
   source: "remote" | "static";
+  supportsVision?: boolean;
 }
 
 interface ModelListResponse {
@@ -68,5 +69,6 @@ function staticModels(def: ProviderDef, kind: ModelKind): DiscoveredProviderMode
       name: model.name,
       modelName: model.modelName,
       source: "static" as const,
+      ...(model.kind === "text" && model.supportsVision ? { supportsVision: true } : {}),
     }));
 }

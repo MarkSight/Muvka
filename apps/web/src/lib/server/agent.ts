@@ -155,6 +155,7 @@ import {
 } from "./novelOrdering";
 import { enqueueChapterWritingResult } from "./novelTasks";
 import { strategyFallback, summarizeEpisodeRows } from "./projectStateContract";
+import { appendClipPlanRows, parseClipPlanRows } from "./promoClipPlan";
 import { autoEnqueueObjectPrompt, enqueueObjectPromptGeneration } from "./promptGeneration";
 import { buildProjectAgentTurnContext } from "./promptInjectionPolicy";
 import { scopedSkillSource, skillSource } from "./skills";
@@ -343,12 +344,30 @@ export function ensureEpisodeSkeleton(projectId: string, episode: number): strin
 }
 
 /** Delegate a project-level planning workspace write to its owner. */
-function saveAgentScriptWorkspace(db: Db, projectId: string, kind: string, content: string) {
+function saveAgentScriptWorkspace(
+  db: Db,
+  projectId: string,
+  kind: string,
+  content: string,
+  structured?: Record<string, unknown>,
+) {
   const current = db
     .select()
     .from(scriptWorkspaces)
     .where(and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, kind)))
     .get();
+  const nextStructured =
+    kind === "clip_plan"
+      ? {
+          ...(current?.structured ?? {}),
+          rows: appendClipPlanRows(
+            parseClipPlanRows(current?.structured),
+            parseClipPlanRows(structured),
+          ),
+        }
+      : structured;
+  const nextContent =
+    kind === "clip_plan" && current?.content ? `${current.content}\n${content}` : content;
   const result = saveScriptWorkspace(
     db,
     {
@@ -358,7 +377,7 @@ function saveAgentScriptWorkspace(db: Db, projectId: string, kind: string, conte
       operationId: newId("op"),
       expectedVersion: current?.version,
     },
-    { kind, content },
+    { kind, content: nextContent, ...(nextStructured ? { structured: nextStructured } : {}) },
   );
   if (!result.ok) throw new Error(result.code);
   return projectChangeResult(result.changes, { ok: true, kind, version: result.value.version });
@@ -505,7 +524,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
           if (!ScriptWorkspaceKind.safeParse(k).success) {
             return {
               error:
-                "script_workspace kind must be skeleton|strategy. Episode scripts are read via kind=script_episodes / script_episode.",
+                "script_workspace kind must be skeleton|strategy|clip_plan. Episode scripts are read via kind=script_episodes / script_episode.",
             };
           }
           const row = db
@@ -900,7 +919,7 @@ function stateAccess(projectId: string): ProjectStateAccess {
           if (!ScriptWorkspaceKind.safeParse(k).success) {
             return {
               error:
-                "script_workspace kind must be skeleton|strategy. Write episode scripts via kind=script_episode.",
+                "script_workspace kind must be skeleton|strategy|clip_plan. Write episode scripts via kind=script_episode.",
             };
           }
           const content = String(data.content ?? "");
@@ -925,7 +944,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
           if (Object.keys(captured).length > 0) {
             return { ok: true, routed: captured };
           }
-          return saveAgentScriptWorkspace(db, projectId, k, content);
+          const structured =
+            data.structured && typeof data.structured === "object"
+              ? (data.structured as Record<string, unknown>)
+              : undefined;
+          return saveAgentScriptWorkspace(db, projectId, k, content, structured);
         }
         case "production_workspace":
         case "episode_production_workspace": {

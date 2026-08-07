@@ -19,6 +19,7 @@ import type {
   LlmResponse,
   ProjectStateAccess,
 } from "../types.js";
+import { agentMessageText } from "../types.js";
 
 function makePrompt() {
   return new FrozenPrompt({
@@ -546,9 +547,11 @@ describe("AgentSession", () => {
       content: "[Project context]\nRatio: 9:16",
       systemInjected: true,
     });
-    expect(session.history.some((message) => message.content.includes("Project context"))).toBe(
-      false,
-    );
+    expect(
+      session.history.some((message) =>
+        agentMessageText(message.content).includes("Project context"),
+      ),
+    ).toBe(false);
     expect(session.visibleHistory()).toEqual([
       { id: "history-1", role: "user", content: "write episode one" },
       { id: "history-2", role: "assistant", content: "ready" },
@@ -766,7 +769,9 @@ describe("AgentSession", () => {
     expect(llm.calls.length).toBe(3);
     const thirdCall = llm.calls[2]?.messages ?? [];
     expect(
-      thirdCall.some((m) => m.role === "user" && m.content.includes("announced a next action")),
+      thirdCall.some(
+        (m) => m.role === "user" && agentMessageText(m.content).includes("announced a next action"),
+      ),
     ).toBe(true);
     // The nudge is systemInjected, so the user never sees it.
     expect(session.visibleHistory().some((m) => m.content.includes("[SYSTEM]"))).toBe(false);
@@ -860,7 +865,9 @@ describe("AgentSession", () => {
     expect(reply).toBe("EP2分镜表已写入。");
     expect(writes).toHaveLength(1);
     expect(
-      llm.calls[2]?.messages.some((message) => message.content.includes("Missing required tool")),
+      llm.calls[2]?.messages.some((message) =>
+        agentMessageText(message.content).includes("Missing required tool"),
+      ),
     ).toBe(true);
   });
 
@@ -1247,7 +1254,7 @@ describe("AgentSession", () => {
     ]);
     expect(
       llm.calls[2]?.messages.some((message) =>
-        message.content.includes("Missing required tool(s): write_project_state"),
+        agentMessageText(message.content).includes("Missing required tool(s): write_project_state"),
       ),
     ).toBe(true);
   });
@@ -1377,7 +1384,7 @@ describe("AgentSession", () => {
     await expect(session.send("write EP2")).resolves.toBe("EP2已写入。");
     expect(
       llm.calls[2]?.messages.some((message) =>
-        message.content.includes("Missing required tool(s): write_project_state"),
+        agentMessageText(message.content).includes("Missing required tool(s): write_project_state"),
       ),
     ).toBe(true);
   });
@@ -1831,7 +1838,9 @@ describe("AgentSession", () => {
 
     const history = session.history;
     const toolIdx = history.findIndex((m) => m.role === "tool");
-    const injIdx = history.findIndex((m) => m.content.includes("SKELETON INSTRUCTIONS"));
+    const injIdx = history.findIndex((m) =>
+      agentMessageText(m.content).includes("SKELETON INSTRUCTIONS"),
+    );
     expect(toolIdx).toBeGreaterThan(-1);
     expect(injIdx).toBeGreaterThan(toolIdx); // ordering preserved for strict providers
     expect(history[injIdx]?.systemInjected).toBe(true);
@@ -1926,7 +1935,7 @@ describe("AgentSession", () => {
     await session.send("extract this PDF");
 
     const injection = session.history.find(
-      (m) => m.systemInjected && m.content.includes("Use scripts/extract.py"),
+      (m) => m.systemInjected && agentMessageText(m.content).includes("Use scripts/extract.py"),
     );
     expect(injection?.content).toContain("Skill root: /skills/pdf-processing");
     expect(injection?.content).toContain("Resolve relative paths against the skill root");
@@ -2140,7 +2149,9 @@ describe("AgentSession", () => {
 
     expect(llm.calls[0]?.model).toBe("skill-model");
     expect(
-      llm.calls[0]?.messages.some((m) => m.content.includes("Direct instructions for build this")),
+      llm.calls[0]?.messages.some((m) =>
+        agentMessageText(m.content).includes("Direct instructions for build this"),
+      ),
     ).toBe(true);
     expect(events).toContainEqual({ type: "skill_started", skillName: "direct-skill" });
   });
@@ -2172,9 +2183,11 @@ describe("AgentSession", () => {
     await session.send("/private-skill build this");
 
     expect(llm.calls[0]?.model).toBe("main-model");
-    expect(llm.calls[0]?.messages.some((m) => m.content.includes("PRIVATE INSTRUCTIONS"))).toBe(
-      false,
-    );
+    expect(
+      llm.calls[0]?.messages.some((m) =>
+        agentMessageText(m.content).includes("PRIVATE INSTRUCTIONS"),
+      ),
+    ).toBe(false);
     expect(events.some((event) => event.type === "skill_started")).toBe(false);
   });
 
@@ -2206,11 +2219,15 @@ describe("AgentSession", () => {
         scriptEpisodeId: "ep_1",
       }),
     ).resolves.toBe("rejected safely");
-    expect(llm.calls[0]?.messages.some((message) => message.content.includes("wrong_stage"))).toBe(
-      true,
-    );
     expect(
-      llm.calls[0]?.messages.some((message) => message.content.includes("MUST NOT BE INJECTED")),
+      llm.calls[0]?.messages.some((message) =>
+        agentMessageText(message.content).includes("wrong_stage"),
+      ),
+    ).toBe(true);
+    expect(
+      llm.calls[0]?.messages.some((message) =>
+        agentMessageText(message.content).includes("MUST NOT BE INJECTED"),
+      ),
     ).toBe(false);
   });
 
@@ -2255,10 +2272,14 @@ describe("AgentSession", () => {
     expect(llm.calls[1]?.model).toBe("subagent-model");
     expect(llm.calls[2]?.model).toBe("main-model");
     // subagent's own prompt never enters main history
-    expect(session.history.some((m) => m.content.includes("SUBAGENT PROMPT"))).toBe(false);
+    expect(
+      session.history.some((m) => agentMessageText(m.content).includes("SUBAGENT PROMPT")),
+    ).toBe(false);
     // but its result came back through the tool message
     expect(
-      session.history.some((m) => m.role === "tool" && m.content.includes("subagent result text")),
+      session.history.some(
+        (m) => m.role === "tool" && agentMessageText(m.content).includes("subagent result text"),
+      ),
     ).toBe(true);
   });
 
@@ -2429,7 +2450,9 @@ describe("AgentSession", () => {
     ).toBe(false);
     expect(
       session.history.some(
-        (message) => message.role === "tool" && message.content.includes("isolated complete"),
+        (message) =>
+          message.role === "tool" &&
+          agentMessageText(message.content).includes("isolated complete"),
       ),
     ).toBe(true);
   });
@@ -2488,7 +2511,7 @@ describe("AgentSession", () => {
         (message) =>
           message.role === "tool" &&
           message.toolCallId === "nested-recursive" &&
-          message.content.includes("skill_invocation_cycle"),
+          agentMessageText(message.content).includes("skill_invocation_cycle"),
       ),
     ).toBe(true);
   });
@@ -2540,11 +2563,15 @@ describe("AgentSession", () => {
       "main-model",
       "main-model",
     ]);
-    expect(secondMainCall.some((message) => message.content.includes("SUBAGENT PROMPT"))).toBe(
-      false,
-    );
     expect(
-      secondMainCall.some((message) => message.content.includes("subagent private result")),
+      secondMainCall.some((message) =>
+        agentMessageText(message.content).includes("SUBAGENT PROMPT"),
+      ),
+    ).toBe(false);
+    expect(
+      secondMainCall.some((message) =>
+        agentMessageText(message.content).includes("subagent private result"),
+      ),
     ).toBe(true);
     expect(session.visibleHistory()).toEqual([
       { id: "history-1", role: "user", content: "run the skill" },
@@ -2714,7 +2741,7 @@ describe("AgentSession", () => {
     ).resolves.toBe("routed");
 
     const workflowMessage = llm.calls[0]?.messages.find((message) =>
-      message.content.includes("[Workflow route]"),
+      agentMessageText(message.content).includes("[Workflow route]"),
     );
     expect(workflowMessage).toMatchObject({ role: "user", systemInjected: true });
     expect(workflowMessage?.content).toContain("stage: production");
@@ -2904,7 +2931,9 @@ describe("AgentSession", () => {
     await expect(session.compress()).rejects.toThrow("compression failed");
 
     expect(
-      session.history.some((message) => message.content.includes("MEMORY COMPRESSION MODE")),
+      session.history.some((message) =>
+        agentMessageText(message.content).includes("MEMORY COMPRESSION MODE"),
+      ),
     ).toBe(false);
     expect(session.visibleHistory()).toEqual([
       { id: "history-1", role: "user", content: "hi" },
@@ -3176,9 +3205,11 @@ describe("AgentSession", () => {
             // Simulates a hung idle prewarm request.
           });
         }
-        expect(input.messages.some((message) => message.content.includes("pre-warm ping"))).toBe(
-          false,
-        );
+        expect(
+          input.messages.some((message) =>
+            agentMessageText(message.content).includes("pre-warm ping"),
+          ),
+        ).toBe(false);
         return { text: "ready", toolCalls: [], usage: noUsage };
       },
     };
@@ -3355,7 +3386,9 @@ describe("AgentSession", () => {
     ).toContain("invalid_skill_tool_contract:invalid-skill");
     expect(
       session.history.some(
-        (message) => message.systemInjected && message.content.includes("Call the missing tool."),
+        (message) =>
+          message.systemInjected &&
+          agentMessageText(message.content).includes("Call the missing tool."),
       ),
     ).toBe(false);
   });
@@ -3417,7 +3450,7 @@ describe("regression: 技能注入生命周期不稳定（20260701-提示词与�
     await expect(session.send("make a skeleton")).resolves.toBe("");
 
     const injected = session.history.filter((message) =>
-      message.content.includes("SKELETON INSTRUCTIONS"),
+      agentMessageText(message.content).includes("SKELETON INSTRUCTIONS"),
     );
     expect(injected).toHaveLength(1);
     expect(injected[0]?.systemInjected).toBe(true);
@@ -3465,7 +3498,7 @@ describe("regression: 技能注入生命周期不稳定（20260701-提示词与�
     await session.send("列出资产");
 
     const injected = session.history.filter((message) =>
-      message.content.includes("SKELETON INSTRUCTIONS"),
+      agentMessageText(message.content).includes("SKELETON INSTRUCTIONS"),
     );
     // 只保留第一次正常冲刷的那份；停滞轮排队的第二份必须随 turn 结束丢弃。
     expect(injected).toHaveLength(1);
@@ -3508,10 +3541,14 @@ describe("regression: 技能注入生命周期不稳定（20260701-提示词与�
     );
     expect(secondResult?.content).toContain("skill_injection_pending");
     expect(
-      session.history.filter((message) => message.content.includes("SKELETON INSTRUCTIONS")),
+      session.history.filter((message) =>
+        agentMessageText(message.content).includes("SKELETON INSTRUCTIONS"),
+      ),
     ).toHaveLength(1);
     expect(
-      session.history.some((message) => message.content.includes("DIRECTOR PLAN INSTRUCTIONS")),
+      session.history.some((message) =>
+        agentMessageText(message.content).includes("DIRECTOR PLAN INSTRUCTIONS"),
+      ),
     ).toBe(false);
   });
 });

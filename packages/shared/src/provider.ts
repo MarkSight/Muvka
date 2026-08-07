@@ -66,6 +66,7 @@ export const TextModelDefSchema = z.object({
   contextWindow: z.number().int().positive().default(TEXT_GENERATION_TOKEN_LIMIT),
   maxOutputTokens: z.number().int().positive().default(TEXT_GENERATION_TOKEN_LIMIT),
   supportsPromptCache: z.boolean().default(false),
+  supportsVision: z.boolean().default(false),
   supportsFileUpload: z.boolean().optional(),
   supportsSkillUpload: z.boolean().optional(),
   ...perModelTransport,
@@ -116,7 +117,16 @@ export const ModelDefSchema = z.discriminatedUnion("kind", [
   VideoModelDefSchema,
   TtsModelDefSchema,
 ]);
-export type ModelDef = z.infer<typeof ModelDefSchema>;
+// The runtime schema supplies `supportsVision:false`; keeping the public
+// declarative input type optional preserves existing provider definitions.
+export type TextModelDef = Omit<z.infer<typeof TextModelDefSchema>, "supportsVision"> & {
+  supportsVision?: boolean;
+};
+export type ModelDef =
+  | TextModelDef
+  | z.infer<typeof ImageModelDefSchema>
+  | z.infer<typeof VideoModelDefSchema>
+  | z.infer<typeof TtsModelDefSchema>;
 
 export const ProviderDefSchema = z.object({
   id: z.string(),
@@ -151,7 +161,9 @@ export const ProviderDefSchema = z.object({
   defaultConcurrency: z.number().int().positive().default(3),
   defaultRateLimitPerMin: z.number().int().nonnegative().default(0),
 });
-export type ProviderDef = z.infer<typeof ProviderDefSchema>;
+export type ProviderDef = Omit<z.infer<typeof ProviderDefSchema>, "models"> & {
+  models: ModelDef[];
+};
 
 type ProviderInputDef = Pick<z.infer<typeof ProviderDefSchema>["inputs"][number], "key" | "type">;
 

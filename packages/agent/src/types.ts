@@ -9,7 +9,7 @@ import type { WorkflowRoute } from "./workflowPolicy.js";
  */
 export interface AgentMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content: string;
+  content: string | AgentMessageContentPart[];
   /**
    * Optional provider-facing file parts. User-visible transcript remains
    * separate; these are compiled only when building ModelMessages.
@@ -34,6 +34,28 @@ export interface AgentMessage {
   topics?: string;
   /** cache breakpoint marker — applied at payload-build time */
   cacheMarker?: boolean;
+}
+
+/** Provider-neutral content blocks accepted by visual-capable text models. */
+export type AgentMessageContentPart = AgentMessageTextPart | AgentMessageImagePart;
+
+export interface AgentMessageTextPart {
+  type: "text";
+  text: string;
+}
+
+export interface AgentMessageImagePart {
+  type: "image_url";
+  image_url: { url: string };
+}
+
+/** Extract visible text for UI, routing, compression, and legacy tool checks. */
+export function agentMessageText(content: AgentMessage["content"]): string {
+  if (typeof content === "string") return content;
+  return content
+    .filter((part): part is AgentMessageTextPart => part.type === "text")
+    .map((part) => part.text)
+    .join("");
 }
 
 export interface AgentMessageFile {

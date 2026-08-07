@@ -6,6 +6,7 @@ import {
   runMigrations,
   storyboards,
   users,
+  videoCandidates,
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
@@ -17,6 +18,7 @@ import {
   deleteTracks,
   replaceTrackReferences,
   replaceTrackStoryboards,
+  updateTrack,
 } from "./trackCommands";
 
 function fixture() {
@@ -115,6 +117,32 @@ describe("track relation commands", () => {
       audioAssetIds: ["aud_1"],
     });
     expect(db.select().from(videoTrackReferences).all()).toHaveLength(2);
+  });
+
+  it("adopts or abandons a candidate through selectedCandidateId without deleting the row", () => {
+    const db = fixture();
+    db.insert(videoCandidates)
+      .values({
+        id: "candidate_1",
+        projectId: "prj_1",
+        trackId: "trk_1",
+        filePath: "storage/videos/candidate-1.mp4",
+        state: "succeeded",
+        createdAt: 1,
+      })
+      .run();
+
+    expect(updateTrack(db, context, "trk_1", { selectedCandidateId: "candidate_1" })).toMatchObject(
+      { ok: true },
+    );
+    expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBe("candidate_1");
+    expect(db.select().from(videoCandidates).all()).toHaveLength(1);
+
+    expect(updateTrack(db, context, "trk_1", { selectedCandidateId: null })).toMatchObject({
+      ok: true,
+    });
+    expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBeNull();
+    expect(db.select().from(videoCandidates).all()).toHaveLength(1);
   });
 
   it("delegates deletion and relation cleanup to mediaMutations", () => {

@@ -64,6 +64,32 @@ describe("技能路由矩阵 resolver（决策管线四件套，20260706-技能�
     ).toBe("genre-sweet-romance-novel");
   });
 
+  it("game_promo routes planning and script targets while preserving game_video", () => {
+    const db = makeDb();
+    for (const [targetKind, expected] of [
+      ["skeleton", "promo-world-bible"],
+      ["strategy", "promo-narrative-strategy"],
+      ["episode_script", "promo-clip-script"],
+    ] as const) {
+      expect(
+        resolveSkillRoute(
+          db,
+          { slot: "workflow_skill", context: { projectType: "game_promo", targetKind } },
+          skills,
+        )?.skillName,
+        targetKind,
+      ).toBe(expected);
+    }
+
+    expect(
+      resolveSkillRoute(
+        db,
+        { slot: "workflow_skill", context: { projectType: "game_video", targetKind: "skeleton" } },
+        skills,
+      )?.skillName,
+    ).toBe("game-video-blueprint");
+  });
+
   it("显式访问顺序：更特殊层级（targetKind+artStyle）优先于一般层级（artStyle），且逐级记录 explain", () => {
     const db = makeDb();
     // 加一行分镜专属画风覆盖：分镜对象改用另一个真实存在的风格包。

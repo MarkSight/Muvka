@@ -9,9 +9,11 @@ import {
   providerConfigs,
   runMigrations,
   scriptEpisodes,
+  scriptWorkspaces,
   storyboardAssets,
   storyboards,
   users,
+  videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
 } from "@markartland/db";
@@ -30,8 +32,11 @@ vi.mock("./llm", async (importOriginal) => {
 
 import {
   PromptGenerationError,
+  buildGamePromoPromptAssembly,
+  buildPromoAspectReframeInstruction,
   enqueueObjectPromptGeneration,
   resolveObjectPrompt,
+  resolveVideoTrackReferenceClosure,
   runObjectPromptGeneration,
 } from "./promptGeneration";
 
@@ -676,6 +681,201 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
   });
 });
 
+describe("game_promo 双画幅提示词重新构图（D-054）", () => {
+  it("同一分镜的横竖画幅提示词约束不同，且既有场景不注入新约束", () => {
+    const wide = buildPromoAspectReframeInstruction("game_promo", "16:9", {
+      "16:9": "主体与玩法信息横向展开",
+      "9:16": "主体放大并在上下保留呼吸空间",
+    });
+    const vertical = buildPromoAspectReframeInstruction("game_promo", "9:16", {
+      "16:9": "主体与玩法信息横向展开",
+      "9:16": "主体放大并在上下保留呼吸空间",
+    });
+
+    expect(wide).not.toBe(vertical);
+    expect(wide).toContain("16:9");
+    expect(wide).toContain("横向展开");
+    expect(vertical).toContain("9:16");
+    expect(vertical).toContain("主体放大");
+    expect(vertical).toContain("上下安全区");
+    expect(vertical).toContain("关键信息不贴边");
+    expect(vertical).toContain("钩子主体居中偏上");
+    expect(
+      buildPromoAspectReframeInstruction("comic_drama", "9:16", {
+        "16:9": "旧项目横屏约束",
+        "9:16": "旧项目竖屏约束",
+      }),
+    ).toBe("");
+  });
+});
+
+describe("game_promo 特征卡提示词组装与一致性锁（D-124/D-125）", () => {
+  const leadCard = {
+    subjectType: "character",
+    silhouette: "tall scout",
+    palette: ["indigo", "silver"],
+    costumeDetails: ["layered cloak"],
+    props: ["silver compass"],
+    signatureMarks: ["scar over left eyebrow"],
+    negativeTraits: ["no extra limbs"],
+    recommendedShotSizes: ["medium_close"],
+    lightingNotes: "cool rim light",
+    source: "vision" as const,
+    confidence: "high" as const,
+    modelId: "vision-a",
+    imageSha256: "a".repeat(64),
+    promptVersion: "feature-card-v1",
+  };
+
+  it("按固定公式拼装，主角优先，缺卡保留低置信标记", () => {
+    const prompt = buildGamePromoPromptAssembly({
+      worldVisualAnchors: ["glass sky", "violet gate"],
+      narrativeStylePack: "promo-narrative-character-spotlight: identity cue → action-led payoff",
+      leadCharacters: [
+        {
+          assetId: "hero",
+          assetName: "Hero",
+          assetDescription: "portal-bound scout",
+          card: leadCard,
+        },
+      ],
+      supportingCharacters: [
+        {
+          assetId: "rival",
+          assetName: "Rival",
+          assetDescription: "masked rival",
+          card: null,
+        },
+      ],
+      sceneFeatureCards: [
+        {
+          assetId: "scene",
+          assetName: "Gate Hall",
+          assetDescription: "a hall beneath the glass sky",
+          card: leadCard,
+        },
+      ],
+      aspect: "9:16",
+      engineDialect: "first_frame",
+    });
+
+    expect(prompt).toContain("世界观视觉锚点：glass sky；violet gate");
+    expect(prompt).toContain("叙事风格包：promo-narrative-character-spotlight");
+    expect(prompt).toContain("主角优先角色特征卡");
+    expect(prompt).toContain("角色身份描述锁");
+    expect(prompt).toContain("定妆位锁");
+    expect(prompt).toContain("场景特征卡");
+    expect(prompt).toContain("画幅约束：9:16");
+    expect(prompt).toContain("引擎方言：first_frame");
+    expect(prompt).toContain('source:"text_fallback" confidence:"low"');
+    expect(prompt.indexOf("主角优先角色特征卡")).toBeLessThan(prompt.indexOf("场景特征卡"));
+  });
+
+  it("相同特征卡生成逐字节相同的身份描述与定妆位", () => {
+    const input = {
+      worldVisualAnchors: ["glass sky"],
+      narrativeStylePack: "promo-narrative-character-spotlight",
+      leadCharacters: [
+        { assetId: "hero", assetName: "Hero", assetDescription: "scout", card: leadCard },
+      ],
+      supportingCharacters: [],
+      sceneFeatureCards: [],
+      aspect: "16:9",
+      engineDialect: "first_frame",
+    } as const;
+    const first = buildGamePromoPromptAssembly(input);
+    const second = buildGamePromoPromptAssembly({
+      ...input,
+      worldVisualAnchors: ["different sky"],
+    });
+    const extractLock = (value: string, label: string) =>
+      value.match(new RegExp(`${label}：([^\\n]+)`))?.[1];
+
+    expect(extractLock(first, "角色身份描述锁")).toBe(extractLock(second, "角色身份描述锁"));
+    expect(extractLock(first, "定妆位锁")).toBe(extractLock(second, "定妆位锁"));
+  });
+});
+
+describe("视频轨道三视图参考闭包（D-015）", () => {
+  it("pose 优先、无 pose 回退 sheet，非 three_view 参考逐值不变", () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values([
+        {
+          id: "ast_three",
+          projectId: "prj_1",
+          type: "character",
+          name: "三视图角色",
+          description: "角色身份",
+          referenceImagePath: "references/three.png",
+          sheetKind: "three_view",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "ast_single",
+          projectId: "prj_1",
+          type: "character",
+          name: "单图角色",
+          description: "既有单图角色",
+          referenceImagePath: "references/single.png",
+          sheetKind: "single",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ])
+      .run();
+    db.insert(derivedAssets)
+      .values({
+        id: "pose_three",
+        projectId: "prj_1",
+        baseAssetId: "ast_three",
+        kind: "pose",
+        name: "正面全身",
+        referenceImagePath: "references/pose.png",
+        createdAt: 2,
+      })
+      .run();
+
+    const refs = [
+      {
+        id: "ref_three",
+        projectId: "prj_1",
+        videoTrackId: "track_1",
+        sourceKind: "asset",
+        sourceId: "ast_three",
+        role: "reference_image",
+        order: 0,
+      },
+      {
+        id: "ref_single",
+        projectId: "prj_1",
+        videoTrackId: "track_1",
+        sourceKind: "asset",
+        sourceId: "ast_single",
+        role: "reference_image",
+        order: 1,
+      },
+    ];
+
+    const withPose = resolveVideoTrackReferenceClosure(db, "prj_1", refs);
+    expect(withPose[0]).toMatchObject({
+      sourceKind: "derived_asset",
+      sourceId: "pose_three",
+    });
+    expect(withPose[1]).toEqual(refs[1]);
+
+    db.delete(derivedAssets).run();
+    const withoutPose = resolveVideoTrackReferenceClosure(db, "prj_1", refs);
+    expect(withoutPose[0]).toMatchObject({
+      sourceKind: "asset",
+      sourceId: "ast_three",
+      referenceWarning: "three_view_fallback",
+    });
+    expect(withoutPose[1]).toEqual(refs[1]);
+  });
+});
+
 describe("regression: 单发提示词违约整任务硬失败，无修复轮（20260701-提示词与技能注入稳定性）", () => {
   beforeEach(() => {
     llmCall.mockReset();
@@ -812,9 +1012,24 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
     lastImagePath?: string | null;
     trackStoryboardImagePath?: string | null;
     trackLastFrameImagePath?: string | null;
+    projectType?: string;
+    aspectRatio?: string | null;
+    aspectNotes?: { "16:9": string; "9:16": string };
   }) {
     const db = makeDb();
+    if (opts.projectType) {
+      db.update(projects)
+        .set({ projectType: opts.projectType })
+        .where(eq(projects.id, "prj_1"))
+        .run();
+    }
     insertEpisode(db);
+    if (opts.aspectNotes) {
+      db.update(scriptEpisodes)
+        .set({ structured: { aspectNotes: opts.aspectNotes } })
+        .where(eq(scriptEpisodes.id, "sep_1"))
+        .run();
+    }
     db.insert(storyboards)
       .values([
         {
@@ -848,6 +1063,7 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
         scriptEpisodeId: "sep_1",
         order: 0,
         model: opts.model,
+        aspectRatio: opts.aspectRatio ?? null,
         storyboardImagePath: opts.trackStoryboardImagePath ?? null,
         lastFrameImagePath: opts.trackLastFrameImagePath ?? null,
         createdAt: 1,
@@ -862,6 +1078,172 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
       .run();
     return db;
   }
+
+  it("game_promo 的同一分镜轨道按画幅消费各自 aspectNotes，缺依赖时不入队", async () => {
+    const aspectNotes = {
+      "16:9": "主体与玩法信息横向展开",
+      "9:16": "主体放大并在上下保留呼吸空间",
+    };
+    const resolveInstruction = async (aspect: "16:9" | "9:16") => {
+      const db = makeTrackFixture({
+        model: "generic-video::first-frame-default",
+        firstImagePath: "objects/sb_1.png",
+        projectType: "game_promo",
+        aspectRatio: aspect,
+        aspectNotes,
+      });
+      const center = new TaskCenter(db);
+      const result = enqueueObjectPromptGeneration(db, center, "prj_1", {
+        target: { kind: "video_track", id: "trk_1" },
+        mode: "generate",
+      });
+      let instruction = "";
+      await runObjectPromptGeneration(db, result.task, async (_task, resolved) => {
+        instruction = resolved.videoAspectInstruction ?? "";
+        db.update(videoTracks).set({ prompt: instruction }).run();
+      });
+      return instruction;
+    };
+
+    const wide = await resolveInstruction("16:9");
+    const vertical = await resolveInstruction("9:16");
+    expect(wide).not.toBe(vertical);
+    expect(wide).toContain("16:9");
+    expect(vertical).toContain("9:16");
+    expect(vertical).toContain("主体放大");
+
+    const missing = makeTrackFixture({
+      model: "generic-video::first-frame-default",
+      firstImagePath: "objects/sb_1.png",
+      projectType: "game_promo",
+      aspectRatio: "9:16",
+    });
+    const center = new TaskCenter(missing);
+    expect(() =>
+      enqueueObjectPromptGeneration(missing, center, "prj_1", {
+        target: { kind: "video_track", id: "trk_1" },
+        mode: "generate",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "prompt_aspect_notes_missing" }) as Error);
+    expect(center.list("prj_1", ["pending", "running"])).toHaveLength(0);
+  });
+
+  it("game_promo 轨道把工作区、片段快照和特征卡纳入固定公式", () => {
+    const aspectNotes = {
+      "16:9": "主体与玩法信息横向展开",
+      "9:16": "主体放大并在上下保留呼吸空间",
+    };
+    const db = makeTrackFixture({
+      model: "generic-video::first-frame-default",
+      firstImagePath: "objects/sb_1.png",
+      projectType: "game_promo",
+      aspectRatio: "9:16",
+      aspectNotes,
+    });
+    const featureCard = {
+      subjectType: "character",
+      silhouette: "tall scout",
+      palette: ["indigo"],
+      costumeDetails: ["layered cloak"],
+      props: ["silver compass"],
+      signatureMarks: ["scar over left eyebrow"],
+      negativeTraits: ["no extra limbs"],
+      recommendedShotSizes: ["medium_close"],
+      lightingNotes: "cool rim light",
+      source: "vision" as const,
+      confidence: "high" as const,
+      modelId: "vision-a",
+      imageSha256: "b".repeat(64),
+      promptVersion: "feature-card-v1",
+    };
+    db.insert(scriptWorkspaces)
+      .values([
+        {
+          id: "ws_skeleton",
+          projectId: "prj_1",
+          kind: "skeleton",
+          structured: { worldBible: { visualAnchors: ["glass sky", "violet gate"] } },
+          updatedAt: 1,
+        },
+        {
+          id: "ws_strategy",
+          projectId: "prj_1",
+          kind: "strategy",
+          structured: { narrativeStyles: ["promo-narrative-character-spotlight"] },
+          updatedAt: 1,
+        },
+      ])
+      .run();
+    db.update(scriptEpisodes)
+      .set({
+        structured: {
+          aspectNotes,
+          clipBrief: {
+            narrativeStyleId: "promo-narrative-character-spotlight",
+            sceneStyleId: "scene-gate-hall",
+            castAssetIds: ["hero"],
+            sceneAssetIds: ["gate"],
+          },
+        },
+      })
+      .where(eq(scriptEpisodes.id, "sep_1"))
+      .run();
+    db.insert(assets)
+      .values([
+        {
+          id: "hero",
+          projectId: "prj_1",
+          type: "character",
+          name: "Hero",
+          description: "portal-bound scout",
+          structured: { featureCard },
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "gate",
+          projectId: "prj_1",
+          type: "scene",
+          name: "Gate Hall",
+          description: "a hall beneath the glass sky",
+          structured: { featureCard: { ...featureCard, subjectType: "scene" } },
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ])
+      .run();
+    db.update(storyboards)
+      .set({ videoDesc: { visual: "入口", characterAction: "进入", assetIds: ["hero", "gate"] } })
+      .where(eq(storyboards.id, "sb_1"))
+      .run();
+
+    const resolved = resolveObjectPrompt(db, "prj_1", { kind: "video_track", id: "trk_1" });
+    expect(resolved.videoAspectInstruction).toContain("世界观视觉锚点：glass sky；violet gate");
+    expect(resolved.videoAspectInstruction).toContain(
+      "叙事风格包：promo-narrative-character-spotlight；scene:scene-gate-hall",
+    );
+    expect(resolved.videoAspectInstruction).toContain("主角优先角色特征卡");
+    expect(resolved.videoAspectInstruction).toContain("画幅约束：9:16");
+    expect(resolved.videoAspectInstruction).toContain("引擎方言：first_frame");
+    expect(resolved.manifest.nodes.map((node) => node.id)).toEqual(
+      expect.arrayContaining([
+        "promo_world_visual_anchors",
+        "promo_narrative_style_pack",
+        "promo_character_feature_cards",
+        "promo_scene_feature_cards",
+        "promo_aspect",
+        "promo_engine_dialect",
+        "promo_prompt_assembly",
+      ]),
+    );
+  });
+
+  it("comic_drama 旧轨道解析不注入 game_promo 公式", () => {
+    const db = makeTrackFixture({ model: "generic-video::seedance-2-0" });
+    const resolved = resolveObjectPrompt(db, "prj_1", { kind: "video_track", id: "trk_1" });
+    expect(resolved.videoAspectInstruction).toBeNull();
+    expect(resolved.manifest.nodes.some((node) => node.id.startsWith("promo_"))).toBe(false);
+  });
 
   it("first_frame 模型缺首帧图片时入队被拒绝，不创建注定失败的任务", () => {
     const db = makeTrackFixture({ model: "generic-video::first-frame-default" });

@@ -184,7 +184,8 @@ describe("resolveCreatableScenario (D6)", () => {
     // chain as comic_drama and are creatable.
     expect(resolveCreatableScenario(db, "video_course")?.id).toBe("video_course");
     expect(resolveCreatableScenario(db, "ad_series")?.id).toBe("ad_series");
-    expect(resolveCreatableScenario(db, "game_video")?.id).toBe("game_video");
+    expect(resolveCreatableScenario(db, "game_video")).toBeNull();
+    expect(resolveCreatableScenario(db, "game_promo")?.id).toBe("game_promo");
     // Unpublishing a builtin still closes its creation entry.
     saveScenarioConfig(db, {
       ...(listScenarioSummaries(db).find((s) => s.config.id === "video_course")

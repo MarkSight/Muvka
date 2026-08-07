@@ -28,6 +28,24 @@ export interface BuiltVideoPrompt {
   durationSec: number;
 }
 
+export type VideoPromptRenderResult = Omit<BuiltVideoPrompt, "format">;
+export type VideoPromptRenderer = (input: VideoPromptInput) => VideoPromptRenderResult;
+
+const videoPromptRenderers: Partial<Record<VideoPromptFormat, VideoPromptRenderer>> = {};
+
+/** Register one model-family dialect without changing the central dispatcher. */
+export function registerVideoPromptRenderer(
+  format: VideoPromptFormat,
+  renderer: VideoPromptRenderer,
+): () => void {
+  const previous = videoPromptRenderers[format];
+  videoPromptRenderers[format] = renderer;
+  return () => {
+    if (previous) videoPromptRenderers[format] = previous;
+    else delete videoPromptRenderers[format];
+  };
+}
+
 const SHOT_SIZE_TEXT: Record<string, string> = {
   extreme_wide: "extreme wide shot",
   wide: "wide shot",
@@ -94,83 +112,287 @@ function corePromptParts(input: VideoPromptInput, includeAppearance: boolean): s
   return parts;
 }
 
+function renderMultiReference(input: VideoPromptInput): VideoPromptRenderResult {
+  // References carry identity; the prompt names each reference's role.
+  const refs = input.referenceImagePaths ?? [];
+  const roleLines = input.assetNames.map((name, i) => `[Image ${i + 1}] is ${name}.`);
+  const prompt = [...roleLines, ...corePromptParts(input, true)].join(" ");
+  return { prompt, images: refs, durationSec: input.durationSec };
+}
+
+function renderFirstFrame(input: VideoPromptInput): VideoPromptRenderResult {
+  // The keyframe carries all appearance; describe only motion and sound.
+  if (!input.firstFramePath) throw new Error("first_frame format requires a first frame image");
+  const prompt = corePromptParts(input, false).join(" ");
+  return { prompt, images: [input.firstFramePath], durationSec: input.durationSec };
+}
+
+function renderFirstLastFrame(input: VideoPromptInput): VideoPromptRenderResult {
+  if (!input.firstFramePath || !input.lastFramePath) {
+    throw new Error("first_last_frame format requires both keyframes");
+  }
+  const prompt = [
+    "Transition from the first frame to the last frame.",
+    ...corePromptParts(input, false),
+    "No new elements may appear mid-shot.",
+  ].join(" ");
+  return {
+    prompt,
+    images: [input.firstFramePath, input.lastFramePath],
+    durationSec: input.durationSec,
+  };
+}
+
+function renderSeedance2(input: VideoPromptInput): VideoPromptRenderResult {
+  // Structured segments separated by " -- ", references first.
+  const refs = input.referenceImagePaths ?? [];
+  const segments = [
+    input.assetNames.length > 0 ? `subjects: ${input.assetNames.join(", ")}` : "",
+    input.desc.scene ? `scene: ${input.desc.scene}` : "",
+    input.desc.visual,
+    SHOT_SIZE_TEXT[input.desc.shotSize] ?? "",
+    CAMERA_TEXT[input.desc.cameraMovement] ?? "",
+    input.desc.characterAction ? `action: ${input.desc.characterAction}` : "",
+    input.desc.emotion ? `mood: ${input.desc.emotion}` : "",
+    input.desc.lighting ? `lighting: ${input.desc.lighting}` : "",
+    ...dialogueActionLines(input.desc).map((line) => `dialogue action: ${line}`),
+    input.desc.soundEffects.length > 0 ? `sfx: ${input.desc.soundEffects.join(", ")}` : "",
+    NO_ONSCREEN_TEXT,
+  ].filter((s) => s.length > 0);
+  const style = input.styleFragment ? `${input.styleFragment} -- ` : "";
+  return {
+    prompt: style + segments.join(" -- "),
+    images: refs,
+    durationSec: input.durationSec,
+  };
+}
+
+function renderWanSingleImage(input: VideoPromptInput): VideoPromptRenderResult {
+  // Single image-to-video: one first-frame image, concise motion prompt.
+  if (!input.firstFramePath) throw new Error("wan_2_6_single_image requires a first frame image");
+  const motion = [
+    CAMERA_TEXT[input.desc.cameraMovement] ?? "static camera",
+    input.desc.characterAction,
+    input.desc.emotion ? `${input.desc.emotion} mood` : "",
+    ...dialogueActionLines(input.desc).map((line) => `dialogue action: ${line}`),
+    NO_ONSCREEN_TEXT,
+  ]
+    .filter((s) => s && s.length > 0)
+    .join(", ");
+  return {
+    prompt: motion,
+    images: [input.firstFramePath],
+    durationSec: input.durationSec,
+  };
+}
+
+export const LTX_PROMPT_CONFIG = {
+  minSentences: 4,
+  maxSentences: 8,
+  maxWords: 80,
+} as const;
+
+const LTX_CAMERA_TEXT: Record<string, string> = {
+  static: "stays locked off throughout the shot",
+  pan_left: "makes a slow pan left to reveal the result",
+  pan_right: "makes a slow pan right to reveal the result",
+  tilt_up: "makes a slow tilt up to reveal the result",
+  tilt_down: "makes a slow tilt down to reveal the result",
+  push_in: "makes a slow dolly in to reveal the result",
+  pull_out: "makes a slow dolly out to reveal the result",
+  tracking: "uses a side tracking shot to follow the movement",
+  handheld: "uses a gentle handheld move to follow the movement",
+  crane: "uses a slow crane move to reveal the result",
+  orbit: "makes a slow orbit around the subject",
+  zoom_in: "makes a slow zoom in to reveal the result",
+  zoom_out: "makes a slow zoom out to reveal the result",
+};
+
+function ltxClause(value: string, maxWords: number): string {
+  const clean = value
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const words = clean.split(" ");
+  return words.length <= maxWords ? clean : words.slice(0, maxWords).join(" ");
+}
+
+function ltxSentence(value: string): string {
+  return `${value.replace(/[.!?]+$/g, "").trim()}.`;
+}
+
+function ltxWordCount(sentences: string[]): number {
+  return sentences.join(" ").split(/\s+/).filter(Boolean).length;
+}
+
+function ltxAudioCue(input: VideoPromptInput): string {
+  const dialogue = input.desc.dialogue
+    .filter((item) => item.line.trim())
+    .slice(0, 2)
+    .map((item) => {
+      const speaker =
+        item.speaker.trim() || (item.kind === "narration" ? "The narrator" : "A character");
+      const line = ltxClause(item.line.replace(/"/g, ""), 14);
+      return `${speaker} says: "${line}"`;
+    });
+  const ambient = input.desc.soundEffects.map((effect) => ltxClause(effect, 8)).filter(Boolean);
+  const cues = [
+    ...dialogue,
+    ambient.length > 0 ? `ambient sound of ${ambient.join(" and ")}` : "",
+  ].filter(Boolean);
+  return cues.length > 0
+    ? `${cues.join(" and ")} at a soft volume`
+    : "quiet ambient sound at a soft volume";
+}
+
+export function renderLtxParagraph(input: VideoPromptInput): VideoPromptRenderResult {
+  const subject = ltxClause(input.assetNames[0] || input.desc.visual || "the subject", 12);
+  const scene = ltxClause(input.desc.scene || input.desc.visual || "the setting", 16);
+  const action = ltxClause(
+    input.desc.characterAction || input.desc.visual || "moves through the shot",
+    16,
+  );
+  const shot = SHOT_SIZE_TEXT[input.desc.shotSize] ?? "medium shot";
+  const camera = LTX_CAMERA_TEXT[input.desc.cameraMovement] ?? LTX_CAMERA_TEXT.static;
+  const lighting = ltxClause(input.desc.lighting, 12);
+  const atmosphere = lighting
+    ? `${lighting} shapes the atmosphere around ${scene}`
+    : `${scene} establishes the atmosphere`;
+  const sentences = [
+    ltxSentence(`A ${shot} shows ${subject} in ${scene}`),
+    ltxSentence(`${subject} ${action}`),
+    ltxSentence(`The camera ${camera}`),
+    ltxSentence(atmosphere),
+    ltxSentence(`The audio carries ${ltxAudioCue(input)}`),
+    ltxSentence("The shot contains no readable text or logos"),
+  ].slice(0, LTX_PROMPT_CONFIG.maxSentences);
+
+  while (
+    ltxWordCount(sentences) > LTX_PROMPT_CONFIG.maxWords &&
+    sentences.length > LTX_PROMPT_CONFIG.minSentences
+  ) {
+    sentences.splice(sentences.length - 1, 1);
+  }
+
+  const images = input.firstFramePath
+    ? [input.firstFramePath]
+    : (input.referenceImagePaths ?? []).slice(0, 2);
+  return { prompt: sentences.join(" "), images, durationSec: input.durationSec };
+}
+
+const H3_MAX_PROMPT_CHARS = 7000;
+const H3_REFERENCE_ROLES = [
+  "character identity",
+  "scene",
+  "prop",
+  "style",
+  "atmosphere",
+  "character identity",
+  "scene",
+  "prop",
+  "style",
+] as const;
+
+function h3Clause(value: string, fallback: string): string {
+  return (value || fallback)
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function h3AudioInstructions(input: VideoPromptInput): string {
+  const dialogue = input.desc.dialogue
+    .filter((item) => item.line.trim())
+    .map((item) => {
+      const speaker =
+        item.speaker.trim() || (item.kind === "narration" ? "The narrator" : "A character");
+      return `${speaker} says: "${h3Clause(item.line.replace(/"/g, ""), "")}"`;
+    });
+  const effects = input.desc.soundEffects.map((effect) => h3Clause(effect, "")).filter(Boolean);
+  const cues = [
+    dialogue.length > 0 ? `Dialogue: ${dialogue.join("; ")}` : "",
+    effects.length > 0 ? `Environment and effects: ${effects.join(", ")}` : "",
+  ].filter(Boolean);
+  return cues.length > 0 ? cues.join(". ") : "Ambient sound remains natural and restrained.";
+}
+
+function h3SectionsText(
+  referenceLines: string[],
+  storyboard: string,
+  audio: string | null,
+  negative: string | null,
+): string {
+  return [
+    referenceLines.length > 0
+      ? ["REFERENCE IMAGE ROLES", ...referenceLines].join("\n")
+      : "REFERENCE IMAGE ROLES\nNo reference image roles supplied.",
+    storyboard,
+    audio ? `AUDIO INSTRUCTIONS\n${audio}` : "",
+    negative ? `NEGATIVE\n${negative}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export function renderMinimaxH3(input: VideoPromptInput): VideoPromptRenderResult {
+  const referencePaths = (input.referenceImagePaths ?? []).slice(0, 9);
+  const referenceCount = Math.min(9, Math.max(referencePaths.length, input.assetNames.length));
+  const referenceLines = Array.from({ length: referenceCount }, (_, index) => {
+    const role = H3_REFERENCE_ROLES[index] ?? "visual reference";
+    const subject = h3Clause(input.assetNames[index] ?? "", `reference image ${index + 1}`);
+    return `Reference ${index + 1} | role: ${role} | subject: ${subject}`;
+  });
+
+  const duration = Math.max(1, Number.isFinite(input.durationSec) ? input.durationSec : 1);
+  const midpoint = Number((duration / 2).toFixed(2));
+  const scene = h3Clause(input.desc.scene, input.desc.visual || "the scene");
+  const visual = h3Clause(input.desc.visual, scene);
+  const action = h3Clause(input.desc.characterAction, "the subject moves through the shot");
+  const camera = CAMERA_TEXT[input.desc.cameraMovement] ?? CAMERA_TEXT.static;
+  const storyboard = [
+    "TIME-CODE STORYBOARD",
+    `[0 to ${midpoint} seconds] Establish ${scene}; ${SHOT_SIZE_TEXT[input.desc.shotSize] ?? "medium shot"}.`,
+    `[${midpoint} to ${duration} seconds] ${visual}; ${action}; ${camera}.`,
+  ].join("\n");
+
+  let audio: string | null = `AUDIO INSTRUCTIONS\n${h3AudioInstructions(input)}`;
+  let negative: string | null =
+    "no readable text, no logos, no watermark, no flicker, no duplicate subjects, no deformed anatomy";
+  let prompt = h3SectionsText(referenceLines, storyboard, audio, negative);
+
+  if (prompt.length > H3_MAX_PROMPT_CHARS) {
+    negative = null;
+    prompt = h3SectionsText(referenceLines, storyboard, audio, negative);
+  }
+  if (prompt.length > H3_MAX_PROMPT_CHARS) {
+    audio = null;
+    prompt = h3SectionsText(referenceLines, storyboard, audio, negative);
+  }
+  while (prompt.length > H3_MAX_PROMPT_CHARS && referenceLines.length > 0) {
+    referenceLines.pop();
+    prompt = h3SectionsText(referenceLines, storyboard, audio, negative);
+  }
+
+  return {
+    prompt,
+    images: referencePaths,
+    durationSec: input.durationSec,
+  };
+}
+
+registerVideoPromptRenderer("ltx_paragraph", renderLtxParagraph);
+registerVideoPromptRenderer("minimax_h3_reference", renderMinimaxH3);
+registerVideoPromptRenderer("multi_reference", renderMultiReference);
+registerVideoPromptRenderer("first_frame", renderFirstFrame);
+registerVideoPromptRenderer("first_last_frame", renderFirstLastFrame);
+registerVideoPromptRenderer("seedance_2", renderSeedance2);
+registerVideoPromptRenderer("wan_2_6_single_image", renderWanSingleImage);
+
 export function buildVideoPrompt(
   format: VideoPromptFormat,
   input: VideoPromptInput,
 ): BuiltVideoPrompt {
-  switch (format) {
-    case "multi_reference": {
-      // References carry identity; the prompt names each reference's role.
-      const refs = input.referenceImagePaths ?? [];
-      const roleLines = input.assetNames.map((name, i) => `[Image ${i + 1}] is ${name}.`);
-      const prompt = [...roleLines, ...corePromptParts(input, true)].join(" ");
-      return { format, prompt, images: refs, durationSec: input.durationSec };
-    }
-    case "first_frame": {
-      // The keyframe carries all appearance; describe only motion and sound.
-      if (!input.firstFramePath) throw new Error("first_frame format requires a first frame image");
-      const prompt = corePromptParts(input, false).join(" ");
-      return { format, prompt, images: [input.firstFramePath], durationSec: input.durationSec };
-    }
-    case "first_last_frame": {
-      if (!input.firstFramePath || !input.lastFramePath) {
-        throw new Error("first_last_frame format requires both keyframes");
-      }
-      const prompt = [
-        "Transition from the first frame to the last frame.",
-        ...corePromptParts(input, false),
-        "No new elements may appear mid-shot.",
-      ].join(" ");
-      return {
-        format,
-        prompt,
-        images: [input.firstFramePath, input.lastFramePath],
-        durationSec: input.durationSec,
-      };
-    }
-    case "seedance_2": {
-      // Structured segments separated by " -- ", references first.
-      const refs = input.referenceImagePaths ?? [];
-      const segments = [
-        input.assetNames.length > 0 ? `subjects: ${input.assetNames.join(", ")}` : "",
-        input.desc.scene ? `scene: ${input.desc.scene}` : "",
-        input.desc.visual,
-        SHOT_SIZE_TEXT[input.desc.shotSize] ?? "",
-        CAMERA_TEXT[input.desc.cameraMovement] ?? "",
-        input.desc.characterAction ? `action: ${input.desc.characterAction}` : "",
-        input.desc.emotion ? `mood: ${input.desc.emotion}` : "",
-        input.desc.lighting ? `lighting: ${input.desc.lighting}` : "",
-        ...dialogueActionLines(input.desc).map((line) => `dialogue action: ${line}`),
-        input.desc.soundEffects.length > 0 ? `sfx: ${input.desc.soundEffects.join(", ")}` : "",
-        NO_ONSCREEN_TEXT,
-      ].filter((s) => s.length > 0);
-      const style = input.styleFragment ? `${input.styleFragment} -- ` : "";
-      return {
-        format,
-        prompt: style + segments.join(" -- "),
-        images: refs,
-        durationSec: input.durationSec,
-      };
-    }
-    case "wan_2_6_single_image": {
-      // Single image-to-video: one first-frame image, concise motion prompt.
-      if (!input.firstFramePath)
-        throw new Error("wan_2_6_single_image requires a first frame image");
-      const motion = [
-        CAMERA_TEXT[input.desc.cameraMovement] ?? "static camera",
-        input.desc.characterAction,
-        input.desc.emotion ? `${input.desc.emotion} mood` : "",
-        ...dialogueActionLines(input.desc).map((line) => `dialogue action: ${line}`),
-        NO_ONSCREEN_TEXT,
-      ]
-        .filter((s) => s && s.length > 0)
-        .join(", ");
-      return {
-        format,
-        prompt: motion,
-        images: [input.firstFramePath],
-        durationSec: input.durationSec,
-      };
-    }
-  }
+  const renderer = videoPromptRenderers[format];
+  if (!renderer) throw new Error(`No video prompt renderer registered for ${format}`);
+  return { format, ...renderer(input) };
 }

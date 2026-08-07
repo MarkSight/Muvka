@@ -132,7 +132,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     aggregate: "assets",
     tables: ["assets", "derivedAssets", "scriptEpisodeAssets", "audioBindings"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/assetCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/assetReconcile.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/promptGeneration.ts",
+      "apps/web/src/lib/server/dataObjects/assetCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/assetReconcile.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/featureCards.ts; apps/web/src/lib/server/promptGeneration.ts; apps/web/src/lib/server/workers.ts",
     queryOwner: "apps/web/src/lib/server/dataObjects/assetCommands.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/assets",
@@ -202,9 +202,21 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     temporaryDirectWriters: [],
   },
   {
+    aggregate: "promo_batches",
+    tables: ["promoBatchRuns"],
+    commandOwner:
+      "apps/web/src/lib/server/dataObjects/promoBatchCommands.ts; apps/web/src/app/api/projects/[projectId]/batches/[batchId]/actions.ts",
+    queryOwner: "apps/web/src/lib/server/promoBatchView.ts",
+    adapters: ["apps/web/src/app/api/projects/[projectId]/batches"],
+    writePolicy: "owner_only",
+    writeExceptions: [purgeException],
+    temporaryDirectWriters: [],
+  },
+  {
     aggregate: "tasks",
     tables: ["tasks"],
-    commandOwner: "packages/tasks/src/center.ts; apps/web/src/lib/server/taskRetry.ts",
+    commandOwner:
+      "packages/tasks/src/center.ts; apps/web/src/lib/server/taskRetry.ts; apps/web/src/lib/server/workers.ts",
     queryOwner: "packages/tasks/src/center.ts",
     adapters: ["apps/web/src/app/api/projects/[projectId]/tasks"],
     writePolicy: "owner_only",

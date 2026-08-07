@@ -1,4 +1,9 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
+  SCENARIO_TASK_TYPES_WITHOUT_WORKER,
+  TaskType,
   findBrokenCapabilityBindings,
   findBrokenNodeReviewGateReferences,
   findBrokenObjectRelations,
@@ -8,6 +13,7 @@ import {
   findUnknownBindingTaskTypes,
   findUnknownObjectIds,
   scenarioSourceKind,
+  taskCapability,
 } from "@markartland/shared";
 import { ScenarioConfigSchema } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
@@ -64,6 +70,114 @@ const EMPTY_WORKFLOW_FIELDS = {
   reviewGates: [],
 };
 
+const ORIGINAL_GAME_VIDEO_SHA256 =
+  "09dfe443cb24cc6a23a05d2ea82aa7d389856b2c420cd3ecaa543107abe96755";
+
+const WORKERS_SOURCE = readFileSync(
+  fileURLToPath(new URL("../server/workers.ts", import.meta.url)),
+  "utf8",
+);
+
+function registeredWorkerTypes(): Set<string> {
+  const types = new Set(
+    [...WORKERS_SOURCE.matchAll(/registerAuditedWorker\(\s*taskCenter,\s*"([a-z_]+)"/g)]
+      .map((match) => match[1])
+      .filter((type): type is string => !!type),
+  );
+  if (WORKERS_SOURCE.includes("of SCENARIO_TASK_TYPES_WITHOUT_WORKER")) {
+    for (const type of SCENARIO_TASK_TYPES_WITHOUT_WORKER) types.add(type);
+  }
+  return types;
+}
+
+function findUnexecutableBindingTaskTypes(
+  bindings: Array<{ taskTypes: readonly string[] }>,
+): string[] {
+  const registered = registeredWorkerTypes();
+  // These two disabled legacy rows are part of the frozen pre-promo scenario
+  // combinations. New game_promo bindings must not introduce any disabled type.
+  const frozenLegacyBindings = new Set(["image_flow_generation", "export"]);
+  return [
+    ...new Set(
+      bindings.flatMap((binding) =>
+        binding.taskTypes.filter((type) => {
+          const parsed = TaskType.safeParse(type);
+          return (
+            !parsed.success ||
+            !registered.has(type) ||
+            (taskCapability(parsed.data).availability === "disabled" &&
+              !frozenLegacyBindings.has(type))
+          );
+        }),
+      ),
+    ),
+  ];
+}
+
+describe("game_promo scenario definition", () => {
+  it("adds an independent published scenario without changing game_video", () => {
+    const gamePromo = BUILTIN_SCENARIOS.find((scenario) => scenario.id === "game_promo");
+    expect(gamePromo).toMatchObject({
+      id: "game_promo",
+      published: true,
+    });
+    expect(gamePromo).not.toBeUndefined();
+
+    const gameVideo = BUILTIN_SCENARIOS.find((scenario) => scenario.id === "game_video");
+    expect(
+      createHash("sha256")
+        .update(JSON.stringify({ ...gameVideo, published: true }), "utf8")
+        .digest("hex"),
+    ).toBe(ORIGINAL_GAME_VIDEO_SHA256);
+    expect(gameVideo?.published).toBe(false);
+  });
+
+  it("declares the promotion object graph, ordered stage graph, and bindings", () => {
+    const config = BUILTIN_SCENARIOS.find((scenario) => scenario.id === "game_promo");
+    expect(config).toBeDefined();
+    if (!config?.objectGraph || !config.stageGraph?.nodes || !config.capabilityBindings) {
+      throw new Error("game_promo workflow graph is missing");
+    }
+    expect(config.objectGraph.objects).toEqual(
+      expect.arrayContaining(["clip_plan", "delivery_variant"]),
+    );
+    expect(config.objectGraph.relations).toEqual(
+      expect.arrayContaining([
+        { from: "script_workspace", to: "clip_plan", type: "owns" },
+        { from: "clip_plan", to: "script_episode", type: "renders_to" },
+        { from: "video_track", to: "delivery_variant", type: "renders_to" },
+      ]),
+    );
+    expect(config.stageGraph.nodes.map((node) => node.id)).toEqual([
+      "brief_input",
+      "world_bible",
+      "promo_strategy",
+      "clip_plan",
+      "clip_script",
+      "production_plan",
+      "asset_design",
+      "storyboard_plan",
+      "clip_video",
+      "delivery_review",
+    ]);
+    expect(config.stageGraph.nodes.find((node) => node.id === "clip_video")?.parallel).toBe(true);
+    expect(config.stageGraph.edges).toEqual(
+      expect.arrayContaining([
+        { from: "production_plan", to: "asset_design", condition: null },
+        { from: "production_plan", to: "storyboard_plan", condition: null },
+        { from: "asset_design", to: "storyboard_plan", condition: null },
+      ]),
+    );
+    const nodeIds = new Set(config.stageGraph.nodes.map((node) => node.id));
+    expect(config.capabilityBindings.map((binding) => binding.nodeId)).toEqual(
+      expect.arrayContaining([...nodeIds]),
+    );
+    expect(config.capabilityBindings.flatMap((binding) => binding.taskTypes)).not.toContain(
+      "level_generation",
+    );
+  });
+});
+
 describe("builtin comic_drama scenario (P1)", () => {
   it("reproduces the original fixed nav exactly", () => {
     const scenario = getScenario(DEFAULT_SCENARIO_ID);
@@ -82,6 +196,46 @@ describe("builtin comic_drama scenario (P1)", () => {
   });
 });
 
+describe("game_promo navigation and legacy publication state", () => {
+  it("has the six promotion stages and keeps game_video resolvable while unpublished", () => {
+    const promo = getScenario("game_promo");
+    expect(promo.stages.map((stage) => stage.id)).toEqual([
+      "script",
+      "assets",
+      "canvas",
+      "production",
+      "promo_batch",
+      "delivery",
+    ]);
+    expect(promo.entryStageId).toBe("script");
+
+    const legacy = getScenario("game_video");
+    expect(legacy.available).toBe(true);
+    expect(legacy.stages.length).toBeGreaterThan(0);
+    expect(BUILTIN_SCENARIOS.find((scenario) => scenario.id === "game_video")?.published).toBe(
+      false,
+    );
+  });
+});
+
+describe("capability binding execution guard", () => {
+  it("rejects a disabled task type even when it is represented in the worker coverage set", () => {
+    const scenario = ScenarioConfigSchema.parse(
+      BUILTIN_SCENARIOS.find((item) => item.id === "game_promo"),
+    );
+    const broken = [
+      ...scenario.capabilityBindings,
+      {
+        ...scenario.capabilityBindings[0]!,
+        taskTypes: ["level_generation" as const],
+      },
+    ];
+    expect(findUnexecutableBindingTaskTypes(broken)).toEqual(["level_generation"]);
+    expect(TaskType.safeParse("level_generation").success).toBe(true);
+    expect(taskCapability("level_generation").availability).toBe("disabled");
+  });
+});
+
 describe("getScenario fallback (D3)", () => {
   it("returns comic_drama for unknown, null, and undefined ids", () => {
     for (const id of ["nope", null, undefined]) {
@@ -94,7 +248,7 @@ describe("getScenario fallback (D3)", () => {
       const config = BUILTIN_SCENARIOS.find((item) => item.id === id);
       const scenario = getScenario(id);
       expect(scenario.id).toBe(id);
-      expect(config?.published).toBe(true);
+      expect(config?.published).toBe(id !== "game_video");
       expect(scenario.available).toBe(true);
       expect(scenario.stages.length).toBeGreaterThan(0);
       expect(scenario.objectGraph.objects.length).toBeGreaterThan(0);

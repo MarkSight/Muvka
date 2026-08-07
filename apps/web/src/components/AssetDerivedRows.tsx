@@ -14,6 +14,30 @@ import {
 
 export type { DerivedAssetPreviewItem, DerivedAssetRow } from "./assetDerivedRowsModel";
 
+export type ThreeViewDerivationAsset = {
+  type: string;
+  sheetKind: string | null;
+  referenceImagePath: string | null;
+};
+
+export function threeViewDerivationEntry(
+  asset: ThreeViewDerivationAsset,
+  hasDerivedPoses = false,
+): "派生定妆位" | "重新派生" | null {
+  if (asset.type !== "character" || asset.sheetKind !== "three_view" || !asset.referenceImagePath) {
+    return null;
+  }
+  return hasDerivedPoses ? "重新派生" : "派生定妆位";
+}
+
+export function threeViewReferenceHint(input: {
+  sheetKind: string | null;
+  poseCount: number;
+}): "derived_pose_reference" | "three_view_sheet_reference_warning" | null {
+  if (input.sheetKind !== "three_view") return null;
+  return input.poseCount > 0 ? "derived_pose_reference" : "three_view_sheet_reference_warning";
+}
+
 function assetPreviewFrameStyle(width = "8rem"): CSSProperties {
   return { width };
 }
@@ -26,6 +50,9 @@ export function AssetDerivedRows({
   onSelectCandidate,
   onOpenPreview,
   renderActions,
+  baseAsset,
+  onDeriveThreeView,
+  derivePending,
 }: {
   projectId: string;
   derived: DerivedAssetRow[];
@@ -34,16 +61,38 @@ export function AssetDerivedRows({
   onSelectCandidate: (candidateId: string) => void;
   onOpenPreview: (preview: DerivedAssetPreviewItem) => void;
   renderActions?: (derived: DerivedAssetRow) => ReactNode;
+  baseAsset?: ThreeViewDerivationAsset;
+  onDeriveThreeView?: () => void;
+  derivePending?: boolean;
 }) {
   const { t } = useI18n();
-  if (derived.length === 0) return null;
+  const poseCount = derived.filter((row) => row.kind === "pose").length;
+  const derivationLabel = baseAsset ? threeViewDerivationEntry(baseAsset, poseCount > 0) : null;
+  if (derived.length === 0 && !derivationLabel) return null;
 
   return (
     <div className="border-t border-edge pt-2">
       <div className="mb-2 flex items-center gap-2">
         <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.derived}</span>
         <span className="text-[11px] text-zinc-600">{derived.length}</span>
+        {derivationLabel && onDeriveThreeView && (
+          <button
+            type="button"
+            className="btn-ghost ml-auto px-2 py-1 text-[11px]"
+            disabled={derivePending}
+            onClick={onDeriveThreeView}
+          >
+            {derivationLabel}
+          </button>
+        )}
       </div>
+      {baseAsset &&
+        threeViewReferenceHint({ sheetKind: baseAsset.sheetKind, poseCount }) ===
+          "three_view_sheet_reference_warning" && (
+          <p className="mb-2 text-[11px] text-amber-300">
+            视频参考将使用三视图，画面可能出现并排三人。
+          </p>
+        )}
       <div className="space-y-2">
         {derived.map((d) => {
           const candidates = candidatesById.get(`derived_asset:${d.id}:image`) ?? [];
