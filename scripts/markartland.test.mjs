@@ -7,6 +7,8 @@ import test from "node:test";
 
 import {
   cleanupStaleInstallArtifacts,
+  commitPatchVersionBump,
+  dropOwnVersionBumpCommit,
   hasRuntimeWebBuild,
   installShellExitCleanup,
   isRegistryNetworkFailure,
@@ -416,4 +418,53 @@ test("normalizes tracked text files to the repository line-ending policy", async
     await readFile(join(rootDir, "tools", "run.cmd"), "utf8"),
     "echo one\r\necho two\r\n",
   );
+});
+
+test("patch version bump is committed locally so it rides in the pull request", async () => {
+  const events = [];
+
+  const result = await commitPatchVersionBump({
+    gitCommand: (args) => events.push(["git", args]),
+    bump: async ({ bump }) => {
+      events.push(["bump", bump]);
+      return {
+        previousVersion: "0.2.21",
+        nextVersion: "0.2.22",
+        files: ["/repo/package.json", "/repo/apps/web/package.json"],
+      };
+    },
+    log: (message) => events.push(["log", message]),
+  });
+
+  assert.deepEqual(result, { previousVersion: "0.2.21", nextVersion: "0.2.22" });
+  assert.deepEqual(events, [
+    ["bump", "patch"],
+    ["git", ["add", "/repo/package.json", "/repo/apps/web/package.json"]],
+    ["git", ["commit", "-m", "chore: bump patch version"]],
+    ["log", "Bumped version 0.2.21 -> 0.2.22"],
+  ]);
+});
+
+test("a stale version bump is dropped before rebasing so it cannot conflict", () => {
+  const events = [];
+
+  const dropped = dropOwnVersionBumpCommit({
+    gitCommand: (args) => events.push(args),
+    headSubject: () => "chore: bump patch version",
+  });
+
+  assert.equal(dropped, true);
+  assert.deepEqual(events, [["reset", "--hard", "HEAD~1"]]);
+});
+
+test("dropping the version bump never rewrites a commit the launcher did not create", () => {
+  const events = [];
+
+  const dropped = dropOwnVersionBumpCommit({
+    gitCommand: (args) => events.push(args),
+    headSubject: () => "feat: real work that must survive",
+  });
+
+  assert.equal(dropped, false);
+  assert.deepEqual(events, []);
 });

@@ -75,12 +75,11 @@ test("lockfile permits only browserslist compatibility data with the historical 
   );
 });
 
-test("one-click entrypoints and release workflow do not invoke a desktop runtime", () => {
+test("one-click entrypoints do not invoke a desktop runtime", () => {
   const activeEntrypoints = [
     "markartland.cmd",
     "scripts/markartland.mjs",
     "scripts/runtime-host.mjs",
-    ".github/workflows/release.yml",
   ];
   for (const path of activeEntrypoints) {
     assert.doesNotMatch(read(path), RUNTIME_REFERENCE, path);

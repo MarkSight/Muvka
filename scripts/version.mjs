@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,7 +41,8 @@ async function discoverPackageFiles(rootDir) {
 
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        files.push(join(absolutePackageDir, entry.name, "package.json"));
+        const packageFile = join(absolutePackageDir, entry.name, "package.json");
+        if (existsSync(packageFile)) files.push(packageFile);
       }
     }
   }

@@ -15,6 +15,7 @@ import {
   startRuntime,
   stopRuntime,
 } from "./runtime-host.mjs";
+import { bumpPackageVersions } from "./version.mjs";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const requireFromWeb = createRequire(join(ROOT_DIR, "apps", "web", "package.json"));
@@ -745,12 +746,42 @@ async function commitPendingChanges(messageArg) {
   git(["commit", "-m", message]);
 }
 
-function validateAgainstMovingMain(branch) {
+const VERSION_BUMP_SUBJECT = "chore: bump patch version";
+
+// Replaces the retired Version workflow: the patch bump now rides in the pull request instead of
+// arriving as a bot commit pushed onto main after the merge.
+export async function commitPatchVersionBump({
+  gitCommand = git,
+  bump = bumpPackageVersions,
+  rootDir = ROOT_DIR,
+  log = console.log,
+} = {}) {
+  const { previousVersion, nextVersion: version, files } = await bump({ bump: "patch", rootDir });
+  gitCommand(["add", ...files]);
+  gitCommand(["commit", "-m", VERSION_BUMP_SUBJECT]);
+  log(`Bumped version ${previousVersion} -> ${version}`);
+  return { previousVersion, nextVersion: version };
+}
+
+// The bump is recomputed from the freshly rebased base on every attempt, so a version another
+// machine merged in the meantime never turns into a package.json rebase conflict.
+export function dropOwnVersionBumpCommit({
+  gitCommand = git,
+  headSubject = () => capture("git", ["log", "-1", "--pretty=%s"]),
+} = {}) {
+  if (headSubject() !== VERSION_BUMP_SUBJECT) return false;
+  gitCommand(["reset", "--hard", "HEAD~1"]);
+  return true;
+}
+
+async function validateAgainstMovingMain(branch) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     console.log(`Preparing merge attempt ${attempt}/3`);
     git(["fetch", "--prune", "origin"]);
     const baseBeforeValidation = originMainSha();
+    dropOwnVersionBumpCommit();
     rebaseOntoOriginMain(branch);
+    await commitPatchVersionBump();
     validateWorkspace();
     if (hasWorkingTreeChanges()) {
       console.log("Committing automatic line ending normalization changes...");
@@ -847,7 +878,7 @@ After rebase finishes, choose option 5 again.`);
   if (divergentMainBase) {
     rebaseOntoOriginMain(branch, { upstreamBase: divergentMainBase });
   }
-  validateAgainstMovingMain(branch);
+  await validateAgainstMovingMain(branch);
   pushPrAndMerge(branch);
 }
 

@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- 修复提交流程在本机保留无 `package.json` 的已退役目录时版本 bump 抛出 `ENOENT` 的问题；自动发现现在只处理真实存在的工作区 manifest。详见 [修复复盘](docs/fixlog/20260807-版本清单发现修复.md)。
 - 清偿游戏宣发批次对账的双重派生：页面现在只消费服务端批次详情的矩阵与对账 read model，避免任务行变化后页面与服务端显示不同。
 - 清偿本地端点租约覆盖缺口：ComfyUI transport 与 LM Studio 文本/视觉调用统一经过 `localEndpointLease`，跨端点请求有界等待，同类请求保持可重入，远端 provider 不被串行化。
 
