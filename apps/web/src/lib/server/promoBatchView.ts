@@ -6,9 +6,15 @@ import {
   scriptEpisodes,
   tasks,
 } from "@markartland/db";
-import { PROMO_CLIP_STAGES, type PromoClipStage } from "./promoClipPipeline";
+import {
+  PROMO_BATCH_PHASE_STAGES,
+  PROMO_CLIP_STAGES,
+  type PromoClipStage,
+} from "./promoClipPipeline";
 
 const TERMINAL_OR_ENTRY_STAGES = new Set<PromoClipStage>(["briefed", "done", "blocked"]);
+const DETERMINISTIC_FAILURE =
+  /model_not_configured|dependency_missing|missing_dependency|invalid_input|unauthorized|forbidden|authentication|auth_failed|invalid_credentials|quota_exceeded|insufficient_quota/i;
 
 export type PromoBatchStage = Exclude<PromoClipStage, "briefed" | "done" | "blocked">;
 
@@ -22,6 +28,7 @@ export interface PromoBatchStageView {
   taskId: string | null;
   failureReason: string | null;
   retryCount: number;
+  maxRetries: number;
   createdAt: number | null;
 }
 
@@ -61,7 +68,33 @@ export interface LoopReconciliation {
   syntheticGameplayProofRatio: number;
   variantAxis: string | null;
   seed: string | null;
+  phaseProgress: LoopReconciliationPhaseProgress;
   items: LoopReconciliationItem[];
+}
+
+export type LoopReconciliationPhase = keyof typeof PROMO_BATCH_PHASE_STAGES;
+export type LoopReconciliationPhaseState =
+  | "pending"
+  | "running"
+  | "blocked"
+  | "completed"
+  | "waiting";
+
+export interface LoopReconciliationPhaseSummary {
+  phase: LoopReconciliationPhase;
+  label: string;
+  stages: readonly string[];
+  completed: number;
+  total: number;
+  blocked: number;
+  percent: number;
+  state: LoopReconciliationPhaseState;
+}
+
+export interface LoopReconciliationPhaseProgress {
+  phase1: LoopReconciliationPhaseSummary;
+  phase2: LoopReconciliationPhaseSummary;
+  barrier: "locked" | "open" | "complete";
 }
 
 type TaskRow = typeof tasks.$inferSelect;
@@ -130,12 +163,21 @@ function isNewerTask(candidate: TaskRow, current: TaskRow): boolean {
   return candidate.id > current.id;
 }
 
+function stageState(task: TaskRow): string {
+  return task.state === "failed" &&
+    task.failureReason &&
+    DETERMINISTIC_FAILURE.test(task.failureReason)
+    ? "blocked"
+    : task.state;
+}
+
 function emptyStage(): PromoBatchStageView {
   return {
     state: "pending",
     taskId: null,
     failureReason: null,
     retryCount: 0,
+    maxRetries: 0,
     createdAt: null,
   };
 }
@@ -146,10 +188,11 @@ function stagesFor(clip: ClipAccumulator): Record<PromoBatchStage, PromoBatchSta
     const task = clip.taskByStage.get(stage);
     stages[stage] = task
       ? {
-          state: task.state,
+          state: stageState(task),
           taskId: task.id,
           failureReason: task.failureReason,
           retryCount: task.retryCount,
+          maxRetries: task.maxRetries,
           createdAt: task.createdAt,
         }
       : emptyStage();
@@ -300,6 +343,85 @@ function isRunningTask(task: TaskRow): boolean {
 
 function isSuccessfulTask(task: TaskRow): boolean {
   return task.state === "succeeded" || task.state === "completed" || task.state === "done";
+}
+
+function phaseLatestTasks(taskRows: readonly TaskRow[]): Map<string, TaskRow> {
+  const latest = new Map<string, TaskRow>();
+  for (const task of taskRows) {
+    const payload = taskPayloadRecord(task);
+    if (payload.pipeline !== "game_promo_clip") continue;
+    const phase = payload.phase;
+    const stage = payload.stage;
+    const clipId = typeof payload.clipId === "string" ? payload.clipId.trim() : "";
+    if ((phase !== "phase1" && phase !== "phase2") || typeof stage !== "string" || !clipId) {
+      continue;
+    }
+    const key = `${phase}:${clipId}:${stage}`;
+    const current = latest.get(key);
+    if (!current || isNewerTask(task, current)) latest.set(key, task);
+  }
+  return latest;
+}
+
+function phaseSummary(
+  phase: LoopReconciliationPhase,
+  clipIds: readonly string[],
+  latest: Map<string, TaskRow>,
+): LoopReconciliationPhaseSummary {
+  const stages = PROMO_BATCH_PHASE_STAGES[phase];
+  const total = clipIds.length * stages.length;
+  let completed = 0;
+  let blocked = 0;
+  for (const clipId of clipIds) {
+    for (const stage of stages) {
+      const task = latest.get(`${phase}:${clipId}:${stage}`);
+      if (task && isSuccessfulTask(task)) completed += 1;
+      if (
+        task &&
+        (task.state === "failed" || task.state === "blocked" || task.state === "cancelled")
+      ) {
+        blocked += 1;
+      }
+    }
+  }
+  const state: LoopReconciliationPhaseState =
+    blocked > 0
+      ? "blocked"
+      : total > 0 && completed === total
+        ? "completed"
+        : completed > 0
+          ? "running"
+          : "pending";
+  return {
+    phase,
+    label: phase === "phase1" ? "相 1：文本 / 视觉" : "相 2：视频 / 合成",
+    stages,
+    completed,
+    total,
+    blocked,
+    percent: total === 0 ? 0 : Math.round((completed / total) * 100),
+    state,
+  };
+}
+
+function phaseProgress(
+  taskRows: readonly TaskRow[],
+  clipIds: readonly string[],
+): LoopReconciliationPhaseProgress {
+  const latest = phaseLatestTasks(taskRows);
+  const phase1 = phaseSummary("phase1", clipIds, latest);
+  const phase2Base = phaseSummary("phase2", clipIds, latest);
+  const barrier =
+    phase2Base.state === "completed"
+      ? "complete"
+      : phase1.state === "completed"
+        ? "open"
+        : "locked";
+  return {
+    phase1,
+    phase2: { ...phase2Base, state: barrier === "locked" ? "waiting" : phase2Base.state },
+    barrier,
+  };
 }
 
 function isBlockingTask(task: TaskRow): boolean {
@@ -495,6 +617,7 @@ export function loopReconciliation(
     syntheticGameplayProofRatio: proofItems.length === 0 ? 0 : syntheticProofs / proofItems.length,
     variantAxis: typeof variantAxis === "string" ? variantAxis : null,
     seed: typeof rawSeed === "string" ? rawSeed : null,
+    phaseProgress: phaseProgress(taskRows, clipIds),
     items,
   };
 }

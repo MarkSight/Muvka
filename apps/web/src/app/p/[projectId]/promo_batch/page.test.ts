@@ -8,6 +8,10 @@ import { promoBatchPageState, visiblePromoTasks } from "./pageState";
 const mocks = vi.hoisted(() => ({
   tasks: [] as Array<Record<string, unknown>>,
   batches: [] as Array<Record<string, unknown>>,
+  detail: null as {
+    view?: Record<string, unknown>;
+    reconciliation?: Record<string, unknown>;
+  } | null,
 }));
 
 vi.mock("react", async () => {
@@ -23,9 +27,11 @@ vi.mock("@/lib/i18n/provider", () => ({
 }));
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (input: { queryKey: readonly unknown[] }) =>
-    input.queryKey[0] === "tasks"
-      ? { data: { tasks: mocks.tasks }, isLoading: false, error: null, refetch: vi.fn() }
-      : { data: { batches: mocks.batches }, isLoading: false, error: null, refetch: vi.fn() },
+    input.queryKey[0] === "promo-batch-detail"
+      ? { data: mocks.detail, isLoading: false, error: null, refetch: vi.fn() }
+      : input.queryKey[0] === "tasks"
+        ? { data: { tasks: mocks.tasks }, isLoading: false, error: null, refetch: vi.fn() }
+        : { data: { batches: mocks.batches }, isLoading: false, error: null, refetch: vi.fn() },
   useMutation: () => ({ isPending: false, variables: undefined, mutate: vi.fn() }),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
@@ -37,13 +43,8 @@ vi.mock("next/link", () => ({
 
 import PromoBatchPage from "./page";
 
-const {
-  DEFAULT_PROMO_LOOP_RECIPE,
-  buildPromoLoopReconciliation,
-  buildPromoLoopPhaseProgress,
-  detectVariantAxisConflict,
-  validatePromoLoopRecipe,
-} = PromoBatchPage;
+const { DEFAULT_PROMO_LOOP_RECIPE, detectVariantAxisConflict, validatePromoLoopRecipe } =
+  PromoBatchPage;
 
 const pageSource = readFileSync(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8");
 
@@ -65,6 +66,56 @@ function task(overrides: Record<string, unknown>) {
   };
 }
 
+const SERVER_BATCH_STAGES = [
+  "script",
+  "shooting_plan",
+  "storyboard",
+  "keyframe",
+  "track_prompt",
+  "video",
+] as const;
+
+function serverClip(
+  clipId: string,
+  overrides: Record<string, Record<string, unknown>> = {},
+): Record<string, unknown> {
+  const stages = Object.fromEntries(
+    SERVER_BATCH_STAGES.map((stage) => [
+      stage,
+      {
+        state: "pending",
+        taskId: null,
+        failureReason: null,
+        retryCount: 0,
+        maxRetries: 0,
+        createdAt: null,
+        ...overrides[stage],
+      },
+    ]),
+  );
+  return { clipId, scriptEpisodeId: null, stages };
+}
+
+function serverBatchDetail(clips: Array<Record<string, unknown>>) {
+  mocks.batches = [{ id: "batch-1", name: "服务端批次", state: "running" }];
+  mocks.detail = {
+    view: { batch: { id: "batch-1" }, clips },
+    reconciliation: {
+      batchId: "batch-1",
+      planned: clips.length,
+      succeeded: 0,
+      blocked: { total: 0, byReason: {} },
+      running: 0,
+      passedGate: 0,
+      lowConfidenceFeatureCards: 0,
+      syntheticGameplayProofRatio: 0,
+      variantAxis: null,
+      seed: null,
+      items: [],
+    },
+  };
+}
+
 function renderPage() {
   return renderToStaticMarkup(React.createElement(PromoBatchPage));
 }
@@ -79,6 +130,7 @@ describe("promo_batch page skeleton", () => {
   beforeEach(() => {
     mocks.tasks = [];
     mocks.batches = [];
+    mocks.detail = null;
   });
 
   it("exposes loading, empty, error, and permission-denied states", () => {
@@ -119,6 +171,16 @@ describe("promo_batch page skeleton", () => {
         payload: { pipeline: "game_promo_clip", clipId: "clip-1", stage: "video" },
       }),
     ];
+    serverBatchDetail([
+      serverClip("clip-1", {
+        video: {
+          state: "blocked",
+          taskId: "task-blocked",
+          failureReason: "model_not_configured",
+          maxRetries: 2,
+        },
+      }),
+    ]);
 
     const html = renderPage();
     expect(html).toContain('data-testid="promo-batch-cell-clip-1-video"');
@@ -145,6 +207,26 @@ describe("promo_batch page skeleton", () => {
         payload: { pipeline: "game_promo_clip", clipId: "clip-2", stage: "video" },
       }),
     ];
+    serverBatchDetail([
+      serverClip("clip-1", {
+        video: {
+          state: "failed",
+          taskId: "task-retryable",
+          failureReason: "upstream_timeout",
+          retryCount: 1,
+          maxRetries: 2,
+        },
+      }),
+      serverClip("clip-2", {
+        video: {
+          state: "failed",
+          taskId: "task-exhausted",
+          failureReason: "upstream_503",
+          retryCount: 2,
+          maxRetries: 2,
+        },
+      }),
+    ]);
 
     const html = renderPage();
     expect(cellHtml(html, "clip-1", "video")).toContain(">重试</button>");
@@ -203,129 +285,51 @@ describe("promo_batch page skeleton", () => {
     });
   });
 
-  it("keeps phase two behind the phase-one barrier and counts each stage", () => {
-    const phaseTasks = [
+  it("renders the server reconciliation when it disagrees with client task rows", () => {
+    mocks.batches = [{ id: "batch-server", name: "服务端批次", state: "running" }];
+    mocks.tasks = [
       task({
-        id: "feature-1",
+        id: "client-only-task",
+        state: "failed",
+        failureReason: "client_derived_value",
         payload: {
           pipeline: "game_promo_clip",
-          clipId: "clip-1",
-          phase: "phase1",
-          stage: "feature_card",
-        },
-      }),
-      task({
-        id: "prompt-1",
-        state: "running",
-        payload: {
-          pipeline: "game_promo_clip",
-          clipId: "clip-1",
-          phase: "phase1",
-          stage: "prompt",
-        },
-      }),
-      task({
-        id: "video-1",
-        state: "running",
-        payload: {
-          pipeline: "game_promo_clip",
-          clipId: "clip-1",
-          phase: "phase2",
+          batchId: "batch-server",
+          clipId: "client-only-clip",
           stage: "ai_video",
         },
       }),
     ];
-    const progress = buildPromoLoopPhaseProgress(phaseTasks);
-    expect(progress.phase1.completed).toBe(1);
-    expect(progress.phase1.total).toBe(5);
-    expect(progress.phase2.state).toBe("waiting");
-    expect(progress.barrier).toBe("locked");
-    expect(progress.phase1.stages).toEqual([
-      "read_image",
-      "feature_card",
-      "recipe",
-      "script",
-      "prompt",
-    ]);
-    expect(progress.phase2.stages).toEqual([
-      "first_frame",
-      "ai_video",
-      "composite",
-      "overlay",
-      "delivery_gate",
-    ]);
-  });
+    mocks.detail = {
+      view: { batch: { id: "batch-server" }, clips: [] },
+      reconciliation: {
+        batchId: "batch-server",
+        planned: 7,
+        succeeded: 6,
+        blocked: { total: 0, byReason: {} },
+        running: 1,
+        passedGate: 6,
+        lowConfidenceFeatureCards: 2,
+        syntheticGameplayProofRatio: 0.25,
+        variantAxis: "style",
+        seed: "server-seed",
+        items: [
+          {
+            clipId: "server-derived-clip",
+            state: "succeeded",
+            blockedReason: null,
+            deliveryGate: "pass",
+            featureCardConfidence: "high",
+            tagVector: { source: "server" },
+          },
+        ],
+      },
+    };
 
-  it("builds the reconciliation rows used by the third area", () => {
-    const report = buildPromoLoopReconciliation(
-      [
-        task({
-          id: "composite-1",
-          payload: {
-            pipeline: "game_promo_clip",
-            batchId: "batch-1",
-            clipId: "clip-1",
-            stage: "composite",
-            tags: { hookType: "movement", gameplayProofProvenance: "synthesized" },
-            featureCardConfidence: "low",
-          },
-        }),
-        task({
-          id: "gate-1",
-          payload: {
-            pipeline: "game_promo_clip",
-            batchId: "batch-1",
-            clipId: "clip-1",
-            stage: "delivery_gate",
-            gate: "pass",
-          },
-        }),
-        task({
-          id: "video-2",
-          state: "failed",
-          failureReason: "model_not_configured",
-          payload: {
-            pipeline: "game_promo_clip",
-            batchId: "batch-1",
-            clipId: "clip-2",
-            stage: "ai_video",
-          },
-        }),
-        task({
-          id: "video-3",
-          state: "running",
-          payload: {
-            pipeline: "game_promo_clip",
-            batchId: "batch-1",
-            clipId: "clip-3",
-            stage: "ai_video",
-          },
-        }),
-      ],
-      { ...DEFAULT_PROMO_LOOP_RECIPE, count: 3 },
-      "batch-1",
-    );
+    const html = renderPage();
 
-    expect(report).toMatchObject({
-      planned: 3,
-      succeeded: 1,
-      blocked: { total: 1, byReason: { model_not_configured: 1 } },
-      running: 1,
-      passedGate: 1,
-      lowConfidenceFeatureCards: 1,
-      syntheticGameplayProofRatio: 1,
-      variantAxis: "hook",
-    });
-    expect(report.items).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          clipId: "clip-1",
-          state: "succeeded",
-          deliveryGate: "pass",
-        }),
-        expect.objectContaining({ clipId: "clip-2", state: "blocked" }),
-        expect.objectContaining({ clipId: "clip-3", state: "running" }),
-      ]),
-    );
+    expect(html).toMatch(/data-testid="promo-reconciliation-计划"><p[^>]*>计划<\/p><p[^>]*>7<\/p>/);
+    expect(html).toContain('data-testid="promo-reconciliation-item-server-derived-clip"');
+    expect(html).not.toContain('data-testid="promo-reconciliation-item-client-only-clip"');
   });
 });

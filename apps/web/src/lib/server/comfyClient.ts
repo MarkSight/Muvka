@@ -16,6 +16,7 @@ import { MAX_REFERENCE_MEDIA_BYTES } from "@markartland/shared";
 import { resolveTrustedLocalFile } from "./localRefPolicy";
 import { fetchWithOutboundPolicy } from "./outboundPolicy";
 import { readResponseBytes } from "./resourceBudget";
+import { runWithLocalEndpointLease } from "./schedulerPolicy";
 
 /**
  * ComfyUI transport — the Node-only half (fs + multipart upload + HTTP). Drives
@@ -276,6 +277,18 @@ export async function runComfyJob(
   signal?: AbortSignal,
   onSubmitted?: (promptId: string) => void,
 ): Promise<string> {
+  return runWithLocalEndpointLease("comfyui", () =>
+    runComfyJobInternal(baseUrl, workflowJson, intent, signal, onSubmitted),
+  );
+}
+
+async function runComfyJobInternal(
+  baseUrl: string,
+  workflowJson: string,
+  intent: GenerationIntent,
+  signal?: AbortSignal,
+  onSubmitted?: (promptId: string) => void,
+): Promise<string> {
   if (!baseUrl) throw new Error("ComfyUI base URL is not configured");
   let graph: ComfyGraph;
   try {
@@ -342,6 +355,17 @@ export async function runComfyJob(
 }
 
 export async function pollComfyJobResult(
+  baseUrl: string,
+  workflowJson: string,
+  promptId: string,
+  signal?: AbortSignal,
+): Promise<{ state: "running" | "succeeded" | "failed"; resultUrl?: string; error?: string }> {
+  return runWithLocalEndpointLease("comfyui", () =>
+    pollComfyJobResultInternal(baseUrl, workflowJson, promptId, signal),
+  );
+}
+
+async function pollComfyJobResultInternal(
   baseUrl: string,
   workflowJson: string,
   promptId: string,

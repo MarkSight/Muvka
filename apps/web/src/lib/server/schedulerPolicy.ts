@@ -172,6 +172,22 @@ export function getLocalEndpointLease(): LocalEndpointLease {
 }
 export const localEndpointLease = getLocalEndpointLease();
 
+export function localEndpointKindForProvider(providerId: string): LocalEndpointKind | null {
+  if (providerId === "lmstudio") return "lmstudio";
+  if (providerId === "comfyui") return "comfyui";
+  return null;
+}
+
+export async function runWithLocalEndpointLease<T>(
+  providerId: string,
+  operation: () => Promise<T> | T,
+  options: LocalEndpointLeaseOptions = {},
+): Promise<T> {
+  const kind = localEndpointKindForProvider(providerId);
+  if (!kind) return operation();
+  return localEndpointLease.run(kind, operation, options);
+}
+
 function parseProviderRef(raw?: string | null): { providerId?: string; modelName?: string } {
   if (!raw) return {};
   let providerId: string | undefined;

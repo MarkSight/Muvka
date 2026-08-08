@@ -12,6 +12,11 @@
 - 新增本地视觉识别接入：可连接本地 LM Studio 的视觉模型读取角色与场景图，产出结构化特征卡并驱动提示词，同一角色跨片段复用同一份特征；视觉不可用时降级为文本特征卡并标记低置信，不静默跳过。
 - 新增游戏宣发视频流程的架构索引与项目关系说明：统一登记 `clip_plan` 工作区、`promo_batch_runs`、`promo_batch` / `delivery` stage、素材上传端点、引擎方言扩展点和 `promoClipPipeline` owner；一个宣发片段对应一个 `script_episode`，按画幅生成对应 `video_tracks`。
 
+### Fixed
+
+- 清偿游戏宣发批次对账的双重派生：页面现在只消费服务端批次详情的矩阵与对账 read model，避免任务行变化后页面与服务端显示不同。
+- 清偿本地端点租约覆盖缺口：ComfyUI transport 与 LM Studio 文本/视觉调用统一经过 `localEndpointLease`，跨端点请求有界等待，同类请求保持可重入，远端 provider 不被串行化。
+
 ## 2026-08-06
 
 ### Fixed

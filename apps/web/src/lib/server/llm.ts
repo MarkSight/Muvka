@@ -33,6 +33,7 @@ import {
   anthropicSkillProviderOptions,
   resolveProviderSkillReference,
 } from "./providerReferences";
+import { runWithLocalEndpointLease } from "./schedulerPolicy";
 import { hydrateProviderConfig } from "./secrets";
 import { type TelemetryStatus, telemetryOwner } from "./telemetry/telemetryOwner";
 import { recordTextUsage } from "./usage";
@@ -357,12 +358,14 @@ export function buildRecordingLlmClient(
       const collector = createLifecyclePerformanceCollector();
       const audited = withLifecycleAudit(prepared, resolved, source, collector);
       const timing = createModelTelemetryTiming();
-      const response = await executeTextCall(
-        audited,
-        resolved,
-        (prepared) => inner.call(prepared),
-        (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
-        (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
+      const response = await runWithLocalEndpointLease(resolved.providerId, () =>
+        executeTextCall(
+          audited,
+          resolved,
+          (prepared) => inner.call(prepared),
+          (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
+          (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
+        ),
       );
       response.performance = mergePerformance(collector.snapshot(), timing.snapshot());
       return response;
@@ -383,12 +386,14 @@ export function buildRecordingLlmClient(
           handlers.onReasoningDelta?.(delta);
         },
       };
-      const response = await executeTextCall(
-        audited,
-        resolved,
-        (prepared) => inner.stream(prepared, observedHandlers),
-        (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
-        (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
+      const response = await runWithLocalEndpointLease(resolved.providerId, () =>
+        executeTextCall(
+          audited,
+          resolved,
+          (prepared) => inner.stream(prepared, observedHandlers),
+          (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
+          (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
+        ),
       );
       response.performance = mergePerformance(collector.snapshot(), timing.snapshot());
       return response;

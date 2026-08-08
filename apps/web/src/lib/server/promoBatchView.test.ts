@@ -207,6 +207,7 @@ describe("批次聚合视图", () => {
       taskId: null,
       failureReason: null,
       retryCount: 0,
+      maxRetries: 0,
       createdAt: null,
     });
   });
@@ -295,5 +296,46 @@ describe("批次聚合视图", () => {
       blockedReason: "model_not_configured",
     });
     expect(report.planned).toBe(report.succeeded + report.blocked.total + report.running);
+  });
+
+  it("由服务端 owner 计算两相进度并锁住相 2 barrier", () => {
+    const db = makeDb({ count: 1 });
+    addReconciliationTask(db, {
+      clipId: "clip_phase",
+      stage: "feature_card",
+      state: "succeeded",
+      createdAt: 1,
+      payload: { pipeline: "game_promo_clip", phase: "phase1" },
+    });
+    addReconciliationTask(db, {
+      clipId: "clip_phase",
+      stage: "prompt",
+      state: "running",
+      createdAt: 2,
+      payload: { pipeline: "game_promo_clip", phase: "phase1" },
+    });
+    addReconciliationTask(db, {
+      clipId: "clip_phase",
+      stage: "ai_video",
+      state: "running",
+      createdAt: 3,
+      payload: { pipeline: "game_promo_clip", phase: "phase2" },
+    });
+
+    const report = loopReconciliation(db, PROJECT_ID, BATCH_ID);
+
+    expect(report?.phaseProgress).toMatchObject({
+      phase1: {
+        completed: 1,
+        total: 5,
+        stages: ["read_image", "feature_card", "recipe", "script", "prompt"],
+      },
+      phase2: {
+        state: "waiting",
+        total: 5,
+        stages: ["first_frame", "ai_video", "composite", "overlay", "delivery_gate"],
+      },
+      barrier: "locked",
+    });
   });
 });

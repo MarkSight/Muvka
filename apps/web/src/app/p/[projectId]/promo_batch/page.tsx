@@ -6,6 +6,14 @@ import { api } from "@/lib/api";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { isTaskUnfinished } from "@/lib/client/taskStreamPreview";
 import { useI18n } from "@/lib/i18n/provider";
+import type {
+  LoopReconciliation,
+  LoopReconciliationPhaseProgress,
+  LoopReconciliationPhaseSummary,
+  PromoBatchClipView,
+  PromoBatchStage,
+  PromoBatchView,
+} from "@/lib/server/promoBatchView";
 import {
   type UseMutationResult,
   useMutation,
@@ -82,70 +90,10 @@ const DEFAULT_PROMO_LOOP_RECIPE: PromoLoopRecipeDraft = {
   concurrency: 1,
 };
 
-const PROMO_LOOP_PHASE_STAGES = {
-  phase1: ["read_image", "feature_card", "recipe", "script", "prompt"],
-  phase2: ["first_frame", "ai_video", "composite", "overlay", "delivery_gate"],
-} as const;
-
-type PromoLoopPhase = keyof typeof PROMO_LOOP_PHASE_STAGES;
-type PromoLoopPhaseState = "pending" | "running" | "blocked" | "completed" | "waiting";
-
 export type PromoLoopTaskRow = PromoTaskRow & {
   payload?: Record<string, unknown>;
   maxRetries?: number;
 };
-
-export interface PromoLoopPhaseSummary {
-  phase: PromoLoopPhase;
-  label: string;
-  stages: readonly string[];
-  completed: number;
-  total: number;
-  blocked: number;
-  percent: number;
-  state: PromoLoopPhaseState;
-}
-
-export interface PromoLoopPhaseProgress {
-  phase1: PromoLoopPhaseSummary;
-  phase2: PromoLoopPhaseSummary;
-  barrier: "locked" | "open" | "complete";
-}
-
-export interface PromoLoopReconciliationItem {
-  clipId: string;
-  state: "succeeded" | "blocked" | "running";
-  blockedReason: string | null;
-  deliveryGate: "pass" | "pending" | "failed";
-  featureCardConfidence: "high" | "medium" | "low" | null;
-  tagVector: Record<string, unknown> | null;
-}
-
-export interface PromoLoopReconciliationReport {
-  planned: number;
-  succeeded: number;
-  blocked: { total: number; byReason: Record<string, number> };
-  running: number;
-  passedGate: number;
-  lowConfidenceFeatureCards: number;
-  syntheticGameplayProofRatio: number;
-  variantAxis: PromoLoopVariantAxis;
-  seed: string;
-  items: PromoLoopReconciliationItem[];
-}
-
-function taskPayload(task: PromoLoopTaskRow): Record<string, unknown> {
-  return task.payload && typeof task.payload === "object" ? task.payload : {};
-}
-
-function successfulTask(task: PromoLoopTaskRow | undefined): boolean {
-  return task?.state === "succeeded" || task?.state === "completed" || task?.state === "done";
-}
-
-function newerTask(candidate: PromoLoopTaskRow, current: PromoLoopTaskRow): boolean {
-  if (candidate.createdAt !== current.createdAt) return candidate.createdAt > current.createdAt;
-  return candidate.id > current.id;
-}
 
 function variantDimensions(recipe: PromoLoopRecipeDraft): PromoLoopVariantAxis[] {
   const dimensions: PromoLoopVariantAxis[] = [];
@@ -175,204 +123,6 @@ function validatePromoLoopRecipe(recipe: PromoLoopRecipeDraft):
     return { ok: false, code: "variant_axis_conflict", conflictDimensions: dimensions };
   }
   return { ok: true };
-}
-
-function phaseLatestTasks(tasks: readonly PromoLoopTaskRow[]) {
-  const latest = new Map<string, PromoLoopTaskRow>();
-  for (const task of tasks) {
-    const payload = taskPayload(task);
-    if (payload.pipeline !== "game_promo_clip") continue;
-    const phase = payload.phase;
-    const stage = payload.stage;
-    const clipId = typeof payload.clipId === "string" ? payload.clipId.trim() : "";
-    if ((phase !== "phase1" && phase !== "phase2") || typeof stage !== "string" || !clipId) {
-      continue;
-    }
-    const key = `${phase}:${clipId}:${stage}`;
-    const current = latest.get(key);
-    if (!current || newerTask(task, current)) latest.set(key, task);
-  }
-  return latest;
-}
-
-function phaseSummary(
-  phase: PromoLoopPhase,
-  clipIds: readonly string[],
-  latest: Map<string, PromoLoopTaskRow>,
-): PromoLoopPhaseSummary {
-  const stages = PROMO_LOOP_PHASE_STAGES[phase];
-  const total = clipIds.length * stages.length;
-  let completed = 0;
-  let blocked = 0;
-  for (const clipId of clipIds) {
-    for (const stage of stages) {
-      const task = latest.get(`${phase}:${clipId}:${stage}`);
-      if (successfulTask(task)) completed += 1;
-      if (
-        task &&
-        (task.state === "failed" || task.state === "blocked" || task.state === "cancelled")
-      ) {
-        blocked += 1;
-      }
-    }
-  }
-  const state: PromoLoopPhaseState =
-    blocked > 0
-      ? "blocked"
-      : total > 0 && completed === total
-        ? "completed"
-        : completed > 0
-          ? "running"
-          : "pending";
-  return {
-    phase,
-    label: phase === "phase1" ? "相 1：文本 / 视觉" : "相 2：视频 / 合成",
-    stages,
-    completed,
-    total,
-    blocked,
-    percent: total === 0 ? 0 : Math.round((completed / total) * 100),
-    state,
-  };
-}
-
-function buildPromoLoopPhaseProgress(
-  tasks: readonly PromoLoopTaskRow[],
-  plannedClipCount = 0,
-): PromoLoopPhaseProgress {
-  const latest = phaseLatestTasks(tasks);
-  const clipIds = new Set<string>();
-  for (const task of tasks) {
-    const payload = taskPayload(task);
-    if (payload.pipeline === "game_promo_clip" && typeof payload.clipId === "string") {
-      clipIds.add(payload.clipId);
-    }
-  }
-  const allClipIds = [...clipIds];
-  for (let index = allClipIds.length; index < plannedClipCount; index += 1) {
-    allClipIds.push(`clip-${index + 1}`);
-  }
-  const phase1 = phaseSummary("phase1", allClipIds, latest);
-  const phase1Complete = phase1.state === "completed";
-  const phase2Base = phaseSummary("phase2", allClipIds, latest);
-  const barrier =
-    phase2Base.state === "completed" ? "complete" : phase1Complete ? "open" : "locked";
-  return {
-    phase1,
-    phase2: { ...phase2Base, state: barrier === "locked" ? "waiting" : phase2Base.state },
-    barrier,
-  };
-}
-
-function tagVector(tasks: readonly PromoLoopTaskRow[]): Record<string, unknown> | null {
-  const latest = [...tasks].sort((left, right) => (newerTask(right, left) ? 1 : -1));
-  for (const task of latest) {
-    const payload = taskPayload(task);
-    for (const value of [payload.tags, payload.creativeTags, payload.attributionTags]) {
-      if (value && typeof value === "object" && !Array.isArray(value)) {
-        return value as Record<string, unknown>;
-      }
-    }
-  }
-  return null;
-}
-
-function featureCardConfidence(
-  tasks: readonly PromoLoopTaskRow[],
-): "high" | "medium" | "low" | null {
-  for (const task of tasks) {
-    const payload = taskPayload(task);
-    const featureCard = payload.featureCard;
-    const nested = featureCard && typeof featureCard === "object" ? featureCard : null;
-    const value =
-      payload.featureCardConfidence ?? (nested as Record<string, unknown> | null)?.confidence;
-    if (value === "high" || value === "medium" || value === "low") return value;
-  }
-  return null;
-}
-
-function buildPromoLoopReconciliation(
-  tasks: readonly PromoLoopTaskRow[],
-  recipe: PromoLoopRecipeDraft,
-  batchId?: string | null,
-): PromoLoopReconciliationReport {
-  const byClip = new Map<string, PromoLoopTaskRow[]>();
-  for (const task of tasks) {
-    const payload = taskPayload(task);
-    if (payload.pipeline !== "game_promo_clip") continue;
-    if (batchId && payload.batchId !== batchId) continue;
-    const clipId = typeof payload.clipId === "string" ? payload.clipId.trim() : "";
-    if (!clipId) continue;
-    const rows = byClip.get(clipId) ?? [];
-    rows.push(task);
-    byClip.set(clipId, rows);
-  }
-
-  const items = [...byClip.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([clipId, rows]) => {
-      const latest = new Map<string, PromoLoopTaskRow>();
-      for (const task of rows) {
-        const stage = taskPayload(task).stage;
-        if (typeof stage !== "string") continue;
-        const current = latest.get(stage);
-        if (!current || newerTask(task, current)) latest.set(stage, task);
-      }
-      const blocking = [...latest.values()].find(
-        (task) =>
-          task.state === "failed" ||
-          task.state === "blocked" ||
-          task.state === "cancelled" ||
-          task.failureReason,
-      );
-      const allSuccessful =
-        [...latest.values()].length > 0 && [...latest.values()].every(successfulTask);
-      const gate = latest.get("delivery_gate") ?? latest.get("delivery_gate_check");
-      const gateValue = gate
-        ? (taskPayload(gate).gate ?? taskPayload(gate).deliveryGate)
-        : undefined;
-      return {
-        clipId,
-        state: blocking ? "blocked" : allSuccessful ? "succeeded" : "running",
-        blockedReason: blocking?.failureReason ?? null,
-        deliveryGate: !gate
-          ? "pending"
-          : successfulTask(gate) && gateValue !== "failed"
-            ? "pass"
-            : "failed",
-        featureCardConfidence: featureCardConfidence(rows),
-        tagVector: tagVector(rows),
-      } satisfies PromoLoopReconciliationItem;
-    });
-
-  const blockedByReason: Record<string, number> = {};
-  for (const item of items) {
-    if (item.state !== "blocked") continue;
-    const reason = item.blockedReason ?? "unknown";
-    blockedByReason[reason] = (blockedByReason[reason] ?? 0) + 1;
-  }
-  const proofItems = items.filter((item) => {
-    const provenance = item.tagVector?.gameplayProofProvenance;
-    return provenance === "imported" || provenance === "synthesized";
-  });
-  const syntheticProofs = proofItems.filter(
-    (item) => item.tagVector?.gameplayProofProvenance === "synthesized",
-  ).length;
-  return {
-    planned: Math.max(recipe.count, items.length),
-    succeeded: items.filter((item) => item.state === "succeeded").length,
-    blocked: {
-      total: items.filter((item) => item.state === "blocked").length,
-      byReason: blockedByReason,
-    },
-    running: items.filter((item) => item.state === "running").length,
-    passedGate: items.filter((item) => item.deliveryGate === "pass").length,
-    lowConfidenceFeatureCards: items.filter((item) => item.featureCardConfidence === "low").length,
-    syntheticGameplayProofRatio: proofItems.length === 0 ? 0 : syntheticProofs / proofItems.length,
-    variantAxis: recipe.variantAxis,
-    seed: recipe.casting.seed,
-    items,
-  };
 }
 
 function csvValue(values: readonly (string | number)[]): string {
@@ -772,8 +522,8 @@ function PromoLoopRecipeEditor({
   );
 }
 
-function PromoLoopPhases({ progress }: { progress: PromoLoopPhaseProgress }) {
-  const phase = (summary: PromoLoopPhaseSummary) => (
+function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgress }) {
+  const phase = (summary: LoopReconciliationPhaseSummary) => (
     <div
       className="space-y-2 rounded border border-edge p-3"
       data-testid={`promo-loop-${summary.phase}`}
@@ -850,7 +600,7 @@ function PromoLoopPhases({ progress }: { progress: PromoLoopPhaseProgress }) {
   );
 }
 
-function PromoLoopReconciliation({ report }: { report: PromoLoopReconciliationReport }) {
+function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
   return (
     <section
       className="space-y-3"
@@ -939,17 +689,6 @@ function PromoLoopReconciliation({ report }: { report: PromoLoopReconciliationRe
   );
 }
 
-/** Keep the client matrix in the same order as promoBatchView's task-backed cells. */
-const PROMO_BATCH_STAGE_IDS = [
-  "script",
-  "shooting_plan",
-  "storyboard",
-  "keyframe",
-  "track_prompt",
-  "video",
-] as const;
-
-type PromoBatchStageId = (typeof PROMO_BATCH_STAGE_IDS)[number];
 type PromoBatchTaskRow = Pick<
   PromoTaskRow,
   "id" | "state" | "failureReason" | "retryCount" | "createdAt"
@@ -958,105 +697,14 @@ type PromoBatchTaskRow = Pick<
   payload?: Record<string, unknown>;
 };
 
-interface PromoBatchCell {
-  state: string;
-  taskId: string | null;
-  failureReason: string | null;
-  retryCount: number;
-  maxRetries: number;
-  createdAt: number | null;
-}
-
-interface PromoBatchMatrixRow {
-  clipId: string;
-  stages: Record<PromoBatchStageId, PromoBatchCell>;
-}
-
 const DETERMINISTIC_FAILURE =
   /model_not_configured|dependency_missing|missing_dependency|invalid_input|unauthorized|forbidden|authentication|auth_failed|invalid_credentials|quota_exceeded|insufficient_quota/i;
-
-function emptyPromoBatchCell(): PromoBatchCell {
-  return {
-    state: "pending",
-    taskId: null,
-    failureReason: null,
-    retryCount: 0,
-    maxRetries: 0,
-    createdAt: null,
-  };
-}
-
-function isPromoBatchStage(value: unknown): value is PromoBatchStageId {
-  return typeof value === "string" && PROMO_BATCH_STAGE_IDS.includes(value as PromoBatchStageId);
-}
-
-function isNewerPromoTask(candidate: PromoBatchTaskRow, current: PromoBatchTaskRow): boolean {
-  if (candidate.createdAt !== current.createdAt) return candidate.createdAt > current.createdAt;
-  return candidate.id > current.id;
-}
 
 function isDeterministicFailure(reason: string | null): boolean {
   return reason !== null && DETERMINISTIC_FAILURE.test(reason);
 }
 
-/** Derive the clip × stage matrix from the same task rows used by the project task flow. */
-function buildPromoBatchMatrix(tasks: readonly PromoBatchTaskRow[]): PromoBatchMatrixRow[] {
-  const byClip = new Map<string, { stages: Record<PromoBatchStageId, PromoBatchTaskRow | null> }>();
-
-  for (const task of tasks) {
-    const payload = task.payload;
-    if (payload?.pipeline !== "game_promo_clip") continue;
-    const clipId = typeof payload.clipId === "string" ? payload.clipId.trim() : "";
-    const stage = payload.stage;
-    if (!clipId || !isPromoBatchStage(stage)) continue;
-
-    const current = byClip.get(clipId) ?? {
-      stages: Object.fromEntries(PROMO_BATCH_STAGE_IDS.map((stageId) => [stageId, null])) as Record<
-        PromoBatchStageId,
-        PromoBatchTaskRow | null
-      >,
-    };
-    const previous = current.stages[stage];
-    if (!previous || isNewerPromoTask(task, previous)) current.stages[stage] = task;
-    byClip.set(clipId, current);
-  }
-
-  return [...byClip.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([clipId, value]) => ({
-      clipId,
-      stages: Object.fromEntries(
-        PROMO_BATCH_STAGE_IDS.map((stage) => {
-          const task = value.stages[stage];
-          if (!task) return [stage, emptyPromoBatchCell()];
-          const blocked = task.state === "failed" && isDeterministicFailure(task.failureReason);
-          return [
-            stage,
-            {
-              state: blocked ? "blocked" : task.state,
-              taskId: task.id,
-              failureReason: task.failureReason,
-              retryCount: task.retryCount,
-              maxRetries: task.maxRetries,
-              createdAt: task.createdAt,
-            } satisfies PromoBatchCell,
-          ];
-        }),
-      ) as Record<PromoBatchStageId, PromoBatchCell>,
-    }));
-}
-
-/** Deterministic failures and exhausted transient failures must not offer retry. */
-function isPromoBatchCellRetryable(cell: PromoBatchCell | undefined): boolean {
-  return Boolean(
-    cell?.taskId &&
-      cell.state === "failed" &&
-      !isDeterministicFailure(cell.failureReason) &&
-      cell.retryCount < cell.maxRetries,
-  );
-}
-
-const stageLabels: Record<PromoBatchStageId, string> = {
+const stageLabels: Partial<Record<PromoBatchStage, string>> = {
   script: "剧本",
   shooting_plan: "拍摄计划",
   storyboard: "分镜",
@@ -1076,16 +724,47 @@ interface PromoBatchResponse {
   batches?: PromoBatchRow[];
 }
 
+interface PromoBatchDetailResponse extends PromoBatchResponse {
+  view: PromoBatchView;
+  reconciliation: LoopReconciliation | null;
+}
+
+const EMPTY_LOOP_PHASE_PROGRESS: LoopReconciliationPhaseProgress = {
+  phase1: {
+    phase: "phase1",
+    label: "相 1：文本 / 视觉",
+    stages: [],
+    completed: 0,
+    total: 0,
+    blocked: 0,
+    percent: 0,
+    state: "pending",
+  },
+  phase2: {
+    phase: "phase2",
+    label: "相 2：视频 / 合成",
+    stages: [],
+    completed: 0,
+    total: 0,
+    blocked: 0,
+    percent: 0,
+    state: "waiting",
+  },
+  barrier: "locked",
+};
+
 type TaskMutation = UseMutationResult<unknown, Error, string, unknown>;
 type BatchAction = "stop" | "resume" | "retry-failed";
 type ProjectPromoTaskRow = PromoTaskRow & PromoBatchTaskRow;
 
 function isRetryablePromoTaskForBatch(task: ProjectPromoTaskRow, batchId: string): boolean {
   if (task.payload?.batchId !== batchId) return false;
-  const stage = task.payload.stage;
-  if (!PROMO_BATCH_STAGE_IDS.includes(stage as PromoBatchStageId)) return false;
-  const cell = buildPromoBatchMatrix([task])[0]?.stages[stage as PromoBatchStageId];
-  return isPromoBatchCellRetryable(cell);
+  if (typeof task.payload.stage !== "string") return false;
+  return Boolean(
+    task.state === "failed" &&
+      !isDeterministicFailure(task.failureReason) &&
+      task.retryCount < task.maxRetries,
+  );
 }
 
 async function loadPromoBatches(projectId: string): Promise<PromoBatchResponse> {
@@ -1102,6 +781,25 @@ async function loadPromoBatches(projectId: string): Promise<PromoBatchResponse> 
   }
 }
 
+async function loadPromoBatchDetail(
+  projectId: string,
+  batchId: string,
+): Promise<PromoBatchDetailResponse | null> {
+  try {
+    return await api<PromoBatchDetailResponse>(
+      `/api/projects/${projectId}/batches?batchId=${encodeURIComponent(batchId)}`,
+    );
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === "not_found" || error.message === "request_failed_404")
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 function PromoBatchPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
@@ -1110,6 +808,13 @@ function PromoBatchPage() {
   const batches = useQuery({
     queryKey: ["promo-batches", projectId],
     queryFn: () => loadPromoBatches(projectId),
+  });
+  const activeBatchId = batches.data?.batches?.[0]?.id ?? null;
+  const batchDetail = useQuery({
+    queryKey: ["promo-batch-detail", projectId, activeBatchId],
+    queryFn: () => loadPromoBatchDetail(projectId, activeBatchId as string),
+    enabled: activeBatchId !== null,
+    refetchInterval: 2500,
   });
   const tasks = useQuery({
     queryKey: ["tasks", projectId],
@@ -1120,18 +825,25 @@ function PromoBatchPage() {
   const retry = useMutation({
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/retry`, { method: "POST" }),
-    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onSuccess: () => {
+      invalidateTasksQuery(queryClient, projectId);
+      void queryClient.invalidateQueries({ queryKey: ["promo-batch-detail", projectId] });
+    },
   });
   const cancel = useMutation({
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/cancel`, { method: "POST" }),
-    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onSuccess: () => {
+      invalidateTasksQuery(queryClient, projectId);
+      void queryClient.invalidateQueries({ queryKey: ["promo-batch-detail", projectId] });
+    },
   });
   const batchAction = useMutation({
     mutationFn: ({ batchId, action }: { batchId: string; action: BatchAction }) =>
       api(`/api/projects/${projectId}/batches/${batchId}/${action}`, { method: "POST" }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["promo-batches", projectId] });
+      void queryClient.invalidateQueries({ queryKey: ["promo-batch-detail", projectId] });
       invalidateTasksQuery(queryClient, projectId);
     },
   });
@@ -1154,19 +866,36 @@ function PromoBatchPage() {
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["promo-batches", projectId] });
+      void queryClient.invalidateQueries({ queryKey: ["promo-batch-detail", projectId] });
       invalidateTasksQuery(queryClient, projectId);
     },
   });
 
   const taskRows = visiblePromoTasks(tasks.data?.tasks ?? []);
-  const batchMatrix = buildPromoBatchMatrix(taskRows);
-  const phaseProgress = buildPromoLoopPhaseProgress(taskRows, recipe.count);
-  const activeBatchId = batches.data?.batches?.[0]?.id ?? null;
-  const reconciliation = buildPromoLoopReconciliation(taskRows, recipe, activeBatchId);
+  const batchView = batchDetail.data?.view;
+  const reconciliation =
+    batchDetail.data?.reconciliation ??
+    ({
+      batchId: activeBatchId ?? "",
+      planned: 0,
+      succeeded: 0,
+      blocked: { total: 0, byReason: {} },
+      running: 0,
+      passedGate: 0,
+      lowConfidenceFeatureCards: 0,
+      syntheticGameplayProofRatio: 0,
+      variantAxis: null,
+      seed: null,
+      phaseProgress: EMPTY_LOOP_PHASE_PROGRESS,
+      items: [],
+    } satisfies LoopReconciliation);
+  const phaseProgress =
+    batchDetail.data?.reconciliation?.phaseProgress ?? EMPTY_LOOP_PHASE_PROGRESS;
   const state = promoBatchPageState({
-    isLoading: tasks.isLoading || batches.isLoading,
+    isLoading:
+      tasks.isLoading || batches.isLoading || (activeBatchId !== null && batchDetail.isLoading),
     tasks: taskRows,
-    error: tasks.error,
+    error: tasks.error ?? batchDetail.error,
   });
 
   if (state === "loading") {
@@ -1190,7 +919,14 @@ function PromoBatchPage() {
         title="批量循环加载失败"
         message="任务列表暂时无法读取，请稍后重试。"
         action={
-          <button type="button" className="btn" onClick={() => void tasks.refetch()}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              void tasks.refetch();
+              void batchDetail.refetch();
+            }}
+          >
             {t.retry}
           </button>
         }
@@ -1323,7 +1059,7 @@ function PromoBatchPage() {
           </div>
         </section>
 
-        <PromoBatchMatrix tasks={batchMatrix} retry={retry} />
+        <PromoBatchMatrix clips={batchView?.clips ?? []} retry={retry} />
 
         <PromoProjectTasks
           tasks={taskRows}
@@ -1339,19 +1075,18 @@ function PromoBatchPage() {
 
 export default Object.assign(PromoBatchPage, {
   DEFAULT_PROMO_LOOP_RECIPE,
-  buildPromoLoopReconciliation,
-  buildPromoLoopPhaseProgress,
   detectVariantAxisConflict,
   validatePromoLoopRecipe,
 });
 
 function PromoBatchMatrix({
-  tasks,
+  clips,
   retry,
 }: {
-  tasks: PromoBatchMatrixRow[];
+  clips: PromoBatchClipView[];
   retry: TaskMutation;
 }) {
+  const stages = (clips[0] ? Object.keys(clips[0].stages) : []) as PromoBatchStage[];
   return (
     <section className="space-y-3" aria-labelledby="promo-batch-matrix-heading">
       <div className="flex items-center justify-between gap-3">
@@ -1361,10 +1096,10 @@ function PromoBatchMatrix({
           </h2>
           <p className="mt-1 text-xs text-zinc-500">每个状态格直接聚合任务流中的最新任务。</p>
         </div>
-        <span className="text-xs text-zinc-500">{tasks.length} 个片段</span>
+        <span className="text-xs text-zinc-500">{clips.length} 个片段</span>
       </div>
       <div className="panel overflow-x-auto" data-testid="promo-batch-matrix">
-        {tasks.length === 0 ? (
+        {clips.length === 0 ? (
           <div className="px-3 py-5 text-sm text-zinc-500">
             还没有可出片的片段。先在片段规划表中完成配方并创建批次。
           </div>
@@ -1373,20 +1108,25 @@ function PromoBatchMatrix({
             <thead className="text-zinc-500">
               <tr>
                 <th className="px-3 py-2 font-medium">片段</th>
-                {PROMO_BATCH_STAGE_IDS.map((stage) => (
+                {stages.map((stage) => (
                   <th key={stage} className="px-3 py-2 font-medium">
-                    {stageLabels[stage]}
+                    {stageLabels[stage] ?? stage}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-edge">
-              {tasks.map((row) => (
+              {clips.map((row) => (
                 <tr key={row.clipId} data-testid={`promo-batch-clip-${row.clipId}`}>
                   <th className="px-3 py-2 font-mono font-medium text-zinc-300">{row.clipId}</th>
-                  {PROMO_BATCH_STAGE_IDS.map((stage) => {
+                  {stages.map((stage) => {
                     const cell = row.stages[stage];
-                    const retryable = isPromoBatchCellRetryable(cell);
+                    const retryable = Boolean(
+                      cell.taskId &&
+                        cell.state === "failed" &&
+                        !isDeterministicFailure(cell.failureReason) &&
+                        cell.retryCount < cell.maxRetries,
+                    );
                     const reason = cell.failureReason ?? undefined;
                     return (
                       <td
@@ -1395,7 +1135,9 @@ function PromoBatchMatrix({
                         data-testid={`promo-batch-cell-${row.clipId}-${stage}`}
                         title={reason}
                         aria-label={
-                          reason ? `${stageLabels[stage]}：${reason}` : stageLabels[stage]
+                          reason
+                            ? `${stageLabels[stage] ?? stage}：${reason}`
+                            : (stageLabels[stage] ?? stage)
                         }
                       >
                         <div className="flex min-w-24 flex-col items-start gap-1">
