@@ -14,6 +14,10 @@ export interface VideoPromptInput {
   durationSec: number;
   /** project/director style fragment to prepend (visual style only) */
   styleFragment?: string;
+  /** optional style/provider suppression text merged with dialect defaults */
+  negative?: string;
+  /** only render synchronized audio cues when the selected workflow declares it */
+  supportsAudio?: boolean;
   /** present when the format consumes keyframes */
   firstFramePath?: string | null;
   lastFramePath?: string | null;
@@ -23,6 +27,8 @@ export interface VideoPromptInput {
 export interface BuiltVideoPrompt {
   format: VideoPromptFormat;
   prompt: string;
+  /** transported separately from the positive prompt when the workflow supports it */
+  negativePrompt?: string;
   /** image inputs in the order the model expects */
   images: string[];
   durationSec: number;
@@ -46,7 +52,7 @@ export function registerVideoPromptRenderer(
   };
 }
 
-const SHOT_SIZE_TEXT: Record<string, string> = {
+const SHOT_SIZE_TEXT = {
   extreme_wide: "extreme wide shot",
   wide: "wide shot",
   full: "full shot",
@@ -54,7 +60,7 @@ const SHOT_SIZE_TEXT: Record<string, string> = {
   medium_close: "medium close-up",
   close_up: "close-up",
   extreme_close_up: "extreme close-up",
-};
+} satisfies Record<VideoDesc["shotSize"], string>;
 
 const CAMERA_TEXT: Record<string, string> = {
   static: "static camera",
@@ -187,12 +193,25 @@ function renderWanSingleImage(input: VideoPromptInput): VideoPromptRenderResult 
 }
 
 export const LTX_PROMPT_CONFIG = {
-  minSentences: 4,
-  maxSentences: 8,
-  maxWords: 80,
+  identityLockMinWords: 24,
+  identityLockMaxWords: 32,
+  sceneMaxWords: 18,
+  actionMaxWords: 22,
+  cameraMaxWords: 14,
+  audioMaxWords: 18,
+  minTotalWords: 120,
+  maxTotalWords: 200,
 } as const;
 
-const LTX_CAMERA_TEXT: Record<string, string> = {
+export function ltxPromptWordBudget(durationSec: number): number {
+  const seconds = Number.isFinite(durationSec) ? Math.max(1, durationSec) : 1;
+  return Math.min(
+    LTX_PROMPT_CONFIG.maxTotalWords,
+    Math.max(LTX_PROMPT_CONFIG.minTotalWords, Math.round(80 + seconds * 10)),
+  );
+}
+
+const LTX_CAMERA_TEXT = {
   static: "stays locked off throughout the shot",
   pan_left: "makes a slow pan left to reveal the result",
   pan_right: "makes a slow pan right to reveal the result",
@@ -206,7 +225,24 @@ const LTX_CAMERA_TEXT: Record<string, string> = {
   orbit: "makes a slow orbit around the subject",
   zoom_in: "makes a slow zoom in to reveal the result",
   zoom_out: "makes a slow zoom out to reveal the result",
-};
+} satisfies Record<VideoDesc["cameraMovement"], string>;
+
+/** Stable LTX temporal/artifact suppression vocabulary from the model guide. */
+export const LTX_ARTIFACT_NEGATIVE = [
+  "morphing",
+  "distortion",
+  "warping",
+  "flicker",
+  "jitter",
+  "stutter",
+  "shaky camera",
+  "erratic motion",
+  "temporal artifacts",
+  "frame blending",
+  "duplicate subject",
+  "jump cut",
+  "teleport",
+] as const;
 
 function ltxClause(value: string, maxWords: number): string {
   const clean = value
@@ -223,6 +259,15 @@ function ltxSentence(value: string): string {
 
 function ltxWordCount(sentences: string[]): number {
   return sentences.join(" ").split(/\s+/).filter(Boolean).length;
+}
+
+function ltxNegative(input: VideoPromptInput): string {
+  const supplied = [input.negative ?? "", NO_ONSCREEN_TEXT]
+    .join(",")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return [...new Set([...supplied, ...LTX_ARTIFACT_NEGATIVE])].join(", ");
 }
 
 function ltxAudioCue(input: VideoPromptInput): string {
@@ -246,38 +291,46 @@ function ltxAudioCue(input: VideoPromptInput): string {
 }
 
 export function renderLtxParagraph(input: VideoPromptInput): VideoPromptRenderResult {
-  const subject = ltxClause(input.assetNames[0] || input.desc.visual || "the subject", 12);
-  const scene = ltxClause(input.desc.scene || input.desc.visual || "the setting", 16);
+  const subject = ltxClause(input.assetNames[0] || input.desc.visual || "the subject", 10);
+  const identityLock = input.styleFragment
+    ? ltxClause(input.styleFragment, LTX_PROMPT_CONFIG.identityLockMaxWords)
+    : "";
+  const scene = ltxClause(
+    input.desc.scene || input.desc.visual || "the setting",
+    LTX_PROMPT_CONFIG.sceneMaxWords,
+  );
   const action = ltxClause(
     input.desc.characterAction || input.desc.visual || "moves through the shot",
-    16,
+    LTX_PROMPT_CONFIG.actionMaxWords,
   );
-  const shot = SHOT_SIZE_TEXT[input.desc.shotSize] ?? "medium shot";
-  const camera = LTX_CAMERA_TEXT[input.desc.cameraMovement] ?? LTX_CAMERA_TEXT.static;
-  const lighting = ltxClause(input.desc.lighting, 12);
-  const atmosphere = lighting
-    ? `${lighting} shapes the atmosphere around ${scene}`
-    : `${scene} establishes the atmosphere`;
-  const sentences = [
+  const shot = SHOT_SIZE_TEXT[input.desc.shotSize];
+  const camera = ltxClause(
+    LTX_CAMERA_TEXT[input.desc.cameraMovement],
+    LTX_PROMPT_CONFIG.cameraMaxWords,
+  );
+  const audio = input.supportsAudio
+    ? ltxClause(ltxAudioCue(input), LTX_PROMPT_CONFIG.audioMaxWords)
+    : "";
+  // The model-facing prompt is one chronological paragraph. Begin with the
+  // primary motion, then anchor identity/setting, camera evolution, and only
+  // capability-backed audio. Labels are intentionally not sent to the model.
+  const positiveSentences = [
+    ltxSentence(`${subject} immediately ${action}`),
+    identityLock ? ltxSentence(identityLock) : "",
     ltxSentence(`A ${shot} shows ${subject} in ${scene}`),
-    ltxSentence(`${subject} ${action}`),
     ltxSentence(`The camera ${camera}`),
-    ltxSentence(atmosphere),
-    ltxSentence(`The audio carries ${ltxAudioCue(input)}`),
-    ltxSentence("The shot contains no readable text or logos"),
-  ].slice(0, LTX_PROMPT_CONFIG.maxSentences);
-
-  while (
-    ltxWordCount(sentences) > LTX_PROMPT_CONFIG.maxWords &&
-    sentences.length > LTX_PROMPT_CONFIG.minSentences
-  ) {
-    sentences.splice(sentences.length - 1, 1);
+    audio ? ltxSentence(`The audio carries ${audio}`) : "",
+  ].filter(Boolean);
+  if (ltxWordCount(positiveSentences) > ltxPromptWordBudget(input.durationSec)) {
+    throw new Error("ltx_prompt_budget_invariant_failed");
   }
+  const negative = ltxNegative(input);
+  const prompt = positiveSentences.join(" ");
 
   const images = input.firstFramePath
     ? [input.firstFramePath]
     : (input.referenceImagePaths ?? []).slice(0, 2);
-  return { prompt: sentences.join(" "), images, durationSec: input.durationSec };
+  return { prompt, negativePrompt: negative, images, durationSec: input.durationSec };
 }
 
 const H3_MAX_PROMPT_CHARS = 7000;

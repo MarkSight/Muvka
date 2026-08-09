@@ -264,7 +264,8 @@ export const BUILTIN_PROVIDERS = [
         name: "ComfyUI LTX-2.3 workflow",
         modelName: "comfyui-video-ltx",
         promptFormat: "ltx_paragraph",
-        maxReferenceImages: 2,
+        // Conservative fallback; uploaded workflow analysis is the runtime owner.
+        maxReferenceImages: 1,
         supportsAudio: true,
         durations: [5, 10, 15],
         frameStep: 8,

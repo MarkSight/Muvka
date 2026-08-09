@@ -75,7 +75,7 @@ describe("promo video provider declarations", () => {
       name: "ComfyUI LTX-2.3 workflow",
       modelName: "comfyui-video-ltx",
       promptFormat: "ltx_paragraph",
-      maxReferenceImages: 2,
+      maxReferenceImages: 1,
       supportsAudio: true,
       durations: [5, 10, 15],
       frameStep: 8,

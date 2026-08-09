@@ -43,6 +43,8 @@ export interface ComfyWorkflowMapping {
   kind: "image" | "video";
   /** ordered LoadImage targets — one per reference slot; length = capacity */
   imagePaths: string[];
+  /** role-aware frame slots when workflow titles identify first/last-frame inputs */
+  imageSlots?: ComfyImageSlot[];
   /** ordered LoadAudio targets — driving clips for audio-driven (lipsync) video */
   audioPaths: string[];
   promptPath?: string;
@@ -66,6 +68,13 @@ export interface ComfyWorkflowMapping {
   outputNodeId?: string;
   /** present when the graph degrades to 0..N images via a ReferenceLatent ladder */
   referenceChain?: ComfyReferenceChain;
+}
+
+export interface ComfyImageSlot {
+  path: string;
+  field: string;
+  role: "first_frame" | "last_frame" | "identity_ref";
+  required: boolean;
 }
 
 const NEGATIVE_RE = /neg|负/i;
@@ -270,9 +279,11 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
   // use the LTX whitelist path after the complete graph has been inspected.
   if (!durationPath) durationPath = ltxDurationFallbackPath;
 
+  const imageSlots = detectFrameImageSlots(graph, imagePaths);
   return {
     kind: sawVideoOutput ? "video" : "image",
     imagePaths,
+    ...(imageSlots ? { imageSlots } : {}),
     audioPaths,
     promptPath: clipPositive[0],
     negativePromptPath: clipNegative[0],
@@ -284,6 +295,38 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     outputNodeId,
     referenceChain: detectReferenceChain(graph, imagePaths.length),
   };
+}
+
+const FIRST_FRAME_TITLE_RE = /first|start|begin|首帧|起始/i;
+const LAST_FRAME_TITLE_RE = /last|end|final|尾帧|结束/i;
+
+/**
+ * Recognize role-aware first/last-frame workflows without depending on node ids.
+ * A partial match is rejected so an ordinary multi-image workflow keeps its
+ * established fill-every-slot contract instead of being heuristically retyped.
+ */
+function detectFrameImageSlots(
+  graph: ComfyGraph,
+  imagePaths: readonly string[],
+): ComfyImageSlot[] | undefined {
+  const slots = imagePaths.map((path, index) => {
+    const nodeId = path.split(".")[0] ?? "";
+    const title = graph[nodeId]?._meta?.title ?? "";
+    const role = FIRST_FRAME_TITLE_RE.test(title)
+      ? "first_frame"
+      : LAST_FRAME_TITLE_RE.test(title)
+        ? "last_frame"
+        : "identity_ref";
+    return {
+      path,
+      field: `comfy_image_${index}`,
+      role,
+      required: role === "first_frame",
+    } satisfies ComfyImageSlot;
+  });
+  const hasFirst = slots.some((slot) => slot.role === "first_frame");
+  const hasLast = slots.some((slot) => slot.role === "last_frame");
+  return hasFirst && hasLast ? slots : undefined;
 }
 
 const SAMPLER_CLASSES = ["KSampler", "KSamplerAdvanced", "SamplerCustom", "SamplerCustomAdvanced"];
@@ -412,18 +455,27 @@ export function inputContractFromComfy(mapping: ComfyWorkflowMapping): InputCont
     // node, so the projector forwards the suppression prompt to runComfyJob.
     scalarFields: mapping.negativePromptPath ? { negative: "negative" } : {},
     slots: [
-      ...(capacity > 0
-        ? [
-            {
-              role: "identity_ref",
-              required: !adaptable,
-              min: adaptable ? 0 : capacity,
-              max: capacity,
-              field: "images",
-              as: "url_array",
-            },
-          ]
-        : []),
+      ...(mapping.imageSlots
+        ? mapping.imageSlots.map((slot) => ({
+            role: slot.role,
+            required: slot.required,
+            min: slot.required ? 1 : 0,
+            max: 1,
+            field: slot.field,
+            as: "url",
+          }))
+        : capacity > 0
+          ? [
+              {
+                role: "identity_ref",
+                required: !adaptable,
+                min: adaptable ? 0 : capacity,
+                max: capacity,
+                field: "images",
+                as: "url_array",
+              },
+            ]
+          : []),
       // Audio-driven (lipsync) is optional and engine-driven: a clip is sent
       // only when the request actually supplies one, rather than forcing a
       // fixed on/off.

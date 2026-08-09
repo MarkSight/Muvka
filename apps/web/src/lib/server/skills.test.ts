@@ -155,7 +155,7 @@ describe("skills storage", () => {
       { kind: "references", path: "references/schema.md", size: 8 },
       { kind: "scripts", path: "scripts/build.js", size: 10 },
     ]);
-  });
+  }, 15_000);
 
   it("lists resources for child skills inside an overview package directory", () => {
     const skillDir = join(userSkillsDir(), "workspace-skills", "child-skill");

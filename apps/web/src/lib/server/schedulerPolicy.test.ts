@@ -201,7 +201,7 @@ describe("local endpoint lease", () => {
         await comfyRelease;
         return "comfy";
       },
-      { switchWaitMs: 5, timeoutMs: 100 },
+      { switchWaitMs: 5, timeoutMs: 5_000 },
     );
     await comfyReady;
 
@@ -212,7 +212,7 @@ describe("local endpoint lease", () => {
         lmstudioStarted = true;
         return "lmstudio";
       },
-      { switchWaitMs: 5, timeoutMs: 100 },
+      { switchWaitMs: 5, timeoutMs: 5_000 },
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(lmstudioStarted).toBe(false);

@@ -297,7 +297,17 @@ async function runComfyJobInternal(
     throw new Error("Stored ComfyUI workflow is not valid JSON");
   }
   const mapping = analyzeComfyWorkflow(graph);
-  const projection = project(intent, inputContractFromComfy(mapping));
+  const projectedIntent = mapping.imageSlots
+    ? intent
+    : {
+        ...intent,
+        material: intent.material.map((item) =>
+          item.role === "first_frame" || item.role === "last_frame"
+            ? { ...item, role: "identity_ref" as const }
+            : item,
+        ),
+      };
+  const projection = project(projectedIntent, inputContractFromComfy(mapping));
   if (!projection.feasible) {
     const needed = mapping.imagePaths.length;
     const provided = intent.material.filter((m) => m.role === "identity_ref").length;
@@ -312,7 +322,11 @@ async function runComfyJobInternal(
     throw new Error(`This workflow still needs ${projection.gaps.join(", ")}.`);
   }
 
-  const localImages = (projection.payload.images as string[] | undefined) ?? [];
+  const localImages = mapping.imageSlots
+    ? mapping.imageSlots
+        .map((slot) => projection.payload[slot.field])
+        .filter((value): value is string => typeof value === "string" && value.length > 0)
+    : ((projection.payload.images as string[] | undefined) ?? []);
   const imageNames: string[] = [];
   for (const path of localImages) {
     imageNames.push(await uploadImage(baseUrl, path, signal));

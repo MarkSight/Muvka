@@ -3,7 +3,7 @@ import { PromoClipScriptSchema } from "../script.js";
 
 const shot = {
   shotSize: "medium",
-  cameraMovement: "slow push-in",
+  cameraMovement: "push_in",
   character: "the player character",
   scene: "the crystal arena",
   action: "activates the portal",
@@ -83,6 +83,21 @@ describe("PromoClipScriptSchema", () => {
       PromoClipScriptSchema.safeParse({
         ...validScript,
         overlayText: [{ text: { zh: "打开不可能" }, startSec: 10, endSec: 12.5 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects shot-size and camera values outside the shared video enums", () => {
+    expect(
+      PromoClipScriptSchema.safeParse({
+        ...validScript,
+        hook: { ...validScript.hook, shot: { ...shot, shotSize: "近景" } },
+      }).success,
+    ).toBe(false);
+    expect(
+      PromoClipScriptSchema.safeParse({
+        ...validScript,
+        hook: { ...validScript.hook, shot: { ...shot, cameraMovement: "slow push-in" } },
       }).success,
     ).toBe(false);
   });

@@ -90,6 +90,26 @@ const ltxWorkflowGraph: ComfyGraph = {
   },
 };
 
+const firstLastFrameGraph: ComfyGraph = {
+  "3": {
+    class_type: "LoadImage",
+    inputs: { image: "first.png" },
+    _meta: { title: "First Frame" },
+  },
+  "4": {
+    class_type: "LoadImage",
+    inputs: { image: "last.png" },
+    _meta: { title: "Last Frame" },
+  },
+  "5": {
+    class_type: "CLIPTextEncode",
+    inputs: { text: "old prompt" },
+    _meta: { title: "Positive Prompt" },
+  },
+  "6": { class_type: "SamplerCustom", inputs: { noise_seed: 7 } },
+  "7": { class_type: "SaveVideo", inputs: { video: ["6", 0] } },
+};
+
 describe("LTX-2.3 workflow registration contract", () => {
   it("detects the single reference, both prompt paths, output and indirect duration fallback", () => {
     const mapping = analyzeComfyWorkflow(ltxWorkflowGraph);
@@ -134,6 +154,61 @@ describe("LTX-2.3 workflow registration contract", () => {
       "LTX tier must be preview, master or vertical",
     );
     expect(() => parseLtxTierConfigRows("not-json")).toThrow("invalid LTX tier row 1");
+  });
+});
+
+describe("first/last-frame workflow role projection", () => {
+  it("detects titled frame slots without relying on workflow node ids", () => {
+    const mapping = analyzeComfyWorkflow(firstLastFrameGraph);
+    expect(mapping.imageSlots).toEqual([
+      {
+        path: "3.inputs.image",
+        field: "comfy_image_0",
+        role: "first_frame",
+        required: true,
+      },
+      {
+        path: "4.inputs.image",
+        field: "comfy_image_1",
+        role: "last_frame",
+        required: false,
+      },
+    ]);
+    expect(inputContractFromComfy(mapping).slots).toMatchObject([
+      { role: "first_frame", required: true, min: 1, max: 1 },
+      { role: "last_frame", required: false, min: 0, max: 1 },
+    ]);
+  });
+
+  it("projects first/last material by role and keeps the optional last-frame branch feasible", () => {
+    const contract = inputContractFromComfy(analyzeComfyWorkflow(firstLastFrameGraph));
+    const firstOnly = GenerationIntentSchema.parse({
+      modality: "video",
+      content: { text: "move forward" },
+      material: [{ role: "first_frame", value: "/first.png" }],
+    });
+    expect(project(firstOnly, contract)).toMatchObject({
+      feasible: true,
+      payload: { comfy_image_0: "/first.png" },
+    });
+
+    const both = GenerationIntentSchema.parse({
+      ...firstOnly,
+      material: [
+        { role: "last_frame", value: "/last.png" },
+        { role: "first_frame", value: "/first.png" },
+      ],
+    });
+    expect(project(both, contract).payload).toMatchObject({
+      comfy_image_0: "/first.png",
+      comfy_image_1: "/last.png",
+    });
+  });
+
+  it("does not reclassify an ordinary multi-image workflow from a partial title match", () => {
+    const partial = structuredClone(firstLastFrameGraph);
+    if (partial["4"]?._meta) partial["4"]._meta.title = "Reference Image";
+    expect(analyzeComfyWorkflow(partial).imageSlots).toBeUndefined();
   });
 });
 

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LlmCallInput, LlmClient, LlmResponse, LlmStreamHandlers } from "@markartland/agent";
@@ -24,6 +25,7 @@ import {
   storyboardAssets,
   storyboards,
   tasks,
+  toDataRef,
   videoCandidates,
   videoTrackReferences,
   videoTrackStoryboards,
@@ -31,6 +33,7 @@ import {
 } from "@markartland/db";
 import {
   BUILTIN_PROVIDERS,
+  LTX_ARTIFACT_NEGATIVE,
   buildVideoPrompt,
   createAsyncJobTransport,
   createTtsTransport,
@@ -136,6 +139,11 @@ import {
 import { selectChapterEventsInStoryOrder } from "./novelOrdering";
 import { providerPolicyFetch } from "./outboundPolicy";
 import {
+  decodePerShotPromptDocument,
+  encodePerShotPromptDocument,
+  pendingPromoShots,
+} from "./promoShotGeneration";
+import {
   autoEnqueueObjectPrompt,
   recordPromptGenerationFailure,
   runObjectPromptGeneration,
@@ -145,9 +153,10 @@ import {
   buildGenerationEnvelope,
   compileImageGenerationIntent,
 } from "./promptInjectionPolicy";
+import { summarizeVideoGenerationInput } from "./promptObservability";
 import { hydrateProviderConfig } from "./secrets";
 import { skillSource } from "./skills";
-import { storeBytes, storeRemoteAsset } from "./storage";
+import { storageRoot, storeBytes, storeRemoteAsset } from "./storage";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
@@ -333,11 +342,27 @@ export const DELIVERY_GATE_CHECK_IDS = [
 
 export type DeliveryGateCheckId = (typeof DELIVERY_GATE_CHECK_IDS)[number];
 export type DeliveryGateCheckStatus = "pass" | "fail" | "uncertain";
+export const DELIVERY_GATE_FAILURE_CLASSES = [
+  "identity_drift",
+  "morphing_artifact",
+  "text_overlay_detected",
+  "shot_boundary_incoherent",
+  "motion_instability",
+  "material_mismatch",
+] as const;
+export type DeliveryGateFailureClass = (typeof DELIVERY_GATE_FAILURE_CLASSES)[number];
 
 export interface DeliveryGateCheck {
   id: DeliveryGateCheckId;
   status: DeliveryGateCheckStatus;
   evidenceFrames: number[];
+  failureClass?: DeliveryGateFailureClass;
+  shotIndex?: number;
+  generationSummary?: {
+    workflowVersion?: string;
+    referenceCount: number;
+    styleFragmentPresent: boolean;
+  };
 }
 
 export interface DeliveryGateResult {
@@ -373,11 +398,13 @@ const CompositeTaskPayloadSchema = z.object({
       z.object({
         path: z.string().min(1),
         kind: z.enum(["cg", "gameplay", "card"]),
+        durationSec: z.number().positive().optional(),
       }),
     )
     .min(1),
   overlays: z.array(z.string().min(1)).default([]),
   outputPath: z.string().min(1),
+  transitionPreset: z.enum(["hard_cut", "match_cut", "crossfade"]).default("hard_cut"),
   candidateId: z.string().min(1).optional(),
 });
 
@@ -393,6 +420,7 @@ async function runVideoComposite(
       segments: payload.segments,
       overlays: payload.overlays,
       outputPath: payload.outputPath,
+      transitionPreset: payload.transitionPreset,
     }),
     {},
   );
@@ -428,6 +456,15 @@ const DeliveryGatePayloadSchema = z.object({
       id: z.enum(DELIVERY_GATE_CHECK_IDS),
       status: z.enum(["pass", "fail", "uncertain"]),
       evidenceFrames: z.array(z.number().int().nonnegative()).default([]),
+      failureClass: z.enum(DELIVERY_GATE_FAILURE_CLASSES).optional(),
+      shotIndex: z.number().int().nonnegative().optional(),
+      generationSummary: z
+        .object({
+          workflowVersion: z.string().min(1).optional(),
+          referenceCount: z.number().int().nonnegative(),
+          styleFragmentPresent: z.boolean(),
+        })
+        .optional(),
     }),
   ),
   promoPurpose: z.enum(["ua_creative", "social_short", "official_trailer"]).optional(),
@@ -2197,8 +2234,12 @@ async function dispatchVendorVideo(
 
   const values = intent.material.map((m) => m.value);
   const lastValue = values.length > 1 ? values[values.length - 1] : undefined;
-  const firstFrame = values[0] ? await imageToInlineUrl(values[0]) : undefined;
-  const lastFrame = lastValue ? await imageToInlineUrl(lastValue) : undefined;
+  const firstValue =
+    intent.material.find((item) => item.role === "first_frame")?.value ?? values[0];
+  const explicitLast = intent.material.find((item) => item.role === "last_frame")?.value;
+  const firstFrame = firstValue ? await imageToInlineUrl(firstValue) : undefined;
+  const lastFrame = explicitLast ?? lastValue;
+  const inlinedLastFrame = lastFrame ? await imageToInlineUrl(lastFrame) : undefined;
 
   // D-020: a negative prompt embedded in the free-text field (joinNegativeSegment)
   // is split back out here so the sent prompt stays clean. The embedded value
@@ -2215,7 +2256,7 @@ async function dispatchVendorVideo(
     // the capability — otherwise the user's input would be silently dropped.
     ...(model.supportsNegativePrompt && negativeText ? { negativePrompt: negativeText } : {}),
     firstFrame,
-    lastFrame,
+    lastFrame: inlinedLastFrame,
     durationSec: intent.durationSec ?? model.durations[0] ?? 5,
     resolution: intent.resolution ?? model.resolutions[0] ?? DEFAULT_RESOLUTION,
     aspect: intent.aspect ?? DEFAULT_VIDEO_RATIO,
@@ -2256,7 +2297,20 @@ async function dispatchJob(
         )
       : await submitAndPoll(
           resolved,
-          buildJobPayload(resolved, kind, providerIntent),
+          buildJobPayload(
+            resolved,
+            kind,
+            kind === "video"
+              ? {
+                  ...providerIntent,
+                  material: providerIntent.material.map((item) =>
+                    item.role === "first_frame" || item.role === "last_frame"
+                      ? { ...item, role: "identity_ref" as const }
+                      : item,
+                  ),
+                }
+              : providerIntent,
+          ),
           signal,
           onProviderSubmitted,
         );
@@ -2593,85 +2647,202 @@ async function runVideoGeneration(
     trackId,
     "start",
   );
-
-  const candidateId = newId("cnd");
-  createVideoGenerationCandidate(db, {
-    id: candidateId,
-    trackId,
-    projectId: task.projectId,
-    taskId: task.id,
-    durationSec: track.durationSec,
-  });
-
+  let candidateId: string | null = null;
   try {
     const resolved = resolveJobProvider(db, "video", task.model ?? track.model);
     const modelRef = task.model ?? track.model ?? resolved.modelName;
-    const inputFingerprint = videoTrackInputFingerprint({
-      prompt: track.prompt,
-      durationSec: track.durationSec,
-      model: modelRef,
-    });
+    const selectedVideoModel = resolved.def.models.find(
+      (model) => model.kind === "video" && model.modelName === resolved.modelName,
+    );
+    const promptFormat =
+      selectedVideoModel && "promptFormat" in selectedVideoModel
+        ? selectedVideoModel.promptFormat
+        : null;
+    const shotPlan = decodePerShotPromptDocument(track.prompt, track.durationSec);
+    const succeededCandidates = db
+      .select({ id: videoCandidates.id, filePath: videoCandidates.filePath })
+      .from(videoCandidates)
+      .where(
+        and(
+          eq(videoCandidates.taskId, task.id),
+          eq(videoCandidates.trackId, trackId),
+          eq(videoCandidates.state, "succeeded"),
+        ),
+      )
+      .orderBy(asc(videoCandidates.createdAt))
+      .all();
+    const pendingShots = pendingPromoShots(shotPlan, succeededCandidates.length);
     // Normalized track references first (ordered, deduplicated); legacy
     // direct keyframe fields only when no references exist yet.
-    let images = resolveTrackReferenceImages(db, task.projectId, trackId);
-    if (images.length === 0) {
-      images = [track.storyboardImagePath, track.lastFrameImagePath].filter(
-        (p): p is string => !!p,
-      );
+    let referenceMaterials = resolveTrackReferenceMaterials(db, task.projectId, trackId);
+    if (referenceMaterials.length === 0) {
+      referenceMaterials = [
+        track.storyboardImagePath
+          ? { role: "first_frame" as const, value: track.storyboardImagePath }
+          : null,
+        track.lastFrameImagePath
+          ? { role: "last_frame" as const, value: track.lastFrameImagePath }
+          : null,
+      ].filter((item): item is NonNullable<typeof item> => item !== null);
     }
+    }
+    const shotFrames = resolveTrackShotFrames(db, trackId);
+    const identityMaterials = referenceMaterials.filter((item) => item.role === "identity_ref");
     const envelope = buildGenerationEnvelope(db, task.projectId, "video");
-    const intent = GenerationIntentSchema.parse({
-      modality: "video",
-      content: { text: track.prompt, negative: envelope.negativeStyle ?? "" },
-      material: images.map((value) => ({ role: "identity_ref", value })),
-      durationSec: track.durationSec > 0 ? track.durationSec : null,
-      aspect: envelope.aspect,
-      resolution: envelope.resolution,
-    });
-    let remoteSubmitted = false;
-    const resultUrl = await dispatchJob(db, resolved, "video", intent, signal, (remoteJobId) => {
-      remoteSubmitted = true;
-      markVideoRemoteSubmitted(db, {
-        candidateId,
+    const activeStyleFragment = directorStyleFragment(db, task.projectId);
+    let selectedCandidateId = succeededCandidates.at(-1)?.id ?? track.selectedCandidateId;
+    for (const shot of pendingShots) {
+      if (signal?.aborted) throw new Error("cancelled");
+      candidateId = newId("cnd");
+      createVideoGenerationCandidate(db, {
+        id: candidateId,
+        trackId,
+        projectId: task.projectId,
         taskId: task.id,
-        providerId: resolved.def.id,
-        model: modelRef,
-        remoteJobId,
-        inputFingerprint,
+        durationSec: shot.durationSec,
       });
-      onProviderSubmitted?.(remoteJobId);
-    });
-
-    completeVideoCandidate(db, candidateId, { filePath: resultUrl, remoteSubmitted });
+      const firstFrame = shotFrames[shot.index];
+      const nextFrame = shotFrames[shot.index + 1];
+      const shotMaterials =
+        shotPlan.length === 1
+          ? referenceMaterials
+          : [
+              ...(firstFrame ? [{ role: "first_frame" as const, value: firstFrame }] : []),
+              ...(nextFrame ? [{ role: "last_frame" as const, value: nextFrame }] : []),
+              ...identityMaterials,
+            ];
+      const intent = GenerationIntentSchema.parse({
+        modality: "video",
+        content: {
+          text: shot.prompt,
+          negative: [
+            envelope.negativeStyle ?? "",
+            promptFormat === "ltx_paragraph" ? LTX_ARTIFACT_NEGATIVE.join(", ") : "",
+          ]
+            .filter(Boolean)
+            .join(", "),
+        },
+        material: shotMaterials,
+        durationSec: shot.durationSec,
+        aspect: envelope.aspect,
+        resolution: envelope.resolution,
+      });
+      auditOwner.event("provider_reference", {
+        phase: "video_generation_input",
+        shotIndex: shot.index,
+        model: modelRef,
+        summary: summarizeVideoGenerationInput({
+          prompt: shot.prompt,
+          styleFragment: activeStyleFragment,
+          identityLockPresent: Boolean(activeStyleFragment),
+          referenceRoles: shotMaterials.map((item) => item.role),
+          workflowCapacity:
+            selectedVideoModel && "maxReferenceImages" in selectedVideoModel
+              ? selectedVideoModel.maxReferenceImages
+              : null,
+        }),
+      });
+      const inputFingerprint = videoTrackInputFingerprint({
+        prompt: shot.prompt,
+        durationSec: shot.durationSec,
+        model: modelRef,
+      });
+      let remoteSubmitted = false;
+      const resultUrl = await dispatchJob(db, resolved, "video", intent, signal, (remoteJobId) => {
+        remoteSubmitted = true;
+        if (!candidateId) throw new Error("video_candidate_missing");
+        markVideoRemoteSubmitted(db, {
+          candidateId,
+          taskId: task.id,
+          providerId: resolved.def.id,
+          model: modelRef,
+          remoteJobId,
+          inputFingerprint,
+        });
+        onProviderSubmitted?.(remoteJobId);
+      });
+      completeVideoCandidate(db, candidateId, { filePath: resultUrl, remoteSubmitted });
+      selectedCandidateId = candidateId;
+      recordUnitUsage(db, {
+        projectId: task.projectId,
+        source: `task:${task.type}`,
+        serviceKind: "video",
+        providerId: resolved.def.id,
+        model: resolved.modelName,
+        units: shot.durationSec,
+      });
+    }
+    if (shotPlan.length > 1) {
+      const shotCandidates = db
+        .select({ id: videoCandidates.id, filePath: videoCandidates.filePath })
+        .from(videoCandidates)
+        .where(
+          and(
+            eq(videoCandidates.taskId, task.id),
+            eq(videoCandidates.trackId, trackId),
+            eq(videoCandidates.state, "succeeded"),
+          ),
+        )
+        .orderBy(asc(videoCandidates.createdAt))
+        .all()
+        .slice(0, shotPlan.length);
+      if (
+        shotCandidates.length !== shotPlan.length ||
+        shotCandidates.some((row) => !row.filePath)
+      ) {
+        throw new Error("promo_shot_candidates_incomplete");
+      }
+      const outputDirectory = join(storageRoot(db), "videos");
+      mkdirSync(outputDirectory, { recursive: true, mode: 0o700 });
+      const outputPath = join(outputDirectory, `${newId("promo")}.mp4`);
+      candidateId = newId("cnd");
+      createVideoGenerationCandidate(db, {
+        id: candidateId,
+        trackId,
+        projectId: task.projectId,
+        taskId: `${task.id}:composite`,
+        durationSec: shotPlan.reduce((sum, shot) => sum + shot.durationSec, 0),
+      });
+      await runFfmpeg(
+        buildCompositeFfmpegArgs({
+          segments: shotCandidates.map((row) => ({
+            path: materializeForProvider(row.filePath ?? ""),
+            kind: "cg" as const,
+          })),
+          outputPath,
+          transitionPreset: "hard_cut",
+        }),
+        {},
+      );
+      completeVideoCandidate(db, candidateId, {
+        filePath: toDataRef(outputPath),
+        remoteSubmitted: false,
+      });
+      selectedCandidateId = candidateId;
+    }
     transitionTrackGeneration(
       db,
       { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
       trackId,
       "succeed",
-      { selectedCandidateId: track.selectedCandidateId ?? candidateId },
+      { selectedCandidateId },
     );
-    recordUnitUsage(db, {
-      projectId: task.projectId,
-      source: `task:${task.type}`,
-      serviceKind: "video",
-      providerId: resolved.def.id,
-      model: resolved.modelName,
-      units: track.durationSec,
-    });
   } catch (err) {
-    const currentCandidate = db
-      .select({ remoteJobId: videoCandidates.remoteJobId })
-      .from(videoCandidates)
-      .where(eq(videoCandidates.id, candidateId))
-      .get();
+    const currentCandidate = candidateId
+      ? db
+          .select({ remoteJobId: videoCandidates.remoteJobId })
+          .from(videoCandidates)
+          .where(eq(videoCandidates.id, candidateId))
+          .get()
+      : null;
     if (signal?.aborted) {
-      if (currentCandidate?.remoteJobId) {
+      if (candidateId && currentCandidate?.remoteJobId) {
         markVideoRemoteAwaitingRecovery(db, {
           candidateId,
           state: "abandoned_pending",
           reason: "Local task was cancelled after the remote API accepted the video job.",
         });
-      } else {
+      } else if (candidateId) {
         discardVideoCandidate(db, candidateId);
       }
       transitionTrackGeneration(
@@ -2683,13 +2854,13 @@ async function runVideoGeneration(
       throw err;
     }
     const reason = err instanceof Error ? err.message : String(err);
-    if (currentCandidate?.remoteJobId && /timed out/i.test(reason)) {
+    if (candidateId && currentCandidate?.remoteJobId && /timed out/i.test(reason)) {
       markVideoRemoteAwaitingRecovery(db, {
         candidateId,
         state: "remote_pending",
         reason,
       });
-    } else {
+    } else if (candidateId) {
       failVideoCandidate(db, candidateId, reason);
     }
     transitionTrackGeneration(
@@ -2793,6 +2964,24 @@ async function runVideoLipsync(
   });
 }
 
+function resolveTrackShotFrames(db: MarkArtLandDb, trackId: string): Array<string | null> {
+  const memberIds = db
+    .select({ storyboardId: videoTrackStoryboards.storyboardId })
+    .from(videoTrackStoryboards)
+    .where(eq(videoTrackStoryboards.videoTrackId, trackId))
+    .orderBy(asc(videoTrackStoryboards.order))
+    .all()
+    .map((row) => row.storyboardId);
+  return memberIds.map(
+    (id) =>
+      db
+        .select({ imagePath: storyboards.imagePath })
+        .from(storyboards)
+        .where(eq(storyboards.id, id))
+        .get()?.imagePath ?? null,
+  );
+}
+
 /**
  * Resolve a track's normalized media references to image file paths, in
  * reference order: storyboard images via the storyboard row, asset and
@@ -2804,6 +2993,14 @@ function resolveTrackReferenceImages(
   projectId: string,
   trackId: string,
 ): string[] {
+  return resolveTrackReferenceMaterials(db, projectId, trackId).map((item) => item.value);
+}
+
+function resolveTrackReferenceMaterials(
+  db: MarkArtLandDb,
+  projectId: string,
+  trackId: string,
+): Array<{ role: "first_frame" | "last_frame" | "identity_ref"; value: string }> {
   const refs = db
     .select()
     .from(videoTrackReferences)
@@ -2815,7 +3012,10 @@ function resolveTrackReferenceImages(
     )
     .orderBy(asc(videoTrackReferences.order))
     .all();
-  const images: string[] = [];
+  const images: Array<{
+    role: "first_frame" | "last_frame" | "identity_ref";
+    value: string;
+  }> = [];
   for (const ref of refs) {
     let path: string | null | undefined;
     switch (ref.sourceKind) {
@@ -2850,7 +3050,15 @@ function resolveTrackReferenceImages(
       default:
         break;
     }
-    if (path && !images.includes(path)) images.push(path);
+    if (path && !images.some((item) => item.value === path)) {
+      const role =
+        ref.role === "first_frame"
+          ? "first_frame"
+          : ref.role === "last_frame"
+            ? "last_frame"
+            : "identity_ref";
+      images.push({ role, value: path });
+    }
   }
   return images;
 }
@@ -3082,11 +3290,7 @@ async function buildTrackVideoPrompt(
       lastFramePath,
       referenceImagePaths,
     });
-    segments.push(
-      rows.length > 1
-        ? `[Shot ${segments.length + 1}, ${row.durationSec}s] ${built.prompt}`
-        : built.prompt,
-    );
+    segments.push(built.prompt);
   }
 
   // Layer 1: LLM narrative synthesis — give the video the plot the storyboard
@@ -3103,9 +3307,13 @@ async function buildTrackVideoPrompt(
           totalDurationSec: durationSec,
         })
       : null;
-  const prompt = [narrative ? `Story: ${narrative}` : "", segments.join("\n")]
-    .filter(Boolean)
-    .join("\n\n");
+  const prompt = encodePerShotPromptDocument({
+    narrative,
+    shots: segments.map((segment, index) => ({
+      durationSec: rows[index]?.durationSec || durationSec,
+      prompt: segment,
+    })),
+  });
 
   if (reviewMode) return prompt;
 

@@ -1,8 +1,12 @@
-import { type VideoDesc, VideoPromptFormat } from "@markartland/shared";
+import { CameraMovement, ShotSize, type VideoDesc, VideoPromptFormat } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import { ProviderRegistry } from "../registry.js";
-import { buildVideoPrompt, registerVideoPromptRenderer } from "../videoPrompt.js";
+import {
+  buildVideoPrompt,
+  ltxPromptWordBudget,
+  registerVideoPromptRenderer,
+} from "../videoPrompt.js";
 import { matchVoice } from "../voiceMatch.js";
 
 const desc: VideoDesc = {
@@ -58,26 +62,78 @@ describe("buildVideoPrompt", () => {
     }
   });
 
-  it("ltx_paragraph stays a short present-tense paragraph with motion and synced audio cues", () => {
+  it("regression: ltx_paragraph preserves identity/style in one action-first paragraph", () => {
     const built = buildVideoPrompt("ltx_paragraph", {
       ...base,
       styleFragment: "cinematic fantasy style",
       firstFramePath: "/img/kf1.png",
+      supportsAudio: true,
     });
-    const sentences = built.prompt.match(/[^.!?]+[.!?]+/g) ?? [];
-
     expect(built.images).toEqual(["/img/kf1.png"]);
-    expect(sentences.length).toBeGreaterThanOrEqual(4);
-    expect(sentences.length).toBeLessThanOrEqual(8);
+    expect(built.prompt).toMatch(/^Lin Yan immediately/);
+    expect(built.prompt).toContain("cinematic fantasy style");
+    expect(built.prompt).not.toMatch(/IDENTITY AND STYLE|SCENE AND SUBJECT|NEGATIVE/);
     expect(built.prompt).toContain("slow dolly in");
     expect(built.prompt).toContain('"You came."');
     expect(built.prompt).toContain("rain");
     expect(built.prompt).toContain("soft volume");
-    expect(built.prompt).not.toMatch(
-      /cinematic|display(?:ed)? text|title card|game logo|watermark/i,
-    );
+    expect(built.negativePrompt).toContain("morphing");
+    expect(built.negativePrompt).toContain("temporal artifacts");
     expect(built.prompt).not.toMatch(/\b(?:sad|confused|angry)\b/i);
-    expect(built.prompt).not.toContain("\n");
+  });
+
+  it("keeps the identity lock when scene detail exceeds its layered budget", () => {
+    const identity = "hero identity lock silver hair amber eyes scarred left cheek";
+    const built = buildVideoPrompt("ltx_paragraph", {
+      ...base,
+      styleFragment: identity,
+      desc: {
+        ...desc,
+        scene: "ornate background detail ".repeat(80),
+        lighting: "volumetric lighting detail ".repeat(80),
+      },
+    });
+
+    expect(built.prompt).toContain(identity);
+    expect(built.prompt).not.toContain("volumetric lighting detail");
+    expect(built.prompt.split(/\s+/).length).toBeLessThanOrEqual(130);
+  });
+
+  it("merges and deduplicates caller negatives with stable LTX artifact negatives", () => {
+    const built = buildVideoPrompt("ltx_paragraph", {
+      ...base,
+      negative: "flicker, readable text, flicker",
+    });
+    const negative = built.negativePrompt ?? "";
+    expect(negative).toContain("readable text");
+    expect(negative.match(/flicker/g)).toHaveLength(1);
+    expect(negative).toContain("teleport");
+  });
+
+  it("scales the LTX budget with duration and omits unsupported audio", () => {
+    expect([5, 8, 10].map(ltxPromptWordBudget)).toEqual([130, 160, 180]);
+    const built = buildVideoPrompt("ltx_paragraph", base);
+    expect(built.prompt).not.toContain("audio carries");
+    expect(built.prompt).not.toContain('"You came."');
+  });
+
+  it("maps every shared shot-size and camera enum without a silent default", () => {
+    for (const shotSize of ShotSize.options) {
+      const built = buildVideoPrompt("ltx_paragraph", {
+        ...base,
+        desc: { ...desc, shotSize },
+      });
+      expect(built.prompt).not.toContain("undefined");
+      expect(built.prompt).toContain("shows");
+    }
+    for (const cameraMovement of CameraMovement.options) {
+      const built = buildVideoPrompt("ltx_paragraph", {
+        ...base,
+        desc: { ...desc, cameraMovement },
+      });
+      expect(built.prompt).not.toContain("undefined");
+      expect(built.prompt).toContain("The camera");
+    }
   });
 
   it("minimax_h3_reference emits ordered roles, timecodes, audio, and negatives", () => {

@@ -145,6 +145,11 @@ export type GamePromoPromptAssemblyInput = {
   engineDialect: string;
 };
 
+export type GamePromoPromptAssemblyResult = {
+  text: string;
+  degradedCards: string[];
+};
+
 function nonEmptyPromoStrings(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
@@ -186,8 +191,29 @@ function promoFeatureCard(input: PromoFeatureCardInput): AssetFeatureCard {
   return input.card ?? fallbackPromoFeatureCard(input);
 }
 
+type PromoFeatureCardDegradation = {
+  source: AssetFeatureCard["source"];
+  confidence: AssetFeatureCard["confidence"];
+  cardMissing: boolean;
+};
+
+function promoFeatureCardDegradation(
+  input: PromoFeatureCardInput,
+): PromoFeatureCardDegradation | null {
+  if (input.card?.source === "vision" && input.card.confidence === "high") return null;
+  return {
+    source: input.card?.source ?? "text_fallback",
+    confidence: input.card?.confidence ?? "low",
+    cardMissing: input.card === null,
+  };
+}
+
 function promoFeatureCardMarker(input: PromoFeatureCardInput): string {
-  return input.card ? "" : '降级标记 source:"text_fallback" confidence:"low" card_missing:true';
+  const degradation = promoFeatureCardDegradation(input);
+  if (!degradation) return "";
+  return `降级标记 source:"${degradation.source}" confidence:"${degradation.confidence}"${
+    degradation.cardMissing ? " card_missing:true" : ""
+  } feature_card_degraded:true`;
 }
 
 function promoMakeupLock(card: AssetFeatureCard): Record<string, unknown> {
@@ -223,14 +249,28 @@ function renderPromoSceneCard(input: PromoFeatureCardInput): string {
  * Stable game-promo prompt contract. The card locks are rendered independently
  * from world/style prose so repeated use of one card remains byte-identical.
  */
-export function buildGamePromoPromptAssembly(input: GamePromoPromptAssemblyInput): string {
+export function buildGamePromoPromptAssemblyResult(
+  input: GamePromoPromptAssemblyInput,
+): GamePromoPromptAssemblyResult {
   const anchors = uniquePromoStrings(input.worldVisualAnchors);
   const lead = input.leadCharacters.map((item) => renderPromoCharacterCard(item, "主角"));
   const supporting = input.supportingCharacters.map((item) =>
     renderPromoCharacterCard(item, "配角"),
   );
   const scenes = input.sceneFeatureCards.map(renderPromoSceneCard);
-  return [
+  const allCards = [
+    ...input.leadCharacters,
+    ...input.supportingCharacters,
+    ...input.sceneFeatureCards,
+  ];
+  const degradedCards = [
+    ...new Set(
+      allCards
+        .filter((item) => promoFeatureCardDegradation(item) !== null)
+        .map((item) => item.assetId),
+    ),
+  ];
+  const text = [
     `世界观视觉锚点：${anchors.length ? anchors.join("；") : "世界观视觉锚点缺失"}`,
     `叙事风格包：${input.narrativeStylePack.trim() || "叙事风格包缺失"}`,
     "主角优先角色特征卡：",
@@ -244,6 +284,11 @@ export function buildGamePromoPromptAssembly(input: GamePromoPromptAssemblyInput
     `引擎方言：${input.engineDialect.trim() || "引擎方言未指定"}`,
     "确定性拼装完成；仅允许一次模型润色。润色不得新增角色或场景，不得改写角色身份描述锁、定妆位锁、画幅约束或引擎方言。",
   ].join("\n");
+  return { text, degradedCards };
+}
+
+export function buildGamePromoPromptAssembly(input: GamePromoPromptAssemblyInput): string {
+  return buildGamePromoPromptAssemblyResult(input).text;
 }
 
 function promoWorkspaceRow(db: MarkArtLandDb, projectId: string, kind: string) {
