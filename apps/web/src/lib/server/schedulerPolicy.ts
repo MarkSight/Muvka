@@ -118,6 +118,7 @@ class LocalEndpointLease {
         this.activeKind === null && this.lastKind !== kind
           ? Math.max(0, this.switchReadyAt - Date.now())
           : remaining;
+      if (switchRemaining === 0) continue;
       await this.waitForChange(Math.min(remaining, switchRemaining || remaining));
     }
 
