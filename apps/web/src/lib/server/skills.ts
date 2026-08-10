@@ -321,7 +321,10 @@ function ensureUserSkillShadow(name: string): void {
   if (!SKILL_NAME_RE.test(name)) throw new Error(`Invalid skill name: ${name}`);
   const userDir = join(userSkillsDir(), name);
   if (existsSync(join(userDir, "SKILL.md"))) return;
-  const source = createValidatedSkillSource(skillDiscoveryRoots()).find(name);
+  // Reuse the current source instead of rebuilding the entire validated skill
+  // catalog for every resource write. The source is already keyed by the
+  // current discovery roots and is reloaded after the write below.
+  const source = skillSource().find(name);
   if (source && source.rootDir !== userDir) {
     mkdirSync(dirname(userDir), { recursive: true });
     cpSync(source.rootDir, userDir, { recursive: true, errorOnExist: false });
@@ -340,7 +343,7 @@ function atomicWriteText(path: string, content: string): void {
 }
 
 function skillRootDirForName(name: string): string {
-  const source = createValidatedSkillSource(skillDiscoveryRoots());
+  const source = skillSource();
   return source.find(name)?.rootDir ?? join(userSkillsDir(), name);
 }
 
