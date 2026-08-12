@@ -25,6 +25,7 @@ export function selectChapterEventsInStoryOrder(
       chapterId: chapterEvents.chapterId,
       order: chapterEvents.order,
       chapterTitle: chapterEvents.chapterTitle,
+      chapterContent: chapters.content,
       characters: chapterEvents.characters,
       coreEvent: chapterEvents.coreEvent,
       mainPlotRelevance: chapterEvents.mainPlotRelevance,
@@ -33,6 +34,11 @@ export function selectChapterEventsInStoryOrder(
       emotionalIntensity: chapterEvents.emotionalIntensity,
       adaptationValue: chapterEvents.adaptationValue,
       notes: chapterEvents.notes,
+      sourceStart: chapterEvents.sourceStart,
+      sourceEnd: chapterEvents.sourceEnd,
+      sourceQuote: chapterEvents.sourceQuote,
+      confirmState: chapterEvents.confirmState,
+      confirmedAt: chapterEvents.confirmedAt,
       chapterIndex: chapters.index,
       eventIndex: chapterEvents.order,
     })
@@ -204,6 +210,11 @@ function eventValues(
     emotionalIntensity: Number(event.emotionalIntensity ?? 0),
     adaptationValue: Number(event.adaptationValue ?? 0),
     notes: String(event.notes ?? ""),
+    sourceStart: event.sourceStart ?? null,
+    sourceEnd: event.sourceEnd ?? null,
+    sourceQuote: String(event.sourceQuote ?? ""),
+    confirmState: "pending",
+    confirmedAt: null,
   };
 }
 

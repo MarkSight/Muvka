@@ -20,6 +20,7 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
   reconcileLegacyMigrations(db, folder);
   ensureLegacyBaselineTables(db, folder);
   migrate(db, { migrationsFolder: folder });
+  ensureChapterEventSourceAnchorSchema(db);
   const promoMigration = join(folder, "0001_promo_pipeline.sql");
   const promoApplied = existsSync(promoMigration)
     ? Boolean(
@@ -87,6 +88,30 @@ export function ensurePerformanceIndexes(db: MarkArtLandDb): void {
     CREATE INDEX IF NOT EXISTS tasks_state_created_idx ON tasks(state, created_at);
     CREATE INDEX IF NOT EXISTS candidates_state_recover_idx ON video_candidates(state, recover_after);
   `);
+}
+
+/**
+ * Add the editor/Agent event source anchor columns to databases created before
+ * the chapter event contract existed. The additions are nullable or have the
+ * contract's safe defaults so existing rows remain pending and reviewable.
+ */
+export function ensureChapterEventSourceAnchorSchema(db: MarkArtLandDb): void {
+  if (!tableExists(db, "chapter_events")) return;
+
+  const columns = [
+    ["source_start", "ALTER TABLE chapter_events ADD COLUMN source_start INTEGER"],
+    ["source_end", "ALTER TABLE chapter_events ADD COLUMN source_end INTEGER"],
+    ["source_quote", "ALTER TABLE chapter_events ADD COLUMN source_quote TEXT NOT NULL DEFAULT ''"],
+    [
+      "confirm_state",
+      "ALTER TABLE chapter_events ADD COLUMN confirm_state TEXT NOT NULL DEFAULT 'pending'",
+    ],
+    ["confirmed_at", "ALTER TABLE chapter_events ADD COLUMN confirmed_at INTEGER"],
+  ] as const;
+
+  for (const [column, statement] of columns) {
+    if (!columnExists(db, "chapter_events", column)) db.$client.exec(statement);
+  }
 }
 
 /**

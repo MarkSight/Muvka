@@ -2,8 +2,9 @@
 
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
+import { resolveMentionFeedback } from "@/lib/mentionResolutionFeedback";
 import { useQuery } from "@tanstack/react-query";
-import type { KeyboardEvent, ReactNode, UIEvent } from "react";
+import type { KeyboardEvent, ReactNode, SyntheticEvent, UIEvent } from "react";
 import { useMemo, useRef, useState } from "react";
 
 interface MentionAsset {
@@ -53,6 +54,8 @@ export function MentionTextarea({
   className,
   placeholder,
   onKeyDown,
+  onSelect,
+  onKeyUp,
 }: {
   projectId: string;
   value: string;
@@ -60,6 +63,8 @@ export function MentionTextarea({
   className?: string;
   placeholder?: string;
   onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onSelect?: (event: SyntheticEvent<HTMLTextAreaElement>) => void;
+  onKeyUp?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -76,6 +81,20 @@ export function MentionTextarea({
       .filter((asset) => asset.name.toLowerCase().includes(q))
       .slice(0, 8);
   }, [assets.data, mentionQuery]);
+  const feedback = useMemo(
+    () =>
+      assets.data
+        ? resolveMentionFeedback(
+            value,
+            assets.data.assets.map((asset) => ({
+              id: asset.id,
+              name: asset.name,
+              aliases: [],
+            })),
+          )
+        : { recognized: [], unrecognized: [] },
+    [assets.data, value],
+  );
 
   function handleChange(next: string, caret: number) {
     onChange(next);
@@ -152,9 +171,31 @@ export function MentionTextarea({
           value={value}
           onChange={(event) => handleChange(event.target.value, event.target.selectionStart)}
           onKeyDown={onKeyDown}
+          onSelect={onSelect}
+          onKeyUp={onKeyUp}
           onScroll={syncScroll}
         />
       </div>
+      {(feedback.recognized.length > 0 || feedback.unrecognized.length > 0) && (
+        <div className="mt-1 flex flex-wrap gap-1" aria-live="polite">
+          {feedback.recognized.map((mention) => (
+            <span
+              key={`${mention.start}:${mention.end}`}
+              className="chip bg-emerald-400/10 text-emerald-200"
+            >
+              {t.mentionResolved}: {mention.label}
+            </span>
+          ))}
+          {feedback.unrecognized.map((mention) => (
+            <span
+              key={`${mention.start}:${mention.end}`}
+              className="chip bg-amber-400/10 text-amber-200"
+            >
+              {t.mentionUnresolved}: {mention.text}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

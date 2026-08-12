@@ -33,6 +33,107 @@ type ChapterInput = Partial<typeof chapters.$inferInsert> & {
   title: string;
 };
 
+export type ChapterEventPatchInput = {
+  action: "confirm" | "reject" | "unreject" | "edit";
+  characters?: string[];
+  coreEvent?: string;
+  mainPlotRelevance?: number;
+  informationDensity?: number;
+  estimatedDurationSec?: number;
+  emotionalIntensity?: number;
+  adaptationValue?: number;
+  notes?: string;
+};
+
+export function applyEventPatch(
+  current: Pick<typeof chapterEvents.$inferSelect, "confirmState" | "confirmedAt">,
+  input: ChapterEventPatchInput,
+  timestamp: number,
+) {
+  const { action, ...changes } = input;
+  const confirmedAt = current.confirmedAt ?? timestamp;
+  if (action === "confirm") return { confirmState: "confirmed", confirmedAt } as const;
+  if (action === "reject") return { confirmState: "rejected" } as const;
+  if (action === "unreject") return { confirmState: "pending", confirmedAt: null } as const;
+  const editable = Object.fromEntries(
+    Object.entries(changes).filter(([, value]) => value !== undefined),
+  ) as Partial<typeof chapterEvents.$inferInsert>;
+  return { ...editable, confirmState: "edited", confirmedAt };
+}
+
+export function patchChapterEvent(
+  db: MarkArtLandDb,
+  projectId: string,
+  eventId: string,
+  input: ChapterEventPatchInput,
+  timestamp: number,
+) {
+  const current = db
+    .select()
+    .from(chapterEvents)
+    .where(and(eq(chapterEvents.id, eventId), eq(chapterEvents.projectId, projectId)))
+    .get();
+  if (!current) return null;
+
+  db.update(chapterEvents)
+    .set(applyEventPatch(current, input, timestamp))
+    .where(and(eq(chapterEvents.id, eventId), eq(chapterEvents.projectId, projectId)))
+    .run();
+  return db.select().from(chapterEvents).where(eq(chapterEvents.id, eventId)).get();
+}
+
+export function reorderNovelChapters(
+  db: MarkArtLandDb,
+  projectId: string,
+  orderedChapterIds: string[],
+): string[] {
+  return db.transaction((tx) => {
+    const projectChapters = tx
+      .select({ id: chapters.id, novelId: chapters.novelId })
+      .from(chapters)
+      .where(eq(chapters.projectId, projectId))
+      .all();
+
+    if (orderedChapterIds.length === 0) {
+      if (projectChapters.length !== 0) throw new Error("count_mismatch");
+      return [];
+    }
+
+    const byId = new Map(projectChapters.map((chapter) => [chapter.id, chapter]));
+    if (orderedChapterIds.some((id) => !byId.has(id))) throw new Error("unknown_chapter");
+
+    const firstChapterId = orderedChapterIds[0];
+    if (!firstChapterId) throw new Error("count_mismatch");
+    const novelId = byId.get(firstChapterId)?.novelId;
+    if (!novelId || orderedChapterIds.some((id) => byId.get(id)?.novelId !== novelId)) {
+      throw new Error("unknown_chapter");
+    }
+
+    const novelChapters = projectChapters.filter((chapter) => chapter.novelId === novelId);
+    if (
+      orderedChapterIds.length !== novelChapters.length ||
+      new Set(orderedChapterIds).size !== novelChapters.length
+    ) {
+      throw new Error("count_mismatch");
+    }
+
+    novelChapters.forEach((chapter, position) => {
+      tx.update(chapters)
+        .set({ index: -(position + 1) })
+        .where(and(eq(chapters.id, chapter.id), eq(chapters.novelId, novelId)))
+        .run();
+    });
+    orderedChapterIds.forEach((id, position) => {
+      tx.update(chapters)
+        .set({ index: position })
+        .where(and(eq(chapters.id, id), eq(chapters.novelId, novelId)))
+        .run();
+    });
+
+    return orderedChapterIds;
+  });
+}
+
 function projectIdFrom(context: OperationContext): string | null {
   return context.projectId?.trim() || null;
 }

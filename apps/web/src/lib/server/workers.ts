@@ -671,6 +671,8 @@ Rules:
 {
   "characters": string[],          // characters appearing in the event
   "coreEvent": string,             // one-sentence core event description
+  "sourceStart": number,           // inclusive character offset in the chapter text
+  "sourceEnd": number,             // exclusive character offset in the chapter text
   "mainPlotRelevance": number,     // 0-10, tie-in to the main plot line
   "informationDensity": number,    // 0-10, plot/character/suspense info density
   "estimatedDurationSec": number,  // integer seconds of screen time
@@ -777,6 +779,7 @@ async function runChapterEventExtraction(
         emotionalIntensity: clampScore(event.emotionalIntensity),
         adaptationValue: clampScore(event.adaptationValue),
         notes: String(event.notes ?? ""),
+        ...sourceAnchorForEvent(chapter.content, event),
       })),
     );
 
@@ -798,6 +801,32 @@ async function runChapterEventExtraction(
     generationStream.fail(task.projectId, streamKey, reason);
     throw err; // task center owns retry/failed bookkeeping
   }
+}
+
+function sourceAnchorForEvent(
+  content: string,
+  event: Record<string, unknown>,
+): {
+  sourceStart: number | null;
+  sourceEnd: number | null;
+  sourceQuote: string;
+} {
+  const sourceStart = event.sourceStart;
+  const sourceEnd = event.sourceEnd;
+  const valid =
+    typeof sourceStart === "number" &&
+    Number.isInteger(sourceStart) &&
+    sourceStart >= 0 &&
+    typeof sourceEnd === "number" &&
+    Number.isInteger(sourceEnd) &&
+    sourceEnd > sourceStart &&
+    sourceEnd <= content.length;
+  if (!valid) return { sourceStart: null, sourceEnd: null, sourceQuote: "" };
+  return {
+    sourceStart,
+    sourceEnd,
+    sourceQuote: content.slice(sourceStart, sourceEnd),
+  };
 }
 
 /* ── novel authoring: story bible (text LLM) ──────────────────────────── */

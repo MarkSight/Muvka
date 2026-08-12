@@ -21,3 +21,17 @@ export function shouldStickToBottom(params: {
   const distanceFromBottom = params.scrollHeight - params.scrollTop - params.clientHeight;
   return distanceFromBottom <= (params.threshold ?? 80);
 }
+
+/**
+ * Distinguishes a real user scroll from the scroll event caused by our own
+ * `scrollTo` call. The caller supplies the short-lived source marker from its
+ * wheel/touch handler; this module stays independent of DOM events.
+ */
+export function isUserInitiatedScrollPause(params: {
+  distanceFromBottom: number;
+  threshold?: number;
+  sourceIsProgrammatic: boolean;
+}): boolean {
+  if (params.sourceIsProgrammatic) return false;
+  return params.distanceFromBottom > (params.threshold ?? 80);
+}

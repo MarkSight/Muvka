@@ -209,6 +209,11 @@ export const chapterEvents = sqliteTable(
     emotionalIntensity: real("emotional_intensity").notNull().default(0),
     adaptationValue: real("adaptation_value").notNull().default(0),
     notes: text("notes").notNull().default(""),
+    sourceStart: integer("source_start"),
+    sourceEnd: integer("source_end"),
+    sourceQuote: text("source_quote").notNull().default(""),
+    confirmState: text("confirm_state").notNull().default("pending"),
+    confirmedAt: integer("confirmed_at"),
   },
   (t) => [
     uniqueIndex("events_chapter_order_unique").on(t.chapterId, t.order),

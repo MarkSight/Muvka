@@ -1,11 +1,31 @@
 "use client";
 
+import { GhostTextOverlay } from "@/components/GhostTextOverlay";
+import { InlineDiffSpan } from "@/components/InlineDiffSpan";
 import { MarkdownView } from "@/components/MarkdownView";
 import { MentionTextarea } from "@/components/MentionTextarea";
+import { RewriteIsolationCard } from "@/components/RewriteIsolationCard";
+import { SelectionToolbar } from "@/components/SelectionToolbar";
 import { StreamingTextView } from "@/components/StreamingOutput";
+import type { GenerationContextView } from "@/components/generationContextPanel";
+import { GenerationContextPanel } from "@/components/generationContextPanelUI";
+import {
+  type StreamingTargetRange,
+  mergeStreamedRegion,
+  resolveStreamingRegion,
+} from "@/components/markdownEditorStreamingRegion";
+import { type RewriteScope, classifyRewriteScope } from "@/components/rewriteTierPolicy";
+import type { RewriteCandidate } from "@/components/rewriteWritebackState";
 import { useI18n } from "@/lib/i18n/provider";
 import { Pencil } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import React, {
+  type ComponentProps,
+  type ReactNode,
+  type SyntheticEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 function comparableTitle(value: string) {
   return value
@@ -32,6 +52,15 @@ function withoutDuplicateLeadingTitle(content: string, title?: string) {
   return nextLines.join("\n").replace(/^\s*\n/, "");
 }
 
+export interface MarkdownRewriteSuggestion {
+  scope: Exclude<RewriteScope, "none">;
+  before: string;
+  after: string;
+  candidate?: RewriteCandidate;
+  candidates?: RewriteCandidate[];
+  anchorRect?: { top: number; left: number; bottom?: number; width?: number; height?: number };
+}
+
 /**
  * View-first markdown editor. The saved document renders as formatted
  * markdown; the Edit button switches to a plain textarea, and Save (or
@@ -50,6 +79,8 @@ export function MarkdownEditor({
   viewToolbar,
   mentionProjectId,
   streaming,
+  rewrite,
+  generationContext,
 }: {
   /** saved markdown from the server (view-mode source of truth) */
   content: string;
@@ -68,12 +99,31 @@ export function MarkdownEditor({
   /** when provided, typing @ opens project asset mention suggestions */
   mentionProjectId?: string;
   /** when active, render live streaming text read-only instead of the saved doc */
-  streaming?: { text: string; active: boolean };
+  streaming?: {
+    text: string;
+    active: boolean;
+    targetRange?: StreamingTargetRange;
+    baseContent?: string;
+  };
+  rewrite?: {
+    suggestion?: MarkdownRewriteSuggestion;
+    onRequest?: (scope: Exclude<RewriteScope, "none">) => void;
+    onAccept?: (text: string) => void;
+    onReject?: () => void;
+    onStoreOnly?: (text: string) => void;
+    onDiscard?: () => void;
+  };
+  generationContext?: {
+    view: GenerationContextView;
+    visible?: boolean;
+    onVisibleChange?: (visible: boolean) => void;
+  };
 }) {
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [draftTitle, setDraftTitle] = useState("");
+  const [selectedScope, setSelectedScope] = useState<RewriteScope>("none");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const headingText = title ?? heading;
 
@@ -85,7 +135,24 @@ export function MarkdownEditor({
     setDraft(content);
     setDraftTitle(title ?? "");
     setEditing(true);
+    setSelectedScope("none");
   };
+
+  const updateSelection = (event: SyntheticEvent<HTMLTextAreaElement>) => {
+    const target = event.currentTarget;
+    setSelectedScope(classifyRewriteScope(draft, target.selectionStart, target.selectionEnd));
+  };
+
+  const streamedContent = streaming
+    ? streaming.targetRange
+      ? mergeStreamedRegion(
+          streaming.baseContent ?? content,
+          resolveStreamingRegion((streaming.baseContent ?? content).length, streaming.targetRange),
+          streaming.text,
+          content,
+        ).merged
+      : streaming.text || content
+    : content;
 
   const save = async () => {
     try {
@@ -108,7 +175,7 @@ export function MarkdownEditor({
             </h2>
           </div>
         )}
-        <StreamingTextView text={streaming.text || content} />
+        <StreamingTextView text={streamedContent} />
       </div>
     );
   }
@@ -144,12 +211,17 @@ export function MarkdownEditor({
             {t.empty} - {t.clickToEdit}
           </p>
         )}
+        {rewrite?.suggestion && (
+          <RewriteSuggestionView suggestion={rewrite.suggestion} rewrite={rewrite} />
+        )}
+        {generationContext && <GenerationContextPanel {...generationContext} />}
       </div>
     );
   }
 
   return (
     <div className="space-y-2">
+      <SelectionToolbar scope={selectedScope} onRequest={(scope) => rewrite?.onRequest?.(scope)} />
       <div className="flex items-center gap-2">
         {title !== undefined ? (
           <input
@@ -185,6 +257,8 @@ export function MarkdownEditor({
           projectId={mentionProjectId}
           value={draft}
           onChange={setDraft}
+          onSelect={updateSelection}
+          onKeyUp={updateSelection}
           className={`input w-full font-mono text-xs leading-relaxed ${heightClass}`}
           placeholder={t.empty}
           onKeyDown={(e) => {
@@ -198,11 +272,62 @@ export function MarkdownEditor({
           placeholder={t.empty}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
+          onSelect={updateSelection}
+          onKeyUp={updateSelection}
           onKeyDown={(e) => {
             if (e.key === "Escape") setEditing(false);
           }}
         />
       )}
+      {generationContext && <GenerationContextPanel {...generationContext} />}
     </div>
+  );
+}
+
+function RewriteSuggestionView({
+  suggestion,
+  rewrite,
+}: {
+  suggestion: MarkdownRewriteSuggestion;
+  rewrite: NonNullable<ComponentProps<typeof MarkdownEditor>["rewrite"]>;
+}) {
+  if (suggestion.scope === "word") {
+    return suggestion.anchorRect ? (
+      <GhostTextOverlay
+        anchorRect={suggestion.anchorRect}
+        suggestionText={suggestion.after}
+        onAccept={() => rewrite.onAccept?.(suggestion.after)}
+        onReject={() => rewrite.onReject?.()}
+      />
+    ) : (
+      <InlineDiffSpan
+        before={suggestion.before}
+        after={suggestion.after}
+        onAccept={() => rewrite.onAccept?.(suggestion.after)}
+        onReject={() => rewrite.onReject?.()}
+      />
+    );
+  }
+  if (suggestion.scope === "sentence") {
+    return (
+      <InlineDiffSpan
+        before={suggestion.before}
+        after={suggestion.after}
+        onAccept={() => rewrite.onAccept?.(suggestion.after)}
+        onReject={() => rewrite.onReject?.()}
+      />
+    );
+  }
+  const candidate = suggestion.candidate ?? { id: "rewrite-current", text: suggestion.after };
+  return (
+    <RewriteIsolationCard
+      sourceText={suggestion.before}
+      candidate={candidate}
+      candidates={suggestion.candidates}
+      onAccept={rewrite.onAccept}
+      onAcceptEdited={rewrite.onAccept}
+      onStoreOnly={rewrite.onStoreOnly}
+      onDiscard={rewrite.onDiscard}
+    />
   );
 }
