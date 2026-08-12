@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { acquireRuntimeInstance, decideNavigation, resolveRuntimeLayout } from "./runtime-host.mjs";
+import {
+  acquireRuntimeInstance,
+  decideNavigation,
+  resolveRuntimeLayout,
+  stopRuntime,
+} from "./runtime-host.mjs";
 
 test("runtime layout preserves Data Root precedence", () => {
   const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
@@ -50,7 +55,7 @@ test("runtime host reuses only a lock that proves product identity", async () =>
   const reused = await acquireRuntimeInstance(layout, {
     fetchImpl: async () =>
       new Response(
-        JSON.stringify({ product: "markartland", version: "0.2.20", token: "trusted" }),
+        JSON.stringify({ product: "markartland", version: "0.2.23", token: "trusted" }),
         { status: 200 },
       ),
   });
@@ -81,4 +86,34 @@ test("runtime host selects a dynamic loopback port without touching an unrelated
   assert.notEqual(instance.port, occupied);
   assert.equal(listener.listening, true);
   await new Promise((resolveDone) => listener.close(resolveDone));
+});
+
+test("runtime host stops a persisted process by pid on non-Windows platforms", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
+  const lockPath = join(root, "runtime-host.json");
+  writeFileSync(lockPath, "lock");
+  const signals = [];
+  await stopRuntime({ kind: "owned", pid: 4567, lockPath }, "test", {
+    platform: "linux",
+    killImpl: (pid, signal) => signals.push([pid, signal]),
+  });
+  assert.deepEqual(signals, [[4567, "SIGTERM"]]);
+  assert.equal(existsSync(lockPath), false);
+});
+
+test("runtime host keeps the lock when persisted process termination fails", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
+  const lockPath = join(root, "runtime-host.json");
+  writeFileSync(lockPath, "lock");
+  await assert.rejects(
+    () =>
+      stopRuntime({ kind: "owned", pid: 4567, lockPath }, "test", {
+        platform: "linux",
+        killImpl: () => {
+          throw new Error("permission denied");
+        },
+      }),
+    /permission denied/,
+  );
+  assert.equal(existsSync(lockPath), true);
 });

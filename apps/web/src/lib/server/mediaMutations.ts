@@ -36,22 +36,31 @@ function cancelActiveTasks(
   }
 }
 
-function syncStoryboardAssetIds(db: MediaMutationDb, storyboardIds: string[]): void {
+function syncStoryboardAssetIds(
+  db: MediaMutationDb,
+  projectId: string,
+  storyboardIds: string[],
+): void {
   for (const storyboardId of uniqueIds(storyboardIds)) {
     const refs = db
       .select({ assetId: storyboardAssets.assetId })
       .from(storyboardAssets)
-      .where(eq(storyboardAssets.storyboardId, storyboardId))
+      .where(
+        and(
+          eq(storyboardAssets.projectId, projectId),
+          eq(storyboardAssets.storyboardId, storyboardId),
+        ),
+      )
       .orderBy(storyboardAssets.order)
       .all();
     db.update(storyboards)
       .set({ relatedAssetIds: refs.map((ref) => ref.assetId) })
-      .where(eq(storyboards.id, storyboardId))
+      .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, storyboardId)))
       .run();
   }
 }
 
-function syncTrackReferenceIds(db: MediaMutationDb, trackIds: string[]): void {
+function syncTrackReferenceIds(db: MediaMutationDb, projectId: string, trackIds: string[]): void {
   for (const trackId of uniqueIds(trackIds)) {
     const refs = db
       .select({
@@ -59,7 +68,12 @@ function syncTrackReferenceIds(db: MediaMutationDb, trackIds: string[]): void {
         sourceId: videoTrackReferences.sourceId,
       })
       .from(videoTrackReferences)
-      .where(eq(videoTrackReferences.videoTrackId, trackId))
+      .where(
+        and(
+          eq(videoTrackReferences.projectId, projectId),
+          eq(videoTrackReferences.videoTrackId, trackId),
+        ),
+      )
       .orderBy(videoTrackReferences.order)
       .all();
     db.update(videoTracks)
@@ -69,7 +83,7 @@ function syncTrackReferenceIds(db: MediaMutationDb, trackIds: string[]): void {
           .map((ref) => ref.sourceId),
         audioAssetIds: refs.filter((ref) => ref.sourceKind === "audio").map((ref) => ref.sourceId),
       })
-      .where(eq(videoTracks.id, trackId))
+      .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, trackId)))
       .run();
   }
 }
@@ -155,8 +169,8 @@ function deleteDerivedAssetRowsInTransaction(
   db.delete(derivedAssets)
     .where(and(eq(derivedAssets.projectId, projectId), inArray(derivedAssets.id, existing)))
     .run();
-  syncStoryboardAssetIds(db, affectedBoards);
-  syncTrackReferenceIds(db, affectedTracks);
+  syncStoryboardAssetIds(db, projectId, affectedBoards);
+  syncTrackReferenceIds(db, projectId, affectedTracks);
   return existing.length;
 }
 
@@ -253,8 +267,8 @@ export function deleteAssetRows(
     tx.delete(assets)
       .where(and(eq(assets.projectId, projectId), inArray(assets.id, existing)))
       .run();
-    syncStoryboardAssetIds(tx, affectedBoards);
-    syncTrackReferenceIds(tx, affectedTracks);
+    syncStoryboardAssetIds(tx, projectId, affectedBoards);
+    syncTrackReferenceIds(tx, projectId, affectedTracks);
   });
   return existing.length;
 }

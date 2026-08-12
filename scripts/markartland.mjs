@@ -378,6 +378,30 @@ function hasWorkingTreeChanges() {
   return capture("git", ["status", "--porcelain"]).length > 0;
 }
 
+/**
+ * Stage the repository root deliberately, while refusing obvious secret and
+ * runtime artifacts when they are newly untracked. The launcher is allowed to
+ * commit the user's current work, but a blanket stage must not turn a local
+ * credential, database, or private key into a commit by accident.
+ */
+export function stageWorkspaceChanges({ rootDir = ROOT_DIR } = {}) {
+  const runGit = (args, options = {}) => run("git", args, { ...options, cwd: rootDir });
+  const status = runGit(["status", "--porcelain=v1", "-z"], { capture: true }).stdout;
+  const untracked = status
+    .split("\0")
+    .filter((entry) => entry.startsWith("?? "))
+    .map((entry) => entry.slice(3));
+  const suspicious = untracked.filter((path) =>
+    /(^|[\\/])(?:\.env(?:\.[^\\/]*)?|[^\\/]*\.(?:pem|key|p12|pfx|sqlite|sqlite3|db))$/i.test(path),
+  );
+  if (suspicious.length > 0) {
+    throw new Error(
+      `Refusing to stage suspicious untracked files automatically: ${suspicious.join(", ")}. Stage them explicitly if they are intentional.`,
+    );
+  }
+  runGit(["add", "--all", "--", "."]);
+}
+
 export function alignMainWithOrigin({
   rootDir = ROOT_DIR,
   recoveryBranch,
@@ -501,6 +525,9 @@ async function launchRuntime() {
 }
 
 export function openSystemBrowser(url, { platform = process.platform, spawnImpl = spawn } = {}) {
+  const parsed = new URL(url);
+  if (!parsed.origin || !["http:", "https:"].includes(parsed.protocol))
+    throw new Error("Browser URL must use http or https");
   if (platform === "win32")
     return spawnImpl("cmd", ["/d", "/s", "/c", "start", "", url], {
       detached: true,
@@ -520,11 +547,11 @@ export function pullLatestMain({ rootDir = ROOT_DIR, log = console.log } = {}) {
   // currently checked out (feature branch or main) before switching, so a
   // concurrent remote update on main never collides with unfinished local work.
   if (captureGit(["status", "--porcelain"]).length > 0) {
-    runGit(["add", "-A"]);
+    stageWorkspaceChanges({ rootDir });
     const normalized = normalizeTrackedTextFileLineEndings({ rootDir });
     if (normalized.length) {
       log(`Normalized repository line endings: ${normalized.length} file(s)`);
-      runGit(["add", "-A"]);
+      stageWorkspaceChanges({ rootDir });
     }
     const hasStaged = runGit(["diff", "--cached", "--quiet"], { allowFailure: true }).status !== 0;
     if (hasStaged) {
@@ -605,7 +632,9 @@ function autoFixBiome() {
       console.log("Auto-fixed Biome formatting/import issues (skipping git add in local mode).");
     } else {
       console.log("Auto-fixed Biome formatting/import issues; re-staging files.");
-      git(["add", "-A"]);
+      // Never stage unrelated untracked files (which may contain local
+      // secrets) merely because validation ran a formatter.
+      git(["add", "--update", "--", "."]);
     }
   }
 }
@@ -644,7 +673,7 @@ To abandon this submit attempt and return to the pre-rebase branch state:
 
 export function documentMergeGitConfig() {
   const driverPath = resolve(dirname(fileURLToPath(import.meta.url)), "document-merge-driver.mjs");
-  const driver = `"${process.execPath}" "${driverPath}" %O %A %B %P`;
+  const driver = `"${process.execPath}" "${driverPath}" "%O" "%A" "%B" "%P"`;
   return [
     "-c",
     "merge.markartland-document.name=MarkArtLand document merge",
@@ -724,11 +753,11 @@ export function rebaseOntoOriginMain(
 }
 
 async function commitPendingChanges(messageArg) {
-  git(["add", "-A"]);
+  stageWorkspaceChanges();
   const normalized = normalizeTrackedTextFileLineEndings({ rootDir: ROOT_DIR });
   if (normalized.length) {
     console.log(`Normalized repository line endings: ${normalized.length} file(s)`);
-    git(["add", "-A"]);
+    stageWorkspaceChanges();
   }
   if (run("git", ["diff", "--cached", "--quiet"], { allowFailure: true }).status === 0) {
     git(["fetch", "origin"]);
@@ -760,7 +789,12 @@ export async function commitPatchVersionBump({
   gitCommand(["add", ...files]);
   gitCommand(["commit", "-m", VERSION_BUMP_SUBJECT]);
   log(`Bumped version ${previousVersion} -> ${version}`);
-  return { previousVersion, nextVersion: version };
+  const commitSha = gitCommand === git ? capture("git", ["rev-parse", "HEAD"]) : undefined;
+  return {
+    previousVersion,
+    nextVersion: version,
+    ...(commitSha ? { commitSha } : {}),
+  };
 }
 
 // The bump is recomputed from the freshly rebased base on every attempt, so a version another
@@ -768,24 +802,28 @@ export async function commitPatchVersionBump({
 export function dropOwnVersionBumpCommit({
   gitCommand = git,
   headSubject = () => capture("git", ["log", "-1", "--pretty=%s"]),
+  headSha = () => capture("git", ["rev-parse", "HEAD"]),
+  commitSha,
 } = {}) {
-  if (headSubject() !== VERSION_BUMP_SUBJECT) return false;
+  if (!commitSha || headSha() !== commitSha || headSubject() !== VERSION_BUMP_SUBJECT) return false;
   gitCommand(["reset", "--hard", "HEAD~1"]);
   return true;
 }
 
 async function validateAgainstMovingMain(branch) {
+  let versionBumpCommitSha;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     console.log(`Preparing merge attempt ${attempt}/3`);
     git(["fetch", "--prune", "origin"]);
     const baseBeforeValidation = originMainSha();
-    dropOwnVersionBumpCommit();
+    dropOwnVersionBumpCommit({ commitSha: versionBumpCommitSha });
     rebaseOntoOriginMain(branch);
-    await commitPatchVersionBump();
+    const bump = await commitPatchVersionBump();
+    versionBumpCommitSha = bump.commitSha;
     validateWorkspace();
     if (hasWorkingTreeChanges()) {
       console.log("Committing automatic line ending normalization changes...");
-      git(["add", "-A"]);
+      stageWorkspaceChanges();
       git(["commit", "-m", "chore: normalize line endings"]);
     }
     git(["fetch", "--prune", "origin"]);

@@ -1,5 +1,6 @@
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { withDisplayTaskModels } from "@/lib/server/taskPresentation";
 import { NextResponse } from "next/server";
 
@@ -19,7 +20,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  const body = (await req.json().catch(() => ({}))) as { action?: string };
+  const body = (await readJsonBodyOrNull(req)) as { action?: string };
   if (body.action !== "cancel_unfinished") {
     return NextResponse.json({ error: "unsupported_action" }, { status: 400 });
   }

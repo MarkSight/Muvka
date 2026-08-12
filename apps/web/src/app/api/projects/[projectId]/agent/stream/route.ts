@@ -29,6 +29,11 @@ import { requireProject } from "@/lib/server/guard";
 import { defaultTextModelName, resolveTextModelCandidate } from "@/lib/server/llm";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
 import { resolveProviderFileReference } from "@/lib/server/providerReferences";
+import {
+  API_MUTATION_MAX_BYTES,
+  RequestBodyError,
+  readJsonBody,
+} from "@/lib/server/requestSecurity";
 import { ResourceBudgetError, decodeBase64WithinBudget } from "@/lib/server/resourceBudget";
 import { hydrateProviderConfig } from "@/lib/server/secrets";
 import { listSkills } from "@/lib/server/skills";
@@ -129,7 +134,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = Body.safeParse(await req.json());
+  let raw: unknown;
+  try {
+    raw = await readJsonBody(req, API_MUTATION_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof RequestBodyError)
+      return NextResponse.json({ error: error.code }, { status: error.status });
+    throw error;
+  }
+  const parsed = Body.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const last = [...parsed.data.messages].reverse().find((m) => m.role === "user");

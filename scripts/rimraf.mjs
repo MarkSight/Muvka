@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 
 const targets = process.argv.slice(2);
 
@@ -9,5 +9,9 @@ if (targets.length === 0) {
 }
 
 for (const target of targets) {
-  rmSync(resolve(process.cwd(), target), { recursive: true, force: true });
+  const full = resolve(process.cwd(), target);
+  const rel = relative(process.cwd(), full);
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`))
+    throw new Error(`Refusing to remove path outside the current workspace: ${target}`);
+  rmSync(full, { recursive: true, force: true });
 }

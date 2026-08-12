@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { createAsset, linkEpisodeAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import {
   assets,
   derivedAssets,
@@ -48,7 +49,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const links = db
     .select()
     .from(scriptEpisodeAssets)
-    .where(eq(scriptEpisodeAssets.scriptEpisodeId, scriptEpisodeId))
+    .where(
+      and(
+        eq(scriptEpisodeAssets.projectId, projectId),
+        eq(scriptEpisodeAssets.scriptEpisodeId, scriptEpisodeId),
+      ),
+    )
     .all();
   const baseIds = links.filter((l) => l.assetKind === "asset").map((l) => l.assetId);
   const derivedIds = links.filter((l) => l.assetKind === "derived_asset").map((l) => l.assetId);
@@ -105,7 +111,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = CreateBody.safeParse(await req.json());
+  const parsed = CreateBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();

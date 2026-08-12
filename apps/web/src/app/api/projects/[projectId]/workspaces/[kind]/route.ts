@@ -3,6 +3,7 @@ import { type OperationContext, createOperationContext } from "@/lib/server/data
 import { saveScriptWorkspace } from "@/lib/server/dataObjects/documentCommands";
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";
 import { requireProject } from "@/lib/server/guard";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { scriptWorkspaces } from "@markartland/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -46,7 +47,7 @@ export async function PUT(req: Request, ctx: Params) {
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
   if (!tableFor(kind)) return NextResponse.json({ error: "unknown_workspace" }, { status: 400 });
 
-  const parsed = PutBody.safeParse(await req.json());
+  const parsed = PutBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();

@@ -1,5 +1,6 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import {
   SKILL_ROUTE_SLOT_DECLARATIONS,
   listSkillRouteSummaries,
@@ -34,7 +35,7 @@ const CONFIG_ERROR_STATUS: Record<string, number> = {
 export async function POST(req: Request) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
-  const parsed = SkillRouteUpsertSchema.safeParse(await req.json());
+  const parsed = SkillRouteUpsertSchema.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();
   const result = saveSkillRoute(db, parsed.data);

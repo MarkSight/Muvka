@@ -274,4 +274,30 @@ describe("prompt injection policy", () => {
     expect(intent.aspect).toBe("1:1");
     expect(intent.resolution).toBe("480p");
   });
+
+  it("does not resolve an image target from another project", () => {
+    const db = makeDb();
+    db.insert(projects)
+      .values({ id: "prj_2", userId: "usr_1", name: "Other", createdAt: 1, updatedAt: 1 })
+      .run();
+    db.insert(assets)
+      .values({
+        id: "ast_foreign",
+        projectId: "prj_2",
+        type: "character",
+        name: "Foreign",
+        prompt: "should not be visible",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+
+    expect(() =>
+      compileImageGenerationIntent(db, {
+        projectId: "prj_1",
+        targetKind: "asset",
+        targetId: "ast_foreign",
+      }),
+    ).toThrow("Asset not found");
+  });
 });

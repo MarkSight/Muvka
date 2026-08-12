@@ -16,7 +16,7 @@ import {
   compileStoryboardImagePrompt,
   normalizeResolution,
 } from "@markartland/shared";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { buildProjectTurnContext } from "./projectContext";
 import { artStyleAnchors, projectVideoRatio } from "./styleManual";
 
@@ -84,7 +84,7 @@ export function compileImageGenerationIntent(
     instruction?: string;
   },
 ): GenerationIntent {
-  const target = imageIntentTarget(db, input.targetKind, input.targetId);
+  const target = imageIntentTarget(db, input.projectId, input.targetKind, input.targetId);
   const envelope = buildGenerationEnvelope(db, input.projectId, input.targetKind, {
     aspect: target.aspect,
     resolution: target.resolution,
@@ -152,6 +152,7 @@ function normalizeVisualAssetPromptCanvas(prompt: string): string {
 
 function imageIntentTarget(
   db: MarkArtLandDb,
+  projectId: string,
   kind: GenerationTargetKind,
   id: string,
 ): {
@@ -163,7 +164,11 @@ function imageIntentTarget(
 } {
   switch (kind) {
     case "asset": {
-      const row = db.select().from(assets).where(eq(assets.id, id)).get();
+      const row = db
+        .select()
+        .from(assets)
+        .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
+        .get();
       if (!row) throw new Error(`Asset not found: ${id}`);
       return {
         prompt: normalizeVisualAssetPromptCanvas(row.prompt || row.description),
@@ -174,7 +179,11 @@ function imageIntentTarget(
       };
     }
     case "derived_asset": {
-      const row = db.select().from(derivedAssets).where(eq(derivedAssets.id, id)).get();
+      const row = db
+        .select()
+        .from(derivedAssets)
+        .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, id)))
+        .get();
       if (!row) throw new Error(`Derived asset not found: ${id}`);
       const base = db
         .select({
@@ -184,7 +193,7 @@ function imageIntentTarget(
           reference: assets.referenceImagePath,
         })
         .from(assets)
-        .where(eq(assets.id, row.baseAssetId))
+        .where(and(eq(assets.projectId, projectId), eq(assets.id, row.baseAssetId)))
         .get();
       const baseReference = row.referenceImagePath ?? base?.generated ?? base?.reference ?? null;
       return {
@@ -196,9 +205,13 @@ function imageIntentTarget(
       };
     }
     case "storyboard": {
-      const row = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
+      const row = db
+        .select()
+        .from(storyboards)
+        .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, id)))
+        .get();
       if (!row) throw new Error(`Storyboard not found: ${id}`);
-      const refs = storyboardReferenceMaterial(db, id);
+      const refs = storyboardReferenceMaterial(db, projectId, id);
       return {
         prompt: compileStoryboardImagePrompt({
           prompt: row.visualPrompt,
@@ -212,7 +225,11 @@ function imageIntentTarget(
       };
     }
     case "image_flow": {
-      const row = db.select().from(imageFlows).where(eq(imageFlows.id, id)).get();
+      const row = db
+        .select()
+        .from(imageFlows)
+        .where(and(eq(imageFlows.projectId, projectId), eq(imageFlows.id, id)))
+        .get();
       if (!row) throw new Error(`Image flow not found: ${id}`);
       const references = Array.isArray(row.referenceImagePaths) ? row.referenceImagePaths : [];
       return {
@@ -252,12 +269,18 @@ function assetMentionCatalog(db: MarkArtLandDb, projectId: string) {
 
 function storyboardReferenceMaterial(
   db: MarkArtLandDb,
+  projectId: string,
   storyboardId: string,
 ): { refs: StoryboardAssetRef[]; material: { value: string; label?: string }[] } {
   const links = db
     .select()
     .from(storyboardAssets)
-    .where(eq(storyboardAssets.storyboardId, storyboardId))
+    .where(
+      and(
+        eq(storyboardAssets.projectId, projectId),
+        eq(storyboardAssets.storyboardId, storyboardId),
+      ),
+    )
     .orderBy(asc(storyboardAssets.order))
     .all();
   const refs: StoryboardAssetRef[] = [];
@@ -271,7 +294,7 @@ function storyboardReferenceMaterial(
           name: derivedAssets.name,
         })
         .from(derivedAssets)
-        .where(eq(derivedAssets.id, link.assetId))
+        .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, link.assetId)))
         .get();
       const path = row?.generated ?? row?.reference;
       refs.push({ assetId: link.assetId, assetKind: "derived_asset", order: link.order });
@@ -284,7 +307,7 @@ function storyboardReferenceMaterial(
           name: assets.name,
         })
         .from(assets)
-        .where(eq(assets.id, link.assetId))
+        .where(and(eq(assets.projectId, projectId), eq(assets.id, link.assetId)))
         .get();
       const path = row?.generated ?? row?.reference;
       refs.push({ assetId: link.assetId, assetKind: "asset", order: link.order });

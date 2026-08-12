@@ -4,42 +4,83 @@ import { LOGIN_ATTEMPT_LIMIT, LOGIN_ATTEMPT_WINDOW_MS } from "./requestSecurity"
 
 // ---------------------------------------------------------------------------
 // Login rate limiting — persisted to SQLite so limits survive server restarts.
-// Keyed by a composite of username + client IP for dual-dimension protection.
+// Each request consumes independent username, IP, and pair dimensions.
 // ---------------------------------------------------------------------------
 
 type AttemptRow = { key: string; count: number; window_started_at: number };
 
-/**
- * Build a composite rate-limit key from username and client IP.
- * Both dimensions are limited independently: an attacker rotating usernames
- * from one IP still trips the IP-scoped limit, and vice versa.
- */
+function normalizeDimension(value: string): string {
+  return value.trim().toLocaleLowerCase("en-US");
+}
+
+/** Build the legacy-compatible username + IP key. */
 export function loginAttemptKey(username: string, ip: string): string {
-  return `${username.toLocaleLowerCase("en-US")}|${ip}`;
+  return `${normalizeDimension(username)}|${normalizeDimension(ip)}`;
+}
+
+export function loginUsernameAttemptKey(username: string): string {
+  return `username:${normalizeDimension(username)}`;
+}
+
+export function loginIpAttemptKey(ip: string): string {
+  return `ip:${normalizeDimension(ip)}`;
+}
+
+export function loginAttemptKeys(username: string, ip: string): string[] {
+  return [loginAttemptKey(username, ip), loginUsernameAttemptKey(username), loginIpAttemptKey(ip)];
+}
+
+/** Consume all dimensions for one login request atomically. */
+export function consumeLoginAttempts(keys: string[], timestamp = Date.now()): boolean {
+  const { db } = serverContext();
+  const uniqueKeys = [...new Set(keys.filter((key) => key.length > 0))];
+  if (uniqueKeys.length === 0) return false;
+  return db.$client.transaction(() => {
+    const select = db.$client.prepare(
+      "SELECT key, count, window_started_at FROM login_attempts WHERE key = ?",
+    );
+    const rows = uniqueKeys.map((key) => select.get(key) as AttemptRow | undefined);
+    if (
+      rows.some(
+        (row) =>
+          row &&
+          timestamp - row.window_started_at < LOGIN_ATTEMPT_WINDOW_MS &&
+          row.count >= LOGIN_ATTEMPT_LIMIT,
+      )
+    ) {
+      return false;
+    }
+
+    const replace = db.$client.prepare(
+      "INSERT OR REPLACE INTO login_attempts (key, count, window_started_at) VALUES (?, 1, ?)",
+    );
+    const increment = db.$client.prepare(
+      "UPDATE login_attempts SET count = count + 1 WHERE key = ?",
+    );
+    rows.forEach((row, index) => {
+      const key = uniqueKeys[index];
+      if (!row || timestamp - row.window_started_at >= LOGIN_ATTEMPT_WINDOW_MS)
+        replace.run(key, timestamp);
+      else increment.run(key);
+    });
+    return true;
+  })();
 }
 
 export function consumeLoginAttempt(key: string, timestamp = Date.now()): boolean {
-  const { db } = serverContext();
-  const row = db.$client
-    .prepare("SELECT key, count, window_started_at FROM login_attempts WHERE key = ?")
-    .get(key) as AttemptRow | undefined;
-
-  if (!row || timestamp - row.window_started_at >= LOGIN_ATTEMPT_WINDOW_MS) {
-    db.$client
-      .prepare(
-        "INSERT OR REPLACE INTO login_attempts (key, count, window_started_at) VALUES (?, 1, ?)",
-      )
-      .run(key, timestamp);
-    return true;
-  }
-  if (row.count >= LOGIN_ATTEMPT_LIMIT) return false;
-  db.$client.prepare("UPDATE login_attempts SET count = count + 1 WHERE key = ?").run(key);
-  return true;
+  return consumeLoginAttempts([key], timestamp);
 }
 
-export function resetLoginAttempts(key: string): void {
+export function resetLoginAttempts(keys: string | string[]): void {
   const { db } = serverContext();
-  db.$client.prepare("DELETE FROM login_attempts WHERE key = ?").run(key);
+  const values = [
+    ...new Set((Array.isArray(keys) ? keys : [keys]).filter((key) => key.length > 0)),
+  ];
+  if (values.length === 0) return;
+  db.$client.transaction(() => {
+    const statement = db.$client.prepare("DELETE FROM login_attempts WHERE key = ?");
+    for (const key of values) statement.run(key);
+  })();
 }
 
 /** Purge expired attempt windows (call periodically or at startup). */

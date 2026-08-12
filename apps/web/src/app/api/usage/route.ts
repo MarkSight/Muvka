@@ -1,4 +1,4 @@
-import { currentUserId } from "@/lib/server/auth";
+import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { usageSummary } from "@/lib/server/usage";
@@ -10,9 +10,6 @@ import { NextResponse } from "next/server";
  * GET /api/usage?projectId=…&days=… → project-level summary
  */
 export async function GET(req: Request) {
-  const userId = await currentUserId();
-  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-
   const url = new URL(req.url);
   const projectId = url.searchParams.get("projectId") ?? undefined;
   const days = Math.min(365, Math.max(1, Number(url.searchParams.get("days")) || 90));
@@ -20,6 +17,9 @@ export async function GET(req: Request) {
   if (projectId) {
     const project = await requireProject(projectId);
     if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  } else {
+    const admin = await requireSystemAdmin();
+    if (!admin.ok) return admin.response;
   }
 
   const { db } = serverContext();

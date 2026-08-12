@@ -103,6 +103,25 @@ describe("track relation commands", () => {
     expect(db.select().from(videoTracks).get()?.storyboardId).toBeNull();
   });
 
+  it("rolls back storyboard relation replacement when an insert fails", () => {
+    const db = fixture();
+    replaceTrackStoryboards(db, context, "trk_1", ["stb_1"]);
+    db.$client.exec(`
+      CREATE TRIGGER fail_second_storyboard_relation
+      BEFORE INSERT ON video_track_storyboards
+      WHEN NEW.ord = 1
+      BEGIN
+        SELECT RAISE(ABORT, 'test relation failure');
+      END;
+    `);
+
+    expect(() => replaceTrackStoryboards(db, context, "trk_1", ["stb_1", "stb_2"])).toThrow(
+      "test relation failure",
+    );
+    expect(db.select().from(videoTrackStoryboards).all()).toHaveLength(1);
+    expect(db.select().from(videoTracks).get()?.storyboardId).toBe("stb_1");
+  });
+
   it("projects ordered visual and audio references", () => {
     const db = fixture();
     expect(
@@ -117,6 +136,31 @@ describe("track relation commands", () => {
       audioAssetIds: ["aud_1"],
     });
     expect(db.select().from(videoTrackReferences).all()).toHaveLength(2);
+  });
+
+  it("rolls back reference replacement when an insert fails", () => {
+    const db = fixture();
+    replaceTrackReferences(db, context, "trk_1", [{ sourceKind: "asset", sourceId: "ast_1" }]);
+    db.$client.exec(`
+      CREATE TRIGGER fail_second_track_reference
+      BEFORE INSERT ON video_track_references
+      WHEN NEW.ord = 1
+      BEGIN
+        SELECT RAISE(ABORT, 'test relation failure');
+      END;
+    `);
+
+    expect(() =>
+      replaceTrackReferences(db, context, "trk_1", [
+        { sourceKind: "asset", sourceId: "ast_1" },
+        { sourceKind: "audio", sourceId: "aud_1" },
+      ]),
+    ).toThrow("test relation failure");
+    expect(db.select().from(videoTrackReferences).all()).toHaveLength(1);
+    expect(db.select().from(videoTracks).get()).toMatchObject({
+      referenceAssetIds: ["ast_1"],
+      audioAssetIds: [],
+    });
   });
 
   it("adopts or abandons a candidate through selectedCandidateId without deleting the row", () => {

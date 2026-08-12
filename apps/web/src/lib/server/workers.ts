@@ -686,7 +686,11 @@ async function runChapterEventExtraction(
 ): Promise<void> {
   const chapterId = task.relatedObject?.id;
   if (!chapterId) throw new Error("Task has no related chapter");
-  const chapter = db.select().from(chapters).where(eq(chapters.id, chapterId)).get();
+  const chapter = db
+    .select()
+    .from(chapters)
+    .where(and(eq(chapters.projectId, task.projectId), eq(chapters.id, chapterId)))
+    .get();
   if (!chapter) throw new Error(`Chapter not found: ${chapterId}`);
 
   updateChapter(
@@ -825,7 +829,11 @@ async function runStoryBibleGeneration(
 ): Promise<void> {
   const novelId = task.relatedObject?.id;
   if (!novelId) throw new Error("Task has no related novel");
-  const novel = db.select().from(novels).where(eq(novels.id, novelId)).get();
+  const novel = db
+    .select()
+    .from(novels)
+    .where(and(eq(novels.projectId, task.projectId), eq(novels.id, novelId)))
+    .get();
   if (!novel) throw new Error(`Novel not found: ${novelId}`);
 
   upsertBible(db, novel.projectId, novelId, { state: "generating" });
@@ -847,7 +855,7 @@ async function runStoryBibleGeneration(
     // by reverse-engineering the bible from the existing manuscript.
     const source = novel.idea.trim()
       ? `创意：${novel.idea}`
-      : `（基于已有书稿反推设定）现有正文节选：\n${sampleChapters(db, novelId)}`;
+      : `（基于已有书稿反推设定）现有正文节选：\n${sampleChapters(db, task.projectId, novelId)}`;
     const response = await streamGeneration(
       llm,
       {
@@ -938,12 +946,24 @@ async function runChapterOutlineGeneration(
 ): Promise<void> {
   const novelId = task.relatedObject?.id;
   if (!novelId) throw new Error("Task has no related novel");
-  const novel = db.select().from(novels).where(eq(novels.id, novelId)).get();
+  const novel = db
+    .select()
+    .from(novels)
+    .where(and(eq(novels.projectId, task.projectId), eq(novels.id, novelId)))
+    .get();
   if (!novel) throw new Error(`Novel not found: ${novelId}`);
-  const bible = db.select().from(storyBible).where(eq(storyBible.novelId, novelId)).get();
+  const bible = db
+    .select()
+    .from(storyBible)
+    .where(and(eq(storyBible.projectId, task.projectId), eq(storyBible.novelId, novelId)))
+    .get();
   if (!bible) throw new Error("Generate the story bible before the chapter outline");
 
-  const existing = db.select().from(chapters).where(eq(chapters.novelId, novelId)).all();
+  const existing = db
+    .select()
+    .from(chapters)
+    .where(and(eq(chapters.projectId, task.projectId), eq(chapters.novelId, novelId)))
+    .all();
   const append = !!task.payload?.append;
   const setup = (novel.setup ?? {}) as Record<string, unknown>;
 
@@ -971,7 +991,7 @@ async function runChapterOutlineGeneration(
   );
   const maxOutputTokens = chapterOutlineOutputTokenBudget(target);
   const continuation = append
-    ? `\n\n已写到的章节（请在其之后继续，不要重复）：\n${chapterContextSoFar(db, novelId)}\n\n请从第 ${
+    ? `\n\n已写到的章节（请在其之后继续，不要重复）：\n${chapterContextSoFar(db, task.projectId, novelId)}\n\n请从第 ${
         baseIndex + 1
       } 章开始，新增 ${target} 章的大纲。`
     : `\n\n目标章节数：${target}，每章约 ${setup.chapterTargetWords || 2000} 字。`;
@@ -1104,11 +1124,23 @@ async function runChapterWriting(
 ): Promise<void> {
   const chapterId = task.relatedObject?.id;
   if (!chapterId) throw new Error("Task has no related chapter");
-  const chapter = db.select().from(chapters).where(eq(chapters.id, chapterId)).get();
+  const chapter = db
+    .select()
+    .from(chapters)
+    .where(and(eq(chapters.projectId, task.projectId), eq(chapters.id, chapterId)))
+    .get();
   if (!chapter) throw new Error(`Chapter not found: ${chapterId}`);
-  const novel = db.select().from(novels).where(eq(novels.id, chapter.novelId)).get();
+  const novel = db
+    .select()
+    .from(novels)
+    .where(and(eq(novels.projectId, task.projectId), eq(novels.id, chapter.novelId)))
+    .get();
   if (!novel) throw new Error("Novel not found for chapter");
-  const bible = db.select().from(storyBible).where(eq(storyBible.novelId, chapter.novelId)).get();
+  const bible = db
+    .select()
+    .from(storyBible)
+    .where(and(eq(storyBible.projectId, task.projectId), eq(storyBible.novelId, chapter.novelId)))
+    .get();
 
   updateChapter(
     db,
@@ -1206,9 +1238,6 @@ async function runChapterWriting(
       content = rewriteResp.text.trim();
     }
     if (!content) throw new Error("Model returned empty chapter content");
-    // Prose is final — settle the live stream before the (non-prose) memory pass.
-    generationStream.finish(task.projectId, streamKey);
-
     // Structured memory delta — only for a forward (new) chapter.
     let summary = chapter.summary;
     if (isForward) {
@@ -1278,6 +1307,10 @@ async function runChapterWriting(
       chapter.novelId,
       { status: remaining.length === 0 ? "done" : "writing" },
     );
+
+    // Settle only after the chapter and derived memory state are durable, so
+    // a later persistence failure is still observable as a stream error.
+    generationStream.finish(task.projectId, streamKey);
 
     // "Write all": chain the next idle chapter so each sees the prior memory.
     if (task.payload?.chain) {
@@ -1411,11 +1444,16 @@ function upsertBible(
 
 /** A bounded sample of a novel's existing chapters, for reverse-engineering a
  * bible or for giving the outline worker continuity context. */
-function sampleChapters(db: MarkArtLandDb, novelId: string, limitChars = 12_000): string {
+function sampleChapters(
+  db: MarkArtLandDb,
+  projectId: string,
+  novelId: string,
+  limitChars = 12_000,
+): string {
   const rows = db
     .select()
     .from(chapters)
-    .where(eq(chapters.novelId, novelId))
+    .where(and(eq(chapters.projectId, projectId), eq(chapters.novelId, novelId)))
     .orderBy(asc(chapters.index))
     .all();
   const parts: string[] = [];
@@ -1433,11 +1471,11 @@ function sampleChapters(db: MarkArtLandDb, novelId: string, limitChars = 12_000)
 
 /** Compact "what has happened so far" context (title + outline/summary per
  * chapter) used when appending new chapter outlines to an existing novel. */
-function chapterContextSoFar(db: MarkArtLandDb, novelId: string): string {
+function chapterContextSoFar(db: MarkArtLandDb, projectId: string, novelId: string): string {
   const rows = db
     .select()
     .from(chapters)
-    .where(eq(chapters.novelId, novelId))
+    .where(and(eq(chapters.projectId, projectId), eq(chapters.novelId, novelId)))
     .orderBy(asc(chapters.index))
     .all();
   return rows
@@ -2283,7 +2321,11 @@ function imageTarget(
 ): ImageTargetHandle {
   switch (kind) {
     case "asset": {
-      const row = db.select().from(assets).where(eq(assets.id, id)).get();
+      const row = db
+        .select()
+        .from(assets)
+        .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
+        .get();
       if (!row) throw new Error(`Asset not found: ${id}`);
       return {
         setState: (state: string, error?: string | null) =>
@@ -2305,7 +2347,11 @@ function imageTarget(
       };
     }
     case "derived_asset": {
-      const row = db.select().from(derivedAssets).where(eq(derivedAssets.id, id)).get();
+      const row = db
+        .select()
+        .from(derivedAssets)
+        .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, id)))
+        .get();
       if (!row) throw new Error(`Derived asset not found: ${id}`);
       return {
         setState: (state: string, error?: string | null) =>
@@ -2327,7 +2373,11 @@ function imageTarget(
       };
     }
     case "storyboard": {
-      const row = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
+      const row = db
+        .select()
+        .from(storyboards)
+        .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, id)))
+        .get();
       if (!row) throw new Error(`Storyboard not found: ${id}`);
       return {
         setState: (state: string, error?: string | null) =>
@@ -2353,7 +2403,7 @@ function imageTarget(
           for (const track of db
             .select({ id: videoTracks.id, projectId: videoTracks.projectId })
             .from(videoTracks)
-            .where(eq(videoTracks.storyboardId, id))
+            .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.storyboardId, id)))
             .all()) {
             updateTrack(
               db,
@@ -2426,12 +2476,18 @@ function assetMentionCatalog(db: MarkArtLandDb, projectId: string): AssetMention
 
 function storyboardReferenceMaterial(
   db: MarkArtLandDb,
+  projectId: string,
   storyboardId: string,
 ): { refs: StoryboardAssetRef[]; material: { value: string; label?: string }[] } {
   const links = db
     .select()
     .from(storyboardAssets)
-    .where(eq(storyboardAssets.storyboardId, storyboardId))
+    .where(
+      and(
+        eq(storyboardAssets.projectId, projectId),
+        eq(storyboardAssets.storyboardId, storyboardId),
+      ),
+    )
     .orderBy(asc(storyboardAssets.order))
     .all();
   const refs: StoryboardAssetRef[] = [];
@@ -2445,7 +2501,7 @@ function storyboardReferenceMaterial(
           name: derivedAssets.name,
         })
         .from(derivedAssets)
-        .where(eq(derivedAssets.id, link.assetId))
+        .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, link.assetId)))
         .get();
       const path = row?.generated ?? row?.reference;
       refs.push({ assetId: link.assetId, assetKind: "derived_asset", order: link.order });
@@ -2458,7 +2514,7 @@ function storyboardReferenceMaterial(
           name: assets.name,
         })
         .from(assets)
-        .where(eq(assets.id, link.assetId))
+        .where(and(eq(assets.projectId, projectId), eq(assets.id, link.assetId)))
         .get();
       const path = row?.generated ?? row?.reference;
       refs.push({ assetId: link.assetId, assetKind: "asset", order: link.order });
@@ -2478,7 +2534,11 @@ async function runVideoGeneration(
 ): Promise<void> {
   const trackId = task.relatedObject?.id;
   if (!trackId) throw new Error("Task has no related video track");
-  const track = db.select().from(videoTracks).where(eq(videoTracks.id, trackId)).get();
+  const track = db
+    .select()
+    .from(videoTracks)
+    .where(and(eq(videoTracks.projectId, task.projectId), eq(videoTracks.id, trackId)))
+    .get();
   if (!track) throw new Error(`Video track not found: ${trackId}`);
   if (!track.prompt.trim())
     throw new Error("Track has no video prompt — generate the prompt first");
@@ -2509,7 +2569,7 @@ async function runVideoGeneration(
     });
     // Normalized track references first (ordered, deduplicated); legacy
     // direct keyframe fields only when no references exist yet.
-    let images = resolveTrackReferenceImages(db, trackId);
+    let images = resolveTrackReferenceImages(db, task.projectId, trackId);
     if (images.length === 0) {
       images = [track.storyboardImagePath, track.lastFrameImagePath].filter(
         (p): p is string => !!p,
@@ -2605,11 +2665,20 @@ async function runVideoGeneration(
  * derived-asset references via their generated (or uploaded) image. Audio
  * references carry no image and are skipped here.
  */
-function resolveTrackReferenceImages(db: MarkArtLandDb, trackId: string): string[] {
+function resolveTrackReferenceImages(
+  db: MarkArtLandDb,
+  projectId: string,
+  trackId: string,
+): string[] {
   const refs = db
     .select()
     .from(videoTrackReferences)
-    .where(eq(videoTrackReferences.videoTrackId, trackId))
+    .where(
+      and(
+        eq(videoTrackReferences.projectId, projectId),
+        eq(videoTrackReferences.videoTrackId, trackId),
+      ),
+    )
     .orderBy(asc(videoTrackReferences.order))
     .all();
   const images: string[] = [];
@@ -2620,14 +2689,14 @@ function resolveTrackReferenceImages(db: MarkArtLandDb, trackId: string): string
         path = db
           .select({ imagePath: storyboards.imagePath })
           .from(storyboards)
-          .where(eq(storyboards.id, ref.sourceId))
+          .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, ref.sourceId)))
           .get()?.imagePath;
         break;
       case "asset": {
         const row = db
           .select({ generated: assets.generatedImagePath, reference: assets.referenceImagePath })
           .from(assets)
-          .where(eq(assets.id, ref.sourceId))
+          .where(and(eq(assets.projectId, projectId), eq(assets.id, ref.sourceId)))
           .get();
         path = row?.generated ?? row?.reference;
         break;
@@ -2639,7 +2708,7 @@ function resolveTrackReferenceImages(db: MarkArtLandDb, trackId: string): string
             reference: derivedAssets.referenceImagePath,
           })
           .from(derivedAssets)
-          .where(eq(derivedAssets.id, ref.sourceId))
+          .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, ref.sourceId)))
           .get();
         path = row?.generated ?? row?.reference;
         break;
@@ -2661,7 +2730,11 @@ async function runVideoPromptGeneration(
 ): Promise<void> {
   const trackId = task.relatedObject?.id;
   if (!trackId) throw new Error("Task has no related video track");
-  const track = db.select().from(videoTracks).where(eq(videoTracks.id, trackId)).get();
+  const track = db
+    .select()
+    .from(videoTracks)
+    .where(and(eq(videoTracks.projectId, task.projectId), eq(videoTracks.id, trackId)))
+    .get();
   if (!track) throw new Error(`Video track not found: ${trackId}`);
 
   // Building the prompt makes the track busy; the enqueueing route sets
@@ -2790,7 +2863,11 @@ async function buildTrackVideoPrompt(
   if (memberIds.length === 0) throw new Error("Track is not linked to any storyboard");
 
   const rows = memberIds.map((id) => {
-    const row = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
+    const row = db
+      .select()
+      .from(storyboards)
+      .where(and(eq(storyboards.projectId, task.projectId), eq(storyboards.id, id)))
+      .get();
     if (!row) throw new Error(`Storyboard not found: ${id}`);
     return row;
   });
@@ -2846,7 +2923,7 @@ async function buildTrackVideoPrompt(
     for (const id of assetIds) {
       if (!referencedAssetIds.includes(id)) referencedAssetIds.push(id);
     }
-    for (const ref of storyboardReferenceMaterial(db, row.id).material) {
+    for (const ref of storyboardReferenceMaterial(db, task.projectId, row.id).material) {
       if (!referenceImagePaths.includes(ref.value)) referenceImagePaths.push(ref.value);
     }
     shotFacts.push({ desc, assetNames, durationSec: row.durationSec || durationSec });
@@ -2934,7 +3011,11 @@ async function buildTrackVideoPrompt(
 async function runVoiceBinding(db: MarkArtLandDb, task: TaskRow): Promise<void> {
   const assetId = task.relatedObject?.id;
   if (!assetId) throw new Error("Task has no related character asset");
-  const asset = db.select().from(assets).where(eq(assets.id, assetId)).get();
+  const asset = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, task.projectId), eq(assets.id, assetId)))
+    .get();
   if (!asset) throw new Error(`Asset not found: ${assetId}`);
 
   updateAsset(
@@ -3012,7 +3093,11 @@ async function runTtsGeneration(
 ): Promise<void> {
   const storyboardId = task.relatedObject?.id;
   if (!storyboardId) throw new Error("Task has no related storyboard");
-  const board = db.select().from(storyboards).where(eq(storyboards.id, storyboardId)).get();
+  const board = db
+    .select()
+    .from(storyboards)
+    .where(and(eq(storyboards.projectId, task.projectId), eq(storyboards.id, storyboardId)))
+    .get();
   if (!board) throw new Error(`Storyboard not found: ${storyboardId}`);
   const text = board.subtitle.trim();
   if (!text) throw new Error("Storyboard has no subtitle line to voice");
@@ -3129,13 +3214,23 @@ function resolveStoryboardVoice(
     .select({ assetId: storyboardAssets.assetId })
     .from(storyboardAssets)
     .where(
-      and(eq(storyboardAssets.storyboardId, storyboardId), eq(storyboardAssets.assetKind, "asset")),
+      and(
+        eq(storyboardAssets.projectId, projectId),
+        eq(storyboardAssets.storyboardId, storyboardId),
+        eq(storyboardAssets.assetKind, "asset"),
+      ),
     )
     .orderBy(asc(storyboardAssets.order))
     .all()
     .map((l) => l.assetId);
   const characters = linkedAssetIds
-    .map((id) => db.select().from(assets).where(eq(assets.id, id)).get())
+    .map((id) =>
+      db
+        .select()
+        .from(assets)
+        .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
+        .get(),
+    )
     .filter((a): a is NonNullable<typeof a> => !!a && a.type === "character");
 
   for (const c of characters) {

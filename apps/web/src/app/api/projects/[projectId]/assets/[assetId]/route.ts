@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { deleteAssets, updateAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assets, normalizeStoredRef } from "@markartland/db";
 import { newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
@@ -22,7 +23,7 @@ export async function PATCH(req: Request, ctx: Params) {
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = PatchBody.safeParse(await req.json());
+  const parsed = PatchBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();

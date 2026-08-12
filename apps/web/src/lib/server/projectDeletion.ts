@@ -21,6 +21,7 @@ import {
   novels,
   productionWorkspaces,
   projects,
+  promoBatchRuns,
   scriptEpisodeAssets,
   scriptEpisodes,
   scriptWorkspaces,
@@ -249,6 +250,7 @@ function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
   db.delete(versionSnapshots).where(eq(versionSnapshots.projectId, projectId)).run();
   db.delete(agentSessions).where(eq(agentSessions.projectId, projectId)).run();
   db.delete(tasks).where(eq(tasks.projectId, projectId)).run();
+  db.delete(promoBatchRuns).where(eq(promoBatchRuns.projectId, projectId)).run();
   db.delete(usageRecords).where(eq(usageRecords.projectId, projectId)).run();
   db.delete(modelBindings).where(eq(modelBindings.projectId, projectId)).run();
   db.delete(settings)

@@ -99,6 +99,24 @@ describe("migration integrity", () => {
     ).toBeDefined();
   });
 
+  it("adds task execution lease columns idempotently to the baseline schema", () => {
+    const db = createDb(":memory:");
+    runMigrations(db, join(__dirname, "..", "..", "drizzle"));
+
+    const columns = db.$client.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
+    expect(columns.map((column) => column.name)).toEqual(
+      expect.arrayContaining(["worker_owner", "worker_heartbeat_at"]),
+    );
+    expect(() => runMigrations(db, join(__dirname, "..", "..", "drizzle"))).not.toThrow();
+    expect(
+      db.$client
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'tasks_execution_lease_idx'",
+        )
+        .get(),
+    ).toBeDefined();
+  });
+
   it("旧 video_tracks 行升级后保留既有字段值，新增字段仍为空回退", () => {
     const db = createDb(":memory:");
     const baselineOnly = mkdtempSync(join(tmpdir(), "markartland-baseline-"));

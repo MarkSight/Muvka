@@ -1,6 +1,7 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { upsertGlobalModelBinding } from "@/lib/server/dataObjects/systemConfigCommands";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { modelBindings } from "@markartland/db";
 import { and, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -26,7 +27,7 @@ const Body = z.object({
 export async function PUT(req: Request) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
-  const parsed = Body.safeParse(await req.json());
+  const parsed = Body.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();

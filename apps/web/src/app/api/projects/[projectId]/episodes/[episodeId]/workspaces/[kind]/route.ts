@@ -3,6 +3,7 @@ import { type OperationContext, createOperationContext } from "@/lib/server/data
 import { saveEpisodeWorkspace } from "@/lib/server/dataObjects/documentCommands";
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";
 import { requireProject } from "@/lib/server/guard";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { episodeProductionWorkspaces, scriptEpisodes } from "@markartland/db";
 import { ProductionWorkspaceKind } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
@@ -57,7 +58,7 @@ export async function PUT(req: Request, ctx: Params) {
     return NextResponse.json({ error: "unknown_workspace" }, { status: 400 });
   }
 
-  const parsed = PutBody.safeParse(await req.json());
+  const parsed = PutBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();

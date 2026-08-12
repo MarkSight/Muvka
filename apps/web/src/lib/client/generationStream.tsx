@@ -99,6 +99,13 @@ export class GenerationStreamStore {
   }
 
   applySnapshot(streams: ServerSnapshot[]): void {
+    const incoming = new Set(streams.map((stream) => stream.key));
+    for (const key of this.slices.keys()) {
+      if (!incoming.has(key)) {
+        this.slices.delete(key);
+        this.emit(key);
+      }
+    }
     for (const s of streams) {
       this.slices.set(s.key, {
         text: s.text,

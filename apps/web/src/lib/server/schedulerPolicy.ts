@@ -123,11 +123,11 @@ class LocalEndpointLease {
 
     if (this.activeKind === null && this.lastKind !== kind && this.lastKind !== null) {
       this.switchReadyAt = Date.now() + switchWaitMs;
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error("local_endpoint_lease_timeout");
-      if (switchWaitMs > 0) await this.waitForChange(Math.min(remaining, switchWaitMs));
-      if (!this.canAcquire(kind, Date.now())) {
-        throw new Error("local_endpoint_lease_timeout");
+      while (!this.canAcquire(kind, Date.now())) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error("local_endpoint_lease_timeout");
+        const switchRemaining = Math.max(1, this.switchReadyAt - Date.now());
+        await this.waitForChange(Math.min(remaining, switchRemaining));
       }
     }
 
@@ -310,7 +310,7 @@ export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
       db
         .select({ novelId: chapters.novelId })
         .from(chapters)
-        .where(eq(chapters.id, task.relatedObject.id))
+        .where(and(eq(chapters.projectId, task.projectId), eq(chapters.id, task.relatedObject.id)))
         .get()?.novelId;
     return novelId ? `chapter_writing:${novelId}` : `chapter_writing:${task.projectId}`;
   };

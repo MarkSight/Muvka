@@ -52,7 +52,7 @@ export function validateMutationMetadata(request: Request): RequestSecurityError
 
   const lengthHeader = request.headers.get("content-length");
   const contentLength = lengthHeader ? Number(lengthHeader) : 0;
-  if (!Number.isFinite(contentLength) || contentLength < 0) {
+  if (!Number.isSafeInteger(contentLength) || contentLength < 0) {
     return { code: "payload_too_large", status: 413 };
   }
   if (contentLength > API_MUTATION_MAX_BYTES) {
@@ -60,7 +60,10 @@ export function validateMutationMetadata(request: Request): RequestSecurityError
   }
 
   const hasDeclaredBody = contentLength > 0 || request.headers.has("transfer-encoding");
-  if (hasDeclaredBody && !request.headers.get("content-type")?.startsWith("application/json")) {
+  const contentType = request.headers.get("content-type") ?? "";
+  const acceptsBody =
+    contentType.startsWith("application/json") || contentType.startsWith("multipart/form-data");
+  if (hasDeclaredBody && !acceptsBody) {
     return { code: "invalid_content_type", status: 400 };
   }
   return null;
@@ -70,6 +73,32 @@ export async function readJsonBody(request: Request, maxBytes: number): Promise<
   if (!request.headers.get("content-type")?.startsWith("application/json")) {
     throw new RequestBodyError("invalid_content_type", 400);
   }
+  const bytes = await readBodyBytes(request, maxBytes);
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new RequestBodyError("invalid_json", 400);
+  }
+}
+
+/** Read multipart through the same bounded stream path as JSON mutations. */
+export async function readFormDataBody(
+  request: Request,
+  maxBytes = API_MUTATION_MAX_BYTES,
+): Promise<FormData> {
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!contentType.startsWith("multipart/form-data")) {
+    throw new RequestBodyError("invalid_content_type", 400);
+  }
+  const bytes = await readBodyBytes(request, maxBytes);
+  const body = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+  return new Response(body, { headers: { "content-type": contentType } }).formData();
+}
+
+async function readBodyBytes(request: Request, maxBytes: number): Promise<Uint8Array> {
   if (!request.body) throw new RequestBodyError("invalid_json", 400);
 
   const reader = request.body.getReader();
@@ -91,10 +120,31 @@ export async function readJsonBody(request: Request, maxBytes: number): Promise<
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return bytes;
+}
+
+/**
+ * Route-friendly bounded JSON reader. Invalid or oversized bodies become the
+ * same invalid-input value the legacy routes already returned, while the
+ * stream is always capped before JSON parsing can allocate an unbounded body.
+ */
+export async function readJsonBodyOrNull(
+  request: Request,
+  maxBytes = API_MUTATION_MAX_BYTES,
+): Promise<unknown> {
   try {
-    return JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    throw new RequestBodyError("invalid_json", 400);
+    // Keep direct route invocation and older API clients compatible when they
+    // omit Content-Type; the middleware still rejects a declared non-JSON
+    // body before this helper is reached in production.
+    const contentType = request.headers.get("content-type") ?? "";
+    if (!contentType || contentType.startsWith("text/plain")) {
+      const bytes = await readBodyBytes(request, maxBytes);
+      return JSON.parse(new TextDecoder().decode(bytes));
+    }
+    return await readJsonBody(request, maxBytes);
+  } catch (error) {
+    if (error instanceof RequestBodyError || error instanceof SyntaxError) return null;
+    throw error;
   }
 }
 
@@ -109,6 +159,10 @@ export class RequestBodyError extends Error {
 
 /** Extract client IP from a Next.js request (loopback-only app). */
 export function clientIp(req: Request): string {
+  // The application is loopback-only. Forwarded headers are caller
+  // controlled unless an operator explicitly places a trusted proxy in front
+  // of it, so they must not silently become a rate-limit bypass.
+  if (process.env.MARKARTLAND_TRUST_PROXY !== "1") return "127.0.0.1";
   return (
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
     req.headers.get("x-real-ip") ??

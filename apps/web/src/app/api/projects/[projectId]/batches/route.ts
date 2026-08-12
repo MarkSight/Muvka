@@ -6,6 +6,7 @@ import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { validateLoopRecipeVariants } from "@/lib/server/promoBatchValidation";
 import { loopReconciliation, readPromoBatchView } from "@/lib/server/promoBatchView";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { promoBatchRuns } from "@markartland/db";
 import { desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -105,7 +106,7 @@ export async function POST(req: Request, ctx: Params) {
 
   let input: unknown;
   try {
-    input = await req.json();
+    input = await readJsonBodyOrNull(req);
   } catch {
     return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   }

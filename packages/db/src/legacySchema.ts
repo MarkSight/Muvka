@@ -71,7 +71,10 @@ const REQUIRED_LEGACY_COLUMNS: readonly RequiredColumn[] = [
  * never received. Keep this repair idempotent so partially upgraded databases
  * can safely resume after interruption.
  */
-export function ensureLegacySchemaCompatibility(db: MarkArtLandDb): void {
+export function ensureLegacySchemaCompatibility(
+  db: MarkArtLandDb,
+  { repairPromoPurpose = true }: { repairPromoPurpose?: boolean } = {},
+): void {
   const client = db.$client;
   client.transaction(() => {
     client.exec(`
@@ -194,12 +197,13 @@ export function ensureLegacySchemaCompatibility(db: MarkArtLandDb): void {
       if (!tableExists(db, column.table) || columnExists(db, column.table, column.name)) continue;
       client.exec(`ALTER TABLE "${column.table}" ADD COLUMN "${column.name}" ${column.definition}`);
     }
-    // Minimal historical fixtures may not have the promo migration's target
-    // tables, so they cannot execute 0001; repair the project default directly.
+    // Older databases may have the promo tables but not the project column
+    // when the migration was recorded as applied. Repair the actual shape,
+    // rather than using table presence as a proxy for column presence.
     if (
+      repairPromoPurpose &&
       tableExists(db, "projects") &&
-      !columnExists(db, "projects", "promo_purpose") &&
-      (!tableExists(db, "assets") || !tableExists(db, "video_tracks"))
+      !columnExists(db, "projects", "promo_purpose")
     ) {
       client.exec(
         `ALTER TABLE "projects" ADD COLUMN "promo_purpose" TEXT NOT NULL DEFAULT 'ua_creative'`,

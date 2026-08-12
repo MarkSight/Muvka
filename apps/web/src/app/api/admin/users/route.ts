@@ -1,6 +1,7 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { createUserByAdmin } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { users } from "@markartland/db";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -23,7 +24,7 @@ export async function GET() {
 export async function POST(req: Request) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
-  const parsed = Body.safeParse(await req.json());
+  const parsed = Body.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   try {
     const { passwordHash: _passwordHash, ...user } = createUserByAdmin(

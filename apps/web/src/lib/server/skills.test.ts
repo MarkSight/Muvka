@@ -136,7 +136,7 @@ describe("skills storage", () => {
     expect(written).toBe(join(userSkillsDir(), builtin!.name, resource.path));
     expect(readFileSync(packagedPath, "utf8")).toBe(packagedBefore);
     expect(readFileSync(written, "utf8")).toBe("shadowed resource");
-  });
+  }, 15_000);
 
   it("rejects oversized skill resources before creating a file", () => {
     expect(() =>

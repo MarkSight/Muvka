@@ -1,7 +1,7 @@
 import { type MarkArtLandDb, storyBible } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import type { CreateTaskResult, TaskCenter, TaskRow } from "@markartland/tasks";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { defaultModelRefForKind } from "./defaultModels";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
 
@@ -115,7 +115,7 @@ function markStoryBibleQueued(db: MarkArtLandDb, projectId: string, novelId: str
   if (existing) {
     db.update(storyBible)
       .set({ state: "queued", version: existing.version + 1, updatedAt: now() })
-      .where(eq(storyBible.id, existing.id))
+      .where(and(eq(storyBible.projectId, projectId), eq(storyBible.id, existing.id)))
       .run();
     return;
   }

@@ -13,6 +13,12 @@ import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { defaultTextModelName } from "@/lib/server/llm";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
+import {
+  API_MUTATION_MAX_BYTES,
+  RequestBodyError,
+  readJsonBody,
+} from "@/lib/server/requestSecurity";
+import { normalizeSdkErrorCode } from "@markartland/agent";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -72,7 +78,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = Body.safeParse(await req.json());
+  let raw: unknown;
+  try {
+    raw = await readJsonBody(req, API_MUTATION_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof RequestBodyError)
+      return NextResponse.json({ error: error.code }, { status: error.status });
+    throw error;
+  }
+  const parsed = Body.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
@@ -104,7 +118,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     return NextResponse.json({ reply });
   } catch (err) {
     console.error("agent turn failed:", err);
-    const message = err instanceof Error ? err.message : "agent_error";
+    const message = normalizeSdkErrorCode(err, false);
     auditTurn.finalizeStreamedText();
     auditOwner.closeTrace(auditTrace, { status: "failed", error: message });
     return NextResponse.json({ error: message }, { status: 500 });

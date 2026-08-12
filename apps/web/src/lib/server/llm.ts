@@ -647,8 +647,6 @@ async function executeTextCall(
       abortSignal: controller.signal,
       maxOutputTokens: clampOutputTokens(input.maxOutputTokens, resolved.maxOutputTokens, purpose),
     });
-    onResponse(response);
-    responseRecorded = true;
     const finishError = response.finishReason
       ? errorCodeForFinishReason(response.finishReason)
       : null;
@@ -664,6 +662,8 @@ async function executeTextCall(
           : `Model call ended with finish reason: ${response.finishReason}.`,
       );
     }
+    onResponse(response);
+    responseRecorded = true;
     return response;
   } catch (error) {
     if (error instanceof LlmExecutionError) {

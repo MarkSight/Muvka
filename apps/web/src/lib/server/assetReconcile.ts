@@ -1,6 +1,6 @@
 import { type MarkArtLandDb, assets, derivedAssets } from "@markartland/db";
 import { now } from "@markartland/shared";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { isMissingLocalFile } from "./storage";
 
 /**
@@ -19,13 +19,13 @@ export function reconcileProjectAssets(db: MarkArtLandDb, projectId: string): vo
           errorReason: null,
           updatedAt: now(),
         })
-        .where(eq(assets.id, a.id))
+        .where(and(eq(assets.projectId, projectId), eq(assets.id, a.id)))
         .run();
     }
     if (isMissingLocalFile(a.filePath)) {
       db.update(assets)
         .set({ filePath: null, generationState: "idle", updatedAt: now() })
-        .where(eq(assets.id, a.id))
+        .where(and(eq(assets.projectId, projectId), eq(assets.id, a.id)))
         .run();
     }
   }
@@ -37,7 +37,7 @@ export function reconcileProjectAssets(db: MarkArtLandDb, projectId: string): vo
     if (isMissingLocalFile(d.generatedImagePath)) {
       db.update(derivedAssets)
         .set({ generatedImagePath: null, generationState: "idle", errorReason: null })
-        .where(eq(derivedAssets.id, d.id))
+        .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, d.id)))
         .run();
     }
   }

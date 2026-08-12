@@ -204,7 +204,7 @@ function ConsoleRail({
             <button
               key={action.label}
               type="button"
-              disabled={!chat}
+              disabled={!chat || chat.isStreaming}
               className="btn-ghost w-full justify-start text-left text-xs disabled:opacity-50"
               onClick={() => chat?.ask(action.prompt)}
             >

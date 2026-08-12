@@ -5,6 +5,7 @@ import {
   PromptGenerationError,
   enqueueObjectPromptGeneration,
 } from "@/lib/server/promptGeneration";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { videoTracks } from "@markartland/db";
 import { newId } from "@markartland/shared";
@@ -33,7 +34,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = Body.safeParse(await req.json());
+  const parsed = Body.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db, taskCenter } = serverContext();
@@ -70,7 +71,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       const current = db
         .select({ state: videoTracks.state })
         .from(videoTracks)
-        .where(eq(videoTracks.id, row.id))
+        .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, row.id)))
         .get();
       if (current?.state === "idle" || current?.state === "failed")
         transitionTrackGeneration(

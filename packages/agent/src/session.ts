@@ -131,6 +131,21 @@ interface PendingInjection {
   skill?: Skill;
 }
 
+interface PendingApprovalTurn {
+  turnId: string;
+  toolCallId: string;
+  userText: string;
+  context?: string;
+  scriptEpisodeId?: string;
+  surface?: WorkflowSurface;
+  target?: { kind: string; id?: string } | null;
+  workflowRoute: WorkflowRoute;
+  model?: string;
+  effort?: string;
+  activeSkillOptions?: SkillActivationOptions;
+  activeSkill?: Skill;
+}
+
 /**
  * The single main agent session. One instance lives as long as the project
  * session does; the system prompt is frozen at construction and the message
@@ -191,6 +206,7 @@ export class AgentSession {
   private turnFlowGuardRewrites = new Set<string>();
   private stateReadCache = new Map<string, { fingerprint: string }>();
   private maintenance: { controller: AbortController; settled: Promise<void> } | null = null;
+  private pendingApproval: PendingApprovalTurn | null = null;
 
   constructor(opts: SessionOptions) {
     this.sessionId = opts.sessionId;
@@ -305,44 +321,67 @@ export class AgentSession {
       surface?: WorkflowSurface;
       target?: { kind: string; id?: string } | null;
       turnId?: string;
+      /** Continue the paused turn after its exact approved tool call completed. */
+      resumeAfterApproval?: boolean;
     } = {},
   ): Promise<string> {
+    const resumeAfterApproval = opts.resumeAfterApproval === true;
+    const pendingApproval = resumeAfterApproval ? this.pendingApproval : null;
+    if (resumeAfterApproval && !pendingApproval) {
+      throw new Error("approval_continuation_unavailable");
+    }
     await this.stopMaintenance();
     // The per-turn model is authoritative for THIS turn: an explicit override
     // applies first, otherwise the live resolver sees settings changes made
     // after this long-lived session was created.
-    this.model = opts.model ?? this.resolveModel?.() ?? this.defaultModel;
-    this.turnEffort = opts.effort;
-    await this.maybeCompress(opts.signal);
+    this.model = opts.model ?? pendingApproval?.model ?? this.resolveModel?.() ?? this.defaultModel;
+    this.turnEffort = opts.effort ?? pendingApproval?.effort;
+    if (!resumeAfterApproval) await this.maybeCompress(opts.signal);
     this.stateReadCache.clear();
     this.turnBudget = { calls: 0, repairCalls: 0, outputTokens: 0 };
-    this.turnContext = opts.context?.trim()
-      ? { role: "user", content: opts.context.trim(), systemInjected: true }
-      : null;
-    this.turnUserText = userText;
-    this.turnScriptEpisodeId = opts.scriptEpisodeId?.trim() || null;
-    this.turnWorkflowRoute = this.resolveTurnWorkflowRoute(userText, opts);
+    this.turnContext = resumeAfterApproval
+      ? pendingApproval?.context
+        ? { role: "user", content: pendingApproval.context, systemInjected: true }
+        : null
+      : opts.context?.trim()
+        ? { role: "user", content: opts.context.trim(), systemInjected: true }
+        : null;
+    this.turnUserText = resumeAfterApproval ? (pendingApproval?.userText ?? userText) : userText;
+    this.turnScriptEpisodeId = resumeAfterApproval
+      ? (pendingApproval?.scriptEpisodeId ?? null)
+      : opts.scriptEpisodeId?.trim() || null;
+    this.turnWorkflowRoute = resumeAfterApproval
+      ? (pendingApproval?.workflowRoute ?? null)
+      : this.resolveTurnWorkflowRoute(userText, opts);
     this.turnSignal = opts.signal;
-    this.currentTurnId = opts.turnId ?? `${this.sessionId}:${Date.now()}`;
+    this.currentTurnId =
+      opts.turnId ?? pendingApproval?.turnId ?? `${this.sessionId}:${Date.now()}`;
     this.turnInvokedSkills.clear();
     this.turnFlowGuardRewrites.clear();
-    this.messages.push({
-      role: "user",
-      content: userText,
-      ...(opts.files?.length ? { files: opts.files } : {}),
-    });
-    this.messages.push({
-      role: "user",
-      content: this.renderTurnWorkflowInstructions(),
-      systemInjected: true,
-    });
-    this.emit({ type: "workflow_route", route: this.turnWorkflowRoute });
+    this.activeSkillOptions = pendingApproval?.activeSkillOptions;
+    this.activeSkill = pendingApproval?.activeSkill;
+    if (!resumeAfterApproval) {
+      this.messages.push({
+        role: "user",
+        content: userText,
+        ...(opts.files?.length ? { files: opts.files } : {}),
+      });
+      this.messages.push({
+        role: "user",
+        content: this.renderTurnWorkflowInstructions(),
+        systemInjected: true,
+      });
+      if (this.turnWorkflowRoute) {
+        this.emit({ type: "workflow_route", route: this.turnWorkflowRoute });
+      }
+    }
     this.emit({ type: "turn_started" });
 
     let lastValidLength = this.messages.length;
     let activeAssistantText = "";
+    let pausedForApproval = false;
     try {
-      await this.activateUserInvokedSkill(userText);
+      if (!resumeAfterApproval) await this.activateUserInvokedSkill(userText);
       lastValidLength = this.messages.length;
 
       let finalText = "";
@@ -440,6 +479,21 @@ export class AgentSession {
 
           const approval = pendingApprovalFromResult(result);
           if (approval) {
+            this.pendingApproval = {
+              turnId: this.currentTurnId ?? `${this.sessionId}:${Date.now()}`,
+              toolCallId: call.id,
+              userText: this.turnUserText ?? userText,
+              ...(typeof this.turnContext?.content === "string"
+                ? { context: this.turnContext.content }
+                : {}),
+              ...(this.turnScriptEpisodeId ? { scriptEpisodeId: this.turnScriptEpisodeId } : {}),
+              workflowRoute: this.turnWorkflowRoute ?? this.resolveTurnWorkflowRoute(userText, {}),
+              model: this.model,
+              effort: this.turnEffort,
+              activeSkillOptions: this.activeSkillOptions,
+              activeSkill: this.activeSkill,
+            };
+            pausedForApproval = true;
             this.flushPendingInjections();
             this.emit({ type: "approval", approval });
             return "";
@@ -567,8 +621,11 @@ export class AgentSession {
       this.turnInvokedSkills.clear();
       this.turnFlowGuardRewrites.clear();
       this.stateReadCache.clear();
-      this.activeSkillOptions = undefined;
-      this.activeSkill = undefined;
+      if (!pausedForApproval) {
+        this.pendingApproval = null;
+        this.activeSkillOptions = undefined;
+        this.activeSkill = undefined;
+      }
       // Injections are strictly turn-scoped. Any leftover (stall break, round
       // limit, question pause) must not surface mid-way through a later turn.
       this.pendingInjections = [];
@@ -979,11 +1036,80 @@ export class AgentSession {
       .flatMap((message) => message.toolCalls ?? [])
       .find((candidate) => candidate.id === toolCallId);
     if (!call) return { error: { code: "approval_tool_call_missing", toolCallId } };
-    return this.tools.execute(call.name, call.arguments, this.toolContext(), {
-      toolCallId,
-      turnId,
-      approvalCredential: credential,
+    const existingResultIndex = [...this.messages]
+      .map((message, index) => ({ message, index }))
+      .reverse()
+      .find(({ message }) => message.role === "tool" && message.toolCallId === toolCallId)?.index;
+    if (existingResultIndex === undefined) {
+      return { error: { code: "approval_tool_result_missing", toolCallId } };
+    }
+    const existingResult = this.messages[existingResultIndex];
+    const requestedApproval = existingResult
+      ? pendingApprovalFromResult(existingResult.content)
+      : null;
+    if (
+      !requestedApproval ||
+      requestedApproval.projectId !== this.projectId ||
+      requestedApproval.sessionId !== this.sessionId ||
+      requestedApproval.toolCallId !== toolCallId ||
+      requestedApproval.toolName !== call.name
+    ) {
+      return { error: { code: "approval_request_missing", toolCallId } };
+    }
+
+    if (!this.pendingApproval || this.pendingApproval.toolCallId !== toolCallId) {
+      const userMessage = [...this.messages]
+        .reverse()
+        .find((message) => message.role === "user" && !message.systemInjected);
+      const userText = userMessage ? agentMessageText(userMessage.content) : "";
+      this.pendingApproval = {
+        turnId,
+        toolCallId,
+        userText,
+        workflowRoute: this.resolveTurnWorkflowRoute(userText, {}),
+        model: this.model,
+      };
+    }
+    if (this.pendingApproval.turnId !== turnId) {
+      return { error: { code: "approval_turn_mismatch", toolCallId } };
+    }
+    const pending = this.pendingApproval;
+    this.turnUserText = pending.userText;
+    this.turnScriptEpisodeId = pending.scriptEpisodeId ?? null;
+    this.turnWorkflowRoute = pending.workflowRoute;
+    this.currentTurnId = turnId;
+    this.activeSkillOptions = pending.activeSkillOptions;
+    this.activeSkill = pending.activeSkill;
+    const startedAtMs = Date.now();
+    const result = normalizeToolResult(
+      await this.tools.execute(call.name, call.arguments, this.toolContext(), {
+        toolCallId,
+        turnId,
+        approvalCredential: credential,
+      }),
+    );
+    if (!existingResult) {
+      return { error: { code: "approval_tool_result_missing", toolCallId } };
+    }
+    this.messages[existingResultIndex] = {
+      ...existingResult,
+      content: typeof result === "string" ? result : JSON.stringify(result),
+      toolError: isToolResultError(result),
+    };
+    this.emit({
+      type: "tool_result",
+      callId: toolCallId,
+      result,
+      durationMs: Math.max(0, Date.now() - startedAtMs),
     });
+    return result;
+  }
+
+  /** Clear a denied or expired approval without leaving stale continuation state. */
+  clearPendingApproval(toolCallId: string, turnId: string): void {
+    if (this.pendingApproval?.toolCallId === toolCallId && this.pendingApproval.turnId === turnId) {
+      this.pendingApproval = null;
+    }
   }
 
   private emit(event: SessionEvent): void {

@@ -73,6 +73,18 @@ describe("Web approval host", () => {
     ).toBe("denied");
   });
 
+  it("rejects a second decision after the first terminal decision", async () => {
+    const { db, event } = await requestedApproval();
+    decideApproval(db, event.requestId, "project-1", "approved", "user-1");
+
+    expect(() => decideApproval(db, event.requestId, "project-1", "denied", "user-2")).toThrowError(
+      "approval_approved",
+    );
+    expect(
+      db.select().from(approvalEvents).where(eq(approvalEvents.requestId, event.requestId)).all(),
+    ).toHaveLength(2);
+  });
+
   it("persists an expired terminal event before rejecting a late decision", async () => {
     const { db, event } = await requestedApproval();
     db.update(approvalEvents)

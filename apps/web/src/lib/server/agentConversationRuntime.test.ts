@@ -19,6 +19,23 @@ describe("agent conversation runtime contract", () => {
     expect(second.signal.aborted).toBe(false);
   });
 
+  it("does not abort an active turn when an approval continuation races", () => {
+    const registry = createAgentTurnRegistry();
+    const active = new AbortController();
+    const contender = new AbortController();
+
+    registry.begin({ projectId: "p1", sessionId: "s1", controller: active });
+    const continuation = registry.beginIfIdle({
+      projectId: "p1",
+      sessionId: "s1",
+      controller: contender,
+    });
+
+    expect(continuation).toBeNull();
+    expect(active.signal.aborted).toBe(false);
+    expect(contender.signal.aborted).toBe(false);
+  });
+
   it("attach exposes the live, growing event buffer for re-attaching clients", () => {
     const registry = createAgentTurnRegistry();
     registry.begin({ projectId: "p1", sessionId: "s1", controller: new AbortController() });

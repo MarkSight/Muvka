@@ -1,6 +1,7 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { createProject, listUserProjects } from "@/lib/server/dataObjects/projectCommands";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { ProjectCreateSchema, newId } from "@markartland/shared";
 import { NextResponse } from "next/server";
 
@@ -14,7 +15,7 @@ export async function GET() {
 export async function POST(req: Request) {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const parsed = ProjectCreateSchema.safeParse(await req.json());
+  const parsed = ProjectCreateSchema.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();

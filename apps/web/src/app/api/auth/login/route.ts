@@ -1,8 +1,8 @@
 import { loginOrRegister, setSession } from "@/lib/server/auth";
 import { emitAuthAudit } from "@/lib/server/authAudit";
 import {
-  consumeLoginAttempt,
-  loginAttemptKey,
+  consumeLoginAttempts,
+  loginAttemptKeys,
   resetLoginAttempts,
 } from "@/lib/server/loginRateLimit";
 import {
@@ -29,15 +29,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   }
   const ip = clientIp(req);
-  const attemptKey = loginAttemptKey(parsed.data.name, ip);
-  if (!consumeLoginAttempt(attemptKey)) {
+  const attemptKeys = loginAttemptKeys(parsed.data.name, ip);
+  if (!consumeLoginAttempts(attemptKeys)) {
     emitAuthAudit({ event: "login_rate_limited", username: parsed.data.name, ip });
     return NextResponse.json({ error: "too_many_attempts" }, { status: 429 });
   }
   try {
     const user = loginOrRegister(parsed.data.name, parsed.data.password);
     await setSession(user.id);
-    resetLoginAttempts(attemptKey);
+    resetLoginAttempts(attemptKeys);
     emitAuthAudit({ event: "login_success", username: user.name, userId: user.id, ip });
     return NextResponse.json({ id: user.id, name: user.name, locale: user.locale });
   } catch (err) {

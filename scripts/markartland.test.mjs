@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ import {
   registryEnv,
   resolvePnpmCommand,
   sqlitePrebuildCommand,
+  stageWorkspaceChanges,
   terminateProcessTree,
 } from "./markartland.mjs";
 import { openSystemBrowser } from "./markartland.mjs";
@@ -420,6 +422,25 @@ test("normalizes tracked text files to the repository line-ending policy", async
   );
 });
 
+test("does not auto-stage suspicious untracked credentials", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-stage-guard-"));
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: rootDir, encoding: "utf8" });
+    if (result.status !== 0) throw new Error(result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-b", "main");
+  git("config", "user.name", "Stage Guard Test");
+  git("config", "user.email", "stage-guard@example.invalid");
+  await writeFile(join(rootDir, "base.txt"), "base\n");
+  git("add", "base.txt");
+  git("commit", "-m", "base");
+  await writeFile(join(rootDir, ".env.local"), "SECRET=do-not-stage\n");
+
+  assert.throws(() => stageWorkspaceChanges({ rootDir }), /suspicious untracked files/);
+  assert.match(git("status", "--porcelain"), /\.env\.local/);
+});
+
 test("patch version bump is committed locally so it rides in the pull request", async () => {
   const events = [];
 
@@ -451,6 +472,8 @@ test("a stale version bump is dropped before rebasing so it cannot conflict", ()
   const dropped = dropOwnVersionBumpCommit({
     gitCommand: (args) => events.push(args),
     headSubject: () => "chore: bump patch version",
+    headSha: () => "launcher-commit",
+    commitSha: "launcher-commit",
   });
 
   assert.equal(dropped, true);
@@ -463,6 +486,8 @@ test("dropping the version bump never rewrites a commit the launcher did not cre
   const dropped = dropOwnVersionBumpCommit({
     gitCommand: (args) => events.push(args),
     headSubject: () => "feat: real work that must survive",
+    headSha: () => "user-commit",
+    commitSha: "user-commit",
   });
 
   assert.equal(dropped, false);

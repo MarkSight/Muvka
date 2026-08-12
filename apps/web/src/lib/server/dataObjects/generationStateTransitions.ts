@@ -94,7 +94,11 @@ export function transitionAssetGeneration(
     return domainFailure("invalid_transition", "Generation state changed concurrently", {
       retryable: true,
     });
-  const value = db.select().from(table).where(eq(table.id, target.id)).get();
+  const value = db
+    .select()
+    .from(table)
+    .where(and(eq(table.projectId, projectId), eq(table.id, target.id)))
+    .get();
   if (!value)
     return domainFailure("operation_failed", "Generation target disappeared after transition");
   return domainSuccess(value, [
@@ -172,7 +176,11 @@ export function transitionStoryboardGeneration(
     return domainFailure("invalid_transition", "Storyboard state changed concurrently", {
       retryable: true,
     });
-  const value = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
+  const value = db
+    .select()
+    .from(storyboards)
+    .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, id)))
+    .get();
   if (!value) return domainFailure("operation_failed", "Storyboard disappeared after transition");
   return domainSuccess(value, [projectChange("storyboards", { projectId, objectId: id })]);
 }
@@ -224,7 +232,11 @@ export function transitionTrackGeneration(
     return domainFailure("invalid_transition", "Video track state changed concurrently", {
       retryable: true,
     });
-  const value = db.select().from(videoTracks).where(eq(videoTracks.id, id)).get();
+  const value = db
+    .select()
+    .from(videoTracks)
+    .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, id)))
+    .get();
   if (!value) return domainFailure("operation_failed", "Video track disappeared after transition");
   return domainSuccess(value, [projectChange("video_tracks", { projectId, objectId: id })]);
 }
@@ -279,7 +291,11 @@ export function transitionImageFlowGeneration(
     return domainFailure("invalid_transition", "Image flow state changed concurrently", {
       retryable: true,
     });
-  const value = db.select().from(imageFlows).where(eq(imageFlows.id, id)).get();
+  const value = db
+    .select()
+    .from(imageFlows)
+    .where(and(eq(imageFlows.projectId, projectId), eq(imageFlows.id, id)))
+    .get();
   if (!value) return domainFailure("operation_failed", "Image flow disappeared after transition");
   return domainSuccess(value, []);
 }
@@ -328,7 +344,11 @@ export function transitionStoryboardAudio(
     return domainFailure("invalid_transition", "Storyboard audio state changed concurrently", {
       retryable: true,
     });
-  const value = db.select().from(storyboards).where(eq(storyboards.id, id)).get();
+  const value = db
+    .select()
+    .from(storyboards)
+    .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, id)))
+    .get();
   if (!value)
     return domainFailure("operation_failed", "Storyboard disappeared after audio transition");
   return domainSuccess(value, [projectChange("storyboards", { projectId, objectId: id })]);

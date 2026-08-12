@@ -2,8 +2,10 @@ import {
   type MarkArtLandDb,
   assets,
   derivedAssets,
+  scriptEpisodes,
   storyboardAssets,
   storyboards,
+  videoTracks,
 } from "@markartland/db";
 import { newId, now, projectChange } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
@@ -19,6 +21,9 @@ import { type OperationContext, domainFailure, domainSuccess } from "./contracts
 
 type Ref = { assetId: string; assetKind: "asset" | "derived_asset" };
 type RelationDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
+type TransactionalRelationDb = RelationDb & {
+  transaction<T>(callback: (tx: RelationDb) => T): T;
+};
 
 function projectIdFrom(context: OperationContext) {
   return context.projectId?.trim() || null;
@@ -31,6 +36,37 @@ export function createStoryboard(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  if (
+    input.scriptEpisodeId &&
+    !db
+      .select({ id: scriptEpisodes.id })
+      .from(scriptEpisodes)
+      .where(
+        and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, input.scriptEpisodeId)),
+      )
+      .get()
+  )
+    return domainFailure("invalid_relation", "Episode does not belong to project");
+  if (
+    input.trackId &&
+    !db
+      .select({ id: videoTracks.id })
+      .from(videoTracks)
+      .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, input.trackId)))
+      .get()
+  )
+    return domainFailure("invalid_relation", "Track does not belong to project");
+  if (
+    input.relatedAssetIds?.some(
+      (id) =>
+        !db
+          .select({ id: assets.id })
+          .from(assets)
+          .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
+          .get(),
+    )
+  )
+    return domainFailure("invalid_relation", "Related asset does not belong to project");
   const row = {
     id: input.id ?? newId("stb"),
     projectId,
@@ -88,22 +124,32 @@ export function replaceStoryboardAssetRefs(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
-  const invalid = validate(db, projectId, storyboardId, refs);
-  if (invalid) return invalid;
-  const unique = refs.filter(
-    (ref, index) =>
-      refs.findIndex(
-        (candidate) => candidate.assetId === ref.assetId && candidate.assetKind === ref.assetKind,
-      ) === index,
-  );
-  replaceStoryboardAssets(db, projectId, storyboardId, unique);
-  db.update(storyboards)
-    .set({ relatedAssetIds: unique.map((ref) => ref.assetId) })
-    .where(eq(storyboards.id, storyboardId))
-    .run();
-  return domainSuccess({ count: unique.length, refs: unique }, [
-    projectChange("storyboards", { projectId, objectId: storyboardId }),
-  ]);
+  return withRelationTransaction(db, (tx) => {
+    const invalid = validate(tx, projectId, storyboardId, refs);
+    if (invalid) return invalid;
+    const unique = refs.filter(
+      (ref, index) =>
+        refs.findIndex(
+          (candidate) => candidate.assetId === ref.assetId && candidate.assetKind === ref.assetKind,
+        ) === index,
+    );
+    replaceStoryboardAssets(tx, projectId, storyboardId, unique);
+    tx.update(storyboards)
+      .set({ relatedAssetIds: unique.map((ref) => ref.assetId) })
+      .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, storyboardId)))
+      .run();
+    return domainSuccess({ count: unique.length, refs: unique }, [
+      projectChange("storyboards", { projectId, objectId: storyboardId }),
+    ]);
+  });
+}
+
+function withRelationTransaction<T>(db: RelationDb, callback: (tx: RelationDb) => T): T {
+  if ("transaction" in db && typeof db.transaction === "function") {
+    return (db as TransactionalRelationDb).transaction(callback);
+  }
+  // Canvas and batch storyboard writes already provide an ambient transaction.
+  return callback(db);
 }
 
 export function linkStoryboardAsset(
@@ -117,7 +163,12 @@ export function linkStoryboardAsset(
   const current = db
     .select({ assetId: storyboardAssets.assetId, assetKind: storyboardAssets.assetKind })
     .from(storyboardAssets)
-    .where(eq(storyboardAssets.storyboardId, storyboardId))
+    .where(
+      and(
+        eq(storyboardAssets.projectId, projectId),
+        eq(storyboardAssets.storyboardId, storyboardId),
+      ),
+    )
     .orderBy(storyboardAssets.order)
     .all() as Ref[];
   return replaceStoryboardAssetRefs(db, context, storyboardId, [...current, ref]);
@@ -134,7 +185,12 @@ export function unlinkStoryboardAsset(
   const current = db
     .select({ assetId: storyboardAssets.assetId, assetKind: storyboardAssets.assetKind })
     .from(storyboardAssets)
-    .where(eq(storyboardAssets.storyboardId, storyboardId))
+    .where(
+      and(
+        eq(storyboardAssets.projectId, projectId),
+        eq(storyboardAssets.storyboardId, storyboardId),
+      ),
+    )
     .orderBy(storyboardAssets.order)
     .all() as Ref[];
   return replaceStoryboardAssetRefs(

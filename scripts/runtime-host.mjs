@@ -1,7 +1,15 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -9,10 +17,11 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PRODUCT = "markartland";
-const VERSION = "0.2.20";
 const LOOPBACK = "127.0.0.1";
 const DEFAULT_PORT = 4520;
 const START_TIMEOUT_MS = 30_000;
+const HEALTH_TIMEOUT_MS = 5_000;
+const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 
 export function resolveRuntimeLayout({ root = ROOT, env = process.env, home = homedir() } = {}) {
   const bootstrap = env.MARKARTLAND_BOOTSTRAP_CONFIG || join(home, ".markartland-bootstrap.json");
@@ -70,9 +79,12 @@ function processExists(pid) {
 }
 
 async function requestHealth(port, token, fetchImpl = fetch) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
   try {
     const response = await fetchImpl(`http://${LOOPBACK}:${port}/api/runtime/health`, {
       headers: { "x-markartland-runtime-token": token },
+      signal: controller.signal,
     });
     if (!response.ok) return null;
     const body = await response.json();
@@ -81,6 +93,8 @@ async function requestHealth(port, token, fetchImpl = fetch) {
       : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -105,6 +119,21 @@ async function choosePort(preferredPort) {
   });
 }
 
+function reserveRuntimeLock(layout) {
+  const fd = openSync(layout.lockPath, "wx");
+  try {
+    writeFileSync(
+      fd,
+      JSON.stringify({ product: PRODUCT, pid: process.pid, port: 0, token: "starting" }),
+      "utf8",
+    );
+  } finally {
+    // The descriptor is intentionally closed before the child is spawned; the
+    // file itself is the cross-process reservation.
+    closeSync(fd);
+  }
+}
+
 export async function acquireRuntimeInstance(
   layout,
   { port = DEFAULT_PORT, fetchImpl = fetch } = {},
@@ -117,6 +146,12 @@ export async function acquireRuntimeInstance(
     throw new Error("Runtime lock belongs to a live process that does not prove product identity");
   }
   if (locked) rmSync(layout.lockPath, { force: true });
+  try {
+    reserveRuntimeLock(layout);
+  } catch (error) {
+    if (error?.code === "EEXIST") throw new Error("Runtime startup is already in progress");
+    throw error;
+  }
   return {
     kind: "new",
     pid: null,
@@ -196,13 +231,31 @@ export async function startRuntime(
   );
 }
 
-export async function stopRuntime(instance, reason = "shutdown") {
+function isMissingProcessError(error) {
+  return error && typeof error === "object" && "code" in error && error.code === "ESRCH";
+}
+
+export async function stopRuntime(
+  instance,
+  reason = "shutdown",
+  { platform = process.platform, spawnSyncImpl = spawnSync, killImpl = process.kill } = {},
+) {
   if (instance.kind === "reused") return;
-  if (process.platform === "win32" && instance.pid) {
-    spawnSync("taskkill", ["/PID", String(instance.pid), "/T", "/F"], {
+  if (instance.pid && platform === "win32") {
+    const result = spawnSyncImpl("taskkill", ["/PID", String(instance.pid), "/T", "/F"], {
       stdio: "ignore",
       windowsHide: true,
     });
+    if (result.error) throw result.error;
+    if (result.status !== 0 && processExists(instance.pid)) {
+      throw new Error(`Unable to stop runtime process ${instance.pid}`);
+    }
+  } else if (instance.pid) {
+    try {
+      killImpl(instance.pid, "SIGTERM");
+    } catch (error) {
+      if (!isMissingProcessError(error)) throw error;
+    }
   } else if (instance.child && !instance.child.killed) {
     instance.child.kill("SIGTERM");
   }
@@ -214,8 +267,13 @@ async function main() {
   const layout = resolveRuntimeLayout();
   if (process.argv[2] === "stop") {
     const locked = readLock(layout);
-    if (!locked || !(await requestHealth(locked.port, locked.token))) {
-      if (locked) rmSync(layout.lockPath, { force: true });
+    if (!locked) return;
+    if (!(await requestHealth(locked.port, locked.token))) {
+      if (processExists(locked.pid))
+        throw new Error(
+          "Runtime lock belongs to a live process that does not prove product identity",
+        );
+      rmSync(layout.lockPath, { force: true });
       return;
     }
     await stopRuntime({ kind: "owned", ...locked, lockPath: layout.lockPath }, "host_stop");

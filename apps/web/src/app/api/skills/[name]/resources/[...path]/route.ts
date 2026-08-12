@@ -1,5 +1,6 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { currentUserId } from "@/lib/server/auth";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import {
   SKILL_RESOURCE_MAX_BYTES,
   deleteSkillResource,
@@ -40,7 +41,7 @@ export async function PUT(req: Request, ctx: Params) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
   const { name, path } = await ctx.params;
-  const parsed = PutBody.safeParse(await req.json());
+  const parsed = PutBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   try {
     writeSkillResource(name, resourcePath(path), parsed.data.content);

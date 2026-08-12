@@ -2,6 +2,7 @@ import { serverContext } from "@/lib/server/context";
 import { saveScriptEpisode } from "@/lib/server/dataObjects/documentCommands";
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";
 import { requireProject } from "@/lib/server/guard";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { scriptEpisodes } from "@markartland/db";
 import { newId, nextAvailableEpisode, parseEpisodeNumber } from "@markartland/shared";
 import { asc, eq } from "drizzle-orm";
@@ -43,7 +44,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = CreateBody.safeParse(await req.json());
+  const parsed = CreateBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();
