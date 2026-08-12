@@ -12,11 +12,11 @@ import {
 import { newId, now, projectChange } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
 import { and, asc, eq } from "drizzle-orm";
-import { deleteVideoTrackRows, hasPatchChanges } from "../mediaMutations";
 import {
   checkEpisodeRevisionVersion,
   snapshotEpisodeBeforeMutation,
 } from "../episodeRevisionSnapshot";
+import { deleteVideoTrackRows, hasPatchChanges } from "../mediaMutations";
 import {
   type DomainFailure,
   type OperationContext,
@@ -206,11 +206,7 @@ export function replaceTrackStoryboards(
           );
           if (!checked.ok) return checked;
         }
-        return domainSuccess(
-          { count: unique.length, storyboardIds: unique },
-          [],
-          { reused: true },
-        );
+        return domainSuccess({ count: unique.length, storyboardIds: unique }, [], { reused: true });
       }
       if (track.scriptEpisodeId) {
         const revision = snapshotEpisodeBeforeMutation(tx, projectId, track.scriptEpisodeId, {
@@ -487,9 +483,13 @@ export function restoreEpisodeTracks(
       .run();
   }
   for (const row of storyboardRows)
-    db.insert(videoTrackStoryboards).values({ ...row, projectId }).run();
+    db.insert(videoTrackStoryboards)
+      .values({ ...row, projectId })
+      .run();
   for (const row of referenceRows)
-    db.insert(videoTrackReferences).values({ ...row, projectId }).run();
+    db.insert(videoTrackReferences)
+      .values({ ...row, projectId })
+      .run();
   return domainSuccess({ count: rows.length }, [
     projectChange("video_tracks", { projectId, scriptEpisodeId: episodeId }),
   ]);

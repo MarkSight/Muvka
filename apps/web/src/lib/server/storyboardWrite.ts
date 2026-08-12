@@ -34,13 +34,13 @@ import {
 } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
 import { and, eq } from "drizzle-orm";
-import { deleteStoryboardRows } from "./mediaMutations";
-import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
-import { buildEpisodeTracks } from "./trackBuild";
 import {
   checkEpisodeRevisionVersion,
   snapshotEpisodeBeforeMutation,
 } from "./episodeRevisionSnapshot";
+import { deleteStoryboardRows } from "./mediaMutations";
+import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
+import { buildEpisodeTracks } from "./trackBuild";
 
 type AssetRef = { assetId: string; assetKind: "asset" | "derived_asset" };
 type StoryboardRelationDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
@@ -213,10 +213,7 @@ function samePreparedStoryboardSet(
         .select({ assetId: storyboardAssets.assetId, assetKind: storyboardAssets.assetKind })
         .from(storyboardAssets)
         .where(
-          and(
-            eq(storyboardAssets.projectId, projectId),
-            eq(storyboardAssets.storyboardId, row.id),
-          ),
+          and(eq(storyboardAssets.projectId, projectId), eq(storyboardAssets.storyboardId, row.id)),
         )
         .orderBy(storyboardAssets.order)
         .all();

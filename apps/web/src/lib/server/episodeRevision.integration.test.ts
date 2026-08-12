@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  assets,
   createDb,
   ensureRevisionReviewSchema,
-  assets,
   episodeProductionWorkspaces,
   episodeRevisionHeads,
   mediaCandidates,
@@ -25,24 +25,18 @@ import {
 import { TaskCenter } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  restoreEpisodeRevision,
-  saveEpisodeRevision,
-} from "./dataObjects/episodeRevisionCommands";
-import {
-  replaceTrackReferences,
-  replaceTrackStoryboards,
-} from "./dataObjects/trackCommands";
 import type { OperationContext } from "./dataObjects/contracts";
+import { restoreEpisodeRevision, saveEpisodeRevision } from "./dataObjects/episodeRevisionCommands";
+import { replaceTrackReferences, replaceTrackStoryboards } from "./dataObjects/trackCommands";
 import { diffEpisodeRevisions } from "./episodeRevisionDiff";
+import { pruneEpisodeRevisionSnapshots } from "./episodeRevisionRetention";
 import {
   EPISODE_REVISION_SCHEMA_VERSION,
+  type EpisodeRevisionSnapshot,
   episodeRevisionObjectKind,
   parseEpisodeRevisionSnapshot,
   serializeEpisodeRevision,
-  type EpisodeRevisionSnapshot,
 } from "./episodeRevisionSerializer";
-import { pruneEpisodeRevisionSnapshots } from "./episodeRevisionRetention";
 import { purgeProject } from "./projectDeletion";
 import { writeEpisodeStoryboardRows } from "./storyboardWrite";
 
@@ -554,7 +548,10 @@ describe("episode revision integration", () => {
       selectedCandidateId: null,
       state: "idle",
     });
-    expect(db.select().from(tasks).get()).toMatchObject({ state: "running", workerOwner: "worker-a" });
+    expect(db.select().from(tasks).get()).toMatchObject({
+      state: "running",
+      workerOwner: "worker-a",
+    });
     expect(db.select().from(usageRecords).all()).toHaveLength(1);
     expect(db.select().from(mediaCandidates).get()).toMatchObject({
       id: "candidate_1",
@@ -627,7 +624,9 @@ describe("episode revision integration", () => {
 
     const diff = diffEpisodeRevisions(before, after);
 
-    expect(diff.added).toContainEqual(expect.objectContaining({ collection: "storyboards", id: "sb_added" }));
+    expect(diff.added).toContainEqual(
+      expect.objectContaining({ collection: "storyboards", id: "sb_added" }),
+    );
     expect(diff.removed).toContainEqual(
       expect.objectContaining({ collection: "workspaces", id: "epw_removed" }),
     );
@@ -702,10 +701,7 @@ describe("episode revision integration", () => {
     expect(invalid.status).toBe(400);
     expect(await invalid.json()).toEqual({ error: "invalid_cursor" });
 
-    const compared = await GET(
-      new Request("http://local/revisions?compareTo=revision_00"),
-      params,
-    );
+    const compared = await GET(new Request("http://local/revisions?compareTo=revision_00"), params);
     const comparedBody = (await compared.json()) as {
       revisions: { id: string }[];
       diff: { modified: { collection: string }[] };
@@ -757,10 +753,12 @@ describe("episode revision integration", () => {
       "auto_3",
       "auto_4",
     ]);
-    expect(remaining.filter((row) => row.note !== "").map((row) => row.note).sort()).toEqual([
-      "director approved",
-      "legal hold",
-    ]);
+    expect(
+      remaining
+        .filter((row) => row.note !== "")
+        .map((row) => row.note)
+        .sort(),
+    ).toEqual(["director approved", "legal hold"]);
     expect(db.select().from(scriptEpisodes).get()?.id).toBe("ep_1");
     expect(db.select().from(mediaCandidates).get()?.filePath).toBe("storage/videos/candidate.mp4");
   });
