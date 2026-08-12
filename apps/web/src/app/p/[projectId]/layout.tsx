@@ -3,14 +3,18 @@
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
 import { ProjectChangeSubscriber } from "@/components/agent/ProjectChangeSubscriber";
+import { GlobalQueueWidget } from "@/components/queue/GlobalQueueWidget";
+import { ResumeRecapBanner } from "@/components/queue/ResumeRecapBanner";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { CommandPalette } from "@/components/workflow/CommandPalette";
 import { ContinueBanner } from "@/components/workflow/ContinueBanner";
 import { WorkflowTodoPanel } from "@/components/workflow/WorkflowTodoPanel";
 import { api } from "@/lib/api";
 import { activitySnapshot, isActivityBusy, subscribeActivity } from "@/lib/client/activity";
+import { useDocumentBadge } from "@/lib/client/documentBadge";
 import { GenerationStreamProvider } from "@/lib/client/generationStream";
 import { projectStagePrimaryWarmupTarget, projectWarmupTargets } from "@/lib/client/projectWarmup";
+import { useTaskNotifications } from "@/lib/client/taskNotifications";
 import { LOCALES } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
@@ -39,6 +43,8 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   const [todoOpen, setTodoOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const base = `/p/${params.projectId}`;
+  useTaskNotifications(params.projectId);
+  useDocumentBadge(params.projectId);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -122,6 +128,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     <AgentSurfaceProvider projectId={params.projectId}>
       <GenerationStreamProvider projectId={params.projectId}>
         <ProjectChangeSubscriber projectId={params.projectId} />
+        <GlobalQueueWidget projectId={params.projectId} />
         <div className="flex h-screen overflow-hidden">
           <aside className="flex h-screen w-52 shrink-0 flex-col overflow-y-auto border-r border-edge bg-panel p-3">
             <Link href="/" className="mb-4 flex items-center gap-2 px-2 text-white">
@@ -205,11 +212,12 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
             <ConnectionDots projectId={params.projectId} />
           </aside>
           <main className="min-w-0 flex-1 overflow-y-auto p-6">
+            <ResumeRecapBanner projectId={params.projectId} />
             <ContinueBanner projectId={params.projectId} entryStageId={scenario.entryStageId} />
             {todoOpen && (
               <WorkflowTodoPanel projectId={params.projectId} onClose={() => setTodoOpen(false)} />
             )}
-            {children}
+            <div className="mt-4">{children}</div>
           </main>
           {scenario.stages
             .filter((stage) => stage.panel)
