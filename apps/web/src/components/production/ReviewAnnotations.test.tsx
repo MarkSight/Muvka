@@ -41,12 +41,12 @@ vi.mock("@tanstack/react-query", () => ({
   },
 }));
 
-import { ReviewAnnotations, type ReviewAnnotationLabels } from "./ReviewAnnotations";
 import {
   createReviewAnnotation,
   listReviewAnnotations,
   setReviewAnnotationStatus,
 } from "../../lib/server/dataObjects/reviewAnnotationCommands";
+import { type ReviewAnnotationLabels, ReviewAnnotations } from "./ReviewAnnotations";
 
 const labels: ReviewAnnotationLabels = {
   title: "Review notes",
@@ -78,6 +78,13 @@ function render(
       labels={nextLabels}
     />,
   );
+}
+
+function mutationAt(index: number) {
+  const options = mocks.mutationOptions[index];
+  expect(options).toBeDefined();
+  if (!options) throw new Error(`missing mutation options at index ${index}`);
+  return options;
 }
 
 function fakeDb(selectResults: unknown[] = []) {
@@ -170,12 +177,12 @@ describe("ReviewAnnotations component contract", () => {
 
   it("creates a trimmed annotation and actively refetches the exact target query", async () => {
     render({}, labels, "  actionable note  ");
-    mocks.mutationOptions[0].mutationFn("actionable note");
+    mutationAt(0).mutationFn("actionable note");
     expect(mocks.api).toHaveBeenCalledWith("/api/projects/project-a/review-annotations", {
       method: "POST",
       json: { targetKind: "storyboard", targetId: "storyboard-a", body: "actionable note" },
     });
-    await mocks.mutationOptions[0].onSuccess();
+    await mutationAt(0).onSuccess();
     expect(mocks.invalidateQueries).toHaveBeenCalledWith({
       queryKey: ["review-annotations", "project-a", "storyboard", "storyboard-a"],
       refetchType: "active",
@@ -184,8 +191,8 @@ describe("ReviewAnnotations component contract", () => {
 
   it("resolves and reopens through the shared status mutation and actively refetches", async () => {
     render({});
-    await mocks.mutationOptions[1].mutationFn({ annotationId: "ann-a", status: "resolved" });
-    await mocks.mutationOptions[1].mutationFn({ annotationId: "ann-a", status: "open" });
+    await mutationAt(1).mutationFn({ annotationId: "ann-a", status: "resolved" });
+    await mutationAt(1).mutationFn({ annotationId: "ann-a", status: "open" });
     expect(mocks.api).toHaveBeenNthCalledWith(1, "/api/projects/project-a/review-annotations", {
       method: "PATCH",
       json: { annotationId: "ann-a", status: "resolved" },
@@ -194,7 +201,7 @@ describe("ReviewAnnotations component contract", () => {
       method: "PATCH",
       json: { annotationId: "ann-a", status: "open" },
     });
-    await mocks.mutationOptions[1].onSuccess();
+    await mutationAt(1).onSuccess();
     expect(mocks.invalidateQueries).toHaveBeenCalledWith(
       expect.objectContaining({ refetchType: "active" }),
     );
