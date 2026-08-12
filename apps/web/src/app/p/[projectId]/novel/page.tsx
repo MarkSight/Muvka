@@ -5,6 +5,7 @@ import { OutlineSidebar } from "@/components/OutlineSidebar";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
@@ -359,6 +360,14 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
 
   return (
     <div className="space-y-4">
+      <EmptyState
+        spec={{
+          variant: "education",
+          iconKey: "plus",
+          titleKey: "novelEmptyTitle",
+          bodyKey: "novelEmptyBody",
+        }}
+      />
       <div className="flex gap-1">
         <button
           type="button"

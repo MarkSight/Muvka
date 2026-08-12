@@ -30,7 +30,12 @@ export function inputContractFromModel(model: ModelDef): InputContract {
       return InputContractSchema.parse({
         kind: "video",
         promptFormat: model.promptFormat,
-        slots: [{ role: "identity_ref", min: 0, max, field: "images", as: "url_array" }],
+        slots: [
+          { role: "identity_ref", min: 0, max, field: "images", as: "url_array" },
+          ...(model.supportsLipsync
+            ? [{ role: "audio_follow", min: 1, max: 1, field: "audio", as: "url" as const }]
+            : []),
+        ],
         audio: model.supportsAudio ? "optional" : false,
       });
     }

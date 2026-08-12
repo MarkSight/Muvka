@@ -3,11 +3,16 @@
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
 import { AssetDerivedRows, type DerivedAssetPreviewItem } from "@/components/AssetDerivedRows";
 import { AssetMentionText } from "@/components/AssetMentionText";
+import { type CameraPreset, CameraPresetControl } from "@/components/CameraPresetControl";
+import { CandidateBackfillPicker } from "@/components/CandidateBackfillPicker";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { ContinueFromEndEntry } from "@/components/ContinueFromEndEntry";
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { EpisodeSelect } from "@/components/EpisodeSelect";
 import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
+import { KeyframeEditor, type KeyframeValue } from "@/components/KeyframeEditor";
+import { LipsyncEntry } from "@/components/LipsyncEntry";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import {
   type MediaKind,
@@ -15,6 +20,10 @@ import {
   resolveMediaSrc,
   useProjectRatio,
 } from "@/components/MediaPreview";
+import { MotionRegionBrush } from "@/components/MotionRegionBrush";
+import { RoughCutPreviewPanel } from "@/components/RoughCutPreviewPanel";
+import { SafeZoneOverlay } from "@/components/SafeZoneOverlay";
+import { ShotAudioPanel } from "@/components/ShotAudioPanel";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
@@ -1359,6 +1368,13 @@ interface Track {
   storyboardImagePath: string | null;
   /** When the source storyboard was last updated (for stale-video detection). */
   storyboardUpdatedAt: number | null;
+  storyboardId: string | null;
+  storyboardVideoDesc?: {
+    cameraMovement?: CameraPreset;
+    cameraIntensity?: "low" | "medium" | "high";
+    motionRegions?: import("@markartland/shared").MotionRegion[];
+  };
+  lastFrameImagePath?: string | null;
 }
 
 interface Candidate {
@@ -1367,6 +1383,7 @@ interface Candidate {
   filePath: string | null;
   state: string;
   createdAt?: number;
+  sourceCandidateId?: string | null;
 }
 
 interface TrackStoryboardLink {
@@ -1381,6 +1398,8 @@ interface TrackReference {
   sourceId: string;
   role: string;
   order: number;
+  holdSec?: number | null;
+  segmentNote?: string | null;
 }
 
 /** The selected episode's video tracks, candidates, and selections. */
@@ -1473,6 +1492,51 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
+  const editStoryboard = useMutation({
+    mutationFn: (input: {
+      storyboardId: string;
+      cameraMovement?: CameraPreset;
+      cameraIntensity?: "low" | "medium" | "high";
+      motionRegions?: import("@markartland/shared").MotionRegion[];
+    }) =>
+      api(`/api/projects/${projectId}/storyboards/${input.storyboardId}`, {
+        method: "PATCH",
+        json: input,
+      }),
+    onSuccess: () => invalidate(),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+  const backfill = useMutation({
+    mutationFn: (input: { trackId: string; sourceCandidateId: string }) =>
+      api(`/api/projects/${projectId}/tracks/${input.trackId}/candidates/backfill`, {
+        method: "POST",
+        json: { sourceCandidateId: input.sourceCandidateId },
+      }),
+    onSuccess: () => invalidate(),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+  const replaceKeyframes = useMutation({
+    mutationFn: (input: { trackId: string; keyframes: KeyframeValue[] }) =>
+      api(`/api/projects/${projectId}/tracks/${input.trackId}/keyframes`, {
+        method: "PUT",
+        json: { keyframes: input.keyframes },
+      }),
+    onSuccess: () => invalidate(),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+  const lipsync = useMutation({
+    mutationFn: (input: {
+      trackId: string;
+      audioAssetId: string;
+      expectedSelectedCandidateId: string | null;
+    }) =>
+      api<TaskSubmissionResponse>(`/api/projects/${projectId}/tracks/${input.trackId}/lipsync`, {
+        method: "POST",
+        json: input,
+      }),
+    onSuccess: () => invalidate(),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
 
   const tracks = data.data?.tracks ?? [];
   const assetCatalog = buildAssetMentionCatalog(
@@ -1481,6 +1545,8 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   );
   const { selected, toggle, replaceAll, clear } = useSelection(tracks.map((tr) => tr.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
+  const [safeZoneEnabled, setSafeZoneEnabled] = useState(false);
+  const [keyframeDrafts, setKeyframeDrafts] = useState<Record<string, KeyframeValue[]>>({});
   const candidatesByTrack = new Map<string, Candidate[]>();
   for (const c of data.data?.candidates ?? []) {
     candidatesByTrack.set(c.trackId, [...(candidatesByTrack.get(c.trackId) ?? []), c]);
@@ -1601,6 +1667,15 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
             track.storyboardUpdatedAt != null &&
             resultVideo.createdAt != null &&
             track.storyboardUpdatedAt > resultVideo.createdAt;
+          const persistedKeyframes = (refsByTrack.get(track.id) ?? [])
+            .filter((ref) => ref.role === "keyframe")
+            .map((ref) => ({
+              sourceKind: ref.sourceKind as KeyframeValue["sourceKind"],
+              sourceId: ref.sourceId,
+              holdSec: ref.holdSec ?? 1,
+              segmentNote: ref.segmentNote ?? "",
+            }));
+          const keyframeDraft = keyframeDrafts[track.id] ?? persistedKeyframes;
           return (
             <div key={track.id} className="panel result-surface result-structured flex gap-3 p-3">
               <input
@@ -1682,6 +1757,85 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                   catalog={assetCatalog}
                   t={t}
                 />
+                <div className="grid gap-3 border-t border-edge pt-3 lg:grid-cols-2">
+                  <CameraPresetControl
+                    movement={track.storyboardVideoDesc?.cameraMovement ?? "static"}
+                    intensity={track.storyboardVideoDesc?.cameraIntensity ?? "medium"}
+                    onChange={(value) =>
+                      track.storyboardId &&
+                      editStoryboard.mutate({
+                        storyboardId: track.storyboardId,
+                        cameraMovement: value.movement,
+                        cameraIntensity: value.intensity,
+                      })
+                    }
+                  />
+                  <MotionRegionBrush
+                    regions={track.storyboardVideoDesc?.motionRegions ?? []}
+                    onChange={(motionRegions) =>
+                      track.storyboardId &&
+                      editStoryboard.mutate({ storyboardId: track.storyboardId, motionRegions })
+                    }
+                  />
+                  <KeyframeEditor
+                    keyframes={keyframeDraft}
+                    onChange={(keyframes) =>
+                      setKeyframeDrafts((current) => ({ ...current, [track.id]: keyframes }))
+                    }
+                    onSave={() =>
+                      replaceKeyframes.mutate({ trackId: track.id, keyframes: keyframeDraft })
+                    }
+                    modelSupportsMultiKeyframe={true}
+                  />
+                  <CandidateBackfillPicker
+                    candidates={data.data?.candidates ?? []}
+                    currentTrackId={track.id}
+                    onPick={(sourceCandidateId) =>
+                      backfill.mutate({ trackId: track.id, sourceCandidateId })
+                    }
+                  />
+                  <LipsyncEntry
+                    characterAssetTypes={(assetsQ.data?.assets ?? []).map((asset) => asset.type)}
+                    availableLipsyncModels={track.model ? [track.model] : []}
+                    audioAssets={(assetsQ.data?.assets ?? [])
+                      .filter((asset) => asset.type === "audio")
+                      .map((asset) => ({ id: asset.id, name: asset.name }))}
+                    audioAssetId={null}
+                    selectedCandidateId={track.selectedCandidateId}
+                    onAudioChange={() => undefined}
+                    onSubmit={(audioAssetId, expectedSelectedCandidateId) =>
+                      lipsync.mutate({
+                        trackId: track.id,
+                        audioAssetId,
+                        expectedSelectedCandidateId,
+                      })
+                    }
+                    pending={lipsync.isPending}
+                  />
+                  <ShotAudioPanel
+                    characterBindings={[]}
+                    bgm={null}
+                    sfx={[]}
+                    onCharacterVoiceChange={() => undefined}
+                    onBgmChange={() => undefined}
+                    onSfxChange={() => undefined}
+                    ttsProviderAvailable={false}
+                  />
+                  <ContinueFromEndEntry
+                    continuityAvailable={false}
+                    lastFrameRef={track.lastFrameImagePath ?? null}
+                    unavailableReason={t.notConfigured}
+                    onContinue={() => undefined}
+                  />
+                  <RoughCutPreviewPanel status="unavailable" />
+                  <SafeZoneOverlay
+                    enabled={safeZoneEnabled}
+                    onToggle={setSafeZoneEnabled}
+                    sourceAspect={ratio}
+                    targetAspect={ratio}
+                    reframeEntryHref={`/p/${projectId}/production`}
+                  />
+                </div>
                 {track.failureReason && (
                   <p className="text-xs text-red-400">{track.failureReason}</p>
                 )}

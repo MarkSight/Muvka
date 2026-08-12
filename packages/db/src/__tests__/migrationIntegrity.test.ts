@@ -55,15 +55,19 @@ describe("migration integrity", () => {
     expect(new Set(prefixes).size).toBe(prefixes.length);
   });
 
-  it("压平后只有一个 baseline，并登记本次唯一的 0001 promo 迁移", () => {
-    // 0000 是压平基线；本 backlog 只允许这一条首次结构增量迁移。
-    expect(sqlFiles).toEqual(["0000_baseline.sql", "0001_promo_pipeline.sql"]);
-    expect(journal.entries).toHaveLength(2);
-    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1]);
+  it("压平后只有一个 baseline，并登记 promo 与镜头控制迁移", () => {
+    expect(sqlFiles).toHaveLength(3);
+    expect(sqlFiles).toContain("0000_baseline.sql");
+    expect(sqlFiles).toContain("0001_promo_pipeline.sql");
+    expect(sqlFiles.some((file) => file.startsWith("0002_") && file.endsWith(".sql"))).toBe(true);
+    expect(journal.entries).toHaveLength(3);
+    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
       "0001_promo_pipeline",
+      journal.entries[2]!.tag,
     ]);
+    expect(journal.entries[2]?.tag).toMatch(/^0002_/);
   });
 
   it("promo pipeline schema includes nullable fallback columns and one project-scoped batch table", () => {
@@ -78,6 +82,12 @@ describe("migration integrity", () => {
     expect(columns("projects")).toEqual(expect.arrayContaining(["promo_purpose"]));
     expect(columns("assets")).toEqual(expect.arrayContaining(["sheet_kind", "structured"]));
     expect(columns("video_tracks")).toEqual(expect.arrayContaining(["aspect_ratio", "resolution"]));
+    expect(columns("video_candidates")).toEqual(
+      expect.arrayContaining(["origin", "source_candidate_id", "source_track_id"]),
+    );
+    expect(columns("video_track_references")).toEqual(
+      expect.arrayContaining(["hold_sec", "segment_note"]),
+    );
     expect(columns("promo_batch_runs")).toEqual(
       expect.arrayContaining([
         "id",

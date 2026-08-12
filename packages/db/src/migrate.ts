@@ -222,6 +222,30 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
         .run(promoHash, promoEntry.when);
     }
   }
+
+  const cameraEntry = journal.entries.find((entry) => entry.idx === 2);
+  const cameraColumnsPresent =
+    tableExists(db, "video_candidates") &&
+    tableExists(db, "video_track_references") &&
+    ["origin", "source_candidate_id", "source_track_id"].every((column) =>
+      columnExists(db, "video_candidates", column),
+    ) &&
+    ["hold_sec", "segment_note"].every((column) =>
+      columnExists(db, "video_track_references", column),
+    );
+  if (cameraEntry && cameraColumnsPresent) {
+    const cameraSqlPath = join(folder, `${cameraEntry.tag}.sql`);
+    const cameraHash = createHash("sha256")
+      .update(readFileSync(cameraSqlPath, "utf8"))
+      .digest("hex");
+    const applied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(cameraHash) as { hash: string } | undefined;
+    if (!applied)
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(cameraHash, cameraEntry.when);
+  }
 }
 
 /**

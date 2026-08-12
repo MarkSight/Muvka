@@ -11,6 +11,8 @@
 
 - Extended the tasks route with bounded batch-retry input and read-only thumbnail decoration while preserving task-center state semantics and existing cancel/single-retry behavior; completed queue localization and aggregate coverage in three languages.
 
+- 完成镜头控制与候选回填链路：镜头强度/运动区域、关键帧元数据、跨同剧集候选回填 lineage、口型同步任务与生产页入口；候选回填复用成功媒体且不改变当前选择，未实现的连续性/rough-cut 能力明确显示不可用。
+
 - 完成工作流引导与续接定位：项目布局新增“继续上次”、七类确定性下一步待办和 Cmd/Ctrl+K 跨对象命令面板；
   novel/script/production 记录可续接锚点，tasks/assets/novel/script 接入统一空态，production 提供 track mode
   偏好确认与四项分批生成节奏。会话状态复用既有 `settings` 表，不新增数据库结构或检索索引。

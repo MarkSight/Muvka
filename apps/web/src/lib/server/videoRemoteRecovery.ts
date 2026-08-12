@@ -52,6 +52,34 @@ export function createVideoGenerationCandidate(
     .run();
 }
 
+export function recordVideoLipsyncCandidate(
+  db: MarkArtLandDb,
+  input: {
+    projectId: string;
+    trackId: string;
+    taskId: string;
+    filePath: string;
+    durationSec: number;
+  },
+) {
+  const id = newId("cnd");
+  db.insert(videoCandidates)
+    .values({
+      id,
+      projectId: input.projectId,
+      trackId: input.trackId,
+      taskId: input.taskId,
+      filePath: input.filePath,
+      state: "succeeded",
+      remoteState: "succeeded",
+      origin: "lipsync",
+      durationSec: input.durationSec,
+      createdAt: now(),
+    })
+    .run();
+  return id;
+}
+
 export function completeVideoCandidate(
   db: MarkArtLandDb,
   candidateId: string,

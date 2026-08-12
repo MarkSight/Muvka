@@ -659,6 +659,8 @@ export const videoTrackReferences = sqliteTable(
     sourceId: text("source_id").notNull(),
     role: text("role").notNull().default("reference_image"),
     order: integer("ord").notNull().default(0),
+    holdSec: real("hold_sec"),
+    segmentNote: text("segment_note"),
   },
   (t) => [
     uniqueIndex("vtr_unique").on(t.videoTrackId, t.sourceKind, t.sourceId, t.role),
@@ -688,6 +690,9 @@ export const videoCandidates = sqliteTable(
     state: text("state").notNull().default("idle"),
     errorReason: text("error_reason"),
     durationSec: real("duration_sec").notNull().default(0),
+    origin: text("origin").notNull().default("generated"),
+    sourceCandidateId: text("source_candidate_id"),
+    sourceTrackId: text("source_track_id"),
     createdAt: integer("created_at").notNull(),
   },
   (t) => [

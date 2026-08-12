@@ -4,6 +4,7 @@ import {
   TextModelDefSchema,
   providerInputValuesSchema,
 } from "../provider.js";
+import { VideoModelDefSchema } from "../provider.js";
 
 const providerDef = {
   inputs: [
@@ -42,5 +43,28 @@ describe("文本模型默认长度契约", () => {
 
     expect(model.contextWindow).toBe(TEXT_GENERATION_TOKEN_LIMIT);
     expect(model.maxOutputTokens).toBe(TEXT_GENERATION_TOKEN_LIMIT);
+  });
+});
+
+describe("video model capabilities", () => {
+  it("defaults new capabilities to false and accepts explicit support", () => {
+    expect(
+      VideoModelDefSchema.parse({
+        kind: "video",
+        name: "v",
+        modelName: "m",
+        promptFormat: "first_frame",
+      }),
+    ).toMatchObject({ supportsLipsync: false, supportsMultiKeyframe: false });
+    expect(
+      VideoModelDefSchema.parse({
+        kind: "video",
+        name: "v",
+        modelName: "m",
+        promptFormat: "first_frame",
+        supportsLipsync: true,
+        supportsMultiKeyframe: true,
+      }),
+    ).toMatchObject({ supportsLipsync: true, supportsMultiKeyframe: true });
   });
 });

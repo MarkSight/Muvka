@@ -19,6 +19,7 @@ export type DomainErrorCode =
   | "version_conflict"
   | "invalid_transition"
   | "already_exists"
+  | "candidate_not_backfillable"
   | "operation_failed";
 
 export interface DomainSuccess<T> {
