@@ -122,12 +122,18 @@ class LocalEndpointLease {
     }
 
     if (this.activeKind === null && this.lastKind !== kind && this.lastKind !== null) {
-      this.switchReadyAt = Date.now() + switchWaitMs;
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error("local_endpoint_lease_timeout");
-      if (switchWaitMs > 0) await this.waitForChange(Math.min(remaining, switchWaitMs));
-      if (!this.canAcquire(kind, Date.now())) {
-        throw new Error("local_endpoint_lease_timeout");
+      this.switchReadyAt = Math.max(this.switchReadyAt, Date.now() + switchWaitMs);
+      // A notification can come from an unrelated waiter. Re-check the
+      // deadline/lease state after every wake instead of treating that wake
+      // as proof that the switch delay has elapsed.
+      while (!this.canAcquire(kind, Date.now())) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error("local_endpoint_lease_timeout");
+        const switchRemaining =
+          this.activeKind === null && this.lastKind !== kind
+            ? Math.max(1, this.switchReadyAt - Date.now())
+            : remaining;
+        await this.waitForChange(Math.min(remaining, switchRemaining));
       }
     }
 

@@ -101,6 +101,10 @@ const exportPayload = {
   },
 };
 
+function expectedOutputPath(fileName: string): string {
+  return join(exportPayload.outputDirectory, fileName);
+}
+
 describe("export worker", () => {
   beforeEach(() => clearFfmpegProbeCache());
 
@@ -187,14 +191,14 @@ describe("export worker", () => {
         "ai_disclosure_generated_ratio=0.75",
         "-metadata",
         "ai_disclosure_human_intervention=keyframe cleanup;final review",
-        "/output/promos/Crystal_Quest_007_cinematic_teaser_15s_16x9.mp4",
+        expectedOutputPath("Crystal_Quest_007_cinematic_teaser_15s_16x9.mp4"),
       ]),
     );
 
     expect(db.select().from(tasks).where(eq(tasks.id, task.id)).get()?.payload).toMatchObject({
       exportResult: {
         fileName: "Crystal_Quest_007_cinematic_teaser_15s_16x9.mp4",
-        outputPath: "/output/promos/Crystal_Quest_007_cinematic_teaser_15s_16x9.mp4",
+        outputPath: expectedOutputPath("Crystal_Quest_007_cinematic_teaser_15s_16x9.mp4"),
         mediaMetadata: { aiGenerated: true, promoPurpose: "official_trailer" },
         aiDisclosure: exportPayload.aiDisclosure,
       },
@@ -240,7 +244,7 @@ describe("export worker", () => {
     expect(db.select().from(tasks).where(eq(tasks.id, task.id)).get()?.payload).toMatchObject({
       exportResult: {
         fileName: "Crystal_Quest-007-16x9.mp4",
-        outputPath: "/output/promos/Crystal_Quest-007-16x9.mp4",
+        outputPath: expectedOutputPath("Crystal_Quest-007-16x9.mp4"),
       },
     });
   });
