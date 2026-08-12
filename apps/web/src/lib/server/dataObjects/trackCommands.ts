@@ -307,3 +307,100 @@ export function deleteTracks(
     projectChange("video_tracks", { projectId }),
   ]);
 }
+
+export interface RestorableTrackRow {
+  id: string;
+  order: number;
+  storyboardId: string | null;
+  prompt: string;
+  referenceAssetIds: string[];
+  durationSec: number;
+  model: string | null;
+  aspectRatio: string | null;
+  resolution: string | null;
+  audioAssetIds: string[];
+}
+
+export interface RestorableTrackStoryboardRow {
+  id: string;
+  videoTrackId: string;
+  storyboardId: string;
+  order: number;
+}
+
+export interface RestorableTrackReferenceRow {
+  id: string;
+  videoTrackId: string;
+  sourceKind: string;
+  sourceId: string;
+  role: string;
+  order: number;
+}
+
+/** Remove an episode's track aggregate inside a caller-owned transaction. */
+export function clearEpisodeTracksForRestore(
+  db: RelationDb,
+  context: OperationContext,
+  episodeId: string,
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const ids = db
+    .select({ id: videoTracks.id })
+    .from(videoTracks)
+    .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.scriptEpisodeId, episodeId)))
+    .all()
+    .map((row) => row.id);
+  for (const id of ids) {
+    db.delete(videoCandidates).where(eq(videoCandidates.trackId, id)).run();
+    db.delete(videoTrackStoryboards).where(eq(videoTrackStoryboards.videoTrackId, id)).run();
+    db.delete(videoTrackReferences).where(eq(videoTrackReferences.videoTrackId, id)).run();
+    db.delete(videoTracks).where(eq(videoTracks.id, id)).run();
+  }
+  return domainSuccess({ count: ids.length }, [projectChange("video_tracks", { projectId })]);
+}
+
+/** Restore authored tracks after storyboards, resetting all generated media state. */
+export function restoreEpisodeTracks(
+  db: RelationDb,
+  context: OperationContext,
+  episodeId: string,
+  rows: RestorableTrackRow[],
+  storyboardRows: RestorableTrackStoryboardRow[],
+  referenceRows: RestorableTrackReferenceRow[],
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const trackIds = new Set(rows.map((row) => row.id));
+  if (
+    trackIds.size !== rows.length ||
+    storyboardRows.some((row) => !trackIds.has(row.videoTrackId)) ||
+    referenceRows.some((row) => !trackIds.has(row.videoTrackId))
+  ) {
+    return domainFailure("invalid_relation", "Snapshot track relations are invalid");
+  }
+  const timestamp = now();
+  for (const row of rows) {
+    db.insert(videoTracks)
+      .values({
+        ...row,
+        projectId,
+        scriptEpisodeId: episodeId,
+        storyboardImagePath: null,
+        lastFrameImagePath: null,
+        selectedCandidateId: null,
+        state: "idle",
+        failureReason: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+  }
+  for (const row of storyboardRows)
+    db.insert(videoTrackStoryboards).values({ ...row, projectId }).run();
+  for (const row of referenceRows)
+    db.insert(videoTrackReferences).values({ ...row, projectId }).run();
+  return domainSuccess({ count: rows.length }, [
+    projectChange("video_tracks", { projectId, scriptEpisodeId: episodeId }),
+  ]);
+}
