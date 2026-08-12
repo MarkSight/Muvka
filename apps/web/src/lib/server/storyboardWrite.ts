@@ -37,6 +37,10 @@ import { and, eq } from "drizzle-orm";
 import { deleteStoryboardRows } from "./mediaMutations";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 import { buildEpisodeTracks } from "./trackBuild";
+import {
+  checkEpisodeRevisionVersion,
+  snapshotEpisodeBeforeMutation,
+} from "./episodeRevisionSnapshot";
 
 type AssetRef = { assetId: string; assetKind: "asset" | "derived_asset" };
 type StoryboardRelationDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
@@ -158,6 +162,71 @@ export interface WriteEpisodeStoryboardRowsResult {
   storyboardIds: string[];
 }
 
+function sameJson(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function samePreparedStoryboardSet(
+  db: StoryboardRelationDb,
+  projectId: string,
+  episodeId: string,
+  episodeNumber: number,
+  preparedRows: {
+    row: Record<string, unknown>;
+    normalized: ReturnType<typeof normalizeStoryboardInput>;
+    shouldReplaceRefs: boolean;
+    refs: AssetRef[];
+  }[],
+  replacesWholeSet: boolean,
+): string[] | null {
+  const current = db
+    .select()
+    .from(storyboards)
+    .where(and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, episodeId)))
+    .all();
+  if (current.length !== preparedRows.length) return null;
+  const ids: string[] = [];
+  for (const prepared of preparedRows) {
+    const row =
+      (typeof prepared.row.id === "string"
+        ? current.find((candidate) => candidate.id === prepared.row.id)
+        : current.find(
+            (candidate) =>
+              candidate.sceneNo === prepared.normalized.sceneNo &&
+              candidate.order === prepared.normalized.order,
+          )) ?? null;
+    if (
+      !row ||
+      row.episode !== episodeNumber ||
+      row.sceneNo !== prepared.normalized.sceneNo ||
+      row.order !== prepared.normalized.order ||
+      row.durationSec !== prepared.normalized.durationSec ||
+      row.trackId !== prepared.normalized.trackId ||
+      row.visualPrompt !== prepared.normalized.visualPrompt ||
+      !sameJson(row.videoDesc, prepared.normalized.videoDesc) ||
+      row.subtitle !== prepared.normalized.subtitle
+    ) {
+      return null;
+    }
+    if (replacesWholeSet || prepared.shouldReplaceRefs) {
+      const currentRefs = db
+        .select({ assetId: storyboardAssets.assetId, assetKind: storyboardAssets.assetKind })
+        .from(storyboardAssets)
+        .where(
+          and(
+            eq(storyboardAssets.projectId, projectId),
+            eq(storyboardAssets.storyboardId, row.id),
+          ),
+        )
+        .orderBy(storyboardAssets.order)
+        .all();
+      if (!sameJson(currentRefs, prepared.refs)) return null;
+    }
+    ids.push(row.id);
+  }
+  return ids;
+}
+
 /**
  * Write a batch of storyboard rows for one episode. When `replace`, the
  * episode's existing rows (and their cascaded asset/track/candidate links) are
@@ -168,7 +237,7 @@ export function writeEpisodeStoryboardRows(
   projectId: string,
   episode: { id: string; episode: number },
   rows: Record<string, unknown>[],
-  opts: { replace: boolean },
+  opts: { replace: boolean; expectedVersion?: number },
   taskCenter?: TaskCenter,
 ): WriteEpisodeStoryboardRowsResult | { error: string } {
   const timestamp = now();
@@ -202,6 +271,31 @@ export function writeEpisodeStoryboardRows(
     // transaction type deliberately omits the root client's `$client` field.
     // The command owners below only use that shared query surface.
     const transactionalDb = tx as unknown as MarkArtLandDb;
+    if (opts.replace) {
+      const unchangedIds = samePreparedStoryboardSet(
+        tx,
+        projectId,
+        episode.id,
+        episode.episode,
+        preparedRows,
+        opts.replace,
+      );
+      if (unchangedIds) {
+        const checked = checkEpisodeRevisionVersion(
+          tx,
+          projectId,
+          episode.id,
+          opts.expectedVersion,
+        );
+        if (!checked.ok) return { error: checked.message };
+        return { ok: true, scriptEpisodeId: episode.id, storyboardIds: unchangedIds };
+      }
+      const revision = snapshotEpisodeBeforeMutation(tx, projectId, episode.id, {
+        reason: "bulk_edit",
+        expectedVersion: opts.expectedVersion,
+      });
+      if (!revision.ok) return { error: revision.message };
+    }
     if (opts.replace) {
       const existing = tx
         .select({ id: storyboards.id })

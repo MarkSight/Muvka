@@ -1,19 +1,16 @@
 import {
   type MarkArtLandDb,
   episodeProductionWorkspaces,
-  episodeRevisionHeads,
   scriptEpisodes,
   versionSnapshots,
 } from "@markartland/db";
-import { newId, now, projectChange } from "@markartland/shared";
-import { and, desc, eq } from "drizzle-orm";
-import { diffEpisodeRevisions } from "../episodeRevisionDiff";
+import { now, projectChange } from "@markartland/shared";
+import { and, eq } from "drizzle-orm";
 import {
   episodeRevisionObjectKind,
   parseEpisodeRevisionSnapshot,
-  serializeEpisodeRevision,
 } from "../episodeRevisionSerializer";
-import { pruneEpisodeRevisionSnapshots } from "../episodeRevisionRetention";
+import { snapshotEpisodeBeforeMutation } from "../episodeRevisionSnapshot";
 import {
   restoreEpisodeStoryboards,
   type RestorableStoryboardAssetRow,
@@ -56,80 +53,6 @@ function validNote(note: string | undefined) {
     : null;
 }
 
-function ensureHead(db: Pick<MarkArtLandDb, "select" | "insert">, projectId: string, episodeId: string) {
-  const current = db
-    .select()
-    .from(episodeRevisionHeads)
-    .where(
-      and(
-        eq(episodeRevisionHeads.projectId, projectId),
-        eq(episodeRevisionHeads.episodeId, episodeId),
-      ),
-    )
-    .get();
-  if (current) return current;
-  const row = { id: newId("erh"), projectId, episodeId, version: 0, updatedAt: now() };
-  db.insert(episodeRevisionHeads).values(row).onConflictDoNothing().run();
-  return (
-    db
-      .select()
-      .from(episodeRevisionHeads)
-      .where(
-        and(
-          eq(episodeRevisionHeads.projectId, projectId),
-          eq(episodeRevisionHeads.episodeId, episodeId),
-        ),
-      )
-      .get() ?? row
-  );
-}
-
-function conflict(db: Pick<MarkArtLandDb, "select">, projectId: string, episodeId: string, currentVersion: number) {
-  const latest = db
-    .select({ snapshot: versionSnapshots.snapshot })
-    .from(versionSnapshots)
-    .where(
-      and(
-        eq(versionSnapshots.projectId, projectId),
-        eq(versionSnapshots.objectKind, episodeRevisionObjectKind(episodeId)),
-        eq(versionSnapshots.objectId, episodeId),
-      ),
-    )
-    .orderBy(desc(versionSnapshots.version))
-    .get();
-  const saved = latest ? parseEpisodeRevisionSnapshot(latest.snapshot) : null;
-  const current = serializeEpisodeRevision(db, projectId, episodeId);
-  return domainFailure("version_conflict", "Episode changed after it was loaded", {
-    retryable: true,
-    details: {
-      currentVersion,
-      diffHint: saved && current ? diffEpisodeRevisions(saved, current) : null,
-    },
-  });
-}
-
-function insertSnapshot(
-  db: Pick<MarkArtLandDb, "insert">,
-  projectId: string,
-  episodeId: string,
-  version: number,
-  snapshot: ReturnType<typeof serializeEpisodeRevision> extends infer T ? Exclude<T, null> : never,
-  note: string,
-) {
-  db.insert(versionSnapshots)
-    .values({
-      id: newId("ver"),
-      projectId,
-      objectKind: episodeRevisionObjectKind(episodeId),
-      objectId: episodeId,
-      version,
-      snapshot: JSON.stringify(snapshot),
-      note,
-      createdAt: now(),
-    })
-    .run();
-}
-
 /**
  * CAS save point. The snapshot and monotonic head advance are one transaction;
  * a stale client never gets a server-side freshly-read expectedVersion.
@@ -150,27 +73,11 @@ export function saveEpisodeRevision(
   if (invalidNote) return invalidNote;
   return db.transaction((tx) => {
     const transactionalDb = tx as unknown as MarkArtLandDb;
-    const snapshot = serializeEpisodeRevision(transactionalDb, projectId, episodeId);
-    if (!snapshot) return domainFailure("not_found", "Episode not found");
-    const head = ensureHead(transactionalDb, projectId, episodeId);
-    if (head.version !== context.expectedVersion)
-      return conflict(transactionalDb, projectId, episodeId, head.version);
-    const nextVersion = head.version + 1;
-    const updated = tx
-      .update(episodeRevisionHeads)
-      .set({ version: nextVersion, updatedAt: now() })
-      .where(
-        and(eq(episodeRevisionHeads.id, head.id), eq(episodeRevisionHeads.version, head.version)),
-      )
-      .run();
-    if (updated.changes !== 1) return conflict(transactionalDb, projectId, episodeId, head.version);
-    insertSnapshot(transactionalDb, projectId, episodeId, head.version, snapshot, input.note ?? "");
-    pruneEpisodeRevisionSnapshots(transactionalDb, projectId, episodeId);
-    return domainSuccess(
-      { snapshotVersion: head.version, reason: input.reason },
-      [projectChange("episode_revision", { projectId, scriptEpisodeId: episodeId })],
-      { version: nextVersion },
-    );
+    return snapshotEpisodeBeforeMutation(transactionalDb, projectId, episodeId, {
+      reason: input.reason,
+      expectedVersion: context.expectedVersion,
+      note: input.note,
+    });
   });
 }
 
@@ -328,30 +235,13 @@ export function restoreEpisodeRevision(
   try {
     return db.transaction((tx) => {
       const transactionalDb = tx as unknown as MarkArtLandDb;
-      const head = ensureHead(transactionalDb, projectId, episodeId);
-      if (head.version !== context.expectedVersion)
-        return conflict(transactionalDb, projectId, episodeId, head.version);
-      const current = serializeEpisodeRevision(transactionalDb, projectId, episodeId);
-      if (!current) throw new RevisionAbort(domainFailure("not_found", "Episode not found"));
-
-      insertSnapshot(
-        transactionalDb,
-        projectId,
-        episodeId,
-        head.version,
-        current,
-        input.note ?? "",
-      );
-      const nextVersion = head.version + 1;
-      const updated = tx
-        .update(episodeRevisionHeads)
-        .set({ version: nextVersion, updatedAt: now() })
-        .where(
-          and(eq(episodeRevisionHeads.id, head.id), eq(episodeRevisionHeads.version, head.version)),
-        )
-        .run();
-      if (updated.changes !== 1)
-        throw new RevisionAbort(conflict(transactionalDb, projectId, episodeId, head.version));
+      const preRestore = snapshotEpisodeBeforeMutation(transactionalDb, projectId, episodeId, {
+        reason: "restore",
+        expectedVersion: context.expectedVersion,
+        note: input.note,
+      });
+      if (!preRestore.ok) throw new RevisionAbort(preRestore);
+      const nextVersion = preRestore.version;
 
       const targetEpisode = target.episode;
       tx.update(scriptEpisodes)
@@ -407,7 +297,6 @@ export function restoreEpisodeRevision(
       restoreCollections.trackRefs,
     );
       if (!restoreTracks.ok) throw new RevisionAbort(restoreTracks);
-      pruneEpisodeRevisionSnapshots(transactionalDb, projectId, episodeId);
       return domainSuccess(
       { restoredSnapshotId: snapshotId, restoredFromVersion: candidate.version },
       [projectChange("episode_revision", { projectId, scriptEpisodeId: episodeId })],

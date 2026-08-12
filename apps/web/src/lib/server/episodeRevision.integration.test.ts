@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   createDb,
   ensureRevisionReviewSchema,
+  assets,
   episodeProductionWorkspaces,
   episodeRevisionHeads,
   mediaCandidates,
@@ -28,6 +29,10 @@ import {
   restoreEpisodeRevision,
   saveEpisodeRevision,
 } from "./dataObjects/episodeRevisionCommands";
+import {
+  replaceTrackReferences,
+  replaceTrackStoryboards,
+} from "./dataObjects/trackCommands";
 import type { OperationContext } from "./dataObjects/contracts";
 import { diffEpisodeRevisions } from "./episodeRevisionDiff";
 import {
@@ -39,6 +44,7 @@ import {
 } from "./episodeRevisionSerializer";
 import { pruneEpisodeRevisionSnapshots } from "./episodeRevisionRetention";
 import { purgeProject } from "./projectDeletion";
+import { writeEpisodeStoryboardRows } from "./storyboardWrite";
 
 const migrations = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
 const temporaryRoots: string[] = [];
@@ -59,13 +65,13 @@ function makeDb() {
   return db;
 }
 
-function context(expectedVersion: number): OperationContext {
+function context(expectedVersion?: number): OperationContext {
   return {
     projectId: "prj_1",
     actor: "user",
     source: "api",
     operationId: `revision-${expectedVersion}`,
-    expectedVersion,
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
   };
 }
 
@@ -99,6 +105,16 @@ function seedEpisode(db: ReturnType<typeof makeDb>) {
       content: "workspace",
       structured: { authored: true },
       version: 9,
+      updatedAt: 1,
+    })
+    .run();
+  db.insert(assets)
+    .values({
+      id: "asset_1",
+      projectId: "prj_1",
+      type: "character",
+      name: "Revision character",
+      createdAt: 1,
       updatedAt: 1,
     })
     .run();
@@ -334,6 +350,145 @@ describe("episode revision integration", () => {
     });
     expect(db.select().from(versionSnapshots).all()).toHaveLength(1);
     expect(db.select().from(episodeRevisionHeads).get()?.version).toBe(1);
+  });
+
+  it("snapshots a changed full storyboard replacement, skips an identical replacement, and enforces CAS", () => {
+    const db = makeDb();
+    seedEpisode(db);
+    const original = {
+      id: "sb_1",
+      sceneNo: 1,
+      order: 0,
+      durationSec: 3,
+      trackId: "group-a",
+      visualPrompt: "original prompt",
+      videoDesc: { camera: "wide" },
+      subtitle: "line",
+      assetIds: ["asset_1"],
+    };
+
+    expect(
+      writeEpisodeStoryboardRows(
+        db,
+        "prj_1",
+        { id: "ep_1", episode: 1 },
+        [{ ...original, visualPrompt: "bulk replacement" }],
+        { replace: true, expectedVersion: 0 },
+      ),
+    ).toMatchObject({ ok: true });
+    const beforeBulk = db.select().from(versionSnapshots).all();
+    expect(beforeBulk).toHaveLength(1);
+    expect(parseEpisodeRevisionSnapshot(beforeBulk[0]!.snapshot)?.storyboards[0]).toMatchObject({
+      id: "sb_1",
+      visualPrompt: "original prompt",
+    });
+    expect(db.select().from(episodeRevisionHeads).get()?.version).toBe(1);
+
+    expect(
+      writeEpisodeStoryboardRows(
+        db,
+        "prj_1",
+        { id: "ep_1", episode: 1 },
+        [{ ...original, visualPrompt: "bulk replacement" }],
+        { replace: true, expectedVersion: 1 },
+      ),
+    ).toMatchObject({ ok: true, storyboardIds: ["sb_1"] });
+    expect(db.select().from(versionSnapshots).all()).toEqual(beforeBulk);
+
+    const stale = writeEpisodeStoryboardRows(
+      db,
+      "prj_1",
+      { id: "ep_1", episode: 1 },
+      [{ ...original, visualPrompt: "stale replacement" }],
+      { replace: true, expectedVersion: 0 },
+    );
+    expect(stale).toEqual({ error: "Episode changed after it was loaded" });
+    expect(db.select().from(versionSnapshots).all()).toEqual(beforeBulk);
+    expect(db.select().from(storyboards).get()?.visualPrompt).toBe("bulk replacement");
+  });
+
+  it("rolls back a full storyboard replacement together with its pre-snapshot on write failure", () => {
+    const db = makeDb();
+    seedEpisode(db);
+    db.$client.exec(`
+      CREATE TRIGGER fail_storyboard_bulk_insert
+      BEFORE INSERT ON storyboards
+      BEGIN
+        SELECT RAISE(ABORT, 'test storyboard bulk failure');
+      END;
+    `);
+
+    expect(() =>
+      writeEpisodeStoryboardRows(
+        db,
+        "prj_1",
+        { id: "ep_1", episode: 1 },
+        [{ id: "sb_1", sceneNo: 1, order: 0, visualPrompt: "must roll back" }],
+        { replace: true, expectedVersion: 0 },
+      ),
+    ).toThrow("test storyboard bulk failure");
+    expect(db.select().from(episodeRevisionHeads).all()).toHaveLength(0);
+    expect(db.select().from(versionSnapshots).all()).toHaveLength(0);
+    expect(db.select().from(storyboards).get()?.visualPrompt).toBe("original prompt");
+    expect(db.select().from(videoTracks).get()?.id).toBe("trk_1");
+  });
+
+  it("snapshots real track relation batches, skips no-ops, enforces CAS, and rolls back failures", () => {
+    const db = makeDb();
+    seedEpisode(db);
+
+    expect(
+      replaceTrackReferences(db, context(0), "trk_1", [
+        { sourceKind: "asset", sourceId: "asset_1", role: "reference_image" },
+      ]),
+    ).toMatchObject({ ok: true });
+    expect(db.select().from(episodeRevisionHeads).get()?.version).toBe(1);
+    expect(db.select().from(versionSnapshots).all()).toHaveLength(1);
+    expect(
+      parseEpisodeRevisionSnapshot(db.select().from(versionSnapshots).get()!.snapshot)
+        ?.videoTrackReferences[0],
+    ).toMatchObject({ role: "first_frame", sourceId: "asset_1" });
+
+    expect(
+      replaceTrackReferences(db, context(1), "trk_1", [
+        { sourceKind: "asset", sourceId: "asset_1", role: "reference_image" },
+      ]),
+    ).toMatchObject({ ok: true, reused: true });
+    expect(db.select().from(versionSnapshots).all()).toHaveLength(1);
+
+    expect(replaceTrackStoryboards(db, context(1), "trk_1", [])).toMatchObject({ ok: true });
+    expect(db.select().from(episodeRevisionHeads).get()?.version).toBe(2);
+    expect(db.select().from(versionSnapshots).all()).toHaveLength(2);
+    expect(replaceTrackStoryboards(db, context(2), "trk_1", [])).toMatchObject({
+      ok: true,
+      reused: true,
+    });
+    expect(db.select().from(versionSnapshots).all()).toHaveLength(2);
+
+    expect(
+      replaceTrackReferences(db, context(1), "trk_1", [
+        { sourceKind: "asset", sourceId: "asset_1", role: "voice" },
+      ]),
+    ).toMatchObject({ ok: false, code: "version_conflict" });
+    expect(db.select().from(versionSnapshots).all()).toHaveLength(2);
+
+    db.$client.exec(`
+      CREATE TRIGGER fail_track_reference_batch
+      BEFORE INSERT ON video_track_references
+      WHEN NEW.role = 'voice'
+      BEGIN
+        SELECT RAISE(ABORT, 'test track relation failure');
+      END;
+    `);
+    const refsBefore = db.select().from(videoTrackReferences).all();
+    expect(() =>
+      replaceTrackReferences(db, context(2), "trk_1", [
+        { sourceKind: "asset", sourceId: "asset_1", role: "voice" },
+      ]),
+    ).toThrow("test track relation failure");
+    expect(db.select().from(episodeRevisionHeads).get()?.version).toBe(2);
+    expect(db.select().from(versionSnapshots).all()).toHaveLength(2);
+    expect(db.select().from(videoTrackReferences).all()).toEqual(refsBefore);
   });
 
   it("rejects negative and fractional expectedVersion values before creating revision state", () => {
