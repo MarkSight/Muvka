@@ -3,6 +3,7 @@
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
@@ -160,8 +161,19 @@ export default function TasksPage() {
             ))}
             {!tasks.isLoading && tasks.data?.tasks.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-zinc-500">
-                  {t.empty}
+                <td colSpan={6} className="p-3">
+                  <EmptyState
+                    spec={{
+                      variant: "action",
+                      iconKey: "plus",
+                      titleKey: "workflowEmptyTasksTitle",
+                      bodyKey: "workflowEmptyTasksBody",
+                      primaryCta: {
+                        labelKey: "workflowEmptyTasksCta",
+                        href: `/p/${projectId}/production`,
+                      },
+                    }}
+                  />
                 </td>
               </tr>
             )}

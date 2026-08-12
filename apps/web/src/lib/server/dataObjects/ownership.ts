@@ -69,7 +69,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     aggregate: "system_settings",
     tables: ["settings"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/systemConfigCommands.ts; apps/web/src/lib/server/agentSettings.ts; apps/web/src/lib/server/agentConversations.ts; apps/web/src/lib/server/modelDiscoveryCache.ts",
+      "apps/web/src/lib/server/dataObjects/systemConfigCommands.ts; apps/web/src/lib/server/agentSettings.ts; apps/web/src/lib/server/agentConversations.ts; apps/web/src/lib/server/modelDiscoveryCache.ts; apps/web/src/lib/server/workflowGuide.ts",
     queryOwner: "apps/web/src/lib/server/agentSettings.ts",
     adapters: ["apps/web/src/app/api/settings"],
     writePolicy: "owner_only",

@@ -12,6 +12,7 @@ import {
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import {
@@ -401,7 +402,22 @@ export default function AssetsPage() {
               derivePending={deriveThreeView.isPending && deriveThreeView.variables === asset.id}
             />
           ))}
-          {filtered.length === 0 && <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>}
+          {filtered.length === 0 && (
+            <div className="col-span-2">
+              <EmptyState
+                spec={{
+                  variant: "template_gallery",
+                  iconKey: "plus",
+                  titleKey: "workflowEmptyAssetsTitle",
+                  bodyKey: "workflowEmptyAssetsBody",
+                  primaryCta: {
+                    labelKey: "workflowEmptyAssetsCta",
+                    onClick: () => setCreateOpen(true),
+                  },
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 

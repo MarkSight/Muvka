@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-08-13
+
+### New
+
+- 完成工作流引导与续接定位：项目布局新增“继续上次”、七类确定性下一步待办和 Cmd/Ctrl+K 跨对象命令面板；
+  novel/script/production 记录可续接锚点，tasks/assets/novel/script 接入统一空态，production 提供 track mode
+  偏好确认与四项分批生成节奏。会话状态复用既有 `settings` 表，不新增数据库结构或检索索引。
+
 ## 2026-08-12
 
 ### Fixed

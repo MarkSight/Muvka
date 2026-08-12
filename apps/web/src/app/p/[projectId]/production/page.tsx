@@ -24,6 +24,9 @@ import { DeliveryChecklist } from "@/components/ad/DeliveryChecklist";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
+import { TrackModeSelector } from "@/components/workflow/TrackModeSelector";
+import { useBatchedExpand } from "@/components/workflow/useBatchedExpand";
+import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
 import {
   isStreaming,
@@ -135,6 +138,7 @@ export default function ProductionPage() {
   const [episodeId, setEpisodeId] = useState<string | null>(null);
   const [active, setActive] = useState("asset_list");
   const { confirm, dialog: revisionConfirmDialog } = useConfirm();
+  const workflowAnchor = useWorkflowAnchor(projectId);
   useAgentSurfaceOverrides(
     useMemo(
       () => ({
@@ -160,6 +164,14 @@ export default function ProductionPage() {
       (data) => data?.episodes,
     ),
   });
+  const workflowTodo = useQuery({
+    queryKey: ["workflowTodo", projectId],
+    queryFn: () =>
+      api<{ kinds: { kind: string; count: number; suppressedByTrackMode: boolean }[] }>(
+        `/api/projects/${projectId}/workflow/todo`,
+      ),
+    staleTime: 15_000,
+  });
   const rows = episodes.data?.episodes ?? [];
 
   useEffect(() => {
@@ -167,6 +179,9 @@ export default function ProductionPage() {
   }, [rows, episodeId]);
 
   const selected = rows.find((ep) => ep.id === episodeId);
+  const pendingStoryboardTodo = workflowTodo.data?.kinds.find(
+    (item) => item.kind === "script_episode_storyboards_missing",
+  );
 
   // Ordered by the production pipeline: assets feed storyboard images, which
   // project into video tracks. The shooting plan is a free-form notes workspace
@@ -213,9 +228,26 @@ export default function ProductionPage() {
           <EpisodeSelect
             className="input w-[32rem] min-w-72 max-w-full shrink"
             value={episodeId ?? ""}
-            onChange={setEpisodeId}
+            onChange={(nextEpisodeId) => {
+              setEpisodeId(nextEpisodeId);
+              workflowAnchor.setAnchor({
+                stageId: "production",
+                objectKind: "script_episode",
+                objectId: nextEpisodeId,
+                episodeId: nextEpisodeId,
+                subTab: active,
+              });
+            }}
             ariaLabel={t.selectEpisode}
             episodes={rows}
+          />
+        )}
+        {selected && (
+          <TrackModeSelector
+            projectId={projectId}
+            episodeId={selected.id}
+            hasPendingStoryboardTodo={(pendingStoryboardTodo?.count ?? 0) > 0}
+            pendingCount={pendingStoryboardTodo?.count ?? 0}
           />
         )}
       </div>
@@ -284,6 +316,15 @@ export default function ProductionPage() {
               projectId={projectId}
               episodeId={episodeId}
               episodeNumber={selected?.episode}
+              onFocusStoryboard={(storyboardId) =>
+                workflowAnchor.setAnchor({
+                  stageId: "production",
+                  objectKind: "storyboard",
+                  objectId: storyboardId,
+                  episodeId,
+                  subTab: "storyboard_table",
+                })
+              }
             />
           )}
           {active === "asset_list" && (
@@ -805,11 +846,13 @@ function EpisodeStoryboardTable({
   projectId,
   episodeId,
   episodeNumber,
+  onFocusStoryboard,
 }: {
   projectId: string;
   episodeId: string;
   /** Human-readable episode number for ep#N stream-key fallback. */
   episodeNumber?: number;
+  onFocusStoryboard?: (storyboardId: string) => void;
 }) {
   const { t } = useI18n();
   const ratio = useProjectRatio(projectId);
@@ -972,16 +1015,18 @@ function EpisodeStoryboardTable({
   // First-time generation runs straight through; an overwrite (any selected row
   // already has that media) is gated behind a confirm.
   const runImages = async (ids: string[]) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0) return false;
     const overwrites = ids.some((id) => byId.get(id)?.imagePath);
-    if (overwrites && !(await confirm(t.regenerateConfirm))) return;
+    if (overwrites && !(await confirm(t.regenerateConfirm))) return false;
     generateImages.mutate(ids);
+    return true;
   };
   const runAudio = async (ids: string[]) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0) return false;
     const overwrites = ids.some((id) => byId.get(id)?.audioPath);
-    if (overwrites && !(await confirm(t.regenerateConfirm))) return;
+    if (overwrites && !(await confirm(t.regenerateConfirm))) return false;
     generateAudio.mutate(ids);
+    return true;
   };
 
   const columnCount = 11;
@@ -1074,6 +1119,7 @@ function EpisodeStoryboardTable({
         </div>
       )}
       <StoryboardBatchToolbar
+        key={`${selectedImageIds.join(",")}|${selectedAudioIds.join(",")}`}
         selectedCount={selected.size}
         imageActionCount={selectedImageIds.length}
         audioActionCount={selectedAudioIds.length}
@@ -1084,8 +1130,8 @@ function EpisodeStoryboardTable({
         onSelectImageUngenerated={() => replaceAll(imageUngenerated)}
         onSelectAudioUngenerated={() => replaceAll(audioUngenerated)}
         onClear={clear}
-        onGenerateImages={() => runImages(selectedImageIds)}
-        onGenerateAudio={() => runAudio(selectedAudioIds)}
+        onGenerateImages={(batchSize) => runImages(selectedImageIds.slice(0, batchSize))}
+        onGenerateAudio={(batchSize) => runAudio(selectedAudioIds.slice(0, batchSize))}
       />
       <div className="min-h-0 flex-1 overflow-hidden border border-edge bg-panel">
         <div className="h-full overflow-auto">
@@ -1161,9 +1207,13 @@ function EpisodeStoryboardTable({
                         />
                       </td>
                       <td className="px-2 py-2">
-                        <span className="chip bg-zinc-800 text-zinc-300">
+                        <button
+                          type="button"
+                          className="chip bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                          onClick={() => onFocusStoryboard?.(row.id)}
+                        >
                           {row.sceneNo}-{row.order + 1}
-                        </span>
+                        </button>
                       </td>
                       <td className="px-2 py-2 text-zinc-400">{row.durationSec}s</td>
                       <td className="px-2 py-2 text-zinc-400">
@@ -1859,10 +1909,28 @@ function StoryboardBatchToolbar({
   onSelectImageUngenerated: () => void;
   onSelectAudioUngenerated: () => void;
   onClear: () => void;
-  onGenerateImages: () => void;
-  onGenerateAudio: () => void;
+  onGenerateImages: (batchSize: number) => Promise<boolean>;
+  onGenerateAudio: (batchSize: number) => Promise<boolean>;
 }) {
   const { t } = useI18n();
+  const [imageAlreadyDone, setImageAlreadyDone] = useState(0);
+  const [audioAlreadyDone, setAudioAlreadyDone] = useState(0);
+  const imageBatch = useBatchedExpand({
+    total: imageActionCount,
+    alreadyDone: imageAlreadyDone,
+    expandNext: async (batchSize) => {
+      const accepted = await onGenerateImages(batchSize);
+      if (accepted !== false) setImageAlreadyDone((done) => done + batchSize);
+    },
+  });
+  const audioBatch = useBatchedExpand({
+    total: audioActionCount,
+    alreadyDone: audioAlreadyDone,
+    expandNext: async (batchSize) => {
+      const accepted = await onGenerateAudio(batchSize);
+      if (accepted !== false) setAudioAlreadyDone((done) => done + batchSize);
+    },
+  });
   const imageState = taskButtonState({
     label: `${t.generateSelectedImages}${imageActionCount > 0 ? ` (${imageActionCount})` : ""}`,
     activeLabel: t.generating,
@@ -1912,19 +1980,19 @@ function StoryboardBatchToolbar({
         type="button"
         className="btn-ghost bg-surface text-xs"
         disabled={imageState.disabled}
-        onClick={onGenerateImages}
+        onClick={() => void imageBatch.triggerNext()}
       >
         {imageState.busy && <Loader2 size={12} className="animate-spin" />}
-        {imageState.label}
+        {imageBatch.hasMore ? t.workflowGuideBatchContinue : imageState.label}
       </button>
       <button
         type="button"
         className="btn text-xs"
         disabled={audioState.disabled}
-        onClick={onGenerateAudio}
+        onClick={() => void audioBatch.triggerNext()}
       >
         {audioState.busy && <Loader2 size={12} className="animate-spin" />}
-        {audioState.label}
+        {audioBatch.hasMore ? t.workflowGuideBatchContinue : audioState.label}
       </button>
     </div>
   );
