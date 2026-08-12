@@ -701,6 +701,16 @@ const en = {
   stageNode_game_video_storyboard_plan: "Beat storyboard",
   stageNode_game_video_storyboard_video: "Gameplay video",
   stageNode_game_video_delivery_review: "Game video delivery review",
+  feedbackDismiss: "Dismiss",
+  feedbackRetry: "Retry",
+  feedbackViewDetails: "View details",
+  feedbackAccept: "Accept",
+  feedbackKeepOnly: "Keep without applying",
+  feedbackDiscard: "Discard",
+  feedbackAccepted: "Accepted",
+  feedbackKeptOnly: "Kept without applying",
+  feedbackDiscarded: "Discarded",
+  feedbackStagingFailed: "This result could not be saved. Try again.",
 };
 
 export type Dict = typeof en;
@@ -1394,6 +1404,16 @@ const zh: Dict = {
   stageNode_game_video_storyboard_plan: "片段分镜",
   stageNode_game_video_storyboard_video: "玩法视频",
   stageNode_game_video_delivery_review: "游戏视频交付审核",
+  feedbackDismiss: "关闭提示",
+  feedbackRetry: "重试",
+  feedbackViewDetails: "查看详情",
+  feedbackAccept: "接受并写回",
+  feedbackKeepOnly: "仅保存，不写回",
+  feedbackDiscard: "丢弃",
+  feedbackAccepted: "已接受",
+  feedbackKeptOnly: "已保存，未写回",
+  feedbackDiscarded: "已丢弃",
+  feedbackStagingFailed: "这条结果暂时无法保存，请重试。",
 };
 
 const ja: Dict = {
@@ -2094,6 +2114,16 @@ const ja: Dict = {
   stageNode_game_video_storyboard_plan: "ビート絵コンテ",
   stageNode_game_video_storyboard_video: "ゲームプレイ動画",
   stageNode_game_video_delivery_review: "ゲーム動画納品レビュー",
+  feedbackDismiss: "通知を閉じる",
+  feedbackRetry: "再試行",
+  feedbackViewDetails: "詳細を見る",
+  feedbackAccept: "適用する",
+  feedbackKeepOnly: "適用せず保存",
+  feedbackDiscard: "破棄",
+  feedbackAccepted: "適用しました",
+  feedbackKeptOnly: "保存しました（未適用）",
+  feedbackDiscarded: "破棄しました",
+  feedbackStagingFailed: "この結果を保存できませんでした。もう一度お試しください。",
 };
 
 export const DICTIONARIES: Record<Locale, Dict> = { en, zh, ja };
