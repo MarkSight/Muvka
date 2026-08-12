@@ -1,18 +1,14 @@
-import {
-  type MarkArtLandDb,
-  episodeRevisionHeads,
-  versionSnapshots,
-} from "@markartland/db";
+import { type MarkArtLandDb, episodeRevisionHeads, versionSnapshots } from "@markartland/db";
 import { newId, now, projectChange } from "@markartland/shared";
 import { and, desc, eq } from "drizzle-orm";
+import { domainFailure, domainSuccess } from "./dataObjects/contracts";
 import { diffEpisodeRevisions } from "./episodeRevisionDiff";
+import { pruneEpisodeRevisionSnapshots } from "./episodeRevisionRetention";
 import {
   episodeRevisionObjectKind,
   parseEpisodeRevisionSnapshot,
   serializeEpisodeRevision,
 } from "./episodeRevisionSerializer";
-import { pruneEpisodeRevisionSnapshots } from "./episodeRevisionRetention";
-import { domainFailure, domainSuccess } from "./dataObjects/contracts";
 
 export type EpisodeRevisionSnapshotReason = "save_point" | "bulk_edit" | "restore";
 
@@ -21,11 +17,7 @@ export type EpisodeRevisionTransactionDb = Pick<
   "select" | "insert" | "update" | "delete"
 >;
 
-function currentHead(
-  db: Pick<MarkArtLandDb, "select">,
-  projectId: string,
-  episodeId: string,
-) {
+function currentHead(db: Pick<MarkArtLandDb, "select">, projectId: string, episodeId: string) {
   return db
     .select()
     .from(episodeRevisionHeads)
@@ -132,10 +124,7 @@ export function snapshotEpisodeBeforeMutation(
       .update(episodeRevisionHeads)
       .set({ version: nextVersion, updatedAt: now() })
       .where(
-        and(
-          eq(episodeRevisionHeads.id, head.id),
-          eq(episodeRevisionHeads.version, currentVersion),
-        ),
+        and(eq(episodeRevisionHeads.id, head.id), eq(episodeRevisionHeads.version, currentVersion)),
       )
       .run();
     if (updated.changes !== 1)

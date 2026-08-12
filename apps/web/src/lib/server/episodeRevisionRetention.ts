@@ -28,6 +28,7 @@ export function pruneEpisodeRevisionSnapshots(
     .all()
     .filter((row) => row.note.trim().length === 0);
   const overflow = automatic.slice(0, automatic.length - keepAutomatic);
-  for (const row of overflow) db.delete(versionSnapshots).where(eq(versionSnapshots.id, row.id)).run();
+  for (const row of overflow)
+    db.delete(versionSnapshots).where(eq(versionSnapshots.id, row.id)).run();
   return overflow.length;
 }

@@ -331,7 +331,10 @@ export function restoreEpisodeStoryboards(
       })
       .run();
   }
-  for (const row of assetRows) db.insert(storyboardAssets).values({ ...row, projectId }).run();
+  for (const row of assetRows)
+    db.insert(storyboardAssets)
+      .values({ ...row, projectId })
+      .run();
   return domainSuccess({ count: rows.length }, [
     projectChange("storyboards", { projectId, scriptEpisodeId: episodeId }),
   ]);

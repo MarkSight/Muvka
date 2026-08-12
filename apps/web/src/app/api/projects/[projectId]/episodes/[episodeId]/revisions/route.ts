@@ -1,8 +1,15 @@
 import { serverContext } from "@/lib/server/context";
-import { restoreEpisodeRevision, saveEpisodeRevision } from "@/lib/server/dataObjects/episodeRevisionCommands";
+import {
+  restoreEpisodeRevision,
+  saveEpisodeRevision,
+} from "@/lib/server/dataObjects/episodeRevisionCommands";
 import { diffEpisodeRevisions } from "@/lib/server/episodeRevisionDiff";
 import { EPISODE_AUTOMATIC_SNAPSHOT_LIMIT } from "@/lib/server/episodeRevisionRetention";
-import { episodeRevisionObjectKind, parseEpisodeRevisionSnapshot, serializeEpisodeRevision } from "@/lib/server/episodeRevisionSerializer";
+import {
+  episodeRevisionObjectKind,
+  parseEpisodeRevisionSnapshot,
+  serializeEpisodeRevision,
+} from "@/lib/server/episodeRevisionSerializer";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { episodeRevisionHeads, scriptEpisodes, versionSnapshots } from "@markartland/db";
@@ -15,8 +22,11 @@ type Params = { params: Promise<{ projectId: string; episodeId: string }> };
 async function resolve(projectId: string, episodeId: string) {
   if (!(await requireProject(projectId))) return null;
   const { db } = serverContext();
-  const episode = db.select({ id: scriptEpisodes.id }).from(scriptEpisodes)
-    .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, episodeId))).get();
+  const episode = db
+    .select({ id: scriptEpisodes.id })
+    .from(scriptEpisodes)
+    .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, episodeId)))
+    .get();
   return episode ? db : null;
 }
 
@@ -32,13 +42,13 @@ export async function GET(req: Request, ctx: Params) {
     eq(versionSnapshots.objectId, episodeId),
   );
   const cursorRow = cursor
-    ? db.select({ id: versionSnapshots.id, createdAt: versionSnapshots.createdAt })
+    ? db
+        .select({ id: versionSnapshots.id, createdAt: versionSnapshots.createdAt })
         .from(versionSnapshots)
         .where(and(baseWhere, eq(versionSnapshots.id, cursor)))
         .get()
     : null;
-  if (cursor && !cursorRow)
-    return NextResponse.json({ error: "invalid_cursor" }, { status: 400 });
+  if (cursor && !cursorRow) return NextResponse.json({ error: "invalid_cursor" }, { status: 400 });
   const pageSize = 50;
   const rowsWithLookahead = db
     .select()
@@ -62,9 +72,17 @@ export async function GET(req: Request, ctx: Params) {
     .all();
   const hasNext = rowsWithLookahead.length > pageSize;
   const rows = rowsWithLookahead.slice(0, pageSize);
-  const nextCursor = hasNext ? rows.at(-1)?.id ?? null : null;
-  const head = db.select({ version: episodeRevisionHeads.version }).from(episodeRevisionHeads)
-    .where(and(eq(episodeRevisionHeads.projectId, projectId), eq(episodeRevisionHeads.episodeId, episodeId))).get();
+  const nextCursor = hasNext ? (rows.at(-1)?.id ?? null) : null;
+  const head = db
+    .select({ version: episodeRevisionHeads.version })
+    .from(episodeRevisionHeads)
+    .where(
+      and(
+        eq(episodeRevisionHeads.projectId, projectId),
+        eq(episodeRevisionHeads.episodeId, episodeId),
+      ),
+    )
+    .get();
   const compareTo = url.searchParams.get("compareTo");
   let diff = null;
   if (compareTo) {
@@ -80,7 +98,10 @@ export async function GET(req: Request, ctx: Params) {
   }
   return NextResponse.json({
     version: head?.version ?? 0,
-    revisions: rows.map(({ snapshot: _snapshot, ...row }) => ({ ...row, named: row.note.trim().length > 0 })),
+    revisions: rows.map(({ snapshot: _snapshot, ...row }) => ({
+      ...row,
+      named: row.note.trim().length > 0,
+    })),
     nextCursor,
     diff,
     retention: { automaticLimit: EPISODE_AUTOMATIC_SNAPSHOT_LIMIT },
@@ -88,8 +109,18 @@ export async function GET(req: Request, ctx: Params) {
 }
 
 const Body = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("save_point"), expectedVersion: z.number().int().nonnegative(), note: z.string().trim().min(1).max(200) }),
-  z.object({ action: z.literal("restore"), snapshotId: z.string().trim().min(1), expectedVersion: z.number().int().nonnegative(), confirmDestructive: z.literal(true), note: z.string().max(200).optional() }),
+  z.object({
+    action: z.literal("save_point"),
+    expectedVersion: z.number().int().nonnegative(),
+    note: z.string().trim().min(1).max(200),
+  }),
+  z.object({
+    action: z.literal("restore"),
+    snapshotId: z.string().trim().min(1),
+    expectedVersion: z.number().int().nonnegative(),
+    confirmDestructive: z.literal(true),
+    note: z.string().max(200).optional(),
+  }),
 ]);
 export async function POST(req: Request, ctx: Params) {
   const { projectId, episodeId } = await ctx.params;
@@ -97,10 +128,29 @@ export async function POST(req: Request, ctx: Params) {
   if (!db) return NextResponse.json({ error: "not_found" }, { status: 404 });
   const parsed = Body.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
-  const context = { projectId, actor: "user" as const, source: "api" as const, operationId: newId("op"), expectedVersion: parsed.data.expectedVersion };
-  const result = parsed.data.action === "save_point"
-    ? saveEpisodeRevision(db, context, episodeId, { reason: "save_point", note: parsed.data.note })
-    : restoreEpisodeRevision(db, context, episodeId, parsed.data.snapshotId, { confirmDestructive: true, note: parsed.data.note });
-  if (!result.ok) return NextResponse.json({ error: result.code, message: result.message, details: result.details }, { status: result.code === "version_conflict" ? 409 : result.code === "not_found" ? 404 : 400 });
+  const context = {
+    projectId,
+    actor: "user" as const,
+    source: "api" as const,
+    operationId: newId("op"),
+    expectedVersion: parsed.data.expectedVersion,
+  };
+  const result =
+    parsed.data.action === "save_point"
+      ? saveEpisodeRevision(db, context, episodeId, {
+          reason: "save_point",
+          note: parsed.data.note,
+        })
+      : restoreEpisodeRevision(db, context, episodeId, parsed.data.snapshotId, {
+          confirmDestructive: true,
+          note: parsed.data.note,
+        });
+  if (!result.ok)
+    return NextResponse.json(
+      { error: result.code, message: result.message, details: result.details },
+      {
+        status: result.code === "version_conflict" ? 409 : result.code === "not_found" ? 404 : 400,
+      },
+    );
   return NextResponse.json({ ok: true, ...result.value, version: result.version });
 }

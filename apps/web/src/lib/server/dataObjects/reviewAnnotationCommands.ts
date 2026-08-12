@@ -1,9 +1,4 @@
-import {
-  type MarkArtLandDb,
-  reviewAnnotations,
-  storyboards,
-  videoTracks,
-} from "@markartland/db";
+import { type MarkArtLandDb, reviewAnnotations, storyboards, videoTracks } from "@markartland/db";
 import { newId, now, projectChange } from "@markartland/shared";
 import { and, desc, eq } from "drizzle-orm";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
@@ -152,9 +147,7 @@ export function createReviewAnnotation(
     updatedAt: timestamp,
   };
   db.insert(reviewAnnotations).values(row).run();
-  return domainSuccess(row, [
-    projectChange("review_annotations", { projectId, objectId: row.id }),
-  ]);
+  return domainSuccess(row, [projectChange("review_annotations", { projectId, objectId: row.id })]);
 }
 
 export function setReviewAnnotationStatus(
@@ -197,7 +190,5 @@ export function setReviewAnnotationStatus(
     .get();
   if (!value)
     return domainFailure("operation_failed", "Review annotation disappeared after update");
-  return domainSuccess(value, [
-    projectChange("review_annotations", { projectId, objectId: id }),
-  ]);
+  return domainSuccess(value, [projectChange("review_annotations", { projectId, objectId: id })]);
 }

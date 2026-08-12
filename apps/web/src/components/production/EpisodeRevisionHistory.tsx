@@ -179,7 +179,9 @@ export function EpisodeRevisionHistory({
         </button>
       </div>
       {selected && diff ? (
-        <p className="text-xs text-neutral-400">{labels.diffSummary(changed, diff.opaque.length)}</p>
+        <p className="text-xs text-neutral-400">
+          {labels.diffSummary(changed, diff.opaque.length)}
+        </p>
       ) : null}
       {restore.error ? <p className="text-sm text-red-400">{labels.restoreFailed}</p> : null}
     </section>

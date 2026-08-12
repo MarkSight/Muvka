@@ -277,9 +277,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     commandOwner:
       "apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts; apps/web/src/lib/server/episodeRevisionSnapshot.ts",
     queryOwner: "apps/web/src/lib/server/episodeRevisionSerializer.ts",
-    adapters: [
-      "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/revisions/route.ts",
-    ],
+    adapters: ["apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/revisions/route.ts"],
     writePolicy: "owner_only",
     writeExceptions: [purgeException],
     temporaryDirectWriters: [],

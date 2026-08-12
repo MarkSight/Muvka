@@ -12,18 +12,23 @@ import {
 } from "../episodeRevisionSerializer";
 import { snapshotEpisodeBeforeMutation } from "../episodeRevisionSnapshot";
 import {
-  restoreEpisodeStoryboards,
+  type DomainFailure,
+  type OperationContext,
+  domainFailure,
+  domainSuccess,
+} from "./contracts";
+import {
   type RestorableStoryboardAssetRow,
   type RestorableStoryboardRow,
+  restoreEpisodeStoryboards,
 } from "./storyboardCommands";
 import {
-  clearEpisodeTracksForRestore,
-  restoreEpisodeTracks,
   type RestorableTrackReferenceRow,
   type RestorableTrackRow,
   type RestorableTrackStoryboardRow,
+  clearEpisodeTracksForRestore,
+  restoreEpisodeTracks,
 } from "./trackCommands";
-import { type DomainFailure, type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
 export type EpisodeRevisionReason = "save_point" | "bulk_edit" | "restore";
 
@@ -99,8 +104,9 @@ function validatedRestoreCollections(target: ReturnType<typeof parseEpisodeRevis
   const tracks = strictObjects<RestorableTrackRow>(target.videoTracks);
   const trackBoards = strictObjects<RestorableTrackStoryboardRow>(target.videoTrackStoryboards);
   const trackRefs = strictObjects<RestorableTrackReferenceRow>(target.videoTrackReferences);
+  if (!workspaces || !boards || !boardAssets || !tracks || !trackBoards || !trackRefs) return null;
   const collections = [workspaces, boards, boardAssets, tracks, trackBoards, trackRefs];
-  if (collections.some((rows) => !rows || rows.some((row) => !validStableId(row)))) return null;
+  if (collections.some((rows) => rows.some((row) => !validStableId(row)))) return null;
   if (
     !target.episode ||
     !Number.isInteger(target.episode.episode) ||
@@ -113,7 +119,7 @@ function validatedRestoreCollections(target: ReturnType<typeof parseEpisodeRevis
   )
     return null;
   if (
-    workspaces!.some(
+    workspaces.some(
       (row) =>
         typeof row.kind !== "string" ||
         !row.kind.trim() ||
@@ -125,7 +131,7 @@ function validatedRestoreCollections(target: ReturnType<typeof parseEpisodeRevis
   )
     return null;
   if (
-    boards!.some(
+    boards.some(
       (row) =>
         !Number.isInteger(row.episode) ||
         row.episode < 1 ||
@@ -145,7 +151,7 @@ function validatedRestoreCollections(target: ReturnType<typeof parseEpisodeRevis
   )
     return null;
   if (
-    boardAssets!.some(
+    boardAssets.some(
       (row) =>
         typeof row.storyboardId !== "string" ||
         typeof row.assetId !== "string" ||
@@ -155,7 +161,7 @@ function validatedRestoreCollections(target: ReturnType<typeof parseEpisodeRevis
   )
     return null;
   if (
-    tracks!.some(
+    tracks.some(
       (row) =>
         !Number.isInteger(row.order) ||
         (row.storyboardId !== null && typeof row.storyboardId !== "string") ||
@@ -172,13 +178,13 @@ function validatedRestoreCollections(target: ReturnType<typeof parseEpisodeRevis
   )
     return null;
   if (
-    trackBoards!.some(
+    trackBoards.some(
       (row) =>
         typeof row.videoTrackId !== "string" ||
         typeof row.storyboardId !== "string" ||
         !Number.isInteger(row.order),
     ) ||
-    trackRefs!.some(
+    trackRefs.some(
       (row) =>
         typeof row.videoTrackId !== "string" ||
         typeof row.sourceKind !== "string" ||
@@ -188,13 +194,13 @@ function validatedRestoreCollections(target: ReturnType<typeof parseEpisodeRevis
     )
   )
     return null;
-  const boardIds = new Set(boards?.map((row) => row.id));
-  const trackIds = new Set(tracks?.map((row) => row.id));
-  if (boardAssets?.some((row) => !boardIds.has(row.storyboardId))) return null;
-  if (trackBoards?.some((row) => !trackIds.has(row.videoTrackId) || !boardIds.has(row.storyboardId)))
+  const boardIds = new Set(boards.map((row) => row.id));
+  const trackIds = new Set(tracks.map((row) => row.id));
+  if (boardAssets.some((row) => !boardIds.has(row.storyboardId))) return null;
+  if (trackBoards.some((row) => !trackIds.has(row.videoTrackId) || !boardIds.has(row.storyboardId)))
     return null;
-  if (trackRefs?.some((row) => !trackIds.has(row.videoTrackId))) return null;
-  return { workspaces: workspaces!, boards: boards!, boardAssets: boardAssets!, tracks: tracks!, trackBoards: trackBoards!, trackRefs: trackRefs! };
+  if (trackRefs.some((row) => !trackIds.has(row.videoTrackId))) return null;
+  return { workspaces, boards, boardAssets, tracks, trackBoards, trackRefs };
 }
 
 /** Restore an old payload as a new revision, never moving the head backwards. */
@@ -256,51 +262,51 @@ export function restoreEpisodeRevision(
         .run();
 
       tx.delete(episodeProductionWorkspaces)
-      .where(
-        and(
-          eq(episodeProductionWorkspaces.projectId, projectId),
-          eq(episodeProductionWorkspaces.scriptEpisodeId, episodeId),
-        ),
-      )
-      .run();
+        .where(
+          and(
+            eq(episodeProductionWorkspaces.projectId, projectId),
+            eq(episodeProductionWorkspaces.scriptEpisodeId, episodeId),
+          ),
+        )
+        .run();
       for (const workspace of restoreCollections.workspaces) {
         tx.insert(episodeProductionWorkspaces)
-        .values({
-          id: String(workspace.id),
-          projectId,
-          scriptEpisodeId: episodeId,
-          kind: String(workspace.kind),
-          content: String(workspace.content ?? ""),
-          structured: (workspace.structured as Record<string, unknown>) ?? {},
-          version: nextVersion,
-          updatedAt: now(),
-        })
+          .values({
+            id: String(workspace.id),
+            projectId,
+            scriptEpisodeId: episodeId,
+            kind: String(workspace.kind),
+            content: String(workspace.content ?? ""),
+            structured: (workspace.structured as Record<string, unknown>) ?? {},
+            version: nextVersion,
+            updatedAt: now(),
+          })
           .run();
       }
 
       const clearTracks = clearEpisodeTracksForRestore(transactionalDb, context, episodeId);
       if (!clearTracks.ok) throw new RevisionAbort(clearTracks);
       const restoreBoards = restoreEpisodeStoryboards(
-      transactionalDb,
-      context,
-      episodeId,
-      restoreCollections.boards,
-      restoreCollections.boardAssets,
-    );
+        transactionalDb,
+        context,
+        episodeId,
+        restoreCollections.boards,
+        restoreCollections.boardAssets,
+      );
       if (!restoreBoards.ok) throw new RevisionAbort(restoreBoards);
       const restoreTracks = restoreEpisodeTracks(
-      transactionalDb,
-      context,
-      episodeId,
-      restoreCollections.tracks,
-      restoreCollections.trackBoards,
-      restoreCollections.trackRefs,
-    );
+        transactionalDb,
+        context,
+        episodeId,
+        restoreCollections.tracks,
+        restoreCollections.trackBoards,
+        restoreCollections.trackRefs,
+      );
       if (!restoreTracks.ok) throw new RevisionAbort(restoreTracks);
       return domainSuccess(
-      { restoredSnapshotId: snapshotId, restoredFromVersion: candidate.version },
-      [projectChange("episode_revision", { projectId, scriptEpisodeId: episodeId })],
-      { version: nextVersion },
+        { restoredSnapshotId: snapshotId, restoredFromVersion: candidate.version },
+        [projectChange("episode_revision", { projectId, scriptEpisodeId: episodeId })],
+        { version: nextVersion },
       );
     });
   } catch (error) {
