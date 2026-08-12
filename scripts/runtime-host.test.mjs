@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,10 @@ import {
   resolveRuntimeLayout,
   stopRuntime,
 } from "./runtime-host.mjs";
+
+const PACKAGE_VERSION = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+).version;
 
 test("runtime layout preserves Data Root precedence", () => {
   const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
@@ -43,7 +47,7 @@ test("navigation keeps only the exact origin in-app", () => {
   assert.equal(decideNavigation("not a url", origin), "deny");
 });
 
-test("runtime host reuses only a lock that proves product identity", async () => {
+test("regression: runtime host reuses only a lock that proves product identity（2026-08-12；fixlog: docs/fixlog/20260812-runtime-host-test-version-drift.md）", async () => {
   const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
   const dataRoot = join(root, "data");
   mkdirSync(dataRoot);
@@ -55,7 +59,7 @@ test("runtime host reuses only a lock that proves product identity", async () =>
   const reused = await acquireRuntimeInstance(layout, {
     fetchImpl: async () =>
       new Response(
-        JSON.stringify({ product: "markartland", version: "0.2.23", token: "trusted" }),
+        JSON.stringify({ product: "markartland", version: PACKAGE_VERSION, token: "trusted" }),
         { status: 200 },
       ),
   });
