@@ -904,6 +904,53 @@ export const versionSnapshots = sqliteTable(
   (t) => [index("versions_object_idx").on(t.projectId, t.objectKind, t.objectId)],
 );
 
+/**
+ * Monotonic compare-and-swap head for an episode production aggregate.
+ * Historical payloads stay in versionSnapshots; this table only owns the
+ * current revision number used to reject stale writes.
+ */
+export const episodeRevisionHeads = sqliteTable(
+  "episode_revision_heads",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    episodeId: text("episode_id")
+      .notNull()
+      .references(() => scriptEpisodes.id),
+    version: integer("version").notNull().default(0),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("episode_revision_heads_episode_unique").on(t.projectId, t.episodeId),
+    index("episode_revision_heads_project_idx").on(t.projectId),
+  ],
+);
+
+/**
+ * One row per asynchronous review comment. Targets are polymorphic and are
+ * validated by the review-annotation command owner before insertion.
+ */
+export const reviewAnnotations = sqliteTable(
+  "review_annotations",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    targetKind: text("target_kind").notNull(),
+    targetId: text("target_id").notNull(),
+    body: text("body").notNull(),
+    status: text("status").notNull().default("open"),
+    actor: text("actor").notNull(),
+    source: text("source").notNull(),
+    snapshotVersion: integer("snapshot_version"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    index("review_annotations_project_status_idx").on(t.projectId, t.status, t.updatedAt),
+    index("review_annotations_target_idx").on(t.projectId, t.targetKind, t.targetId),
+  ],
+);
+
 export const agentSessions = sqliteTable(
   "agent_sessions",
   {

@@ -34,10 +34,12 @@ import {
   Loader2,
   Maximize,
   Plus,
+  Redo2,
   RefreshCw,
   Send,
   Sparkles,
   Trash2,
+  Undo2,
   Volume2,
   Wand2,
   X,
@@ -45,6 +47,7 @@ import {
 // biome-ignore lint/style/useImportType: the current JSX test transform needs the React runtime value.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasAssetConnectionLabel } from "./CanvasAssetConnectionLabel";
+import { CanvasCheckpointSaver, CanvasCommandStack } from "./canvasCommandStack";
 import {
   type CanvasCreateNodeKind,
   type CanvasNodeKind,
@@ -158,6 +161,12 @@ interface XY {
   y: number;
 }
 
+interface CanvasLocalState {
+  positions: Record<string, XY>;
+  viewport: ViewState;
+  selection: string[];
+}
+
 interface AssetConnectionDisplay {
   assetId: string;
   assetKind: "asset" | "derived_asset";
@@ -179,6 +188,7 @@ const COL_X: Record<"left" | "mid" | "right" | "portrait", number> = {
 };
 const ROW_GAP = 60;
 const NODE_CLICK_MOVE_THRESHOLD = 4;
+const CANVAS_HISTORY_LIMIT = 80;
 
 const activeCanvasTasksRefetch = activeOnlyQueryRefetchInterval<{ tasks: TaskLike[] }>(
   1500,
@@ -556,37 +566,6 @@ export function InfiniteCanvas({
   const [view, setView] = useState<ViewState>({ x: 0, y: 0, scale: 1 });
   const viewRef = useRef(view);
   viewRef.current = view;
-  const seeded = useRef(false);
-  useEffect(() => {
-    if (!seeded.current && layoutQ.data) {
-      const v = layoutQ.data.layout?.viewport;
-      if (v) setView(v);
-      seeded.current = true;
-    }
-  }, [layoutQ.data]);
-
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const pendingSave = useRef<{ positions: Record<string, XY>; viewport: ViewState } | null>(null);
-  const flushPersist = useCallback(() => {
-    clearTimeout(saveTimer.current);
-    saveTimer.current = undefined;
-    const pending = pendingSave.current;
-    pendingSave.current = null;
-    if (!pending) return;
-    api(`/api/projects/${projectId}/canvas/${episodeId}`, {
-      method: "PUT",
-      json: { layout: pending },
-    }).catch(() => {});
-  }, [projectId, episodeId]);
-  const persist = useCallback(
-    (positions: Record<string, XY>, viewport: ViewState) => {
-      pendingSave.current = { positions, viewport };
-      clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(flushPersist, 600);
-    },
-    [flushPersist],
-  );
-
   const screenToWorld = useCallback((clientX: number, clientY: number): XY => {
     const rect = surfaceRef.current?.getBoundingClientRect();
     const v = viewRef.current;
@@ -599,6 +578,87 @@ export function InfiniteCanvas({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const selectedList = useMemo(() => [...selected], [selected]);
   const soleNode = selectedList.length === 1 ? nodeById.get(selectedList[0] ?? "") : undefined;
+  const historyRef = useRef<CanvasCommandStack<CanvasLocalState> | null>(null);
+  const [, refreshHistory] = useState(0);
+  const localState = useCallback(
+    (positions = { ...saved, ...overrides }, viewport = viewRef.current, selection = selected) => ({
+      positions,
+      viewport,
+      selection: [...selection],
+    }),
+    [saved, overrides, selected],
+  );
+  if (!historyRef.current) {
+    historyRef.current = new CanvasCommandStack(localState(), CANVAS_HISTORY_LIMIT);
+  }
+  const history = historyRef.current;
+  const applyLocalState = useCallback((state: CanvasLocalState) => {
+    setOverrides(state.positions);
+    viewRef.current = state.viewport;
+    setView(state.viewport);
+    setSelected(new Set(state.selection));
+    refreshHistory((value) => value + 1);
+  }, []);
+  const recordLocalState = useCallback(
+    (before: CanvasLocalState, after: CanvasLocalState, mergeKey?: string) => {
+      const next = historyRef.current?.record({ before, after, mergeKey }) ?? after;
+      applyLocalState(next);
+      return next;
+    },
+    [applyLocalState],
+  );
+  const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  const { confirm, dialog: confirmDialog } = useConfirm();
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (!seeded.current && layoutQ.data) {
+      const initial = localState(
+        layoutQ.data.layout?.positions ?? {},
+        layoutQ.data.layout?.viewport ?? viewRef.current,
+        new Set(),
+      );
+      historyRef.current?.reset(initial);
+      applyLocalState(initial);
+      seeded.current = true;
+    }
+  }, [applyLocalState, layoutQ.data, localState]);
+
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pendingSave = useRef<CanvasLocalState | null>(null);
+  const saverRef = useRef<CanvasCheckpointSaver<CanvasLocalState> | null>(null);
+  if (!saverRef.current) {
+    saverRef.current = new CanvasCheckpointSaver(
+      history,
+      (state) =>
+        api(`/api/projects/${projectId}/canvas/${episodeId}`, {
+          method: "PUT",
+          json: { layout: { positions: state.positions, viewport: state.viewport } },
+        }),
+      (accepted) => {
+        applyLocalState(accepted);
+        setOperationMessage(t.canvasLayoutSaveFailed);
+      },
+      () => {
+        setOperationMessage((message) => (message === t.canvasLayoutSaveFailed ? null : message));
+        refreshHistory((value) => value + 1);
+      },
+    );
+  }
+  const flushPersist = useCallback(() => {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = undefined;
+    const pending = pendingSave.current;
+    pendingSave.current = null;
+    if (pending) void saverRef.current?.enqueue(pending);
+  }, []);
+  const persist = useCallback(
+    (state: CanvasLocalState) => {
+      pendingSave.current = state;
+      clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(flushPersist, 600);
+    },
+    [flushPersist],
+  );
 
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [pointer, setPointer] = useState<XY | null>(null);
@@ -651,9 +711,8 @@ export function InfiniteCanvas({
   };
 
   const setAndPersistView = (next: ViewState) => {
-    viewRef.current = next;
-    setView(next);
-    persist({ ...saved, ...overrides }, next);
+    const state = recordLocalState(localState(), localState({ ...saved, ...overrides }, next));
+    persist(state);
   };
 
   const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -662,6 +721,7 @@ export function InfiniteCanvas({
     // Shift-drag on empty space draws a marquee selection instead of panning.
     if (e.shiftKey) {
       const start = screenToWorld(e.clientX, e.clientY);
+      const beforeSelection = localState();
       setSelected(new Set());
       beginPointerSession(e, {
         onMove: (ev) => setMarquee({ a: start, b: screenToWorld(ev.clientX, ev.clientY) }),
@@ -683,7 +743,7 @@ export function InfiniteCanvas({
             )
               hit.add(n.id);
           }
-          setSelected(hit);
+          recordLocalState(beforeSelection, localState(undefined, undefined, hit));
           setMarquee(null);
         },
         onCancel: () => setMarquee(null),
@@ -692,6 +752,7 @@ export function InfiniteCanvas({
     }
     const start = { x: e.clientX, y: e.clientY };
     const base = { ...viewRef.current };
+    const beforePan = localState();
     setSelected(new Set());
     let last = base;
     let frame = 0;
@@ -702,7 +763,11 @@ export function InfiniteCanvas({
     };
     const finishPan = () => {
       if (frame) cancelAnimationFrame(frame);
-      setAndPersistView(last);
+      const state = recordLocalState(
+        beforePan,
+        localState({ ...saved, ...overrides }, last, new Set()),
+      );
+      persist(state);
     };
     beginPointerSession(e, {
       onMove: (ev) => {
@@ -733,30 +798,27 @@ export function InfiniteCanvas({
     const startWorld = screenToWorld(e.clientX, e.clientY);
     const origins = new Map(group.map((nid) => [nid, posOf(nid)]));
     const latest = new Map(origins);
+    const beforeDrag = localState();
     let moved = false;
     const finishClick = () => {
       if (modifier) {
-        setSelected((prev) => {
-          const next = new Set(prev);
-          if (next.has(id)) next.delete(id);
-          else next.add(id);
-          return next;
-        });
+        const next = new Set(selected);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        recordLocalState(beforeDrag, localState(undefined, undefined, next));
         return;
       }
-      setSelected(new Set([id]));
+      recordLocalState(beforeDrag, localState(undefined, undefined, new Set([id])));
     };
     const finishDrag = () => {
       if (!moved) {
         finishClick();
         return;
       }
-      setOverrides((p) => {
-        const merged = { ...saved, ...p };
-        for (const [nid, pos] of latest) merged[nid] = pos;
-        persist(merged, viewRef.current);
-        return p;
-      });
+      const merged = { ...beforeDrag.positions };
+      for (const [nid, pos] of latest) merged[nid] = pos;
+      const state = recordLocalState(beforeDrag, localState(merged));
+      persist(state);
     };
     beginPointerSession(e, {
       onMove: (ev) => {
@@ -877,7 +939,8 @@ export function InfiniteCanvas({
     setLayoutMode(mode);
     const pos = computeAutoLayout(nodes, edges, ratio, mode, promoMode);
     setOverrides(pos); // overrides win over saved → the arrangement shows at once
-    persist({ ...saved, ...pos }, viewRef.current);
+    const state = recordLocalState(localState(), localState({ ...saved, ...pos }));
+    persist(state);
   };
 
   /* ── actions ──────────────────────────────────────────────────────────── */
@@ -910,9 +973,6 @@ export function InfiniteCanvas({
     },
     [projectId],
   );
-
-  const [operationMessage, setOperationMessage] = useState<string | null>(null);
-  const { confirm, dialog: confirmDialog } = useConfirm();
 
   const generate = useMutation({
     mutationFn: generateOne,
@@ -1234,16 +1294,41 @@ export function InfiniteCanvas({
     return true;
   }
 
-  // Delete/Backspace removes the current node selection.
+  const undoCanvas = useCallback(() => {
+    const state = historyRef.current?.undo();
+    if (!state) return;
+    applyLocalState(state);
+    persist(state);
+  }, [applyLocalState, persist]);
+  const redoCanvas = useCallback(() => {
+    const state = historyRef.current?.redo();
+    if (!state) return;
+    applyLocalState(state);
+    persist(state);
+  }, [applyLocalState, persist]);
+
+  // Canvas-local undo/redo never synthesizes an inverse for business writes.
+  // Delete/Backspace continues to dispatch the confirmed server command.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && createMenu) {
         setCreateMenu(null);
         return;
       }
-      if (e.key !== "Delete" && e.key !== "Backspace") return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redoCanvas();
+        else undoCanvas();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        redoCanvas();
+        return;
+      }
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
       if (selected.size > 0) {
         e.preventDefault();
         removeSelected();
@@ -1251,7 +1336,7 @@ export function InfiniteCanvas({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, removeSelected, createMenu]);
+  }, [selected, removeSelected, createMenu, redoCanvas, undoCanvas]);
 
   const inputAnchor = (id: string): XY => {
     const p = posOf(id);
@@ -1328,6 +1413,26 @@ export function InfiniteCanvas({
       )}
       {/* toolbar */}
       <div className="absolute right-3 top-3 z-20 flex items-center gap-2">
+        <button
+          type="button"
+          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+          disabled={!historyRef.current?.canUndo}
+          onClick={undoCanvas}
+          title={t.canvasUndo}
+          aria-label={t.canvasUndo}
+        >
+          <Undo2 size={14} />
+        </button>
+        <button
+          type="button"
+          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+          disabled={!historyRef.current?.canRedo}
+          onClick={redoCanvas}
+          title={t.canvasRedo}
+          aria-label={t.canvasRedo}
+        >
+          <Redo2 size={14} />
+        </button>
         {selected.size > 1 && (
           <>
             <button
@@ -1677,7 +1782,9 @@ export function InfiniteCanvas({
           }
           audioSubmitting={generateAudio.isPending}
           editSubmitting={editImage.isPending}
-          onClose={() => setSelected(new Set())}
+          onClose={() =>
+            recordLocalState(localState(), localState(undefined, undefined, new Set()))
+          }
           onGenerate={() => runGenerate(soleNode)}
           onGeneratePrompt={() => runGeneratePrompt(soleNode)}
           onGenerateAudio={() => generateAudio.mutate(soleNode.refId)}
