@@ -259,10 +259,37 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
   {
     aggregate: "version_records",
     tables: ["versionSnapshots"],
-    commandOwner: "apps/web/src/lib/server/dataObjects/documentCommands.ts",
-    queryOwner: "apps/web/src/app/api/projects/[projectId]/workspaces/[kind]/versions/route.ts",
-    adapters: ["apps/web/src/lib/server/dataObjects/documentCommands.ts"],
+    commandOwner:
+      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts",
+    queryOwner:
+      "apps/web/src/app/api/projects/[projectId]/workspaces/[kind]/versions/route.ts; apps/web/src/lib/server/episodeRevisionSerializer.ts",
+    adapters: [
+      "apps/web/src/lib/server/dataObjects/documentCommands.ts",
+      "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/revisions/route.ts",
+    ],
     writePolicy: "append_only",
+    writeExceptions: [purgeException],
+    temporaryDirectWriters: [],
+  },
+  {
+    aggregate: "episode_revisions",
+    tables: ["episodeRevisionHeads"],
+    commandOwner: "apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts",
+    queryOwner: "apps/web/src/lib/server/episodeRevisionSerializer.ts",
+    adapters: [
+      "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/revisions/route.ts",
+    ],
+    writePolicy: "owner_only",
+    writeExceptions: [purgeException],
+    temporaryDirectWriters: [],
+  },
+  {
+    aggregate: "review_annotations",
+    tables: ["reviewAnnotations"],
+    commandOwner: "apps/web/src/lib/server/dataObjects/reviewAnnotationCommands.ts",
+    queryOwner: "apps/web/src/lib/server/dataObjects/reviewAnnotationCommands.ts",
+    adapters: ["apps/web/src/app/api/projects/[projectId]/review-annotations/route.ts"],
+    writePolicy: "owner_only",
     writeExceptions: [purgeException],
     temporaryDirectWriters: [],
   },
