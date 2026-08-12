@@ -27,3 +27,4 @@ export * from "./scenario.js";
 export * from "./skillRoute.js";
 export * from "./workflowObject.js";
 export * from "./workflowEngine.js";
+export * from "./continuity.js";

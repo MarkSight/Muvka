@@ -190,7 +190,9 @@ export function saveScriptEpisode(
       updatedAt: now(),
     };
     db.insert(scriptEpisodes).values(row).run();
-    return domainSuccess(row, [projectChange("script_episodes", { projectId, objectId: row.id })], {
+    const value = db.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, row.id)).get();
+    if (!value) throw new Error("Script episode disappeared after create");
+    return domainSuccess(value, [projectChange("script_episodes", { projectId, objectId: row.id })], {
       version: 0,
     });
   }

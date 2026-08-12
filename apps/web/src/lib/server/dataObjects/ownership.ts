@@ -117,8 +117,9 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "productionWorkspaces",
     ],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/dataObjects/projectCommands.ts; apps/web/src/lib/server/canvasNodes.ts",
-    queryOwner: "apps/web/src/lib/server/dataObjects/documentCommands.ts",
+      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/dataObjects/continuityCommands.ts; apps/web/src/lib/server/dataObjects/projectCommands.ts; apps/web/src/lib/server/canvasNodes.ts",
+    queryOwner:
+      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/continuityCommands.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/workspaces",
       "apps/web/src/app/api/projects/[projectId]/episodes",
@@ -126,6 +127,28 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     ],
     writePolicy: "owner_only",
     writeExceptions: [purgeException, legacyException],
+    temporaryDirectWriters: [],
+  },
+  {
+    aggregate: "continuity",
+    tables: ["episodeCharacterBindings"],
+    commandOwner: "apps/web/src/lib/server/dataObjects/continuityCommands.ts",
+    queryOwner: "apps/web/src/lib/server/dataObjects/continuityCommands.ts",
+    adapters: [
+      "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/continuity",
+      "apps/web/src/lib/server/agent.ts",
+      "apps/web/src/lib/server/workers.ts",
+    ],
+    writePolicy: "owner_only",
+    writeExceptions: [
+      purgeException,
+      {
+        kind: "migration",
+        path: "packages/db/src/migrate.ts",
+        reason:
+          "Database startup compatibility converges continuity bindings before command owners run.",
+      },
+    ],
     temporaryDirectWriters: [],
   },
   {
