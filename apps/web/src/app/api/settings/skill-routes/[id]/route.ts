@@ -1,5 +1,6 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { deleteSkillRoute, saveSkillRoute } from "@/lib/server/skillRouting";
 import { SkillRouteUpsertSchema } from "@markartland/shared";
 import { NextResponse } from "next/server";
@@ -18,7 +19,7 @@ export async function PUT(req: Request, ctx: Params) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
   const { id } = await ctx.params;
-  const parsed = SkillRouteUpsertSchema.safeParse(await req.json());
+  const parsed = SkillRouteUpsertSchema.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();
   const result = saveSkillRoute(db, { ...parsed.data, id });

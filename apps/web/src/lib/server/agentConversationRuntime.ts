@@ -39,6 +39,21 @@ export function createAgentTurnRegistry() {
       activeTurns.set(key, turn);
       return { ...turn, previous };
     },
+    /** Start a turn only when the conversation is idle; never abort a winner. */
+    beginIfIdle(options: BeginOptions): ActiveTurn | null {
+      const key = turnKey(options.projectId, options.sessionId);
+      if (activeTurns.has(key)) return null;
+      const turn: ActiveTurn = {
+        projectId: options.projectId,
+        sessionId: options.sessionId,
+        controller: options.controller,
+        startedAt: Date.now(),
+        events: [],
+        settled: options.settled ?? Promise.resolve(),
+      };
+      activeTurns.set(key, turn);
+      return turn;
+    },
     record(projectId: string, sessionId: string, event: SessionEvent): void {
       activeTurns.get(turnKey(projectId, sessionId))?.events.push(event);
     },

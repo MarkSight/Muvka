@@ -87,11 +87,13 @@ export function persistAgentSession(
 ) {
   const db = serverContext().db;
   const timestamp = now();
-  const existing = db
+  const existingById = db
     .select()
     .from(agentSessions)
     .where(eq(agentSessions.id, serialized.sessionId))
     .get();
+  if (existingById && existingById.projectId !== projectId) return;
+  const existing = existingById;
   const sessionTitle =
     stored(existing?.title) ||
     title({
@@ -109,7 +111,9 @@ export function persistAgentSession(
         lastMessageAt: timestamp,
         updatedAt: timestamp,
       })
-      .where(eq(agentSessions.id, serialized.sessionId))
+      .where(
+        and(eq(agentSessions.projectId, projectId), eq(agentSessions.id, serialized.sessionId)),
+      )
       .run();
   else
     db.insert(agentSessions)

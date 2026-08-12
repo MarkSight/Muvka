@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { consumeLoginAttempt, resetLoginAttempts } from "./loginRateLimit";
+import {
+  consumeLoginAttempt,
+  consumeLoginAttempts,
+  loginAttemptKeys,
+  resetLoginAttempts,
+} from "./loginRateLimit";
 import {
   LOGIN_ATTEMPT_LIMIT,
-  type RequestBodyError,
+  readFormDataBody,
   readJsonBody,
   validateMutationMetadata,
 } from "./requestSecurity";
@@ -26,6 +31,14 @@ describe("mutation request metadata", () => {
       validateMutationMetadata(request({ "content-type": "text/plain", "content-length": "2" }))
         ?.code,
     ).toBe("invalid_content_type");
+    expect(
+      validateMutationMetadata(
+        request({
+          "content-type": "multipart/form-data; boundary=test",
+          "content-length": "2",
+        }),
+      ),
+    ).toBeNull();
   });
 
   it("rejects oversized declared bodies before a route reads them", () => {
@@ -43,6 +56,17 @@ describe("bounded JSON body", () => {
       status: 413,
     });
   });
+
+  it("bounds streamed multipart bodies before form parsing", async () => {
+    const form = new FormData();
+    form.set("file", new File(["x".repeat(64)], "large.txt", { type: "text/plain" }));
+    const request = new Request("http://127.0.0.1/upload", { method: "POST", body: form });
+
+    await expect(readFormDataBody(request, 32)).rejects.toMatchObject({
+      code: "payload_too_large",
+      status: 413,
+    });
+  });
 });
 
 describe("login attempt budget", () => {
@@ -52,5 +76,35 @@ describe("login attempt budget", () => {
     expect(consumeLoginAttempt(key, 1)).toBe(false);
     resetLoginAttempts(key);
     expect(consumeLoginAttempt(key, 1)).toBe(true);
+  });
+
+  it("enforces the username and IP dimensions independently", () => {
+    const sourceIp = `198.51.100.${Date.now() % 200}`;
+    const usernameKeys: string[] = [];
+    try {
+      for (let i = 0; i < LOGIN_ATTEMPT_LIMIT; i++) {
+        const keys = loginAttemptKeys(`rotating-user-${Date.now()}-${i}`, sourceIp);
+        usernameKeys.push(...keys);
+        expect(consumeLoginAttempts(keys, 2)).toBe(true);
+      }
+      expect(
+        consumeLoginAttempts(loginAttemptKeys(`rotating-user-${Date.now()}-blocked`, sourceIp), 2),
+      ).toBe(false);
+    } finally {
+      resetLoginAttempts(usernameKeys);
+    }
+
+    const username = `fixed-user-${Date.now()}`;
+    const ipKeys: string[] = [];
+    try {
+      for (let i = 0; i < LOGIN_ATTEMPT_LIMIT; i++) {
+        const keys = loginAttemptKeys(username, `203.0.113.${i}`);
+        ipKeys.push(...keys);
+        expect(consumeLoginAttempts(keys, 3)).toBe(true);
+      }
+      expect(consumeLoginAttempts(loginAttemptKeys(username, "203.0.113.250"), 3)).toBe(false);
+    } finally {
+      resetLoginAttempts(ipKeys);
+    }
   });
 });

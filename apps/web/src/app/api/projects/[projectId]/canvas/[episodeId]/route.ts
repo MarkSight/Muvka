@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { saveEpisodeWorkspace } from "@/lib/server/dataObjects/documentCommands";
 import { requireProject } from "@/lib/server/guard";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { episodeProductionWorkspaces, scriptEpisodes } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
@@ -59,7 +60,7 @@ export async function PUT(
   const db = await resolve(projectId, episodeId);
   if (!db) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = PutBody.safeParse(await req.json());
+  const parsed = PutBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const current = db

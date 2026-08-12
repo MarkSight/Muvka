@@ -316,7 +316,7 @@ export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
       db
         .select({ novelId: chapters.novelId })
         .from(chapters)
-        .where(eq(chapters.id, task.relatedObject.id))
+        .where(and(eq(chapters.projectId, task.projectId), eq(chapters.id, task.relatedObject.id)))
         .get()?.novelId;
     return novelId ? `chapter_writing:${novelId}` : `chapter_writing:${task.projectId}`;
   };

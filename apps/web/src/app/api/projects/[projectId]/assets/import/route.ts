@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { importAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assets } from "@markartland/db";
 import { newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
@@ -24,7 +25,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = Body.safeParse(await req.json());
+  const parsed = Body.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { sourceProjectId, sourceAssetId } = parsed.data;
 

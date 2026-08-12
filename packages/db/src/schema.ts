@@ -729,6 +729,8 @@ export const tasks = sqliteTable(
     state: text("state").notNull().default("pending"),
     startTime: integer("start_time"),
     endTime: integer("end_time"),
+    workerOwner: text("worker_owner"),
+    workerHeartbeatAt: integer("worker_heartbeat_at"),
     failureReason: text("failure_reason"),
     retryCount: integer("retry_count").notNull().default(0),
     maxRetries: integer("max_retries").notNull().default(2),

@@ -299,6 +299,32 @@ describe("TaskCenter", () => {
     expect(center.get(cancelled.id)?.state).toBe("cancelled");
     expect(center.get(otherProject.id)?.state).toBe("pending");
   });
+
+  it("does not reclaim a live execution lease from another process", () => {
+    const db = makeDb();
+    const center = new TaskCenter(db);
+    const live = center.create({ projectId: "p1", type: "export" });
+    const stale = center.create({ projectId: "p1", type: "export" });
+
+    db.update(tasks)
+      .set({ state: "running", workerOwner: "worker-live", workerHeartbeatAt: now() })
+      .where(eq(tasks.id, live.id))
+      .run();
+    db.update(tasks)
+      .set({
+        state: "running",
+        workerOwner: "worker-dead",
+        workerHeartbeatAt: now() - 60_000,
+      })
+      .where(eq(tasks.id, stale.id))
+      .run();
+
+    center.start();
+    center.stop();
+
+    expect(center.get(live.id)?.state).toBe("running");
+    expect(center.get(stale.id)?.state).toBe("cancelled");
+  });
 });
 
 /** Build a center whose pool policy is fully controllable from the test. */
@@ -604,7 +630,7 @@ describe("TaskCenter — provider-pool scheduler", () => {
     center.stop();
   });
 
-  it("cancels persisted unfinished rows on start instead of running old work", async () => {
+  it("preserves queued work but reclaims ownerless persisted running rows on start", async () => {
     const db = makeDb();
     // Simulate rows left unfinished by a previous process.
     db.insert(tasks)
@@ -652,7 +678,7 @@ describe("TaskCenter — provider-pool scheduler", () => {
     await center.tick();
     center.stop();
     expect(center.get("tsk_orphan_running")?.state).toBe("cancelled");
-    expect(center.get("tsk_orphan_pending")?.state).toBe("cancelled");
-    expect(dispatched).toBe(false);
+    expect(center.get("tsk_orphan_pending")?.state).toBe("succeeded");
+    expect(dispatched).toBe(true);
   });
 });

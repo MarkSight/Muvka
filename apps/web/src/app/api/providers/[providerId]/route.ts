@@ -1,6 +1,7 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { upsertProviderConfig } from "@/lib/server/dataObjects/systemConfigCommands";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { providerInputValuesSchema } from "@markartland/shared";
 import { NextResponse } from "next/server";
@@ -24,7 +25,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
     return NextResponse.json({ error: "unknown_provider" }, { status: 404 });
   }
 
-  const parsed = Body.safeParse(await req.json());
+  const parsed = Body.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   if (parsed.data.inputValues) {
     const inputValues = providerInputValuesSchema(provider).safeParse(parsed.data.inputValues);

@@ -40,6 +40,9 @@ import { buildEpisodeTracks } from "./trackBuild";
 
 type AssetRef = { assetId: string; assetKind: "asset" | "derived_asset" };
 type StoryboardRelationDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
+type TransactionalStoryboardRelationDb = StoryboardRelationDb & {
+  transaction<T>(callback: (tx: StoryboardRelationDb) => T): T;
+};
 
 /** The asset catalog (base + derived) used to resolve storyboard references. */
 export function assetMentionCatalog(
@@ -102,20 +105,40 @@ export function replaceStoryboardAssets(
   storyboardId: string,
   refs: AssetRef[],
 ): void {
-  db.delete(storyboardAssets).where(eq(storyboardAssets.storyboardId, storyboardId)).run();
-  for (const [order, ref] of refs.entries()) {
-    db.insert(storyboardAssets)
-      .values({
-        id: newId("sba"),
-        projectId,
-        storyboardId,
-        assetId: ref.assetId,
-        assetKind: ref.assetKind,
-        order,
-      })
-      .onConflictDoNothing()
+  withStoryboardRelationTransaction(db, (tx) => {
+    tx.delete(storyboardAssets)
+      .where(
+        and(
+          eq(storyboardAssets.projectId, projectId),
+          eq(storyboardAssets.storyboardId, storyboardId),
+        ),
+      )
       .run();
+    for (const [order, ref] of refs.entries()) {
+      tx.insert(storyboardAssets)
+        .values({
+          id: newId("sba"),
+          projectId,
+          storyboardId,
+          assetId: ref.assetId,
+          assetKind: ref.assetKind,
+          order,
+        })
+        .onConflictDoNothing()
+        .run();
+    }
+  });
+}
+
+function withStoryboardRelationTransaction<T>(
+  db: StoryboardRelationDb,
+  callback: (tx: StoryboardRelationDb) => T,
+): T {
+  if ("transaction" in db && typeof db.transaction === "function") {
+    return (db as TransactionalStoryboardRelationDb).transaction(callback);
   }
+  // Batch storyboard writes already provide an ambient SQLite transaction.
+  return callback(db);
 }
 
 /**

@@ -3,6 +3,7 @@ import { updateChapter } from "@/lib/server/dataObjects/narrativeCommands";
 import { requireProject } from "@/lib/server/guard";
 import { assertChapterWritingAllowed } from "@/lib/server/novelOrdering";
 import { enqueueChapterWritingResult } from "@/lib/server/novelTasks";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { chapters, storyBible } from "@markartland/db";
 import { newId } from "@markartland/shared";
@@ -31,7 +32,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = Body.safeParse(await req.json());
+  const parsed = Body.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { instruction } = parsed.data;
 
@@ -45,7 +46,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     const chapter = db
       .select({ novelId: chapters.novelId })
       .from(chapters)
-      .where(eq(chapters.id, id))
+      .where(and(eq(chapters.projectId, projectId), eq(chapters.id, id)))
       .get();
     const result = enqueueChapterWritingResult(db, taskCenter, projectId, {
       id,

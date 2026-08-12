@@ -20,6 +20,9 @@ test("limits automatic merging to changelog and docs markdown", () => {
   assert.equal(isManagedDocumentPath("docs/specs/a.md"), true);
   assert.equal(isManagedDocumentPath("README.md"), false);
   assert.equal(isManagedDocumentPath("docs/data.json"), false);
+  assert.equal(isManagedDocumentPath("docs/../outside.md"), false);
+  assert.equal(isManagedDocumentPath("docs/a;echo injected;.md"), false);
+  assert.equal(isManagedDocumentPath('docs/a"b.md'), false);
 });
 
 test("preserves both distinct paragraph replacements in stable role order", () => {

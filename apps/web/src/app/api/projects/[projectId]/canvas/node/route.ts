@@ -4,6 +4,7 @@ import { deleteAssets, deleteDerivedAssets } from "@/lib/server/dataObjects/asse
 import { requireProject } from "@/lib/server/guard";
 import { deleteStoryboardRows, deleteVideoTrackRows } from "@/lib/server/mediaMutations";
 import { autoEnqueueObjectPrompt } from "@/lib/server/promptGeneration";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { type PromptTargetKind, newId } from "@markartland/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -38,7 +39,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = CreateBody.safeParse(await req.json());
+  const parsed = CreateBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   try {
     const { db, taskCenter } = serverContext();
@@ -82,7 +83,7 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ projectId: s
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = DeleteBody.safeParse(await req.json());
+  const parsed = DeleteBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db, taskCenter } = serverContext();
   const { kind, id } = parsed.data;

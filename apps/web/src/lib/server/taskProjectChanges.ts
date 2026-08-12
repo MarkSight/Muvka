@@ -92,7 +92,11 @@ export function taskProjectChanges(db: MarkArtLandDb, task: TaskRow): ProjectCha
         changes.push(projectChange("derived_assets", { projectId: task.projectId, objectId }));
       } else if (task.relatedObject?.kind === "storyboard") {
         const row = objectId
-          ? db.select().from(storyboards).where(eq(storyboards.id, objectId)).get()
+          ? db
+              .select()
+              .from(storyboards)
+              .where(and(eq(storyboards.projectId, task.projectId), eq(storyboards.id, objectId)))
+              .get()
           : undefined;
         changes.push(
           projectChange("storyboards", {
@@ -103,7 +107,11 @@ export function taskProjectChanges(db: MarkArtLandDb, task: TaskRow): ProjectCha
         );
       } else if (task.relatedObject?.kind === "video_track") {
         const row = objectId
-          ? db.select().from(videoTracks).where(eq(videoTracks.id, objectId)).get()
+          ? db
+              .select()
+              .from(videoTracks)
+              .where(and(eq(videoTracks.projectId, task.projectId), eq(videoTracks.id, objectId)))
+              .get()
           : undefined;
         changes.push(
           projectChange("video_tracks", {
@@ -147,7 +155,11 @@ export function taskProjectChanges(db: MarkArtLandDb, task: TaskRow): ProjectCha
     case "storyboard_image_generation":
     case "tts_generation": {
       const row = objectId
-        ? db.select().from(storyboards).where(eq(storyboards.id, objectId)).get()
+        ? db
+            .select()
+            .from(storyboards)
+            .where(and(eq(storyboards.projectId, task.projectId), eq(storyboards.id, objectId)))
+            .get()
         : undefined;
       changes.push(
         projectChange("storyboards", {
@@ -161,7 +173,11 @@ export function taskProjectChanges(db: MarkArtLandDb, task: TaskRow): ProjectCha
     case "video_prompt_generation":
     case "video_generation": {
       const row = objectId
-        ? db.select().from(videoTracks).where(eq(videoTracks.id, objectId)).get()
+        ? db
+            .select()
+            .from(videoTracks)
+            .where(and(eq(videoTracks.projectId, task.projectId), eq(videoTracks.id, objectId)))
+            .get()
         : undefined;
       changes.push(
         projectChange("video_tracks", {
@@ -188,7 +204,7 @@ function assetEpisodeIds(
   assetId: string,
   assetKind: "asset" | "derived_asset",
 ): string[] {
-  if (!assetExists(db, assetKind, assetId)) return [];
+  if (!assetExists(db, projectId, assetKind, assetId)) return [];
   return db
     .select({ scriptEpisodeId: scriptEpisodeAssets.scriptEpisodeId })
     .from(scriptEpisodeAssets)
@@ -206,16 +222,21 @@ function assetEpisodeIds(
 
 function assetExists(
   db: MarkArtLandDb,
+  projectId: string,
   assetKind: "asset" | "derived_asset",
   assetId: string,
 ): boolean {
   if (assetKind === "asset") {
-    return !!db.select({ id: assets.id }).from(assets).where(eq(assets.id, assetId)).get();
+    return !!db
+      .select({ id: assets.id })
+      .from(assets)
+      .where(and(eq(assets.projectId, projectId), eq(assets.id, assetId)))
+      .get();
   }
   return !!db
     .select({ id: derivedAssets.id })
     .from(derivedAssets)
-    .where(eq(derivedAssets.id, assetId))
+    .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, assetId)))
     .get();
 }
 

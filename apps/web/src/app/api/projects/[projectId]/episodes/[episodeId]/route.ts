@@ -3,6 +3,7 @@ import { saveScriptEpisode } from "@/lib/server/dataObjects/documentCommands";
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";
 import { deleteScriptEpisodes } from "@/lib/server/dataObjects/scriptEpisodeCommands";
 import { requireProject } from "@/lib/server/guard";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { scriptEpisodes } from "@markartland/db";
 import { newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
@@ -44,7 +45,7 @@ export async function PUT(req: Request, ctx: Params) {
   const current = getEpisode(projectId, episodeId);
   if (!current) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = PutBody.safeParse(await req.json());
+  const parsed = PutBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();

@@ -13,7 +13,7 @@ export function GET(request: Request) {
   }
   return NextResponse.json({
     product: "markartland",
-    version: process.env.MARKARTLAND_RUNTIME_VERSION ?? "0.2.20",
+    version: process.env.MARKARTLAND_RUNTIME_VERSION ?? "0.2.23",
     token: actualToken,
   });
 }

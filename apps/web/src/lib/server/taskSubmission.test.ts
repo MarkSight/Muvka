@@ -12,6 +12,8 @@ const baseTask = {
   state: "pending",
   startTime: null,
   endTime: null,
+  workerOwner: null,
+  workerHeartbeatAt: null,
   failureReason: null,
   retryCount: 0,
   maxRetries: 2,

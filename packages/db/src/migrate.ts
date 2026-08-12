@@ -18,9 +18,19 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
     );
   }
   reconcileLegacyMigrations(db, folder);
+  ensureLegacyBaselineTables(db, folder);
   migrate(db, { migrationsFolder: folder });
-  ensureLegacySchemaCompatibility(db);
+  const promoMigration = join(folder, "0001_promo_pipeline.sql");
+  const promoApplied = existsSync(promoMigration)
+    ? Boolean(
+        db.$client
+          .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+          .get(createHash("sha256").update(readFileSync(promoMigration, "utf8")).digest("hex")),
+      )
+    : false;
+  ensureLegacySchemaCompatibility(db, { repairPromoPurpose: promoApplied });
   ensureSecuritySchema(db);
+  ensureTaskExecutionLeaseSchema(db);
   ensurePerformanceIndexes(db);
 }
 
@@ -79,6 +89,28 @@ export function ensurePerformanceIndexes(db: MarkArtLandDb): void {
   `);
 }
 
+/**
+ * Running task ownership is persisted so a second app process can distinguish
+ * an active worker from a crashed one during startup recovery. Keep this
+ * idempotent because the repository uses a squashed baseline and existing
+ * local databases do not all have the same migration history.
+ */
+export function ensureTaskExecutionLeaseSchema(db: MarkArtLandDb): void {
+  const columns = db.$client.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
+  // Some minimal legacy/test databases intentionally omit the task subsystem.
+  // The compatibility hook must not make those otherwise valid migrations fail.
+  if (columns.length === 0) return;
+  if (!columns.some((column) => column.name === "worker_owner")) {
+    db.$client.exec("ALTER TABLE tasks ADD COLUMN worker_owner TEXT");
+  }
+  if (!columns.some((column) => column.name === "worker_heartbeat_at")) {
+    db.$client.exec("ALTER TABLE tasks ADD COLUMN worker_heartbeat_at INTEGER");
+  }
+  db.$client.exec(
+    "CREATE INDEX IF NOT EXISTS tasks_execution_lease_idx ON tasks(state, worker_heartbeat_at)",
+  );
+}
+
 interface JournalEntry {
   idx: number;
   tag: string;
@@ -130,11 +162,6 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
   };
   if (countRow.count === 0) return;
 
-  const keyTable = client
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_sessions'")
-    .get() as { name: string } | undefined;
-  if (!keyTable) return;
-
   const alreadyApplied = client
     .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
     .get(baselineHash) as { hash: string } | undefined;
@@ -168,6 +195,40 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
         .run(promoHash, promoEntry.when);
     }
   }
+}
+
+/**
+ * A legacy journal can claim the squashed baseline while the file contains
+ * only a subset of its tables. Replaying the original CREATE statements is
+ * unsafe because some old tables already exist, so replay them idempotently
+ * before the current migrator handles later migrations.
+ */
+function ensureLegacyBaselineTables(db: MarkArtLandDb, folder: string): void {
+  const hasJournal = db.$client
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'")
+    .get();
+  if (!hasJournal) return;
+  const migrationCount = db.$client
+    .prepare("SELECT COUNT(*) AS count FROM __drizzle_migrations")
+    .get() as { count: number };
+  if (migrationCount.count === 0) return;
+  const baselineEntry = JSON.parse(readFileSync(join(folder, "meta", "_journal.json"), "utf8"))
+    .entries?.[0] as JournalEntry | undefined;
+  if (!baselineEntry) return;
+  const baselineSql = readFileSync(join(folder, `${baselineEntry.tag}.sql`), "utf8");
+  const statements = baselineSql
+    .split(/--> statement-breakpoint/)
+    .filter((statement) => !/^\s*CREATE (?:UNIQUE )?INDEX\b/i.test(statement))
+    .map((statement) =>
+      statement
+        .replace(/CREATE TABLE(?! IF NOT EXISTS)/g, "CREATE TABLE IF NOT EXISTS")
+        .replace(/CREATE (UNIQUE )?INDEX(?! IF NOT EXISTS)/g, "CREATE $1INDEX IF NOT EXISTS")
+        .trim(),
+    )
+    .filter(Boolean);
+  db.$client.transaction(() => {
+    for (const statement of statements) db.$client.exec(statement);
+  })();
 }
 
 function tableExists(db: MarkArtLandDb, table: string): boolean {

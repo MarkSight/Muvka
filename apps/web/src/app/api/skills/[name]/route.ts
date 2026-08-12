@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { currentUserId } from "@/lib/server/auth";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { SKILL_MD_MAX_BYTES, listSkills, setSkillEnabled, writeSkill } from "@/lib/server/skills";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -24,7 +25,7 @@ export async function PUT(req: Request, ctx: Params) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
   const { name } = await ctx.params;
-  const parsed = PutBody.safeParse(await req.json());
+  const parsed = PutBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   if (!/^---\n[\s\S]*?\n---/.test(parsed.data.raw)) {
     return NextResponse.json({ error: "missing_frontmatter" }, { status: 400 });
@@ -46,7 +47,7 @@ export async function PATCH(req: Request, ctx: Params) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
   const { name } = await ctx.params;
-  const parsed = PatchBody.safeParse(await req.json());
+  const parsed = PatchBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   setSkillEnabled(name, parsed.data.enabled);
   return NextResponse.json({ ok: true });

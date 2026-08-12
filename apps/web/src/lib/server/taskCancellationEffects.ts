@@ -18,6 +18,7 @@ import {
   transitionStoryboardGeneration,
   transitionTrackGeneration,
 } from "./dataObjects/generationStateTransitions";
+import { updateChapter } from "./dataObjects/narrativeCommands";
 import { discardVideoCandidate, markVideoRemoteAwaitingRecovery } from "./videoRemoteRecovery";
 
 export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): void {
@@ -117,6 +118,25 @@ export function applyTaskCancellationEffects(db: MarkArtLandDb, task: TaskRow): 
           { voiceBindState: "idle" },
         );
       }
+      break;
+    case "chapter_writing":
+      updateChapter(
+        db,
+        { projectId: task.projectId, actor: "system", source: "task", operationId: newId("op") },
+        id,
+        { writeState: "failed", writeError: "Chapter writing was cancelled before completion." },
+      );
+      break;
+    case "chapter_event_extraction":
+      updateChapter(
+        db,
+        { projectId: task.projectId, actor: "system", source: "task", operationId: newId("op") },
+        id,
+        {
+          eventState: "failed",
+          eventError: "Chapter event extraction was cancelled before completion.",
+        },
+      );
       break;
     default:
       break;

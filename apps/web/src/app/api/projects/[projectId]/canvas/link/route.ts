@@ -6,6 +6,7 @@ import {
 } from "@/lib/server/dataObjects/storyboardCommands";
 import { replaceTrackStoryboards } from "@/lib/server/dataObjects/trackCommands";
 import { requireProject } from "@/lib/server/guard";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import {
   assets,
   derivedAssets,
@@ -103,7 +104,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = Body.safeParse(await req.json());
+  const parsed = Body.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();
   const data = parsed.data;
@@ -123,12 +124,20 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     return NextResponse.json({ ok: true });
   }
 
-  const track = db.select().from(videoTracks).where(eq(videoTracks.id, data.videoTrackId)).get();
-  if (!track || track.projectId !== projectId) {
+  const track = db
+    .select()
+    .from(videoTracks)
+    .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, data.videoTrackId)))
+    .get();
+  if (!track) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
-  const board = db.select().from(storyboards).where(eq(storyboards.id, data.storyboardId)).get();
-  if (!board || board.projectId !== projectId) {
+  const board = db
+    .select()
+    .from(storyboards)
+    .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, data.storyboardId)))
+    .get();
+  if (!board) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
   const currentIds = db
@@ -157,7 +166,7 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ projectId: s
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = DeleteBody.safeParse(await req.json());
+  const parsed = DeleteBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();
   const data = parsed.data;
@@ -177,8 +186,12 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ projectId: s
     return NextResponse.json({ ok: true });
   }
 
-  const track = db.select().from(videoTracks).where(eq(videoTracks.id, data.videoTrackId)).get();
-  if (!track || track.projectId !== projectId) {
+  const track = db
+    .select()
+    .from(videoTracks)
+    .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, data.videoTrackId)))
+    .get();
+  if (!track) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
   const remaining = db
@@ -208,7 +221,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ projectId: st
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = PatchBody.safeParse(await req.json());
+  const parsed = PatchBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();
   const data = parsed.data;

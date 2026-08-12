@@ -2,6 +2,7 @@ import { composeScenario } from "@/lib/scenarios/registry";
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { listScenarioSummaries, saveScenarioConfig } from "@/lib/server/scenarios";
 import { ScenarioConfigUpdateSchema, newId } from "@markartland/shared";
 import { NextResponse } from "next/server";
@@ -32,7 +33,7 @@ export async function GET() {
 export async function POST(req: Request) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
-  const parsed = ScenarioConfigUpdateSchema.safeParse(await req.json());
+  const parsed = ScenarioConfigUpdateSchema.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();
   const result = saveScenarioConfig(db, { ...parsed.data, id: newId("scn") });

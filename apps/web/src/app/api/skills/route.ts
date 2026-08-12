@@ -1,5 +1,6 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { currentUserId } from "@/lib/server/auth";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import {
   SKILL_MD_MAX_BYTES,
   buildSkillTree,
@@ -35,7 +36,7 @@ const CreateBody = z.object({
 export async function POST(req: Request) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
-  const parsed = CreateBody.safeParse(await req.json());
+  const parsed = CreateBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { name, description, execution, instructions } = parsed.data;
   const raw = `---\nname: ${name}\ndescription: ${description}\nexecution: ${execution}\n---\n\n${instructions}\n`;

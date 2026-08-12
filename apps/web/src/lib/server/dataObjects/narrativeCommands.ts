@@ -61,7 +61,13 @@ export function createNovel(db: MarkArtLandDb, context: OperationContext, input:
     status: input.status ?? "draft",
     createdAt: input.createdAt ?? now(),
   };
-  if (db.select({ id: novels.id }).from(novels).where(eq(novels.id, row.id)).get()) {
+  if (
+    db
+      .select({ id: novels.id })
+      .from(novels)
+      .where(and(eq(novels.projectId, projectId), eq(novels.id, row.id)))
+      .get()
+  ) {
     return domainFailure("already_exists", "Novel already exists");
   }
   db.insert(novels).values(row).run();
@@ -88,7 +94,10 @@ export function updateNovel(
     ...(patch.setup === undefined ? {} : { setup: patch.setup }),
     ...(patch.status === undefined ? {} : { status: patch.status }),
   };
-  db.update(novels).set(values).where(eq(novels.id, novelId)).run();
+  db.update(novels)
+    .set(values)
+    .where(and(eq(novels.projectId, projectId), eq(novels.id, novelId)))
+    .run();
   const value = ownedNovel(db, projectId, novelId);
   if (!value) return domainFailure("operation_failed", "Novel disappeared after update");
   return domainSuccess(value, [projectChange("novels", { projectId, objectId: novelId })]);
@@ -258,8 +267,15 @@ export function updateChapter(
   if (patch.novelId && !ownedNovel(db, projectId, patch.novelId))
     return domainFailure("invalid_relation", "Novel does not belong to project");
   const { id: _id, projectId: _projectId, ...values } = patch;
-  db.update(chapters).set(values).where(eq(chapters.id, chapterId)).run();
-  const value = db.select().from(chapters).where(eq(chapters.id, chapterId)).get();
+  db.update(chapters)
+    .set(values)
+    .where(and(eq(chapters.projectId, projectId), eq(chapters.id, chapterId)))
+    .run();
+  const value = db
+    .select()
+    .from(chapters)
+    .where(and(eq(chapters.projectId, projectId), eq(chapters.id, chapterId)))
+    .get();
   if (!value) return domainFailure("operation_failed", "Chapter disappeared after update");
   return domainSuccess(value, [projectChange("chapters", { projectId, objectId: chapterId })]);
 }
@@ -374,7 +390,11 @@ export function upsertStoryBible(
     version: (current?.version ?? -1) + 1,
     updatedAt: input.updatedAt ?? now(),
   };
-  if (current) db.update(storyBible).set(row).where(eq(storyBible.id, current.id)).run();
+  if (current)
+    db.update(storyBible)
+      .set(row)
+      .where(and(eq(storyBible.projectId, projectId), eq(storyBible.id, current.id)))
+      .run();
   else db.insert(storyBible).values(row).run();
   return domainSuccess(row, [projectChange("story_bible", { projectId })]);
 }

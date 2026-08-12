@@ -45,6 +45,8 @@ describe("withDisplayTaskModels", () => {
       state: "succeeded",
       startTime: 1,
       endTime: 2,
+      workerOwner: null,
+      workerHeartbeatAt: null,
       failureReason: null,
       retryCount: 0,
       maxRetries: 2,

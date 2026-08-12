@@ -231,7 +231,13 @@ async function recoverOneVideoCandidate(
   candidate: Candidate,
   timestamp: number,
 ): Promise<"recovered" | "pending" | "failed" | "blocked" | "ignored"> {
-  const track = db.select().from(videoTracks).where(eq(videoTracks.id, candidate.trackId)).get();
+  const track = db
+    .select()
+    .from(videoTracks)
+    .where(
+      and(eq(videoTracks.projectId, candidate.projectId), eq(videoTracks.id, candidate.trackId)),
+    )
+    .get();
   if (!track) {
     db.update(videoCandidates)
       .set({
@@ -240,7 +246,12 @@ async function recoverOneVideoCandidate(
         errorReason: "Video track no longer exists; remote result ignored.",
         lastPolledAt: timestamp,
       })
-      .where(eq(videoCandidates.id, candidate.id))
+      .where(
+        and(
+          eq(videoCandidates.projectId, candidate.projectId),
+          eq(videoCandidates.id, candidate.id),
+        ),
+      )
       .run();
     return "ignored";
   }
@@ -248,7 +259,13 @@ async function recoverOneVideoCandidate(
   const providerId = candidate.remoteProviderId;
   const remoteJobId = candidate.remoteJobId;
   if (!providerId || !remoteJobId) {
-    blockCandidate(db, candidate.id, "Missing provider or remote job id.", timestamp);
+    blockCandidate(
+      db,
+      candidate.projectId,
+      candidate.id,
+      "Missing provider or remote job id.",
+      timestamp,
+    );
     return "blocked";
   }
   const polled = await pollRemoteCandidate(db, providerId, candidate.remoteModel, remoteJobId);
@@ -260,7 +277,12 @@ async function recoverOneVideoCandidate(
         lastPolledAt: timestamp,
         recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
       })
-      .where(eq(videoCandidates.id, candidate.id))
+      .where(
+        and(
+          eq(videoCandidates.projectId, candidate.projectId),
+          eq(videoCandidates.id, candidate.id),
+        ),
+      )
       .run();
     return "pending";
   }
@@ -273,12 +295,23 @@ async function recoverOneVideoCandidate(
         errorReason: polled.error ?? `Remote video job ${polled.state}`,
         lastPolledAt: timestamp,
       })
-      .where(eq(videoCandidates.id, candidate.id))
+      .where(
+        and(
+          eq(videoCandidates.projectId, candidate.projectId),
+          eq(videoCandidates.id, candidate.id),
+        ),
+      )
       .run();
     return "failed";
   }
   if (!polled.resultUrl) {
-    blockCandidate(db, candidate.id, "Remote video succeeded without a result URL.", timestamp);
+    blockCandidate(
+      db,
+      candidate.projectId,
+      candidate.id,
+      "Remote video succeeded without a result URL.",
+      timestamp,
+    );
     return "blocked";
   }
 
@@ -286,12 +319,16 @@ async function recoverOneVideoCandidate(
   const currentTrack = db
     .select()
     .from(videoTracks)
-    .where(eq(videoTracks.id, candidate.trackId))
+    .where(
+      and(eq(videoTracks.projectId, candidate.projectId), eq(videoTracks.id, candidate.trackId)),
+    )
     .get();
   const currentCandidate = db
     .select()
     .from(videoCandidates)
-    .where(eq(videoCandidates.id, candidate.id))
+    .where(
+      and(eq(videoCandidates.projectId, candidate.projectId), eq(videoCandidates.id, candidate.id)),
+    )
     .get();
   if (!currentTrack || !currentCandidate) return "ignored";
   const currentFingerprint = videoTrackInputFingerprint({
@@ -315,7 +352,9 @@ async function recoverOneVideoCandidate(
       errorReason: staleInput ? "Recovered from an older prompt or model." : null,
       lastPolledAt: timestamp,
     })
-    .where(eq(videoCandidates.id, candidate.id))
+    .where(
+      and(eq(videoCandidates.projectId, candidate.projectId), eq(videoCandidates.id, candidate.id)),
+    )
     .run();
   if (mayAutoSelect) {
     transitionTrackGeneration(
@@ -377,6 +416,7 @@ async function pollRemoteCandidate(
 
 function blockCandidate(
   db: MarkArtLandDb,
+  projectId: string,
   candidateId: string,
   reason: string,
   timestamp: number,
@@ -388,7 +428,7 @@ function blockCandidate(
       lastPolledAt: timestamp,
       recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
     })
-    .where(eq(videoCandidates.id, candidateId))
+    .where(and(eq(videoCandidates.projectId, projectId), eq(videoCandidates.id, candidateId)))
     .run();
 }
 

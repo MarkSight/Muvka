@@ -3,9 +3,10 @@ import { extname, sep } from "node:path";
 import { Readable } from "node:stream";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
+import { isProjectMediaRef, parseSingleByteRangeHeader } from "@/lib/server/mediaPathPolicy";
 import { measured, measuredAsync } from "@/lib/server/perf";
 import { allowedMediaRoots } from "@/lib/server/storage";
-import { materializeForProvider } from "@markartland/db";
+import { materializeForProvider, toDataRef } from "@markartland/db";
 import { NextResponse } from "next/server";
 
 /**
@@ -41,8 +42,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const raw = new URL(req.url).searchParams.get("path");
   if (!raw) return NextResponse.json({ error: "missing_path" }, { status: 400 });
 
-  // Serve only from the app data dir or the (possibly custom) storage root, so
-  // a crafted `path` can't escape to arbitrary files.
+  // Resolve and validate the real path before applying the project-specific
+  // Data Root scope. The first check also protects against symlink escapes.
   const { db } = serverContext();
   const roots = measured("media:allowed-roots", () => allowedMediaRoots(db));
   let full: string;
@@ -52,6 +53,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
   if (!roots.some((root) => full === root || full.startsWith(root + sep))) {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  }
+  let dataRef: string;
+  try {
+    dataRef = toDataRef(full);
+  } catch {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  }
+  if (!isProjectMediaRef(dataRef, projectId)) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
   const stat = measured("media:stat", () => (existsSync(full) ? statSync(full) : null));
@@ -101,17 +111,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const toBody = (start: number, end: number) =>
     Readable.toWeb(createReadStream(full, { start, end })) as ReadableStream<Uint8Array>;
 
-  const range = req.headers.get("range");
-  const match = range ? /bytes=(\d*)-(\d*)/.exec(range) : null;
-  if (match) {
-    const start = match[1] ? Number(match[1]) : 0;
-    const end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
-    if (start > end || start >= size) {
-      return new NextResponse(null, {
-        status: 416,
-        headers: { "Content-Range": `bytes */${size}` },
-      });
-    }
+  const range = parseSingleByteRangeHeader(req.headers.get("range"), size);
+  if (range === "invalid") {
+    return new NextResponse(null, {
+      status: 416,
+      headers: { "Content-Range": `bytes */${size}` },
+    });
+  }
+  if (range) {
+    const { start, end } = range;
     return new NextResponse(toBody(start, end), {
       status: 206,
       headers: {

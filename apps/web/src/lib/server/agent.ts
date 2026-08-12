@@ -72,6 +72,7 @@ import { readAgentSettings } from "./agentSettings";
 import {
   type AgentTranscriptMessage,
   type AgentTranscriptSnapshot,
+  type AgentTranscriptTurnState,
   finishAgentTranscriptTurn,
   normalizeAgentTranscript,
   type persistedAgentTranscript,
@@ -1162,7 +1163,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
         case "storyboard_assets": {
           const storyboardId = String(data.storyboardId ?? "");
           const row = storyboardId
-            ? db.select().from(storyboards).where(eq(storyboards.id, storyboardId)).get()
+            ? db
+                .select()
+                .from(storyboards)
+                .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, storyboardId)))
+                .get()
             : undefined;
           if (!row) return { error: `Storyboard not found: ${storyboardId}` };
           if (op === "delete" || op === "unlink") {
@@ -1268,7 +1273,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
           for (const [i, track] of tracks.entries()) {
             const existing =
               typeof track.id === "string"
-                ? db.select().from(videoTracks).where(eq(videoTracks.id, track.id)).get()
+                ? db
+                    .select()
+                    .from(videoTracks)
+                    .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, track.id)))
+                    .get()
                 : undefined;
             const id = existing?.id ?? newId("trk");
             const storyboardIds = Array.isArray(track.storyboardIds)
@@ -1324,7 +1333,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
         case "video_track_storyboards": {
           const videoTrackId = String(data.videoTrackId ?? "");
           const track = videoTrackId
-            ? db.select().from(videoTracks).where(eq(videoTracks.id, videoTrackId)).get()
+            ? db
+                .select()
+                .from(videoTracks)
+                .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, videoTrackId)))
+                .get()
             : undefined;
           if (!track) return { error: `Video track not found: ${videoTrackId}` };
           if (op === "delete" || op === "unlink") {
@@ -1387,7 +1400,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
         case "video_track_references": {
           const videoTrackId = String(data.videoTrackId ?? "");
           const track = videoTrackId
-            ? db.select().from(videoTracks).where(eq(videoTracks.id, videoTrackId)).get()
+            ? db
+                .select()
+                .from(videoTracks)
+                .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, videoTrackId)))
+                .get()
             : undefined;
           if (!track) return { error: `Video track not found: ${videoTrackId}` };
           if (op === "delete" || op === "unlink") {
@@ -1579,7 +1596,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
                   .get()?.id ?? "";
             }
             if (!name || !baseAssetId) continue;
-            const baseAsset = db.select().from(assets).where(eq(assets.id, baseAssetId)).get();
+            const baseAsset = db
+              .select()
+              .from(assets)
+              .where(and(eq(assets.projectId, projectId), eq(assets.id, baseAssetId)))
+              .get();
             if (!baseAsset) continue;
             const existing = db
               .select()
@@ -1728,7 +1749,11 @@ function stateAccess(projectId: string): ProjectStateAccess {
             const id = typeof row.id === "string" ? row.id : newId("chp");
             const existing =
               typeof row.id === "string"
-                ? db.select().from(chapters).where(eq(chapters.id, row.id)).get()
+                ? db
+                    .select()
+                    .from(chapters)
+                    .where(and(eq(chapters.projectId, projectId), eq(chapters.id, row.id)))
+                    .get()
                 : typeof row.index === "number" && typeof row.novelId === "string"
                   ? db
                       .select()
@@ -1821,7 +1846,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
             if (!name) continue;
             const existing =
               typeof row.id === "string"
-                ? db.select().from(characterBios).where(eq(characterBios.id, row.id)).get()
+                ? db
+                    .select()
+                    .from(characterBios)
+                    .where(
+                      and(eq(characterBios.projectId, projectId), eq(characterBios.id, row.id)),
+                    )
+                    .get()
                 : db
                     .select()
                     .from(characterBios)
@@ -1885,7 +1916,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
             if (!title) continue;
             const existing =
               typeof row.id === "string"
-                ? db.select().from(worldbuilding).where(eq(worldbuilding.id, row.id)).get()
+                ? db
+                    .select()
+                    .from(worldbuilding)
+                    .where(
+                      and(eq(worldbuilding.projectId, projectId), eq(worldbuilding.id, row.id)),
+                    )
+                    .get()
                 : db
                     .select()
                     .from(worldbuilding)
@@ -1943,7 +1980,13 @@ function stateAccess(projectId: string): ProjectStateAccess {
             const episode = Number(row.episode ?? 1);
             const existing =
               typeof row.id === "string"
-                ? db.select().from(episodeOutlines).where(eq(episodeOutlines.id, row.id)).get()
+                ? db
+                    .select()
+                    .from(episodeOutlines)
+                    .where(
+                      and(eq(episodeOutlines.projectId, projectId), eq(episodeOutlines.id, row.id)),
+                    )
+                    .get()
                 : db
                     .select()
                     .from(episodeOutlines)
@@ -2321,6 +2364,11 @@ export async function executeApprovedAgentTool(input: {
 export function recordAgentApprovalDecision(
   projectId: string,
   credential: import("@markartland/agent").ToolApprovalCredential,
+  options: {
+    finish?: boolean;
+    finishState?: Exclude<AgentTranscriptTurnState, "running" | "waiting_input">;
+    finishError?: string;
+  } = {},
 ): void {
   const snapshot = loadAgentTranscript(projectId, credential.sessionId);
   const withDecision = projectAgentTranscriptEvent(snapshot, {
@@ -2340,7 +2388,13 @@ export function recordAgentApprovalDecision(
   saveAgentTranscript(
     projectId,
     credential.sessionId,
-    finishAgentTranscriptTurn(withDecision, { state: "completed", finishedAt: now() }),
+    options.finish === false
+      ? withDecision
+      : finishAgentTranscriptTurn(withDecision, {
+          state: options.finishState ?? "completed",
+          finishedAt: now(),
+          ...(options.finishError ? { error: options.finishError } : {}),
+        }),
   );
 }
 

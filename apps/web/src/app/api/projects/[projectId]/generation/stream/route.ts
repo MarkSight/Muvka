@@ -30,9 +30,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
           /* stream already closed */
         }
       };
-      send("snapshot", { streams: generationStream.snapshot(projectId) });
       heartbeat = setInterval(() => send("ping", { t: Date.now() }), 25_000);
       unsubscribe = generationStream.subscribe(projectId, (event) => send("generation", event));
+      // Subscribe before taking the synchronous snapshot. JavaScript cannot
+      // interleave a producer between these calls, so no event can fall into
+      // the old snapshot/subscribe gap.
+      send("snapshot", { streams: generationStream.snapshot(projectId) });
       req.signal.addEventListener(
         "abort",
         () => {

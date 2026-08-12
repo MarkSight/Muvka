@@ -1,4 +1,4 @@
-import { type MarkArtLandDb, and, eq, inArray, tasks } from "@markartland/db";
+import { type MarkArtLandDb, and, eq, inArray, isNull, lt, or, tasks } from "@markartland/db";
 import {
   type TaskState,
   type TaskType,
@@ -88,6 +88,8 @@ export interface TaskCenterOptions {
 /** Internal pool id for tasks with no provider pool (export, unresolved, …). */
 const LOCAL_POOL = "__local__";
 const RATE_WINDOW_MS = 60_000;
+const TASK_LEASE_TTL_MS = 30_000;
+const TASK_HEARTBEAT_MS = 10_000;
 
 interface InFlight {
   pool: string;
@@ -95,6 +97,7 @@ interface InFlight {
   serialKey: string | null;
   controller: AbortController;
   slotReleased: boolean;
+  leaseTimer?: ReturnType<typeof setInterval>;
 }
 
 /**
@@ -114,6 +117,7 @@ export class TaskCenter {
   private readonly maxConcurrency: number;
   private readonly localConcurrency: number;
   private readonly policy: PoolPolicy;
+  private readonly workerOwner = newId("worker");
   /** When false and no in-flight work, the periodic tick skips the DB query. */
   private dirty = true;
 
@@ -141,23 +145,7 @@ export class TaskCenter {
   }
 
   create(input: CreateTaskInput): TaskRow {
-    const type = TaskTypeSchema.parse(input.type);
-    const row: typeof tasks.$inferInsert = {
-      id: newId("tsk"),
-      projectId: input.projectId,
-      type,
-      relatedObject: input.relatedObject ?? null,
-      model: input.model ?? null,
-      description: input.description ?? "",
-      state: "pending",
-      startTime: null,
-      endTime: null,
-      failureReason: null,
-      retryCount: 0,
-      maxRetries: input.maxRetries ?? 2,
-      payload: input.payload ?? {},
-      createdAt: now(),
-    };
+    const row = this.newTaskRow(input);
     this.db.insert(tasks).values(row).run();
     const task = this.get(row.id) as TaskRow;
     this.notifyTaskChange("created", task);
@@ -170,11 +158,52 @@ export class TaskCenter {
    * This is the global duplicate-submission gate shared by every UI surface.
    */
   createOrReuseActive(input: CreateTaskInput): CreateTaskResult {
-    const existing = this.list(input.projectId, ["pending", "running"]).find((task) =>
-      equivalentTask(task, input),
-    );
-    if (existing) return { task: existing, reused: true };
-    return { task: this.create(input), reused: false };
+    // The read and insert must share SQLite's write transaction. A plain
+    // SELECT-then-INSERT lets two web requests both observe no active task
+    // and enqueue the same provider side effect.
+    const result = this.db.transaction((tx) => {
+      const existing = tx
+        .select()
+        .from(tasks)
+        .where(
+          and(eq(tasks.projectId, input.projectId), inArray(tasks.state, ["pending", "running"])),
+        )
+        .all()
+        .find((task) => equivalentTask(task, input));
+      if (existing) return { task: existing, reused: true } satisfies CreateTaskResult;
+
+      const row = this.newTaskRow(input);
+      tx.insert(tasks).values(row).run();
+      const task = tx.select().from(tasks).where(eq(tasks.id, row.id)).get();
+      if (!task) throw new Error(`Task insert did not persist: ${row.id}`);
+      return { task, reused: false } satisfies CreateTaskResult;
+    });
+    if (!result.reused) {
+      this.notifyTaskChange("created", result.task);
+      this.requestTick();
+    }
+    return result;
+  }
+
+  private newTaskRow(input: CreateTaskInput): typeof tasks.$inferInsert {
+    return {
+      id: newId("tsk"),
+      projectId: input.projectId,
+      type: TaskTypeSchema.parse(input.type),
+      relatedObject: input.relatedObject ?? null,
+      model: input.model ?? null,
+      description: input.description ?? "",
+      state: "pending",
+      startTime: null,
+      endTime: null,
+      failureReason: null,
+      retryCount: 0,
+      maxRetries: input.maxRetries ?? 2,
+      payload: input.payload ?? {},
+      workerOwner: null,
+      workerHeartbeatAt: null,
+      createdAt: now(),
+    };
   }
 
   get(id: string): TaskRow | undefined {
@@ -203,6 +232,8 @@ export class TaskCenter {
         retryCount: task.retryCount + 1,
         startTime: null,
         endTime: null,
+        workerOwner: null,
+        workerHeartbeatAt: null,
       })
       .where(eq(tasks.id, id))
       .run();
@@ -219,7 +250,11 @@ export class TaskCenter {
   cancel(id: string): void {
     const task = this.get(id);
     if (!task || task.state === "succeeded" || task.state === "cancelled") return;
-    this.db.update(tasks).set({ state: "cancelled", endTime: now() }).where(eq(tasks.id, id)).run();
+    this.db
+      .update(tasks)
+      .set({ state: "cancelled", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
+      .where(eq(tasks.id, id))
+      .run();
     const updated = this.get(id);
     if (updated) this.notifyTaskChange("updated", updated);
     const running = this.inFlight.get(id);
@@ -236,8 +271,9 @@ export class TaskCenter {
 
   start(): void {
     if (this.timer) return;
-    // Process restart is an execution boundary: unfinished rows belonged to a
-    // previous app session, so do not resume them in the background.
+    // A process restart is not enough evidence that another worker died: a
+    // second app instance may still own a live task. Reclaim only leases whose
+    // heartbeat is absent or older than the bounded execution lease.
     this.cancelPersistedUnfinished();
     this.timer = setInterval(() => this.safeTick(), this.options.pollMs ?? 1000);
     this.requestTick();
@@ -249,18 +285,40 @@ export class TaskCenter {
   }
 
   private cancelPersistedUnfinished(): void {
+    const staleBefore = Date.now() - TASK_LEASE_TTL_MS;
     const ids = this.db
-      .select({ id: tasks.id })
+      .select({
+        id: tasks.id,
+        workerOwner: tasks.workerOwner,
+        workerHeartbeatAt: tasks.workerHeartbeatAt,
+      })
       .from(tasks)
-      .where(inArray(tasks.state, ["pending", "running"]))
+      // Queued work is durable and safe to resume after a process restart.
+      // Only a running row represents an execution that may have lost its
+      // owner while an external provider job was still in flight.
+      .where(eq(tasks.state, "running"))
       .all()
-      .filter((t) => !this.inFlight.has(t.id))
+      .filter(
+        (t) =>
+          !this.inFlight.has(t.id) &&
+          (!t.workerOwner || !t.workerHeartbeatAt || t.workerHeartbeatAt < staleBefore),
+      )
       .map((t) => t.id);
     if (ids.length === 0) return;
     this.db
       .update(tasks)
-      .set({ state: "cancelled", endTime: now() })
-      .where(inArray(tasks.id, ids))
+      .set({ state: "cancelled", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
+      .where(
+        and(
+          inArray(tasks.id, ids),
+          eq(tasks.state, "running"),
+          or(
+            isNull(tasks.workerOwner),
+            isNull(tasks.workerHeartbeatAt),
+            lt(tasks.workerHeartbeatAt, staleBefore),
+          ),
+        ),
+      )
       .run();
     for (const id of ids) {
       const updated = this.get(id);
@@ -428,16 +486,36 @@ export class TaskCenter {
       controller,
       slotReleased: false,
     });
-    this.recordDispatch(pool);
-    this.db
+    const claim = this.db
       .update(tasks)
-      .set({ state: "running", startTime: now() })
-      .where(eq(tasks.id, task.id))
+      .set({
+        state: "running",
+        startTime: now(),
+        workerOwner: this.workerOwner,
+        workerHeartbeatAt: now(),
+      })
+      // A second process may have selected the same pending row before this
+      // worker reached the database. The state predicate makes the claim
+      // atomic; a lost claim must never execute the provider side effect.
+      .where(and(eq(tasks.id, task.id), eq(tasks.state, "pending")))
       .run();
+    if (claim.changes !== 1) {
+      this.inFlight.delete(task.id);
+      this.requestTick();
+      return;
+    }
+    this.recordDispatch(pool);
+    const leaseTimer = setInterval(
+      () => this.refreshTaskLease(task.id, controller),
+      TASK_HEARTBEAT_MS,
+    );
+    const claimed = this.inFlight.get(task.id);
+    if (claimed) claimed.leaseTimer = leaseTimer;
+    else clearInterval(leaseTimer);
     const running = this.get(task.id);
     if (running) this.notifyTaskChange("updated", running);
     try {
-      await worker({ ...task, state: "running" }, controller.signal, {
+      await worker(running ?? { ...task, state: "running" }, controller.signal, {
         releaseSchedulingSlot: () => this.releaseSchedulingSlot(task.id),
       });
       if (controller.signal.aborted) {
@@ -446,8 +524,8 @@ export class TaskCenter {
         // Worker may have cancelled/failed the task itself; only finish if still running.
         this.db
           .update(tasks)
-          .set({ state: "succeeded", endTime: now() })
-          .where(eq(tasks.id, task.id))
+          .set({ state: "succeeded", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
+          .where(and(eq(tasks.id, task.id), eq(tasks.workerOwner, this.workerOwner)))
           .run();
         const succeeded = this.get(task.id);
         if (succeeded) this.notifyTaskChange("updated", succeeded);
@@ -459,15 +537,44 @@ export class TaskCenter {
         this.failOrRetry(task.id, err);
       }
     } finally {
+      const active = this.inFlight.get(task.id);
+      if (active?.leaseTimer) clearInterval(active.leaseTimer);
       this.inFlight.delete(task.id);
       this.requestTick();
+    }
+  }
+
+  private refreshTaskLease(id: string, controller: AbortController): void {
+    try {
+      const updated = this.db
+        .update(tasks)
+        .set({ workerHeartbeatAt: now() })
+        .where(
+          and(
+            eq(tasks.id, id),
+            eq(tasks.state, "running"),
+            eq(tasks.workerOwner, this.workerOwner),
+          ),
+        )
+        .run();
+      if (updated.changes === 1) return;
+    } catch {
+      // A transient DB failure must stop the worker rather than letting an
+      // interval callback become an unhandled exception or run ownerless.
+    }
+    if (!controller.signal.aborted) {
+      controller.abort(new DOMException("Task execution lease lost", "AbortError"));
     }
   }
 
   private markCancelled(id: string): void {
     const current = this.get(id);
     if (!current || current.state === "succeeded") return;
-    this.db.update(tasks).set({ state: "cancelled", endTime: now() }).where(eq(tasks.id, id)).run();
+    this.db
+      .update(tasks)
+      .set({ state: "cancelled", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
+      .where(and(eq(tasks.id, id), eq(tasks.workerOwner, this.workerOwner)))
+      .run();
     const updated = this.get(id);
     if (updated) this.notifyTaskChange("updated", updated);
   }
@@ -488,16 +595,24 @@ export class TaskCenter {
           failureReason: reason,
           startTime: null,
           endTime: null,
+          workerOwner: null,
+          workerHeartbeatAt: null,
         })
-        .where(eq(tasks.id, id))
+        .where(and(eq(tasks.id, id), eq(tasks.workerOwner, this.workerOwner)))
         .run();
       const updated = this.get(id);
       if (updated) this.notifyTaskChange("updated", updated);
     } else {
       this.db
         .update(tasks)
-        .set({ state: "failed", endTime: now(), failureReason: reason })
-        .where(eq(tasks.id, id))
+        .set({
+          state: "failed",
+          endTime: now(),
+          failureReason: reason,
+          workerOwner: null,
+          workerHeartbeatAt: null,
+        })
+        .where(and(eq(tasks.id, id), eq(tasks.workerOwner, this.workerOwner)))
         .run();
       const updated = this.get(id);
       if (updated) this.notifyTaskChange("updated", updated);

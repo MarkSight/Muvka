@@ -11,13 +11,19 @@ import { AgentSession, type SessionEvent } from "../session.js";
 import type { Skill, SkillSource } from "../skills.js";
 import { renderSkillPackageInstructions, renderSkillPackageInstructionsAsync } from "../skills.js";
 import { FrozenPrompt } from "../systemPrompt.js";
-import { ToolRegistry, buildCoreTools } from "../toolRegistry.js";
+import {
+  ToolRegistry,
+  buildCoreTools,
+  createToolApprovalCredential,
+  toolApprovalArgsHash,
+} from "../toolRegistry.js";
 import type {
   AgentMessage,
   LlmCallInput,
   LlmClient,
   LlmResponse,
   ProjectStateAccess,
+  ToolApprovalContext,
 } from "../types.js";
 import { agentMessageText } from "../types.js";
 
@@ -468,6 +474,89 @@ describe("AgentSession", () => {
     expect(reply).toBe("hello!");
     // system prompt passed separately, identical on every call
     expect(llm.calls[0]?.system).toBe(makePrompt().text);
+  });
+
+  it("resumes the same turn after an approval-required tool is approved", async () => {
+    const secret = "approval-resume-secret";
+    const writeCalls: unknown[] = [];
+    const approval: ToolApprovalContext = {
+      hmacSecret: secret,
+      request: async (input) => ({
+        requestId: "apr_resume",
+        status: "requested" as const,
+        projectId: input.projectId,
+        sessionId: input.sessionId,
+        turnId: input.turnId,
+        toolCallId: input.toolCallId,
+        toolName: input.toolName,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        reason: "dangerous_tool_requires_user_approval",
+      }),
+    };
+    const state: ProjectStateAccess = {
+      ...fakeState(),
+      write: async (...args) => {
+        writeCalls.push(args);
+        return { ok: true, committed: true };
+      },
+    };
+    const llm = new FakeLlm([
+      {
+        text: "先申请批准。",
+        toolCalls: [
+          {
+            id: "approval-call-1",
+            name: "write_project_state",
+            arguments: { kind: "assets", action: "delete", data: { ids: ["ast_1"] } },
+          },
+        ],
+        usage: noUsage,
+      },
+      { text: "批准后已完成。", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state,
+      approval,
+    });
+
+    const turnId = "turn-resume";
+    await expect(session.send("删除资产 ast_1", { turnId })).resolves.toBe("");
+    expect(writeCalls).toEqual([]);
+    const args = { kind: "assets", action: "delete", data: { ids: ["ast_1"] } };
+    const credential = createToolApprovalCredential(
+      {
+        requestId: "apr_resume",
+        status: "approved",
+        projectId: "p1",
+        sessionId: "s1",
+        turnId,
+        toolCallId: "approval-call-1",
+        toolName: "write_project_state",
+        toolArgsHash: toolApprovalArgsHash(args),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        policyVersion: "security-dangerous-v1",
+      },
+      secret,
+    );
+
+    const result = await session.executeApprovedTool("approval-call-1", turnId, credential);
+    expect(result).toEqual({ ok: true, committed: true });
+    expect(writeCalls).toHaveLength(1);
+    await expect(session.send("", { turnId, resumeAfterApproval: true })).resolves.toBe(
+      "批准后已完成。",
+    );
+    expect(llm.calls).toHaveLength(2);
+    expect(llm.calls[1]?.messages.at(-1)).toMatchObject({
+      role: "tool",
+      toolCallId: "approval-call-1",
+      toolError: false,
+    });
   });
 
   it("emits turn_started as soon as the submitted user message is durable in memory", async () => {

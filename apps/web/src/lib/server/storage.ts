@@ -8,7 +8,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
 import {
   type MarkArtLandDb,
   dataRoot,
@@ -154,6 +154,20 @@ export function storeBytes(
   const file = join(categoryDir(db, category), `${newId("obj")}${ext}`);
   writeFileSync(file, Buffer.from(bytes), { mode: 0o600 });
   return toDataRef(file);
+}
+
+/** Remove a newly staged storage object when its database write is reused or rejected. */
+export function discardStoredFile(ref: string): void {
+  if (/^(https?:|data:|blob:)/i.test(ref)) return;
+  try {
+    const full = resolve(materializeForProvider(ref));
+    const root = resolve(defaultStorageRoot());
+    const rel = relative(root, full);
+    if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`)) return;
+    rmSync(full, { force: true });
+  } catch {
+    // Cleanup is best effort; the source database row remains authoritative.
+  }
 }
 
 export interface CategoryStat {

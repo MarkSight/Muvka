@@ -2,6 +2,7 @@ import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { purgeOwnedProject, updateProject } from "@/lib/server/dataObjects/projectCommands";
 import { requireProject } from "@/lib/server/guard";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { resolveProjectScenario } from "@/lib/server/scenarios";
 import { newId } from "@markartland/shared";
 import { NextResponse } from "next/server";
@@ -36,7 +37,7 @@ export async function PATCH(req: Request, ctx: Params) {
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = PatchBody.safeParse(await req.json());
+  const parsed = PatchBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const userId = await currentUserId();
@@ -61,7 +62,7 @@ export async function DELETE(req: Request, ctx: Params) {
   const project = await requireProject(projectId, { includeDeleted: true });
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const body = await req.json().catch(() => ({}));
+  const body = await readJsonBodyOrNull(req);
   const parsed = DeleteBody.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 

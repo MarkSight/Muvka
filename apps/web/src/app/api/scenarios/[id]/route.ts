@@ -1,5 +1,6 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { deleteScenarioConfig, saveScenarioConfig } from "@/lib/server/scenarios";
 import { SCENARIO_ID_RE, ScenarioConfigUpdateSchema } from "@markartland/shared";
 import { NextResponse } from "next/server";
@@ -17,7 +18,7 @@ export async function PUT(req: Request, ctx: Params) {
   if (!SCENARIO_ID_RE.test(id)) {
     return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   }
-  const parsed = ScenarioConfigUpdateSchema.safeParse(await req.json());
+  const parsed = ScenarioConfigUpdateSchema.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   const { db } = serverContext();
   const result = saveScenarioConfig(db, { ...parsed.data, id });

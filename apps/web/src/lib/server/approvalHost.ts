@@ -17,6 +17,7 @@ import { newId, now } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 
 const APPROVAL_TTL_MS = 5 * 60 * 1000;
+type ApprovalEventDb = Pick<MarkArtLandDb, "select" | "insert">;
 
 export class ApprovalDecisionError extends Error {
   constructor(
@@ -116,50 +117,60 @@ export function decideApproval(
   decision: "approved" | "denied",
   actorId: string,
 ): ToolApprovalCredential {
-  const events = db
-    .select()
-    .from(approvalEvents)
-    .where(eq(approvalEvents.requestId, requestId))
-    .all();
-  const aggregate = aggregateApprovalEvents(events, { now: now() });
-  const requested = events.find((event) => event.status === "requested");
-  if (!requested) throw new ApprovalDecisionError("approval_not_found", 404);
-  if (requested.projectId !== projectId) {
-    throw new ApprovalDecisionError("approval_project_mismatch", 403);
-  }
-  if (requested.expiresAt <= now()) {
-    appendTerminalEvent(db, requested, "expired", "policy", "approval_expired");
-    throw new ApprovalDecisionError("approval_expired", 409);
-  }
-  if (aggregate.status !== "requested") {
-    throw new ApprovalDecisionError(`approval_${aggregate.status}`, 409);
-  }
-  const credential = createToolApprovalCredential(
-    {
-      requestId,
-      status: decision,
-      projectId: requested.projectId,
-      sessionId: requested.sessionId,
-      turnId: requested.turnId,
-      toolCallId: requested.toolCallId,
-      toolName: requested.toolName,
-      toolArgsHash: requested.toolArgsHash,
-      expiresAt: new Date(requested.expiresAt).toISOString(),
-      policyVersion: requested.policyVersion,
-    },
-    getApprovalSigningSecret(),
-  );
-  db.insert(approvalEvents)
-    .values({
-      ...eventFields(requested),
-      id: newId("ape"),
-      status: decision,
-      signature: credential.signature,
-      actor: "user",
-      reason: `${decision}_by_authenticated_user:${actorId}`,
-      createdAt: now(),
-    })
-    .run();
+  // The aggregate check and terminal decision must share one SQLite
+  // transaction. Otherwise two concurrent approval clicks can both observe
+  // `requested` and both authorize the same tool call.
+  let expired = false;
+  const credential = db.transaction((tx) => {
+    const events = tx
+      .select()
+      .from(approvalEvents)
+      .where(eq(approvalEvents.requestId, requestId))
+      .all();
+    const currentTime = now();
+    const aggregate = aggregateApprovalEvents(events, { now: currentTime });
+    const requested = events.find((event) => event.status === "requested");
+    if (!requested) throw new ApprovalDecisionError("approval_not_found", 404);
+    if (requested.projectId !== projectId) {
+      throw new ApprovalDecisionError("approval_project_mismatch", 403);
+    }
+    if (requested.expiresAt <= currentTime) {
+      appendTerminalEvent(tx, requested, "expired", "policy", "approval_expired");
+      expired = true;
+      return null;
+    }
+    if (aggregate.status !== "requested") {
+      throw new ApprovalDecisionError(`approval_${aggregate.status}`, 409);
+    }
+    const credential = createToolApprovalCredential(
+      {
+        requestId,
+        status: decision,
+        projectId: requested.projectId,
+        sessionId: requested.sessionId,
+        turnId: requested.turnId,
+        toolCallId: requested.toolCallId,
+        toolName: requested.toolName,
+        toolArgsHash: requested.toolArgsHash,
+        expiresAt: new Date(requested.expiresAt).toISOString(),
+        policyVersion: requested.policyVersion,
+      },
+      getApprovalSigningSecret(),
+    );
+    tx.insert(approvalEvents)
+      .values({
+        ...eventFields(requested),
+        id: newId("ape"),
+        status: decision,
+        signature: credential.signature,
+        actor: "user",
+        reason: `${decision}_by_authenticated_user:${actorId}`,
+        createdAt: currentTime,
+      })
+      .run();
+    return credential;
+  });
+  if (expired || !credential) throw new ApprovalDecisionError("approval_expired", 409);
   return credential;
 }
 
@@ -174,7 +185,7 @@ export function consumeApproval(db: MarkArtLandDb, credential: ToolApprovalCrede
 }
 
 function appendTerminalEvent(
-  db: MarkArtLandDb,
+  db: ApprovalEventDb,
   requested: typeof approvalEvents.$inferSelect,
   status: "expired" | "invalidated",
   actor: "policy" | "system",

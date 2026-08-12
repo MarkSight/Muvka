@@ -2,6 +2,7 @@ import { serverContext } from "@/lib/server/context";
 import { upsertStoryBible } from "@/lib/server/dataObjects/narrativeCommands";
 import { requireProject } from "@/lib/server/guard";
 import { enqueueStoryBibleGenerationResult } from "@/lib/server/novelTasks";
+import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { novels, storyBible } from "@markartland/db";
 import { newId } from "@markartland/shared";
@@ -46,7 +47,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ projectId: stri
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const parsed = Body.safeParse(await req.json());
+  const parsed = Body.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
   const { db } = serverContext();

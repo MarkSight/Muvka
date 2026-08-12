@@ -83,7 +83,10 @@ export function upsertStoryboardRowBySlot(
   };
 
   if (existing) {
-    db.update(storyboards).set(values).where(eq(storyboards.id, id)).run();
+    db.update(storyboards)
+      .set(values)
+      .where(and(eq(storyboards.projectId, input.projectId), eq(storyboards.id, id)))
+      .run();
     return { id, created: false };
   }
 
@@ -110,7 +113,7 @@ export function repairStoryboardRows(db: MarkArtLandDb): {
     if (!repaired) continue;
     db.update(storyboards)
       .set({ visualPrompt: repaired, updatedAt: row.updatedAt })
-      .where(eq(storyboards.id, row.id))
+      .where(and(eq(storyboards.projectId, row.projectId), eq(storyboards.id, row.id)))
       .run();
     row.visualPrompt = repaired;
     repairedPrompts += 1;
@@ -130,7 +133,12 @@ export function repairStoryboardRows(db: MarkArtLandDb): {
     const links = db
       .select({ assetId: storyboardAssets.assetId })
       .from(storyboardAssets)
-      .where(eq(storyboardAssets.storyboardId, row.id))
+      .where(
+        and(
+          eq(storyboardAssets.projectId, row.projectId),
+          eq(storyboardAssets.storyboardId, row.id),
+        ),
+      )
       .orderBy(asc(storyboardAssets.order))
       .all();
     if (links.length === 0) continue;
@@ -149,7 +157,7 @@ export function repairStoryboardRows(db: MarkArtLandDb): {
     if (migrated === prompt) continue;
     db.update(storyboards)
       .set({ visualPrompt: migrated, updatedAt: row.updatedAt })
-      .where(eq(storyboards.id, row.id))
+      .where(and(eq(storyboards.projectId, row.projectId), eq(storyboards.id, row.id)))
       .run();
     row.visualPrompt = migrated;
     canonicalizedReferences += 1;

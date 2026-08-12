@@ -6,7 +6,12 @@ import {
   promoUploadStorageCategory,
   validatePromoAssetUpload,
 } from "@/lib/server/promoAssetUpload";
-import { storeBytes } from "@/lib/server/storage";
+import {
+  API_MUTATION_MAX_BYTES,
+  RequestBodyError,
+  readFormDataBody,
+} from "@/lib/server/requestSecurity";
+import { discardStoredFile, storeBytes } from "@/lib/server/storage";
 import { newId } from "@markartland/shared";
 import { NextResponse } from "next/server";
 
@@ -31,8 +36,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   let form: FormData;
   try {
-    form = await req.formData();
-  } catch {
+    form = await readFormDataBody(req, API_MUTATION_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof RequestBodyError && error.code === "payload_too_large") {
+      return NextResponse.json({ error: error.code }, { status: error.status });
+    }
     return NextResponse.json({ error: "invalid_multipart" }, { status: 400 });
   }
   const { db } = serverContext();
@@ -63,21 +71,28 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       promoUploadStorageCategory(type),
       legacyFile.type,
     );
-    const created = createAsset(
-      db,
-      { projectId, actor: "user", source: "api", operationId: newId("op") },
-      {
-        type,
-        name: String(form.get("name") ?? "").trim() || defaultAssetName(legacyFile),
-        description: String(form.get("description") ?? ""),
-        filePath,
-        structured: {
-          provenance: "imported",
-          originalFileName: legacyFile.name,
-          mimeType: legacyFile.type,
+    let created: ReturnType<typeof createAsset>;
+    try {
+      created = createAsset(
+        db,
+        { projectId, actor: "user", source: "api", operationId: newId("op") },
+        {
+          type,
+          name: String(form.get("name") ?? "").trim() || defaultAssetName(legacyFile),
+          description: String(form.get("description") ?? ""),
+          filePath,
+          structured: {
+            provenance: "imported",
+            originalFileName: legacyFile.name,
+            mimeType: legacyFile.type,
+          },
         },
-      },
-    );
+      );
+    } catch (error) {
+      discardStoredFile(filePath);
+      throw error;
+    }
+    if (!created.ok || created.reused) discardStoredFile(filePath);
     if (!created.ok) return NextResponse.json({ error: created.code }, { status: 400 });
     return NextResponse.json({ asset: created.value }, { status: created.reused ? 200 : 201 });
   }
@@ -132,8 +147,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           },
         },
       );
-      if (result.ok) created.push(result.value);
-      else rejected.push(rejectedFile(file, result.code));
+      if (result.ok) {
+        if (result.reused) discardStoredFile(referenceImagePath);
+        created.push(result.value);
+      } else {
+        discardStoredFile(referenceImagePath);
+        rejected.push(rejectedFile(file, result.code));
+      }
     } catch {
       rejected.push(rejectedFile(file, "storage_error"));
     }

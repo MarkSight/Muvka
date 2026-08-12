@@ -5,7 +5,15 @@ function lf(value = "") {
 }
 
 export function isManagedDocumentPath(path) {
-  const normalized = path.replaceAll("\\", "/");
+  const normalized = path.replaceAll("\\", "/").replace(/^(?:'(.+)')$/, "$1");
+  if (
+    !normalized ||
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:\//.test(normalized) ||
+    normalized.split("/").includes("..") ||
+    /[;|&$`<>\"'\r\n]/.test(normalized)
+  )
+    return false;
   return normalized === "CHANGELOG.md" || /^docs\/.+\.md$/i.test(normalized);
 }
 

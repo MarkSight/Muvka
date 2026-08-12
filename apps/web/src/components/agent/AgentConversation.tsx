@@ -58,6 +58,7 @@ import {
 export interface AgentConversationApi {
   /** Send a message as if the user typed and submitted it. */
   ask: (text: string) => void;
+  isStreaming: boolean;
 }
 
 interface UsageAnnotation {
@@ -525,11 +526,10 @@ function ChatSession({
     },
     [historyRevision, sessionId],
   );
-  useEffect(() => {
-    onReady?.({ ask });
-  }, [onReady, ask]);
-
   const streaming = localStreaming || remoteActive;
+  useEffect(() => {
+    onReady?.({ ask, isStreaming: streaming });
+  }, [onReady, ask, streaming]);
 
   // Re-attach to a turn that is still running server-side (we navigated away
   // and back, or another tab started it). The committed history is already

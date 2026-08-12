@@ -1,5 +1,6 @@
 import { changeUserPassword, currentUser, setSession, verifyPassword } from "@/lib/server/auth";
 import { emitAuthAudit } from "@/lib/server/authAudit";
+import { LOGIN_BODY_MAX_BYTES, RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -19,8 +20,11 @@ export async function PATCH(req: Request) {
 
   let raw: unknown;
   try {
-    raw = await req.json();
-  } catch {
+    raw = await readJsonBody(req, LOGIN_BODY_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof RequestBodyError) {
+      return NextResponse.json({ error: error.code }, { status: error.status });
+    }
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }
   const parsed = Body.safeParse(raw);
