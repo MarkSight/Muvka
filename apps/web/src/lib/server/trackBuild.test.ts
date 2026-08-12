@@ -22,6 +22,17 @@ function makeDb() {
   db.insert(projects)
     .values({ id: "prj_1", userId: "usr_1", name: "Project", createdAt: 1, updatedAt: 1 })
     .run();
+  db.insert(scriptEpisodes)
+    .values({
+      id: "sep_1",
+      projectId: "prj_1",
+      episode: 1,
+      name: "Episode",
+      structured: {},
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
   return db;
 }
 
@@ -80,11 +91,8 @@ describe("buildEpisodeTracks", () => {
 
   it("creates one track per storyboard row and configured promo aspect", () => {
     const db = makeDb();
-    db.insert(scriptEpisodes)
-      .values({
-        id: EP.id,
-        projectId: "prj_1",
-        episode: EP.episode,
+    db.update(scriptEpisodes)
+      .set({
         name: "Promo clip",
         structured: {
           clipBrief: {
@@ -98,9 +106,8 @@ describe("buildEpisodeTracks", () => {
             cta: "Play now",
           },
         },
-        createdAt: 1,
-        updatedAt: 1,
       })
+      .where(eq(scriptEpisodes.id, EP.id))
       .run();
     writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("promo", 5), { replace: true });
 

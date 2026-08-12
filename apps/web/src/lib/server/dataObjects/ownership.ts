@@ -260,7 +260,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     aggregate: "version_records",
     tables: ["versionSnapshots"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts",
+      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts; apps/web/src/lib/server/episodeRevisionSnapshot.ts",
     queryOwner:
       "apps/web/src/app/api/projects/[projectId]/workspaces/[kind]/versions/route.ts; apps/web/src/lib/server/episodeRevisionSerializer.ts",
     adapters: [
@@ -274,7 +274,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
   {
     aggregate: "episode_revisions",
     tables: ["episodeRevisionHeads"],
-    commandOwner: "apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts",
+    commandOwner:
+      "apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts; apps/web/src/lib/server/episodeRevisionSnapshot.ts",
     queryOwner: "apps/web/src/lib/server/episodeRevisionSerializer.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/revisions/route.ts",
