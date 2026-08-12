@@ -117,7 +117,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "productionWorkspaces",
     ],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/dataObjects/projectCommands.ts; apps/web/src/lib/server/canvasNodes.ts",
+      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/dataObjects/projectCommands.ts; apps/web/src/lib/server/canvasNodes.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts",
     queryOwner: "apps/web/src/lib/server/dataObjects/documentCommands.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/workspaces",
@@ -260,7 +260,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     aggregate: "version_records",
     tables: ["versionSnapshots"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts; apps/web/src/lib/server/episodeRevisionSnapshot.ts",
+      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts; apps/web/src/lib/server/episodeRevisionSnapshot.ts; apps/web/src/lib/server/episodeRevisionRetention.ts",
     queryOwner:
       "apps/web/src/app/api/projects/[projectId]/workspaces/[kind]/versions/route.ts; apps/web/src/lib/server/episodeRevisionSerializer.ts",
     adapters: [
