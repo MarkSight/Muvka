@@ -1,0 +1,438 @@
+import { join } from "node:path";
+import {
+  assets,
+  createDb,
+  derivedAssets,
+  projects,
+  runMigrations,
+  scriptEpisodeAssets,
+  scriptEpisodes,
+  storyboardAssets,
+  storyboards,
+  users,
+  videoTrackReferences,
+  videoTracks,
+} from "@markartland/db";
+import { eq } from "drizzle-orm";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resolveAssetReferences } from "./assetReverseLookup";
+import { deleteScriptEpisodes } from "./dataObjects/scriptEpisodeCommands";
+
+function makeDb() {
+  const db = createDb(":memory:");
+  runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
+  db.insert(users)
+    .values({ id: "usr_1", name: "User", passwordHash: "hash", locale: "en", createdAt: 1 })
+    .run();
+  db.insert(projects)
+    .values({ id: "prj_1", userId: "usr_1", name: "P1", createdAt: 1, updatedAt: 1 })
+    .run();
+  db.insert(projects)
+    .values({ id: "prj_2", userId: "usr_1", name: "P2", createdAt: 1, updatedAt: 1 })
+    .run();
+  for (const [id, episode] of [
+    ["sep_e1", 1],
+    ["sep_e2", 2],
+    ["sep_e3", 3],
+  ] as const) {
+    db.insert(scriptEpisodes)
+      .values({ id, projectId: "prj_1", episode, name: `EP${episode}`, createdAt: 1, updatedAt: 1 })
+      .run();
+  }
+  return db;
+}
+
+function insertAsset(db: ReturnType<typeof makeDb>, id: string, name: string, projectId = "prj_1") {
+  db.insert(assets)
+    .values({ id, projectId, type: "character", name, createdAt: 1, updatedAt: 1 })
+    .run();
+}
+
+function insertStoryboard(db: ReturnType<typeof makeDb>, id: string, scriptEpisodeId: string) {
+  db.insert(storyboards)
+    .values({ id, projectId: "prj_1", scriptEpisodeId, order: 1, createdAt: 1, updatedAt: 1 })
+    .run();
+}
+
+function insertTrack(db: ReturnType<typeof makeDb>, id: string, scriptEpisodeId: string) {
+  db.insert(videoTracks)
+    .values({ id, projectId: "prj_1", scriptEpisodeId, order: 1, createdAt: 1, updatedAt: 1 })
+    .run();
+}
+
+const ctx = (projectId = "prj_1") => ({
+  projectId,
+  actor: "user" as const,
+  source: "api" as const,
+  operationId: "op_1",
+});
+
+describe("resolveAssetReferences pure function", () => {
+  it("active + multi-episode reuse: groups by episode, storyboard and video_track sources both active", () => {
+    const db = makeDb();
+    insertAsset(db, "A1", "Hero");
+    insertStoryboard(db, "SB1", "sep_e1");
+    insertStoryboard(db, "SB2", "sep_e2");
+    insertTrack(db, "VT1", "sep_e1");
+    db.insert(storyboardAssets)
+      .values([
+        {
+          id: "sba_1",
+          projectId: "prj_1",
+          storyboardId: "SB1",
+          assetId: "A1",
+          assetKind: "asset",
+          order: 0,
+        },
+        {
+          id: "sba_2",
+          projectId: "prj_1",
+          storyboardId: "SB2",
+          assetId: "A1",
+          assetKind: "asset",
+          order: 1,
+        },
+      ])
+      .run();
+    db.insert(videoTrackReferences)
+      .values({
+        id: "vtr_1",
+        projectId: "prj_1",
+        videoTrackId: "VT1",
+        sourceKind: "asset",
+        sourceId: "A1",
+        role: "identity_ref",
+        order: 0,
+      })
+      .run();
+
+    const result = resolveAssetReferences(db, {
+      projectId: "prj_1",
+      assetId: "A1",
+      assetKind: "asset",
+    });
+    expect(result.found).toBe(true);
+    if (!result.found) return;
+    const byEpisode = result.byEpisode;
+    expect(byEpisode).toHaveLength(2);
+    const e1 = byEpisode.find((g) => g.scriptEpisodeId === "sep_e1");
+    const e2 = byEpisode.find((g) => g.scriptEpisodeId === "sep_e2");
+    expect(e1?.episodeNumber).toBe(1);
+    expect(e2?.episodeNumber).toBe(2);
+    expect(e1?.items.map((i) => [i.source, i.status])).toEqual([
+      ["storyboard", "active"],
+      ["video_track", "active"],
+    ]);
+    expect(e2?.items.map((i) => [i.source, i.status])).toEqual([["storyboard", "active"]]);
+  });
+
+  it("confirmed empty: asset exists but has zero references → found:true, byEpisode:[]", () => {
+    const db = makeDb();
+    insertAsset(db, "A2", "Scene");
+    const result = resolveAssetReferences(db, {
+      projectId: "prj_1",
+      assetId: "A2",
+      assetKind: "asset",
+    });
+    expect(result).toEqual({ found: true, byEpisode: [] });
+  });
+
+  it("found:false: asset id does not exist anywhere → distinct from confirmed empty", () => {
+    const db = makeDb();
+    const result = resolveAssetReferences(db, {
+      projectId: "prj_1",
+      assetId: "nope",
+      assetKind: "asset",
+    });
+    expect(result).toEqual({ found: false });
+  });
+
+  it("dangling: storyboardAssets row survives while the storyboard row is gone", () => {
+    const db = makeDb();
+    insertAsset(db, "A3", "Prop");
+    // Construct a valid join, then delete the storyboard row directly from the
+    // DB (simulating dirty data) so the join row dangles. FK enforcement is
+    // toggled off because a normal delete would be blocked by the join row.
+    insertStoryboard(db, "SB_GONE", "sep_e1");
+    db.insert(storyboardAssets)
+      .values({
+        id: "sba_dangling",
+        projectId: "prj_1",
+        storyboardId: "SB_GONE",
+        assetId: "A3",
+        assetKind: "asset",
+        order: 0,
+      })
+      .run();
+    db.run("PRAGMA foreign_keys = OFF");
+    db.delete(storyboards).where(eq(storyboards.id, "SB_GONE")).run();
+    db.run("PRAGMA foreign_keys = ON");
+
+    const result = resolveAssetReferences(db, {
+      projectId: "prj_1",
+      assetId: "A3",
+      assetKind: "asset",
+    });
+    expect(result.found).toBe(true);
+    if (!result.found) return;
+    expect(result.byEpisode).toHaveLength(1);
+    expect(result.byEpisode[0]?.items[0]).toMatchObject({
+      source: "storyboard",
+      status: "dangling",
+      scriptEpisodeId: null,
+    });
+  });
+
+  it("unlinked_episode: storyboard survives with scriptEpisodeId nulled by deleteScriptEpisodes", () => {
+    const db = makeDb();
+    insertAsset(db, "A4", "Prop");
+    insertStoryboard(db, "SB3", "sep_e3");
+    db.insert(storyboardAssets)
+      .values({
+        id: "sba_ep",
+        projectId: "prj_1",
+        storyboardId: "SB3",
+        assetId: "A4",
+        assetKind: "asset",
+        order: 0,
+      })
+      .run();
+    deleteScriptEpisodes(db, ctx(), ["sep_e3"]);
+
+    const result = resolveAssetReferences(db, {
+      projectId: "prj_1",
+      assetId: "A4",
+      assetKind: "asset",
+    });
+    expect(result.found).toBe(true);
+    if (!result.found) return;
+    expect(result.byEpisode).toHaveLength(1);
+    expect(result.byEpisode[0]?.items[0]).toMatchObject({
+      source: "storyboard",
+      status: "unlinked_episode",
+      storyboardId: "SB3",
+      scriptEpisodeId: null,
+    });
+  });
+
+  it("cross_project: join row's projectId differs from the target asset's projectId", () => {
+    const db = makeDb();
+    // A5 lives in prj_1, but a storyboardAssets row in prj_2 references it.
+    insertAsset(db, "A5", "Cross");
+    db.insert(storyboards)
+      .values({
+        id: "SB4",
+        projectId: "prj_2",
+        scriptEpisodeId: "sep_e1",
+        order: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(storyboardAssets)
+      .values({
+        id: "sba_x",
+        projectId: "prj_2",
+        storyboardId: "SB4",
+        assetId: "A5",
+        assetKind: "asset",
+        order: 0,
+      })
+      .run();
+
+    const result = resolveAssetReferences(db, {
+      projectId: "prj_1",
+      assetId: "A5",
+      assetKind: "asset",
+    });
+    expect(result.found).toBe(true);
+    if (!result.found) return;
+    const item = result.byEpisode.flatMap((g) => g.items)[0];
+    expect(item).toMatchObject({
+      source: "storyboard",
+      status: "cross_project",
+      targetProjectId: "prj_1",
+    });
+  });
+
+  it("derived_asset kind: videoTrackReferences with sourceKind=derived_asset is found", () => {
+    const db = makeDb();
+    insertAsset(db, "A1", "Hero");
+    db.insert(derivedAssets)
+      .values({
+        id: "D1",
+        projectId: "prj_1",
+        baseAssetId: "A1",
+        kind: "pose",
+        name: "正面全身",
+        createdAt: 1,
+      })
+      .run();
+    insertTrack(db, "VT2", "sep_e2");
+    db.insert(videoTrackReferences)
+      .values({
+        id: "vtr_2",
+        projectId: "prj_1",
+        videoTrackId: "VT2",
+        sourceKind: "derived_asset",
+        sourceId: "D1",
+        role: "reference_image",
+        order: 0,
+      })
+      .run();
+
+    const result = resolveAssetReferences(db, {
+      projectId: "prj_1",
+      assetId: "D1",
+      assetKind: "derived_asset",
+    });
+    expect(result.found).toBe(true);
+    if (!result.found) return;
+    const item = result.byEpisode.flatMap((g) => g.items)[0];
+    expect(item).toMatchObject({
+      source: "video_track",
+      status: "active",
+      targetKind: "derived_asset",
+      videoTrackId: "VT2",
+      scriptEpisodeId: "sep_e2",
+    });
+  });
+
+  it("episode source: scriptEpisodeAssets active link surfaces episodeNumber", () => {
+    const db = makeDb();
+    insertAsset(db, "A6", "Hero");
+    db.insert(scriptEpisodeAssets)
+      .values({
+        id: "sea_1",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_e1",
+        assetId: "A6",
+        assetKind: "asset",
+        createdAt: 1,
+      })
+      .run();
+
+    const result = resolveAssetReferences(db, {
+      projectId: "prj_1",
+      assetId: "A6",
+      assetKind: "asset",
+    });
+    expect(result.found).toBe(true);
+    if (!result.found) return;
+    const group = result.byEpisode[0];
+    expect(group).toMatchObject({ scriptEpisodeId: "sep_e1", episodeNumber: 1 });
+    expect(group?.items[0]).toMatchObject({
+      source: "episode",
+      status: "active",
+      joinId: "sea_1",
+      scriptEpisodeId: "sep_e1",
+    });
+  });
+
+  it("derived_asset kind: missing id → found:false", () => {
+    const db = makeDb();
+    const result = resolveAssetReferences(db, {
+      projectId: "prj_1",
+      assetId: "ghost_derived",
+      assetKind: "derived_asset",
+    });
+    expect(result).toEqual({ found: false });
+  });
+});
+
+const mocks = vi.hoisted(() => ({
+  requireProject: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "prj_1" })),
+  serverContext: vi.fn(() => ({ db: {} })),
+}));
+
+vi.mock("@/lib/server/guard", () => ({ requireProject: mocks.requireProject }));
+vi.mock("@/lib/server/context", () => ({ serverContext: mocks.serverContext }));
+
+import { GET } from "../../app/api/projects/[projectId]/asset-references/route";
+
+function getRequest(url: string) {
+  return new Request(`http://localhost${url}`, { method: "GET" });
+}
+
+describe("asset-references route contract", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireProject.mockResolvedValue({ id: "prj_1" });
+  });
+
+  it("404 when the project is missing", async () => {
+    mocks.requireProject.mockResolvedValue(null);
+    const response = await GET(
+      getRequest("/api/projects/prj_1/asset-references?assetId=A1&assetKind=asset"),
+      { params: Promise.resolve({ projectId: "prj_1" }) },
+    );
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ error: "not_found" });
+  });
+
+  it("400 when assetKind is invalid or assetId is missing", async () => {
+    const db = makeDb();
+    mocks.serverContext.mockReturnValue({ db });
+    for (const query of ["assetId=A1", "assetId=A1&assetKind=bogus", "assetKind=asset"]) {
+      const response = await GET(getRequest(`/api/projects/prj_1/asset-references?${query}`), {
+        params: Promise.resolve({ projectId: "prj_1" }),
+      });
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({ error: "invalid_input" });
+    }
+  });
+
+  it("200 found:true passes through byEpisode grouping", async () => {
+    const db = makeDb();
+    mocks.serverContext.mockReturnValue({ db });
+    insertAsset(db, "A1", "Hero");
+    insertStoryboard(db, "SB1", "sep_e1");
+    db.insert(storyboardAssets)
+      .values({
+        id: "sba_1",
+        projectId: "prj_1",
+        storyboardId: "SB1",
+        assetId: "A1",
+        assetKind: "asset",
+        order: 0,
+      })
+      .run();
+
+    const response = await GET(
+      getRequest("/api/projects/prj_1/asset-references?assetId=A1&assetKind=asset"),
+      { params: Promise.resolve({ projectId: "prj_1" }) },
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      found: true,
+      byEpisode: [{ scriptEpisodeId: "sep_e1", items: [{ status: "active" }] }],
+    });
+  });
+
+  it("200 found:false when the asset does not exist", async () => {
+    const db = makeDb();
+    mocks.serverContext.mockReturnValue({ db });
+    const response = await GET(
+      getRequest("/api/projects/prj_1/asset-references?assetId=ghost&assetKind=asset"),
+      { params: Promise.resolve({ projectId: "prj_1" }) },
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ found: false });
+  });
+
+  it("500 lookup_failed when the aggregation throws, never an empty list", async () => {
+    mocks.serverContext.mockReturnValue({
+      db: {
+        select: () => {
+          throw new Error("db boom");
+        },
+      },
+    });
+    const response = await GET(
+      getRequest("/api/projects/prj_1/asset-references?assetId=A1&assetKind=asset"),
+      { params: Promise.resolve({ projectId: "prj_1" }) },
+    );
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({ error: "lookup_failed" });
+  });
+});

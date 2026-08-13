@@ -70,8 +70,8 @@ import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions"
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, X } from "lucide-react";
-import { useParams } from "next/navigation";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
 
 /** What the enlarged-preview overlay shows: the media plus its prompt. */
 interface PreviewItem {
@@ -144,8 +144,17 @@ function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
  * selected before any workspace is shown.
  */
 export default function ProductionPage() {
+  return (
+    <Suspense fallback={null}>
+      <ProductionPageBody />
+    </Suspense>
+  );
+}
+
+function ProductionPageBody() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
+  const searchParams = useSearchParams();
   const [episodeId, setEpisodeId] = useState<string | null>(null);
   const [active, setActive] = useState("asset_list");
   const { confirm, dialog: revisionConfirmDialog } = useConfirm();
@@ -188,6 +197,53 @@ export default function ProductionPage() {
   useEffect(() => {
     if (!episodeId && rows.length > 0) setEpisodeId(rows[0]?.id ?? null);
   }, [rows, episodeId]);
+
+  // Deep-link target from the reverse-lookup panel: ?scriptEpisodeId=&focus=kind:id
+  // (kind ∈ storyboard | videoTrack | episode). Read-only; scrolls to and briefly
+  // highlights the referenced row once its tab has rendered.
+  const focusEpisode = searchParams.get("scriptEpisodeId");
+  const focusRaw = searchParams.get("focus");
+  useEffect(() => {
+    if (!focusEpisode || !rows.some((ep) => ep.id === focusEpisode)) return;
+    setEpisodeId(focusEpisode);
+  }, [focusEpisode, rows]);
+  const focusTarget = useMemo(() => {
+    if (!focusRaw) return null;
+    const sep = focusRaw.indexOf(":");
+    if (sep <= 0) return null;
+    const kind = focusRaw.slice(0, sep);
+    const id = focusRaw.slice(sep + 1);
+    if (kind !== "storyboard" && kind !== "videoTrack" && kind !== "episode") return null;
+    return { kind, id };
+  }, [focusRaw]);
+  useEffect(() => {
+    if (!focusTarget) return;
+    if (focusTarget.kind === "storyboard") setActive("storyboard_table");
+    else if (focusTarget.kind === "videoTrack") setActive("video_tracks");
+    else setActive("asset_list");
+  }, [focusTarget]);
+  useEffect(() => {
+    if (!focusTarget) return;
+    const id = focusTarget.id;
+    // The target row only exists once the focus tab has mounted and its data
+    // loaded, so poll for the element instead of guessing a delay.
+    let tries = 0;
+    const interval = window.setInterval(() => {
+      const el = document.querySelector<HTMLElement>(`[data-focus-id="${CSS.escape(id)}"]`);
+      if (el) {
+        window.clearInterval(interval);
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.style.boxShadow = "0 0 0 2px rgba(251, 191, 36, 0.7)";
+        el.style.transition = "box-shadow 0.25s ease";
+        window.setTimeout(() => {
+          el.style.boxShadow = "";
+        }, 2600);
+        return;
+      }
+      if (++tries >= 10) window.clearInterval(interval);
+    }, 150);
+    return () => window.clearInterval(interval);
+  }, [focusTarget]);
 
   const selected = rows.find((ep) => ep.id === episodeId);
   const pendingStoryboardTodo = workflowTodo.data?.kinds.find(
@@ -680,6 +736,7 @@ function EpisodeAssetsPanel({
             return (
               <div
                 key={asset.id}
+                data-focus-id={asset.id}
                 className="panel result-surface result-structured flex items-stretch gap-3 p-3"
               >
                 {media.kind !== "audio" && (
@@ -1186,7 +1243,7 @@ function EpisodeStoryboardTable({
                   Boolean(row.audioPath);
                 return (
                   <Fragment key={row.id}>
-                    <tr className="align-top text-zinc-300">
+                    <tr className="align-top text-zinc-300" data-focus-id={row.id}>
                       <td className="px-2 py-2">
                         <input
                           type="checkbox"
@@ -1703,7 +1760,11 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
             }));
           const keyframeDraft = keyframeDrafts[track.id] ?? persistedKeyframes;
           return (
-            <div key={track.id} className="panel result-surface result-structured flex gap-3 p-3">
+            <div
+              key={track.id}
+              data-focus-id={track.id}
+              className="panel result-surface result-structured flex gap-3 p-3"
+            >
               <input
                 type="checkbox"
                 className="mt-1 h-4 w-4 shrink-0 accent-accent"

@@ -55,19 +55,22 @@ describe("migration integrity", () => {
     expect(new Set(prefixes).size).toBe(prefixes.length);
   });
 
-  it("压平后只有一个 baseline，并登记 promo 与镜头控制迁移", () => {
-    expect(sqlFiles).toHaveLength(3);
+  it("压平后只有一个 baseline，并登记 promo、镜头控制与资产柜迁移", () => {
+    expect(sqlFiles).toHaveLength(4);
     expect(sqlFiles).toContain("0000_baseline.sql");
     expect(sqlFiles).toContain("0001_promo_pipeline.sql");
     expect(sqlFiles.some((file) => file.startsWith("0002_") && file.endsWith(".sql"))).toBe(true);
-    expect(journal.entries).toHaveLength(3);
-    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2]);
+    expect(sqlFiles.some((file) => file.startsWith("0003_") && file.endsWith(".sql"))).toBe(true);
+    expect(journal.entries).toHaveLength(4);
+    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
       "0001_promo_pipeline",
       journal.entries[2]!.tag,
+      journal.entries[3]!.tag,
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
+    expect(journal.entries[3]?.tag).toMatch(/^0003_/);
   });
 
   it("promo pipeline schema includes nullable fallback columns and one project-scoped batch table", () => {

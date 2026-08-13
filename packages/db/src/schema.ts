@@ -396,6 +396,13 @@ export const assets = sqliteTable(
       .default({}),
     /** three_view sheets keep the source sheet; null preserves legacy single assets. */
     sheetKind: text("sheet_kind"),
+    /** Cross-asset-type tag array (additive, defaults to empty). */
+    tags: text("tags", { mode: "json" }).notNull().$type<string[]>().default([]),
+    /** When true, the asset is visible in every episode's "project library" group
+     * unless explicitly linked (union semantic; does not change explicit mounts). */
+    projectDefaultVisible: integer("project_default_visible", { mode: "boolean" })
+      .notNull()
+      .default(true),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
@@ -418,6 +425,8 @@ export const derivedAssets = sqliteTable(
     generationState: text("generation_state").notNull().default("idle"),
     errorReason: text("error_reason"),
     usageScenario: text("usage_scenario").notNull().default(""),
+    /** Cross-asset-type tag array (additive, defaults to empty). */
+    tags: text("tags", { mode: "json" }).notNull().$type<string[]>().default([]),
     createdAt: integer("created_at").notNull(),
   },
   (t) => [

@@ -18,6 +18,7 @@ export type ThreeViewDerivationAsset = {
   type: string;
   sheetKind: string | null;
   referenceImagePath: string | null;
+  generatedImagePath?: string | null;
 };
 
 export function threeViewDerivationEntry(
@@ -28,6 +29,45 @@ export function threeViewDerivationEntry(
     return null;
   }
   return hasDerivedPoses ? "重新派生" : "派生定妆位";
+}
+
+export type DerivedTemplateKind = "pose" | "expression_grid" | "costume_prop_sheet";
+
+export interface DerivedTemplateState {
+  kind: DerivedTemplateKind;
+  disabled: boolean;
+  reasonKey: string | null;
+}
+
+/** Per-template enablement for the "generate derived asset" button group
+ *  (D-015 L5): pose needs a three-view character sheet with a reference image;
+ *  the two sheet templates need any reference or generated image. Disabled
+ *  templates carry a reasonKey so the UI can explain why instead of failing
+ *  after the click. */
+export function derivationTemplateStates(asset: ThreeViewDerivationAsset): DerivedTemplateState[] {
+  const hasReferenceImage = Boolean(asset.referenceImagePath ?? asset.generatedImagePath);
+  const isThreeViewSheet = asset.type === "character" && asset.sheetKind === "three_view";
+  return [
+    {
+      kind: "pose",
+      disabled: !asset.referenceImagePath || !isThreeViewSheet,
+      reasonKey: !asset.referenceImagePath
+        ? "deriveNeedsReference"
+        : !isThreeViewSheet
+          ? "deriveNeedsThreeViewSheet"
+          : null,
+    },
+    {
+      kind: "expression_grid",
+      disabled: !hasReferenceImage,
+      reasonKey: hasReferenceImage ? null : "deriveNeedsReference",
+    },
+    {
+      kind: "costume_prop_sheet",
+      disabled: !hasReferenceImage,
+      reasonKey: hasReferenceImage ? null : "deriveNeedsReference",
+    },
+  ];
 }
 
 export function threeViewReferenceHint(input: {
@@ -51,8 +91,8 @@ export function AssetDerivedRows({
   onOpenPreview,
   renderActions,
   baseAsset,
-  onDeriveThreeView,
-  derivePending,
+  onDeriveTemplate,
+  derivePendingKind,
 }: {
   projectId: string;
   derived: DerivedAssetRow[];
@@ -62,28 +102,46 @@ export function AssetDerivedRows({
   onOpenPreview: (preview: DerivedAssetPreviewItem) => void;
   renderActions?: (derived: DerivedAssetRow) => ReactNode;
   baseAsset?: ThreeViewDerivationAsset;
-  onDeriveThreeView?: () => void;
-  derivePending?: boolean;
+  onDeriveTemplate?: (kind: DerivedTemplateKind) => void;
+  derivePendingKind?: string | null;
 }) {
   const { t } = useI18n();
   const poseCount = derived.filter((row) => row.kind === "pose").length;
   const derivationLabel = baseAsset ? threeViewDerivationEntry(baseAsset, poseCount > 0) : null;
-  if (derived.length === 0 && !derivationLabel) return null;
+  const templateStates = baseAsset && onDeriveTemplate ? derivationTemplateStates(baseAsset) : null;
+  if (derived.length === 0 && !derivationLabel && !templateStates) return null;
+
+  const templateLabel: Record<DerivedTemplateKind, string> = {
+    pose: t.deriveThreeView,
+    expression_grid: t.deriveExpressionGrid,
+    costume_prop_sheet: t.deriveCostumePropSheet,
+  };
 
   return (
     <div className="border-t border-edge pt-2">
       <div className="mb-2 flex items-center gap-2">
         <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.derived}</span>
         <span className="text-[11px] text-zinc-600">{derived.length}</span>
-        {derivationLabel && onDeriveThreeView && (
-          <button
-            type="button"
-            className="btn-ghost ml-auto px-2 py-1 text-[11px]"
-            disabled={derivePending}
-            onClick={onDeriveThreeView}
-          >
-            {derivationLabel}
-          </button>
+        {templateStates && (
+          <div className="ml-auto flex items-center gap-1">
+            {templateStates.map((entry) => {
+              const reason = entry.reasonKey
+                ? (t as Record<string, string>)[entry.reasonKey]
+                : undefined;
+              return (
+                <button
+                  key={entry.kind}
+                  type="button"
+                  className="btn-ghost px-2 py-1 text-[11px]"
+                  disabled={entry.disabled || derivePendingKind != null}
+                  title={reason}
+                  onClick={() => onDeriveTemplate?.(entry.kind)}
+                >
+                  {templateLabel[entry.kind]}
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
       {baseAsset &&

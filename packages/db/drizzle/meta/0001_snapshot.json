@@ -3735,6 +3735,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "worker_owner": {
+          "name": "worker_owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "worker_heartbeat_at": {
+          "name": "worker_heartbeat_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "failure_reason": {
           "name": "failure_reason",
           "type": "text",
@@ -3765,20 +3779,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'{}'"
-        },
-        "worker_owner": {
-          "name": "worker_owner",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "worker_heartbeat_at": {
-          "name": "worker_heartbeat_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         },
         "created_at": {
           "name": "created_at",

@@ -246,6 +246,30 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
         .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
         .run(cameraHash, cameraEntry.when);
   }
+
+  // 0003 (asset cabinet): tags / projectDefaultVisible additive columns. Same
+  // idempotency rule as the promo/camera migrations — a legacy ledger that
+  // already carries these columns must not re-run the ALTERs against its own
+  // schema.
+  const assetTagsEntry = journal.entries.find((entry) => entry.idx === 3);
+  const assetTagsSchemaPresent =
+    columnExists(db, "assets", "tags") &&
+    columnExists(db, "assets", "project_default_visible") &&
+    columnExists(db, "derived_assets", "tags");
+  if (assetTagsEntry && assetTagsSchemaPresent) {
+    const assetTagsSqlPath = join(folder, `${assetTagsEntry.tag}.sql`);
+    const assetTagsHash = createHash("sha256")
+      .update(readFileSync(assetTagsSqlPath, "utf8"))
+      .digest("hex");
+    const assetTagsAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(assetTagsHash) as { hash: string } | undefined;
+    if (!assetTagsAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(assetTagsHash, assetTagsEntry.when);
+    }
+  }
 }
 
 /**

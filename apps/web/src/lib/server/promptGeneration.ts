@@ -893,14 +893,13 @@ export function resolveObjectPrompt(
         "风格 Skill 缺少该衍生资产的小节。",
       );
     const profile = imagePromptProfile(db, projectId);
-    add(
-      "target",
-      "derived_assets",
-      "required",
-      pickDerived(row),
-      ["emit", "validate"],
-      "衍生变化量",
-    );
+    const templateDefault =
+      DERIVED_TEMPLATE_DEFAULTS[row.kind as keyof typeof DERIVED_TEMPLATE_DEFAULTS];
+    const derivedFacts = {
+      ...pickDerived(row),
+      usageScenario: row.usageScenario || templateDefault || "",
+    };
+    add("target", "derived_assets", "required", derivedFacts, ["emit", "validate"], "衍生变化量");
     add(
       "base_asset",
       "assets",
@@ -921,7 +920,7 @@ export function resolveObjectPrompt(
     currentPrompt = row.prompt;
     assetType = base.type as "character" | "scene" | "prop";
     system = promptSystem(section, profile);
-    source = `基于基础资产生成衍生资产提示词。保持未声明变化的身份、材质和风格不变。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n基础资产：${stableJson(pickAsset(base))}\n衍生变化：${stableJson(pickDerived(row))}`;
+    source = `基于基础资产生成衍生资产提示词。保持未声明变化的身份、材质和风格不变。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n基础资产：${stableJson(pickAsset(base))}\n衍生变化：${stableJson(derivedFacts)}`;
   } else if (target.kind === "storyboard") {
     const row = db
       .select()
@@ -1911,6 +1910,17 @@ function clipPromptProfile(db: MarkArtLandDb, projectId: string) {
 function audioPromptProfile() {
   return { kind: "audio" as const, format: "voice_or_sfx_description" };
 }
+
+/** 三模板 kind → 默认 usageScenario 模板文案（D-011~D-015 配置项）。
+ * 一键派生创建的衍生行 usageScenario 为空时，用对应 kind 的模板指导生成变化。 */
+export const DERIVED_TEMPLATE_DEFAULTS: Record<
+  "pose" | "expression_grid" | "costume_prop_sheet",
+  string
+> = {
+  pose: "转身三视图：保持角色身份、材质与配色一致，按名称指定的身位生成全身设定图",
+  expression_grid: "表情网格：同一角色多格情绪表情变化，保持身份与造型一致，面部特写",
+  costume_prop_sheet: "服装道具表：清晰展示角色穿戴结构与随身道具细节，保持身份与配色一致",
+};
 
 function pickDerived(row: typeof derivedAssets.$inferSelect) {
   return {

@@ -14,6 +14,7 @@ const PatchBody = z.object({
   name: z.string().optional(),
   prompt: z.string().optional(),
   usageScenario: z.string().optional(),
+  tags: z.array(z.string()).optional(),
   /** re-pull the base asset's current image as this variation's reference so
    *  it re-aligns after the base was repainted */
   resyncReference: z.boolean().optional(),
