@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDb, runMigrations } from "../index.js";
 
@@ -27,11 +28,17 @@ function journal(): Journal {
   return JSON.parse(readFileSync(join(drizzleDir, "meta", "_journal.json"), "utf8")) as Journal;
 }
 
+function continuityEntry(): JournalEntry {
+  const entry = journal().entries.find((candidate) => candidate.tag.endsWith("_continuity"));
+  if (!entry) throw new Error("Continuity migration is missing from the drizzle journal");
+  return entry;
+}
+
 function previousReleaseMigrations(): string {
   const folder = mkdtempSync(join(tmpdir(), "markartland-continuity-legacy-"));
   temporaryFolders.push(folder);
   mkdirSync(join(folder, "meta"));
-  const legacyEntries = journal().entries.filter((entry) => entry.idx < 2);
+  const legacyEntries = journal().entries.filter((entry) => entry.idx < continuityEntry().idx);
   for (const entry of legacyEntries) {
     copyFileSync(join(drizzleDir, `${entry.tag}.sql`), join(folder, `${entry.tag}.sql`));
   }
@@ -43,9 +50,14 @@ function previousReleaseMigrations(): string {
 }
 
 function continuityHash(): string {
+  const entry = continuityEntry();
   return createHash("sha256")
-    .update(readFileSync(join(drizzleDir, "0002_continuity.sql"), "utf8"))
+    .update(readFileSync(join(drizzleDir, `${entry.tag}.sql`), "utf8"))
     .digest("hex");
+}
+
+function installPreviousRelease(db: ReturnType<typeof createDb>): void {
+  migrate(db, { migrationsFolder: previousReleaseMigrations() });
 }
 
 function columns(db: ReturnType<typeof createDb>, table: string) {
@@ -136,7 +148,7 @@ describe("continuity migration", () => {
 
   it("真实上一版本形状升级后保留 episode 行并补默认策略", () => {
     const db = createDb(":memory:");
-    runMigrations(db, previousReleaseMigrations());
+    installPreviousRelease(db);
     db.$client
       .prepare(
         "INSERT INTO script_episodes (id, project_id, episode, name, content, structured, extract_state, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -166,7 +178,7 @@ describe("continuity migration", () => {
 
   it("已登记旧迁移的残缺绑定表会重建 CHECK、两条 FK 与四个索引", () => {
     const db = createDb(":memory:");
-    runMigrations(db, previousReleaseMigrations());
+    installPreviousRelease(db);
     createUnconstrainedLegacyBindingTable(db);
 
     runMigrations(db, drizzleDir);
@@ -189,7 +201,7 @@ describe("continuity migration", () => {
 
   it("非法旧绑定数据使兼容修复整体回滚且不登记 continuity hash", () => {
     const db = createDb(":memory:");
-    runMigrations(db, previousReleaseMigrations());
+    installPreviousRelease(db);
     createUnconstrainedLegacyBindingTable(db);
     db.$client
       .prepare(
@@ -249,14 +261,14 @@ describe("continuity migration", () => {
     db.$client.close();
   });
 
-  it("迁移登记使用 0002 SQL 的 sha256 而不是文件名或占位值", () => {
+  it("迁移登记使用 continuity SQL 的 sha256 而不是文件名或占位值", () => {
     const db = createDb(":memory:");
     runMigrations(db, drizzleDir);
 
     expect(
       db.$client
         .prepare("SELECT hash FROM __drizzle_migrations WHERE created_at = ?")
-        .get(journal().entries.find((entry) => entry.idx === 2)?.when),
+        .get(continuityEntry().when),
     ).toEqual({ hash: continuityHash() });
     db.$client.close();
   });
