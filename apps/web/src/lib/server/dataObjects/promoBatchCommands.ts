@@ -9,6 +9,7 @@ import {
 import type { TaskCenter } from "@markartland/tasks";
 import { and, eq } from "drizzle-orm";
 import { auditOwner } from "../audit/auditOwner";
+import { admitEpisodeContinuity } from "../continuityAdmission";
 import {
   PROMO_BATCH_PHASE_STAGES,
   PROMO_CLIP_STAGES,
@@ -254,9 +255,74 @@ function taskCreationInput(
     relatedObject: task.relatedObject,
     model: task.model,
     description: task.description,
+    // Preserve the legacy batch association during recovery. New promo clip
+    // creation omits batchId in createPromoClipTask, where task identity is
+    // first established; this path only recreates an existing cancelled row.
     payload: task.payload,
     maxRetries: task.maxRetries,
   };
+}
+
+export interface PromoBatchContinuityAdmissionItem {
+  episodeId: string;
+  ready: boolean;
+  code: string | null;
+  admission: ReturnType<typeof admitEpisodeContinuity>;
+}
+
+export interface PromoBatchContinuityAdmission {
+  ready: boolean;
+  items: PromoBatchContinuityAdmissionItem[];
+}
+
+function episodeIdsFromParams(params: PromoBatchParams): string[] {
+  const value = params.episodeIds;
+  if (!Array.isArray(value)) return [];
+  return [
+    ...new Set(
+      value.flatMap((episodeId) =>
+        typeof episodeId === "string" && episodeId.trim() ? [episodeId.trim()] : [],
+      ),
+    ),
+  ];
+}
+
+function taskEpisodeId(task: PromoBatchTask): string | null {
+  const value = taskPayload(task).scriptEpisodeId;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/**
+ * Batch adapter for the sole continuity admission owner. Every episode is
+ * evaluated even after one denial so callers retain deterministic per-item
+ * evidence instead of collapsing the batch to the first failure.
+ */
+export function admitPromoBatchContinuity(
+  db: MarkArtLandDb,
+  projectId: string,
+  episodeIds: readonly string[],
+  confirmed = false,
+): PromoBatchContinuityAdmission {
+  const items = [...new Set(episodeIds.map((episodeId) => episodeId.trim()).filter(Boolean))].map(
+    (episodeId): PromoBatchContinuityAdmissionItem => {
+      const admission = admitEpisodeContinuity(db, { projectId, episodeId, confirmed });
+      const ready = admission.ok && admission.value.decision === "ready";
+      const code = admission.ok
+        ? ready
+          ? null
+          : (admission.value.errorCode ?? "continuity_unavailable")
+        : admission.code;
+      return { episodeId, ready, code, admission };
+    },
+  );
+  return { ready: items.every((item) => item.ready), items };
+}
+
+function continuityFailure(admission: PromoBatchContinuityAdmission): DomainResult<never> {
+  const firstDenied = admission.items.find((item) => !item.ready);
+  return domainFailure("operation_failed", firstDenied?.code ?? "continuity_unavailable", {
+    details: { admissions: admission.items },
+  });
 }
 
 function emptyMetricValues(): PromoOutcomeMetricValues {
@@ -455,10 +521,17 @@ function traceWrite(
 export function createPromoBatchRun(
   db: MarkArtLandDb,
   context: OperationContext,
-  input: { id?: string; name?: string; params: PromoBatchParams },
+  input: { id?: string; name?: string; params: PromoBatchParams; confirmed?: boolean },
 ): DomainResult<typeof promoBatchRuns.$inferSelect> {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const continuity = admitPromoBatchContinuity(
+    db,
+    projectId,
+    episodeIdsFromParams(input.params),
+    input.confirmed === true,
+  );
+  if (!continuity.ready) return continuityFailure(continuity);
   const id = input.id ?? newId("batch");
   if (
     db.select({ id: promoBatchRuns.id }).from(promoBatchRuns).where(eq(promoBatchRuns.id, id)).get()
@@ -623,6 +696,7 @@ export function resumeBatch(
   context: OperationContext,
   batchId: string,
   taskCenter?: PromoBatchTaskCenter,
+  options: { confirmed?: boolean } = {},
 ): DomainResult<typeof promoBatchRuns.$inferSelect> {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
@@ -640,11 +714,35 @@ export function resumeBatch(
   }
 
   const templates = taskCenter ? resumeTemplates(batchTasks(taskCenter, projectId, batchId)) : [];
+  const episodeIds = [
+    ...episodeIdsFromParams(current.params as PromoBatchParams),
+    ...templates.flatMap((template) => {
+      const episodeId = taskEpisodeId(template);
+      return episodeId ? [episodeId] : [];
+    }),
+  ];
+  const continuity = admitPromoBatchContinuity(
+    db,
+    projectId,
+    episodeIds,
+    options.confirmed === true,
+  );
+  if (!continuity.ready) return continuityFailure(continuity);
   db.update(promoBatchRuns)
     .set({ stopRequested: false, state: "pending", updatedAt: now() })
     .where(and(eq(promoBatchRuns.projectId, projectId), eq(promoBatchRuns.id, batchId)))
     .run();
   for (const template of templates) {
+    const episodeId = taskEpisodeId(template);
+    if (episodeId) {
+      const recreateAdmission = admitPromoBatchContinuity(
+        db,
+        projectId,
+        [episodeId],
+        options.confirmed === true,
+      );
+      if (!recreateAdmission.ready) continue;
+    }
     taskCenter?.createOrReuseActive(taskCreationInput(template));
   }
 

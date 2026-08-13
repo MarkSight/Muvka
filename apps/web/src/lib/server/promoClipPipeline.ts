@@ -1,5 +1,7 @@
+import type { MarkArtLandDb } from "@markartland/db";
 import { ClipBriefSchema } from "@markartland/shared";
 import type { CreateTaskResult, TaskCenter } from "@markartland/tasks";
+import { admitEpisodeContinuity } from "./continuityAdmission";
 import { buildPromoHookSwapFfmpegArgs } from "./ffmpeg";
 import {
   type LocalEndpointKind,
@@ -80,6 +82,31 @@ export interface PromoClipTaskCreationInput {
   description?: string;
   maxRetries?: number;
   sourceTaskId?: string;
+  continuity?: PromoContinuityContext;
+}
+
+export interface PromoContinuityContext {
+  db: MarkArtLandDb;
+  episodeId: string;
+  confirmed?: boolean;
+}
+
+function continuityDenial(
+  projectId: string,
+  continuity: PromoContinuityContext | undefined,
+): string | null {
+  if (!continuity) return null;
+  const episodeId = continuity.episodeId.trim();
+  if (!episodeId) return "continuity_unavailable";
+  const admission = admitEpisodeContinuity(continuity.db, {
+    projectId,
+    episodeId,
+    confirmed: continuity.confirmed === true,
+  });
+  if (!admission.ok) return admission.code;
+  return admission.value.decision === "ready"
+    ? null
+    : (admission.value.errorCode ?? "continuity_unavailable");
 }
 
 export const PROMO_CLIP_SERIAL_KIND = "promo_clip_target";
@@ -240,6 +267,11 @@ export function createPromoClipTask(
   input: PromoClipTaskCreationInput,
 ): CreateTaskResult {
   const plan = PROMO_CLIP_STAGE_TASKS[input.stage];
+  if (input.stage === "video") {
+    if (!input.continuity) throw new Error("continuity_unavailable");
+    const denial = continuityDenial(input.projectId, input.continuity);
+    if (denial) throw new Error(denial);
+  }
   return taskCenter.createOrReuseActive({
     projectId: input.projectId,
     type: input.type,
@@ -299,6 +331,8 @@ export function createPromoClipPipeline(input: {
   maxRetries?: number;
   /** Delegates the actual retry transition to TaskCenter.retry. */
   retryTask?: (taskId: string) => PromoClipRetriedTask | null;
+  /** Episode-linked callers recheck the same admission owner at start and video enqueue. */
+  continuity?: PromoContinuityContext;
 }): PromoClipPipeline {
   const maxRetries = Number.isFinite(input.maxRetries)
     ? Math.max(0, Math.floor(input.maxRetries ?? 2))
@@ -323,6 +357,10 @@ export function createPromoClipPipeline(input: {
   const enqueue = (stage: PromoClipWorkStage, sourceTaskId?: string): PromoClipPipelineState => {
     const plan = PROMO_CLIP_STAGE_TASKS[stage];
     try {
+      if (stage === "video") {
+        const denial = continuityDenial(input.projectId, input.continuity);
+        if (denial) return block(denial);
+      }
       const created = input.createTask({
         projectId: input.projectId,
         clipId: input.clipId,
@@ -355,6 +393,8 @@ export function createPromoClipPipeline(input: {
     tasks,
     start: () => {
       if (state.stage !== "briefed" || state.activeTaskId) return state;
+      const denial = continuityDenial(input.projectId, input.continuity);
+      if (denial) return block(denial);
       const brief = ClipBriefSchema.safeParse(input.brief);
       if (!brief.success) {
         return block(brief.error.issues[0]?.message ?? "clip_brief_invalid");
@@ -668,6 +708,8 @@ const PROMO_BATCH_STAGE_TASKS: Record<PromoBatchStage, PromoBatchStageTaskPlan> 
 
 export interface PromoBatchClipInput {
   clipId: string;
+  episodeId?: string;
+  confirmed?: boolean;
 }
 
 export interface PromoBatchTaskDescriptor {
@@ -764,6 +806,9 @@ function promoBatchEndpoint(tasks: readonly PromoBatchTask[]): LocalEndpointKind
  */
 export function createPromoBatchPipeline(input: {
   clips: readonly PromoBatchClipInput[];
+  projectId?: string;
+  continuityDb?: MarkArtLandDb;
+  confirmed?: boolean;
   providerFor?: (task: PromoBatchTaskDescriptor) => PromoBatchTaskBinding;
   runTask: (task: PromoBatchTask) => Promise<void> | void;
   maxRetries?: number;
@@ -789,11 +834,24 @@ export function createPromoBatchPipeline(input: {
     ),
   };
   const tasks: PromoBatchTask[] = [];
+  const clipsById = new Map(input.clips.map((clip) => [clip.clipId.trim(), clip]));
   let runPromise: Promise<PromoBatchPipelineResult> | null = null;
   const clipState = (clipId: string): PromoBatchClipState => {
     const clip = state.clips[clipId];
     if (!clip) throw new Error(`promo_batch_clip_state_missing:${clipId}`);
     return clip;
+  };
+
+  const admitClip = (clipId: string): string | null => {
+    const clip = clipsById.get(clipId);
+    const episodeId = clip?.episodeId?.trim();
+    if (!episodeId) return null;
+    if (!input.continuityDb || !input.projectId?.trim()) return "continuity_unavailable";
+    return continuityDenial(input.projectId, {
+      db: input.continuityDb,
+      episodeId,
+      confirmed: clip?.confirmed ?? input.confirmed,
+    });
   };
 
   const runPhase = async (phase: PromoBatchPhase, eligibleClipIds: readonly string[]) => {
@@ -814,6 +872,17 @@ export function createPromoBatchPipeline(input: {
           clipState(currentClipId)[phase] = "running";
         }
         if (!currentClipSucceeded) continue;
+
+        if (entry.task.phase === "phase2" && entry.task.stage === "ai_video") {
+          const denial = admitClip(entry.clipId);
+          if (denial) {
+            currentClipSucceeded = false;
+            const deniedClip = clipState(entry.clipId);
+            deniedClip.phase2 = "blocked";
+            deniedClip.blockedReason = denial;
+            continue;
+          }
+        }
 
         tasks.push(entry.task);
         try {
@@ -856,8 +925,19 @@ export function createPromoBatchPipeline(input: {
   };
 
   const runInternal = async (): Promise<PromoBatchPipelineResult> => {
+    for (const clipId of clipIds) {
+      const denial = admitClip(clipId);
+      if (!denial) continue;
+      const deniedClip = clipState(clipId);
+      deniedClip.phase1 = "blocked";
+      deniedClip.phase2 = "blocked";
+      deniedClip.blockedReason = denial;
+    }
     state.phase = "phase1";
-    await runPhase("phase1", clipIds);
+    await runPhase(
+      "phase1",
+      clipIds.filter((clipId) => clipState(clipId).phase1 !== "blocked"),
+    );
 
     state.phase = "barrier";
     const phase2ClipIds = clipIds.filter((clipId) => clipState(clipId).phase1 === "completed");

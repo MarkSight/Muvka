@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createDb, runMigrations } from "@markartland/db";
+import { createDb, projects, runMigrations, scriptEpisodes, users } from "@markartland/db";
 import { TaskCenter } from "@markartland/tasks";
 import { describe, expect, it } from "vitest";
 import {
@@ -34,6 +34,35 @@ const validClipBrief = {
   gameplayProofProvenance: "imported",
 } as const;
 
+function makeContinuityDb() {
+  const db = createDb(":memory:");
+  runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
+  db.insert(users)
+    .values({ id: "user_1", name: "User", passwordHash: "x", locale: "en", createdAt: 1 })
+    .run();
+  db.insert(projects)
+    .values({
+      id: "project_1",
+      userId: "user_1",
+      name: "Promo",
+      projectType: "game_promo",
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  db.insert(scriptEpisodes)
+    .values({
+      id: "episode_ready",
+      projectId: "project_1",
+      episode: 1,
+      continuityEnforcement: "off",
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  return db;
+}
+
 function advanceToVideo(pipeline: ReturnType<typeof createPromoClipPipeline>) {
   pipeline.start();
   while (pipeline.state.stage !== "video") {
@@ -44,20 +73,50 @@ function advanceToVideo(pipeline: ReturnType<typeof createPromoClipPipeline>) {
 }
 
 describe("promo clip pipeline state machine", () => {
+  it("rechecks continuity at start and immediately before the video stage", () => {
+    const db = makeContinuityDb();
+    const created: string[] = [];
+    const pipeline = createPromoClipPipeline({
+      projectId: "project_1",
+      clipId: "clip_continuity",
+      brief: validClipBrief,
+      continuity: { db, episodeId: "episode_ready" },
+      createTask: (input) => {
+        created.push(input.stage);
+        return { id: `task_${input.stage}` };
+      },
+    });
+
+    pipeline.start();
+    while (pipeline.state.stage !== "track_prompt") {
+      const taskId = pipeline.state.activeTaskId;
+      if (!taskId) throw new Error("expected active promo task");
+      pipeline.onTaskSucceeded(taskId);
+    }
+    db.delete(scriptEpisodes).run();
+    pipeline.onTaskSucceeded(pipeline.state.activeTaskId ?? "");
+
+    expect(pipeline.state).toMatchObject({
+      stage: "blocked",
+      blockedReason: "continuity_unavailable",
+    });
+    expect(created).not.toContain("video");
+  });
+
   it("reuses one active task when two batches select the same media target", () => {
-    const db = createDb(":memory:");
-    runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
+    const db = makeContinuityDb();
     const policy = buildPoolPolicy(db);
     const taskCenter = new TaskCenter(db, { policy });
     const target = {
       projectId: "project_1",
       clipId: "clip_1",
-      scriptEpisodeId: "episode_1",
+      scriptEpisodeId: "episode_ready",
       aspectRatio: "16:9" as const,
       storyboardRowId: "storyboard_row_1",
       stage: "video" as const,
       type: "video_generation" as const,
       model: "video-model",
+      continuity: { db, episodeId: "episode_ready" },
     };
 
     const first = createPromoClipTask(taskCenter, { ...target, batchId: "batch_a" });
@@ -68,7 +127,7 @@ describe("promo clip pipeline state machine", () => {
     expect(second.task.id).toBe(first.task.id);
     expect(taskCenter.list("project_1", ["pending", "running"])).toHaveLength(1);
     expect(policy.serialKey?.(first.task)).toBe(
-      "media:video:project_1:promo_clip_target:episode_1:16:9:storyboard_row_1",
+      "media:video:project_1:promo_clip_target:episode_ready:16:9:storyboard_row_1",
     );
   });
 
@@ -394,6 +453,33 @@ describe("promo hook-swap independent generation", () => {
 });
 
 describe("promo two-phase batch pipeline", () => {
+  it("keeps healthy clips running when continuity denies another clip", async () => {
+    const db = makeContinuityDb();
+    const started: string[] = [];
+    const pipeline = createPromoBatchPipeline({
+      projectId: "project_1",
+      continuityDb: db,
+      clips: [
+        { clipId: "healthy", episodeId: "episode_ready" },
+        { clipId: "blocked", episodeId: "episode_missing" },
+      ],
+      runTask: (task) => {
+        started.push(task.clipId);
+      },
+    });
+
+    const result = await pipeline.run();
+
+    expect(result.clips.healthy).toMatchObject({ phase1: "completed", phase2: "completed" });
+    expect(result.clips.blocked).toMatchObject({
+      phase1: "blocked",
+      phase2: "blocked",
+      blockedReason: "continuity_unavailable",
+    });
+    expect(started).toContain("healthy");
+    expect(started).not.toContain("blocked");
+  });
+
   it("相1未全批完成时不启动相2，远端任务仍按相序执行", async () => {
     const started: Array<{ clipId: string; phase: string; stage: string }> = [];
     let releaseFirstPrompt!: () => void;

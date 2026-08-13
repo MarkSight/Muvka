@@ -5,6 +5,7 @@ import {
   projects,
   promoBatchRuns,
   runMigrations,
+  scriptEpisodes,
   tasks,
   users,
 } from "@markartland/db";
@@ -200,6 +201,60 @@ const context: OperationContext = {
 };
 
 describe("promo batch commands", () => {
+  it("fails start and resume closed while retaining per-episode admission evidence", () => {
+    const db = makeDb();
+
+    const deniedStart = createPromoBatchRun(db, context, {
+      id: "batch_missing",
+      params: { episodeIds: ["episode_missing", "episode_other"] },
+    });
+    expect(deniedStart).toMatchObject({
+      ok: false,
+      code: "operation_failed",
+      message: "continuity_unavailable",
+      details: {
+        admissions: [
+          { episodeId: "episode_missing", ready: false, code: "continuity_unavailable" },
+          { episodeId: "episode_other", ready: false, code: "continuity_unavailable" },
+        ],
+      },
+    });
+    expect(db.select().from(promoBatchRuns).all()).toEqual([]);
+
+    db.insert(scriptEpisodes)
+      .values({
+        id: "episode_ready",
+        projectId: "p",
+        episode: 1,
+        continuityEnforcement: "off",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    expect(
+      createPromoBatchRun(db, context, {
+        id: "batch_resume",
+        params: { episodeIds: ["episode_ready"] },
+      }),
+    ).toMatchObject({ ok: true });
+    stopBatch(db, context, "batch_resume");
+    db.delete(scriptEpisodes).run();
+
+    const deniedResume = resumeBatch(db, context, "batch_resume");
+    expect(deniedResume).toMatchObject({
+      ok: false,
+      message: "continuity_unavailable",
+      details: { admissions: [{ episodeId: "episode_ready", ready: false }] },
+    });
+    expect(
+      db
+        .select()
+        .from(promoBatchRuns)
+        .all()
+        .find((batch) => batch.id === "batch_resume"),
+    ).toMatchObject({ state: "stopping", stopRequested: true });
+  });
+
   it("creates an immutable params snapshot and emits an audit event", () => {
     const db = makeDb();
     const trace = auditOwner.openTrace({ kind: "task", projectId: "p" });
