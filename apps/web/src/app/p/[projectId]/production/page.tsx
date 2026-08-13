@@ -11,6 +11,7 @@ import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGen
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { EpisodeSelect } from "@/components/EpisodeSelect";
 import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
+import type { GenerationBarModelOption, GenerationCapabilities } from "@/components/GenerationBar";
 import { KeyframeEditor, type KeyframeValue } from "@/components/KeyframeEditor";
 import { LipsyncEntry } from "@/components/LipsyncEntry";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
@@ -21,6 +22,7 @@ import {
   useProjectRatio,
 } from "@/components/MediaPreview";
 import { MotionRegionBrush } from "@/components/MotionRegionBrush";
+import { PromptEnhancePanel } from "@/components/PromptEnhancePanel";
 import { RoughCutPreviewPanel } from "@/components/RoughCutPreviewPanel";
 import { SafeZoneOverlay } from "@/components/SafeZoneOverlay";
 import { ShotAudioPanel } from "@/components/ShotAudioPanel";
@@ -1436,6 +1438,30 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const invalidate = invalidateQuery(queryClient, ["episode-tracks", projectId, episodeId]);
 
+  // E06: declared capabilities (negative prompt / translation / reference
+  // strength) + the video model list for the enhance-on generation bar. `id` is
+  // only used for kind validation on the route; a stable placeholder is fine.
+  const capabilitiesQ = useQuery({
+    queryKey: ["generation-capabilities", projectId, "video_track"],
+    queryFn: () =>
+      api<
+        GenerationCapabilities & {
+          videoModels: GenerationBarModelOption[];
+        }
+      >(`/api/projects/${projectId}/generation-capabilities?kind=video_track&id=episode`),
+    staleTime: 60_000,
+  });
+  const [enhancedTrackId, setEnhancedTrackId] = useState<string | null>(null);
+  const commitPrompt = useMutation({
+    mutationFn: (input: { trackId: string; text: string }) =>
+      api(`/api/projects/${projectId}/tracks/${input.trackId}`, {
+        method: "PATCH",
+        json: { prompt: input.text },
+      }),
+    onSuccess: () => invalidate(),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+
   const generatePrompt = useMutation({
     mutationFn: (trackIds: string[]) =>
       trackIds.length === 1
@@ -1726,6 +1752,17 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     {promptState.busy && <Loader2 size={12} className="animate-spin" />}
                     {promptState.label}
                   </button>
+                  {track.prompt && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() =>
+                        setEnhancedTrackId(enhancedTrackId === track.id ? null : track.id)
+                      }
+                    >
+                      {t.genBarEnhanceLabel}
+                    </button>
+                  )}
                   {videoStale && (
                     <span className="text-xs text-amber-400" title={t.sourceImageUpdated}>
                       {t.sourceImageUpdated}
@@ -1751,6 +1788,20 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     </span>
                     <AssetMentionText text={track.prompt} catalog={assetCatalog} />
                   </p>
+                )}
+                {enhancedTrackId === track.id && track.prompt && (
+                  <PromptEnhancePanel
+                    projectId={projectId}
+                    target={{ kind: "video_track", id: track.id }}
+                    value={track.prompt}
+                    models={capabilitiesQ.data?.videoModels ?? []}
+                    defaultModelRef={track.model ?? capabilitiesQ.data?.videoModels?.[0]?.ref ?? ""}
+                    capabilities={capabilitiesQ.data ?? null}
+                    commitPrompt={async (text) => {
+                      await commitPrompt.mutateAsync({ trackId: track.id, text });
+                    }}
+                    invalidateKeys={[["episode-tracks", projectId, episodeId]]}
+                  />
                 )}
                 <TrackReferenceMentionChips
                   refs={refsByTrack.get(track.id) ?? []}

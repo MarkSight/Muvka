@@ -427,6 +427,8 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "seedance_2",
         maxReferenceImages: 1,
         supportsAudio: true,
+        // D-016: Seedance 2.0 accepts negative_prompt via Ark (seedance_ark transport forwards it).
+        supportsNegativePrompt: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12],
         resolutions: ["480p", "720p"],
       },
@@ -437,6 +439,8 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "first_frame",
         maxReferenceImages: 1,
         supportsAudio: true,
+        // D-016: Seedance 1.5 Pro accepts negative_prompt via Ark (seedance_ark transport forwards it).
+        supportsNegativePrompt: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12],
         resolutions: ["480p", "720p", "1080p"],
       },
@@ -518,6 +522,8 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "first_frame",
         maxReferenceImages: 2,
         supportsAudio: true,
+        // D-016: Vidu API accepts negative_prompt (vidu_video transport forwards it).
+        supportsNegativePrompt: true,
         durations: [2, 4, 5, 6, 8, 10],
         resolutions: ["540p", "720p", "1080p"],
       },
@@ -528,6 +534,8 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "first_frame",
         maxReferenceImages: 2,
         supportsAudio: true,
+        // D-016: Vidu API accepts negative_prompt (vidu_video transport forwards it).
+        supportsNegativePrompt: true,
         durations: [2, 4, 5, 6, 8, 10],
         resolutions: ["540p", "720p", "1080p"],
       },
@@ -560,6 +568,8 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "first_frame",
         maxReferenceImages: 2,
         supportsAudio: false,
+        // D-016: Wan 2.x DashScope accepts negative_prompt (dashscope_video transport forwards it).
+        supportsNegativePrompt: true,
         durations: [5],
         resolutions: ["480P", "720P", "1080P"],
       },
@@ -570,6 +580,8 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "multi_reference",
         maxReferenceImages: 0,
         supportsAudio: false,
+        // D-016: Wan 2.x DashScope accepts negative_prompt (dashscope_video transport forwards it).
+        supportsNegativePrompt: true,
         durations: [5],
         resolutions: ["480P", "720P", "1080P"],
       },

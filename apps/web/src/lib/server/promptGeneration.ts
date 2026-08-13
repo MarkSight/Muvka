@@ -41,6 +41,7 @@ import { updateAsset, updateDerivedAsset } from "./dataObjects/assetCommands";
 import { defaultModelRefForKind } from "./defaultModels";
 import { buildTextFallbackCard } from "./featureCards";
 import { assertPromptPrerequisites } from "./flowGuardConfig";
+import { generationStream } from "./generationStream";
 import { buildRecordingLlmClient, resolveTextLlm } from "./llm";
 import { type ResolvedSkillRoute, SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
@@ -450,6 +451,8 @@ export function enqueueObjectPromptGeneration(
       expectedPromptFingerprint: expected,
       dependencyFingerprint: resolved.manifest.fingerprint,
       dependencyManifest: resolved.manifest,
+      reviewMode: input.reviewMode,
+      translateTo: input.translateTo,
     },
   });
   promptTrace({
@@ -502,7 +505,7 @@ export function autoEnqueueObjectPrompt(
 export async function runObjectPromptGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
-  buildVideoPrompt: (task: TaskRow, resolved: ResolvedPrompt) => Promise<void>,
+  buildVideoPrompt: (task: TaskRow, resolved: ResolvedPrompt) => Promise<string | undefined>,
 ): Promise<void> {
   const target = parseTaskTarget(task);
   promptTrace({
@@ -527,7 +530,11 @@ export async function runObjectPromptGeneration(
     typeof task.payload.dependencyFingerprint === "string"
       ? task.payload.dependencyFingerprint
       : undefined;
-  const before = resolveObjectPrompt(db, task.projectId, target, task.model);
+  const translateTo =
+    task.payload.translateTo === "en" || task.payload.translateTo === "zh"
+      ? task.payload.translateTo
+      : null;
+  const before = resolveObjectPrompt(db, task.projectId, target, task.model, translateTo);
   assertPromptPrerequisites(before);
   assertManifestClosed(before.manifest);
   // The ONE thing we must not clobber: a prompt independently AUTHORED for this
@@ -540,7 +547,19 @@ export async function runObjectPromptGeneration(
   }
 
   if (target.kind === "video_track") {
-    await buildVideoPrompt(task, before);
+    const formatted = await buildVideoPrompt(task, before);
+    if (task.payload.reviewMode === true) {
+      streamPromptCandidate(task, target, formatted ?? "");
+      promptTrace({
+        operationId: task.id,
+        operation: "save",
+        projectId: task.projectId,
+        target,
+        decision: "review_candidate_streamed",
+        dependencyFingerprint,
+      });
+      return;
+    }
     const after = resolveObjectPrompt(db, task.projectId, target, task.model);
     if (!after.currentPrompt.trim()) {
       throw new PromptGenerationError("prompt_empty_response", "生成器没有返回有效提示词。");
@@ -615,6 +634,22 @@ export async function runObjectPromptGeneration(
     });
   }
 
+  // D-005/D-006: reviewMode delivers the candidate to the generation stream and
+  // performs zero DB writes — the caller diffs it and only writes back through
+  // the existing manual-edit PATCH owner after explicit acceptance.
+  if (task.payload.reviewMode === true) {
+    streamPromptCandidate(task, target, output);
+    promptTrace({
+      operationId: task.id,
+      operation: "save",
+      projectId: task.projectId,
+      target,
+      decision: "review_candidate_streamed",
+      dependencyFingerprint,
+    });
+    return;
+  }
+
   db.transaction((tx) => {
     const transactionDb = tx as unknown as MarkArtLandDb;
     const latest = resolveObjectPrompt(transactionDb, task.projectId, target, task.model);
@@ -671,6 +706,7 @@ export function resolveObjectPrompt(
   projectId: string,
   target: Target,
   authoringModel?: string | null,
+  translateTo?: "en" | "zh" | null,
 ): ResolvedPrompt {
   const project = db
     .select()
@@ -1401,11 +1437,18 @@ export function resolveObjectPrompt(
   }
 
   const manifest = finalizeManifest(target, nodes, receipts);
+  // D-023: a translation preview appends a rewrite instruction to the assembled
+  // system prompt so the same /prompts/generate path yields the translated
+  // candidate — no second generation mechanism.
+  const systemText =
+    translateTo && system
+      ? `${system}\n\n请将输出改写为${translateTo === "en" ? "英文" : "中文"}，保持语义、结构与风格不变。`
+      : system;
   return {
     target,
     currentPrompt,
     manifest,
-    system,
+    system: systemText,
     source,
     referenceMap,
     assetType,
@@ -1679,6 +1722,14 @@ function compileStoryboardPromptOutput(resolved: ResolvedPrompt, modelOutput: st
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+/** Push a reviewMode candidate onto the project's generation stream. */
+function streamPromptCandidate(task: TaskRow, target: Target, text: string): void {
+  const key = `prompt_review:${target.kind}:${target.id}`;
+  generationStream.begin(task.projectId, key);
+  generationStream.appendText(task.projectId, key, text);
+  generationStream.finish(task.projectId, key);
 }
 
 function writePrompt(db: MarkArtLandDb, projectId: string, target: Target, prompt: string) {

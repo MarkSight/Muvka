@@ -23,6 +23,8 @@ export * from "./storyboardRowInput.js";
 export * from "./assetMentions.js";
 export * from "./projectChanges.js";
 export * from "./promptAuthoring.js";
+export * from "./promptSlots.js";
+export * from "./negativePromptSegment.js";
 export * from "./scenario.js";
 export * from "./skillRoute.js";
 export * from "./workflowObject.js";

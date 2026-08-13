@@ -62,6 +62,7 @@ import {
   type VideoPromptFormat,
   newId,
   now,
+  splitNegativeSegment,
   taskCapability,
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
@@ -299,9 +300,9 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
   // type — use `enqueueObjectPromptGeneration` so the dependency closure,
   // fingerprint overwrite protection and enabled-skill checks apply (the
   // promptEntryPolicy tripwire enforces the route no longer creates it).
-  registerAuditedWorker(taskCenter, "video_prompt_generation", (task) =>
-    runVideoPromptGeneration(db, task),
-  );
+  registerAuditedWorker(taskCenter, "video_prompt_generation", async (task) => {
+    await runVideoPromptGeneration(db, task);
+  });
   registerAuditedWorker(taskCenter, "voice_binding", (task) => runVoiceBinding(db, task));
   registerAuditedWorker(taskCenter, "tts_generation", (task, signal) =>
     runTtsGeneration(db, task, signal),
@@ -2199,10 +2200,20 @@ async function dispatchVendorVideo(
   const firstFrame = values[0] ? await imageToInlineUrl(values[0]) : undefined;
   const lastFrame = lastValue ? await imageToInlineUrl(lastValue) : undefined;
 
+  // D-020: a negative prompt embedded in the free-text field (joinNegativeSegment)
+  // is split back out here so the sent prompt stays clean. The embedded value
+  // takes precedence over the envelope's negative template.
+  const { main: promptText, negative: embeddedNegative } = splitNegativeSegment(
+    intent.content.text,
+  );
+  const negativeText = embeddedNegative || intent.content.negative;
+
   const params: VideoJobParams = {
     modelName: resolved.modelName,
-    prompt: intent.content.text,
-    ...(intent.content.negative ? { negativePrompt: intent.content.negative } : {}),
+    prompt: promptText,
+    // D-018: forward the negative prompt only when the model actually declares
+    // the capability — otherwise the user's input would be silently dropped.
+    ...(model.supportsNegativePrompt && negativeText ? { negativePrompt: negativeText } : {}),
     firstFrame,
     lastFrame,
     durationSec: intent.durationSec ?? model.durations[0] ?? 5,
@@ -2850,7 +2861,7 @@ async function runVideoPromptGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
   videoAspectInstruction?: string | null,
-): Promise<void> {
+): Promise<string | undefined> {
   const trackId = task.relatedObject?.id;
   if (!trackId) throw new Error("Task has no related video track");
   const track = db
@@ -2859,34 +2870,42 @@ async function runVideoPromptGeneration(
     .where(and(eq(videoTracks.projectId, task.projectId), eq(videoTracks.id, trackId)))
     .get();
   if (!track) throw new Error(`Video track not found: ${trackId}`);
+  const reviewMode = task.payload.reviewMode === true;
 
   // Building the prompt makes the track busy; the enqueueing route sets
   // "queued", so clear the state back to "idle" once the prompt is ready (or
   // "failed" on error) — otherwise the track would stay busy forever and the
-  // video-generation step could never start.
-  transitionTrackGeneration(
-    db,
-    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-    trackId,
-    "start",
-  );
+  // video-generation step could never start. reviewMode touches no track state.
+  if (!reviewMode) {
+    transitionTrackGeneration(
+      db,
+      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+      trackId,
+      "start",
+    );
+  }
   try {
-    await buildTrackVideoPrompt(db, task, track, videoAspectInstruction);
-    transitionTrackGeneration(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      trackId,
-      "interrupt",
-      { failureReason: null },
-    );
+    const prompt = await buildTrackVideoPrompt(db, task, track, videoAspectInstruction);
+    if (!reviewMode) {
+      transitionTrackGeneration(
+        db,
+        { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+        trackId,
+        "interrupt",
+        { failureReason: null },
+      );
+    }
+    return prompt;
   } catch (err) {
-    transitionTrackGeneration(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      trackId,
-      "fail",
-      { failureReason: err instanceof Error ? err.message : String(err) },
-    );
+    if (!reviewMode) {
+      transitionTrackGeneration(
+        db,
+        { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+        trackId,
+        "fail",
+        { failureReason: err instanceof Error ? err.message : String(err) },
+      );
+    }
     throw err;
   }
 }
@@ -2970,8 +2989,12 @@ async function buildTrackVideoPrompt(
   task: TaskRow,
   track: typeof videoTracks.$inferSelect,
   videoAspectInstruction?: string | null,
-): Promise<void> {
+): Promise<string | undefined> {
   const trackId = track.id;
+  // D-005: in reviewMode the formatter is read-only — compute the canonical
+  // prompt, skip the track/reference writes, and hand the text to the caller
+  // for the generation stream instead.
+  const reviewMode = task.payload.reviewMode === true;
 
   // A track aggregates the ordered storyboard rows of its group; tracks
   // created before the join table existed fall back to the legacy 1:1 link.
@@ -3083,6 +3106,8 @@ async function buildTrackVideoPrompt(
   const prompt = [narrative ? `Story: ${narrative}` : "", segments.join("\n")]
     .filter(Boolean)
     .join("\n\n");
+
+  if (reviewMode) return prompt;
 
   updateTrack(
     db,

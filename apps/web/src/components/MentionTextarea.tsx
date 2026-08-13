@@ -3,9 +3,11 @@
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { resolveMentionFeedback } from "@/lib/mentionResolutionFeedback";
+import { parseAssetMentions } from "@markartland/shared";
 import { useQuery } from "@tanstack/react-query";
 import type { KeyboardEvent, ReactNode, SyntheticEvent, UIEvent } from "react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { MentionParseFeedback, type MentionParseResult } from "./MentionParseFeedback";
 
 interface MentionAsset {
   id: string;
@@ -13,36 +15,136 @@ interface MentionAsset {
   name: string;
 }
 
+export interface MentionTextareaCatalogItem {
+  id: string;
+  type: string;
+  name: string;
+}
+
 /** Matches one @[asset:TOKEN] mention; TOKEN may be an id (legacy) or a name. */
 const MENTION_RE = /@\[asset:([^\]]+)\]/g;
+/** D-013: a bare @word that is NOT part of a structured @[asset:…] mention. */
+const BARE_MENTION_RE = /@([^\s\[\]]{1,20})/g;
 
-/**
- * Render the raw value into a highlight backdrop: plain text is kept verbatim
- * (so it aligns with the transparent textarea on top, character-for-character)
- * while each @[asset:…] mention becomes a pill. The `@[asset:` / `]` syntax is
- * dimmed so the eye reads the name inside.
- */
-function renderHighlighted(value: string): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  let last = 0;
-  let key = 0;
-  MENTION_RE.lastIndex = 0;
+/** D-013: bare `@词` fragments outside any structured mention range. */
+export function extractBareMentions(text: string): string[] {
+  if (!text || !text.includes("@")) return [];
+  const covered: Array<[number, number]> = [];
+  for (const match of text.matchAll(MENTION_RE)) {
+    const start = match.index ?? 0;
+    covered.push([start, start + match[0].length]);
+  }
+  const bare: string[] = [];
+  for (const match of text.matchAll(BARE_MENTION_RE)) {
+    const start = match.index ?? 0;
+    if (covered.some(([s, e]) => start >= s && start < e)) continue;
+    const token = match[1] ?? "";
+    if (token && !bare.includes(token)) bare.push(token);
+  }
+  return bare;
+}
+
+function catalogForParse(catalog?: MentionTextareaCatalogItem[]) {
+  return (catalog ?? []).map((item) => ({
+    assetId: item.id,
+    assetKind: "asset" as const,
+    name: item.name,
+    type: item.type,
+  }));
+}
+
+/** Compute the D-013 parse result; returns null when nothing to report. */
+export function computeMentionParseResult(
+  value: string,
+  catalog?: MentionTextareaCatalogItem[],
+): MentionParseResult | null {
+  const parsed = parseAssetMentions(value, catalogForParse(catalog));
+  const looksLikeMissedMention = extractBareMentions(value);
+  const unresolved = parsed.unresolved;
+  const resolved = parsed.refs.length;
+  if (resolved === 0 && unresolved.length === 0 && looksLikeMissedMention.length === 0) return null;
+  return { resolved, unresolved, looksLikeMissedMention };
+}
+
+interface HighlightPart {
+  type: "text" | "mention" | "unresolved" | "bare";
+  text: string;
+}
+
+function pushText(parts: HighlightPart[], text: string): void {
+  if (!text) return;
+  const previous = parts.at(-1);
+  if (previous?.type === "text") previous.text += text;
+  else parts.push({ type: "text", text });
+}
+
+/** One pass: collect structured + bare mention spans, then emit text between them. */
+function splitHighlight(value: string, catalog: Map<string, boolean>): HighlightPart[] {
+  type Span = { start: number; end: number; kind: HighlightPart["type"] };
+  const spans: Span[] = [];
   for (const match of value.matchAll(MENTION_RE)) {
     const start = match.index ?? 0;
-    if (start > last) nodes.push(value.slice(last, start));
-    const inner = match[1] ?? "";
-    nodes.push(
-      <mark key={`m${key++}`} className="rounded bg-accent/25 text-accent" style={{ padding: 0 }}>
-        <span className="opacity-40">@[asset:</span>
-        {inner}
-        <span className="opacity-40">]</span>
-      </mark>,
-    );
-    last = start + match[0].length;
+    const token = (match[1] ?? "").trim();
+    spans.push({
+      start,
+      end: start + match[0].length,
+      kind: catalog.has(token) ? "mention" : "unresolved",
+    });
   }
-  if (last < value.length) nodes.push(value.slice(last));
-  // A trailing newline is not rendered by the browser unless followed by content;
-  // mirror the textarea by appending a zero-width space so heights stay in sync.
+  for (const match of value.matchAll(BARE_MENTION_RE)) {
+    const start = match.index ?? 0;
+    const insideStructured = spans.some((s) => start >= s.start && start < s.end);
+    if (!insideStructured) spans.push({ start, end: start + match[0].length, kind: "bare" });
+  }
+  spans.sort((a, b) => a.start - b.start);
+  const parts: HighlightPart[] = [];
+  let last = 0;
+  for (const span of spans) {
+    if (span.start > last) pushText(parts, value.slice(last, span.start));
+    parts.push({ type: span.kind, text: value.slice(span.start, span.end) });
+    last = span.end;
+  }
+  if (last < value.length) pushText(parts, value.slice(last));
+  return parts;
+}
+
+function renderHighlighted(value: string, catalog: Map<string, boolean>): ReactNode[] {
+  const parts = splitHighlight(value, catalog);
+  const nodes: ReactNode[] = [];
+  let key = 0;
+  for (const part of parts) {
+    if (part.type === "mention") {
+      nodes.push(
+        <mark key={`m${key++}`} className="rounded bg-accent/25 text-accent" style={{ padding: 0 }}>
+          <span className="opacity-40">@[asset:</span>
+          {part.text.slice(8, -1)}
+          <span className="opacity-40">]</span>
+        </mark>,
+      );
+    } else if (part.type === "unresolved") {
+      nodes.push(
+        <mark
+          key={`u${key++}`}
+          className="rounded bg-red-500/20 text-red-300"
+          style={{ padding: 0 }}
+        >
+          {part.text}
+        </mark>,
+      );
+    } else if (part.type === "bare") {
+      nodes.push(
+        <mark
+          key={`b${key++}`}
+          className="rounded bg-amber-400/15 text-amber-300"
+          style={{ padding: 0 }}
+        >
+          {part.text}
+        </mark>,
+      );
+    } else {
+      nodes.push(part.text);
+    }
+  }
   nodes.push("​");
   return nodes;
 }
@@ -56,6 +158,8 @@ export function MentionTextarea({
   onKeyDown,
   onSelect,
   onKeyUp,
+  catalog,
+  onParseResult,
 }: {
   projectId: string;
   value: string;
@@ -65,6 +169,8 @@ export function MentionTextarea({
   onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onSelect?: (event: SyntheticEvent<HTMLTextAreaElement>) => void;
   onKeyUp?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  catalog?: MentionTextareaCatalogItem[];
+  onParseResult?: (result: MentionParseResult | null) => void;
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -96,13 +202,27 @@ export function MentionTextarea({
     [assets.data, value],
   );
 
+  const catalogMap = useMemo(
+    () => new Map((catalog ?? []).map((item) => [item.name, true])),
+    [catalog],
+  );
+  const parseResult = useMemo(() => computeMentionParseResult(value, catalog), [value, catalog]);
+  const lastParseRef = useRef<string>("");
+  useEffect(() => {
+    const signature = JSON.stringify(parseResult);
+    if (onParseResult && signature !== lastParseRef.current) {
+      lastParseRef.current = signature;
+      onParseResult(parseResult);
+    }
+  }, [parseResult, onParseResult]);
+
   function handleChange(next: string, caret: number) {
     onChange(next);
     const before = next.slice(0, caret);
     const at = before.lastIndexOf("@");
     if (at >= 0 && (at === 0 || /\s/.test(before[at - 1] ?? ""))) {
       const token = before.slice(at + 1);
-      if (!token.includes("]") && !token.includes(" ")) {
+      if (!token.includes("]") && !token.includes(" ") && !token.includes("[")) {
         setMentionQuery(token);
         return;
       }
@@ -116,15 +236,18 @@ export function MentionTextarea({
     const before = value.slice(0, caret);
     const at = before.lastIndexOf("@");
     if (at < 0) return;
-    // Serialize the readable name when it's safe to embed (resolvers accept name
-    // or id); fall back to the id if the name contains the closing bracket.
     const token = asset.name.includes("]") ? asset.id : asset.name;
     onChange(`${before.slice(0, at)}@[asset:${token}] ${value.slice(caret)}`);
     setMentionQuery(null);
     el?.focus();
   }
 
-  // Keep the highlight backdrop scroll-locked to the textarea.
+  /** D-013 分支 3: clicking a missed mention opens the autocomplete pre-filtered. */
+  function turnIntoMention(token: string) {
+    setMentionQuery(token);
+    ref.current?.focus();
+  }
+
   function syncScroll(event: UIEvent<HTMLTextAreaElement>) {
     const el = backdropRef.current;
     if (!el) return;
@@ -152,17 +275,13 @@ export function MentionTextarea({
           ))}
         </div>
       )}
-      {/* A single box (the caller's `.input` chrome) holds two transparent,
-          identically-padded overlays: a highlight backdrop and the textarea.
-          Only the wrapper draws a border/background, so they can never diverge
-          into two stacked boxes. */}
       <div className={`relative overflow-hidden focus-within:border-accent ${className ?? ""}`}>
         <div
           ref={backdropRef}
           aria-hidden
           className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-3 py-2 text-current"
         >
-          {renderHighlighted(value)}
+          {renderHighlighted(value, catalogMap)}
         </div>
         <textarea
           ref={ref}
@@ -194,6 +313,11 @@ export function MentionTextarea({
               {t.mentionUnresolved}: {mention.text}
             </span>
           ))}
+        </div>
+      )}
+      {catalog && parseResult && (
+        <div className="mt-1">
+          <MentionParseFeedback result={parseResult} onTurnIntoMention={turnIntoMention} />
         </div>
       )}
     </div>

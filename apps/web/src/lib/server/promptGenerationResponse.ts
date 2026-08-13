@@ -5,6 +5,36 @@ import { PromptGenerationError, enqueueObjectPromptGeneration } from "./promptGe
 import { singleTaskSubmission } from "./taskSubmission";
 
 /**
+ * D-024: structured moderation detail extracted from a prompt-generation error,
+ * when the failing layer actually provides it. Absent on the common path — the
+ * response then degrades to the existing generic `{error, message}` shape.
+ */
+export interface ModerationDetail {
+  /** character ranges into the offending text the frontend can highlight */
+  flaggedSpans?: { start: number; end: number }[];
+  /** known trigger category when spans are unavailable (e.g. "疑似暴力/敏感词类") */
+  moderationCategory?: string;
+}
+
+/** Duck-type the optional fields so future provider/layer errors can attach them. */
+export function extractModerationDetail(error: unknown): ModerationDetail | null {
+  if (!error || typeof error !== "object") return null;
+  const rec = error as Record<string, unknown>;
+  const spans = Array.isArray(rec.flaggedSpans)
+    ? (rec.flaggedSpans as ModerationDetail["flaggedSpans"])
+    : undefined;
+  const category =
+    typeof rec.moderationCategory === "string" && rec.moderationCategory.trim()
+      ? (rec.moderationCategory as string)
+      : undefined;
+  if (!spans && !category) return null;
+  return {
+    ...(spans ? { flaggedSpans: spans } : {}),
+    ...(category ? { moderationCategory: category } : {}),
+  };
+}
+
+/**
  * The one HTTP shape every prompt-generation entrypoint answers with.
  *
  * `POST /prompts/generate` is the canonical route; the per-object `prompt`
@@ -35,6 +65,10 @@ export function respondToPromptGeneration(
         : code === "prompt_changed" || code === "prompt_regenerate_confirmation_required"
           ? 409
           : 400;
-    return NextResponse.json({ error: code, message }, { status });
+    const moderation = extractModerationDetail(error);
+    return NextResponse.json(
+      moderation ? { error: code, message, ...moderation } : { error: code, message },
+      { status },
+    );
   }
 }

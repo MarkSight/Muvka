@@ -10,6 +10,9 @@ describe("video capability contracts", () => {
     maxReferenceImages: 2,
     supportsAudio: false,
     supportsMultiKeyframe: false,
+    supportsNegativePrompt: false,
+    promptLanguage: "auto" as const,
+    referenceStrengthSupported: false,
     durations: [5],
     resolutions: ["720p"],
   };

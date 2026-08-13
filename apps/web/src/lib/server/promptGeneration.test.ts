@@ -674,6 +674,7 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     });
     await runObjectPromptGeneration(db, result.task, async () => {
       db.update(videoTracks).set({ prompt: "deterministic formatted video prompt" }).run();
+      return undefined;
     });
     expect(db.select().from(videoTracks).get()?.prompt).toBe(
       "deterministic formatted video prompt",
@@ -1101,6 +1102,7 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
       await runObjectPromptGeneration(db, result.task, async (_task, resolved) => {
         instruction = resolved.videoAspectInstruction ?? "";
         db.update(videoTracks).set({ prompt: instruction }).run();
+        return undefined;
       });
       return instruction;
     };

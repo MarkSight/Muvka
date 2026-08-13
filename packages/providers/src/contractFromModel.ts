@@ -23,6 +23,8 @@ export function inputContractFromModel(model: ModelDef): InputContract {
         kind: "image",
         slots:
           max > 0 ? [{ role: "identity_ref", min: 0, max, field: "images", as: "url_array" }] : [],
+        // D-017: single derivation point for the negative-prompt payload key.
+        scalarFields: model.supportsNegativePrompt ? { negative: "negative" } : { negative: "" },
       });
     }
     case "video": {
@@ -37,6 +39,8 @@ export function inputContractFromModel(model: ModelDef): InputContract {
             : []),
         ],
         audio: model.supportsAudio ? "optional" : false,
+        // D-017: mirror of the image branch — same single derivation point.
+        scalarFields: model.supportsNegativePrompt ? { negative: "negative" } : { negative: "" },
       });
     }
     case "tts": {
