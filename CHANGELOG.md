@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-08-14
+
+### Improved
+
+- 完成分镜视频连贯性本地闭环：episode 策略与角色绑定统一进入 resolver/audit，Production、Agent、轨道生成与宣发批次共享准入规则，成功视频以 EOF-safe 原子末帧和 source fingerprint 续接后镜；外部已取消任务保持 `CANCELLED`，仅复用其已交付的逐镜、检查点、role 与转场基线。
+
 ## 2026-08-13
 
 ### New
