@@ -47,7 +47,11 @@ import {
 // biome-ignore lint/style/useImportType: the current JSX test transform needs the React runtime value.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasAssetConnectionLabel } from "./CanvasAssetConnectionLabel";
+import { CanvasShortcutOverlay } from "./CanvasShortcutOverlay";
+import { CanvasSnapGuides } from "./CanvasSnapGuides";
+import { nextCandidateId } from "./canvasCandidateCycle";
 import { CanvasCheckpointSaver, CanvasCommandStack } from "./canvasCommandStack";
+import { type ConnectReasonKey, invalidConnectReason } from "./canvasConnectReason";
 import {
   type CanvasCreateNodeKind,
   type CanvasNodeKind,
@@ -55,13 +59,25 @@ import {
   canvasNodeDimensions,
   compatibleCreateKinds,
   connectionPayload,
+  edgeKindColor,
+  nodeKindColor,
   nodePortCapabilities,
 } from "./canvasGraph";
+import { type CanvasDirection, findNearestInDirection } from "./canvasKeyboardNav";
+import { resolveLodTier } from "./canvasLod";
 import {
   type CanvasPointerSample,
   type DisposeCanvasPointerSession,
   beginCanvasPointerSession,
 } from "./canvasPointerSession";
+import { resolveRegenerateFlow } from "./canvasRegenerateGate";
+import {
+  type NodeBounds,
+  type SnapGuide,
+  type TimedPointerSample,
+  computeSnapGuides,
+  resolveEndpointBinding,
+} from "./canvasSnapping";
 
 /*
  * Infinite canvas for one script episode. Nodes are a live view over the
@@ -358,6 +374,12 @@ export function InfiniteCanvas({
   promoMode?: boolean;
 }) {
   const { t } = useI18n();
+  const connectReasonText = (reason: ConnectReasonKey) => {
+    const key = ["canvasConnectReason", reason.charAt(0).toUpperCase(), reason.slice(1)].join(
+      "",
+    ) as keyof typeof t;
+    return t[key];
+  };
   const queryClient = useQueryClient();
   const surfaceRef = useRef<HTMLDivElement>(null);
   // The pannable transform layer. During a drag we write its transform
@@ -662,10 +684,16 @@ export function InfiniteCanvas({
 
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [pointer, setPointer] = useState<XY | null>(null);
+  const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
+  const [shortcutOpen, setShortcutOpen] = useState(false);
   const [marquee, setMarquee] = useState<{ a: XY; b: XY } | null>(null);
   const [lightbox, setLightbox] = useState<CanvasLightboxItem | null>(null);
   const inputTargetRef = useRef<string | null>(null);
-  const [connectTarget, setConnectTarget] = useState<{ id: string; valid: boolean } | null>(null);
+  const [connectTarget, setConnectTarget] = useState<{
+    id: string;
+    valid: boolean;
+    reason: ReturnType<typeof invalidConnectReason>;
+  } | null>(null);
   const [createMenu, setCreateMenu] = useState<{
     sourceId: string;
     point: XY;
@@ -783,6 +811,17 @@ export function InfiniteCanvas({
     });
   };
 
+  const boundsAt = (node: CanvasNode, position: XY): NodeBounds => {
+    const dimensions = nodeDimensions(node, ratio);
+    return {
+      id: node.id,
+      x: position.x,
+      y: position.y,
+      width: dimensions.width,
+      height: dimensions.height,
+    };
+  };
+
   const startDrag = (e: React.PointerEvent<HTMLDivElement>, id: string) => {
     e.stopPropagation();
     if (e.button !== 0 || !e.isPrimary) return;
@@ -799,6 +838,8 @@ export function InfiniteCanvas({
     const origins = new Map(group.map((nid) => [nid, posOf(nid)]));
     const latest = new Map(origins);
     const beforeDrag = localState();
+    const snapEligible = group.length === 1;
+    let lastScreen = startScreen;
     let moved = false;
     const finishClick = () => {
       if (modifier) {
@@ -813,15 +854,28 @@ export function InfiniteCanvas({
     const finishDrag = () => {
       if (!moved) {
         finishClick();
+        setSnapGuides([]);
         return;
       }
       const merged = { ...beforeDrag.positions };
       for (const [nid, pos] of latest) merged[nid] = pos;
+      setSnapGuides([]);
+      const targetElement = document
+        .elementFromPoint(lastScreen.x, lastScreen.y)
+        ?.closest<HTMLElement>("[data-canvas-node]");
+      const targetId = targetElement?.dataset.canvasNode;
+      if (snapEligible && targetId && targetId !== id && tryLink(id, targetId) === false) {
+        const from = nodeById.get(id);
+        const to = nodeById.get(targetId);
+        const reason = from && to ? invalidConnectReason(from.kind, to.kind) : null;
+        if (reason) setOperationMessage(connectReasonText(reason));
+      }
       const state = recordLocalState(beforeDrag, localState(merged));
       persist(state);
     };
     beginPointerSession(e, {
       onMove: (ev) => {
+        lastScreen = { x: ev.clientX, y: ev.clientY };
         const screenDx = ev.clientX - startScreen.x;
         const screenDy = ev.clientY - startScreen.y;
         if (!moved && Math.hypot(screenDx, screenDy) < NODE_CLICK_MOVE_THRESHOLD) return;
@@ -832,7 +886,22 @@ export function InfiniteCanvas({
         setOverrides((p) => {
           const next = { ...p };
           for (const [nid, origin] of origins) {
-            const pos = { x: origin.x + dx, y: origin.y + dy };
+            let pos = { x: origin.x + dx, y: origin.y + dy };
+            if (snapEligible) {
+              const draggedNode = nodeById.get(nid);
+              if (draggedNode) {
+                const guides = computeSnapGuides(
+                  boundsAt(draggedNode, pos),
+                  nodes
+                    .filter((other) => other.id !== nid)
+                    .map((other) => boundsAt(other, posOf(other.id))),
+                  viewRef.current.scale,
+                );
+                setSnapGuides(guides);
+                const snapped = guides[0]?.snapPosition;
+                if (snapped) pos = snapped;
+              }
+            }
             next[nid] = pos;
             latest.set(nid, pos);
           }
@@ -851,6 +920,15 @@ export function InfiniteCanvas({
     setConnectTarget(null);
     setConnectFrom(id);
     setPointer(screenToWorld(e.clientX, e.clientY));
+    const samples: TimedPointerSample[] = [
+      {
+        pointerId: e.pointerId,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        ...screenToWorld(e.clientX, e.clientY),
+        t: performance.now(),
+      },
+    ];
     const clearConnection = () => {
       setConnectFrom(null);
       setPointer(null);
@@ -859,7 +937,16 @@ export function InfiniteCanvas({
     };
     beginPointerSession(e, {
       onMove: (ev) => {
-        setPointer(screenToWorld(ev.clientX, ev.clientY));
+        const world = screenToWorld(ev.clientX, ev.clientY);
+        samples.push({
+          pointerId: ev.pointerId,
+          clientX: ev.clientX,
+          clientY: ev.clientY,
+          ...world,
+          t: performance.now(),
+        });
+        if (samples.length > 4) samples.shift();
+        setPointer(world);
         const input = document
           .elementFromPoint(ev.clientX, ev.clientY)
           ?.closest<HTMLElement>("[data-canvas-input]");
@@ -867,14 +954,30 @@ export function InfiniteCanvas({
         inputTargetRef.current = targetId;
         const from = nodeById.get(id);
         const to = targetId ? nodeById.get(targetId) : undefined;
+        const reason = from && to ? invalidConnectReason(from.kind, to.kind) : null;
         setConnectTarget(
           targetId
-            ? { id: targetId, valid: Boolean(from && to && connectionPayload(from, to)) }
+            ? {
+                id: targetId,
+                valid: Boolean(from && to && connectionPayload(from, to)),
+                reason,
+              }
             : null,
         );
       },
       onFinish: (ev) => {
         const target = inputTargetRef.current;
+        const targetNode = target ? nodeById.get(target) : undefined;
+        const targetPosition = targetNode ? posOf(targetNode.id) : null;
+        if (targetNode && targetPosition) {
+          const dimensions = nodeDimensions(targetNode, ratio);
+          const binding = resolveEndpointBinding(samples, e.altKey, {
+            id: targetNode.id,
+            x: targetPosition.x + dimensions.width / 2,
+            y: targetPosition.y + dimensions.height / 2,
+          });
+          if (binding) setPointer(binding.point);
+        }
         if (target && target !== id && tryLink(id, target)) {
           setCreateMenu(null);
         } else if (!target) {
@@ -997,8 +1100,14 @@ export function InfiniteCanvas({
   // Regenerating over an existing result overwrites good content — confirm
   // first, matching the delete guard. A first-time generation runs straight
   // through.
+  const regenerateFlow = resolveRegenerateFlow(undefined);
   const runGenerate = async (node: CanvasNode) => {
-    if (nodeHasResult(node) && !(await confirm(t.regenerateConfirm))) return;
+    if (
+      regenerateFlow === "legacy-confirm" &&
+      nodeHasResult(node) &&
+      !(await confirm(t.regenerateConfirm))
+    )
+      return;
     generate.mutate(node);
   };
   const runGenerateSelected = async () => {
@@ -1309,14 +1418,18 @@ export function InfiniteCanvas({
 
   // Canvas-local undo/redo never synthesizes an inverse for business writes.
   // Delete/Backspace continues to dispatch the confirmed server command.
+  // One owner handles all canvas shortcuts. Editable controls keep native
+  // keyboard behavior.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && createMenu) {
         setCreateMenu(null);
         return;
       }
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable)
+        return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redoCanvas();
@@ -1328,6 +1441,66 @@ export function InfiniteCanvas({
         redoCanvas();
         return;
       }
+      if (e.key === "Escape" && shortcutOpen) {
+        setShortcutOpen(false);
+        return;
+      }
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutOpen((open) => !open);
+        return;
+      }
+      const directions: Record<string, CanvasDirection> = {
+        ArrowUp: "up",
+        ArrowDown: "down",
+        ArrowLeft: "left",
+        ArrowRight: "right",
+      };
+      const direction = directions[e.key];
+      if (direction && selected.size === 1) {
+        const currentId = selectedList[0];
+        const currentNode = currentId ? nodeById.get(currentId) : undefined;
+        if (currentNode) {
+          const currentPosition = posOf(currentNode.id);
+          const currentDimensions = nodeDimensions(currentNode, ratio);
+          const nextId = findNearestInDirection(
+            {
+              id: currentNode.id,
+              x: currentPosition.x + currentDimensions.width / 2,
+              y: currentPosition.y + currentDimensions.height / 2,
+            },
+            nodes.map((node) => {
+              const position = posOf(node.id);
+              const dimensions = nodeDimensions(node, ratio);
+              return {
+                id: node.id,
+                x: position.x + dimensions.width / 2,
+                y: position.y + dimensions.height / 2,
+              };
+            }),
+            direction,
+          );
+          if (nextId) {
+            e.preventDefault();
+            setSelected(new Set([nextId]));
+          }
+        }
+        return;
+      }
+      if (e.key === "Tab" && soleNode) {
+        const candidates = (soleNode.candidates ?? []).filter(
+          (candidate) => candidate.state === "succeeded" && !!candidate.filePath,
+        );
+        const currentId = candidates.find((candidate) => candidate.selected)?.id;
+        const nextId = nextCandidateId(candidates, currentId, e.shiftKey ? -1 : 1);
+        if (nextId) {
+          e.preventDefault();
+          if (soleNode.kind === "track")
+            selectVideoCandidate.mutate({ trackId: soleNode.refId, candidateId: nextId });
+          else selectMediaCandidate.mutate(nextId);
+        }
+        return;
+      }
       if (e.key !== "Delete" && e.key !== "Backspace") return;
       if (selected.size > 0) {
         e.preventDefault();
@@ -1336,7 +1509,22 @@ export function InfiniteCanvas({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, removeSelected, createMenu, redoCanvas, undoCanvas]);
+  }, [
+    createMenu,
+    nodeById,
+    nodes,
+    posOf,
+    ratio,
+    redoCanvas,
+    removeSelected,
+    selectMediaCandidate,
+    selectVideoCandidate,
+    selected,
+    selectedList,
+    shortcutOpen,
+    soleNode,
+    undoCanvas,
+  ]);
 
   const inputAnchor = (id: string): XY => {
     const p = posOf(id);
@@ -1569,7 +1757,9 @@ export function InfiniteCanvas({
                   d={canvasEdgePath(a, b)}
                   fill="none"
                   className={
-                    variation ? "stroke-amber-500 text-amber-500" : "stroke-accent text-accent"
+                    variation
+                      ? "stroke-amber-500 text-amber-500"
+                      : edgeKindColor(nodeById.get(e.to)?.kind ?? "storyboard")
                   }
                   strokeWidth={2}
                   strokeOpacity={variation ? 0.7 : 0.5}
@@ -1582,13 +1772,14 @@ export function InfiniteCanvas({
               <path
                 d={canvasEdgePath(outputAnchor(connectFrom), pointer)}
                 fill="none"
-                className="stroke-accent text-accent"
+                className={edgeKindColor(nodeById.get(connectFrom)?.kind ?? "storyboard")}
                 strokeWidth={2}
                 strokeDasharray="5 4"
                 markerEnd="url(#arrow)"
               />
             )}
           </svg>
+          <CanvasSnapGuides guides={snapGuides} />
 
           {/* marquee */}
           {marquee && (
@@ -1623,9 +1814,11 @@ export function InfiniteCanvas({
             const dimensions = nodeDimensions(node, ratio);
             const trackAspect =
               promoMode && node.kind === "track" ? canvasTrackAspect(node, ratio) : null;
+            const lod = resolveLodTier(view.scale);
             return (
               <div
                 key={node.id}
+                data-canvas-node={node.id}
                 className={`absolute select-none rounded-md border result-surface result-structured shadow-sm ${
                   isSel ? "border-accent ring-1 ring-accent" : "border-edge"
                 }`}
@@ -1638,92 +1831,120 @@ export function InfiniteCanvas({
                     type="button"
                     data-canvas-input={node.id}
                     aria-label={t.canvasInputPort}
-                    title={t.canvasInputPort}
+                    title={
+                      connectTarget?.id === node.id && connectTarget.reason
+                        ? connectReasonText(connectTarget.reason)
+                        : t.canvasInputPort
+                    }
                     className={`absolute -left-2 z-10 h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-panel transition hover:scale-125 hover:bg-teal-400 ${
                       connectTarget?.id === node.id
                         ? connectTarget.valid
                           ? "scale-125 bg-teal-500 ring-2 ring-teal-500/40"
                           : "scale-125 bg-red-500 ring-2 ring-red-500/40"
-                        : "bg-emerald-600"
+                        : nodeKindColor(node.kind)
                     }`}
                     style={{ top: dimensions.height / 2 }}
                   />
                 )}
-                <div className="flex items-center gap-1 px-2 py-1">
-                  <NodeKindDot kind={node.kind} />
-                  {node.index && (
-                    <span className="shrink-0 font-mono text-[10px] text-zinc-500">
-                      {node.index}
-                    </span>
-                  )}
-                  <span
-                    className="flex-1 truncate text-xs font-medium text-white"
-                    title={node.subtitle ?? node.title}
-                  >
-                    {node.title}
-                  </span>
-                  {trackAspect && <TrackAspectBadge {...trackAspect} />}
-                  {node.kind === "asset" && (variationCount.get(node.refId) ?? 0) > 0 && (
-                    <span
-                      className="chip bg-amber-900 px-1 py-0 text-[10px] text-amber-300"
-                      title={t.variations}
-                    >
-                      ◇ {variationCount.get(node.refId)}
-                    </span>
-                  )}
-                </div>
-                <div
-                  className="block w-full"
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    if (node.media.src)
-                      setLightbox({
-                        kind: node.media.kind,
-                        src: node.media.src,
-                        ratio: previewRatio,
-                      });
-                  }}
-                >
-                  <MediaPreview
-                    projectId={projectId}
-                    src={node.media.src}
-                    kind={node.media.kind}
-                    ratio={previewRatio}
-                    state={node.state}
-                    alt={node.title}
-                    className="w-full rounded-none border-x-0"
-                  />
-                </div>
-                {isSel && selected.size === 1 && (
-                  <div className="space-y-1 px-2 py-1">
-                    <button
-                      type="button"
-                      className="btn-ghost flex-1 justify-center px-1 py-1 text-[11px]"
-                      disabled={nodeGenerateState.disabled}
-                      onClick={(e) => {
+                {lod === "full" ? (
+                  <>
+                    <div className="flex items-center gap-1 px-2 py-1">
+                      <NodeKindDot kind={node.kind} />
+                      {node.index && (
+                        <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                          {node.index}
+                        </span>
+                      )}
+                      <span
+                        className="flex-1 truncate text-xs font-medium text-white"
+                        title={node.subtitle ?? node.title}
+                      >
+                        {node.title}
+                      </span>
+                      {trackAspect && <TrackAspectBadge {...trackAspect} />}
+                      {node.kind === "asset" && (variationCount.get(node.refId) ?? 0) > 0 && (
+                        <span
+                          className="chip bg-amber-900 px-1 py-0 text-[10px] text-amber-300"
+                          title={t.variations}
+                        >
+                          ◇ {variationCount.get(node.refId)}
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className="block w-full"
+                      onDoubleClick={(e) => {
                         e.stopPropagation();
-                        runGenerate(node);
+                        if (node.media.src)
+                          setLightbox({
+                            kind: node.media.kind,
+                            src: node.media.src,
+                            ratio: previewRatio,
+                          });
                       }}
                     >
-                      {nodeGenerateState.busy ? (
-                        <Loader2 size={12} className="animate-spin" />
-                      ) : node.kind === "track" ? (
-                        <Film size={12} />
-                      ) : node.media.src ? (
-                        <RefreshCw size={12} />
-                      ) : (
-                        <ImageIcon size={12} />
-                      )}
-                      {nodeGenerateState.label}
-                    </button>
+                      <MediaPreview
+                        projectId={projectId}
+                        src={node.media.src}
+                        kind={node.media.kind}
+                        ratio={previewRatio}
+                        state={node.state}
+                        alt={node.title}
+                        className="w-full rounded-none border-x-0"
+                      />
+                    </div>
+                    {isSel && selected.size === 1 && (
+                      <div className="space-y-1 px-2 py-1">
+                        <button
+                          type="button"
+                          className="btn-ghost flex-1 justify-center px-1 py-1 text-[11px]"
+                          disabled={nodeGenerateState.disabled}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            runGenerate(node);
+                          }}
+                        >
+                          {nodeGenerateState.busy ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : node.kind === "track" ? (
+                            <Film size={12} />
+                          ) : node.media.src ? (
+                            <RefreshCw size={12} />
+                          ) : (
+                            <ImageIcon size={12} />
+                          )}
+                          {nodeGenerateState.label}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : lod === "label" ? (
+                  <div
+                    className={[
+                      "flex min-h-10 items-center gap-2 px-2 py-1 text-xs text-white",
+                      nodeKindColor(node.kind),
+                    ].join(" ")}
+                    title={node.title}
+                  >
+                    <NodeKindDot kind={node.kind} />
+                    <span className="truncate">{node.title}</span>
                   </div>
+                ) : (
+                  <div
+                    className={["h-10 w-full rounded-md", nodeKindColor(node.kind)].join(" ")}
+                    aria-label={node.title}
+                    title={node.title}
+                  />
                 )}
                 {ports.output && (
                   <button
                     type="button"
                     aria-label={t.canvasOutputPort}
                     title={t.canvasOutputPort}
-                    className="absolute -right-2 z-10 h-3 w-3 -translate-y-1/2 rotate-45 rounded-sm border border-panel bg-accent transition hover:scale-125"
+                    className={[
+                      "absolute -right-2 z-10 h-3 w-3 -translate-y-1/2 rotate-45 rounded-sm border border-panel transition hover:scale-125",
+                      nodeKindColor(node.kind),
+                    ].join(" ")}
                     style={{ top: dimensions.height / 2 }}
                     onPointerDown={(event) => startConnect(event, node.id)}
                   />
@@ -1751,6 +1972,19 @@ export function InfiniteCanvas({
               ...details,
             })
           }
+        />
+      )}
+      {shortcutOpen && (
+        <CanvasShortcutOverlay
+          labels={{
+            title: t.canvasShortcutTitle,
+            move: t.canvasShortcutMove,
+            cycle: t.canvasShortcutCycle,
+            toggle: t.canvasShortcutToggle,
+            delete: t.canvasShortcutDelete,
+            close: t.canvasShortcutClose,
+          }}
+          onClose={() => setShortcutOpen(false)}
         />
       )}
 
@@ -2484,15 +2718,7 @@ function VariationCreator({
 }
 
 function NodeKindDot({ kind }: { kind: NodeKind }) {
-  const color =
-    kind === "storyboard"
-      ? "bg-emerald-500"
-      : kind === "track"
-        ? "bg-blue-500"
-        : kind === "derived"
-          ? "bg-amber-500"
-          : "bg-accent";
-  return <span className={`h-2 w-2 shrink-0 rounded-full ${color}`} />;
+  return <span className={["h-2 w-2 shrink-0 rounded-full", nodeKindColor(kind)].join(" ")} />;
 }
 
 function ConnectedNodeMenu({
