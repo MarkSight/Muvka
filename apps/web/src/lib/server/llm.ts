@@ -701,7 +701,11 @@ async function executeTextCall(
         providerId: resolved.providerId,
         modelName: resolved.modelName,
         input,
-        maxOutputTokens: clampOutputTokens(input.maxOutputTokens, resolved.maxOutputTokens, purpose),
+        maxOutputTokens: clampOutputTokens(
+          input.maxOutputTokens,
+          resolved.maxOutputTokens,
+          purpose,
+        ),
         partialText: failureContext.partialText(),
         error: executionError,
       });

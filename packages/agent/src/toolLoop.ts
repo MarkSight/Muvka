@@ -1,7 +1,7 @@
 import { REQUIRED_TOOL_NUDGE } from "./continuation.js";
 import { LlmExecutionError } from "./llmExecution.js";
-import { isToolResultError } from "./toolResult.js";
 import type { ToolRegistry } from "./toolRegistry.js";
+import { isToolResultError } from "./toolResult.js";
 import type {
   AgentMessage,
   LlmCallInput,

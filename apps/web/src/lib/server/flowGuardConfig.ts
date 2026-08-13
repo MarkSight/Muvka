@@ -58,7 +58,8 @@ export const flowGuardRules: FlowGuardRule[] = [
     scope: "llm_call",
     when: {
       purpose: "agent_turn",
-      userTextPattern: "(导演|拍摄计划|director|shooting\\s*plan).*(做|写|创建|生成|create|generate|make|plan)",
+      userTextPattern:
+        "(导演|拍摄计划|director|shooting\\s*plan).*(做|写|创建|生成|create|generate|make|plan)",
     },
     requireAnySkill: ["director-plan"],
     onMissing: "rewrite",

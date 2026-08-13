@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  type FlowGuardRule,
-  createFlowGuard,
-} from "../flowGuard.js";
+import { recentTail } from "../compressor.js";
+import { type FlowGuardRule, createFlowGuard } from "../flowGuard.js";
 import { isToolResultError } from "../toolResult.js";
 import type { AgentMessage, LlmCallInput } from "../types.js";
-import { recentTail } from "../compressor.js";
 
 // ---------------------------------------------------------------------------
 // isToolResultError (P1-11: shared utility)

@@ -154,12 +154,13 @@ export function recentTail(messages: AgentMessage[], keep: number): AgentMessage
   // have been pushed past the window boundary. Back up to include them only if
   // ALL of its tool results are inside the window; otherwise drop the entire
   // assistant+tool block to keep the transcript valid.
-  if (start < nonSystem.length && nonSystem[start]?.toolCalls?.length) {
-    const assistant = nonSystem[start]!;
-    const callIds = new Set((assistant.toolCalls ?? []).map((c) => c.id));
+  const first = start < nonSystem.length ? nonSystem[start] : undefined;
+  if (first?.toolCalls?.length) {
+    const callIds = new Set(first.toolCalls.map((c) => c.id));
     let resultsInside = true;
     for (let i = start + 1; i < nonSystem.length; i++) {
-      const msg = nonSystem[i]!;
+      const msg = nonSystem[i];
+      if (!msg) break;
       if (msg.role !== "tool") break;
       if (msg.toolCallId && !callIds.has(msg.toolCallId)) {
         resultsInside = false;
@@ -168,7 +169,11 @@ export function recentTail(messages: AgentMessage[], keep: number): AgentMessage
     }
     if (!resultsInside) {
       // Drop this assistant message and its tool results from the window.
-      while (start < nonSystem.length && (nonSystem[start]?.role === "assistant" || nonSystem[start]?.role === "tool")) start++;
+      while (
+        start < nonSystem.length &&
+        (nonSystem[start]?.role === "assistant" || nonSystem[start]?.role === "tool")
+      )
+        start++;
     }
   }
   return nonSystem.slice(start);

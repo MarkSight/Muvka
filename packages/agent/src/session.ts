@@ -35,8 +35,8 @@ import {
 import type { FrozenPrompt } from "./systemPrompt.js";
 import { runToolLoop } from "./toolLoop.js";
 import type { ToolRegistry } from "./toolRegistry.js";
-import { agentMessageText } from "./types.js";
 import { isToolResultError } from "./toolResult.js";
+import { agentMessageText } from "./types.js";
 import type {
   AgentMessage,
   ApprovalSessionEvent,
@@ -161,9 +161,7 @@ const MAX_REQUIRED_TOOL_NUDGES = 2;
 function compositeScope(
   options: (SkillActivationOptions | undefined)[],
 ): SkillActivationOptions | undefined {
-  const defined = options.filter(
-    (o): o is SkillActivationOptions => o != null,
-  );
+  const defined = options.filter((o): o is SkillActivationOptions => o != null);
   if (defined.length === 0) return undefined;
 
   const requiredTools = new Set<string>();
@@ -633,8 +631,9 @@ export class AgentSession {
         const requiredTools = requiredCompletionTools(this.currentTurnScope);
         // Snapshot into a local to defeat a TS 5.9 over-narrowing bug on this.* fields
         // inside for-loop bodies after method calls that mutate the field.
-        const snap: SkillActivationOptions | undefined =
-          this.currentTurnScope as SkillActivationOptions | undefined;
+        const snap: SkillActivationOptions | undefined = this.currentTurnScope as
+          | SkillActivationOptions
+          | undefined;
         if (
           snap?.completion === "tool_commit" &&
           requiredTools.length > 0 &&

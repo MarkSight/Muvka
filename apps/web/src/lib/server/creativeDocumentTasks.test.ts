@@ -589,17 +589,12 @@ describe("regression: 衍生资产分析只能靠聊天代理自觉走技能，�
     let seenAbortedBefore: boolean | undefined;
     let seenAbortedAfter: boolean | undefined;
 
-    await runCreativeDocumentGeneration(
-      db,
-      result.task,
-      controller.signal,
-      async (input) => {
-        seenAbortedBefore = input.signal.aborted;
-        controller.abort();
-        seenAbortedAfter = input.signal.aborted;
-        return "无需衍生资产";
-      },
-    );
+    await runCreativeDocumentGeneration(db, result.task, controller.signal, async (input) => {
+      seenAbortedBefore = input.signal.aborted;
+      controller.abort();
+      seenAbortedAfter = input.signal.aborted;
+      return "无需衍生资产";
+    });
 
     expect(seenAbortedBefore).toBe(false);
     expect(seenAbortedAfter).toBe(true);
