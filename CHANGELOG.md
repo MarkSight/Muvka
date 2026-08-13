@@ -5,6 +5,7 @@
 ### Improved
 
 - 完成分镜视频连贯性本地闭环：episode 策略与角色绑定统一进入 resolver/audit，Production、Agent、轨道生成与宣发批次共享准入规则，成功视频以 EOF-safe 原子末帧和 source fingerprint 续接后镜；外部已取消任务保持 `CANCELLED`，仅复用其已交付的逐镜、检查点、role 与转场基线。
+- 校准分镜视频连贯性任务证据中的迁移最终编号：合并后 owner 为 `0004_continuity.sql`，journal idx=4 与 `0004_snapshot.json` 三向一致；仅修正文档恢复入口，不改变迁移契约、28 个完成节点或外部取消边界。
 
 ## 2026-08-13
 
