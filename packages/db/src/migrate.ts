@@ -147,8 +147,9 @@ export function ensureTaskExecutionLeaseSchema(db: MarkArtLandDb): void {
  * continuity contract installed.
  */
 function ensureContinuitySchemaCompatibility(db: MarkArtLandDb, folder: string): void {
-  const journal = JSON.parse(readFileSync(join(folder, "meta", "_journal.json"), "utf8")) as
-    DrizzleJournal;
+  const journal = JSON.parse(
+    readFileSync(join(folder, "meta", "_journal.json"), "utf8"),
+  ) as DrizzleJournal;
   const continuityEntry = journal.entries.find((entry) => entry.idx === 4);
   if (!continuityEntry) return;
   const migrationPath = join(folder, `${continuityEntry.tag}.sql`);
@@ -174,7 +175,9 @@ function ensureContinuitySchemaCompatibility(db: MarkArtLandDb, folder: string):
       );
     }
     if (!continuitySchemaIsComplete(db)) {
-      throw new Error("Continuity schema compatibility repair did not converge to the 0004 contract");
+      throw new Error(
+        "Continuity schema compatibility repair did not converge to the 0004 contract",
+      );
     }
     const migrationRegistered = db.$client
       .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
@@ -223,7 +226,9 @@ function convergeContinuityBindingTable(db: MarkArtLandDb): void {
 
   const rebuildTable = "__episode_character_bindings_continuity_rebuild";
   if (tableExists(db, rebuildTable)) {
-    throw new Error(`Cannot safely repair episode_character_bindings: ${rebuildTable} already exists`);
+    throw new Error(
+      `Cannot safely repair episode_character_bindings: ${rebuildTable} already exists`,
+    );
   }
   createContinuityBindingTable(db, rebuildTable);
   if (rowCount.count > 0) {
@@ -297,9 +302,13 @@ function columnDefinitionMatches(
 
 function continuityBindingTableIsComplete(db: MarkArtLandDb): boolean {
   if (!tableExists(db, "episode_character_bindings")) return false;
-  const columns = db.$client
-    .prepare('PRAGMA table_info("episode_character_bindings")')
-    .all() as { name: string; type: string; notnull: number; dflt_value: string | null; pk: number }[];
+  const columns = db.$client.prepare('PRAGMA table_info("episode_character_bindings")').all() as {
+    name: string;
+    type: string;
+    notnull: number;
+    dflt_value: string | null;
+    pk: number;
+  }[];
   const expectedColumns: Record<
     (typeof CONTINUITY_BINDING_COLUMNS)[number],
     { type: string; notnull: number; dfltValue: string | null; pk: number }
@@ -362,20 +371,25 @@ function continuityBindingTableIsComplete(db: MarkArtLandDb): boolean {
   }
 
   const expectedIndexes = [
-    { name: "ecb_episode_character_unique", unique: 1, columns: ["script_episode_id", "character_asset_id"] },
+    {
+      name: "ecb_episode_character_unique",
+      unique: 1,
+      columns: ["script_episode_id", "character_asset_id"],
+    },
     { name: "ecb_project_idx", unique: 0, columns: ["project_id"] },
     { name: "ecb_character_idx", unique: 0, columns: ["character_asset_id"] },
     { name: "ecb_bound_target_idx", unique: 0, columns: ["bound_asset_kind", "bound_asset_id"] },
   ] as const;
-  const indexes = db.$client
-    .prepare('PRAGMA index_list("episode_character_bindings")')
-    .all() as { name: string; unique: number }[];
+  const indexes = db.$client.prepare('PRAGMA index_list("episode_character_bindings")').all() as {
+    name: string;
+    unique: number;
+  }[];
   return expectedIndexes.every((expected) => {
     const index = indexes.find((candidate) => candidate.name === expected.name);
     if (!index || index.unique !== expected.unique) return false;
-    const indexColumns = db.$client
-      .prepare(`PRAGMA index_info("${expected.name}")`)
-      .all() as { name: string }[];
+    const indexColumns = db.$client.prepare(`PRAGMA index_info("${expected.name}")`).all() as {
+      name: string;
+    }[];
     return (
       indexColumns.length === expected.columns.length &&
       expected.columns.every((column, position) => indexColumns[position]?.name === column)

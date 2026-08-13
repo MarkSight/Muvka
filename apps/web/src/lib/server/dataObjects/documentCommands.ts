@@ -192,9 +192,13 @@ export function saveScriptEpisode(
     db.insert(scriptEpisodes).values(row).run();
     const value = db.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, row.id)).get();
     if (!value) throw new Error("Script episode disappeared after create");
-    return domainSuccess(value, [projectChange("script_episodes", { projectId, objectId: row.id })], {
-      version: 0,
-    });
+    return domainSuccess(
+      value,
+      [projectChange("script_episodes", { projectId, objectId: row.id })],
+      {
+        version: 0,
+      },
+    );
   }
 
   const invalidVersion = invalidExistingVersion(context, current.version);

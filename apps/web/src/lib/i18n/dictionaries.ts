@@ -739,12 +739,15 @@ const en = {
   errModelNotConfigured: "Model is not configured for this operation.",
   errInvalidInput: "The request is missing required input.",
   errContinuityBlocked: "Generation is blocked until continuity issues are resolved.",
-  errContinuityRequiresConfirmation: "Review and confirm the continuity warnings before generation.",
-  errContinuityUnavailable: "Continuity information is unavailable. Retry when the episode is available.",
+  errContinuityRequiresConfirmation:
+    "Review and confirm the continuity warnings before generation.",
+  errContinuityUnavailable:
+    "Continuity information is unavailable. Retry when the episode is available.",
   continuityPanelAria: "Episode continuity",
   continuityTitle: "Continuity",
   continuityLoading: "Loading continuity…",
-  continuityUnavailable: "Continuity information is unavailable. Retry when the episode is available.",
+  continuityUnavailable:
+    "Continuity information is unavailable. Retry when the episode is available.",
   continuityRunAuditAgain: "Run audit again",
   continuityEpisodePolicy: "Episode policy",
   continuityPolicyManual: "Manual",
@@ -2968,11 +2971,13 @@ const ja: Dict = {
   errInvalidInput: "リクエストに必要な入力がありません。",
   errContinuityBlocked: "連続性の問題を解決してから生成してください。",
   errContinuityRequiresConfirmation: "生成する前に連続性の警告を確認して承認してください。",
-  errContinuityUnavailable: "連続性情報を利用できません。エピソードが利用可能になってから再試行してください。",
+  errContinuityUnavailable:
+    "連続性情報を利用できません。エピソードが利用可能になってから再試行してください。",
   continuityPanelAria: "エピソードの連続性",
   continuityTitle: "連続性",
   continuityLoading: "連続性情報を読み込んでいます…",
-  continuityUnavailable: "連続性情報を利用できません。エピソードが利用可能になってから再試行してください。",
+  continuityUnavailable:
+    "連続性情報を利用できません。エピソードが利用可能になってから再試行してください。",
   continuityRunAuditAgain: "再チェック",
   continuityEpisodePolicy: "エピソード方針",
   continuityPolicyManual: "手動設定",
@@ -2986,7 +2991,8 @@ const ja: Dict = {
   continuityCharacterBindings: "キャラクターの関連付け",
   continuityNoCharacterBindings: "キャラクターの関連付けはありません。",
   continuityRemoveBindingTitle: "キャラクターの関連付けを解除しますか？",
-  continuityRemoveBindingMessage: "このキャラクターにはエピソードの連続性ターゲットがなくなります。",
+  continuityRemoveBindingMessage:
+    "このキャラクターにはエピソードの連続性ターゲットがなくなります。",
   continuityRemoveBindingAction: "解除",
   continuityCharacterAssetIdPlaceholder: "キャラクターアセット ID",
   continuityBaseAsset: "基本アセット",

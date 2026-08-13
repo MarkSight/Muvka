@@ -2,8 +2,8 @@
 
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api } from "@/lib/api";
-import { useI18n } from "@/lib/i18n/provider";
 import type { Dict } from "@/lib/i18n/dictionaries";
+import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
@@ -55,7 +55,10 @@ const STATUS_LABEL: Record<AuditStatus, keyof Dict> = {
  * Episode continuity controls deliberately consume the server read/write owners.
  * This component presents their results only; it does not derive audit findings.
  */
-export function ContinuityPanel({ projectId, episodeId }: { projectId: string; episodeId: string }) {
+export function ContinuityPanel({
+  projectId,
+  episodeId,
+}: { projectId: string; episodeId: string }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
@@ -69,11 +72,15 @@ export function ContinuityPanel({ projectId, episodeId }: { projectId: string; e
 
   const continuity = useQuery({
     queryKey: key,
-    queryFn: () => api<{ continuity: Continuity }>(`/api/projects/${projectId}/episodes/${episodeId}/continuity`),
+    queryFn: () =>
+      api<{ continuity: Continuity }>(
+        `/api/projects/${projectId}/episodes/${episodeId}/continuity`,
+      ),
   });
   const audit = useQuery({
     queryKey: auditKey,
-    queryFn: () => api<{ audit: Audit }>(`/api/projects/${projectId}/episodes/${episodeId}/continuity/audit`),
+    queryFn: () =>
+      api<{ audit: Audit }>(`/api/projects/${projectId}/episodes/${episodeId}/continuity/audit`),
   });
 
   useEffect(() => {
@@ -115,7 +122,8 @@ export function ContinuityPanel({ projectId, episodeId }: { projectId: string; e
     onSuccess: refresh,
   });
 
-  if (continuity.isLoading || audit.isLoading) return <div className="panel p-3 text-sm text-zinc-500">{t.continuityLoading}</div>;
+  if (continuity.isLoading || audit.isLoading)
+    return <div className="panel p-3 text-sm text-zinc-500">{t.continuityLoading}</div>;
   if (continuity.isError || audit.isError) {
     return <div className="panel p-3 text-sm text-red-300">{t.continuityUnavailable}</div>;
   }
@@ -129,8 +137,14 @@ export function ContinuityPanel({ projectId, episodeId }: { projectId: string; e
     <section className="panel space-y-4 p-3" aria-label={t.continuityPanelAria}>
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto text-sm font-medium text-white">{t.continuityTitle}</h2>
-        <span className={`chip ${STATUS_CLASS[result.status]}`}>{t[STATUS_LABEL[result.status]]}</span>
-        <button type="button" className="btn-ghost" onClick={() => queryClient.invalidateQueries({ queryKey: auditKey })}>
+        <span className={`chip ${STATUS_CLASS[result.status]}`}>
+          {t[STATUS_LABEL[result.status]]}
+        </span>
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={() => queryClient.invalidateQueries({ queryKey: auditKey })}
+        >
           {t.continuityRunAuditAgain}
         </button>
       </div>
@@ -138,52 +152,129 @@ export function ContinuityPanel({ projectId, episodeId }: { projectId: string; e
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-xs text-zinc-400">
           {t.continuityEpisodePolicy}
-          <select className="input w-full" value={policy} onChange={(event) => setPolicy(event.target.value as Policy)}>
+          <select
+            className="input w-full"
+            value={policy}
+            onChange={(event) => setPolicy(event.target.value as Policy)}
+          >
             <option value="manual">{t.continuityPolicyManual}</option>
             <option value="none">{t.continuityPolicyNone}</option>
-            <option value="inherit_previous_output">{t.continuityPolicyInheritPreviousOutput}</option>
+            <option value="inherit_previous_output">
+              {t.continuityPolicyInheritPreviousOutput}
+            </option>
           </select>
         </label>
         <label className="space-y-1 text-xs text-zinc-400">
           {t.continuityAuditEnforcement}
-          <select className="input w-full" value={enforcement} onChange={(event) => setEnforcement(event.target.value as Enforcement)}>
+          <select
+            className="input w-full"
+            value={enforcement}
+            onChange={(event) => setEnforcement(event.target.value as Enforcement)}
+          >
             <option value="off">{t.continuityEnforcementOff}</option>
             <option value="warn">{t.continuityEnforcementWarn}</option>
             <option value="block_deterministic">{t.continuityEnforcementBlockDeterministic}</option>
           </select>
         </label>
       </div>
-      <button type="button" className="btn-primary" disabled={!isDirty || saveSettings.isPending} onClick={() => saveSettings.mutate()}>
+      <button
+        type="button"
+        className="btn-primary"
+        disabled={!isDirty || saveSettings.isPending}
+        onClick={() => saveSettings.mutate()}
+      >
         {t.continuitySavePolicy}
       </button>
 
       <div className="space-y-2 border-t border-edge pt-3">
         <h3 className="text-sm font-medium text-zinc-200">{t.continuityCharacterBindings}</h3>
-        {data.bindings.length === 0 ? <p className="text-xs text-zinc-500">{t.continuityNoCharacterBindings}</p> : data.bindings.map((binding) => (
-          <div key={binding.characterAssetId} className="flex items-center gap-2 text-xs text-zinc-300">
-            <span className="truncate">{binding.characterAssetId} → {binding.boundAssetKind}:{binding.boundAssetId}</span>
-            <button type="button" className="btn-ghost ml-auto text-red-300" disabled={deleteBinding.isPending} onClick={async () => {
-              if (await confirm({ title: t.continuityRemoveBindingTitle, message: t.continuityRemoveBindingMessage, confirmLabel: t.continuityRemoveBindingAction, destructive: true })) deleteBinding.mutate(binding.characterAssetId);
-            }}>{t.continuityRemoveBindingAction}</button>
-          </div>
-        ))}
+        {data.bindings.length === 0 ? (
+          <p className="text-xs text-zinc-500">{t.continuityNoCharacterBindings}</p>
+        ) : (
+          data.bindings.map((binding) => (
+            <div
+              key={binding.characterAssetId}
+              className="flex items-center gap-2 text-xs text-zinc-300"
+            >
+              <span className="truncate">
+                {binding.characterAssetId} → {binding.boundAssetKind}:{binding.boundAssetId}
+              </span>
+              <button
+                type="button"
+                className="btn-ghost ml-auto text-red-300"
+                disabled={deleteBinding.isPending}
+                onClick={async () => {
+                  if (
+                    await confirm({
+                      title: t.continuityRemoveBindingTitle,
+                      message: t.continuityRemoveBindingMessage,
+                      confirmLabel: t.continuityRemoveBindingAction,
+                      destructive: true,
+                    })
+                  )
+                    deleteBinding.mutate(binding.characterAssetId);
+                }}
+              >
+                {t.continuityRemoveBindingAction}
+              </button>
+            </div>
+          ))
+        )}
         <div className="grid gap-2 sm:grid-cols-3">
-          <input className="input" value={characterAssetId} onChange={(event) => setCharacterAssetId(event.target.value)} placeholder={t.continuityCharacterAssetIdPlaceholder} />
-          <select className="input" value={boundAssetKind} onChange={(event) => setBoundAssetKind(event.target.value as Binding["boundAssetKind"])}><option value="asset">{t.continuityBaseAsset}</option><option value="derived_asset">{t.continuityDerivedAsset}</option></select>
-          <input className="input" value={boundAssetId} onChange={(event) => setBoundAssetId(event.target.value)} placeholder={t.continuityBoundAssetIdPlaceholder} />
+          <input
+            className="input"
+            value={characterAssetId}
+            onChange={(event) => setCharacterAssetId(event.target.value)}
+            placeholder={t.continuityCharacterAssetIdPlaceholder}
+          />
+          <select
+            className="input"
+            value={boundAssetKind}
+            onChange={(event) => setBoundAssetKind(event.target.value as Binding["boundAssetKind"])}
+          >
+            <option value="asset">{t.continuityBaseAsset}</option>
+            <option value="derived_asset">{t.continuityDerivedAsset}</option>
+          </select>
+          <input
+            className="input"
+            value={boundAssetId}
+            onChange={(event) => setBoundAssetId(event.target.value)}
+            placeholder={t.continuityBoundAssetIdPlaceholder}
+          />
         </div>
-        <button type="button" className="btn-ghost" disabled={!characterAssetId.trim() || !boundAssetId.trim() || createBinding.isPending} onClick={() => createBinding.mutate()}>{t.continuitySaveBinding}</button>
+        <button
+          type="button"
+          className="btn-ghost"
+          disabled={!characterAssetId.trim() || !boundAssetId.trim() || createBinding.isPending}
+          onClick={() => createBinding.mutate()}
+        >
+          {t.continuitySaveBinding}
+        </button>
       </div>
 
       <div className="space-y-2 border-t border-edge pt-3">
         <h3 className="text-sm font-medium text-zinc-200">{t.continuityAuditFindings}</h3>
-        {result.status === "pass" ? <p className="text-xs text-emerald-300">{t.continuityAllChecksPassed}</p> : result.items.map((item) => (
-          <div key={`${item.code}-${item.shotId ?? ""}-${item.trackId ?? ""}`} className="rounded border border-edge p-2 text-xs">
-            <div className="flex items-center gap-2"><span className={`chip ${STATUS_CLASS[item.status]}`}>{t[STATUS_LABEL[item.status]]}</span><code className="text-zinc-400">{item.code}</code></div>
-            <p className="mt-1 text-zinc-200">{item.reason}</p>
-            <p className="mt-1 text-zinc-400">{t.continuityRemediationLabel}: {item.remediation}</p>
-          </div>
-        ))}
+        {result.status === "pass" ? (
+          <p className="text-xs text-emerald-300">{t.continuityAllChecksPassed}</p>
+        ) : (
+          result.items.map((item) => (
+            <div
+              key={`${item.code}-${item.shotId ?? ""}-${item.trackId ?? ""}`}
+              className="rounded border border-edge p-2 text-xs"
+            >
+              <div className="flex items-center gap-2">
+                <span className={`chip ${STATUS_CLASS[item.status]}`}>
+                  {t[STATUS_LABEL[item.status]]}
+                </span>
+                <code className="text-zinc-400">{item.code}</code>
+              </div>
+              <p className="mt-1 text-zinc-200">{item.reason}</p>
+              <p className="mt-1 text-zinc-400">
+                {t.continuityRemediationLabel}: {item.remediation}
+              </p>
+            </div>
+          ))
+        )}
       </div>
       {dialog}
     </section>

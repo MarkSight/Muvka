@@ -1,10 +1,10 @@
 import { serverContext } from "@/lib/server/context";
 import {
-  deleteEpisodeCharacterBinding,
   EpisodeCharacterBindingInputSchema,
+  deleteEpisodeCharacterBinding,
   getEpisodeContinuity,
-  upsertEpisodeCharacterBinding,
   updateEpisodeContinuity,
+  upsertEpisodeCharacterBinding,
 } from "@/lib/server/dataObjects/continuityCommands";
 import { type OperationContext, createOperationContext } from "@/lib/server/dataObjects/contracts";
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";
@@ -43,7 +43,10 @@ function context(projectId: string, episodeId: string, expectedVersion?: number)
   });
 }
 
-function failureResponse(result: { code: Parameters<typeof domainErrorStatus>[0]; message: string }) {
+function failureResponse(result: {
+  code: Parameters<typeof domainErrorStatus>[0];
+  message: string;
+}) {
   return NextResponse.json(
     { error: result.code, message: result.message },
     { status: domainErrorStatus(result.code) },
@@ -79,7 +82,11 @@ export async function PATCH(req: Request, ctx: Params) {
   const result = updateEpisodeContinuity(
     db,
     context(projectId, episodeId, parsed.data.expectedVersion),
-    { scriptEpisodeId: episodeId, policy: parsed.data.policy, enforcement: parsed.data.enforcement },
+    {
+      scriptEpisodeId: episodeId,
+      policy: parsed.data.policy,
+      enforcement: parsed.data.enforcement,
+    },
   );
   if (!result.ok) return failureResponse(result);
   return NextResponse.json({

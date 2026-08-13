@@ -1,6 +1,6 @@
-import React from "react";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -39,35 +39,45 @@ vi.mock("@tanstack/react-query", () => ({
       ? { isLoading: true, isError: false }
       : harness.queryState === "error"
         ? { isLoading: false, isError: true }
-        :
-    queryKey[0] === "continuity"
-      ? {
-          data: {
-            continuity: {
-              policy: "manual",
-              enforcement: "warn",
-              version: 3,
-              bindings: [
-                { characterAssetId: "character-a", boundAssetKind: "asset", boundAssetId: "asset-a" },
-              ],
+        : queryKey[0] === "continuity"
+          ? {
+              data: {
+                continuity: {
+                  policy: "manual",
+                  enforcement: "warn",
+                  version: 3,
+                  bindings: [
+                    {
+                      characterAssetId: "character-a",
+                      boundAssetKind: "asset",
+                      boundAssetId: "asset-a",
+                    },
+                  ],
+                },
+              },
+              isLoading: false,
+              isError: false,
+            }
+          : {
+              data: {
+                audit: {
+                  status: harness.status,
+                  items:
+                    harness.status === "pass"
+                      ? []
+                      : [
+                          {
+                            code: `continuity_${harness.status}`,
+                            status: harness.status,
+                            reason: "server reason",
+                            remediation: "server repair",
+                          },
+                        ],
+                },
+              },
+              isLoading: false,
+              isError: false,
             },
-          },
-          isLoading: false,
-          isError: false,
-        }
-      : {
-          data: {
-            audit: {
-              status: harness.status,
-              items:
-                harness.status === "pass"
-                  ? []
-                  : [{ code: `continuity_${harness.status}`, status: harness.status, reason: "server reason", remediation: "server repair" }],
-            },
-          },
-          isLoading: false,
-          isError: false,
-        },
   useMutation: (config: Record<string, any>) => {
     harness.mutations.push(config);
     return { mutate: vi.fn(), isPending: false };
@@ -96,9 +106,15 @@ describe("Production 连贯性闭环集中验证", () => {
     "真实渲染 %s 状态、服务端原因与修复入口",
     (status) => {
       harness.status = status;
-      const html = renderToStaticMarkup(<ContinuityPanel projectId="project-a" episodeId="episode-a" />);
+      const html = renderToStaticMarkup(
+        <ContinuityPanel projectId="project-a" episodeId="episode-a" />,
+      );
       expect(html).toContain(DICTIONARIES.en.continuityPanelAria);
-      expect(html).toContain(DICTIONARIES.en[`continuityStatus${status[0]?.toUpperCase()}${status.slice(1)}` as keyof typeof DICTIONARIES.en]);
+      expect(html).toContain(
+        DICTIONARIES.en[
+          `continuityStatus${status[0]?.toUpperCase()}${status.slice(1)}` as keyof typeof DICTIONARIES.en
+        ],
+      );
       if (status === "pass") expect(html).toContain(DICTIONARIES.en.continuityAllChecksPassed);
       else {
         expect(html).toContain("server reason");
@@ -110,7 +126,9 @@ describe("Production 连贯性闭环集中验证", () => {
   it.each(["en", "zh", "ja"] as const)("真实渲染 %s 连贯性稳定字典文案", (locale) => {
     harness.dictionary = DICTIONARIES[locale];
     harness.status = "blocked";
-    const html = renderToStaticMarkup(<ContinuityPanel projectId="project-a" episodeId="episode-a" />);
+    const html = renderToStaticMarkup(
+      <ContinuityPanel projectId="project-a" episodeId="episode-a" />,
+    );
     expect(html).toContain(DICTIONARIES[locale].continuityTitle);
     expect(html).toContain(DICTIONARIES[locale].continuityPolicyManual);
     expect(html).toContain(DICTIONARIES[locale].continuityEnforcementWarn);
@@ -120,17 +138,19 @@ describe("Production 连贯性闭环集中验证", () => {
 
   it("从稳定字典渲染加载与不可用分支", () => {
     harness.queryState = "loading";
-    expect(renderToStaticMarkup(<ContinuityPanel projectId="project-a" episodeId="episode-a" />)).toContain(
-      DICTIONARIES.en.continuityLoading,
-    );
+    expect(
+      renderToStaticMarkup(<ContinuityPanel projectId="project-a" episodeId="episode-a" />),
+    ).toContain(DICTIONARIES.en.continuityLoading);
     harness.queryState = "error";
-    expect(renderToStaticMarkup(<ContinuityPanel projectId="project-a" episodeId="episode-a" />)).toContain(
-      DICTIONARIES.en.continuityUnavailable,
-    );
+    expect(
+      renderToStaticMarkup(<ContinuityPanel projectId="project-a" episodeId="episode-a" />),
+    ).toContain(DICTIONARIES.en.continuityUnavailable);
   });
 
   it("真实渲染策略与 binding，并由成功 mutation 同时失效策略和审计查询", async () => {
-    const html = renderToStaticMarkup(<ContinuityPanel projectId="project-a" episodeId="episode-a" />);
+    const html = renderToStaticMarkup(
+      <ContinuityPanel projectId="project-a" episodeId="episode-a" />,
+    );
     expect(html).toContain("Manual");
     expect(html).toContain("Warn and require confirmation");
     expect(html).toContain("character-a → asset:asset-a");

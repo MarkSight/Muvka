@@ -32,10 +32,7 @@ type FindingLocation = {
   object?: { kind: ContinuityObjectKind; id: string };
 };
 
-const RULE_TEXT: Record<
-  ContinuityAuditCode,
-  { reason: string; remediation: string }
-> = {
+const RULE_TEXT: Record<ContinuityAuditCode, { reason: string; remediation: string }> = {
   continuity_missing_image: {
     reason: "A required continuity image is missing.",
     remediation: "Generate or attach the missing image, then run the audit again.",
@@ -65,19 +62,23 @@ const RULE_TEXT: Record<
     remediation: "Finish the derived asset generation or select an available asset.",
   },
   continuity_weather_unverifiable: {
-    reason: "Weather continuity is described only by free text and cannot be proven deterministically.",
+    reason:
+      "Weather continuity is described only by free text and cannot be proven deterministically.",
     remediation: "Review weather continuity explicitly before generation.",
   },
   continuity_time_unverifiable: {
-    reason: "Time continuity is described only by free text and cannot be proven deterministically.",
+    reason:
+      "Time continuity is described only by free text and cannot be proven deterministically.",
     remediation: "Review time continuity explicitly before generation.",
   },
   continuity_clothing_unverifiable: {
-    reason: "Clothing continuity is described only by free text and cannot be proven deterministically.",
+    reason:
+      "Clothing continuity is described only by free text and cannot be proven deterministically.",
     remediation: "Review clothing continuity explicitly before generation.",
   },
   continuity_injury_unverifiable: {
-    reason: "Injury continuity is described only by free text and cannot be proven deterministically.",
+    reason:
+      "Injury continuity is described only by free text and cannot be proven deterministically.",
     remediation: "Review injury continuity explicitly before generation.",
   },
   continuity_audit_unavailable: {
@@ -178,15 +179,21 @@ export function auditEpisodeContinuity(
         .map((row) => row.sourceId),
     ]);
     const allAssets = assetIds.size
-      ? db.select().from(assets).where(inArray(assets.id, [...assetIds])).all()
+      ? db
+          .select()
+          .from(assets)
+          .where(inArray(assets.id, [...assetIds]))
+          .all()
       : [];
     const allDerivedAssets = assetIds.size
-      ? db.select().from(derivedAssets).where(inArray(derivedAssets.id, [...assetIds])).all()
+      ? db
+          .select()
+          .from(derivedAssets)
+          .where(inArray(derivedAssets.id, [...assetIds]))
+          .all()
       : [];
     const candidateIds = new Set([
-      ...episodeTracks.flatMap((row) =>
-        row.selectedCandidateId ? [row.selectedCandidateId] : [],
-      ),
+      ...episodeTracks.flatMap((row) => (row.selectedCandidateId ? [row.selectedCandidateId] : [])),
       ...references
         .filter((row) => row.sourceKind === "video_candidate")
         .map((row) => row.sourceId),
@@ -357,7 +364,9 @@ export function auditEpisodeContinuity(
     }
 
     if (policy.data === "inherit_previous_output") {
-      const orderedTracks = [...episodeTracks].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+      const orderedTracks = [...episodeTracks].sort(
+        (a, b) => a.order - b.order || a.id.localeCompare(b.id),
+      );
       for (let index = 1; index < orderedTracks.length; index += 1) {
         const predecessor = orderedTracks[index - 1];
         const current = orderedTracks[index];
@@ -365,7 +374,12 @@ export function auditEpisodeContinuity(
         const selected = predecessor.selectedCandidateId
           ? candidateById.get(predecessor.selectedCandidateId)
           : undefined;
-        if (!selected || selected.trackId !== predecessor.id || selected.state !== "succeeded" || !selected.filePath) {
+        if (
+          !selected ||
+          selected.trackId !== predecessor.id ||
+          selected.state !== "succeeded" ||
+          !selected.filePath
+        ) {
           add("continuity_predecessor_output_missing", "blocked", {
             trackId: current.id,
             object: { kind: "video_track", id: predecessor.id },
@@ -427,7 +441,9 @@ function aggregateStatus(items: ContinuityAuditItem[]): ContinuityAuditResult["s
 
 function isVisualReference(role: string, sourceKind: string): boolean {
   const audioSource = sourceKind === "audio";
-  const audioRole = ["voice_text", "voice_id", "sfx_text", "audio_follow", "voice", "bgm"].includes(role);
+  const audioRole = ["voice_text", "voice_id", "sfx_text", "audio_follow", "voice", "bgm"].includes(
+    role,
+  );
   return !(audioSource && audioRole);
 }
 

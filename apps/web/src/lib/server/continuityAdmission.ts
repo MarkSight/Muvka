@@ -7,11 +7,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { auditEpisodeContinuity } from "./continuityAudit";
-import {
-  type DomainResult,
-  domainFailure,
-  domainSuccess,
-} from "./dataObjects/contracts";
+import { type DomainResult, domainFailure, domainSuccess } from "./dataObjects/contracts";
 
 const ContinuityAdmissionInputSchema = z
   .object({

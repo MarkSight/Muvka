@@ -57,9 +57,7 @@ type EpisodeContinuityView = {
 
 function projectIdFrom(context: OperationContext): DomainFailure | string {
   const parsed = IdSchema.safeParse(context.projectId);
-  return parsed.success
-    ? parsed.data
-    : domainFailure("invalid_input", "projectId is required");
+  return parsed.success ? parsed.data : domainFailure("invalid_input", "projectId is required");
 }
 
 function invalidInput(error: z.ZodError) {
@@ -72,9 +70,7 @@ function findEpisode(db: MarkArtLandDb, projectId: string, scriptEpisodeId: stri
   return db
     .select()
     .from(scriptEpisodes)
-    .where(
-      and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, scriptEpisodeId)),
-    )
+    .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, scriptEpisodeId)))
     .get();
 }
 
@@ -215,12 +211,7 @@ export function upsertEpisodeCharacterBinding(
     const derived = db
       .select({ id: derivedAssets.id, baseAssetId: derivedAssets.baseAssetId })
       .from(derivedAssets)
-      .where(
-        and(
-          eq(derivedAssets.projectId, projectId),
-          eq(derivedAssets.id, value.boundAssetId),
-        ),
-      )
+      .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, value.boundAssetId)))
       .get();
     if (!derived || derived.baseAssetId !== character.id) {
       return domainFailure(
@@ -250,10 +241,7 @@ export function upsertEpisodeCharacterBinding(
   db.insert(episodeCharacterBindings)
     .values({ id: newId("ecb"), projectId, ...value })
     .onConflictDoUpdate({
-      target: [
-        episodeCharacterBindings.scriptEpisodeId,
-        episodeCharacterBindings.characterAssetId,
-      ],
+      target: [episodeCharacterBindings.scriptEpisodeId, episodeCharacterBindings.characterAssetId],
       set: { boundAssetKind: value.boundAssetKind, boundAssetId: value.boundAssetId },
     })
     .run();

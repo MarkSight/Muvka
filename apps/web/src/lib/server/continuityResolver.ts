@@ -133,7 +133,10 @@ function resolveStoryboardBatch(
     .where(
       and(
         eq(storyboardAssets.projectId, projectId),
-        inArray(storyboardAssets.storyboardId, rows.map((row) => row.id)),
+        inArray(
+          storyboardAssets.storyboardId,
+          rows.map((row) => row.id),
+        ),
       ),
     )
     .orderBy(asc(storyboardAssets.order))
@@ -165,7 +168,14 @@ function resolveStoryboardBatch(
       row.relatedAssetIds.flatMap((assetId, order) => {
         const image = imageCatalog.get(assetId);
         return image
-          ? [{ storyboardId: row.id, assetId, assetKind: image.id === image.baseAssetId ? "asset" : "derived_asset", order }]
+          ? [
+              {
+                storyboardId: row.id,
+                assetId,
+                assetKind: image.id === image.baseAssetId ? "asset" : "derived_asset",
+                order,
+              },
+            ]
           : [];
       }),
     );
@@ -210,7 +220,10 @@ function resolveStoryboardBatch(
       const image = completeCatalog.get(reference.assetId);
       if (!image || image.type !== "character") continue;
       if (!characterOrder.includes(image.baseAssetId)) characterOrder.push(image.baseAssetId);
-      if (reference.assetKind === "derived_asset" && !explicitDerivedByCharacter.has(image.baseAssetId)) {
+      if (
+        reference.assetKind === "derived_asset" &&
+        !explicitDerivedByCharacter.has(image.baseAssetId)
+      ) {
         explicitDerivedByCharacter.set(image.baseAssetId, image.id);
       }
     }
@@ -290,7 +303,9 @@ function resolveTrackReferences(
     db,
     projectId,
     references
-      .filter((reference) => reference.sourceKind === "asset" || reference.sourceKind === "derived_asset")
+      .filter(
+        (reference) => reference.sourceKind === "asset" || reference.sourceKind === "derived_asset",
+      )
       .map((reference) => reference.sourceId),
   );
   const storyboardIds = references
@@ -303,7 +318,9 @@ function resolveTrackReferences(
           db
             .select({ id: storyboards.id, imagePath: storyboards.imagePath })
             .from(storyboards)
-            .where(and(eq(storyboards.projectId, projectId), inArray(storyboards.id, storyboardIds)))
+            .where(
+              and(eq(storyboards.projectId, projectId), inArray(storyboards.id, storyboardIds)),
+            )
             .all()
             .flatMap((row) => (row.imagePath ? [[row.id, row.imagePath] as const] : [])),
         );
@@ -315,9 +332,7 @@ function resolveTrackReferences(
       reference.sourceKind === "storyboard_image"
         ? storyboardImages.get(reference.sourceId)
         : image?.value;
-    return value
-      ? [{ role, value, ...(image?.name ? { label: image.name } : {}) }]
-      : [];
+    return value ? [{ role, value, ...(image?.name ? { label: image.name } : {}) }] : [];
   });
 }
 

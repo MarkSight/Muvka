@@ -18,28 +18,28 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { auditEpisodeContinuity } from "./continuityAudit";
 import {
+  resolveStoryboardContinuityMaterial,
+  resolveVideoTrackContinuityMaterial,
+} from "./continuityResolver";
+import {
   deleteEpisodeCharacterBinding,
   getEpisodeContinuity,
   updateEpisodeContinuity,
   upsertEpisodeCharacterBinding,
 } from "./dataObjects/continuityCommands";
 import { compileImageGenerationIntent } from "./promptInjectionPolicy";
-import {
-  resolveStoryboardContinuityMaterial,
-  resolveVideoTrackContinuityMaterial,
-} from "./continuityResolver";
 
 const routeState = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db: routeState.db }) }));
 vi.mock("@/lib/server/guard", () => ({ requireProject: async () => true }));
 
+import { GET as getContinuityAudit } from "@/app/api/projects/[projectId]/episodes/[episodeId]/continuity/audit/route";
 import {
   DELETE as deleteContinuity,
   GET as getContinuity,
   PATCH as patchContinuity,
   POST as postContinuity,
 } from "@/app/api/projects/[projectId]/episodes/[episodeId]/continuity/route";
-import { GET as getContinuityAudit } from "@/app/api/projects/[projectId]/episodes/[episodeId]/continuity/audit/route";
 
 const migrationsDirectory = join(
   __dirname,
@@ -192,62 +192,162 @@ describe("分镜视频连贯性 domain 集中验证", () => {
       .run();
     db.insert(storyboards)
       .values([
-        { id: "shot_1", projectId: "prj_1", scriptEpisodeId: "ep_1", order: 1, visualPrompt: "A enters", imagePath: "/shot-1.png", createdAt: 1, updatedAt: 1 },
-        { id: "shot_2", projectId: "prj_1", scriptEpisodeId: "ep_1", order: 2, visualPrompt: "A changes", imagePath: "/shot-2.png", createdAt: 1, updatedAt: 1 },
-        { id: "shot_3", projectId: "prj_1", scriptEpisodeId: null, order: 3, visualPrompt: "legacy A", relatedAssetIds: ["char_a"], imagePath: "/shot-3.png", createdAt: 1, updatedAt: 1 },
+        {
+          id: "shot_1",
+          projectId: "prj_1",
+          scriptEpisodeId: "ep_1",
+          order: 1,
+          visualPrompt: "A enters",
+          imagePath: "/shot-1.png",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "shot_2",
+          projectId: "prj_1",
+          scriptEpisodeId: "ep_1",
+          order: 2,
+          visualPrompt: "A changes",
+          imagePath: "/shot-2.png",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "shot_3",
+          projectId: "prj_1",
+          scriptEpisodeId: null,
+          order: 3,
+          visualPrompt: "legacy A",
+          relatedAssetIds: ["char_a"],
+          imagePath: "/shot-3.png",
+          createdAt: 1,
+          updatedAt: 1,
+        },
       ])
       .run();
     db.insert(storyboardAssets)
       .values([
-        { id: "sba_1", projectId: "prj_1", storyboardId: "shot_1", assetId: "char_a", assetKind: "asset", order: 0 },
-        { id: "sba_2", projectId: "prj_1", storyboardId: "shot_2", assetId: "drv_explicit", assetKind: "derived_asset", order: 0 },
+        {
+          id: "sba_1",
+          projectId: "prj_1",
+          storyboardId: "shot_1",
+          assetId: "char_a",
+          assetKind: "asset",
+          order: 0,
+        },
+        {
+          id: "sba_2",
+          projectId: "prj_1",
+          storyboardId: "shot_2",
+          assetId: "drv_explicit",
+          assetKind: "derived_asset",
+          order: 0,
+        },
       ])
       .run();
 
-    expect(resolveStoryboardContinuityMaterial(db, { projectId: "prj_1", storyboardId: "shot_1" })).toEqual([
-      { role: "identity_ref", value: "/bound-a.png", label: "A bound" },
-    ]);
-    expect(resolveStoryboardContinuityMaterial(db, { projectId: "prj_1", storyboardId: "shot_2" })).toEqual([
-      { role: "identity_ref", value: "/explicit-a.png", label: "A explicit" },
-    ]);
-    expect(resolveStoryboardContinuityMaterial(db, { projectId: "prj_1", storyboardId: "shot_3" })).toEqual([
-      { role: "identity_ref", value: "/base-a.png", label: "A" },
-    ]);
+    expect(
+      resolveStoryboardContinuityMaterial(db, { projectId: "prj_1", storyboardId: "shot_1" }),
+    ).toEqual([{ role: "identity_ref", value: "/bound-a.png", label: "A bound" }]);
+    expect(
+      resolveStoryboardContinuityMaterial(db, { projectId: "prj_1", storyboardId: "shot_2" }),
+    ).toEqual([{ role: "identity_ref", value: "/explicit-a.png", label: "A explicit" }]);
+    expect(
+      resolveStoryboardContinuityMaterial(db, { projectId: "prj_1", storyboardId: "shot_3" }),
+    ).toEqual([{ role: "identity_ref", value: "/base-a.png", label: "A" }]);
     const intent = compileImageGenerationIntent(db, {
       projectId: "prj_1",
       targetKind: "storyboard",
       targetId: "shot_1",
     });
-    expect(intent.material).toEqual([{ role: "identity_ref", value: "/bound-a.png", label: "A bound" }]);
+    expect(intent.material).toEqual([
+      { role: "identity_ref", value: "/bound-a.png", label: "A bound" },
+    ]);
     expect(intent.material.some((item) => item.value === "/base-b.png")).toBe(false);
   });
 
   it("保留标准关系 role，并仅在标准关系缺席时使用 legacy fallback", () => {
     const db = makeDb();
     db.insert(storyboards)
-      .values({ id: "shot_1", projectId: "prj_1", scriptEpisodeId: "ep_1", order: 1, imagePath: "/shot.png", createdAt: 1, updatedAt: 1 })
+      .values({
+        id: "shot_1",
+        projectId: "prj_1",
+        scriptEpisodeId: "ep_1",
+        order: 1,
+        imagePath: "/shot.png",
+        createdAt: 1,
+        updatedAt: 1,
+      })
       .run();
     db.insert(videoTracks)
       .values([
-        { id: "track_normalized", projectId: "prj_1", scriptEpisodeId: "ep_1", order: 1, storyboardImagePath: "/legacy-first-ignored.png", lastFrameImagePath: "/legacy-last-ignored.png", createdAt: 1, updatedAt: 1 },
-        { id: "track_legacy", projectId: "prj_1", scriptEpisodeId: "ep_1", order: 2, referenceAssetIds: ["char_a"], storyboardImagePath: "/legacy-first.png", lastFrameImagePath: "/legacy-last.png", createdAt: 1, updatedAt: 1 },
+        {
+          id: "track_normalized",
+          projectId: "prj_1",
+          scriptEpisodeId: "ep_1",
+          order: 1,
+          storyboardImagePath: "/legacy-first-ignored.png",
+          lastFrameImagePath: "/legacy-last-ignored.png",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "track_legacy",
+          projectId: "prj_1",
+          scriptEpisodeId: "ep_1",
+          order: 2,
+          referenceAssetIds: ["char_a"],
+          storyboardImagePath: "/legacy-first.png",
+          lastFrameImagePath: "/legacy-last.png",
+          createdAt: 1,
+          updatedAt: 1,
+        },
       ])
       .run();
     db.insert(videoTrackStoryboards)
-      .values({ id: "vts_1", projectId: "prj_1", videoTrackId: "track_normalized", storyboardId: "shot_1", order: 0 })
+      .values({
+        id: "vts_1",
+        projectId: "prj_1",
+        videoTrackId: "track_normalized",
+        storyboardId: "shot_1",
+        order: 0,
+      })
       .run();
     db.insert(videoTrackReferences)
       .values([
-        { id: "vtr_1", projectId: "prj_1", videoTrackId: "track_normalized", sourceKind: "storyboard_image", sourceId: "shot_1", role: "first_frame", order: 0 },
-        { id: "vtr_2", projectId: "prj_1", videoTrackId: "track_normalized", sourceKind: "derived_asset", sourceId: "drv_explicit", role: "last_frame", order: 1 },
+        {
+          id: "vtr_1",
+          projectId: "prj_1",
+          videoTrackId: "track_normalized",
+          sourceKind: "storyboard_image",
+          sourceId: "shot_1",
+          role: "first_frame",
+          order: 0,
+        },
+        {
+          id: "vtr_2",
+          projectId: "prj_1",
+          videoTrackId: "track_normalized",
+          sourceKind: "derived_asset",
+          sourceId: "drv_explicit",
+          role: "last_frame",
+          order: 1,
+        },
       ])
       .run();
 
-    expect(resolveVideoTrackContinuityMaterial(db, { projectId: "prj_1", videoTrackId: "track_normalized" })).toEqual([
+    expect(
+      resolveVideoTrackContinuityMaterial(db, {
+        projectId: "prj_1",
+        videoTrackId: "track_normalized",
+      }),
+    ).toEqual([
       { role: "first_frame", value: "/shot.png" },
       { role: "last_frame", value: "/explicit-a.png", label: "A explicit" },
     ]);
-    expect(resolveVideoTrackContinuityMaterial(db, { projectId: "prj_1", videoTrackId: "track_legacy" })).toEqual([
+    expect(
+      resolveVideoTrackContinuityMaterial(db, { projectId: "prj_1", videoTrackId: "track_legacy" }),
+    ).toEqual([
       { role: "identity_ref", value: "/base-a.png", label: "A" },
       { role: "first_frame", value: "/legacy-first.png" },
       { role: "last_frame", value: "/legacy-last.png" },
@@ -256,34 +356,104 @@ describe("分镜视频连贯性 domain 集中验证", () => {
 
   it("命令保持项目隔离、幂等写和乐观并发版本", () => {
     const db = makeDb();
-    const binding = { scriptEpisodeId: "ep_1", characterAssetId: "char_a", boundAssetKind: "derived_asset" as const, boundAssetId: "drv_bound" };
+    const binding = {
+      scriptEpisodeId: "ep_1",
+      characterAssetId: "char_a",
+      boundAssetKind: "derived_asset" as const,
+      boundAssetId: "drv_bound",
+    };
     const created = upsertEpisodeCharacterBinding(db, operation(), binding);
     expect(created).toMatchObject({ ok: true, value: { boundAssetId: "drv_bound" } });
     expect("reused" in created).toBe(false);
-    expect(upsertEpisodeCharacterBinding(db, operation(), binding)).toMatchObject({ ok: true, reused: true });
-    expect(getEpisodeContinuity(db, operation("prj_2"), "ep_1")).toMatchObject({ ok: false, code: "not_found" });
-    expect(upsertEpisodeCharacterBinding(db, operation("prj_2"), binding)).toMatchObject({ ok: false, code: "invalid_relation" });
+    expect(upsertEpisodeCharacterBinding(db, operation(), binding)).toMatchObject({
+      ok: true,
+      reused: true,
+    });
+    expect(getEpisodeContinuity(db, operation("prj_2"), "ep_1")).toMatchObject({
+      ok: false,
+      code: "not_found",
+    });
+    expect(upsertEpisodeCharacterBinding(db, operation("prj_2"), binding)).toMatchObject({
+      ok: false,
+      code: "invalid_relation",
+    });
 
-    expect(updateEpisodeContinuity(db, operation("prj_1", 0), { scriptEpisodeId: "ep_1", enforcement: "warn" })).toMatchObject({ ok: true, version: 1 });
-    expect(updateEpisodeContinuity(db, operation("prj_1", 1), { scriptEpisodeId: "ep_1", enforcement: "warn" })).toMatchObject({ ok: true, version: 1, reused: true });
-    expect(updateEpisodeContinuity(db, operation("prj_1", 0), { scriptEpisodeId: "ep_1", policy: "none" })).toMatchObject({ ok: false, code: "version_conflict", retryable: true });
-    expect(deleteEpisodeCharacterBinding(db, operation(), { scriptEpisodeId: "ep_1", characterAssetId: "char_a" })).toMatchObject({ ok: true, value: { count: 1 } });
-    expect(deleteEpisodeCharacterBinding(db, operation(), { scriptEpisodeId: "ep_1", characterAssetId: "char_a" })).toMatchObject({ ok: true, value: { count: 0 }, reused: true });
+    expect(
+      updateEpisodeContinuity(db, operation("prj_1", 0), {
+        scriptEpisodeId: "ep_1",
+        enforcement: "warn",
+      }),
+    ).toMatchObject({ ok: true, version: 1 });
+    expect(
+      updateEpisodeContinuity(db, operation("prj_1", 1), {
+        scriptEpisodeId: "ep_1",
+        enforcement: "warn",
+      }),
+    ).toMatchObject({ ok: true, version: 1, reused: true });
+    expect(
+      updateEpisodeContinuity(db, operation("prj_1", 0), {
+        scriptEpisodeId: "ep_1",
+        policy: "none",
+      }),
+    ).toMatchObject({ ok: false, code: "version_conflict", retryable: true });
+    expect(
+      deleteEpisodeCharacterBinding(db, operation(), {
+        scriptEpisodeId: "ep_1",
+        characterAssetId: "char_a",
+      }),
+    ).toMatchObject({ ok: true, value: { count: 1 } });
+    expect(
+      deleteEpisodeCharacterBinding(db, operation(), {
+        scriptEpisodeId: "ep_1",
+        characterAssetId: "char_a",
+      }),
+    ).toMatchObject({ ok: true, value: { count: 0 }, reused: true });
   });
 
   it("审计返回稳定 deterministic codes，并将自由文本与不可用状态区别于通过", () => {
     const db = makeDb();
     db.insert(storyboards)
-      .values({ id: "shot_bad", projectId: "prj_1", scriptEpisodeId: "ep_1", order: 1, visualPrompt: "rainy night, torn coat", imagePath: null, createdAt: 1, updatedAt: 1 })
+      .values({
+        id: "shot_bad",
+        projectId: "prj_1",
+        scriptEpisodeId: "ep_1",
+        order: 1,
+        visualPrompt: "rainy night, torn coat",
+        imagePath: null,
+        createdAt: 1,
+        updatedAt: 1,
+      })
       .run();
     db.insert(storyboardAssets)
-      .values({ id: "sba_dangling", projectId: "prj_1", storyboardId: "shot_bad", assetId: "missing", assetKind: "asset", order: 0 })
+      .values({
+        id: "sba_dangling",
+        projectId: "prj_1",
+        storyboardId: "shot_bad",
+        assetId: "missing",
+        assetKind: "asset",
+        order: 0,
+      })
       .run();
     db.insert(videoTracks)
-      .values({ id: "track_bad", projectId: "prj_1", scriptEpisodeId: "ep_1", order: 1, createdAt: 1, updatedAt: 1 })
+      .values({
+        id: "track_bad",
+        projectId: "prj_1",
+        scriptEpisodeId: "ep_1",
+        order: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      })
       .run();
     db.insert(videoTrackReferences)
-      .values({ id: "vtr_bad", projectId: "prj_1", videoTrackId: "track_bad", sourceKind: "asset", sourceId: "char_a", role: "voice_text", order: 0 })
+      .values({
+        id: "vtr_bad",
+        projectId: "prj_1",
+        videoTrackId: "track_bad",
+        sourceKind: "asset",
+        sourceId: "char_a",
+        role: "voice_text",
+        order: 0,
+      })
       .run();
 
     const first = auditEpisodeContinuity(db, { projectId: "prj_1", episodeId: "ep_1" });
@@ -299,30 +469,69 @@ describe("分镜视频连贯性 domain 集中验证", () => {
       "continuity_clothing_unverifiable",
       "continuity_injury_unverifiable",
     ]);
-    expect(auditEpisodeContinuity(db, { projectId: "", episodeId: "ep_1" })).toMatchObject({ status: "unavailable", items: [{ code: "continuity_audit_unavailable", status: "unavailable" }] });
-    expect(auditEpisodeContinuity(db, { projectId: "prj_1", episodeId: "missing" })).toMatchObject({ status: "unavailable", items: [{ code: "continuity_audit_unavailable" }] });
+    expect(auditEpisodeContinuity(db, { projectId: "", episodeId: "ep_1" })).toMatchObject({
+      status: "unavailable",
+      items: [{ code: "continuity_audit_unavailable", status: "unavailable" }],
+    });
+    expect(auditEpisodeContinuity(db, { projectId: "prj_1", episodeId: "missing" })).toMatchObject({
+      status: "unavailable",
+      items: [{ code: "continuity_audit_unavailable" }],
+    });
   });
 
   it("API 拒绝非法/跨项目输入，并投影幂等、版本冲突与审计结果", async () => {
     const db = makeDb();
     routeState.db = db;
-    expect((await patchContinuity(jsonRequest("PATCH", { enforcement: "warn" }), params())).status).toBe(400);
-    expect((await getContinuity(new Request("http://local.test"), params("prj_2", "ep_1"))).status).toBe(404);
+    expect(
+      (await patchContinuity(jsonRequest("PATCH", { enforcement: "warn" }), params())).status,
+    ).toBe(400);
+    expect(
+      (await getContinuity(new Request("http://local.test"), params("prj_2", "ep_1"))).status,
+    ).toBe(404);
 
-    const patched = await patchContinuity(jsonRequest("PATCH", { enforcement: "warn", expectedVersion: 0 }), params());
+    const patched = await patchContinuity(
+      jsonRequest("PATCH", { enforcement: "warn", expectedVersion: 0 }),
+      params(),
+    );
     expect(patched.status).toBe(200);
-    expect(await patched.json()).toMatchObject({ continuity: { enforcement: "warn", version: 1 }, version: 1 });
-    expect((await patchContinuity(jsonRequest("PATCH", { policy: "none", expectedVersion: 0 }), params())).status).toBe(409);
+    expect(await patched.json()).toMatchObject({
+      continuity: { enforcement: "warn", version: 1 },
+      version: 1,
+    });
+    expect(
+      (
+        await patchContinuity(
+          jsonRequest("PATCH", { policy: "none", expectedVersion: 0 }),
+          params(),
+        )
+      ).status,
+    ).toBe(409);
 
-    const body = { characterAssetId: "char_a", boundAssetKind: "derived_asset", boundAssetId: "drv_bound" };
+    const body = {
+      characterAssetId: "char_a",
+      boundAssetKind: "derived_asset",
+      boundAssetId: "drv_bound",
+    };
     const createdBinding = await (await postContinuity(jsonRequest("POST", body), params())).json();
     expect(createdBinding).toMatchObject({ binding: { boundAssetId: "drv_bound" } });
     expect("reused" in createdBinding).toBe(false);
-    expect(await (await postContinuity(jsonRequest("POST", body), params())).json()).toMatchObject({ reused: true });
-    expect(await (await deleteContinuity(jsonRequest("DELETE", { characterAssetId: "char_a" }), params())).json()).toMatchObject({ count: 1 });
-    expect(await (await deleteContinuity(jsonRequest("DELETE", { characterAssetId: "char_a" }), params())).json()).toMatchObject({ count: 0, reused: true });
+    expect(await (await postContinuity(jsonRequest("POST", body), params())).json()).toMatchObject({
+      reused: true,
+    });
+    expect(
+      await (
+        await deleteContinuity(jsonRequest("DELETE", { characterAssetId: "char_a" }), params())
+      ).json(),
+    ).toMatchObject({ count: 1 });
+    expect(
+      await (
+        await deleteContinuity(jsonRequest("DELETE", { characterAssetId: "char_a" }), params())
+      ).json(),
+    ).toMatchObject({ count: 0, reused: true });
     const auditResponse = await getContinuityAudit(new Request("http://local.test"), params());
     expect(auditResponse.status).toBe(200);
-    expect(await auditResponse.json()).toMatchObject({ audit: { episodeId: "ep_1", status: "pass", items: [] } });
+    expect(await auditResponse.json()).toMatchObject({
+      audit: { episodeId: "ep_1", status: "pass", items: [] },
+    });
   });
 });
