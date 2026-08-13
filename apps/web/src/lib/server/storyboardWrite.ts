@@ -25,6 +25,7 @@ import {
 import {
   type AssetMentionCatalogItem,
   type CameraMovement,
+  type MotionRegion,
   type ShotSize,
   type VideoDesc,
   newId,
@@ -346,6 +347,8 @@ export interface StoryboardEditPatch {
   trackId?: string | null;
   shotSize?: ShotSize;
   cameraMovement?: CameraMovement;
+  cameraIntensity?: "low" | "medium" | "high";
+  motionRegions?: MotionRegion[];
   scene?: string;
   characterAction?: string;
   emotion?: string;
@@ -378,6 +381,22 @@ export function applyStoryboardEdit(
   if (patch.videoDescription !== undefined) videoDesc.visual = patch.videoDescription;
   if (patch.shotSize !== undefined) videoDesc.shotSize = patch.shotSize;
   if (patch.cameraMovement !== undefined) videoDesc.cameraMovement = patch.cameraMovement;
+  if (
+    patch.cameraIntensity !== undefined &&
+    !["low", "medium", "high"].includes(patch.cameraIntensity)
+  )
+    return { error: "Invalid camera intensity" };
+  if (
+    patch.motionRegions !== undefined &&
+    (patch.motionRegions.length > 5 ||
+      patch.motionRegions.some(
+        (region) =>
+          region.horizontal % 50 !== 0 || region.vertical % 50 !== 0 || region.proximity % 50 !== 0,
+      ))
+  )
+    return { error: "Invalid motion regions" };
+  if (patch.cameraIntensity !== undefined) videoDesc.cameraIntensity = patch.cameraIntensity;
+  if (patch.motionRegions !== undefined) videoDesc.motionRegions = patch.motionRegions;
   if (patch.scene !== undefined) videoDesc.scene = patch.scene;
   if (patch.characterAction !== undefined) videoDesc.characterAction = patch.characterAction;
   if (patch.emotion !== undefined) videoDesc.emotion = patch.emotion;

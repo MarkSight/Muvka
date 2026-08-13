@@ -29,6 +29,7 @@ type TransactionalRelationDb = RelationDb & {
   transaction<T>(callback: (tx: RelationDb) => T): T;
 };
 type Reference = { sourceKind: string; sourceId: string; role?: string };
+export type Keyframe = Reference & { holdSec: number; segmentNote?: string };
 class RelationMutationAbort extends Error {
   constructor(readonly failure: DomainFailure) {
     super(failure.message);
@@ -103,6 +104,8 @@ export function createTrack(
     lastFrameImagePath: input.lastFrameImagePath ?? null,
     durationSec: input.durationSec ?? 5,
     model: input.model ?? null,
+    aspectRatio: input.aspectRatio ?? null,
+    resolution: input.resolution ?? null,
     selectedCandidateId: input.selectedCandidateId ?? null,
     state: input.state ?? "idle",
     failureReason: input.failureReason ?? null,
@@ -370,6 +373,157 @@ export function replaceTrackReferences(
     if (error instanceof RelationMutationAbort) return error.failure;
     throw error;
   }
+}
+
+export function replaceTrackKeyframes(
+  db: RelationDb,
+  context: OperationContext,
+  videoTrackId: string,
+  keyframes: Keyframe[],
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  if (keyframes.length > 10)
+    return domainFailure("invalid_input", "At most 10 keyframes are allowed");
+  if (
+    keyframes.some(
+      (frame) => !Number.isFinite(frame.holdSec) || frame.holdSec < 1 || frame.holdSec > 6,
+    )
+  )
+    return domainFailure("invalid_input", "Keyframe holdSec must be between 1 and 6 seconds");
+  return withRelationTransaction(db, (tx) => {
+    const track = tx
+      .select({ id: videoTracks.id })
+      .from(videoTracks)
+      .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, videoTrackId)))
+      .get();
+    if (!track) return domainFailure("not_found", "Video track not found");
+    if (keyframes.some((frame) => !validReference(tx, projectId, frame)))
+      return domainFailure("invalid_relation", "Keyframe source does not belong to project");
+    tx.delete(videoTrackReferences)
+      .where(
+        and(
+          eq(videoTrackReferences.videoTrackId, videoTrackId),
+          eq(videoTrackReferences.role, "keyframe"),
+        ),
+      )
+      .run();
+    for (const [order, frame] of keyframes.entries()) {
+      tx.insert(videoTrackReferences)
+        .values({
+          id: newId("vtr"),
+          projectId,
+          videoTrackId,
+          sourceKind: frame.sourceKind,
+          sourceId: frame.sourceId,
+          role: "keyframe",
+          order,
+          holdSec: frame.holdSec,
+          segmentNote: frame.segmentNote ?? "",
+        })
+        .run();
+    }
+    return domainSuccess({ count: keyframes.length, keyframes }, [
+      projectChange("video_tracks", { projectId, objectId: videoTrackId }),
+    ]);
+  });
+}
+
+export function backfillCandidate(
+  db: RelationDb,
+  context: OperationContext,
+  targetTrackId: string,
+  sourceCandidateId: string,
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId || !sourceCandidateId.trim())
+    return domainFailure("invalid_input", "projectId and sourceCandidateId are required");
+  return withRelationTransaction(db, (tx) => {
+    const target = tx
+      .select()
+      .from(videoTracks)
+      .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, targetTrackId)))
+      .get();
+    if (!target) return domainFailure("not_found", "Target video track not found");
+    const source = tx
+      .select()
+      .from(videoCandidates)
+      .where(
+        and(eq(videoCandidates.projectId, projectId), eq(videoCandidates.id, sourceCandidateId)),
+      )
+      .get();
+    if (!source)
+      return domainFailure("invalid_relation", "Source candidate does not belong to project");
+    const sourceTrack = tx
+      .select()
+      .from(videoTracks)
+      .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, source.trackId)))
+      .get();
+    if (!sourceTrack || sourceTrack.scriptEpisodeId !== target.scriptEpisodeId)
+      return domainFailure(
+        "candidate_not_backfillable",
+        "Candidate must belong to the same script episode",
+      );
+    if (source.state !== "succeeded" || !source.filePath)
+      return domainFailure(
+        "candidate_not_backfillable",
+        "Only succeeded candidates with media can be backfilled",
+      );
+    const existing = tx
+      .select()
+      .from(videoCandidates)
+      .where(
+        and(
+          eq(videoCandidates.trackId, targetTrackId),
+          eq(videoCandidates.sourceCandidateId, sourceCandidateId),
+        ),
+      )
+      .get();
+    if (existing)
+      return domainSuccess(
+        { candidate: existing, warning: aspectWarning(target, sourceTrack) },
+        [],
+        { reused: true },
+      );
+    const candidate = {
+      id: newId("vc"),
+      trackId: targetTrackId,
+      projectId,
+      filePath: source.filePath,
+      taskId: null,
+      remoteProviderId: source.remoteProviderId,
+      remoteModel: source.remoteModel,
+      remoteJobId: null,
+      remoteState: "succeeded",
+      recoveryState: "none",
+      remoteSubmittedAt: null,
+      lastPolledAt: null,
+      recoverAfter: null,
+      inputFingerprint: null,
+      state: "succeeded",
+      errorReason: null,
+      durationSec: source.durationSec,
+      origin: "backfilled",
+      sourceCandidateId,
+      sourceTrackId: source.trackId,
+      createdAt: now(),
+    };
+    tx.insert(videoCandidates).values(candidate).run();
+    return domainSuccess({ candidate, warning: aspectWarning(target, sourceTrack) }, [
+      projectChange("video_tracks", { projectId, objectId: targetTrackId }),
+    ]);
+  });
+}
+
+function aspectWarning(
+  target: typeof videoTracks.$inferSelect,
+  source: typeof videoTracks.$inferSelect,
+) {
+  return target.aspectRatio && source.aspectRatio && target.aspectRatio !== source.aspectRatio
+    ? "Source candidate aspect ratio differs from target track"
+    : target.resolution && source.resolution && target.resolution !== source.resolution
+      ? "Source candidate resolution differs from target track"
+      : undefined;
 }
 
 function withRelationTransaction<T>(db: RelationDb, callback: (tx: RelationDb) => T): T {

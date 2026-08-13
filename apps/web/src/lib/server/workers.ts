@@ -158,6 +158,7 @@ import {
   failVideoCandidate,
   markVideoRemoteAwaitingRecovery,
   markVideoRemoteSubmitted,
+  recordVideoLipsyncCandidate,
   videoTrackInputFingerprint,
 } from "./videoRemoteRecovery";
 
@@ -281,6 +282,9 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
   );
   registerAuditedWorker(taskCenter, "video_generation", (task, signal, controls) =>
     runVideoGeneration(db, task, signal, () => controls.releaseSchedulingSlot()),
+  );
+  registerAuditedWorker(taskCenter, "video_lipsync", (task, signal, controls) =>
+    runVideoLipsync(db, task, signal, () => controls.releaseSchedulingSlot()),
   );
   registerAuditedWorker(taskCenter, "video_composite", (task, signal) =>
     runVideoComposite(db, task, signal),
@@ -2686,6 +2690,96 @@ async function runVideoGeneration(
     );
     throw err;
   }
+}
+
+async function runVideoLipsync(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+  onProviderSubmitted?: (remoteJobId: string) => void,
+): Promise<void> {
+  const trackId = task.relatedObject?.id;
+  if (!trackId) throw new Error("Task has no related video track");
+  const track = db
+    .select()
+    .from(videoTracks)
+    .where(and(eq(videoTracks.projectId, task.projectId), eq(videoTracks.id, trackId)))
+    .get();
+  if (!track) throw new Error(`Video track not found: ${trackId}`);
+  const audioAssetId =
+    typeof task.payload.audioAssetId === "string" ? task.payload.audioAssetId : "";
+  const audio = db
+    .select()
+    .from(assets)
+    .where(
+      and(
+        eq(assets.projectId, task.projectId),
+        eq(assets.id, audioAssetId),
+        eq(assets.type, "audio"),
+      ),
+    )
+    .get();
+  if (!audio?.filePath) throw new Error("Lip sync audio asset is missing a file");
+  const selectedId = track.selectedCandidateId;
+  if (!selectedId) throw new Error("Select a succeeded video candidate before lip sync");
+  if (
+    typeof task.payload.expectedSelectedCandidateId === "string" &&
+    task.payload.expectedSelectedCandidateId !== selectedId
+  )
+    throw new Error("Selected candidate changed; submit lip sync again");
+  const source = db
+    .select()
+    .from(videoCandidates)
+    .where(
+      and(
+        eq(videoCandidates.projectId, task.projectId),
+        eq(videoCandidates.id, selectedId),
+        eq(videoCandidates.trackId, trackId),
+      ),
+    )
+    .get();
+  if (source?.state !== "succeeded" || !source.filePath)
+    throw new Error("Selected video candidate is not ready for lip sync");
+
+  const resolved = resolveJobProvider(db, "video", task.model ?? track.model);
+  const model = resolved.def.models.find(
+    (candidate): candidate is Extract<ModelDef, { kind: "video" }> =>
+      candidate.kind === "video" && candidate.modelName === resolved.modelName,
+  );
+  if (!model?.supportsLipsync) throw new Error("Selected video model does not support lipsync");
+  const maxDuration = Math.max(...model.durations, 0);
+  if (track.durationSec > maxDuration)
+    throw new Error(`Lip sync duration exceeds model limit of ${maxDuration} seconds`);
+
+  const envelope = buildGenerationEnvelope(db, task.projectId, "video");
+  const intent = GenerationIntentSchema.parse({
+    modality: "video",
+    content: { text: track.prompt, negative: envelope.negativeStyle ?? "" },
+    material: [
+      { role: "identity_ref", value: source.filePath },
+      { role: "audio_follow", value: audio.filePath },
+    ],
+    request: { maxByRole: { identity_ref: 1, audio_follow: 1 } },
+    durationSec: track.durationSec > 0 ? track.durationSec : null,
+    aspect: envelope.aspect,
+    resolution: envelope.resolution,
+  });
+  const resultUrl = await dispatchJob(db, resolved, "video", intent, signal, onProviderSubmitted);
+  recordVideoLipsyncCandidate(db, {
+    projectId: task.projectId,
+    trackId,
+    taskId: task.id,
+    filePath: resultUrl,
+    durationSec: track.durationSec,
+  });
+  recordUnitUsage(db, {
+    projectId: task.projectId,
+    source: `task:${task.type}`,
+    serviceKind: "video",
+    providerId: resolved.def.id,
+    model: resolved.modelName,
+    units: track.durationSec,
+  });
 }
 
 /**

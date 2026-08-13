@@ -1,6 +1,16 @@
 import { z } from "zod";
 import { CameraMovement, GenerationState, ShotSize } from "./enums.js";
 
+export const MotionRegionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().default(""),
+  anchor: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
+  horizontal: z.number().int().min(-100).max(100).multipleOf(50).default(0),
+  vertical: z.number().int().min(-100).max(100).multipleOf(50).default(0),
+  proximity: z.number().int().min(-100).max(100).multipleOf(50).default(0),
+});
+export type MotionRegion = z.infer<typeof MotionRegionSchema>;
+
 /**
  * Structured video description for one storyboard shot. This is the single
  * source of truth from which model-specific video prompts are generated.
@@ -14,6 +24,8 @@ export const VideoDescSchema = z.object({
   assetIds: z.array(z.string()).default([]),
   shotSize: ShotSize.default("medium"),
   cameraMovement: CameraMovement.default("static"),
+  cameraIntensity: z.enum(["low", "medium", "high"]).default("medium"),
+  motionRegions: z.array(MotionRegionSchema).max(5).default([]),
   characterAction: z.string().default(""),
   emotion: z.string().default(""),
   lighting: z.string().default(""),
@@ -30,7 +42,13 @@ export const VideoDescSchema = z.object({
     .default([]),
   soundEffects: z.array(z.string()).default([]),
 });
-export type VideoDesc = z.infer<typeof VideoDescSchema>;
+export type VideoDesc = Omit<
+  z.infer<typeof VideoDescSchema>,
+  "cameraIntensity" | "motionRegions"
+> & {
+  cameraIntensity?: "low" | "medium" | "high";
+  motionRegions?: MotionRegion[];
+};
 
 export const RetryRecordSchema = z.object({
   at: z.number(),

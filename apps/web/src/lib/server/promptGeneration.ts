@@ -911,15 +911,28 @@ export function resolveObjectPrompt(
     forbiddenTexts = [row.subtitle, ...desc.dialogue.map((item) => item.line)]
       .map((value) => value.trim())
       .filter(Boolean);
+    const signedAxis = (value: number) => (value > 0 ? `+${value}` : `${value}`);
+    const motionFacts = (desc.motionRegions ?? [])
+      .filter(
+        (region) => region.horizontal !== 0 || region.vertical !== 0 || region.proximity !== 0,
+      )
+      .map(
+        (region) =>
+          `motion-region:${region.label || region.id} h${signedAxis(region.horizontal)} v${signedAxis(region.vertical)} p${signedAxis(region.proximity)}`,
+      );
     resolvedStoryboardFacts = [
       desc.visual,
       desc.scene,
       desc.shotSize,
       desc.cameraMovement,
+      ...(desc.cameraIntensity && desc.cameraIntensity !== "medium"
+        ? [`camera-intensity:${desc.cameraIntensity}`]
+        : []),
       desc.characterAction,
       desc.emotion,
       desc.lighting,
       ...desc.soundEffects,
+      ...motionFacts,
     ].filter((value) => value.trim().length > 0);
     const links = db
       .select()

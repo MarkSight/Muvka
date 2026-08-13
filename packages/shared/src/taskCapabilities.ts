@@ -172,6 +172,14 @@ const TASK_CAPABILITIES = {
     agentCreatable: true,
     legacyDrain: false,
   },
+  video_lipsync: {
+    type: "video_lipsync",
+    stage: "video",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
   video_composite: {
     type: "video_composite",
     stage: "video",

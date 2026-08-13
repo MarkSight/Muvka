@@ -224,4 +224,57 @@ describe("applyStoryboardEdit (single in-place edit)", () => {
       error: "Storyboard not found",
     });
   });
+
+  it("persists bounded camera intensity and motion-region facts", () => {
+    const db = makeDb();
+    writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("camera", 1), { replace: true });
+    const target = db
+      .select()
+      .from(storyboards)
+      .where(eq(storyboards.scriptEpisodeId, EP.id))
+      .get();
+    if (!target) throw new Error("camera storyboard missing");
+
+    const result = applyStoryboardEdit(db, "prj_1", target.id, {
+      cameraIntensity: "high",
+      motionRegions: [
+        {
+          id: "hero",
+          label: "Hero",
+          anchor: { x: 0.5, y: 0.5 },
+          horizontal: 50,
+          vertical: -50,
+          proximity: 0,
+        },
+      ],
+    });
+    expect("error" in result).toBe(false);
+    const row = db.select().from(storyboards).where(eq(storyboards.id, target.id)).get();
+    expect(row?.videoDesc).toMatchObject({
+      cameraIntensity: "high",
+      motionRegions: [{ id: "hero", horizontal: 50, vertical: -50 }],
+    });
+  });
+
+  it("rejects motion regions outside the five-region and signed-axis contract", () => {
+    const db = makeDb();
+    writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("camera", 1), { replace: true });
+    const target = db
+      .select()
+      .from(storyboards)
+      .where(eq(storyboards.scriptEpisodeId, EP.id))
+      .get();
+    if (!target) throw new Error("camera storyboard missing");
+    const result = applyStoryboardEdit(db, "prj_1", target.id, {
+      motionRegions: Array.from({ length: 6 }, (_, index) => ({
+        id: `region-${index}`,
+        label: "too many",
+        anchor: { x: 0.5, y: 0.5 },
+        horizontal: 0,
+        vertical: 0,
+        proximity: 0,
+      })),
+    });
+    expect(result).toEqual({ error: "Invalid motion regions" });
+  });
 });

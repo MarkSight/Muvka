@@ -35,6 +35,7 @@ export function MediaCandidateStrip({
   onPreview,
   className = "",
   size = "md",
+  onBackfillEntry,
 }: {
   projectId: string;
   candidates: MediaCandidate[];
@@ -45,6 +46,7 @@ export function MediaCandidateStrip({
   className?: string;
   /** Thumbnail size. "sm" for dense production lists, "md" (default) elsewhere. */
   size?: "sm" | "md";
+  onBackfillEntry?: () => void;
 }) {
   const { t } = useI18n();
   const sorted = useMemo(
@@ -54,13 +56,23 @@ export function MediaCandidateStrip({
   // A lone image/video candidate is already shown by the host's main preview, so
   // the comparison strip adds nothing — only show it once there's a real choice.
   // Audio is the exception: it has no main preview, so its single player stays.
-  if (kind === "audio" ? sorted.length === 0 : sorted.length <= 1) return null;
+  if ((kind === "audio" ? sorted.length === 0 : sorted.length <= 1) && !onBackfillEntry)
+    return null;
 
   return (
     <div className={`space-y-1.5 ${className}`}>
       <div className="flex items-center gap-2">
         <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.candidates}</span>
         <span className="text-[11px] text-zinc-600">{sorted.length}</span>
+        {onBackfillEntry && (
+          <button
+            type="button"
+            className="btn-ghost ml-auto px-2 py-0.5 text-[11px]"
+            onClick={onBackfillEntry}
+          >
+            {t.backfillCandidate}
+          </button>
+        )}
       </div>
       {kind === "audio" ? (
         <div className="space-y-1.5">
