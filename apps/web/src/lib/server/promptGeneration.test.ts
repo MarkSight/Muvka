@@ -33,6 +33,7 @@ vi.mock("./llm", async (importOriginal) => {
 import {
   PromptGenerationError,
   buildGamePromoPromptAssembly,
+  buildGamePromoPromptAssemblyResult,
   buildPromoAspectReframeInstruction,
   enqueueObjectPromptGeneration,
   resolveObjectPrompt,
@@ -674,6 +675,7 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     });
     await runObjectPromptGeneration(db, result.task, async () => {
       db.update(videoTracks).set({ prompt: "deterministic formatted video prompt" }).run();
+      return undefined;
     });
     expect(db.select().from(videoTracks).get()?.prompt).toBe(
       "deterministic formatted video prompt",
@@ -793,6 +795,94 @@ describe("game_promo 特征卡提示词组装与一致性锁（D-124/D-125）", 
 
     expect(extractLock(first, "角色身份描述锁")).toBe(extractLock(second, "角色身份描述锁"));
     expect(extractLock(first, "定妆位锁")).toBe(extractLock(second, "定妆位锁"));
+  });
+
+  it("真实 text_fallback 卡进入降级数组，但不会被误写成缺卡", () => {
+    const fallbackCard = {
+      ...leadCard,
+      source: "text_fallback" as const,
+      confidence: "low" as const,
+      modelId: "feature-card-fallback",
+    };
+    const result = buildGamePromoPromptAssemblyResult({
+      worldVisualAnchors: ["glass sky"],
+      narrativeStylePack: "character spotlight",
+      leadCharacters: [{ assetId: "hero-fallback", assetName: "Hero", card: fallbackCard }],
+      supportingCharacters: [],
+      sceneFeatureCards: [{ assetId: "scene-high", assetName: "Gate Hall", card: leadCard }],
+      aspect: "16:9",
+      engineDialect: "ltx_paragraph",
+    });
+
+    expect(result.degradedCards).toEqual(["hero-fallback"]);
+    expect(result.text).toContain(
+      'assetId=hero-fallback assetName=Hero 降级标记 source:"text_fallback" confidence:"low"',
+    );
+    expect(result.text).not.toContain(
+      'assetId=hero-fallback assetName=Hero 降级标记 source:"text_fallback" confidence:"low" card_missing:true',
+    );
+  });
+
+  it("缺失卡进入降级数组并携带 card_missing 标记", () => {
+    const result = buildGamePromoPromptAssemblyResult({
+      worldVisualAnchors: ["glass sky"],
+      narrativeStylePack: "character spotlight",
+      leadCharacters: [
+        {
+          assetId: "hero-missing",
+          assetName: "Missing Hero",
+          assetDescription: "text-only identity",
+          card: null,
+        },
+      ],
+      supportingCharacters: [],
+      sceneFeatureCards: [{ assetId: "scene-high", assetName: "Gate Hall", card: leadCard }],
+      aspect: "16:9",
+      engineDialect: "ltx_paragraph",
+    });
+
+    expect(result.degradedCards).toEqual(["hero-missing"]);
+    expect(result.text).toContain(
+      'assetId=hero-missing assetName=Missing Hero 降级标记 source:"text_fallback" confidence:"low" card_missing:true',
+    );
+  });
+
+  it("高置信视觉卡保持正常，兼容字符串 API 不改变正文", () => {
+    const input = {
+      worldVisualAnchors: ["glass sky"],
+      narrativeStylePack: "character spotlight",
+      leadCharacters: [{ assetId: "hero-high", assetName: "Hero", card: leadCard }],
+      supportingCharacters: [],
+      sceneFeatureCards: [{ assetId: "scene-high", assetName: "Gate Hall", card: leadCard }],
+      aspect: "16:9",
+      engineDialect: "ltx_paragraph",
+    } as const;
+
+    const result = buildGamePromoPromptAssemblyResult(input);
+    expect(result.degradedCards).toEqual([]);
+    expect(result.text).not.toContain("降级标记");
+    expect(buildGamePromoPromptAssembly(input)).toBe(result.text);
+  });
+
+  it("非高置信视觉卡被标记，并保留真实 source/confidence", () => {
+    const mediumVisionCard = {
+      ...leadCard,
+      confidence: "medium" as const,
+    };
+    const result = buildGamePromoPromptAssemblyResult({
+      worldVisualAnchors: ["glass sky"],
+      narrativeStylePack: "character spotlight",
+      leadCharacters: [{ assetId: "hero-medium", assetName: "Hero", card: mediumVisionCard }],
+      supportingCharacters: [],
+      sceneFeatureCards: [{ assetId: "scene-high", assetName: "Gate Hall", card: leadCard }],
+      aspect: "16:9",
+      engineDialect: "ltx_paragraph",
+    });
+
+    expect(result.degradedCards).toEqual(["hero-medium"]);
+    expect(result.text).toContain(
+      'assetId=hero-medium assetName=Hero 降级标记 source:"vision" confidence:"medium"',
+    );
   });
 });
 
@@ -1101,6 +1191,7 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
       await runObjectPromptGeneration(db, result.task, async (_task, resolved) => {
         instruction = resolved.videoAspectInstruction ?? "";
         db.update(videoTracks).set({ prompt: instruction }).run();
+        return undefined;
       });
       return instruction;
     };
@@ -1249,12 +1340,16 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
     const db = makeTrackFixture({ model: "generic-video::first-frame-default" });
     const center = new TaskCenter(db);
 
-    expect(() =>
+    try {
       enqueueObjectPromptGeneration(db, center, "prj_1", {
         target: { kind: "video_track", id: "trk_1" },
         mode: "generate",
-      }),
-    ).toThrowError(expect.objectContaining({ code: "video_track_first_frame_missing" }) as Error);
+      });
+      throw new Error("expected video_track_first_frame_missing");
+    } catch (error) {
+      expect(error).toBeInstanceOf(PromptGenerationError);
+      expect(error).toMatchObject({ code: "video_track_first_frame_missing" });
+    }
     expect(center.list("prj_1", ["pending", "running"])).toHaveLength(0);
   });
 
@@ -1299,12 +1394,16 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
       .run();
     const center = new TaskCenter(db);
 
-    expect(() =>
+    try {
       enqueueObjectPromptGeneration(db, center, "prj_1", {
         target: { kind: "video_track", id: "trk_1" },
         mode: "generate",
-      }),
-    ).toThrowError(expect.objectContaining({ code: "video_track_keyframes_missing" }) as Error);
+      });
+      throw new Error("expected video_track_keyframes_missing");
+    } catch (error) {
+      expect(error).toBeInstanceOf(PromptGenerationError);
+      expect(error).toMatchObject({ code: "video_track_keyframes_missing" });
+    }
   });
 
   it("入队后首帧图片被删除时，worker 起跑重查同一闭包并拒绝执行", async () => {

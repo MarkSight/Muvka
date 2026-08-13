@@ -22,6 +22,7 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
   ensureLegacyBaselineTables(db, folder);
   migrate(db, { migrationsFolder: folder });
   ensureContinuitySchemaCompatibility(db, folder);
+  ensureChapterEventSourceAnchorSchema(db);
   const promoMigration = join(folder, "0001_promo_pipeline.sql");
   const promoApplied = existsSync(promoMigration)
     ? Boolean(
@@ -93,6 +94,30 @@ export function ensurePerformanceIndexes(db: MarkArtLandDb): void {
 }
 
 /**
+ * Add the editor/Agent event source anchor columns to databases created before
+ * the chapter event contract existed. The additions are nullable or have the
+ * contract's safe defaults so existing rows remain pending and reviewable.
+ */
+export function ensureChapterEventSourceAnchorSchema(db: MarkArtLandDb): void {
+  if (!tableExists(db, "chapter_events")) return;
+
+  const columns = [
+    ["source_start", "ALTER TABLE chapter_events ADD COLUMN source_start INTEGER"],
+    ["source_end", "ALTER TABLE chapter_events ADD COLUMN source_end INTEGER"],
+    ["source_quote", "ALTER TABLE chapter_events ADD COLUMN source_quote TEXT NOT NULL DEFAULT ''"],
+    [
+      "confirm_state",
+      "ALTER TABLE chapter_events ADD COLUMN confirm_state TEXT NOT NULL DEFAULT 'pending'",
+    ],
+    ["confirmed_at", "ALTER TABLE chapter_events ADD COLUMN confirmed_at INTEGER"],
+  ] as const;
+
+  for (const [column, statement] of columns) {
+    if (!columnExists(db, "chapter_events", column)) db.$client.exec(statement);
+  }
+}
+
+/**
  * Running task ownership is persisted so a second app process can distinguish
  * an active worker from a crashed one during startup recovery. Keep this
  * idempotent because the repository uses a squashed baseline and existing
@@ -124,7 +149,7 @@ export function ensureTaskExecutionLeaseSchema(db: MarkArtLandDb): void {
 function ensureContinuitySchemaCompatibility(db: MarkArtLandDb, folder: string): void {
   const journal = JSON.parse(readFileSync(join(folder, "meta", "_journal.json"), "utf8")) as
     DrizzleJournal;
-  const continuityEntry = journal.entries.find((entry) => entry.idx === 2);
+  const continuityEntry = journal.entries.find((entry) => entry.idx === 4);
   if (!continuityEntry) return;
   const migrationPath = join(folder, `${continuityEntry.tag}.sql`);
   if (!existsSync(migrationPath)) return;
@@ -149,7 +174,7 @@ function ensureContinuitySchemaCompatibility(db: MarkArtLandDb, folder: string):
       );
     }
     if (!continuitySchemaIsComplete(db)) {
-      throw new Error("Continuity schema compatibility repair did not converge to the 0002 contract");
+      throw new Error("Continuity schema compatibility repair did not converge to the 0004 contract");
     }
     const migrationRegistered = db.$client
       .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
@@ -443,7 +468,52 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
     }
   }
 
-  const continuityEntry = journal.entries.find((entry) => entry.idx === 2);
+  const cameraEntry = journal.entries.find((entry) => entry.idx === 2);
+  const cameraColumnsPresent =
+    tableExists(db, "video_candidates") &&
+    tableExists(db, "video_track_references") &&
+    ["origin", "source_candidate_id", "source_track_id"].every((column) =>
+      columnExists(db, "video_candidates", column),
+    ) &&
+    ["hold_sec", "segment_note"].every((column) =>
+      columnExists(db, "video_track_references", column),
+    );
+  if (cameraEntry && cameraColumnsPresent) {
+    const cameraSqlPath = join(folder, `${cameraEntry.tag}.sql`);
+    const cameraHash = createHash("sha256")
+      .update(readFileSync(cameraSqlPath, "utf8"))
+      .digest("hex");
+    const applied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(cameraHash) as { hash: string } | undefined;
+    if (!applied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(cameraHash, cameraEntry.when);
+    }
+  }
+
+  const assetTagsEntry = journal.entries.find((entry) => entry.idx === 3);
+  const assetTagsSchemaPresent =
+    columnExists(db, "assets", "tags") &&
+    columnExists(db, "assets", "project_default_visible") &&
+    columnExists(db, "derived_assets", "tags");
+  if (assetTagsEntry && assetTagsSchemaPresent) {
+    const assetTagsSqlPath = join(folder, `${assetTagsEntry.tag}.sql`);
+    const assetTagsHash = createHash("sha256")
+      .update(readFileSync(assetTagsSqlPath, "utf8"))
+      .digest("hex");
+    const assetTagsAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(assetTagsHash) as { hash: string } | undefined;
+    if (!assetTagsAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(assetTagsHash, assetTagsEntry.when);
+    }
+  }
+
+  const continuityEntry = journal.entries.find((entry) => entry.idx === 4);
   const previousEntry = journal.entries
     .filter((entry) => entry.idx < (continuityEntry?.idx ?? 0))
     .sort((left, right) => right.idx - left.idx)[0];
@@ -473,7 +543,7 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
       }
       if (!continuitySchemaIsComplete(db)) {
         throw new Error(
-          "Cannot safely register continuity migration: existing schema does not match the 0002 contract",
+          "Cannot safely register continuity migration: existing schema does not match the 0004 contract",
         );
       }
       const continuitySqlPath = join(folder, `${continuityEntry.tag}.sql`);

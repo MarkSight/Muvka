@@ -389,34 +389,42 @@ describe("regression: 衍生资产分析只能靠聊天代理自觉走技能，�
 
   it("前置缺失逐条 409：剧本为空 / 缺导演计划 / 缺本集基础资产 / 集不存在 404", () => {
     const missingEpisode = makeDb();
-    expect(() =>
+    try {
       enqueueCreativeDocumentGeneration(missingEpisode, new TaskCenter(missingEpisode), "prj_1", {
         target: "derived_assets",
         episodeId: "sep_missing",
-      }),
-    ).toThrowError(expect.objectContaining({ code: "episode_not_found", status: 404 }) as Error);
+      });
+      throw new Error("expected episode_not_found");
+    } catch (error) {
+      expect(error).toBeInstanceOf(CreativeDocumentTaskError);
+      expect(error).toMatchObject({ code: "episode_not_found", status: 404 });
+    }
 
     const emptyScript = makeDb();
     insertEpisode(emptyScript, "sep_1", 1, "");
-    expect(() =>
+    try {
       enqueueCreativeDocumentGeneration(emptyScript, new TaskCenter(emptyScript), "prj_1", {
         target: "derived_assets",
         episodeId: "sep_1",
-      }),
-    ).toThrowError(
-      expect.objectContaining({ code: "episode_script_required", status: 409 }) as Error,
-    );
+      });
+      throw new Error("expected episode_script_required");
+    } catch (error) {
+      expect(error).toBeInstanceOf(CreativeDocumentTaskError);
+      expect(error).toMatchObject({ code: "episode_script_required", status: 409 });
+    }
 
     const noPlan = makeDb();
     insertEpisode(noPlan, "sep_1", 1, "script");
-    expect(() =>
+    try {
       enqueueCreativeDocumentGeneration(noPlan, new TaskCenter(noPlan), "prj_1", {
         target: "derived_assets",
         episodeId: "sep_1",
-      }),
-    ).toThrowError(
-      expect.objectContaining({ code: "shooting_plan_required", status: 409 }) as Error,
-    );
+      });
+      throw new Error("expected shooting_plan_required");
+    } catch (error) {
+      expect(error).toBeInstanceOf(CreativeDocumentTaskError);
+      expect(error).toMatchObject({ code: "shooting_plan_required", status: 409 });
+    }
 
     const noAssets = makeDb();
     insertEpisode(noAssets, "sep_1", 1, "script");
@@ -431,14 +439,16 @@ describe("regression: 衍生资产分析只能靠聊天代理自觉走技能，�
         updatedAt: 1,
       })
       .run();
-    expect(() =>
+    try {
       enqueueCreativeDocumentGeneration(noAssets, new TaskCenter(noAssets), "prj_1", {
         target: "derived_assets",
         episodeId: "sep_1",
-      }),
-    ).toThrowError(
-      expect.objectContaining({ code: "episode_assets_required", status: 409 }) as Error,
-    );
+      });
+      throw new Error("expected episode_assets_required");
+    } catch (error) {
+      expect(error).toBeInstanceOf(CreativeDocumentTaskError);
+      expect(error).toMatchObject({ code: "episode_assets_required", status: 409 });
+    }
   });
 
   it("本集已有衍生资产链接时拒绝重复首次生成（content_exists）", () => {
@@ -446,12 +456,16 @@ describe("regression: 衍生资产分析只能靠聊天代理自觉走技能，�
     makeDerivedFixture(db);
     writeDerivedRow(db, "dst_1");
 
-    expect(() =>
+    try {
       enqueueCreativeDocumentGeneration(db, new TaskCenter(db), "prj_1", {
         target: "derived_assets",
         episodeId: "sep_1",
-      }),
-    ).toThrowError(expect.objectContaining({ code: "content_exists", status: 409 }) as Error);
+      });
+      throw new Error("expected content_exists");
+    } catch (error) {
+      expect(error).toBeInstanceOf(CreativeDocumentTaskError);
+      expect(error).toMatchObject({ code: "content_exists", status: 409 });
+    }
   });
 
   it("写守卫只放行挂到目标集的衍生资产写入，delete/越权/漏集号一律拒绝", async () => {
@@ -548,6 +562,74 @@ describe("regression: 衍生资产分析只能靠聊天代理自觉走技能，�
         ).toContain(skill);
       }
     }
+  });
+
+  it("契约：每条声明 userTextPattern 的 FlowGuard 规则必须声明非空 requireAnySkill（防误触发注入无关技能指令）", () => {
+    for (const rule of flowGuardRules) {
+      if (!rule.when.userTextPattern) continue;
+      expect(
+        Array.isArray(rule.requireAnySkill),
+        `${rule.id} 声明了 userTextPattern 但 requireAnySkill 不是数组，会在用户文本命中时无技能约束地触发`,
+      ).toBe(true);
+      expect(
+        rule.requireAnySkill?.length,
+        `${rule.id} 声明了 userTextPattern 但 requireAnySkill 为空数组，会在用户文本命中时无技能约束地触发`,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it("中断：AbortSignal 被传入 runSkill，runner 可读取 aborted 状态", async () => {
+    const db = makeDb();
+    makeDerivedFixture(db);
+    const result = enqueueCreativeDocumentGeneration(db, new TaskCenter(db), "prj_1", {
+      target: "derived_assets",
+      episodeId: "sep_1",
+    });
+    const controller = new AbortController();
+    let seenAbortedBefore: boolean | undefined;
+    let seenAbortedAfter: boolean | undefined;
+
+    await runCreativeDocumentGeneration(db, result.task, controller.signal, async (input) => {
+      seenAbortedBefore = input.signal.aborted;
+      controller.abort();
+      seenAbortedAfter = input.signal.aborted;
+      return "无需衍生资产";
+    });
+
+    expect(seenAbortedBefore).toBe(false);
+    expect(seenAbortedAfter).toBe(true);
+  });
+
+  it("partial failure：runner 中途抛错时已写入的衍生资产不会被回滚（当前行为快照，未来加事务回滚需更新此测试）", async () => {
+    const db = makeDb();
+    makeDerivedFixture(db);
+    const result = enqueueCreativeDocumentGeneration(db, new TaskCenter(db), "prj_1", {
+      target: "derived_assets",
+      episodeId: "sep_1",
+    });
+
+    await expect(
+      runCreativeDocumentGeneration(
+        db,
+        result.task,
+        new AbortController().signal,
+        async ({ writeGuard }) => {
+          expect(
+            writeGuard(
+              "derived_assets",
+              { scriptEpisodeId: "sep_1", baseAssetId: "ast_1" },
+              "create",
+            ),
+          ).toBeNull();
+          writeDerivedRow(db, "dst_partial");
+          throw new Error("runner failed mid-skill");
+        },
+      ),
+    ).rejects.toThrow("runner failed mid-skill");
+
+    const rows = db.select().from(derivedAssets).all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.id).toBe("dst_partial");
   });
 
   it("0 写入且无声明时不得声称完成（generated_content_missing）", async () => {

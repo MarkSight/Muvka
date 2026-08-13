@@ -23,6 +23,20 @@ const PatchBody = z.object({
   trackId: z.string().nullable().optional(),
   shotSize: ShotSize.optional(),
   cameraMovement: CameraMovement.optional(),
+  cameraIntensity: z.enum(["low", "medium", "high"]).optional(),
+  motionRegions: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        label: z.string().default(""),
+        anchor: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
+        horizontal: z.number().int().min(-100).max(100).multipleOf(50).default(0),
+        vertical: z.number().int().min(-100).max(100).multipleOf(50).default(0),
+        proximity: z.number().int().min(-100).max(100).multipleOf(50).default(0),
+      }),
+    )
+    .max(5)
+    .optional(),
   scene: z.string().optional(),
   characterAction: z.string().optional(),
   emotion: z.string().optional(),

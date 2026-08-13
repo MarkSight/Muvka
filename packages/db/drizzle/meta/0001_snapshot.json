@@ -376,6 +376,14 @@
           "notNull": false,
           "autoincrement": false
         },
+        "structured": {
+          "name": "structured",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'{}'"
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -2149,6 +2157,14 @@
           "autoincrement": false,
           "default": "'comic_drama'"
         },
+        "promo_purpose": {
+          "name": "promo_purpose",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'ua_creative'"
+        },
         "art_style": {
           "name": "art_style",
           "type": "text",
@@ -3714,6 +3730,20 @@
         },
         "end_time": {
           "name": "end_time",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "worker_owner": {
+          "name": "worker_owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "worker_heartbeat_at": {
+          "name": "worker_heartbeat_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

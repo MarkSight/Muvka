@@ -127,12 +127,55 @@ export function rebuildWithCompression(input: {
 /**
  * Pick the recent tail to keep uncompressed, never splitting an
  * assistant-toolCalls / tool-result pair.
+ *
+ * Providers require every assistant message with `tool_calls` to be followed
+ * by the corresponding tool result messages; a split pair is rejected at the
+ * API level, bricking the next call after compression. We therefore walk back
+ * past any orphaned tool results AND the assistant(toolCalls) message that
+ * owns them, so the pair stays intact.
  */
 export function recentTail(messages: AgentMessage[], keep: number): AgentMessage[] {
   const nonSystem = messages.filter((m) => m.role !== "system");
   let start = Math.max(0, nonSystem.length - keep);
   // Don't start on a tool result whose call is outside the window.
   while (start < nonSystem.length && nonSystem[start]?.role === "tool") start++;
+  // After skipping orphaned tool results, check whether the message just
+  // before the boundary is an assistant(toolCalls) whose results we skipped
+  // past. If so, back up to include it — otherwise the transcript would
+  // contain an assistant with toolCalls but no matching tool results, which
+  // every major provider rejects.
+  if (start > 0) {
+    const parent = nonSystem[start - 1];
+    if (parent?.role === "assistant" && parent.toolCalls?.length) {
+      start = start - 1;
+    }
+  }
+  // If the first message is an assistant with toolCalls, its tool results may
+  // have been pushed past the window boundary. Back up to include them only if
+  // ALL of its tool results are inside the window; otherwise drop the entire
+  // assistant+tool block to keep the transcript valid.
+  const first = start < nonSystem.length ? nonSystem[start] : undefined;
+  if (first?.toolCalls?.length) {
+    const callIds = new Set(first.toolCalls.map((c) => c.id));
+    let resultsInside = true;
+    for (let i = start + 1; i < nonSystem.length; i++) {
+      const msg = nonSystem[i];
+      if (!msg) break;
+      if (msg.role !== "tool") break;
+      if (msg.toolCallId && !callIds.has(msg.toolCallId)) {
+        resultsInside = false;
+        break;
+      }
+    }
+    if (!resultsInside) {
+      // Drop this assistant message and its tool results from the window.
+      while (
+        start < nonSystem.length &&
+        (nonSystem[start]?.role === "assistant" || nonSystem[start]?.role === "tool")
+      )
+        start++;
+    }
+  }
   return nonSystem.slice(start);
 }
 

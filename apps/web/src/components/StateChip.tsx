@@ -1,6 +1,7 @@
 "use client";
 
 import { useI18n } from "@/lib/i18n/provider";
+import React from "react";
 
 const STATE_COLORS: Record<string, string> = {
   idle: "bg-zinc-700 text-zinc-300",

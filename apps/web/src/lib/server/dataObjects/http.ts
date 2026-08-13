@@ -13,6 +13,7 @@ export function domainErrorStatus(code: DomainErrorCode): number {
   switch (code) {
     case "invalid_input":
     case "invalid_relation":
+    case "candidate_not_backfillable":
       return 400;
     case "not_found":
       return 404;

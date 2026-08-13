@@ -35,6 +35,7 @@ import {
 import type { FrozenPrompt } from "./systemPrompt.js";
 import { runToolLoop } from "./toolLoop.js";
 import type { ToolRegistry } from "./toolRegistry.js";
+import { isToolResultError } from "./toolResult.js";
 import { agentMessageText } from "./types.js";
 import type {
   AgentMessage,
@@ -146,6 +147,63 @@ interface PendingApprovalTurn {
   activeSkill?: Skill;
 }
 
+/** Maximum number of times the required-tool nudge may be injected per turn. */
+const MAX_REQUIRED_TOOL_NUDGES = 2;
+
+/**
+ * Merge multiple skill activation options into a single composite scope.
+ *
+ * When several injections are flushed in the same tool round (e.g. the model
+ * calls invoke_skill twice), their constraints must be combined rather than
+ * the last one silently overriding the earlier ones — that override was the
+ * primary cause of skill-injection drift and "unavailable tool" errors.
+ */
+function compositeScope(
+  options: (SkillActivationOptions | undefined)[],
+): SkillActivationOptions | undefined {
+  const defined = options.filter((o): o is SkillActivationOptions => o != null);
+  if (defined.length === 0) return undefined;
+
+  const requiredTools = new Set<string>();
+  const alwaysTools = new Set<string>();
+  const allowedTools = new Set<string>();
+  const disallowedTools = new Set<string>();
+  let hasUnrestricted = false;
+  let completion: "model_response" | "tool_commit" | undefined;
+  let model: string | undefined;
+  let effort: string | undefined;
+
+  for (const opt of defined) {
+    if (opt.requiredTools) for (const t of opt.requiredTools) requiredTools.add(t);
+    if (opt.model) model = opt.model;
+    if (opt.effort) effort = opt.effort;
+    if (opt.completion === "tool_commit") completion = "tool_commit";
+    if (!opt.tools) {
+      hasUnrestricted = true;
+    } else {
+      if (opt.tools.always) for (const t of opt.tools.always) alwaysTools.add(t);
+      if (opt.tools.allowed) for (const t of opt.tools.allowed) allowedTools.add(t);
+      if (opt.tools.disallowed) for (const t of opt.tools.disallowed) disallowedTools.add(t);
+    }
+  }
+
+  const tools = hasUnrestricted
+    ? undefined
+    : {
+        allowed: allowedTools.size > 0 ? [...allowedTools] : undefined,
+        disallowed: disallowedTools.size > 0 ? [...disallowedTools] : undefined,
+        always: alwaysTools.size > 0 ? [...alwaysTools] : undefined,
+      };
+
+  return {
+    tools,
+    model,
+    effort,
+    requiredTools: requiredTools.size > 0 ? [...requiredTools] : undefined,
+    completion,
+  };
+}
+
 /**
  * The single main agent session. One instance lives as long as the project
  * session does; the system prompt is frozen at construction and the message
@@ -194,7 +252,8 @@ export class AgentSession {
   private messages: AgentMessage[] = [];
   private chunks: ChunkRef[] = [];
   private pendingInjections: PendingInjection[] = [];
-  private activeSkillOptions?: SkillActivationOptions;
+  private currentTurnScope?: SkillActivationOptions;
+  private requiredToolNudgeCount = 0;
   private activeSkill?: Skill;
   private turnContext: AgentMessage | null = null;
   private turnUserText: string | null = null;
@@ -358,8 +417,9 @@ export class AgentSession {
       opts.turnId ?? pendingApproval?.turnId ?? `${this.sessionId}:${Date.now()}`;
     this.turnInvokedSkills.clear();
     this.turnFlowGuardRewrites.clear();
-    this.activeSkillOptions = pendingApproval?.activeSkillOptions;
+    this.currentTurnScope = pendingApproval?.activeSkillOptions;
     this.activeSkill = pendingApproval?.activeSkill;
+    this.requiredToolNudgeCount = 0;
     if (!resumeAfterApproval) {
       this.messages.push({
         role: "user",
@@ -389,6 +449,7 @@ export class AgentSession {
       let toolCallsThisTurn = 0;
       let continuationUsed = false;
       let lastToolRoundFingerprint = "";
+      let prevToolRoundFingerprint = "";
       const successfulToolsThisTurn = new Set<string>();
       for (let round = 0; round < this.maxToolRounds; round++) {
         throwIfAborted(opts.signal);
@@ -409,17 +470,21 @@ export class AgentSession {
           await this.captureAssistantText(response.text);
           lastValidLength = this.messages.length;
 
-          const missingRequiredTools = requiredCompletionTools(this.activeSkillOptions).filter(
+          const missingRequiredTools = requiredCompletionTools(this.currentTurnScope).filter(
             (toolName) => !successfulToolsThisTurn.has(toolName),
           );
           if (missingRequiredTools.length > 0) {
-            this.messages.push({
-              role: "user",
-              content: `${REQUIRED_TOOL_NUDGE}\nMissing required tool(s): ${missingRequiredTools.join(", ")}`,
-              systemInjected: true,
-            });
-            lastValidLength = this.messages.length;
-            continue;
+            if (this.requiredToolNudgeCount < MAX_REQUIRED_TOOL_NUDGES) {
+              this.requiredToolNudgeCount++;
+              this.messages.push({
+                role: "user",
+                content: `${REQUIRED_TOOL_NUDGE}\nMissing required tool(s): ${missingRequiredTools.join(", ")}`,
+                systemInjected: true,
+              });
+              lastValidLength = this.messages.length;
+              continue;
+            }
+            // Nudge budget exhausted — fall through to normal completion.
           }
 
           // Truncation guard: the model announced a next action mid-workflow but
@@ -490,7 +555,7 @@ export class AgentSession {
               workflowRoute: this.turnWorkflowRoute ?? this.resolveTurnWorkflowRoute(userText, {}),
               model: this.model,
               effort: this.turnEffort,
-              activeSkillOptions: this.activeSkillOptions,
+              activeSkillOptions: this.currentTurnScope,
               activeSkill: this.activeSkill,
             };
             pausedForApproval = true;
@@ -521,14 +586,17 @@ export class AgentSession {
             result,
           })),
         );
-        if (toolRoundFingerprint === lastToolRoundFingerprint) {
+        if (
+          toolRoundFingerprint === lastToolRoundFingerprint ||
+          toolRoundFingerprint === prevToolRoundFingerprint
+        ) {
           // A genuine loop: identical calls, arguments AND results two rounds
           // running (a weak local model re-reading the same state forever). If a
           // hard completion contract is still unmet, this is a real failure —
           // surface it. Otherwise DON'T roll the whole turn back: break to the
           // final no-tools call below so the user keeps the work produced so far
           // and gets a closing answer instead of "执行失败".
-          const stalledMissingRequired = requiredCompletionTools(this.activeSkillOptions).filter(
+          const stalledMissingRequired = requiredCompletionTools(this.currentTurnScope).filter(
             (toolName) => !successfulToolsThisTurn.has(toolName),
           );
           if (stalledMissingRequired.length > 0) {
@@ -539,6 +607,7 @@ export class AgentSession {
           }
           break;
         }
+        prevToolRoundFingerprint = lastToolRoundFingerprint;
         lastToolRoundFingerprint = toolRoundFingerprint;
 
         // Deferred skill injections flush AFTER tool results, so the message
@@ -546,9 +615,27 @@ export class AgentSession {
         this.flushPendingInjections();
         lastValidLength = this.messages.length;
 
-        const requiredTools = requiredCompletionTools(this.activeSkillOptions);
+        // When multiple skills are active, remind the model which ones have
+        // already been invoked so it doesn't re-invoke them or lose track
+        // after many rounds of tool calls.
+        if (this.turnInvokedSkills.size > 1 && round >= 3) {
+          const skillsSummary = [...this.turnInvokedSkills].join(", ");
+          this.messages.push({
+            role: "user",
+            content: `[SYSTEM] Skills already invoked this turn: ${skillsSummary}. Do not re-invoke them unless explicitly needed.`,
+            systemInjected: true,
+          });
+          lastValidLength = this.messages.length;
+        }
+
+        const requiredTools = requiredCompletionTools(this.currentTurnScope);
+        // Snapshot into a local to defeat a TS 5.9 over-narrowing bug on this.* fields
+        // inside for-loop bodies after method calls that mutate the field.
+        const snap: SkillActivationOptions | undefined = this.currentTurnScope as
+          | SkillActivationOptions
+          | undefined;
         if (
-          this.activeSkillOptions?.completion === "tool_commit" &&
+          snap?.completion === "tool_commit" &&
           requiredTools.length > 0 &&
           requiredTools.every((toolName) => successfulToolsThisTurn.has(toolName))
         ) {
@@ -563,7 +650,7 @@ export class AgentSession {
       // A skill with a hard completion contract (e.g. it MUST write to the DB)
       // that never satisfied it is a real failure, not an arbitrary length cap —
       // surface it instead of fabricating a closing answer.
-      const stillMissingRequired = requiredCompletionTools(this.activeSkillOptions).filter(
+      const stillMissingRequired = requiredCompletionTools(this.currentTurnScope).filter(
         (toolName) => !successfulToolsThisTurn.has(toolName),
       );
       if (stillMissingRequired.length > 0) {
@@ -623,7 +710,7 @@ export class AgentSession {
       this.stateReadCache.clear();
       if (!pausedForApproval) {
         this.pendingApproval = null;
-        this.activeSkillOptions = undefined;
+        this.currentTurnScope = undefined;
         this.activeSkill = undefined;
       }
       // Injections are strictly turn-scoped. Any leftover (stall break, round
@@ -789,9 +876,9 @@ export class AgentSession {
     let input: LlmCallInput = {
       system: this.prompt.text,
       messages: applyCacheMarkers(messages),
-      tools: forceNoTools ? [] : this.tools.serialize(this.activeSkillOptions?.tools),
-      model: this.activeSkillOptions?.model ?? this.model,
-      effort: this.activeSkillOptions?.effort ?? this.turnEffort,
+      tools: forceNoTools ? [] : this.tools.serialize(this.currentTurnScope?.tools),
+      model: this.currentTurnScope?.model ?? this.model,
+      effort: this.currentTurnScope?.effort ?? this.turnEffort,
       activeSkill: this.activeSkill,
       abortSignal: timeout.signal,
       purpose,
@@ -854,9 +941,12 @@ export class AgentSession {
         content: frameInjection(inj.instructions, inj.task),
         systemInjected: true,
       });
-      this.activeSkillOptions = inj.options;
       this.activeSkill = inj.skill;
     }
+    this.currentTurnScope = compositeScope([
+      this.currentTurnScope,
+      ...this.pendingInjections.map((inj) => inj.options),
+    ]);
     this.pendingInjections = [];
   }
 
@@ -1078,7 +1168,7 @@ export class AgentSession {
     this.turnScriptEpisodeId = pending.scriptEpisodeId ?? null;
     this.turnWorkflowRoute = pending.workflowRoute;
     this.currentTurnId = turnId;
-    this.activeSkillOptions = pending.activeSkillOptions;
+    this.currentTurnScope = pending.activeSkillOptions;
     this.activeSkill = pending.activeSkill;
     const startedAtMs = Date.now();
     const result = normalizeToolResult(
@@ -1124,6 +1214,20 @@ export class AgentSession {
       } catch (error) {
         console.error("agent session event subscriber failed:", error);
       }
+    }
+  }
+
+  /**
+   * Invalidate only state-read cache entries whose key starts with the given
+   * kind, so a write to "storyboard_rows" does not evict cached reads of
+   * unrelated kinds like "script_episodes".
+   */
+  private invalidateStateReadCache(kind: string): void {
+    // Include the trailing comma so "storyboard_rows" does NOT match
+    // "storyboard_rows_extended" or any other kind that shares a prefix.
+    const prefix = `{"kind":${JSON.stringify(kind)},`;
+    for (const key of this.stateReadCache.keys()) {
+      if (key.startsWith(prefix)) this.stateReadCache.delete(key);
     }
   }
 
@@ -1187,7 +1291,7 @@ export class AgentSession {
       },
       write: async (kind, data, action) => {
         const result = await this.state.write(kind, data, action);
-        if (!isToolResultError(result)) this.stateReadCache.clear();
+        if (!isToolResultError(result)) this.invalidateStateReadCache(kind);
         return result;
       },
       createTask: async (input) => {
@@ -1227,16 +1331,6 @@ function requiredCompletionTools(options: SkillActivationOptions | undefined): s
   return [...new Set(options?.requiredTools ?? [])];
 }
 
-function isQuestionLike(text: string): boolean {
-  const trimmed = text.trim();
-  return /[?？]\s*$/.test(trimmed) || /request_user_feedback|需要.*确认|请.*确认/i.test(trimmed);
-}
-
-function isToolResultError(result: unknown): boolean {
-  if (!result || typeof result !== "object") return false;
-  return Object.prototype.hasOwnProperty.call(result, "error");
-}
-
 function fingerprintProjectState(value: unknown): string {
   return String(hashString(stableStringify(value)));
 }
@@ -1257,19 +1351,6 @@ function hashString(value: string): number {
     hash = (hash * 33) ^ value.charCodeAt(i);
   }
   return hash >>> 0;
-}
-
-function failedTurnHistory(
-  snapshot: AgentMessage[],
-  userText: string,
-  assistantTexts: string[],
-): AgentMessage[] {
-  const assistantText = assistantTexts.join("").trim();
-  return [
-    ...snapshot,
-    { role: "user", content: userText },
-    ...(assistantText ? [{ role: "assistant" as const, content: assistantText }] : []),
-  ];
 }
 
 function pendingQuestionFromResult(result: unknown, callId: string): UserQuestion | null {

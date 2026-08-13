@@ -8,6 +8,7 @@ export interface DerivedAssetRow {
   usageScenario: string;
   generationState: string;
   generatedImagePath: string | null;
+  tags?: string[];
 }
 
 export interface DerivedAssetPreviewItem {

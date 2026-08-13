@@ -9,11 +9,7 @@ import {
 import { newId, now, projectChange, withAssetProvenance } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
 import { and, eq } from "drizzle-orm";
-import {
-  THREE_VIEW_POSE_NAMES,
-  type ThreeViewPoseName,
-  buildThreeViewPosePrompt,
-} from "../assetPrompt";
+import { THREE_VIEW_POSE_NAMES } from "../assetPrompt";
 import { deleteAssetRows, deleteDerivedAssetRows, hasPatchChanges } from "../mediaMutations";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
@@ -27,6 +23,22 @@ type AssetWriteDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete
 
 function projectIdFrom(context: OperationContext) {
   return context.projectId?.trim() || null;
+}
+
+/** Normalize a tag array (D-016): keep non-empty trimmed strings, drop junk,
+ *  dedupe. Callers never persist dirty values and never throw on them. */
+function cleanTags(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of input) {
+    if (typeof raw !== "string") continue;
+    const tag = raw.trim();
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+  }
+  return out;
 }
 
 export function createAsset(db: MarkArtLandDb, context: OperationContext, input: AssetInput) {
@@ -69,6 +81,8 @@ export function createAsset(db: MarkArtLandDb, context: OperationContext, input:
     voiceBindState: input.voiceBindState ?? "idle",
     filePath: input.filePath ?? null,
     sheetKind: input.sheetKind ?? null,
+    tags: cleanTags(input.tags),
+    projectDefaultVisible: input.projectDefaultVisible ?? true,
     structured: withAssetProvenance(
       input.structured,
       input.generatedImagePath ? "synthesized" : "imported",
@@ -95,6 +109,7 @@ export function updateAsset(
     .get();
   if (!current) return domainFailure("not_found", "Asset not found");
   const { id: _id, projectId: _project, createdAt: _created, ...values } = patch;
+  if (values.tags !== undefined) values.tags = cleanTags(values.tags);
   if (!hasPatchChanges(current, values)) return domainSuccess(current, [], { reused: true });
   db.update(assets)
     .set({ ...values, updatedAt: now() })
@@ -172,6 +187,7 @@ export function deriveAsset(db: AssetWriteDb, context: OperationContext, input: 
     generationState: input.generationState ?? "idle",
     errorReason: input.errorReason ?? null,
     usageScenario: input.usageScenario ?? "",
+    tags: cleanTags(input.tags),
     createdAt: input.createdAt ?? now(),
   };
   db.insert(derivedAssets).values(row).run();
@@ -205,7 +221,10 @@ export function deriveThreeViewPoses(
   const rows: (typeof derivedAssets.$inferSelect)[] = [];
   let reused = true;
   for (const name of THREE_VIEW_POSE_NAMES) {
-    const prompt = buildThreeViewPosePrompt(base.prompt, name as ThreeViewPoseName);
+    // 不再预填 buildThreeViewPosePrompt：真实提示词由统一生成服务
+    //（enqueueObjectPromptGeneration 的 derived_asset 分支）按行生成。
+    // 这里只以基础资产既有 prompt 作种子，与 deriveAsset 的回退语义一致。
+    const prompt = base.prompt;
     const current = db
       .select()
       .from(derivedAssets)
@@ -264,6 +283,112 @@ export function deriveThreeViewPoses(
   });
 }
 
+/** Fixed row name for the one-click expression-grid template (D-015 L5). */
+export const EXPRESSION_GRID_NAME = "表情网格";
+/** Fixed row name for the one-click costume/prop sheet template (D-015 L5). */
+export const COSTUME_PROP_SHEET_NAME = "服装道具表";
+
+type TemplateKind = "expression_grid" | "costume_prop_sheet";
+
+/** Create-or-reuse a single derived template row. Precondition (D-012): the
+ *  base asset must have a reference or generated image to work from. The real
+ *  prompt is produced later by the unified generation service. */
+function deriveSingleTemplate(
+  db: AssetWriteDb,
+  context: OperationContext,
+  baseAssetId: string,
+  kind: TemplateKind,
+  name: string,
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const base = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, baseAssetId)))
+    .get();
+  if (!base) return domainFailure("invalid_relation", "Base asset does not belong to project");
+  const referenceImagePath = base.referenceImagePath ?? base.generatedImagePath;
+  if (!referenceImagePath) {
+    return domainFailure("invalid_transition", "Template derivation needs a reference image");
+  }
+
+  const current = db
+    .select()
+    .from(derivedAssets)
+    .where(
+      and(
+        eq(derivedAssets.projectId, projectId),
+        eq(derivedAssets.baseAssetId, base.id),
+        eq(derivedAssets.kind, kind),
+        eq(derivedAssets.name, name),
+      ),
+    )
+    .get();
+  if (current) {
+    db.update(derivedAssets)
+      .set({
+        referenceImagePath,
+        generatedImagePath: null,
+        generationState: "idle",
+        errorReason: null,
+      })
+      .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, current.id)))
+      .run();
+    const updated = db
+      .select()
+      .from(derivedAssets)
+      .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, current.id)))
+      .get();
+    if (!updated)
+      return domainFailure("operation_failed", "Derived template disappeared after update");
+    return domainSuccess(updated, [], { reused: true });
+  }
+
+  const row = {
+    id: newId("das"),
+    projectId,
+    baseAssetId: base.id,
+    kind,
+    name,
+    prompt: base.prompt,
+    referenceImagePath,
+    generatedImagePath: null,
+    generationState: "idle",
+    errorReason: null,
+    usageScenario: "",
+    createdAt: now(),
+  };
+  db.insert(derivedAssets).values(row).run();
+  return domainSuccess(
+    row as typeof derivedAssets.$inferSelect,
+    [projectChange("derived_assets", { projectId, objectId: base.id })],
+    { reused: false },
+  );
+}
+
+export function deriveExpressionGrid(
+  db: AssetWriteDb,
+  context: OperationContext,
+  baseAssetId: string,
+) {
+  return deriveSingleTemplate(db, context, baseAssetId, "expression_grid", EXPRESSION_GRID_NAME);
+}
+
+export function deriveCostumePropSheet(
+  db: AssetWriteDb,
+  context: OperationContext,
+  baseAssetId: string,
+) {
+  return deriveSingleTemplate(
+    db,
+    context,
+    baseAssetId,
+    "costume_prop_sheet",
+    COSTUME_PROP_SHEET_NAME,
+  );
+}
+
 export function updateDerivedAsset(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -285,6 +410,7 @@ export function updateDerivedAsset(
     createdAt: _created,
     ...values
   } = patch;
+  if (values.tags !== undefined) values.tags = cleanTags(values.tags);
   if (!hasPatchChanges(current, values)) return domainSuccess(current, [], { reused: true });
   db.update(derivedAssets)
     .set(values)

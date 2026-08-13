@@ -87,11 +87,25 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
             .map((row) => [row.id, row.updatedAt]),
         )
       : new Map<string, number>();
+  const storyboardVideoDesc =
+    !summary && storyboardIds.length > 0
+      ? new Map(
+          db
+            .select({ id: storyboards.id, videoDesc: storyboards.videoDesc })
+            .from(storyboards)
+            .where(inArray(storyboards.id, storyboardIds))
+            .all()
+            .map((row) => [row.id, row.videoDesc]),
+        )
+      : new Map<string, Record<string, unknown>>();
   const tracksWithSource = tracks.map((track) => ({
     ...track,
     storyboardUpdatedAt: track.storyboardId
       ? (storyboardUpdatedAt.get(track.storyboardId) ?? null)
       : null,
+    storyboardVideoDesc: track.storyboardId
+      ? (storyboardVideoDesc.get(track.storyboardId) ?? {})
+      : {},
   }));
 
   return NextResponse.json({

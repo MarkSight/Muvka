@@ -1,9 +1,12 @@
 ﻿"use client";
 
 import { useConfirm } from "@/components/ConfirmDialog";
+import { OutlineSidebar } from "@/components/OutlineSidebar";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
+import { EmptyState } from "@/components/workflow/EmptyState";
+import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
@@ -18,13 +21,13 @@ import {
   taskSubmissionErrorMessage,
 } from "@/lib/client/taskSubmission";
 import { estimateTextareaRows } from "@/lib/client/textareaRows";
+import { evaluateSourceAnchor } from "@/lib/eventSourceAnchor";
 import { useI18n } from "@/lib/i18n/provider";
 import { UNTITLED_NOVEL } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 
 interface NovelRow {
   id: string;
@@ -60,7 +63,9 @@ interface ChapterRow {
 
 interface EventRow {
   id: string;
+  chapterId: string;
   chapterTitle: string;
+  chapterContent?: string;
   chapterIndex?: number;
   eventIndex?: number;
   characters: string[];
@@ -70,6 +75,11 @@ interface EventRow {
   estimatedDurationSec: number;
   emotionalIntensity: number;
   adaptationValue: number;
+  sourceStart: number | null;
+  sourceEnd: number | null;
+  sourceQuote: string;
+  confirmState: "pending" | "confirmed" | "edited" | "rejected";
+  confirmedAt: number | null;
 }
 
 interface MemoryRow {
@@ -80,6 +90,12 @@ interface MemoryRow {
 }
 
 type Tab = "setup" | "bible" | "chapters" | "events";
+
+interface SourceFocus {
+  chapterId: string;
+  start: number;
+  end: number;
+}
 
 const isActive = (s: string) => s === "queued" || s === "generating";
 const activeTasksRefetch = activeOnlyQueryRefetchInterval<{ tasks: TaskLike[] }>(
@@ -146,6 +162,7 @@ export default function NovelPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>("setup");
+  const [sourceFocus, setSourceFocus] = useState<SourceFocus | null>(null);
   const invalidate = (key: string) => queryClient.invalidateQueries({ queryKey: [key, projectId] });
 
   const novels = useQuery({
@@ -258,6 +275,7 @@ export default function NovelPage() {
             canWrite={canWrite}
             novelId={novel?.id ?? bible.data?.bible?.novelId ?? null}
             tasks={taskRows}
+            sourceFocus={sourceFocus}
             onChanged={() => {
               invalidate("chapters");
               invalidate("tasks");
@@ -268,7 +286,14 @@ export default function NovelPage() {
         (events.isLoading ? (
           <LoadingPanel label={t.loading} />
         ) : (
-          <EventsSheet projectId={projectId} events={events.data?.events ?? []} />
+          <EventsSheet
+            projectId={projectId}
+            events={events.data?.events ?? []}
+            onSourceFocus={(focus) => {
+              setSourceFocus(focus);
+              setTab("chapters");
+            }}
+          />
         ))}
     </div>
   );
@@ -335,6 +360,14 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
 
   return (
     <div className="space-y-4">
+      <EmptyState
+        spec={{
+          variant: "education",
+          iconKey: "plus",
+          titleKey: "novelEmptyTitle",
+          bodyKey: "novelEmptyBody",
+        }}
+      />
       <div className="flex gap-1">
         <button
           type="button"
@@ -750,6 +783,7 @@ function ChaptersSheet({
   canWrite,
   novelId,
   tasks,
+  sourceFocus,
   onChanged,
 }: {
   projectId: string;
@@ -757,9 +791,12 @@ function ChaptersSheet({
   canWrite: boolean;
   novelId: string | null;
   tasks: TaskLike[];
+  sourceFocus: SourceFocus | null;
   onChanged: () => void;
 }) {
   const { t } = useI18n();
+  const { confirm } = useConfirm();
+  const { setAnchor } = useWorkflowAnchor(projectId);
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
@@ -770,6 +807,10 @@ function ChaptersSheet({
   // The chapter currently being reworked + its (optional) guidance note.
   const [reworkId, setReworkId] = useState<string | null>(null);
   const [reworkText, setReworkText] = useState("");
+
+  useEffect(() => {
+    if (sourceFocus) setOpen(sourceFocus.chapterId);
+  }, [sourceFocus]);
 
   const write = useMutation({
     mutationFn: (body: {
@@ -828,6 +869,13 @@ function ChaptersSheet({
       onChanged();
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+  const existingEvents = useQuery({
+    queryKey: ["events", projectId, "chapter-confirmation"],
+    queryFn: () =>
+      api<{ events: Pick<EventRow, "chapterIndex" | "confirmState">[] }>(
+        `/api/projects/${projectId}/events`,
+      ),
   });
   const nextWritableId =
     chapters.find((chapter) => chapter.writeState === "idle" || chapter.writeState === "failed")
@@ -959,7 +1007,13 @@ function ChaptersSheet({
           type="button"
           className="btn ml-auto"
           disabled={extractState.disabled}
-          onClick={() => extract.mutate(selectedReadyForExtraction)}
+          onClick={async () => {
+            const hasConfirmedEvent = (existingEvents.data?.events ?? []).some(
+              (event) => event.confirmState === "confirmed" || event.confirmState === "edited",
+            );
+            if (hasConfirmedEvent && !(await confirm(t.regenerateConfirm))) return;
+            extract.mutate(selectedReadyForExtraction);
+          }}
         >
           {extractState.busy && <Loader2 size={13} className="animate-spin" />}
           {extractState.label}
@@ -991,114 +1045,144 @@ function ChaptersSheet({
         </div>
       )}
 
-      <div className="panel divide-y divide-edge">
-        {chapters.map((c) => {
-          const chapterWriteActive =
-            isActive(c.writeState) || isChapterWritingTaskActive(tasks, c.id);
-          const chapterExtractionActive =
-            isActive(c.eventState) || isChapterEventExtractionTaskActive(tasks, c.id);
-          const writeChapterState = taskButtonState({
-            label: t.writeChapter,
-            activeLabel: t.generating,
-            active: chapterWriteActive,
-            submitting: write.isPending,
-            disabled: c.id !== nextWritableId,
-          });
-          const reworkSubmitState = taskButtonState({
-            label: t.reworkChapter,
-            activeLabel: t.generating,
-            active: chapterWriteActive,
-            submitting: write.isPending,
-            disabled: !reworkText.trim(),
-          });
-          return (
-            <div key={c.id} className="px-4 py-2 text-sm">
-              <div className="flex items-center gap-3">
-                <input
-                  type="checkbox"
-                  checked={selected.includes(c.id)}
-                  disabled={chapterExtractionActive}
-                  onChange={(e) =>
-                    setSelected((prev) =>
-                      e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id),
-                    )
-                  }
-                />
-                <span className="w-10 text-zinc-500">#{c.index + 1}</span>
-                <button
-                  type="button"
-                  className="flex-1 truncate text-left text-zinc-200 hover:text-white"
-                  onClick={() => setOpen(open === c.id ? null : c.id)}
-                >
-                  {c.title}
-                </button>
-                <span className="text-xs text-zinc-500">{c.wordCount || ""}</span>
-                {canWrite && <StateChip state={c.writeState} error={c.writeError} showSpinner />}
-                <StateChip state={c.eventState} error={c.eventError} showSpinner />
-                {canWrite &&
-                  (c.writeState === "succeeded" ? (
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      disabled={write.isPending || chapterWriteActive}
-                      onClick={() => {
-                        setReworkText("");
-                        setReworkId(reworkId === c.id ? null : c.id);
-                      }}
-                    >
-                      {t.reworkChapter}
-                    </button>
-                  ) : (
+      <div className="grid gap-4 lg:grid-cols-[14rem_minmax(0,1fr)]">
+        <OutlineSidebar
+          chapters={chapters.map((chapter) => ({
+            id: chapter.id,
+            title: chapter.title,
+            index: chapter.index,
+          }))}
+          activeChapterId={open ?? undefined}
+          onSelect={(chapterId) => {
+            setAnchor({ stageId: "novel", objectKind: "chapter", objectId: chapterId });
+            setOpen(open === chapterId ? null : chapterId);
+          }}
+          onReorder={(orderedChapterIds) => {
+            void api(`/api/projects/${projectId}/novel/chapters/reorder`, {
+              method: "POST",
+              json: { orderedChapterIds },
+            })
+              .then(() => onChanged())
+              .catch((error) => setOperationMessage(taskSubmissionErrorMessage(error, t)));
+          }}
+        />
+        <div className="panel divide-y divide-edge">
+          {chapters.map((c) => {
+            const chapterWriteActive =
+              isActive(c.writeState) || isChapterWritingTaskActive(tasks, c.id);
+            const chapterExtractionActive =
+              isActive(c.eventState) || isChapterEventExtractionTaskActive(tasks, c.id);
+            const writeChapterState = taskButtonState({
+              label: t.writeChapter,
+              activeLabel: t.generating,
+              active: chapterWriteActive,
+              submitting: write.isPending,
+              disabled: c.id !== nextWritableId,
+            });
+            const reworkSubmitState = taskButtonState({
+              label: t.reworkChapter,
+              activeLabel: t.generating,
+              active: chapterWriteActive,
+              submitting: write.isPending,
+              disabled: !reworkText.trim(),
+            });
+            return (
+              <div key={c.id} className="px-4 py-2 text-sm">
+                <div className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(c.id)}
+                    disabled={chapterExtractionActive}
+                    onChange={(e) =>
+                      setSelected((prev) =>
+                        e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id),
+                      )
+                    }
+                  />
+                  <span className="w-10 text-zinc-500">#{c.index + 1}</span>
+                  <button
+                    type="button"
+                    className="flex-1 truncate text-left text-zinc-200 hover:text-white"
+                    onClick={() => {
+                      setAnchor({ stageId: "novel", objectKind: "chapter", objectId: c.id });
+                      setOpen(open === c.id ? null : c.id);
+                    }}
+                  >
+                    {c.title}
+                  </button>
+                  <span className="text-xs text-zinc-500">{c.wordCount || ""}</span>
+                  {canWrite && <StateChip state={c.writeState} error={c.writeError} showSpinner />}
+                  <StateChip state={c.eventState} error={c.eventError} showSpinner />
+                  {canWrite &&
+                    (c.writeState === "succeeded" ? (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        disabled={write.isPending || chapterWriteActive}
+                        onClick={() => {
+                          setReworkText("");
+                          setReworkId(reworkId === c.id ? null : c.id);
+                        }}
+                      >
+                        {t.reworkChapter}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={writeChapterState.disabled}
+                        onClick={() => write.mutate({ chapterIds: [c.id] })}
+                      >
+                        {writeChapterState.busy && <Loader2 size={12} className="animate-spin" />}
+                        {writeChapterState.label}
+                      </button>
+                    ))}
+                </div>
+                {reworkId === c.id && (
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      className="input flex-1"
+                      placeholder={t.reworkPlaceholder}
+                      value={reworkText}
+                      onChange={(e) => setReworkText(e.target.value)}
+                    />
                     <button
                       type="button"
                       className="btn"
-                      disabled={writeChapterState.disabled}
-                      onClick={() => write.mutate({ chapterIds: [c.id] })}
+                      disabled={reworkSubmitState.disabled}
+                      onClick={() =>
+                        write.mutate({ chapterIds: [c.id], instruction: reworkText.trim() })
+                      }
                     >
-                      {writeChapterState.busy && <Loader2 size={12} className="animate-spin" />}
-                      {writeChapterState.label}
+                      {reworkSubmitState.busy && <Loader2 size={12} className="animate-spin" />}
+                      {reworkSubmitState.label}
                     </button>
-                  ))}
+                    <button type="button" className="btn-ghost" onClick={() => setReworkId(null)}>
+                      {t.cancel}
+                    </button>
+                  </div>
+                )}
+                {open === c.id && (
+                  <div className="result-surface mt-2 space-y-2 rounded p-3">
+                    {c.outline && (
+                      <p className="result-content text-xs">
+                        <span className="text-zinc-500">{t.chapterOutline}: </span>
+                        {c.outline}
+                      </p>
+                    )}
+                    <ChapterContent
+                      projectId={projectId}
+                      chapterId={c.id}
+                      fallback={c.content}
+                      sourceFocus={sourceFocus?.chapterId === c.id ? sourceFocus : null}
+                    />
+                    <ChapterEventsStream chapterId={c.id} />
+                  </div>
+                )}
               </div>
-              {reworkId === c.id && (
-                <div className="mt-2 flex gap-2">
-                  <input
-                    className="input flex-1"
-                    placeholder={t.reworkPlaceholder}
-                    value={reworkText}
-                    onChange={(e) => setReworkText(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={reworkSubmitState.disabled}
-                    onClick={() =>
-                      write.mutate({ chapterIds: [c.id], instruction: reworkText.trim() })
-                    }
-                  >
-                    {reworkSubmitState.busy && <Loader2 size={12} className="animate-spin" />}
-                    {reworkSubmitState.label}
-                  </button>
-                  <button type="button" className="btn-ghost" onClick={() => setReworkId(null)}>
-                    {t.cancel}
-                  </button>
-                </div>
-              )}
-              {open === c.id && (
-                <div className="result-surface mt-2 space-y-2 rounded p-3">
-                  {c.outline && (
-                    <p className="result-content text-xs">
-                      <span className="text-zinc-500">{t.chapterOutline}: </span>
-                      {c.outline}
-                    </p>
-                  )}
-                  <ChapterContent projectId={projectId} chapterId={c.id} fallback={c.content} />
-                  <ChapterEventsStream chapterId={c.id} />
-                </div>
-              )}
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -1130,12 +1214,15 @@ function ChapterContent({
   projectId,
   chapterId,
   fallback,
+  sourceFocus,
 }: {
   projectId: string;
   chapterId: string;
   fallback?: string;
+  sourceFocus: SourceFocus | null;
 }) {
   const { t } = useI18n();
+  const contentRef = useRef<HTMLParagraphElement>(null);
   const chapter = useQuery({
     queryKey: ["chapter", projectId, chapterId],
     queryFn: () => api<{ chapter: ChapterRow }>(`/api/projects/${projectId}/chapters/${chapterId}`),
@@ -1143,6 +1230,10 @@ function ChapterContent({
   });
   const stream = useGenerationStream(`chapter:${chapterId}`);
   const content = chapter.data?.chapter.content ?? fallback ?? "";
+  useEffect(() => {
+    if (!sourceFocus || !contentRef.current || !content) return;
+    contentRef.current.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [content, sourceFocus]);
   // While the worker streams prose, show it live (read-only) instead of the
   // stale/empty committed content; settle back to committed text on completion.
   if (isStreaming(stream)) {
@@ -1152,9 +1243,24 @@ function ChapterContent({
     return <LoadingPanel label={t.loading} className="min-h-24" />;
   }
   return (
-    <p className="result-content whitespace-pre-wrap text-sm">
-      {content || <span className="text-zinc-600">-</span>}
+    <p ref={contentRef} className="result-content whitespace-pre-wrap text-sm">
+      {content ? renderSourceFocus(content, sourceFocus) : <span className="text-zinc-600">-</span>}
     </p>
+  );
+}
+
+function renderSourceFocus(content: string, focus: SourceFocus | null) {
+  if (!focus) return content;
+  const start = Math.max(0, Math.min(content.length, focus.start));
+  const end = Math.max(start, Math.min(content.length, focus.end));
+  return (
+    <>
+      {content.slice(0, start)}
+      <mark className="rounded bg-amber-300/30 text-amber-100" data-source-highlight>
+        {content.slice(start, end)}
+      </mark>
+      {content.slice(end)}
+    </>
   );
 }
 
@@ -1220,15 +1326,82 @@ function MemoryPanel({ projectId }: { projectId: string }) {
 
 /* 鈹€鈹€ Events sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 
-function EventsSheet({ projectId, events }: { projectId: string; events: EventRow[] }) {
+function EventsSheet({
+  projectId,
+  events,
+  onSourceFocus,
+}: {
+  projectId: string;
+  events: EventRow[];
+  onSourceFocus: (focus: SourceFocus) => void;
+}) {
   const { t } = useI18n();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [message, setMessage] = useState<string | null>(null);
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [editedCoreEvent, setEditedCoreEvent] = useState("");
+
+  async function updateEvent(
+    eventId: string,
+    action: "confirm" | "reject" | "unreject" | "edit",
+    changes?: { coreEvent?: string },
+  ) {
+    await api(`/api/projects/${projectId}/events/${eventId}`, {
+      method: "PATCH",
+      json: { action, ...changes },
+    });
+    await queryClient.invalidateQueries({ queryKey: ["events", projectId] });
+    setEditingEventId(null);
+  }
+
+  function showSource(event: EventRow) {
+    const result = evaluateSourceAnchor(
+      event.chapterContent ?? "",
+      event.sourceStart === null || event.sourceEnd === null
+        ? null
+        : {
+            sourceStart: event.sourceStart,
+            sourceEnd: event.sourceEnd,
+            sourceQuote: event.sourceQuote,
+          },
+    );
+    const statusMessage =
+      result.status === "valid"
+        ? `${t.sourceAnchorValid}: ${result.start}-${result.end}`
+        : result.status === "missing"
+          ? t.sourceAnchorMissing
+          : `${t.sourceAnchorStale}: ${result.matches}`;
+    setMessage(statusMessage);
+    if (result.status === "valid") {
+      onSourceFocus({ chapterId: event.chapterId, start: result.start, end: result.end });
+    } else if (result.status === "stale" && result.suggestion) {
+      onSourceFocus({
+        chapterId: event.chapterId,
+        start: result.suggestion.start,
+        end: result.suggestion.end,
+      });
+    }
+  }
+
+  async function sendConfirmedEventsToScript() {
+    const pending = events.filter((event) => event.confirmState === "pending");
+    if (pending.length > 0 && !(await confirm(t.sendPendingConfirm))) return;
+    const accepted = events.filter(
+      (event) => event.confirmState === "confirmed" || event.confirmState === "edited",
+    );
+    setMessage(`${t.sendToScript}: ${accepted.length}`);
+    router.push(`/p/${projectId}/script?novelEvents=confirmed`);
+  }
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-end">
-        <Link href={`/p/${projectId}/script`} className="btn">
+        <button type="button" className="btn" onClick={() => void sendConfirmedEventsToScript()}>
           {t.sendToScript}
-        </Link>
+        </button>
       </div>
+      {message && <output className="text-xs text-zinc-500">{message}</output>}
       <div className="panel result-surface result-structured overflow-x-auto">
         <table className="compact-table w-full text-left text-xs">
           <thead className="text-zinc-500">
@@ -1243,6 +1416,7 @@ function EventsSheet({ projectId, events }: { projectId: string; events: EventRo
                 t.durationSecondsShort,
                 t.emotionalIntensity,
                 t.adaptationValue,
+                t.status,
               ].map((h) => (
                 <th key={h} className="px-3 py-2 font-medium">
                   {h}
@@ -1261,17 +1435,100 @@ function EventsSheet({ projectId, events }: { projectId: string; events: EventRo
                   {event.eventIndex !== undefined ? event.eventIndex + 1 : ""}
                 </td>
                 <td className="px-3 py-2">{event.characters.join(", ")}</td>
-                <td className="px-3 py-2 text-zinc-200">{event.coreEvent}</td>
+                <td className="px-3 py-2 text-zinc-200">
+                  {editingEventId === event.id ? (
+                    <input
+                      className="input min-w-48 px-2 py-1 text-xs"
+                      value={editedCoreEvent}
+                      onChange={(inputEvent) => setEditedCoreEvent(inputEvent.target.value)}
+                    />
+                  ) : (
+                    event.coreEvent
+                  )}
+                </td>
                 <td className="px-3 py-2">{event.mainPlotRelevance}</td>
                 <td className="px-3 py-2">{event.informationDensity}</td>
                 <td className="px-3 py-2">{event.estimatedDurationSec}</td>
                 <td className="px-3 py-2">{event.emotionalIntensity}</td>
                 <td className="px-3 py-2">{event.adaptationValue}</td>
+                <td className="px-3 py-2">
+                  <div className="flex flex-wrap gap-1">
+                    {event.confirmState === "pending" && (
+                      <button
+                        type="button"
+                        className="btn-ghost px-1 text-[11px]"
+                        onClick={() => void updateEvent(event.id, "confirm")}
+                      >
+                        {t.eventConfirm}
+                      </button>
+                    )}
+                    {editingEventId === event.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn-ghost px-1 text-[11px]"
+                          onClick={() =>
+                            void updateEvent(event.id, "edit", {
+                              coreEvent: editedCoreEvent.trim(),
+                            })
+                          }
+                          disabled={!editedCoreEvent.trim()}
+                        >
+                          {t.eventEditSave}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost px-1 text-[11px]"
+                          onClick={() => setEditingEventId(null)}
+                        >
+                          {t.cancel}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-ghost px-1 text-[11px]"
+                        onClick={() => {
+                          setEditingEventId(event.id);
+                          setEditedCoreEvent(event.coreEvent);
+                        }}
+                      >
+                        {t.eventEdit}
+                      </button>
+                    )}
+                    {event.confirmState !== "rejected" && (
+                      <button
+                        type="button"
+                        className="btn-ghost px-1 text-[11px]"
+                        onClick={() => void updateEvent(event.id, "reject")}
+                      >
+                        {t.eventReject}
+                      </button>
+                    )}
+                    {event.confirmState === "rejected" && (
+                      <button
+                        type="button"
+                        className="btn-ghost px-1 text-[11px]"
+                        onClick={() => void updateEvent(event.id, "unreject")}
+                      >
+                        {t.eventConfirm}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-ghost px-1 text-[11px]"
+                      disabled={event.sourceStart === null || event.sourceEnd === null}
+                      onClick={() => showSource(event)}
+                    >
+                      {t.sourceAnchorJump}
+                    </button>
+                  </div>
+                </td>
               </tr>
             ))}
             {events.length === 0 && (
               <tr>
-                <td colSpan={9} className="px-3 py-6 text-center text-zinc-500">
+                <td colSpan={10} className="px-3 py-6 text-center text-zinc-500">
                   {t.empty}
                 </td>
               </tr>

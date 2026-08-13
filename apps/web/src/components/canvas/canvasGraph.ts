@@ -22,6 +22,28 @@ export interface CanvasNodeDimensions {
 export const CANVAS_NODE_BASE_WIDTH = 168;
 export const CANVAS_NODE_CHROME_HEIGHT = 64;
 
+const NODE_KIND_COLORS: Record<CanvasNodeKind, string> = {
+  asset: "bg-sky-500",
+  derived: "bg-amber-500",
+  storyboard: "bg-emerald-500",
+  track: "bg-blue-500",
+};
+
+const EDGE_KIND_COLORS: Record<CanvasNodeKind, string> = {
+  asset: "stroke-sky-400 text-sky-400",
+  derived: "stroke-amber-400 text-amber-400",
+  storyboard: "stroke-emerald-400 text-emerald-400",
+  track: "stroke-blue-400 text-blue-400",
+};
+
+export function nodeKindColor(kind: CanvasNodeKind): string {
+  return NODE_KIND_COLORS[kind];
+}
+
+export function edgeKindColor(toKind: CanvasNodeKind): string {
+  return EDGE_KIND_COLORS[toKind];
+}
+
 export function nodePortCapabilities(kind: CanvasNodeKind) {
   return {
     input: kind === "derived" || kind === "storyboard" || kind === "track",

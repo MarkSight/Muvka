@@ -41,6 +41,7 @@ import { updateAsset, updateDerivedAsset } from "./dataObjects/assetCommands";
 import { defaultModelRefForKind } from "./defaultModels";
 import { buildTextFallbackCard } from "./featureCards";
 import { assertPromptPrerequisites } from "./flowGuardConfig";
+import { generationStream } from "./generationStream";
 import { buildRecordingLlmClient, resolveTextLlm } from "./llm";
 import { type ResolvedSkillRoute, SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
@@ -144,6 +145,11 @@ export type GamePromoPromptAssemblyInput = {
   engineDialect: string;
 };
 
+export type GamePromoPromptAssemblyResult = {
+  text: string;
+  degradedCards: string[];
+};
+
 function nonEmptyPromoStrings(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
@@ -185,8 +191,29 @@ function promoFeatureCard(input: PromoFeatureCardInput): AssetFeatureCard {
   return input.card ?? fallbackPromoFeatureCard(input);
 }
 
+type PromoFeatureCardDegradation = {
+  source: AssetFeatureCard["source"];
+  confidence: AssetFeatureCard["confidence"];
+  cardMissing: boolean;
+};
+
+function promoFeatureCardDegradation(
+  input: PromoFeatureCardInput,
+): PromoFeatureCardDegradation | null {
+  if (input.card?.source === "vision" && input.card.confidence === "high") return null;
+  return {
+    source: input.card?.source ?? "text_fallback",
+    confidence: input.card?.confidence ?? "low",
+    cardMissing: input.card === null,
+  };
+}
+
 function promoFeatureCardMarker(input: PromoFeatureCardInput): string {
-  return input.card ? "" : '降级标记 source:"text_fallback" confidence:"low" card_missing:true';
+  const degradation = promoFeatureCardDegradation(input);
+  if (!degradation) return "";
+  return `降级标记 source:"${degradation.source}" confidence:"${degradation.confidence}"${
+    degradation.cardMissing ? " card_missing:true" : ""
+  } feature_card_degraded:true`;
 }
 
 function promoMakeupLock(card: AssetFeatureCard): Record<string, unknown> {
@@ -222,14 +249,28 @@ function renderPromoSceneCard(input: PromoFeatureCardInput): string {
  * Stable game-promo prompt contract. The card locks are rendered independently
  * from world/style prose so repeated use of one card remains byte-identical.
  */
-export function buildGamePromoPromptAssembly(input: GamePromoPromptAssemblyInput): string {
+export function buildGamePromoPromptAssemblyResult(
+  input: GamePromoPromptAssemblyInput,
+): GamePromoPromptAssemblyResult {
   const anchors = uniquePromoStrings(input.worldVisualAnchors);
   const lead = input.leadCharacters.map((item) => renderPromoCharacterCard(item, "主角"));
   const supporting = input.supportingCharacters.map((item) =>
     renderPromoCharacterCard(item, "配角"),
   );
   const scenes = input.sceneFeatureCards.map(renderPromoSceneCard);
-  return [
+  const allCards = [
+    ...input.leadCharacters,
+    ...input.supportingCharacters,
+    ...input.sceneFeatureCards,
+  ];
+  const degradedCards = [
+    ...new Set(
+      allCards
+        .filter((item) => promoFeatureCardDegradation(item) !== null)
+        .map((item) => item.assetId),
+    ),
+  ];
+  const text = [
     `世界观视觉锚点：${anchors.length ? anchors.join("；") : "世界观视觉锚点缺失"}`,
     `叙事风格包：${input.narrativeStylePack.trim() || "叙事风格包缺失"}`,
     "主角优先角色特征卡：",
@@ -243,6 +284,11 @@ export function buildGamePromoPromptAssembly(input: GamePromoPromptAssemblyInput
     `引擎方言：${input.engineDialect.trim() || "引擎方言未指定"}`,
     "确定性拼装完成；仅允许一次模型润色。润色不得新增角色或场景，不得改写角色身份描述锁、定妆位锁、画幅约束或引擎方言。",
   ].join("\n");
+  return { text, degradedCards };
+}
+
+export function buildGamePromoPromptAssembly(input: GamePromoPromptAssemblyInput): string {
+  return buildGamePromoPromptAssemblyResult(input).text;
 }
 
 function promoWorkspaceRow(db: MarkArtLandDb, projectId: string, kind: string) {
@@ -450,6 +496,8 @@ export function enqueueObjectPromptGeneration(
       expectedPromptFingerprint: expected,
       dependencyFingerprint: resolved.manifest.fingerprint,
       dependencyManifest: resolved.manifest,
+      reviewMode: input.reviewMode,
+      translateTo: input.translateTo,
     },
   });
   promptTrace({
@@ -502,7 +550,7 @@ export function autoEnqueueObjectPrompt(
 export async function runObjectPromptGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
-  buildVideoPrompt: (task: TaskRow, resolved: ResolvedPrompt) => Promise<void>,
+  buildVideoPrompt: (task: TaskRow, resolved: ResolvedPrompt) => Promise<string | undefined>,
 ): Promise<void> {
   const target = parseTaskTarget(task);
   promptTrace({
@@ -527,7 +575,11 @@ export async function runObjectPromptGeneration(
     typeof task.payload.dependencyFingerprint === "string"
       ? task.payload.dependencyFingerprint
       : undefined;
-  const before = resolveObjectPrompt(db, task.projectId, target, task.model);
+  const translateTo =
+    task.payload.translateTo === "en" || task.payload.translateTo === "zh"
+      ? task.payload.translateTo
+      : null;
+  const before = resolveObjectPrompt(db, task.projectId, target, task.model, translateTo);
   assertPromptPrerequisites(before);
   assertManifestClosed(before.manifest);
   // The ONE thing we must not clobber: a prompt independently AUTHORED for this
@@ -540,7 +592,19 @@ export async function runObjectPromptGeneration(
   }
 
   if (target.kind === "video_track") {
-    await buildVideoPrompt(task, before);
+    const formatted = await buildVideoPrompt(task, before);
+    if (task.payload.reviewMode === true) {
+      streamPromptCandidate(task, target, formatted ?? "");
+      promptTrace({
+        operationId: task.id,
+        operation: "save",
+        projectId: task.projectId,
+        target,
+        decision: "review_candidate_streamed",
+        dependencyFingerprint,
+      });
+      return;
+    }
     const after = resolveObjectPrompt(db, task.projectId, target, task.model);
     if (!after.currentPrompt.trim()) {
       throw new PromptGenerationError("prompt_empty_response", "生成器没有返回有效提示词。");
@@ -615,6 +679,22 @@ export async function runObjectPromptGeneration(
     });
   }
 
+  // D-005/D-006: reviewMode delivers the candidate to the generation stream and
+  // performs zero DB writes — the caller diffs it and only writes back through
+  // the existing manual-edit PATCH owner after explicit acceptance.
+  if (task.payload.reviewMode === true) {
+    streamPromptCandidate(task, target, output);
+    promptTrace({
+      operationId: task.id,
+      operation: "save",
+      projectId: task.projectId,
+      target,
+      decision: "review_candidate_streamed",
+      dependencyFingerprint,
+    });
+    return;
+  }
+
   db.transaction((tx) => {
     const transactionDb = tx as unknown as MarkArtLandDb;
     const latest = resolveObjectPrompt(transactionDb, task.projectId, target, task.model);
@@ -671,6 +751,7 @@ export function resolveObjectPrompt(
   projectId: string,
   target: Target,
   authoringModel?: string | null,
+  translateTo?: "en" | "zh" | null,
 ): ResolvedPrompt {
   const project = db
     .select()
@@ -857,14 +938,13 @@ export function resolveObjectPrompt(
         "风格 Skill 缺少该衍生资产的小节。",
       );
     const profile = imagePromptProfile(db, projectId);
-    add(
-      "target",
-      "derived_assets",
-      "required",
-      pickDerived(row),
-      ["emit", "validate"],
-      "衍生变化量",
-    );
+    const templateDefault =
+      DERIVED_TEMPLATE_DEFAULTS[row.kind as keyof typeof DERIVED_TEMPLATE_DEFAULTS];
+    const derivedFacts = {
+      ...pickDerived(row),
+      usageScenario: row.usageScenario || templateDefault || "",
+    };
+    add("target", "derived_assets", "required", derivedFacts, ["emit", "validate"], "衍生变化量");
     add(
       "base_asset",
       "assets",
@@ -885,7 +965,7 @@ export function resolveObjectPrompt(
     currentPrompt = row.prompt;
     assetType = base.type as "character" | "scene" | "prop";
     system = promptSystem(section, profile);
-    source = `基于基础资产生成衍生资产提示词。保持未声明变化的身份、材质和风格不变。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n基础资产：${stableJson(pickAsset(base))}\n衍生变化：${stableJson(pickDerived(row))}`;
+    source = `基于基础资产生成衍生资产提示词。保持未声明变化的身份、材质和风格不变。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n基础资产：${stableJson(pickAsset(base))}\n衍生变化：${stableJson(derivedFacts)}`;
   } else if (target.kind === "storyboard") {
     const row = db
       .select()
@@ -911,15 +991,28 @@ export function resolveObjectPrompt(
     forbiddenTexts = [row.subtitle, ...desc.dialogue.map((item) => item.line)]
       .map((value) => value.trim())
       .filter(Boolean);
+    const signedAxis = (value: number) => (value > 0 ? `+${value}` : `${value}`);
+    const motionFacts = (desc.motionRegions ?? [])
+      .filter(
+        (region) => region.horizontal !== 0 || region.vertical !== 0 || region.proximity !== 0,
+      )
+      .map(
+        (region) =>
+          `motion-region:${region.label || region.id} h${signedAxis(region.horizontal)} v${signedAxis(region.vertical)} p${signedAxis(region.proximity)}`,
+      );
     resolvedStoryboardFacts = [
       desc.visual,
       desc.scene,
       desc.shotSize,
       desc.cameraMovement,
+      ...(desc.cameraIntensity && desc.cameraIntensity !== "medium"
+        ? [`camera-intensity:${desc.cameraIntensity}`]
+        : []),
       desc.characterAction,
       desc.emotion,
       desc.lighting,
       ...desc.soundEffects,
+      ...motionFacts,
     ].filter((value) => value.trim().length > 0);
     const links = db
       .select()
@@ -1388,11 +1481,18 @@ export function resolveObjectPrompt(
   }
 
   const manifest = finalizeManifest(target, nodes, receipts);
+  // D-023: a translation preview appends a rewrite instruction to the assembled
+  // system prompt so the same /prompts/generate path yields the translated
+  // candidate — no second generation mechanism.
+  const systemText =
+    translateTo && system
+      ? `${system}\n\n请将输出改写为${translateTo === "en" ? "英文" : "中文"}，保持语义、结构与风格不变。`
+      : system;
   return {
     target,
     currentPrompt,
     manifest,
-    system,
+    system: systemText,
     source,
     referenceMap,
     assetType,
@@ -1668,6 +1768,14 @@ function compileStoryboardPromptOutput(resolved: ResolvedPrompt, modelOutput: st
     .join("\n");
 }
 
+/** Push a reviewMode candidate onto the project's generation stream. */
+function streamPromptCandidate(task: TaskRow, target: Target, text: string): void {
+  const key = `prompt_review:${target.kind}:${target.id}`;
+  generationStream.begin(task.projectId, key);
+  generationStream.appendText(task.projectId, key, text);
+  generationStream.finish(task.projectId, key);
+}
+
 function writePrompt(db: MarkArtLandDb, projectId: string, target: Target, prompt: string) {
   if (target.kind === "asset") {
     updateAsset(
@@ -1847,6 +1955,17 @@ function clipPromptProfile(db: MarkArtLandDb, projectId: string) {
 function audioPromptProfile() {
   return { kind: "audio" as const, format: "voice_or_sfx_description" };
 }
+
+/** 三模板 kind → 默认 usageScenario 模板文案（D-011~D-015 配置项）。
+ * 一键派生创建的衍生行 usageScenario 为空时，用对应 kind 的模板指导生成变化。 */
+export const DERIVED_TEMPLATE_DEFAULTS: Record<
+  "pose" | "expression_grid" | "costume_prop_sheet",
+  string
+> = {
+  pose: "转身三视图：保持角色身份、材质与配色一致，按名称指定的身位生成全身设定图",
+  expression_grid: "表情网格：同一角色多格情绪表情变化，保持身份与造型一致，面部特写",
+  costume_prop_sheet: "服装道具表：清晰展示角色穿戴结构与随身道具细节，保持身份与配色一致",
+};
 
 function pickDerived(row: typeof derivedAssets.$inferSelect) {
   return {

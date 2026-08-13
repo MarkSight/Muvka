@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildAudioGraph,
+  buildCompositeFfmpegArgs,
   buildOverlayFilters,
   buildPromoExportFileName,
   buildPromoHookSwapFfmpegArgs,
@@ -10,6 +11,13 @@ import {
   runFfmpeg,
   sampleFrames,
 } from "./ffmpeg";
+
+function getFilterComplex(args: string[]): string {
+  const filterIndex = args.indexOf("-filter_complex");
+  const filter = args[filterIndex + 1];
+  if (!filter) throw new Error("filter_complex_missing");
+  return filter;
+}
 
 describe("ffmpeg runtime detection", () => {
   it("detects ffmpeg and ffprobe and caches the default probe", async () => {
@@ -132,6 +140,121 @@ describe("确定性 hook-swap 合成", () => {
 
     expect(args.join(" ")).toContain("concat=n=2:v=1:a=0");
     expect(args.indexOf("/assets/hook-a.mp4")).toBeLessThan(args.indexOf("/assets/body.mp4"));
+  });
+});
+
+describe("确定性视频转场预设", () => {
+  const hardCutInput = {
+    segments: [
+      { path: "shot-1.mp4", kind: "cg" as const },
+      { path: "shot-2.mp4", kind: "gameplay" as const },
+    ],
+    outputPath: "promo.mp4",
+  };
+
+  it("默认与显式 hard_cut 保持原有 concat 图完全一致", () => {
+    const defaultArgs = buildCompositeFfmpegArgs(hardCutInput);
+    const explicitArgs = buildCompositeFfmpegArgs({
+      ...hardCutInput,
+      transitionPreset: "hard_cut",
+    });
+
+    expect(explicitArgs).toEqual(defaultArgs);
+    expect(getFilterComplex(defaultArgs)).toBe(
+      "[0:v:0]setpts=PTS-STARTPTS[v0];" +
+        "[1:v:0]setpts=PTS-STARTPTS[v1];" +
+        "[v0][v1]concat=n=2:v=1:a=0[vout];" +
+        "[0:a:0]aresample=async=1,asetpts=PTS-STARTPTS[a0];" +
+        "[1:a:0]aresample=async=1,asetpts=PTS-STARTPTS[a1];" +
+        "[a0][a1]acrossfade=d=0.120:c1=tri:c2=tri[a_crossfade_1];" +
+        "[a_crossfade_1]loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
+    );
+  });
+
+  it("crossfade 按片段累计时长生成稳定的 fade offset，并同步音频淡化", () => {
+    const input = {
+      segments: [
+        { path: "shot-1.mp4", kind: "cg" as const, durationSec: 3 },
+        { path: "shot-2.mp4", kind: "gameplay" as const, durationSec: 4 },
+        { path: "shot-3.mp4", kind: "card" as const, durationSec: 5 },
+      ],
+      overlays: ["title.png"],
+      outputPath: "promo.mp4",
+      transitionPreset: "crossfade" as const,
+    };
+
+    const first = buildCompositeFfmpegArgs(input);
+    const second = buildCompositeFfmpegArgs(input);
+    const filter = getFilterComplex(first);
+
+    expect(second).toEqual(first);
+    expect(filter).toContain(
+      "[v0][v1]xfade=transition=fade:duration=0.500:offset=2.500[vtransition1]",
+    );
+    expect(filter).toContain(
+      "[vtransition1][v2]xfade=transition=fade:duration=0.500:offset=6.000[vout]",
+    );
+    expect(filter).toContain("acrossfade=d=0.500:c1=tri:c2=tri");
+    expect(filter).toContain("[vout][3:v:0]overlay=x=0:y=0:shortest=0[voverlay0]");
+    expect(filter).not.toContain("concat=n=");
+  });
+
+  it("match_cut 只执行上游选定边界的短 fadefast，不做自动内容匹配", () => {
+    const filter = getFilterComplex(
+      buildCompositeFfmpegArgs({
+        segments: [
+          { path: "aligned-1.mp4", kind: "cg", durationSec: 2 },
+          { path: "aligned-2.mp4", kind: "cg", durationSec: 2 },
+        ],
+        outputPath: "matched.mp4",
+        transitionPreset: "match_cut",
+      }),
+    );
+
+    expect(filter).toContain("[v0][v1]xfade=transition=fadefast:duration=0.100:offset=1.900[vout]");
+    expect(filter).toContain("acrossfade=d=0.100:c1=tri:c2=tri");
+  });
+
+  it("单片段没有转场边界时保持直通且不要求 durationSec", () => {
+    const filter = getFilterComplex(
+      buildCompositeFfmpegArgs({
+        segments: [{ path: "only-shot.mp4", kind: "cg" }],
+        outputPath: "single.mp4",
+        transitionPreset: "crossfade",
+      }),
+    );
+
+    expect(filter).toContain("[v0]null[vout]");
+    expect(filter).not.toContain("xfade=");
+  });
+
+  it("非 hard-cut 多片段缺少有效时长时快速失败", () => {
+    expect(() =>
+      buildCompositeFfmpegArgs({
+        ...hardCutInput,
+        transitionPreset: "crossfade",
+      }),
+    ).toThrow("composite_segment_duration_required_for_transition");
+    expect(() =>
+      buildCompositeFfmpegArgs({
+        segments: [
+          { path: "shot-1.mp4", kind: "cg", durationSec: 0.5 },
+          { path: "shot-2.mp4", kind: "cg", durationSec: 2 },
+        ],
+        outputPath: "promo.mp4",
+        transitionPreset: "crossfade",
+      }),
+    ).toThrow("composite_segment_duration_too_short_for_transition");
+    expect(() =>
+      buildCompositeFfmpegArgs({
+        segments: [
+          { path: "shot-1.mp4", kind: "cg", durationSec: Number.NaN },
+          { path: "shot-2.mp4", kind: "cg", durationSec: 2 },
+        ],
+        outputPath: "promo.mp4",
+        transitionPreset: "crossfade",
+      }),
+    ).toThrow("composite_segment_duration_invalid");
   });
 });
 

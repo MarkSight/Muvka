@@ -1,12 +1,34 @@
 # Changelog
 
+## 2026-08-13
+
+### New
+
+- Added a cross-page task queue bubble and panel using the existing task query and project change invalidation path, with all/completed/failed views, duration, thumbnails, cancel, navigation, and failed-subset retry.
+- Added background completion notifications, title/favicon unread badges, resume recap, and batch confirmation summaries for count, cost availability, and historical wait estimates; unknown values retain explicit fallback copy.
+
+### Improved
+
+- Extended the tasks route with bounded batch-retry input and read-only thumbnail decoration while preserving task-center state semantics and existing cancel/single-retry behavior; completed queue localization and aggregate coverage in three languages.
+
+- 完成镜头控制与候选回填链路：镜头强度/运动区域、关键帧元数据、跨同剧集候选回填 lineage、口型同步任务与生产页入口；候选回填复用成功媒体且不改变当前选择，未实现的连续性/rough-cut 能力明确显示不可用。
+
+- 完成工作流引导与续接定位：项目布局新增“继续上次”、七类确定性下一步待办和 Cmd/Ctrl+K 跨对象命令面板；
+  novel/script/production 记录可续接锚点，tasks/assets/novel/script 接入统一空态，production 提供 track mode
+  偏好确认与四项分批生成节奏。会话状态复用既有 `settings` 表，不新增数据库结构或检索索引。
+
+
+### Improved
+
+- 完成无限画布直接操作与语义吸附：节点拖拽支持边界/控制点/等距吸附和指示线，连线拖拽提供稳定非法方向原因与节点类型色彩，补齐键盘导航、快捷键提示、候选循环、缩放降级和重生成确认门；既有框选、拖线候选菜单、批量操作和重生成流程保持兼容。
+
 ## 2026-08-12
 
 ### Fixed
 
 - 修复运行时锁回归测试硬编码旧版本号，版本 bump 后合法产品锁被误判为无法证明身份的问题；测试现在复用根 manifest 版本。详见 [修复复盘](docs/fixlog/20260812-runtime-host-test-version-drift.md)。
 - 完成本轮全库逻辑、鲁棒性与安全审计：登录限流改为用户名、来源地址和组合键三维事务计数；项目媒体读取增加项目媒体引用边界与完整单范围校验；所有 API JSON 请求统一采用有界读取，文件上传采用有界 multipart 读取。
-- 修复跨项目关系写入、会话覆盖、全局用量越权、批次删除残留、重复上传孤儿文件、章节提前完成、审批并发重复决策和旧 Agent 错误信息泄漏等问题。
+- 修复跨项目关系写入、会话覆盖、全局用量越界、批次删除残留、重复上传孤儿文件、章节提前完成、审批并发重复决策和旧 Agent 错误信息泄漏等问题。
 - 修复审批通过后回合停在 `approval_required`、任务中心双实例误取消 running 任务、全局 ID 越过项目边界读取，以及关系替换中途失败留下半套数据的问题；审批现在可续接原回合，任务使用持久化 owner/heartbeat 租约。
 - 修复本地运行时停止、启动锁竞争、版本漂移、脚本路径越界、文档合并参数注入和发布自动修复误暂存未跟踪文件等操作安全问题。
 
@@ -16,6 +38,16 @@
 - 补齐旧数据库 baseline 表兼容、任务取消后的章节失败态、流订阅快照竞态、客户端幽灵流清理、端点租约边界和关系替换事务语义，并为对应 owner 增加回归覆盖。
 - 参考技能导入改为隔离 staging 与失败逆序恢复；任务租约 schema 通过幂等兼容迁移补齐，不修改既有 baseline。
 - 建立本次审计的设计、任务与修复复盘记录；根门禁受本地缓存日志权限与历史运行日志残留影响的范围已单独记录。
+
+## 2026-08-10
+
+### Improved
+
+- 修复不同本地端点类型切换时，租约已到期却因等待者未被唤醒而错误超时的问题。
+- 游戏宣发视频提示契约改为动作优先的单段正向描述，身份与视觉风格在按时长增长的预算中优先保留；视频伪影抑制词通过独立负向条件运输，不再混入正向文本。
+- 已注册视频工作流现在按首帧、尾帧和身份参考角色投影输入，并在仅有单图能力时明确降级；多镜头轨道改为逐镜头生成、成功候选检查点恢复和确定性合成。
+- 降级特征卡携带稳定机器标记；每次视频提交写入不含原始提示词和本地路径的审计摘要，交付门可记录具名失败类、镜头索引与生成参数摘要。
+- 合成层新增显式 `hard_cut`、`match_cut`、`crossfade` 预设，默认硬切行为不变；计时转场缺少片段时长时快速失败。
 
 ## 2026-08-07
 
@@ -175,6 +207,7 @@
 ## 2026-06-26
 
 - 修复 Agent loop 的上下文缓存和观察者隔离边界：`read_project_state` 的 unchanged 优化现在只在单个用户 turn 内生效，下一轮首次读取会重新返回完整当前状态，不再把上一轮工具结果当成当前上下文；`AgentSession.emit()` 对 `onEvent` 与每个订阅者逐个自包，审计、transcript、文档流或 SSE 监听器失败不会中断主 turn；隔离 skill loop 补齐与主 agent 一致的重复工具轮次检测，无硬提交契约时转入无工具收尾，硬提交未满足时按 stalled 失败。设计见 `docs/designs/2026-06-26-agent-loop-context-observer-isolation-design.md`，修复记录见 `docs/fixlog/20260626-agent-loop-context-observer-isolation.md`。
+- 修复 Agent Loop 核心稳定性问题（skill 注入遗漏、上下文混乱、工具指纹振荡等 12 项）：（1）`activeSkillOptions` 全局单例改为 `currentTurnScope` + `compositeScope` 合并，多技能注入不再互相覆盖；工具集、模型、effort 统一绑定到当前 scope，轮次中间不再静默切换。（2）`requiredToolNudge` 增加每轮最多 2 次上限，子代理 `toolLoop` 同步加固，避免无限循环浪费 token。（3）工具轮指纹检测从 1 层扩展到 2 层深度，识别 A→B→A→B 振荡模式。（4）压缩 `recentTail` 新增 assistant(toolCalls)/tool(results) 配对完整性保护，包括跳过孤立 tool results 后回溯包含父 assistant(toolCalls)，避免压缩后 provider 拒绝孤立消息。（5）`stateReadCache` 写入失效从全量清空改为按 `kind` 粒度失效，前缀匹配加逗号边界防止 `storyboard_rows` 误中 `storyboard_rows_extended`，减少无关状态重复读取。（6）`isToolResultError` 提取到共享 `toolResult.ts`，消除主循环与子循环重复定义。（7）清理死代码 `failedTurnHistory` 和 `isQuestionLike`。（8）User Question 提前返回前先 flush pending injections，防止技能指令被静默丢弃。（9）多技能并发调用时在 3 轮后注入“已调用技能”提醒，防止模型重复调用。（10）FlowGuard 规则模式扩展：分镜表匹配增加 shot list/镜头列表，故事骨架增加剧情结构/plot structure，导演计划改为需要动作动词才触发，减少闲聊误触发。（11）`toolLoop.ts` 子代理循环同步使用共享 `isToolResultError` 并增加 nudge 上限。（12）新增单元测试覆盖 `isToolResultError`、FlowGuard 重写持久化、`recentTail` 配对保护等关键修复路径。
 
 ## 2026-06-23
 

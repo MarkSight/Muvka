@@ -3,12 +3,18 @@
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
 import { AssetDerivedRows, type DerivedAssetPreviewItem } from "@/components/AssetDerivedRows";
 import { AssetMentionText } from "@/components/AssetMentionText";
+import { type CameraPreset, CameraPresetControl } from "@/components/CameraPresetControl";
+import { CandidateBackfillPicker } from "@/components/CandidateBackfillPicker";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { ContinuityPanel } from "@/components/ContinuityPanel";
+import { ContinueFromEndEntry } from "@/components/ContinueFromEndEntry";
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { EpisodeSelect } from "@/components/EpisodeSelect";
 import { EpisodeWorkspaceEditor } from "@/components/EpisodeWorkspaceEditor";
+import type { GenerationBarModelOption, GenerationCapabilities } from "@/components/GenerationBar";
+import { KeyframeEditor, type KeyframeValue } from "@/components/KeyframeEditor";
+import { LipsyncEntry } from "@/components/LipsyncEntry";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import {
   type MediaKind,
@@ -16,6 +22,11 @@ import {
   resolveMediaSrc,
   useProjectRatio,
 } from "@/components/MediaPreview";
+import { MotionRegionBrush } from "@/components/MotionRegionBrush";
+import { PromptEnhancePanel } from "@/components/PromptEnhancePanel";
+import { RoughCutPreviewPanel } from "@/components/RoughCutPreviewPanel";
+import { SafeZoneOverlay } from "@/components/SafeZoneOverlay";
+import { ShotAudioPanel } from "@/components/ShotAudioPanel";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
@@ -25,6 +36,9 @@ import { DeliveryChecklist } from "@/components/ad/DeliveryChecklist";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
+import { TrackModeSelector } from "@/components/workflow/TrackModeSelector";
+import { useBatchedExpand } from "@/components/workflow/useBatchedExpand";
+import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
 import {
   isStreaming,
@@ -57,8 +71,8 @@ import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions"
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, X } from "lucide-react";
-import { useParams } from "next/navigation";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
 import {
   invalidateEpisodeTrackGeneration,
   retryContinuityConfirmationFailures,
@@ -135,11 +149,21 @@ function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
  * selected before any workspace is shown.
  */
 export default function ProductionPage() {
+  return (
+    <Suspense fallback={null}>
+      <ProductionPageBody />
+    </Suspense>
+  );
+}
+
+function ProductionPageBody() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
+  const searchParams = useSearchParams();
   const [episodeId, setEpisodeId] = useState<string | null>(null);
   const [active, setActive] = useState("asset_list");
   const { confirm, dialog: revisionConfirmDialog } = useConfirm();
+  const workflowAnchor = useWorkflowAnchor(projectId);
   useAgentSurfaceOverrides(
     useMemo(
       () => ({
@@ -165,13 +189,71 @@ export default function ProductionPage() {
       (data) => data?.episodes,
     ),
   });
+  const workflowTodo = useQuery({
+    queryKey: ["workflowTodo", projectId],
+    queryFn: () =>
+      api<{ kinds: { kind: string; count: number; suppressedByTrackMode: boolean }[] }>(
+        `/api/projects/${projectId}/workflow/todo`,
+      ),
+    staleTime: 15_000,
+  });
   const rows = episodes.data?.episodes ?? [];
 
   useEffect(() => {
     if (!episodeId && rows.length > 0) setEpisodeId(rows[0]?.id ?? null);
   }, [rows, episodeId]);
 
+  // Deep-link target from the reverse-lookup panel: ?scriptEpisodeId=&focus=kind:id
+  // (kind ∈ storyboard | videoTrack | episode). Read-only; scrolls to and briefly
+  // highlights the referenced row once its tab has rendered.
+  const focusEpisode = searchParams.get("scriptEpisodeId");
+  const focusRaw = searchParams.get("focus");
+  useEffect(() => {
+    if (!focusEpisode || !rows.some((ep) => ep.id === focusEpisode)) return;
+    setEpisodeId(focusEpisode);
+  }, [focusEpisode, rows]);
+  const focusTarget = useMemo(() => {
+    if (!focusRaw) return null;
+    const sep = focusRaw.indexOf(":");
+    if (sep <= 0) return null;
+    const kind = focusRaw.slice(0, sep);
+    const id = focusRaw.slice(sep + 1);
+    if (kind !== "storyboard" && kind !== "videoTrack" && kind !== "episode") return null;
+    return { kind, id };
+  }, [focusRaw]);
+  useEffect(() => {
+    if (!focusTarget) return;
+    if (focusTarget.kind === "storyboard") setActive("storyboard_table");
+    else if (focusTarget.kind === "videoTrack") setActive("video_tracks");
+    else setActive("asset_list");
+  }, [focusTarget]);
+  useEffect(() => {
+    if (!focusTarget) return;
+    const id = focusTarget.id;
+    // The target row only exists once the focus tab has mounted and its data
+    // loaded, so poll for the element instead of guessing a delay.
+    let tries = 0;
+    const interval = window.setInterval(() => {
+      const el = document.querySelector<HTMLElement>(`[data-focus-id="${CSS.escape(id)}"]`);
+      if (el) {
+        window.clearInterval(interval);
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.style.boxShadow = "0 0 0 2px rgba(251, 191, 36, 0.7)";
+        el.style.transition = "box-shadow 0.25s ease";
+        window.setTimeout(() => {
+          el.style.boxShadow = "";
+        }, 2600);
+        return;
+      }
+      if (++tries >= 10) window.clearInterval(interval);
+    }, 150);
+    return () => window.clearInterval(interval);
+  }, [focusTarget]);
+
   const selected = rows.find((ep) => ep.id === episodeId);
+  const pendingStoryboardTodo = workflowTodo.data?.kinds.find(
+    (item) => item.kind === "script_episode_storyboards_missing",
+  );
 
   // Ordered by the production pipeline: assets feed storyboard images, which
   // project into video tracks. The shooting plan is a free-form notes workspace
@@ -218,9 +300,26 @@ export default function ProductionPage() {
           <EpisodeSelect
             className="input w-[32rem] min-w-72 max-w-full shrink"
             value={episodeId ?? ""}
-            onChange={setEpisodeId}
+            onChange={(nextEpisodeId) => {
+              setEpisodeId(nextEpisodeId);
+              workflowAnchor.setAnchor({
+                stageId: "production",
+                objectKind: "script_episode",
+                objectId: nextEpisodeId,
+                episodeId: nextEpisodeId,
+                subTab: active,
+              });
+            }}
             ariaLabel={t.selectEpisode}
             episodes={rows}
+          />
+        )}
+        {selected && (
+          <TrackModeSelector
+            projectId={projectId}
+            episodeId={selected.id}
+            hasPendingStoryboardTodo={(pendingStoryboardTodo?.count ?? 0) > 0}
+            pendingCount={pendingStoryboardTodo?.count ?? 0}
           />
         )}
       </div>
@@ -291,6 +390,15 @@ export default function ProductionPage() {
               projectId={projectId}
               episodeId={episodeId}
               episodeNumber={selected?.episode}
+              onFocusStoryboard={(storyboardId) =>
+                workflowAnchor.setAnchor({
+                  stageId: "production",
+                  objectKind: "storyboard",
+                  objectId: storyboardId,
+                  episodeId,
+                  subTab: "storyboard_table",
+                })
+              }
             />
           )}
           {active === "asset_list" && (
@@ -635,6 +743,7 @@ function EpisodeAssetsPanel({
             return (
               <div
                 key={asset.id}
+                data-focus-id={asset.id}
                 className="panel result-surface result-structured flex items-stretch gap-3 p-3"
               >
                 {media.kind !== "audio" && (
@@ -812,11 +921,13 @@ function EpisodeStoryboardTable({
   projectId,
   episodeId,
   episodeNumber,
+  onFocusStoryboard,
 }: {
   projectId: string;
   episodeId: string;
   /** Human-readable episode number for ep#N stream-key fallback. */
   episodeNumber?: number;
+  onFocusStoryboard?: (storyboardId: string) => void;
 }) {
   const { t } = useI18n();
   const ratio = useProjectRatio(projectId);
@@ -979,16 +1090,18 @@ function EpisodeStoryboardTable({
   // First-time generation runs straight through; an overwrite (any selected row
   // already has that media) is gated behind a confirm.
   const runImages = async (ids: string[]) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0) return false;
     const overwrites = ids.some((id) => byId.get(id)?.imagePath);
-    if (overwrites && !(await confirm(t.regenerateConfirm))) return;
+    if (overwrites && !(await confirm(t.regenerateConfirm))) return false;
     generateImages.mutate(ids);
+    return true;
   };
   const runAudio = async (ids: string[]) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0) return false;
     const overwrites = ids.some((id) => byId.get(id)?.audioPath);
-    if (overwrites && !(await confirm(t.regenerateConfirm))) return;
+    if (overwrites && !(await confirm(t.regenerateConfirm))) return false;
     generateAudio.mutate(ids);
+    return true;
   };
 
   const columnCount = 11;
@@ -1081,6 +1194,7 @@ function EpisodeStoryboardTable({
         </div>
       )}
       <StoryboardBatchToolbar
+        key={`${selectedImageIds.join(",")}|${selectedAudioIds.join(",")}`}
         selectedCount={selected.size}
         imageActionCount={selectedImageIds.length}
         audioActionCount={selectedAudioIds.length}
@@ -1091,8 +1205,8 @@ function EpisodeStoryboardTable({
         onSelectImageUngenerated={() => replaceAll(imageUngenerated)}
         onSelectAudioUngenerated={() => replaceAll(audioUngenerated)}
         onClear={clear}
-        onGenerateImages={() => runImages(selectedImageIds)}
-        onGenerateAudio={() => runAudio(selectedAudioIds)}
+        onGenerateImages={(batchSize) => runImages(selectedImageIds.slice(0, batchSize))}
+        onGenerateAudio={(batchSize) => runAudio(selectedAudioIds.slice(0, batchSize))}
       />
       <div className="min-h-0 flex-1 overflow-hidden border border-edge bg-panel">
         <div className="h-full overflow-auto">
@@ -1136,7 +1250,7 @@ function EpisodeStoryboardTable({
                   Boolean(row.audioPath);
                 return (
                   <Fragment key={row.id}>
-                    <tr className="align-top text-zinc-300">
+                    <tr className="align-top text-zinc-300" data-focus-id={row.id}>
                       <td className="px-2 py-2">
                         <input
                           type="checkbox"
@@ -1168,9 +1282,13 @@ function EpisodeStoryboardTable({
                         />
                       </td>
                       <td className="px-2 py-2">
-                        <span className="chip bg-zinc-800 text-zinc-300">
+                        <button
+                          type="button"
+                          className="chip bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                          onClick={() => onFocusStoryboard?.(row.id)}
+                        >
                           {row.sceneNo}-{row.order + 1}
-                        </span>
+                        </button>
                       </td>
                       <td className="px-2 py-2 text-zinc-400">{row.durationSec}s</td>
                       <td className="px-2 py-2 text-zinc-400">
@@ -1316,6 +1434,13 @@ interface Track {
   storyboardImagePath: string | null;
   /** When the source storyboard was last updated (for stale-video detection). */
   storyboardUpdatedAt: number | null;
+  storyboardId: string | null;
+  storyboardVideoDesc?: {
+    cameraMovement?: CameraPreset;
+    cameraIntensity?: "low" | "medium" | "high";
+    motionRegions?: import("@markartland/shared").MotionRegion[];
+  };
+  lastFrameImagePath?: string | null;
 }
 
 interface Candidate {
@@ -1324,6 +1449,7 @@ interface Candidate {
   filePath: string | null;
   state: string;
   createdAt?: number;
+  sourceCandidateId?: string | null;
 }
 
 interface TrackStoryboardLink {
@@ -1338,6 +1464,8 @@ interface TrackReference {
   sourceId: string;
   role: string;
   order: number;
+  holdSec?: number | null;
+  segmentNote?: string | null;
 }
 
 /** The selected episode's video tracks, candidates, and selections. */
@@ -1373,6 +1501,30 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const { confirm, dialog } = useConfirm();
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const invalidate = invalidateQuery(queryClient, ["episode-tracks", projectId, episodeId]);
+
+  // E06: declared capabilities (negative prompt / translation / reference
+  // strength) + the video model list for the enhance-on generation bar. `id` is
+  // only used for kind validation on the route; a stable placeholder is fine.
+  const capabilitiesQ = useQuery({
+    queryKey: ["generation-capabilities", projectId, "video_track"],
+    queryFn: () =>
+      api<
+        GenerationCapabilities & {
+          videoModels: GenerationBarModelOption[];
+        }
+      >(`/api/projects/${projectId}/generation-capabilities?kind=video_track&id=episode`),
+    staleTime: 60_000,
+  });
+  const [enhancedTrackId, setEnhancedTrackId] = useState<string | null>(null);
+  const commitPrompt = useMutation({
+    mutationFn: (input: { trackId: string; text: string }) =>
+      api(`/api/projects/${projectId}/tracks/${input.trackId}`, {
+        method: "PATCH",
+        json: { prompt: input.text },
+      }),
+    onSuccess: () => invalidate(),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
 
   const generatePrompt = useMutation({
     mutationFn: (trackIds: string[]) =>
@@ -1438,6 +1590,51 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
+  const editStoryboard = useMutation({
+    mutationFn: (input: {
+      storyboardId: string;
+      cameraMovement?: CameraPreset;
+      cameraIntensity?: "low" | "medium" | "high";
+      motionRegions?: import("@markartland/shared").MotionRegion[];
+    }) =>
+      api(`/api/projects/${projectId}/storyboards/${input.storyboardId}`, {
+        method: "PATCH",
+        json: input,
+      }),
+    onSuccess: () => invalidate(),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+  const backfill = useMutation({
+    mutationFn: (input: { trackId: string; sourceCandidateId: string }) =>
+      api(`/api/projects/${projectId}/tracks/${input.trackId}/candidates/backfill`, {
+        method: "POST",
+        json: { sourceCandidateId: input.sourceCandidateId },
+      }),
+    onSuccess: () => invalidate(),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+  const replaceKeyframes = useMutation({
+    mutationFn: (input: { trackId: string; keyframes: KeyframeValue[] }) =>
+      api(`/api/projects/${projectId}/tracks/${input.trackId}/keyframes`, {
+        method: "PUT",
+        json: { keyframes: input.keyframes },
+      }),
+    onSuccess: () => invalidate(),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+  const lipsync = useMutation({
+    mutationFn: (input: {
+      trackId: string;
+      audioAssetId: string;
+      expectedSelectedCandidateId: string | null;
+    }) =>
+      api<TaskSubmissionResponse>(`/api/projects/${projectId}/tracks/${input.trackId}/lipsync`, {
+        method: "POST",
+        json: input,
+      }),
+    onSuccess: () => invalidate(),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
 
   const tracks = data.data?.tracks ?? [];
   const assetCatalog = buildAssetMentionCatalog(
@@ -1446,6 +1643,8 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   );
   const { selected, toggle, replaceAll, clear } = useSelection(tracks.map((tr) => tr.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
+  const [safeZoneEnabled, setSafeZoneEnabled] = useState(false);
+  const [keyframeDrafts, setKeyframeDrafts] = useState<Record<string, KeyframeValue[]>>({});
   const candidatesByTrack = new Map<string, Candidate[]>();
   for (const c of data.data?.candidates ?? []) {
     candidatesByTrack.set(c.trackId, [...(candidatesByTrack.get(c.trackId) ?? []), c]);
@@ -1566,8 +1765,21 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
             track.storyboardUpdatedAt != null &&
             resultVideo.createdAt != null &&
             track.storyboardUpdatedAt > resultVideo.createdAt;
+          const persistedKeyframes = (refsByTrack.get(track.id) ?? [])
+            .filter((ref) => ref.role === "keyframe")
+            .map((ref) => ({
+              sourceKind: ref.sourceKind as KeyframeValue["sourceKind"],
+              sourceId: ref.sourceId,
+              holdSec: ref.holdSec ?? 1,
+              segmentNote: ref.segmentNote ?? "",
+            }));
+          const keyframeDraft = keyframeDrafts[track.id] ?? persistedKeyframes;
           return (
-            <div key={track.id} className="panel result-surface result-structured flex gap-3 p-3">
+            <div
+              key={track.id}
+              data-focus-id={track.id}
+              className="panel result-surface result-structured flex gap-3 p-3"
+            >
               <input
                 type="checkbox"
                 className="mt-1 h-4 w-4 shrink-0 accent-accent"
@@ -1616,6 +1828,17 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     {promptState.busy && <Loader2 size={12} className="animate-spin" />}
                     {promptState.label}
                   </button>
+                  {track.prompt && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() =>
+                        setEnhancedTrackId(enhancedTrackId === track.id ? null : track.id)
+                      }
+                    >
+                      {t.genBarEnhanceLabel}
+                    </button>
+                  )}
                   {videoStale && (
                     <span className="text-xs text-amber-400" title={t.sourceImageUpdated}>
                       {t.sourceImageUpdated}
@@ -1642,11 +1865,104 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     <AssetMentionText text={track.prompt} catalog={assetCatalog} />
                   </p>
                 )}
+                {enhancedTrackId === track.id && track.prompt && (
+                  <PromptEnhancePanel
+                    projectId={projectId}
+                    target={{ kind: "video_track", id: track.id }}
+                    value={track.prompt}
+                    models={capabilitiesQ.data?.videoModels ?? []}
+                    defaultModelRef={track.model ?? capabilitiesQ.data?.videoModels?.[0]?.ref ?? ""}
+                    capabilities={capabilitiesQ.data ?? null}
+                    commitPrompt={async (text) => {
+                      await commitPrompt.mutateAsync({ trackId: track.id, text });
+                    }}
+                    invalidateKeys={[["episode-tracks", projectId, episodeId]]}
+                  />
+                )}
                 <TrackReferenceMentionChips
                   refs={refsByTrack.get(track.id) ?? []}
                   catalog={assetCatalog}
                   t={t}
                 />
+                <div className="grid gap-3 border-t border-edge pt-3 lg:grid-cols-2">
+                  <CameraPresetControl
+                    movement={track.storyboardVideoDesc?.cameraMovement ?? "static"}
+                    intensity={track.storyboardVideoDesc?.cameraIntensity ?? "medium"}
+                    onChange={(value) =>
+                      track.storyboardId &&
+                      editStoryboard.mutate({
+                        storyboardId: track.storyboardId,
+                        cameraMovement: value.movement,
+                        cameraIntensity: value.intensity,
+                      })
+                    }
+                  />
+                  <MotionRegionBrush
+                    regions={track.storyboardVideoDesc?.motionRegions ?? []}
+                    onChange={(motionRegions) =>
+                      track.storyboardId &&
+                      editStoryboard.mutate({ storyboardId: track.storyboardId, motionRegions })
+                    }
+                  />
+                  <KeyframeEditor
+                    keyframes={keyframeDraft}
+                    onChange={(keyframes) =>
+                      setKeyframeDrafts((current) => ({ ...current, [track.id]: keyframes }))
+                    }
+                    onSave={() =>
+                      replaceKeyframes.mutate({ trackId: track.id, keyframes: keyframeDraft })
+                    }
+                    modelSupportsMultiKeyframe={true}
+                  />
+                  <CandidateBackfillPicker
+                    candidates={data.data?.candidates ?? []}
+                    currentTrackId={track.id}
+                    onPick={(sourceCandidateId) =>
+                      backfill.mutate({ trackId: track.id, sourceCandidateId })
+                    }
+                  />
+                  <LipsyncEntry
+                    characterAssetTypes={(assetsQ.data?.assets ?? []).map((asset) => asset.type)}
+                    availableLipsyncModels={track.model ? [track.model] : []}
+                    audioAssets={(assetsQ.data?.assets ?? [])
+                      .filter((asset) => asset.type === "audio")
+                      .map((asset) => ({ id: asset.id, name: asset.name }))}
+                    audioAssetId={null}
+                    selectedCandidateId={track.selectedCandidateId}
+                    onAudioChange={() => undefined}
+                    onSubmit={(audioAssetId, expectedSelectedCandidateId) =>
+                      lipsync.mutate({
+                        trackId: track.id,
+                        audioAssetId,
+                        expectedSelectedCandidateId,
+                      })
+                    }
+                    pending={lipsync.isPending}
+                  />
+                  <ShotAudioPanel
+                    characterBindings={[]}
+                    bgm={null}
+                    sfx={[]}
+                    onCharacterVoiceChange={() => undefined}
+                    onBgmChange={() => undefined}
+                    onSfxChange={() => undefined}
+                    ttsProviderAvailable={false}
+                  />
+                  <ContinueFromEndEntry
+                    continuityAvailable={false}
+                    lastFrameRef={track.lastFrameImagePath ?? null}
+                    unavailableReason={t.notConfigured}
+                    onContinue={() => undefined}
+                  />
+                  <RoughCutPreviewPanel status="unavailable" />
+                  <SafeZoneOverlay
+                    enabled={safeZoneEnabled}
+                    onToggle={setSafeZoneEnabled}
+                    sourceAspect={ratio}
+                    targetAspect={ratio}
+                    reframeEntryHref={`/p/${projectId}/production`}
+                  />
+                </div>
                 {track.failureReason && (
                   <p className="text-xs text-red-400">{track.failureReason}</p>
                 )}
@@ -1874,10 +2190,28 @@ function StoryboardBatchToolbar({
   onSelectImageUngenerated: () => void;
   onSelectAudioUngenerated: () => void;
   onClear: () => void;
-  onGenerateImages: () => void;
-  onGenerateAudio: () => void;
+  onGenerateImages: (batchSize: number) => Promise<boolean>;
+  onGenerateAudio: (batchSize: number) => Promise<boolean>;
 }) {
   const { t } = useI18n();
+  const [imageAlreadyDone, setImageAlreadyDone] = useState(0);
+  const [audioAlreadyDone, setAudioAlreadyDone] = useState(0);
+  const imageBatch = useBatchedExpand({
+    total: imageActionCount,
+    alreadyDone: imageAlreadyDone,
+    expandNext: async (batchSize) => {
+      const accepted = await onGenerateImages(batchSize);
+      if (accepted !== false) setImageAlreadyDone((done) => done + batchSize);
+    },
+  });
+  const audioBatch = useBatchedExpand({
+    total: audioActionCount,
+    alreadyDone: audioAlreadyDone,
+    expandNext: async (batchSize) => {
+      const accepted = await onGenerateAudio(batchSize);
+      if (accepted !== false) setAudioAlreadyDone((done) => done + batchSize);
+    },
+  });
   const imageState = taskButtonState({
     label: `${t.generateSelectedImages}${imageActionCount > 0 ? ` (${imageActionCount})` : ""}`,
     activeLabel: t.generating,
@@ -1927,19 +2261,19 @@ function StoryboardBatchToolbar({
         type="button"
         className="btn-ghost bg-surface text-xs"
         disabled={imageState.disabled}
-        onClick={onGenerateImages}
+        onClick={() => void imageBatch.triggerNext()}
       >
         {imageState.busy && <Loader2 size={12} className="animate-spin" />}
-        {imageState.label}
+        {imageBatch.hasMore ? t.workflowGuideBatchContinue : imageState.label}
       </button>
       <button
         type="button"
         className="btn text-xs"
         disabled={audioState.disabled}
-        onClick={onGenerateAudio}
+        onClick={() => void audioBatch.triggerNext()}
       >
         {audioState.busy && <Loader2 size={12} className="animate-spin" />}
-        {audioState.label}
+        {audioBatch.hasMore ? t.workflowGuideBatchContinue : audioState.label}
       </button>
     </div>
   );

@@ -29,7 +29,24 @@ export type FfmpegStatus =
 export interface CompositeSegment {
   path: string;
   kind: "cg" | "gameplay" | "card";
+  /** Required when a multi-segment composite uses a timed transition preset. */
+  durationSec?: number;
 }
+
+export const COMPOSITE_TRANSITION_PRESETS = ["hard_cut", "match_cut", "crossfade"] as const;
+export type CompositeTransitionPreset = (typeof COMPOSITE_TRANSITION_PRESETS)[number];
+
+type TimedCompositeTransitionPreset = Exclude<CompositeTransitionPreset, "hard_cut">;
+
+const COMPOSITE_TRANSITION_FILTERS = {
+  // The caller selects visually aligned boundaries; this is only a short, deterministic
+  // approximation and deliberately does not perform automatic content matching.
+  match_cut: { filter: "fadefast", durationSec: 0.1 },
+  crossfade: { filter: "fade", durationSec: 0.5 },
+} as const satisfies Record<
+  TimedCompositeTransitionPreset,
+  { filter: string; durationSec: number }
+>;
 
 export type PromoOverlayAspect = PromoExportAspect;
 export type PromoOverlayAnchor = "top" | "bottom";
@@ -226,19 +243,74 @@ export function buildAudioGraph(input: {
   return filters;
 }
 
-/** Build the deterministic concat graph used by the composite worker. */
+function buildCompositeVideoGraph(input: {
+  segments: CompositeSegment[];
+  transitionPreset: CompositeTransitionPreset;
+}): { inputFilters: string[]; transitionFilters: string[] } {
+  if (input.transitionPreset === "hard_cut") {
+    const concatInputs = input.segments.map((_, index) => `[v${index}]`).join("");
+    return {
+      inputFilters: input.segments.map(
+        (_, index) => `[${index}:v:0]setpts=PTS-STARTPTS[v${index}]`,
+      ),
+      transitionFilters: [`${concatInputs}concat=n=${input.segments.length}:v=1:a=0[vout]`],
+    };
+  }
+
+  const transition = COMPOSITE_TRANSITION_FILTERS[input.transitionPreset];
+  if (!transition) throw new Error("composite_transition_preset_invalid");
+  const inputFilters = input.segments.map(
+    (_, index) => `[${index}:v:0]settb=AVTB,setpts=PTS-STARTPTS[v${index}]`,
+  );
+  if (input.segments.length === 1) {
+    return { inputFilters, transitionFilters: ["[v0]null[vout]"] };
+  }
+
+  const durations = input.segments.map((segment) => {
+    if (segment.durationSec === undefined) {
+      throw new Error("composite_segment_duration_required_for_transition");
+    }
+    if (!Number.isFinite(segment.durationSec) || segment.durationSec <= 0) {
+      throw new Error("composite_segment_duration_invalid");
+    }
+    if (segment.durationSec <= transition.durationSec) {
+      throw new Error("composite_segment_duration_too_short_for_transition");
+    }
+    return segment.durationSec;
+  });
+
+  const transitionFilters: string[] = [];
+  let current = "[v0]";
+  let elapsedSec = durations[0] ?? 0;
+  for (let index = 1; index < durations.length; index += 1) {
+    const nextDurationSec = durations[index];
+    if (nextDurationSec === undefined) throw new Error("composite_segment_duration_missing");
+    const offsetSec = elapsedSec - transition.durationSec;
+    const output = index === durations.length - 1 ? "[vout]" : `[vtransition${index}]`;
+    transitionFilters.push(
+      `${current}[v${index}]xfade=transition=${transition.filter}:duration=${transition.durationSec.toFixed(3)}:offset=${offsetSec.toFixed(3)}${output}`,
+    );
+    current = output;
+    elapsedSec = offsetSec + nextDurationSec;
+  }
+  return { inputFilters, transitionFilters };
+}
+
+/** Build the deterministic concat or caller-selected transition graph used by the composite worker. */
 export function buildCompositeFfmpegArgs(input: {
   segments: CompositeSegment[];
   overlays?: string[];
   outputPath: string;
+  transitionPreset?: CompositeTransitionPreset;
 }): string[] {
   if (input.segments.length === 0) throw new Error("composite_segments_required");
-  const videoInputs = input.segments.map(
-    (_, index) => `[${index}:v:0]setpts=PTS-STARTPTS[v${index}]`,
-  );
-  const concatInputs = input.segments.map((_, index) => `[v${index}]`).join("");
+  const transitionPreset = input.transitionPreset ?? "hard_cut";
+  const videoGraph = buildCompositeVideoGraph({ segments: input.segments, transitionPreset });
+  const transition =
+    transitionPreset === "hard_cut" ? undefined : COMPOSITE_TRANSITION_FILTERS[transitionPreset];
   const audioGraph = buildAudioGraph({
     segments: input.segments.map((_, index) => ({ inputIndex: index })),
+    ...(transition ? { crossfadeMs: Math.round(transition.durationSec * 1000) } : {}),
   });
   const overlayInputs = input.overlays ?? [];
   const overlayFilters: string[] = [];
@@ -251,8 +323,8 @@ export function buildCompositeFfmpegArgs(input: {
     videoOutput = nextOutput;
   }
   const filter = [
-    ...videoInputs,
-    `${concatInputs}concat=n=${input.segments.length}:v=1:a=0[vout]`,
+    ...videoGraph.inputFilters,
+    ...videoGraph.transitionFilters,
     ...audioGraph,
     ...overlayFilters,
   ].join(";");

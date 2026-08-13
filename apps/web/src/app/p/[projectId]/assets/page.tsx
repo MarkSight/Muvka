@@ -1,7 +1,12 @@
 "use client";
 
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
-import { AssetDerivedRows, type DerivedAssetPreviewItem } from "@/components/AssetDerivedRows";
+import {
+  AssetDerivedRows,
+  type DerivedAssetPreviewItem,
+  type DerivedTemplateKind,
+} from "@/components/AssetDerivedRows";
+import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import {
   type MediaKind,
@@ -9,9 +14,15 @@ import {
   resolveMediaSrc,
   useProjectRatio,
 } from "@/components/MediaPreview";
-import { MentionTextarea } from "@/components/MentionTextarea";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
+import {
+  AssetReferencePanel,
+  useAssetReferenceResult,
+} from "@/components/assets/AssetReferencePanel";
+import { AssetTagPanel } from "@/components/assets/AssetTagPanel";
+import { CreateAssetDialog } from "@/components/assets/CreateAssetDialog";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import {
@@ -39,6 +50,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Plus, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { type CSSProperties, useMemo, useState } from "react";
+import { type EpisodeAssetLink, splitEpisodeAssetIds } from "./assetDefaultVisibilityModel";
 
 interface Asset {
   id: string;
@@ -52,6 +64,8 @@ interface Asset {
   referenceImagePath: string | null;
   filePath: string | null;
   sheetKind: string | null;
+  tags: string[];
+  projectDefaultVisible: boolean;
 }
 
 interface DerivedAsset {
@@ -63,6 +77,7 @@ interface DerivedAsset {
   usageScenario: string;
   generationState: string;
   generatedImagePath: string | null;
+  tags: string[];
 }
 
 interface ProjectRow {
@@ -157,23 +172,49 @@ const TYPES = [
 ] as const;
 type AssetType = (typeof TYPES)[number];
 
+/** 网格缩略图密度像素预算（D-021）：最小卡片宽度与每行数量上限。 */
+const ASSET_GRID_MIN_CARD_WIDTH = 144;
+const ASSET_GRID_MAX_PER_ROW = 6;
+
+/** auto-fill 自适应列数，并用 max-width 卡住每行上限。 */
+const assetGridStyle: CSSProperties = {
+  gridTemplateColumns: `repeat(auto-fill, minmax(${ASSET_GRID_MIN_CARD_WIDTH}px, 1fr))`,
+  maxWidth: `calc(${ASSET_GRID_MAX_PER_ROW} * ${ASSET_GRID_MIN_CARD_WIDTH}px + ${
+    ASSET_GRID_MAX_PER_ROW - 1
+  } * 0.75rem)`,
+};
+
 export default function AssetsPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const ratio = useProjectRatio(projectId);
   const [typeFilter, setTypeFilter] = useState<AssetType>("character");
-  const [prompt, setPrompt] = useState("");
+  const [tagFilter, setTagFilter] = useState<string[]>([]);
+  const [keyword, setKeyword] = useState("");
+  const [episodeFilter, setEpisodeFilter] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const [preview, setPreview] = useState<AssetPreviewItem | null>(null);
+  const [reference, setReference] = useState<{ assetId: string; assetKind: "asset" } | null>(null);
 
+  const episodes = useQuery({
+    queryKey: ["episodes", projectId],
+    queryFn: () => api<{ episodes: EpisodeSummary[] }>(`/api/projects/${projectId}/episodes`),
+  });
   const data = useQuery({
-    queryKey: ["assets", projectId],
+    queryKey: ["assets", projectId, episodeFilter ?? "all"],
     queryFn: () =>
-      api<{ assets: Asset[]; derivedAssets: DerivedAsset[]; mediaCandidates: MediaCandidate[] }>(
-        `/api/projects/${projectId}/assets`,
+      api<{
+        assets: Asset[];
+        derivedAssets: DerivedAsset[];
+        mediaCandidates: MediaCandidate[];
+        links: EpisodeAssetLink[];
+      }>(
+        episodeFilter
+          ? `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeFilter}&projectLibrary=1`
+          : `/api/projects/${projectId}/assets`,
       ),
     refetchInterval: activeOnlyQueryRefetchInterval(4000),
   });
@@ -181,19 +222,6 @@ export default function AssetsPage() {
     queryKey: ["tasks", projectId],
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
-  });
-
-  const create = useMutation({
-    mutationFn: () =>
-      api(`/api/projects/${projectId}/assets`, {
-        method: "POST",
-        json: { type: typeFilter, name: buildAssetName(typeLabels[typeFilter], prompt), prompt },
-      }),
-    onSuccess: () => {
-      setPrompt("");
-      setCreateOpen(false);
-      queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
-    },
   });
 
   const generate = useMutation({
@@ -222,16 +250,24 @@ export default function AssetsPage() {
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
-  const deriveThreeView = useMutation({
-    mutationFn: async (assetId: string) => {
-      const result = await api<{ derivedAssets: Array<{ id: string }> }>(
-        `/api/projects/${projectId}/assets/${assetId}/derive-three-view`,
-        { method: "POST" },
-      );
-      return api<TaskSubmissionResponse>(`/api/projects/${projectId}/assets/generate`, {
+  const deriveTemplate = useMutation({
+    mutationFn: async ({
+      assetId,
+      kind,
+    }: {
+      assetId: string;
+      kind: DerivedTemplateKind;
+    }) => {
+      const endpoint =
+        kind === "pose"
+          ? `/api/projects/${projectId}/assets/${assetId}/derive-three-view`
+          : kind === "expression_grid"
+            ? `/api/projects/${projectId}/assets/${assetId}/derive-expression-grid`
+            : `/api/projects/${projectId}/assets/${assetId}/derive-costume-prop-sheet`;
+      const result = await api<{ taskSubmission: TaskSubmissionResponse }>(endpoint, {
         method: "POST",
-        json: { derivedAssetIds: result.derivedAssets.map((derived) => derived.id) },
       });
+      return result.taskSubmission;
     },
     onSuccess: (response) => {
       const summary = summarizeTaskSubmission(response);
@@ -241,6 +277,20 @@ export default function AssetsPage() {
       invalidateTaskSubmissionQueries(queryClient, projectId, [["assets", projectId]]);
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+
+  const updateAssetTags = useMutation({
+    mutationFn: ({ assetId, tags }: { assetId: string; tags: string[] }) =>
+      api(`/api/projects/${projectId}/assets/${assetId}`, { method: "PATCH", json: { tags } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
+  });
+  const updateDerivedTags = useMutation({
+    mutationFn: ({ derivedId, tags }: { derivedId: string; tags: string[] }) =>
+      api(`/api/projects/${projectId}/assets/derived/${derivedId}`, {
+        method: "PATCH",
+        json: { tags },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
   });
 
   const typeLabels: Record<AssetType, string> = {
@@ -254,10 +304,29 @@ export default function AssetsPage() {
     ui_capture: t.uiCaptures,
   };
 
-  const filtered = useMemo(
-    () => data.data?.assets.filter((a) => a.type === typeFilter) ?? [],
-    [data.data?.assets, typeFilter],
-  );
+  const availableTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const asset of data.data?.assets ?? []) {
+      for (const tag of asset.tags ?? []) set.add(tag);
+    }
+    for (const derived of data.data?.derivedAssets ?? []) {
+      for (const tag of derived.tags ?? []) set.add(tag);
+    }
+    return [...set].sort();
+  }, [data.data?.assets, data.data?.derivedAssets]);
+
+  const filtered = useMemo(() => {
+    const pool = data.data?.assets.filter((a) => a.type === typeFilter) ?? [];
+    const tagSet = new Set(tagFilter);
+    const kw = keyword.trim().toLowerCase();
+    return pool.filter(
+      (a) =>
+        (tagSet.size === 0 || (a.tags ?? []).some((tag) => tagSet.has(tag))) &&
+        (kw === "" ||
+          a.name.toLowerCase().includes(kw) ||
+          a.description.toLowerCase().includes(kw)),
+    );
+  }, [data.data?.assets, typeFilter, tagFilter, keyword]);
   const derivedByBase = useMemo(() => {
     const map = new Map<string, DerivedAsset[]>();
     for (const d of data.data?.derivedAssets ?? []) {
@@ -269,6 +338,30 @@ export default function AssetsPage() {
     () => groupMediaCandidates(data.data?.mediaCandidates ?? []),
     [data.data?.mediaCandidates],
   );
+
+  /** Episode-scoped view: split the project-library union into the
+   *  "used in this episode" (explicit mounts) and "project library"
+   *  (default-visible) groups. No episode selected → single undivided grid. */
+  const gridSections = useMemo(() => {
+    if (!episodeFilter) {
+      return [{ key: "all", label: null as string | null, assets: filtered }];
+    }
+    const byId = new Map(filtered.map((asset) => [asset.id, asset]));
+    const pick = (ids: string[]) =>
+      ids.map((id) => byId.get(id)).filter((asset): asset is Asset => Boolean(asset));
+    const groups = splitEpisodeAssetIds(
+      data.data?.links ?? [],
+      (data.data?.assets ?? []).map((asset) => asset.id),
+      (data.data?.derivedAssets ?? []).map((derived) => derived.id),
+    );
+    const sections: { key: string; label: string | null; assets: Asset[] }[] = [];
+    const used = pick(groups.used.assets);
+    const library = pick(groups.library.assets);
+    if (used.length > 0) sections.push({ key: "used", label: t.usedInEpisode, assets: used });
+    if (library.length > 0)
+      sections.push({ key: "library", label: t.projectLibrary, assets: library });
+    return sections;
+  }, [episodeFilter, filtered, data.data?.assets, data.data?.derivedAssets, data.data?.links, t]);
 
   function toggle(id: string) {
     setSelected((prev) => toggleSelection(prev, id));
@@ -333,6 +426,42 @@ export default function AssetsPage() {
         ))}
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          className="input h-8 px-2 py-1 text-sm"
+          value={episodeFilter ?? ""}
+          onChange={(event) => setEpisodeFilter(event.target.value || null)}
+          aria-label={t.allEpisodes}
+        >
+          <option value="">{t.allEpisodes}</option>
+          {(episodes.data?.episodes ?? []).map((ep) => (
+            <option key={ep.id} value={ep.id}>
+              EP{ep.episode} · {ep.name}
+            </option>
+          ))}
+        </select>
+        <input
+          className="input h-8 w-52 px-2 py-1 text-sm"
+          value={keyword}
+          onChange={(event) => setKeyword(event.target.value)}
+          placeholder={t.searchAssets}
+          aria-label={t.searchAssets}
+        />
+        {availableTags.length > 0 && (
+          <AssetTagPanel
+            mode="filter"
+            tags={availableTags}
+            selected={tagFilter}
+            onToggle={(tag) =>
+              setTagFilter((prev) =>
+                prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag],
+              )
+            }
+            onClear={() => setTagFilter([])}
+          />
+        )}
+      </div>
+
       <ImportRow projectId={projectId} ratio={ratio} />
       <PromoUploadRow projectId={projectId} />
 
@@ -381,51 +510,84 @@ export default function AssetsPage() {
       {data.isLoading ? (
         <LoadingPanel label={t.loading} />
       ) : (
-        <div className="grid grid-cols-2 gap-3">
-          {filtered.map((asset) => (
-            <AssetCard
-              key={asset.id}
-              projectId={projectId}
-              asset={asset}
-              ratio={ratio}
-              derived={derivedByBase.get(asset.id) ?? []}
-              assetCandidates={candidatesByTarget.get(`asset:${asset.id}:image`) ?? []}
-              derivedCandidatesById={candidatesByTarget}
-              selected={selected.has(asset.id)}
-              onToggle={() => toggle(asset.id)}
-              onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
-              candidatePending={selectCandidate.isPending}
-              onOpenPreview={(item) => setPreview(item ?? assetLightboxPreview(asset, ratio))}
-              active={isAssetImageTaskActive(taskRows, asset.id)}
-              onDeriveThreeView={() => deriveThreeView.mutate(asset.id)}
-              derivePending={deriveThreeView.isPending && deriveThreeView.variables === asset.id}
-            />
+        <div className="space-y-4">
+          {gridSections.map((section) => (
+            <div key={section.key} className="space-y-2">
+              {section.label && (
+                <h2 className="text-sm font-medium text-zinc-400">{section.label}</h2>
+              )}
+              <div className="grid gap-3" style={assetGridStyle}>
+                {section.assets.map((asset) => (
+                  <AssetCard
+                    key={asset.id}
+                    projectId={projectId}
+                    asset={asset}
+                    ratio={ratio}
+                    derived={derivedByBase.get(asset.id) ?? []}
+                    assetCandidates={candidatesByTarget.get(`asset:${asset.id}:image`) ?? []}
+                    derivedCandidatesById={candidatesByTarget}
+                    selected={selected.has(asset.id)}
+                    onToggle={() => toggle(asset.id)}
+                    onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
+                    candidatePending={selectCandidate.isPending}
+                    onOpenPreview={(item) => setPreview(item ?? assetLightboxPreview(asset, ratio))}
+                    active={isAssetImageTaskActive(taskRows, asset.id)}
+                    onDeriveTemplate={(kind) => deriveTemplate.mutate({ assetId: asset.id, kind })}
+                    derivePendingKind={
+                      deriveTemplate.isPending && deriveTemplate.variables?.assetId === asset.id
+                        ? deriveTemplate.variables.kind
+                        : null
+                    }
+                    onOpenReference={() => setReference({ assetId: asset.id, assetKind: "asset" })}
+                    onUpdateTags={(tags) => updateAssetTags.mutate({ assetId: asset.id, tags })}
+                    onUpdateDerivedTags={(derivedId, tags) =>
+                      updateDerivedTags.mutate({ derivedId, tags })
+                    }
+                  />
+                ))}
+                {section.assets.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
+              </div>
+            </div>
           ))}
-          {filtered.length === 0 && <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>}
+          {filtered.length === 0 && (
+            <div className="col-span-2">
+              <EmptyState
+                spec={{
+                  variant: "template_gallery",
+                  iconKey: "plus",
+                  titleKey: "workflowEmptyAssetsTitle",
+                  bodyKey: "workflowEmptyAssetsBody",
+                  primaryCta: {
+                    labelKey: "workflowEmptyAssetsCta",
+                    onClick: () => setCreateOpen(true),
+                  },
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
       {preview && (
         <AssetLightbox projectId={projectId} preview={preview} onClose={() => setPreview(null)} />
       )}
+      {reference && (
+        <AssetReferencePanel
+          projectId={projectId}
+          assetId={reference.assetId}
+          assetKind={reference.assetKind}
+          onClose={() => setReference(null)}
+        />
+      )}
       {createOpen && (
         <CreateAssetDialog
           projectId={projectId}
-          typeLabel={typeLabels[typeFilter]}
-          prompt={prompt}
-          busy={create.isPending}
-          onPromptChange={setPrompt}
+          defaultType={typeFilter}
           onClose={() => setCreateOpen(false)}
-          onSave={() => create.mutate()}
         />
       )}
     </div>
   );
-}
-
-function buildAssetName(typeLabel: string, prompt: string): string {
-  const normalized = prompt.trim().replace(/\s+/g, " ");
-  return normalized ? `${typeLabel} - ${normalized.slice(0, 24)}` : typeLabel;
 }
 
 function groupMediaCandidates(candidates: MediaCandidate[]) {
@@ -436,67 +598,6 @@ function groupMediaCandidates(candidates: MediaCandidate[]) {
     map.set(key, [...(map.get(key) ?? []), candidate]);
   }
   return map;
-}
-
-function CreateAssetDialog({
-  projectId,
-  typeLabel,
-  prompt,
-  busy,
-  onPromptChange,
-  onClose,
-  onSave,
-}: {
-  projectId: string;
-  typeLabel: string;
-  prompt: string;
-  busy: boolean;
-  onPromptChange: (prompt: string) => void;
-  onClose: () => void;
-  onSave: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
-      <button
-        type="button"
-        className="absolute inset-0 h-full w-full bg-black/70"
-        onClick={onClose}
-        aria-label={t.close}
-      />
-      <div className="panel relative z-10 w-full max-w-lg space-y-4 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold text-white">{t.newAsset}</h2>
-            <p className="text-xs text-zinc-500">{typeLabel}</p>
-          </div>
-          <button
-            type="button"
-            className="text-zinc-400 hover:text-white"
-            onClick={onClose}
-            aria-label={t.close}
-          >
-            <X size={16} />
-          </button>
-        </div>
-        <MentionTextarea
-          projectId={projectId}
-          className="input min-h-32 w-full resize-y text-sm"
-          placeholder={t.prompt}
-          value={prompt}
-          onChange={onPromptChange}
-        />
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn-ghost" onClick={onClose}>
-            {t.cancel}
-          </button>
-          <button type="button" className="btn" disabled={!prompt.trim() || busy} onClick={onSave}>
-            {t.save}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 /** Enlarged preview overlay: the full image/video with its prompt below. */
@@ -880,8 +981,11 @@ function AssetCard({
   candidatePending,
   onOpenPreview,
   active,
-  onDeriveThreeView,
-  derivePending,
+  onDeriveTemplate,
+  derivePendingKind,
+  onOpenReference,
+  onUpdateTags,
+  onUpdateDerivedTags,
 }: {
   projectId: string;
   asset: Asset;
@@ -895,14 +999,22 @@ function AssetCard({
   candidatePending: boolean;
   onOpenPreview: (preview?: AssetPreviewItem) => void;
   active: boolean;
-  onDeriveThreeView: () => void;
-  derivePending: boolean;
+  onDeriveTemplate: (kind: DerivedTemplateKind) => void;
+  derivePendingKind: string | null;
+  onOpenReference: () => void;
+  onUpdateTags: (tags: string[]) => void;
+  onUpdateDerivedTags: (derivedId: string, tags: string[]) => void;
 }) {
+  const { t } = useI18n();
   const media = assetMedia(asset);
   // Base asset and its derived assets share the visual asset image aspect.
   const ratio = assetPreviewRatio(asset, projectRatio);
 
   const taskActive = active || isActiveGenerationState(asset.generationState);
+  const referenceQuery = useAssetReferenceResult(projectId, asset.id, "asset");
+  const referenceCount = referenceQuery.data?.found
+    ? referenceQuery.data.byEpisode.reduce((n, group) => n + group.items.length, 0)
+    : 0;
 
   return (
     <div className="panel result-surface result-structured flex items-stretch gap-3 p-3">
@@ -940,7 +1052,29 @@ function AssetCard({
               <h3 className="truncate font-medium text-white">{asset.name}</h3>
             </div>
           }
-          headerMeta={<StateChip state={asset.generationState} />}
+          headerMeta={
+            <div className="flex items-center gap-1.5">
+              <StateChip state={asset.generationState} />
+              <button
+                type="button"
+                className="btn-ghost px-2 py-1 text-[11px]"
+                onClick={onOpenReference}
+                aria-label={`${t.assetReferences}: ${asset.name}`}
+              >
+                {t.assetReferences}
+                {referenceCount > 0 && (
+                  <span className="chip ml-1 bg-zinc-800 text-zinc-300">{referenceCount}</span>
+                )}
+              </button>
+            </div>
+          }
+        />
+        <AssetTagPanel
+          mode="edit"
+          tags={asset.tags ?? []}
+          onToggle={() => {}}
+          onAdd={(tag) => onUpdateTags([...(asset.tags ?? []), tag])}
+          onRemove={(tag) => onUpdateTags((asset.tags ?? []).filter((x) => x !== tag))}
         />
         {media.kind === "image" && assetCandidates.length > 0 && (
           <MediaCandidateStrip
@@ -973,8 +1107,22 @@ function AssetCard({
           onSelectCandidate={onSelectCandidate}
           onOpenPreview={(item) => onOpenPreview(fromDerivedPreviewItem(item))}
           baseAsset={asset}
-          onDeriveThreeView={onDeriveThreeView}
-          derivePending={derivePending}
+          onDeriveTemplate={onDeriveTemplate}
+          derivePendingKind={derivePendingKind}
+          renderActions={(d) => (
+            <AssetTagPanel
+              mode="edit"
+              tags={d.tags ?? []}
+              onToggle={() => {}}
+              onAdd={(tag) => onUpdateDerivedTags(d.id, [...(d.tags ?? []), tag])}
+              onRemove={(tag) =>
+                onUpdateDerivedTags(
+                  d.id,
+                  (d.tags ?? []).filter((x) => x !== tag),
+                )
+              }
+            />
+          )}
         />
       </div>
     </div>

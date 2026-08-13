@@ -78,7 +78,8 @@ describe("asset commands", () => {
         .all()
         .every(
           (row) =>
-            row.prompt.includes("只取一个身位") &&
+            // 迁移后不再预填本地 pose 模板，prompt 以基础资产既有 prompt 为种子。
+            row.prompt === "银发女骑士，深蓝披风，金色肩甲" &&
             row.referenceImagePath === "reference://hero.png",
         ),
     ).toBe(true);

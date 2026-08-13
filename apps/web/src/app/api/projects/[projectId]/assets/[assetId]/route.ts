@@ -16,6 +16,7 @@ const PatchBody = z.object({
   prompt: z.string().optional(),
   referenceImagePath: z.string().nullable().optional(),
   voiceId: z.string().nullable().optional(),
+  tags: z.array(z.string()).optional(),
 });
 
 export async function PATCH(req: Request, ctx: Params) {

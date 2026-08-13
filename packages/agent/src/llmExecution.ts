@@ -52,14 +52,15 @@ function policy(
   timeoutMs: number,
   maxCalls: number,
   maxRepairCalls: number,
+  maxOutputTokens = TEXT_GENERATION_TOKEN_LIMIT,
 ): LlmExecutionPolicy {
   return {
     purpose,
-    maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
+    maxOutputTokens,
     timeoutMs,
     maxCalls,
     maxRepairCalls,
-    maxTotalOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
+    maxTotalOutputTokens: maxOutputTokens,
   };
 }
 

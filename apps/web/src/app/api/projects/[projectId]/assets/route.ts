@@ -19,13 +19,21 @@ import { z } from "zod";
  * Project asset library. With ?scriptEpisodeId=… the result is narrowed to
  * the assets used by that script episode (via the script_episode_assets
  * join); derived assets of those base assets ride along.
+ *
+ * With `&projectLibrary=1` the episode scope becomes the project-library
+ * union: explicit mounts ∪ assets with projectDefaultVisible=true. The
+ * `links` array still carries only the explicit mount rows so callers can
+ * split the union into "used in this episode" vs "project library" groups.
+ * Omitted → previous exact-mount behavior (EpisodeAssetsPanel unchanged).
  */
 export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  const scriptEpisodeId = new URL(req.url).searchParams.get("scriptEpisodeId");
-  const summary = new URL(req.url).searchParams.get("view") === "summary";
+  const search = new URL(req.url).searchParams;
+  const scriptEpisodeId = search.get("scriptEpisodeId");
+  const projectLibrary = search.get("projectLibrary") === "1";
+  const summary = search.get("view") === "summary";
 
   const { db } = serverContext();
   if (!scriptEpisodeId) {
@@ -56,8 +64,24 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
       ),
     )
     .all();
-  const baseIds = links.filter((l) => l.assetKind === "asset").map((l) => l.assetId);
-  const derivedIds = links.filter((l) => l.assetKind === "derived_asset").map((l) => l.assetId);
+  const explicitBaseIds = links.filter((l) => l.assetKind === "asset").map((l) => l.assetId);
+  const explicitDerivedIds = links
+    .filter((l) => l.assetKind === "derived_asset")
+    .map((l) => l.assetId);
+
+  const baseIds = projectLibrary
+    ? [
+        ...new Set([
+          ...explicitBaseIds,
+          ...db
+            .select({ id: assets.id })
+            .from(assets)
+            .where(and(eq(assets.projectId, projectId), eq(assets.projectDefaultVisible, true)))
+            .all()
+            .map((row) => row.id),
+        ]),
+      ]
+    : explicitBaseIds;
 
   const baseAssets =
     baseIds.length > 0
@@ -73,7 +97,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
     .from(derivedAssets)
     .where(eq(derivedAssets.projectId, projectId))
     .all()
-    .filter((d) => derivedIds.includes(d.id) || baseIds.includes(d.baseAssetId));
+    .filter((d) => explicitDerivedIds.includes(d.id) || baseIds.includes(d.baseAssetId));
   const targetIds = [...baseAssets.map((asset) => asset.id), ...derived.map((asset) => asset.id)];
   const candidates =
     targetIds.length > 0

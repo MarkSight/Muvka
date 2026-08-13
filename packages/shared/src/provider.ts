@@ -78,6 +78,9 @@ export const ImageModelDefSchema = z.object({
   modelName: z.string(),
   modes: z.array(z.enum(["text", "single_image", "multi_reference"])).default(["text"]),
   aspectRatios: z.array(z.string()).default(["1:1", "9:16", "16:9"]),
+  supportsNegativePrompt: z.boolean().default(false),
+  promptLanguage: z.enum(["auto", "en", "zh"]).default("auto"),
+  referenceStrengthSupported: z.boolean().default(false),
   ...perModelTransport,
 });
 
@@ -88,8 +91,13 @@ export const VideoModelDefSchema = z.object({
   promptFormat: VideoPromptFormat,
   maxReferenceImages: z.number().int().nonnegative().default(0),
   supportsAudio: z.boolean().default(false),
+  supportsLipsync: z.boolean().default(false),
+  supportsMultiKeyframe: z.boolean().default(false),
   durations: z.array(z.number()).default([5]),
   resolutions: z.array(z.string()).default([DEFAULT_RESOLUTION]),
+  supportsNegativePrompt: z.boolean().default(false),
+  promptLanguage: z.enum(["auto", "en", "zh"]).default("auto"),
+  referenceStrengthSupported: z.boolean().default(false),
   ...perModelTransport,
 });
 
@@ -125,7 +133,10 @@ export type TextModelDef = Omit<z.infer<typeof TextModelDefSchema>, "supportsVis
 export type ModelDef =
   | TextModelDef
   | z.infer<typeof ImageModelDefSchema>
-  | z.infer<typeof VideoModelDefSchema>
+  | (Omit<z.infer<typeof VideoModelDefSchema>, "supportsLipsync" | "supportsMultiKeyframe"> & {
+      supportsLipsync?: boolean;
+      supportsMultiKeyframe?: boolean;
+    })
   | z.infer<typeof TtsModelDefSchema>;
 
 export const ProviderDefSchema = z.object({

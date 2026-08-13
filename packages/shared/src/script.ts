@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { GenerationState, ProductionWorkspaceKind, ScriptWorkspaceKind } from "./enums.js";
+import {
+  CameraMovement,
+  GenerationState,
+  ProductionWorkspaceKind,
+  ScriptWorkspaceKind,
+  ShotSize,
+} from "./enums.js";
 import { PromoPurposeSchema, getPromoPurposePolicy } from "./project.js";
 
 export const PROMO_CLIP_PLAN_MIN_COUNT = 1;
@@ -332,8 +338,8 @@ export type CreativeTags = z.infer<typeof CreativeTagsSchema>;
 
 /** One shootable beat in a game promotion clip. */
 export const PromoClipShotSchema = z.object({
-  shotSize: z.string().min(1),
-  cameraMovement: z.string().min(1),
+  shotSize: ShotSize,
+  cameraMovement: CameraMovement,
   character: z.string().min(1),
   scene: z.string().min(1),
   action: z.string().min(1),

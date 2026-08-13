@@ -70,5 +70,16 @@ export const GenerateObjectPromptInputSchema = z.object({
   mode: PromptGenerationMode.default("generate"),
   expectedPromptFingerprint: z.string().nullable().default(null),
   authoringModel: z.string().nullable().default(null),
+  /**
+   * D-005: `true` skips the DB write and delivers the candidate text via the
+   * generation stream instead, so the caller can diff before committing.
+   */
+  reviewMode: z.boolean().default(false),
+  /**
+   * D-023: when set, the assembled system prompt appends a "rewrite the output
+   * in {translateTo}, preserving meaning and style" instruction. Used by the
+   * translation-preview entry in the generation bar.
+   */
+  translateTo: z.enum(["en", "zh"]).nullable().default(null),
 });
 export type GenerateObjectPromptInput = z.infer<typeof GenerateObjectPromptInputSchema>;

@@ -66,4 +66,29 @@ describe("promotion delivery workers", () => {
       }),
     ).toMatchObject({ gate: "fail", reason: "synthetic_gameplay_impersonation" });
   });
+
+  it("preserves named per-shot failure evidence and generation parameters", () => {
+    const checks: DeliveryGateCheck[] = passingChecks.map((check) =>
+      check.id === "temporal_consistency"
+        ? {
+            ...check,
+            status: "fail",
+            failureClass: "identity_drift",
+            shotIndex: 1,
+            generationSummary: {
+              workflowVersion: "fixture-v1",
+              referenceCount: 2,
+              styleFragmentPresent: true,
+            },
+          }
+        : check,
+    );
+    const result = evaluateDeliveryGate({ checks, promoPurpose: "ua_creative" });
+    expect(result.gate).toBe("fail");
+    expect(result.checks[1]).toMatchObject({
+      failureClass: "identity_drift",
+      shotIndex: 1,
+      generationSummary: { referenceCount: 2, styleFragmentPresent: true },
+    });
+  });
 });

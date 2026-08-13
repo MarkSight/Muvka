@@ -3,7 +3,51 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "./dictionaries";
 
+const queueCopyKeys = [
+  "queueTitle",
+  "queueTabAll",
+  "queueTabCompleted",
+  "queueTabFailed",
+  "queueEmptyAll",
+  "queueEmptyCompleted",
+  "queueEmptyFailed",
+  "queueCancel",
+  "queueRetry",
+  "queueView",
+  "queueLoadMore",
+  "queueRetrySelected",
+  "queueRetryResult",
+  "batchConfirmCount",
+  "batchConfirmCost",
+  "batchConfirmEstimatedWait",
+  "batchCostQuoted",
+  "batchCostQuotedPartial",
+  "batchCostUnavailable",
+  "batchCostError",
+  "batchWaitProject",
+  "batchWaitGlobal",
+  "batchWaitInsufficientData",
+  "taskNotificationSuccessTitle",
+  "taskNotificationSuccessBody",
+  "taskNotificationFailureTitle",
+  "taskNotificationFailureBody",
+  "queueTitleBadge",
+  "resumeRecapMessage",
+  "resumeRecapOverflow",
+  "resumeRecapView",
+  "resumeRecapDismiss",
+  "queueTabCloseHint",
+  "queueServiceRestartHint",
+] as const;
+
 describe("i18n dictionaries", () => {
+  it("keeps all locale key sets in parity", () => {
+    const [reference, ...locales] = Object.values(DICTIONARIES).map((dict) =>
+      Object.keys(dict).sort(),
+    );
+    for (const keys of locales) expect(keys).toEqual(reference);
+  });
+
   it("uses the concise Chinese label for the first agent quick action", () => {
     expect(DICTIONARIES.zh.qaNext).toBe("下一步");
   });
@@ -52,6 +96,12 @@ describe("i18n dictionaries", () => {
       expect(dict.continuityStatusUnavailable).toBeTruthy();
       expect(dict.continuityRemediationLabel).toBeTruthy();
       expect(dict.errContinuityUnavailable).toBeTruthy();
+    }
+  });
+
+  it("keeps wait-period and queue copy complete in all locales", () => {
+    for (const dict of Object.values(DICTIONARIES)) {
+      for (const key of queueCopyKeys) expect(dict[key]).toBeTruthy();
     }
   });
 

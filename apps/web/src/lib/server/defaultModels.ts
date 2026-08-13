@@ -33,6 +33,7 @@ const TASK_MODEL_KIND: Record<string, TaskModelKind | null> = {
   storyboard_image_generation: "image",
   image_flow_generation: "image",
   video_generation: "video",
+  video_lipsync: "video",
   voice_binding: "tts",
   tts_generation: "tts",
   export: null,
