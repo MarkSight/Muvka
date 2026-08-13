@@ -2,6 +2,9 @@
 
 import { MarkdownView } from "@/components/MarkdownView";
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { AgentProposalDiffCard } from "@/components/agent/AgentProposalDiffCard";
+import type { GenerationContextView } from "@/components/generationContextPanel";
+import { GenerationContextPanel } from "@/components/generationContextPanelUI";
 import {
   AGENT_APPROVAL_DATA_PART_TYPE,
   type AgentApprovalDataPart,
@@ -33,11 +36,19 @@ import {
   pickerValueToStoredTextModel,
   storedTextModelToPickerValue,
 } from "../settings/modelPickerState";
+import { ScrollToBottomButton } from "./ScrollToBottomButton";
+import { SlashCommandMenu } from "./SlashCommandMenu";
+import {
+  SLASH_COMMAND_WHITELIST,
+  extractSuggestedFollowups,
+  isTextProposalInvocation,
+  matchSlashCommand,
+} from "./agentComposerAssist";
 import { draftSync } from "./draftSync";
 import { coerceChatError } from "./error";
 import { shouldApplyHistorySnapshot } from "./historyReconciliation";
 import { invalidateProjectChanges } from "./projectChangeInvalidation";
-import { shouldStickToBottom } from "./scrollStick";
+import { isUserInitiatedScrollPause, shouldStickToBottom } from "./scrollStick";
 import {
   CHAT_STREAM_THROTTLE_MS,
   shouldRenderMarkdownForTextPart,
@@ -59,6 +70,11 @@ export interface AgentConversationApi {
   /** Send a message as if the user typed and submitted it. */
   ask: (text: string) => void;
   isStreaming: boolean;
+}
+
+export interface AgentTextProposal {
+  before: string;
+  after: string;
 }
 
 interface UsageAnnotation {
@@ -199,6 +215,7 @@ export interface AgentSurfaceContext {
   route?: string;
   activeTab?: string;
   scriptEpisodeId?: string;
+  generationContext?: GenerationContextView;
 }
 
 export function AgentConversation({
@@ -206,11 +223,13 @@ export function AgentConversation({
   context,
   sessionId,
   onReady,
+  onProposal,
 }: {
   projectId: string;
   context?: AgentSurfaceContext;
   sessionId?: string | null;
   onReady?: (api: AgentConversationApi) => void;
+  onProposal?: (proposal: AgentTextProposal) => void;
 }) {
   const { t } = useI18n();
   // `localStreaming` is lifted up here so the outer query doesn't poll
@@ -261,6 +280,7 @@ export function AgentConversation({
       onLocalStreamingChange={setLocalStreaming}
       context={context}
       onReady={onReady}
+      onProposal={onProposal}
     />
   );
 }
@@ -277,6 +297,7 @@ function ChatSession({
   onLocalStreamingChange,
   context,
   onReady,
+  onProposal,
 }: {
   projectId: string;
   sessionId: string | null;
@@ -291,6 +312,7 @@ function ChatSession({
   onLocalStreamingChange?: (streaming: boolean) => void;
   context?: AgentSurfaceContext;
   onReady?: (api: AgentConversationApi) => void;
+  onProposal?: (proposal: AgentTextProposal) => void;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -314,6 +336,8 @@ function ChatSession({
   // A2: per-toolCallId duration from `data-tool_timing` data parts, so StepsBlock
   // can show how long each tool took without relying on a wall clock.
   const [toolTimings, setToolTimings] = useState<Record<string, number>>({});
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const programmaticScrollRef = useRef(false);
   // E1: distinguish "resuming an in-flight turn" from "freshly submitted" so the
   // status line can say "Resuming conversation…" instead of the generic
   // "Thinking…". Cleared once the first chunk arrives.
@@ -620,9 +644,41 @@ function ChatSession({
         clientHeight: el.clientHeight,
       })
     ) {
+      programmaticScrollRef.current = true;
       el.scrollTo({ top: el.scrollHeight });
+      window.requestAnimationFrame(() => {
+        programmaticScrollRef.current = false;
+      });
     }
   }, [messages]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      setShowScrollToBottom(
+        isUserInitiatedScrollPause({
+          distanceFromBottom,
+          sourceIsProgrammatic: programmaticScrollRef.current,
+        }),
+      );
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    programmaticScrollRef.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    setShowScrollToBottom(false);
+    window.setTimeout(() => {
+      programmaticScrollRef.current = false;
+    }, 250);
+  }, []);
 
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -652,48 +708,59 @@ function ChatSession({
 
   return (
     <>
-      <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto p-3">
-        {messages.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
-        {messages.map((message, i) => (
-          <MessageView
-            key={message.id}
-            message={message}
-            isLast={i === messages.length - 1}
-            streaming={streaming}
-            recentSyncs={recentSyncs}
-            toolErrorCodes={toolErrorCodes}
-            toolTimings={toolTimings}
-            projectId={projectId}
-          />
-        ))}
-        {thinking && (
-          <div
-            className="flex items-center gap-2 text-xs text-zinc-500"
-            data-agent-status={resuming ? "resuming" : "thinking"}
-          >
-            <Loader2 size={14} className="animate-spin text-accent" />
-            {resuming ? t.resumingConversation : t.thinking}
+      <div className="relative min-h-0 flex-1">
+        <div ref={scrollRef} className="h-full space-y-3 overflow-y-auto p-3">
+          {context?.generationContext && (
+            <GenerationContextPanel view={context.generationContext} />
+          )}
+          {messages.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
+          {messages.map((message, i) => (
+            <MessageView
+              key={message.id}
+              message={message}
+              isLast={i === messages.length - 1}
+              streaming={streaming}
+              recentSyncs={recentSyncs}
+              toolErrorCodes={toolErrorCodes}
+              toolTimings={toolTimings}
+              projectId={projectId}
+              onProposal={onProposal}
+            />
+          ))}
+          {thinking && (
+            <div
+              className="flex items-center gap-2 text-xs text-zinc-500"
+              data-agent-status={resuming ? "resuming" : "thinking"}
+            >
+              <Loader2 size={14} className="animate-spin text-accent" />
+              {resuming ? t.resumingConversation : t.thinking}
+            </div>
+          )}
+          {!streaming && turn && turn.state !== "running" && <TurnStatus turn={turn} />}
+          {visibleError && (
+            <div className="rounded-md bg-red-950 px-3 py-2 text-xs text-red-300">
+              {visibleError.message}
+            </div>
+          )}
+          {pendingQuestion && !streaming && (
+            <UserQuestionCard
+              question={pendingQuestion}
+              onAnswer={(answer) => {
+                setInput(answer);
+                setPendingQuestion(null);
+                window.setTimeout(() => {
+                  const form = document.querySelector<HTMLFormElement>("[data-agent-chat-form]");
+                  form?.requestSubmit();
+                }, 0);
+              }}
+              onDismiss={() => setPendingQuestion(null)}
+            />
+          )}
+        </div>
+        {showScrollToBottom && (
+          <div className="absolute bottom-2 left-1/2 -translate-x-1/2">
+            <ScrollToBottomButton onClick={scrollToBottom} />
           </div>
-        )}
-        {!streaming && turn && turn.state !== "running" && <TurnStatus turn={turn} />}
-        {visibleError && (
-          <div className="rounded-md bg-red-950 px-3 py-2 text-xs text-red-300">
-            {visibleError.message}
-          </div>
-        )}
-        {pendingQuestion && !streaming && (
-          <UserQuestionCard
-            question={pendingQuestion}
-            onAnswer={(answer) => {
-              setInput(answer);
-              setPendingQuestion(null);
-              window.setTimeout(() => {
-                const form = document.querySelector<HTMLFormElement>("[data-agent-chat-form]");
-                form?.requestSubmit();
-              }, 0);
-            }}
-            onDismiss={() => setPendingQuestion(null)}
-          />
         )}
       </div>
 
@@ -745,6 +812,18 @@ function isProjectChange(value: unknown): value is ProjectChange {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<ProjectChange>;
   return typeof item.domain === "string" && typeof item.projectId === "string";
+}
+
+function textProposalFromOutput(value: unknown): AgentTextProposal | null {
+  if (!value || typeof value !== "object") return null;
+  const candidate = value as { before?: unknown; after?: unknown; proposal?: unknown };
+  const nested =
+    candidate.proposal && typeof candidate.proposal === "object"
+      ? (candidate.proposal as { before?: unknown; after?: unknown })
+      : candidate;
+  return typeof nested.before === "string" && typeof nested.after === "string"
+    ? { before: nested.before, after: nested.after }
+    : null;
 }
 
 /** Payload of a transient `data-user_question` part. */
@@ -842,6 +921,7 @@ function MessageView({
   toolErrorCodes,
   toolTimings,
   projectId,
+  onProposal,
 }: {
   message: UIMessage;
   isLast: boolean;
@@ -850,6 +930,7 @@ function MessageView({
   toolErrorCodes: Record<string, string>;
   toolTimings: Record<string, number>;
   projectId: string;
+  onProposal?: (proposal: AgentTextProposal) => void;
 }) {
   if (message.role === "user") {
     const text = message.parts
@@ -907,6 +988,7 @@ function MessageView({
               recentSyncs={recentSyncs}
               toolErrorCodes={toolErrorCodes}
               toolTimings={toolTimings}
+              onProposal={onProposal}
             />
           );
         }
@@ -989,12 +1071,14 @@ function StepsBlock({
   recentSyncs,
   toolErrorCodes,
   toolTimings,
+  onProposal,
 }: {
   parts: AgentMessagePart[];
   live: boolean;
   recentSyncs: RecentSyncEntry[];
   toolErrorCodes: Record<string, string>;
   toolTimings: Record<string, number>;
+  onProposal?: (proposal: AgentTextProposal) => void;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -1060,6 +1144,9 @@ function StepsBlock({
                   ? "text-red-400"
                   : "text-orange-400"
               : "text-red-400";
+            const proposal = isTextProposalInvocation(inv.toolName, inv.input)
+              ? textProposalFromOutput(inv.output)
+              : null;
             return (
               <div key={inv.toolCallId} className="text-xs" data-tool-call-id={inv.toolCallId}>
                 <div className="flex items-center gap-1.5 text-zinc-300">
@@ -1131,6 +1218,14 @@ function StepsBlock({
                       ? truncateForUi((inv as { errorText: unknown }).errorText)
                       : t.invalidToolCall}
                   </div>
+                )}
+                {proposal && onProposal && (
+                  <AgentProposalDiffCard
+                    before={proposal.before}
+                    after={proposal.after}
+                    onAccept={() => onProposal(proposal)}
+                    onReject={() => undefined}
+                  />
                 )}
               </div>
             );
@@ -1365,6 +1460,7 @@ function UserQuestionCard({
   onDismiss: () => void;
 }) {
   const { t } = useI18n();
+  const suggestedFollowups = extractSuggestedFollowups(question);
   // E2: when the user clicks a choice, briefly show "Selected: X" before the
   // answer is submitted — so the click registers visually even if the turn
   // takes a moment to start. The submit still happens immediately; the highlight
@@ -1375,7 +1471,7 @@ function UserQuestionCard({
       <p className="mb-2 text-sm text-zinc-100">{question.question}</p>
       <div className="flex flex-wrap gap-1.5">
         {question.choices.length > 0 ? (
-          question.choices.map((choice) => {
+          question.choices.slice(0, 3).map((choice) => {
             const isSelected = selected === choice.value;
             return (
               <button
@@ -1388,6 +1484,9 @@ function UserQuestionCard({
                 }`}
                 data-choice-selected={isSelected ? "true" : undefined}
                 data-choice-value={choice.value}
+                data-suggested-followup={
+                  suggestedFollowups.includes(choice.label) ? "true" : undefined
+                }
                 onClick={() => {
                   if (isSelected) return;
                   setSelected(choice.value);
@@ -1589,6 +1688,7 @@ function ChatInput({
   const formRef = useRef<HTMLFormElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [slashCommands, setSlashCommands] = useState<ReturnType<typeof matchSlashCommand>>(null);
   const [composing, setComposing] = useState(false);
 
   const chapters = useQuery({
@@ -1628,6 +1728,7 @@ function ChatInput({
     const value = e.target.value;
     setInput(value);
     const caret = e.target.selectionStart ?? value.length;
+    setSlashCommands(matchSlashCommand(value, caret, SLASH_COMMAND_WHITELIST));
     const before = value.slice(0, caret);
     const at = before.lastIndexOf("@");
     // An active mention: "@partial" right before the caret, not inside a token.
@@ -1703,6 +1804,19 @@ function ChatInput({
         </div>
       )}
 
+      {slashCommands && (
+        <SlashCommandMenu
+          commands={slashCommands}
+          onSelect={(command) => {
+            const lineStart = input.lastIndexOf("\n", input.length - 1) + 1;
+            const template = command.template
+              ? `/${command.id} ${command.template}`
+              : `/${command.id} `;
+            setInput(`${input.slice(0, lineStart)}${template}`);
+            setSlashCommands(null);
+          }}
+        />
+      )}
       <textarea
         ref={textRef}
         className="input h-16 w-full resize-none text-sm"

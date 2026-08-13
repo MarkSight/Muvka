@@ -112,5 +112,7 @@ export const ChapterEventSchema = z.object({
   /** 0–10: adaptation value — keep / merge / drop signal */
   adaptationValue: z.number().min(0).max(10),
   notes: z.string().default(""),
+  sourceStart: z.number().int().nonnegative().optional(),
+  sourceEnd: z.number().int().nonnegative().optional(),
 });
 export type ChapterEvent = z.infer<typeof ChapterEventSchema>;

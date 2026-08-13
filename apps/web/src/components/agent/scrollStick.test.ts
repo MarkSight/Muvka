@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shouldStickToBottom } from "./scrollStick.js";
+import { isUserInitiatedScrollPause, shouldStickToBottom } from "./scrollStick.js";
 
 describe("shouldStickToBottom", () => {
   it("jumps to bottom on first render even when scrolled to the top", () => {
@@ -40,5 +40,46 @@ describe("shouldStickToBottom", () => {
     const base = { firstRender: false, scrollHeight: 5000, scrollTop: 4300, clientHeight: 600 };
     expect(shouldStickToBottom({ ...base })).toBe(false); // distance 100 > 80
     expect(shouldStickToBottom({ ...base, threshold: 120 })).toBe(true);
+  });
+
+  it("pauses only when a real user scroll moves beyond the threshold", () => {
+    expect(
+      isUserInitiatedScrollPause({
+        distanceFromBottom: 81,
+        sourceIsProgrammatic: false,
+      }),
+    ).toBe(true);
+    expect(
+      isUserInitiatedScrollPause({
+        distanceFromBottom: 80,
+        sourceIsProgrammatic: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("does not pause for a programmatic scroll event", () => {
+    expect(
+      isUserInitiatedScrollPause({
+        distanceFromBottom: 5000,
+        sourceIsProgrammatic: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("uses a custom pause threshold", () => {
+    expect(
+      isUserInitiatedScrollPause({
+        distanceFromBottom: 121,
+        threshold: 120,
+        sourceIsProgrammatic: false,
+      }),
+    ).toBe(true);
+    expect(
+      isUserInitiatedScrollPause({
+        distanceFromBottom: 120,
+        threshold: 120,
+        sourceIsProgrammatic: false,
+      }),
+    ).toBe(false);
   });
 });
