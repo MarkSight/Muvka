@@ -1,5 +1,7 @@
 import { execFile as execFileCallback } from "node:child_process";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import {
   type PromoExportAspect,
@@ -17,9 +19,15 @@ export type FfmpegCommandResult = {
   stderr?: string;
 };
 
+export type FfmpegCommandOptions = {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+};
+
 export type FfmpegCommandRunner = (
   command: string,
   args: string[],
+  options?: FfmpegCommandOptions,
 ) => Promise<FfmpegCommandResult | unknown>;
 
 export type FfmpegStatus =
@@ -375,8 +383,12 @@ export class FfmpegNotFoundError extends Error {
   }
 }
 
-const defaultRunCommand: FfmpegCommandRunner = async (command, args) => {
-  return execFile(command, args, { windowsHide: true });
+const defaultRunCommand: FfmpegCommandRunner = async (command, args, options) => {
+  return execFile(command, args, {
+    windowsHide: true,
+    ...(options?.signal ? { signal: options.signal } : {}),
+    ...(options?.timeoutMs ? { timeout: options.timeoutMs } : {}),
+  });
 };
 
 let cachedProbe: Promise<FfmpegStatus> | null = null;
@@ -427,3 +439,308 @@ export async function runFfmpeg(
   await requireFfmpeg(options);
   return (options.runCommand ?? defaultRunCommand)("ffmpeg", [...args]);
 }
+
+export type LastFrameExtractionErrorCode =
+  | "ffmpeg_last_frame_source_required"
+  | "ffmpeg_last_frame_output_required"
+  | "ffmpeg_last_frame_duration_invalid"
+  | "ffmpeg_last_frame_epsilon_invalid"
+  | "ffmpeg_last_frame_timeout"
+  | "ffmpeg_last_frame_cancelled"
+  | "ffmpeg_last_frame_unavailable"
+  | "ffmpeg_last_frame_empty"
+  | "ffmpeg_last_frame_failed";
+
+export class LastFrameExtractionError extends Error {
+  readonly code: LastFrameExtractionErrorCode;
+  readonly attempts: number;
+
+  constructor(code: LastFrameExtractionErrorCode, message?: string, attempts = 0) {
+    super(message ?? code);
+    this.name = "LastFrameExtractionError";
+    this.code = code;
+    this.attempts = attempts;
+  }
+}
+
+export interface LastFrameArtifact {
+  path: string;
+  sourcePath: string;
+  durationSec: number;
+  positionSec: number;
+  epsilonSec: number;
+  attempts: number;
+  sizeBytes: number;
+}
+
+export interface ExtractLastFrameInput {
+  sourcePath: string;
+  outputPath: string;
+  /** Probe-to-frame safety margin. The first sample is max(0, duration - epsilon). */
+  epsilonSec?: number;
+  /** Bounded offsets from the end used when the first sample reaches EOF or is empty. */
+  fallbackOffsetsSec?: number[];
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  runCommand?: FfmpegCommandRunner;
+}
+
+const DEFAULT_LAST_FRAME_EPSILON_SEC = 0.05;
+const DEFAULT_LAST_FRAME_FALLBACK_OFFSETS_SEC = [0.1, 0.25, 0.5, 1];
+const DEFAULT_LAST_FRAME_TIMEOUT_MS = 30_000;
+
+function commandOutput(result: FfmpegCommandResult | unknown): string {
+  if (!result || typeof result !== "object") return "";
+  return String((result as FfmpegCommandResult).stdout ?? "").trim();
+}
+
+function throwIfLastFrameAborted(signal: AbortSignal | undefined, attempts = 0): void {
+  if (signal?.aborted) {
+    throw new LastFrameExtractionError(
+      "ffmpeg_last_frame_cancelled",
+      "ffmpeg_last_frame_cancelled",
+      attempts,
+    );
+  }
+}
+
+async function runLastFrameCommand(
+  runCommand: FfmpegCommandRunner,
+  command: string,
+  args: string[],
+  input: Pick<ExtractLastFrameInput, "signal" | "timeoutMs">,
+  attempts = 0,
+): Promise<FfmpegCommandResult | unknown> {
+  throwIfLastFrameAborted(input.signal, attempts);
+  const timeoutMs = input.timeoutMs ?? DEFAULT_LAST_FRAME_TIMEOUT_MS;
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(input.signal?.reason);
+  input.signal?.addEventListener("abort", onAbort, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error("ffmpeg_last_frame_timeout"));
+      reject(
+        new LastFrameExtractionError(
+          "ffmpeg_last_frame_timeout",
+          "ffmpeg_last_frame_timeout",
+          attempts,
+        ),
+      );
+    }, timeoutMs);
+  });
+  const cancelled = input.signal
+    ? new Promise<never>((_, reject) => {
+        if (input.signal?.aborted) {
+          reject(
+            new LastFrameExtractionError(
+              "ffmpeg_last_frame_cancelled",
+              "ffmpeg_last_frame_cancelled",
+              attempts,
+            ),
+          );
+          return;
+        }
+        input.signal?.addEventListener(
+          "abort",
+          () =>
+            reject(
+              new LastFrameExtractionError(
+                "ffmpeg_last_frame_cancelled",
+                "ffmpeg_last_frame_cancelled",
+                attempts,
+              ),
+            ),
+          { once: true },
+        );
+      })
+    : null;
+  try {
+    const commandResult = runCommand(command, args, { signal: controller.signal, timeoutMs });
+    return await Promise.race(
+      cancelled ? [commandResult, timeout, cancelled] : [commandResult, timeout],
+    );
+  } catch (error) {
+    if (error instanceof LastFrameExtractionError) throw error;
+    if (
+      timedOut ||
+      (error && typeof error === "object" && "code" in error && error.code === "ETIMEDOUT")
+    ) {
+      throw new LastFrameExtractionError(
+        "ffmpeg_last_frame_timeout",
+        "ffmpeg_last_frame_timeout",
+        attempts,
+      );
+    }
+    if (input.signal?.aborted) {
+      throw new LastFrameExtractionError(
+        "ffmpeg_last_frame_cancelled",
+        "ffmpeg_last_frame_cancelled",
+        attempts,
+      );
+    }
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+    input.signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+function parseDuration(result: FfmpegCommandResult | unknown): number {
+  const value = Number.parseFloat(commandOutput(result));
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new LastFrameExtractionError("ffmpeg_last_frame_duration_invalid");
+  }
+  return value;
+}
+
+function lastFramePositions(
+  durationSec: number,
+  epsilonSec: number,
+  fallbackOffsetsSec: number[],
+): number[] {
+  const candidates = [
+    Math.max(0, durationSec - epsilonSec),
+    ...fallbackOffsetsSec.map((offset) => Math.max(0, durationSec - offset)),
+    0,
+  ];
+  return [...new Set(candidates.map((position) => Number(position.toFixed(3))))];
+}
+
+/**
+ * Extracts a verifiable final frame without ever publishing a partial artifact.
+ * Duration is probed first, then a bounded set of end-relative positions is tried.
+ * The temporary image lives beside the requested output and is atomically renamed
+ * only after ffmpeg produced non-empty bytes; every failure path removes it.
+ */
+export async function extractLastFrame(input: ExtractLastFrameInput): Promise<LastFrameArtifact> {
+  if (!input.sourcePath.trim()) {
+    throw new LastFrameExtractionError("ffmpeg_last_frame_source_required");
+  }
+  if (!input.outputPath.trim()) {
+    throw new LastFrameExtractionError("ffmpeg_last_frame_output_required");
+  }
+  const epsilonSec = input.epsilonSec ?? DEFAULT_LAST_FRAME_EPSILON_SEC;
+  if (!Number.isFinite(epsilonSec) || epsilonSec < 0) {
+    throw new LastFrameExtractionError("ffmpeg_last_frame_epsilon_invalid");
+  }
+  const timeoutMs = input.timeoutMs ?? DEFAULT_LAST_FRAME_TIMEOUT_MS;
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+    throw new LastFrameExtractionError("ffmpeg_last_frame_timeout");
+  }
+  const fallbackOffsetsSec = input.fallbackOffsetsSec ?? DEFAULT_LAST_FRAME_FALLBACK_OFFSETS_SEC;
+  if (
+    fallbackOffsetsSec.length > 8 ||
+    fallbackOffsetsSec.some((offset) => !Number.isFinite(offset) || offset < 0)
+  ) {
+    throw new LastFrameExtractionError("ffmpeg_last_frame_epsilon_invalid");
+  }
+  throwIfLastFrameAborted(input.signal);
+
+  const runCommand = input.runCommand ?? defaultRunCommand;
+  let durationSec: number;
+  try {
+    const probeResult = await runLastFrameCommand(
+      runCommand,
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        input.sourcePath,
+      ],
+      { signal: input.signal, timeoutMs },
+    );
+    durationSec = parseDuration(probeResult);
+  } catch (error) {
+    if (error instanceof LastFrameExtractionError) throw error;
+    throw new LastFrameExtractionError(
+      "ffmpeg_last_frame_unavailable",
+      "ffmpeg_last_frame_unavailable",
+    );
+  }
+
+  const outputDirectory = dirname(input.outputPath);
+  mkdirSync(outputDirectory, { recursive: true });
+  const temporaryPath = join(outputDirectory, `.${basename(input.outputPath)}.tmp-${randomUUID()}`);
+  const positionsSec = lastFramePositions(durationSec, epsilonSec, fallbackOffsetsSec);
+  let attempts = 0;
+  let lastFailure: unknown;
+  try {
+    for (const positionSec of positionsSec) {
+      attempts += 1;
+      throwIfLastFrameAborted(input.signal, attempts);
+      rmSync(temporaryPath, { force: true });
+      try {
+        await runLastFrameCommand(
+          runCommand,
+          "ffmpeg",
+          [
+            "-y",
+            "-ss",
+            positionSec.toFixed(3),
+            "-i",
+            input.sourcePath,
+            "-frames:v",
+            "1",
+            "-f",
+            "image2",
+            temporaryPath,
+          ],
+          { signal: input.signal, timeoutMs },
+          attempts,
+        );
+        if (!existsSync(temporaryPath) || statSync(temporaryPath).size <= 0) {
+          throw new LastFrameExtractionError(
+            "ffmpeg_last_frame_empty",
+            "ffmpeg_last_frame_empty",
+            attempts,
+          );
+        }
+        const sizeBytes = statSync(temporaryPath).size;
+        renameSync(temporaryPath, input.outputPath);
+        return {
+          path: input.outputPath,
+          sourcePath: input.sourcePath,
+          durationSec,
+          positionSec,
+          epsilonSec,
+          attempts,
+          sizeBytes,
+        };
+      } catch (error) {
+        if (
+          error instanceof LastFrameExtractionError &&
+          (error.code === "ffmpeg_last_frame_cancelled" ||
+            error.code === "ffmpeg_last_frame_timeout")
+        ) {
+          throw error;
+        }
+        lastFailure = error;
+      } finally {
+        rmSync(temporaryPath, { force: true });
+      }
+    }
+  } finally {
+    rmSync(temporaryPath, { force: true });
+  }
+  if (
+    lastFailure instanceof LastFrameExtractionError &&
+    lastFailure.code === "ffmpeg_last_frame_empty"
+  ) {
+    throw lastFailure;
+  }
+  throw new LastFrameExtractionError(
+    "ffmpeg_last_frame_failed",
+    lastFailure instanceof Error ? lastFailure.message : "ffmpeg_last_frame_failed",
+    attempts,
+  );
+}
+
+/** Explicit alias for callers that name the produced file rather than the operation. */
+export const extractLastFrameArtifact = extractLastFrame;
