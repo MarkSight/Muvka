@@ -7,6 +7,7 @@ import { ProductBriefPanel } from "@/components/ad/ProductBriefPanel";
 import { SellingPointsPanel } from "@/components/ad/SellingPointsPanel";
 import { BranchGraphEditor } from "@/components/branch/BranchGraphEditor";
 import { PromoPlanningFlow } from "@/components/promo/PromoPlanningFlow";
+import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { scenarioDocumentLabel } from "@/lib/scenarios/documentLabels";
@@ -25,6 +26,7 @@ import { useParams } from "next/navigation";
 export default function ScriptPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
+  const { setAnchor } = useWorkflowAnchor(projectId);
   // Same query key the project layout already populates, so this is a cache
   // read in practice rather than a second request.
   const project = useQuery({
@@ -61,7 +63,14 @@ export default function ScriptPage() {
     {
       kind: "episode-scripts",
       label: scenarioDocumentLabel(t, scenarioId, "episodeScripts"),
-      children: <EpisodeScriptsPanel projectId={projectId} />,
+      children: (
+        <EpisodeScriptsPanel
+          projectId={projectId}
+          onFocusEpisode={(episodeId) =>
+            setAnchor({ stageId: "script", objectKind: "script_episode", objectId: episodeId })
+          }
+        />
+      ),
     },
   ];
 

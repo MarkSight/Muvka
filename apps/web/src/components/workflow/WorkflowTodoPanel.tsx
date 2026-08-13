@@ -1,0 +1,103 @@
+"use client";
+
+import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
+import type { WorkflowTodoKind, WorkflowTodoResult } from "@markartland/shared";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, ListChecks, Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { EmptyState } from "./EmptyState";
+
+const TODO_LABELS: Record<WorkflowTodoKind, string> = {
+  chapter_events_missing: "workflowGuideTodoChapterEvents",
+  script_episode_storyboards_missing: "workflowGuideTodoEpisodeStoryboards",
+  storyboard_image_missing: "workflowGuideTodoStoryboardImages",
+  storyboard_generation_failed: "workflowGuideTodoStoryboardFailed",
+  video_track_candidate_missing: "workflowGuideTodoTrackCandidates",
+  video_track_generation_failed: "workflowGuideTodoTrackFailed",
+  script_episodes_missing: "workflowGuideTodoEpisodes",
+};
+
+export function WorkflowTodoPanel({
+  projectId,
+  onClose,
+}: { projectId: string; onClose?: () => void }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const todo = useQuery({
+    queryKey: ["workflowTodo", projectId],
+    queryFn: () => api<WorkflowTodoResult>(`/api/projects/${projectId}/workflow/todo`),
+    staleTime: 15_000,
+  });
+  const kinds = todo.data?.kinds ?? [];
+  const hasItems = kinds.some((item) => item.count > 0);
+  const label = (key: string) => (t as Record<string, string>)[key] ?? key;
+
+  return (
+    <section className="panel space-y-3 p-4" aria-label={t.workflowTodoTitle}>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+          <ListChecks className="h-4 w-4 text-accent" />
+          {t.workflowTodoTitle}
+        </h2>
+        {onClose && (
+          <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={onClose}>
+            {t.cancel}
+          </button>
+        )}
+      </div>
+      {todo.isLoading ? (
+        <div className="flex items-center justify-center py-8 text-zinc-500">
+          <Loader2 className="h-4 w-4 animate-spin" />
+        </div>
+      ) : todo.isError ? (
+        <p className="rounded border border-amber-900/50 bg-amber-950/20 px-3 py-4 text-sm text-amber-300">
+          {t.workflowTodoUnavailable}
+        </p>
+      ) : !hasItems ? (
+        <EmptyState
+          spec={{
+            variant: "celebratory",
+            iconKey: "check",
+            titleKey: "workflowGuideEmptyCelebratoryTitle",
+            bodyKey: "workflowGuideEmptyCelebratoryBody",
+          }}
+        />
+      ) : (
+        <div className="space-y-3">
+          {kinds.map((item) =>
+            item.count > 0 || item.suppressedByTrackMode ? (
+              <div key={item.kind} className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-zinc-300">{label(TODO_LABELS[item.kind])}</span>
+                  <span className="chip text-zinc-400">{item.count}</span>
+                </div>
+                {item.suppressedByTrackMode && (
+                  <p className="text-[11px] text-zinc-500">
+                    {label("workflowTodoSuppressed").replace(
+                      "{count}",
+                      String(item.suppressedCount),
+                    )}
+                  </p>
+                )}
+                {item.sample.slice(0, 5).map((sample) => (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+                    onClick={() =>
+                      router.push(sample.route.replace("/p/:projectId/", `/p/${projectId}/`))
+                    }
+                  >
+                    <span className="truncate">{sample.id}</span>
+                    <ArrowRight className="h-3 w-3 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            ) : null,
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

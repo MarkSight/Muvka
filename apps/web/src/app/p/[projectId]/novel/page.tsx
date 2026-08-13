@@ -5,6 +5,7 @@ import { OutlineSidebar } from "@/components/OutlineSidebar";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
+import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
@@ -786,6 +787,7 @@ function ChaptersSheet({
 }) {
   const { t } = useI18n();
   const { confirm } = useConfirm();
+  const { setAnchor } = useWorkflowAnchor(projectId);
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
@@ -1042,7 +1044,10 @@ function ChaptersSheet({
             index: chapter.index,
           }))}
           activeChapterId={open ?? undefined}
-          onSelect={(chapterId) => setOpen(open === chapterId ? null : chapterId)}
+          onSelect={(chapterId) => {
+            setAnchor({ stageId: "novel", objectKind: "chapter", objectId: chapterId });
+            setOpen(open === chapterId ? null : chapterId);
+          }}
           onReorder={(orderedChapterIds) => {
             void api(`/api/projects/${projectId}/novel/chapters/reorder`, {
               method: "POST",
@@ -1089,7 +1094,10 @@ function ChaptersSheet({
                   <button
                     type="button"
                     className="flex-1 truncate text-left text-zinc-200 hover:text-white"
-                    onClick={() => setOpen(open === c.id ? null : c.id)}
+                    onClick={() => {
+                      setAnchor({ stageId: "novel", objectKind: "chapter", objectId: c.id });
+                      setOpen(open === c.id ? null : c.id);
+                    }}
                   >
                     {c.title}
                   </button>

@@ -9,7 +9,7 @@ import {
 } from "@markartland/db";
 import { newId, now, projectChange } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { deleteStoryboardRows } from "../mediaMutations";
 import {
   type StoryboardEditPatch,
@@ -243,5 +243,99 @@ export function deleteStoryboards(
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   return domainSuccess({ count: deleteStoryboardRows(db, projectId, ids, taskCenter) }, [
     projectChange("storyboards", { projectId }),
+  ]);
+}
+
+export interface RestorableStoryboardRow {
+  id: string;
+  episode: number;
+  sceneNo: number;
+  order: number;
+  durationSec: number;
+  trackId: string | null;
+  visualPrompt: string;
+  videoDesc: Record<string, unknown>;
+  relatedAssetIds: string[];
+  subtitle: string;
+}
+
+export interface RestorableStoryboardAssetRow {
+  id: string;
+  storyboardId: string;
+  assetId: string;
+  assetKind: string;
+  order: number;
+}
+
+/**
+ * Restore authored storyboard state inside an ambient episode-revision
+ * transaction. Generated paths and worker state are intentionally reset; the
+ * revision serializer never supplies them.
+ */
+export function restoreEpisodeStoryboards(
+  db: RelationDb,
+  context: OperationContext,
+  episodeId: string,
+  rows: RestorableStoryboardRow[],
+  assetRows: RestorableStoryboardAssetRow[],
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const episode = db
+    .select({ id: scriptEpisodes.id })
+    .from(scriptEpisodes)
+    .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, episodeId)))
+    .get();
+  if (!episode) return domainFailure("not_found", "Episode not found");
+  const ids = new Set(rows.map((row) => row.id));
+  if (ids.size !== rows.length || assetRows.some((row) => !ids.has(row.storyboardId))) {
+    return domainFailure("invalid_relation", "Snapshot storyboard relations are invalid");
+  }
+
+  const current = db
+    .select({ id: storyboards.id })
+    .from(storyboards)
+    .where(and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, episodeId)))
+    .all();
+  const currentIds = current.map((row) => row.id);
+  if (currentIds.length > 0) {
+    db.delete(storyboardAssets)
+      .where(
+        and(
+          eq(storyboardAssets.projectId, projectId),
+          inArray(storyboardAssets.storyboardId, currentIds),
+        ),
+      )
+      .run();
+    db.delete(storyboards)
+      .where(and(eq(storyboards.projectId, projectId), inArray(storyboards.id, currentIds)))
+      .run();
+  }
+  const timestamp = now();
+  for (const row of rows) {
+    db.insert(storyboards)
+      .values({
+        ...row,
+        projectId,
+        scriptEpisodeId: episodeId,
+        imagePath: null,
+        needsImageGeneration: true,
+        generationState: "idle",
+        failureReason: null,
+        retries: [],
+        audioPath: null,
+        audioState: "idle",
+        audioError: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+  }
+  for (const row of assetRows)
+    db.insert(storyboardAssets)
+      .values({ ...row, projectId })
+      .run();
+  return domainSuccess({ count: rows.length }, [
+    projectChange("storyboards", { projectId, scriptEpisodeId: episodeId }),
   ]);
 }
