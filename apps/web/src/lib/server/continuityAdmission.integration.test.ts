@@ -41,11 +41,11 @@ vi.mock("@/lib/server/dataObjects/generationStateTransitions", () => ({
 
 import { POST } from "@/app/api/projects/[projectId]/tracks/generate/route";
 
-function request(trackIds: string[]): Request {
+function request(trackIds: string[], confirmed = false): Request {
   return new Request("http://local.test/api/projects/prj_1/tracks/generate", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ trackIds }),
+    body: JSON.stringify({ trackIds, confirmed }),
   });
 }
 
@@ -122,5 +122,42 @@ describe("continuity admission entrypoint runtime guards", () => {
     ]);
     expect(mocks.admitEpisodeContinuity).not.toHaveBeenCalled();
     expect(mocks.createOrReuseActive).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["confirm", "continuity_confirmation_required", false],
+    ["blocked", "continuity_blocked", false],
+    ["ready", null, true],
+  ] as const)("投影 %s 决策且不绕过 admission", async (decision, code, queues) => {
+    mocks.rows = [
+      {
+        id: "track_1",
+        order: 0,
+        model: null,
+        scriptEpisodeId: "episode_1",
+        legacyScriptEpisodeId: null,
+      },
+    ];
+    mocks.admitEpisodeContinuity.mockReturnValue({
+      ok: true,
+      value: {
+        decision,
+        requiresConfirmation: decision === "confirm",
+        errorCode: code,
+        audit: { status: decision === "ready" ? "pass" : "fail", issues: [], remediation: [] },
+      },
+    });
+
+    const response = await POST(request(["track_1"], true), context);
+    const body = await response.json();
+
+    expect(mocks.admitEpisodeContinuity).toHaveBeenCalledWith(expect.anything(), {
+      projectId: "prj_1",
+      episodeId: "episode_1",
+      confirmed: true,
+    });
+    expect(mocks.createOrReuseActive).toHaveBeenCalledTimes(queues ? 1 : 0);
+    expect(body.failures).toHaveLength(queues ? 0 : 1);
+    if (!queues) expect(body.failures[0]).toMatchObject({ trackId: "track_1", code });
   });
 });
