@@ -6,9 +6,6 @@ import { defineConfig } from "vitest/config";
 // mapping so tests can load modules that import via the alias (e.g. the
 // creative-document background-skill integration test pulling in agent.ts).
 export default defineConfig({
-  test: {
-    testTimeout: 30_000,
-  },
   resolve: {
     alias: {
       "@": join(dirname(fileURLToPath(import.meta.url)), "src"),
@@ -34,5 +31,8 @@ export default defineConfig({
         "../../packages/tasks/src",
       ),
     },
+  },
+  test: {
+    testTimeout: 30_000,
   },
 });
