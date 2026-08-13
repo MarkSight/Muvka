@@ -98,13 +98,18 @@ import {
   upsertStoryBible,
 } from "./dataObjects/narrativeCommands";
 import { updateScriptEpisodeState } from "./dataObjects/scriptEpisodeCommands";
-import { replaceTrackReferences, updateTrack } from "./dataObjects/trackCommands";
+import {
+  replaceTrackReferences,
+  updateTrack,
+  upsertLastFrameReference,
+} from "./dataObjects/trackCommands";
 import { defaultModelRefForKind } from "./defaultModels";
 import { buildTextFallbackCard, getOrCreateFeatureCard, persistFeatureCard } from "./featureCards";
 import {
   type FfmpegCommandRunner,
   buildCompositeFfmpegArgs,
   buildPromoExportFileName,
+  extractLastFrame,
   runFfmpeg,
 } from "./ffmpeg";
 import {
@@ -156,7 +161,7 @@ import {
 import { summarizeVideoGenerationInput } from "./promptObservability";
 import { hydrateProviderConfig } from "./secrets";
 import { skillSource } from "./skills";
-import { storageRoot, storeBytes, storeRemoteAsset } from "./storage";
+import { discardStoredFile, storageRoot, storeBytes, storeRemoteAsset } from "./storage";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
@@ -2818,6 +2823,51 @@ async function runVideoGeneration(
         remoteSubmitted: false,
       });
       selectedCandidateId = candidateId;
+    }
+    if (!selectedCandidateId) throw new Error("video_candidate_missing");
+    const selectedCandidate = db
+      .select({ filePath: videoCandidates.filePath })
+      .from(videoCandidates)
+      .where(
+        and(
+          eq(videoCandidates.projectId, task.projectId),
+          eq(videoCandidates.trackId, trackId),
+          eq(videoCandidates.id, selectedCandidateId),
+          eq(videoCandidates.state, "succeeded"),
+        ),
+      )
+      .get();
+    if (!selectedCandidate?.filePath) throw new Error("video_candidate_missing");
+    const sourceFingerprint = videoTrackInputFingerprint({
+      prompt: track.prompt,
+      durationSec: track.durationSec,
+      model: modelRef,
+    });
+    const lastFramePath = join(storageRoot(db), "videos", `${newId("last-frame")}.png`);
+    const lastFrame = await extractLastFrame({
+      sourcePath: materializeForProvider(selectedCandidate.filePath),
+      outputPath: lastFramePath,
+      signal,
+    });
+    const lastFrameRef = toDataRef(lastFrame.path);
+    const upsertResult = upsertLastFrameReference(
+      db,
+      {
+        projectId: task.projectId,
+        actor: "worker",
+        source: "task",
+        operationId: newId("op"),
+      },
+      trackId,
+      {
+        artifactPath: lastFrameRef,
+        sourceCandidateId: selectedCandidateId,
+        sourceFingerprint,
+      },
+    );
+    if (!upsertResult.ok) {
+      discardStoredFile(lastFrameRef);
+      throw new Error(upsertResult.message);
     }
     transitionTrackGeneration(
       db,

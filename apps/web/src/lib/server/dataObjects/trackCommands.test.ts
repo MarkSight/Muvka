@@ -11,7 +11,7 @@ import {
   videoTrackStoryboards,
   videoTracks,
 } from "@markartland/db";
-import { asc } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
   createTrack,
@@ -19,6 +19,7 @@ import {
   replaceTrackReferences,
   replaceTrackStoryboards,
   updateTrack,
+  upsertLastFrameReference,
 } from "./trackCommands";
 
 function fixture() {
@@ -67,6 +68,49 @@ const context = {
 };
 
 describe("track relation commands", () => {
+  it("rejects a stale candidate before replacing the last-frame reference", () => {
+    const db = fixture();
+    db.insert(videoCandidates)
+      .values([
+        {
+          id: "cnd_old",
+          trackId: "trk_1",
+          projectId: "prj_1",
+          state: "succeeded",
+          filePath: "storage/videos/old.mp4",
+          inputFingerprint: "old-fingerprint",
+          durationSec: 1,
+          createdAt: 1,
+        },
+        {
+          id: "cnd_new",
+          trackId: "trk_1",
+          projectId: "prj_1",
+          state: "succeeded",
+          filePath: "storage/videos/new.mp4",
+          inputFingerprint: "new-fingerprint",
+          durationSec: 1,
+          createdAt: 2,
+        },
+      ])
+      .run();
+
+    expect(
+      upsertLastFrameReference(db, context, "trk_1", {
+        artifactPath: "storage/videos/old-last-frame.png",
+        sourceCandidateId: "cnd_old",
+        sourceFingerprint: "old-fingerprint",
+      }),
+    ).toMatchObject({ ok: false, code: "version_conflict" });
+    expect(
+      db
+        .select()
+        .from(videoTrackReferences)
+        .where(eq(videoTrackReferences.role, "last_frame"))
+        .all(),
+    ).toEqual([]);
+  });
+
   it("deduplicates and reorders storyboard membership with legacy projection", () => {
     const db = fixture();
     expect(

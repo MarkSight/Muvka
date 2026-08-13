@@ -11,7 +11,7 @@ import {
 } from "@markartland/db";
 import { newId, now, projectChange } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import {
   checkEpisodeRevisionVersion,
   snapshotEpisodeBeforeMutation,
@@ -29,6 +29,11 @@ type TransactionalRelationDb = RelationDb & {
   transaction<T>(callback: (tx: RelationDb) => T): T;
 };
 type Reference = { sourceKind: string; sourceId: string; role?: string };
+export interface LastFrameReferenceInput {
+  artifactPath: string;
+  sourceCandidateId: string;
+  sourceFingerprint: string;
+}
 export type Keyframe = Reference & { holdSec: number; segmentNote?: string };
 class RelationMutationAbort extends Error {
   constructor(readonly failure: DomainFailure) {
@@ -373,6 +378,123 @@ export function replaceTrackReferences(
     if (error instanceof RelationMutationAbort) return error.failure;
     throw error;
   }
+}
+
+/**
+ * Add or update only the continuity-produced last-frame artifact reference.
+ * This deliberately does not call replaceTrackReferences: storyboard, identity,
+ * keyframe, audio and existing explicit last-frame references remain untouched.
+ */
+export function upsertLastFrameReference(
+  db: RelationDb,
+  context: OperationContext,
+  videoTrackId: string,
+  input: LastFrameReferenceInput,
+) {
+  const projectId = projectIdFrom(context);
+  if (
+    !projectId ||
+    !input.artifactPath.trim() ||
+    !input.sourceCandidateId.trim() ||
+    !input.sourceFingerprint.trim()
+  ) {
+    return domainFailure(
+      "invalid_input",
+      "projectId, artifactPath, sourceCandidateId and sourceFingerprint are required",
+    );
+  }
+  return withRelationTransaction(db, (tx) => {
+    const track = tx
+      .select({ id: videoTracks.id })
+      .from(videoTracks)
+      .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, videoTrackId)))
+      .get();
+    if (!track) return domainFailure("not_found", "Video track not found");
+    const candidate = tx
+      .select({
+        id: videoCandidates.id,
+        inputFingerprint: videoCandidates.inputFingerprint,
+      })
+      .from(videoCandidates)
+      .where(
+        and(
+          eq(videoCandidates.projectId, projectId),
+          eq(videoCandidates.trackId, videoTrackId),
+          eq(videoCandidates.id, input.sourceCandidateId),
+          eq(videoCandidates.state, "succeeded"),
+        ),
+      )
+      .get();
+    const latestCandidate = tx
+      .select({ id: videoCandidates.id })
+      .from(videoCandidates)
+      .where(
+        and(
+          eq(videoCandidates.projectId, projectId),
+          eq(videoCandidates.trackId, videoTrackId),
+          eq(videoCandidates.state, "succeeded"),
+        ),
+      )
+      .orderBy(desc(videoCandidates.createdAt), desc(videoCandidates.id))
+      .get();
+    if (
+      !candidate ||
+      latestCandidate?.id !== candidate.id ||
+      (candidate.inputFingerprint !== null &&
+        candidate.inputFingerprint !== input.sourceFingerprint)
+    ) {
+      return domainFailure("version_conflict", "Last-frame source candidate is stale");
+    }
+    const segmentNote = JSON.stringify({
+      sourceCandidateId: input.sourceCandidateId,
+      sourceFingerprint: input.sourceFingerprint,
+    });
+    const existing = tx
+      .select()
+      .from(videoTrackReferences)
+      .where(
+        and(
+          eq(videoTrackReferences.projectId, projectId),
+          eq(videoTrackReferences.videoTrackId, videoTrackId),
+          eq(videoTrackReferences.sourceKind, "artifact"),
+          eq(videoTrackReferences.role, "last_frame"),
+        ),
+      )
+      .get();
+    if (existing) {
+      tx.update(videoTrackReferences)
+        .set({ sourceId: input.artifactPath, segmentNote })
+        .where(eq(videoTrackReferences.id, existing.id))
+        .run();
+    } else {
+      const maxOrder = tx
+        .select({ order: videoTrackReferences.order })
+        .from(videoTrackReferences)
+        .where(eq(videoTrackReferences.videoTrackId, videoTrackId))
+        .orderBy(desc(videoTrackReferences.order))
+        .get()?.order;
+      tx.insert(videoTrackReferences)
+        .values({
+          id: newId("vtr"),
+          projectId,
+          videoTrackId,
+          sourceKind: "artifact",
+          sourceId: input.artifactPath,
+          role: "last_frame",
+          order: (maxOrder ?? -1) + 1,
+          segmentNote,
+        })
+        .run();
+    }
+    return domainSuccess(
+      {
+        artifactPath: input.artifactPath,
+        sourceCandidateId: input.sourceCandidateId,
+        sourceFingerprint: input.sourceFingerprint,
+      },
+      [projectChange("video_tracks", { projectId, objectId: videoTrackId })],
+    );
+  });
 }
 
 export function replaceTrackKeyframes(
