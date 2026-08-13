@@ -2685,7 +2685,6 @@ async function runVideoGeneration(
           : null,
       ].filter((item): item is NonNullable<typeof item> => item !== null);
     }
-    }
     const shotFrames = resolveTrackShotFrames(db, trackId);
     const identityMaterials = referenceMaterials.filter((item) => item.role === "identity_ref");
     const envelope = buildGenerationEnvelope(db, task.projectId, "video");
