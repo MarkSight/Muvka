@@ -7,6 +7,7 @@ import { type CameraPreset, CameraPresetControl } from "@/components/CameraPrese
 import { CandidateBackfillPicker } from "@/components/CandidateBackfillPicker";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { ContinueFromEndEntry } from "@/components/ContinueFromEndEntry";
+import { ContinuityPanel } from "@/components/ContinuityPanel";
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { EpisodeSelect } from "@/components/EpisodeSelect";
@@ -72,6 +73,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, X } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
+import {
+  invalidateEpisodeTrackGeneration,
+  retryContinuityConfirmationFailures,
+} from "./continuityPanelActions";
 
 /** What the enlarged-preview overlay shows: the media plus its prompt. */
 interface PreviewItem {
@@ -369,6 +374,8 @@ function ProductionPageBody() {
               </button>
             ))}
           </div>
+
+          <ContinuityPanel projectId={projectId} episodeId={episodeId} />
 
           {active === "shooting_plan" && (
             <EpisodeWorkspaceEditor
@@ -1546,19 +1553,26 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   });
 
   const generate = useMutation({
-    mutationFn: (trackIds: string[]) =>
+    mutationFn: ({ trackIds, confirmed }: { trackIds: string[]; confirmed: boolean }) =>
       api<TaskSubmissionResponse>(`/api/projects/${projectId}/tracks/generate`, {
         method: "POST",
-        json: { trackIds },
+        json: { trackIds, confirmed },
       }),
-    onSuccess: (response) => {
+    onSuccess: async (response, request) => {
       const summary = summarizeTaskSubmission(response);
       setOperationMessage(
-        summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
+        summary.hasFailures
+          ? summary.failures.map((failure) => failureMessage(failure, t)).join("\n")
+          : null,
       );
-      invalidateTaskSubmissionQueries(queryClient, projectId, [
-        ["episode-tracks", projectId, episodeId],
-      ]);
+      invalidateEpisodeTrackGeneration(queryClient, projectId, episodeId);
+      await retryContinuityConfirmationFailures(
+        response,
+        request,
+        confirm,
+        t.errContinuityRequiresConfirmation,
+        (retryRequest) => generate.mutate(retryRequest),
+      );
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
@@ -1572,6 +1586,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     onSuccess: () => {
       setOperationMessage(null);
       invalidate();
+      queryClient.invalidateQueries({ queryKey: ["continuity-audit", projectId, episodeId] });
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
@@ -1681,7 +1696,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     if (ids.length === 0) return;
     const overwrites = ids.some((id) => trackById.get(id)?.selectedCandidateId);
     if (overwrites && !(await confirm(t.regenerateConfirm))) return;
-    generate.mutate(ids);
+    generate.mutate({ trackIds: ids, confirmed: false });
   };
   return (
     <div className="space-y-3">

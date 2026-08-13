@@ -21,6 +21,7 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
   reconcileLegacyMigrations(db, folder);
   ensureLegacyBaselineTables(db, folder);
   migrate(db, { migrationsFolder: folder });
+  ensureContinuitySchemaCompatibility(db, folder);
   ensureChapterEventSourceAnchorSchema(db);
   const promoMigration = join(folder, "0001_promo_pipeline.sql");
   const promoApplied = existsSync(promoMigration)
@@ -138,6 +139,264 @@ export function ensureTaskExecutionLeaseSchema(db: MarkArtLandDb): void {
   );
 }
 
+/**
+ * Some databases can already have a migration timestamp newer than the bundled
+ * continuity migration while still missing its schema (for example after a
+ * squashed-history upgrade). Converge the actual shape atomically so startup is
+ * idempotent and an interrupted compatibility repair cannot leave half of the
+ * continuity contract installed.
+ */
+function ensureContinuitySchemaCompatibility(db: MarkArtLandDb, folder: string): void {
+  const journal = JSON.parse(
+    readFileSync(join(folder, "meta", "_journal.json"), "utf8"),
+  ) as DrizzleJournal;
+  const continuityEntry = journal.entries.find((entry) => entry.idx === 4);
+  if (!continuityEntry) return;
+  const migrationPath = join(folder, `${continuityEntry.tag}.sql`);
+  if (!existsSync(migrationPath)) return;
+  const lastMigration = db.$client
+    .prepare("SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 1")
+    .get() as { created_at: number } | undefined;
+  if (!lastMigration || Number(lastMigration.created_at) < continuityEntry.when) return;
+  const migrationHash = createHash("sha256")
+    .update(readFileSync(migrationPath, "utf8"))
+    .digest("hex");
+
+  db.$client.transaction(() => {
+    convergeContinuityBindingTable(db);
+    if (!columnExists(db, "script_episodes", "continuity_policy")) {
+      db.$client.exec(
+        "ALTER TABLE script_episodes ADD COLUMN continuity_policy TEXT NOT NULL DEFAULT 'manual'",
+      );
+    }
+    if (!columnExists(db, "script_episodes", "continuity_enforcement")) {
+      db.$client.exec(
+        "ALTER TABLE script_episodes ADD COLUMN continuity_enforcement TEXT NOT NULL DEFAULT 'off'",
+      );
+    }
+    if (!continuitySchemaIsComplete(db)) {
+      throw new Error(
+        "Continuity schema compatibility repair did not converge to the 0004 contract",
+      );
+    }
+    const migrationRegistered = db.$client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(migrationHash);
+    if (!migrationRegistered) {
+      db.$client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(migrationHash, continuityEntry.when);
+    }
+  })();
+}
+
+const CONTINUITY_BINDING_COLUMNS = [
+  "id",
+  "project_id",
+  "script_episode_id",
+  "character_asset_id",
+  "bound_asset_kind",
+  "bound_asset_id",
+] as const;
+
+function convergeContinuityBindingTable(db: MarkArtLandDb): void {
+  if (!tableExists(db, "episode_character_bindings")) {
+    createContinuityBindingTable(db, "episode_character_bindings");
+    createContinuityBindingIndexes(db);
+    return;
+  }
+  if (continuityBindingTableIsComplete(db)) return;
+
+  const existingColumns = db.$client
+    .prepare('PRAGMA table_info("episode_character_bindings")')
+    .all() as { name: string }[];
+  const expectedColumns = new Set<string>(CONTINUITY_BINDING_COLUMNS);
+  const missingColumns = CONTINUITY_BINDING_COLUMNS.filter(
+    (column) => !existingColumns.some((existing) => existing.name === column),
+  );
+  const unexpectedColumns = existingColumns.filter((column) => !expectedColumns.has(column.name));
+  const rowCount = db.$client
+    .prepare("SELECT COUNT(*) AS count FROM episode_character_bindings")
+    .get() as { count: number };
+  if (rowCount.count > 0 && (missingColumns.length > 0 || unexpectedColumns.length > 0)) {
+    throw new Error(
+      `Cannot safely repair episode_character_bindings with data: missing columns [${missingColumns.join(", ")}], unexpected columns [${unexpectedColumns.map((column) => column.name).join(", ")}]`,
+    );
+  }
+
+  const rebuildTable = "__episode_character_bindings_continuity_rebuild";
+  if (tableExists(db, rebuildTable)) {
+    throw new Error(
+      `Cannot safely repair episode_character_bindings: ${rebuildTable} already exists`,
+    );
+  }
+  createContinuityBindingTable(db, rebuildTable);
+  if (rowCount.count > 0) {
+    const columns = CONTINUITY_BINDING_COLUMNS.join(", ");
+    db.$client.exec(
+      `INSERT INTO "${rebuildTable}" (${columns}) SELECT ${columns} FROM episode_character_bindings`,
+    );
+  }
+  db.$client.exec(`
+    DROP TABLE episode_character_bindings;
+    ALTER TABLE "${rebuildTable}" RENAME TO episode_character_bindings;
+  `);
+  createContinuityBindingIndexes(db);
+}
+
+function createContinuityBindingTable(db: MarkArtLandDb, table: string): void {
+  db.$client.exec(`
+    CREATE TABLE "${table}" (
+      id TEXT PRIMARY KEY NOT NULL,
+      project_id TEXT NOT NULL,
+      script_episode_id TEXT NOT NULL REFERENCES script_episodes(id),
+      character_asset_id TEXT NOT NULL REFERENCES assets(id),
+      bound_asset_kind TEXT NOT NULL DEFAULT 'asset'
+        CONSTRAINT ecb_bound_asset_kind_check
+        CHECK (bound_asset_kind IN ('asset', 'derived_asset')),
+      bound_asset_id TEXT NOT NULL
+    )
+  `);
+}
+
+function createContinuityBindingIndexes(db: MarkArtLandDb): void {
+  db.$client.exec(`
+    CREATE UNIQUE INDEX ecb_episode_character_unique
+      ON episode_character_bindings (script_episode_id, character_asset_id);
+    CREATE INDEX ecb_project_idx ON episode_character_bindings (project_id);
+    CREATE INDEX ecb_character_idx ON episode_character_bindings (character_asset_id);
+    CREATE INDEX ecb_bound_target_idx
+      ON episode_character_bindings (bound_asset_kind, bound_asset_id);
+  `);
+}
+
+function continuitySchemaIsComplete(db: MarkArtLandDb): boolean {
+  return (
+    continuityBindingTableIsComplete(db) &&
+    columnDefinitionMatches(db, "script_episodes", "continuity_policy", "TEXT", 1, "'manual'") &&
+    columnDefinitionMatches(db, "script_episodes", "continuity_enforcement", "TEXT", 1, "'off'")
+  );
+}
+
+function columnDefinitionMatches(
+  db: MarkArtLandDb,
+  table: string,
+  name: string,
+  type: string,
+  notnull: number,
+  defaultValue: string | null,
+): boolean {
+  const columns = db.$client.prepare(`PRAGMA table_info("${table}")`).all() as {
+    name: string;
+    type: string;
+    notnull: number;
+    dflt_value: string | null;
+  }[];
+  const column = columns.find((candidate) => candidate.name === name);
+  return (
+    column?.type.toUpperCase() === type &&
+    column.notnull === notnull &&
+    column.dflt_value === defaultValue
+  );
+}
+
+function continuityBindingTableIsComplete(db: MarkArtLandDb): boolean {
+  if (!tableExists(db, "episode_character_bindings")) return false;
+  const columns = db.$client.prepare('PRAGMA table_info("episode_character_bindings")').all() as {
+    name: string;
+    type: string;
+    notnull: number;
+    dflt_value: string | null;
+    pk: number;
+  }[];
+  const expectedColumns: Record<
+    (typeof CONTINUITY_BINDING_COLUMNS)[number],
+    { type: string; notnull: number; dfltValue: string | null; pk: number }
+  > = {
+    id: { type: "TEXT", notnull: 1, dfltValue: null, pk: 1 },
+    project_id: { type: "TEXT", notnull: 1, dfltValue: null, pk: 0 },
+    script_episode_id: { type: "TEXT", notnull: 1, dfltValue: null, pk: 0 },
+    character_asset_id: { type: "TEXT", notnull: 1, dfltValue: null, pk: 0 },
+    bound_asset_kind: { type: "TEXT", notnull: 1, dfltValue: "'asset'", pk: 0 },
+    bound_asset_id: { type: "TEXT", notnull: 1, dfltValue: null, pk: 0 },
+  };
+  if (
+    columns.length !== CONTINUITY_BINDING_COLUMNS.length ||
+    !CONTINUITY_BINDING_COLUMNS.every((name) => {
+      const column = columns.find((candidate) => candidate.name === name);
+      const expected = expectedColumns[name];
+      return (
+        column?.type.toUpperCase() === expected.type &&
+        column.notnull === expected.notnull &&
+        column.dflt_value === expected.dfltValue &&
+        column.pk === expected.pk
+      );
+    })
+  ) {
+    return false;
+  }
+
+  const foreignKeys = db.$client
+    .prepare('PRAGMA foreign_key_list("episode_character_bindings")')
+    .all() as { table: string; from: string; to: string; on_update: string; on_delete: string }[];
+  const expectedForeignKeys = [
+    { table: "script_episodes", from: "script_episode_id", to: "id" },
+    { table: "assets", from: "character_asset_id", to: "id" },
+  ];
+  if (
+    foreignKeys.length !== expectedForeignKeys.length ||
+    !expectedForeignKeys.every((expected) =>
+      foreignKeys.some(
+        (candidate) =>
+          candidate.table === expected.table &&
+          candidate.from === expected.from &&
+          candidate.to === expected.to &&
+          candidate.on_update.toUpperCase() === "NO ACTION" &&
+          candidate.on_delete.toUpperCase() === "NO ACTION",
+      ),
+    )
+  ) {
+    return false;
+  }
+
+  const tableSql = db.$client
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get("episode_character_bindings") as { sql: string } | undefined;
+  if (
+    !tableSql?.sql.match(
+      /CHECK\s*\(\s*(?:(?:"|`|\[)?episode_character_bindings(?:"|`|\])?\s*\.\s*)?(?:"|`|\[)?bound_asset_kind(?:"|`|\])?\s+IN\s*\(\s*'asset'\s*,\s*'derived_asset'\s*\)\s*\)/i,
+    )
+  ) {
+    return false;
+  }
+
+  const expectedIndexes = [
+    {
+      name: "ecb_episode_character_unique",
+      unique: 1,
+      columns: ["script_episode_id", "character_asset_id"],
+    },
+    { name: "ecb_project_idx", unique: 0, columns: ["project_id"] },
+    { name: "ecb_character_idx", unique: 0, columns: ["character_asset_id"] },
+    { name: "ecb_bound_target_idx", unique: 0, columns: ["bound_asset_kind", "bound_asset_id"] },
+  ] as const;
+  const indexes = db.$client.prepare('PRAGMA index_list("episode_character_bindings")').all() as {
+    name: string;
+    unique: number;
+  }[];
+  return expectedIndexes.every((expected) => {
+    const index = indexes.find((candidate) => candidate.name === expected.name);
+    if (!index || index.unique !== expected.unique) return false;
+    const indexColumns = db.$client.prepare(`PRAGMA index_info("${expected.name}")`).all() as {
+      name: string;
+    }[];
+    return (
+      indexColumns.length === expected.columns.length &&
+      expected.columns.every((column, position) => indexColumns[position]?.name === column)
+    );
+  });
+}
+
 interface JournalEntry {
   idx: number;
   tag: string;
@@ -241,16 +500,13 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
     const applied = client
       .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
       .get(cameraHash) as { hash: string } | undefined;
-    if (!applied)
+    if (!applied) {
       client
         .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
         .run(cameraHash, cameraEntry.when);
+    }
   }
 
-  // 0003 (asset cabinet): tags / projectDefaultVisible additive columns. Same
-  // idempotency rule as the promo/camera migrations — a legacy ledger that
-  // already carries these columns must not re-run the ALTERs against its own
-  // schema.
   const assetTagsEntry = journal.entries.find((entry) => entry.idx === 3);
   const assetTagsSchemaPresent =
     columnExists(db, "assets", "tags") &&
@@ -269,6 +525,54 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
         .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
         .run(assetTagsHash, assetTagsEntry.when);
     }
+  }
+
+  const continuityEntry = journal.entries.find((entry) => entry.idx === 4);
+  const previousEntry = journal.entries
+    .filter((entry) => entry.idx < (continuityEntry?.idx ?? 0))
+    .sort((left, right) => right.idx - left.idx)[0];
+  const previousMigrationApplied = previousEntry
+    ? Boolean(
+        client
+          .prepare("SELECT 1 FROM __drizzle_migrations WHERE created_at >= ? LIMIT 1")
+          .get(previousEntry.when),
+      )
+    : false;
+  const continuityShapeStarted =
+    tableExists(db, "episode_character_bindings") ||
+    columnExists(db, "script_episodes", "continuity_policy") ||
+    columnExists(db, "script_episodes", "continuity_enforcement");
+  if (continuityEntry && previousMigrationApplied && continuityShapeStarted) {
+    client.transaction(() => {
+      convergeContinuityBindingTable(db);
+      if (!columnExists(db, "script_episodes", "continuity_policy")) {
+        client.exec(
+          "ALTER TABLE script_episodes ADD COLUMN continuity_policy TEXT NOT NULL DEFAULT 'manual'",
+        );
+      }
+      if (!columnExists(db, "script_episodes", "continuity_enforcement")) {
+        client.exec(
+          "ALTER TABLE script_episodes ADD COLUMN continuity_enforcement TEXT NOT NULL DEFAULT 'off'",
+        );
+      }
+      if (!continuitySchemaIsComplete(db)) {
+        throw new Error(
+          "Cannot safely register continuity migration: existing schema does not match the 0004 contract",
+        );
+      }
+      const continuitySqlPath = join(folder, `${continuityEntry.tag}.sql`);
+      const continuityHash = createHash("sha256")
+        .update(readFileSync(continuitySqlPath, "utf8"))
+        .digest("hex");
+      const continuityAlreadyApplied = client
+        .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+        .get(continuityHash) as { hash: string } | undefined;
+      if (!continuityAlreadyApplied) {
+        client
+          .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+          .run(continuityHash, continuityEntry.when);
+      }
+    })();
   }
 }
 

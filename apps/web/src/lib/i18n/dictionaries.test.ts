@@ -82,6 +82,23 @@ describe("i18n dictionaries", () => {
     }
   });
 
+  it("keeps continuity panel and submission error keys complete in all locales", () => {
+    for (const dict of Object.values(DICTIONARIES)) {
+      expect(dict.continuityPanelAria).toBeTruthy();
+      expect(dict.continuityLoading).toBeTruthy();
+      expect(dict.continuityUnavailable).toBeTruthy();
+      expect(dict.continuityPolicyInheritPreviousOutput).toBeTruthy();
+      expect(dict.continuityEnforcementBlockDeterministic).toBeTruthy();
+      expect(dict.continuityStatusPass).toBeTruthy();
+      expect(dict.continuityStatusWarning).toBeTruthy();
+      expect(dict.continuityStatusUnverifiable).toBeTruthy();
+      expect(dict.continuityStatusBlocked).toBeTruthy();
+      expect(dict.continuityStatusUnavailable).toBeTruthy();
+      expect(dict.continuityRemediationLabel).toBeTruthy();
+      expect(dict.errContinuityUnavailable).toBeTruthy();
+    }
+  });
+
   it("keeps wait-period and queue copy complete in all locales", () => {
     for (const dict of Object.values(DICTIONARIES)) {
       for (const key of queueCopyKeys) expect(dict[key]).toBeTruthy();

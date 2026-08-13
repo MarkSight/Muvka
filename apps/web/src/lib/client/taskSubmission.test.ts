@@ -49,6 +49,20 @@ describe("task submission owner", () => {
     expect(taskSubmissionErrorMessage(new Error("Failed to fetch"), t)).toContain("Network error");
   });
 
+  it.each([
+    ["continuity_blocked", "errContinuityBlocked"],
+    ["continuity_confirmation_required", "errContinuityRequiresConfirmation"],
+    ["continuity_unavailable", "errContinuityUnavailable"],
+  ] as const)("maps stable continuity code %s for thrown and batch failures", (code, key) => {
+    const t = {
+      errContinuityBlocked: "blocked-localized",
+      errContinuityRequiresConfirmation: "confirmation-localized",
+      errContinuityUnavailable: "unavailable-localized",
+    } as never;
+    expect(taskSubmissionErrorMessage(new Error(code), t)).toBe((t as Record<string, string>)[key]);
+    expect(failureMessage({ code }, t)).toBe((t as Record<string, string>)[key]);
+  });
+
   it("formats batch failures without exposing empty objects", () => {
     expect(failureMessage({ targetId: "track-1", code: "prompt_failed" })).toBe("prompt_failed");
     expect(failureMessage({})).toBe("Failed");

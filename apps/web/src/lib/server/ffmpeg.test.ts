@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildAudioGraph,
@@ -7,6 +10,7 @@ import {
   buildPromoHookSwapFfmpegArgs,
   clearFfmpegProbeCache,
   detectFfmpeg,
+  extractLastFrame,
   getPromoOverlaySafeZone,
   runFfmpeg,
   sampleFrames,
@@ -67,6 +71,121 @@ describe("ffmpeg runtime detection", () => {
       ["ffprobe", ["-version"]],
       ["ffmpeg", ["-i", "input file.mp4", "-vf", "drawtext=text='safe'", "output.mp4"]],
     ]);
+  });
+});
+
+describe("EOF-safe last-frame artifacts", () => {
+  it("samples duration-epsilon, retries a bounded fallback, and atomically publishes", async () => {
+    const root = mkdtempSync(join(tmpdir(), "markartland-last-frame-"));
+    try {
+      const outputPath = join(root, "last-frame.png");
+      const calls: Array<{ command: string; args: string[]; timeoutMs?: number }> = [];
+      let frameAttempts = 0;
+      const runCommand = async (
+        command: string,
+        args: string[],
+        options?: { timeoutMs?: number },
+      ) => {
+        calls.push({ command, args, timeoutMs: options?.timeoutMs });
+        if (command === "ffprobe") return { stdout: "2.000\n" };
+        frameAttempts += 1;
+        const tempPath = args.at(-1);
+        if (!tempPath) throw new Error("temp_path_missing");
+        writeFileSync(tempPath, frameAttempts === 1 ? Buffer.alloc(0) : Buffer.from("png-bytes"));
+        return { stdout: "" };
+      };
+
+      const artifact = await extractLastFrame({
+        sourcePath: join(root, "source.mp4"),
+        outputPath,
+        epsilonSec: 0.1,
+        fallbackOffsetsSec: [0.2],
+        timeoutMs: 1_000,
+        runCommand,
+      });
+
+      expect(artifact).toMatchObject({
+        path: outputPath,
+        durationSec: 2,
+        positionSec: 1.8,
+        epsilonSec: 0.1,
+        attempts: 2,
+        sizeBytes: 9,
+      });
+      expect(readFileSync(outputPath, "utf8")).toBe("png-bytes");
+      expect(readdirSync(root).filter((name) => name.includes(".tmp-")).length).toBe(0);
+      expect(calls).toHaveLength(3);
+      expect(calls[0]).toMatchObject({ command: "ffprobe", timeoutMs: 1_000 });
+      expect(calls[1]?.args).toContain("1.900");
+      expect(calls[2]?.args).toContain("1.800");
+      expect(calls[1]?.timeoutMs).toBe(1_000);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not publish output or retain temporary files when every sample is empty", async () => {
+    const root = mkdtempSync(join(tmpdir(), "markartland-last-frame-empty-"));
+    try {
+      const outputPath = join(root, "last-frame.png");
+      await expect(
+        extractLastFrame({
+          sourcePath: join(root, "source.mp4"),
+          outputPath,
+          fallbackOffsetsSec: [0.2],
+          runCommand: async (command, args) => {
+            if (command === "ffprobe") return { stdout: "1.0" };
+            const tempPath = args.at(-1);
+            if (!tempPath) throw new Error("temp_path_missing");
+            writeFileSync(tempPath, Buffer.alloc(0));
+            return {};
+          },
+        }),
+      ).rejects.toMatchObject({ code: "ffmpeg_last_frame_empty", attempts: 3 });
+      expect(existsSync(outputPath)).toBe(false);
+      expect(readdirSync(root).filter((name) => name.includes(".tmp-")).length).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces timeout and cancellation before publishing an artifact", async () => {
+    const root = mkdtempSync(join(tmpdir(), "markartland-last-frame-abort-"));
+    try {
+      const outputPath = join(root, "last-frame.png");
+      const runner = async (
+        _command: string,
+        _args: string[],
+        options?: { signal?: AbortSignal },
+      ) =>
+        new Promise<never>((_, reject) => {
+          options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+            once: true,
+          });
+        });
+      await expect(
+        extractLastFrame({
+          sourcePath: join(root, "source.mp4"),
+          outputPath,
+          timeoutMs: 10,
+          runCommand: runner,
+        }),
+      ).rejects.toMatchObject({ code: "ffmpeg_last_frame_timeout" });
+
+      const controller = new AbortController();
+      controller.abort();
+      await expect(
+        extractLastFrame({
+          sourcePath: join(root, "source.mp4"),
+          outputPath,
+          signal: controller.signal,
+          runCommand: runner,
+        }),
+      ).rejects.toMatchObject({ code: "ffmpeg_last_frame_cancelled" });
+      expect(existsSync(outputPath)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

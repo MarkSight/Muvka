@@ -11,12 +11,14 @@ import {
   type AssetMentionCatalogItem,
   type GenerationIntent,
   GenerationIntentSchema,
+  type IntentMaterial,
   type StoryboardAssetRef,
   assetSheetAspectForType,
   compileStoryboardImagePrompt,
   normalizeResolution,
 } from "@markartland/shared";
 import { and, asc, eq } from "drizzle-orm";
+import { resolveStoryboardContinuityMaterial } from "./continuityResolver";
 import { buildProjectTurnContext } from "./projectContext";
 import { artStyleAnchors, projectVideoRatio } from "./styleManual";
 
@@ -97,12 +99,17 @@ export function compileImageGenerationIntent(
   const material =
     instruction && target.currentImage
       ? [
-          { value: target.currentImage },
-          ...target.material.filter((ref) => ref.value !== target.currentImage),
+          { role: "identity_ref" as const, value: target.currentImage },
+          ...target.material.filter(
+            (ref) => !(ref.role === "identity_ref" && ref.value === target.currentImage),
+          ),
         ]
       : target.material;
   const dedupedMaterial = material.filter(
-    (ref, index, refs) => refs.findIndex((candidate) => candidate.value === ref.value) === index,
+    (ref, index, refs) =>
+      refs.findIndex(
+        (candidate) => candidate.role === ref.role && candidate.value === ref.value,
+      ) === index,
   );
 
   return GenerationIntentSchema.parse({
@@ -110,11 +117,7 @@ export function compileImageGenerationIntent(
     content: { text, negative: envelope.negativeStyle ?? "" },
     aspect: envelope.aspect,
     resolution: envelope.resolution,
-    material: dedupedMaterial.map((ref) => ({
-      role: "identity_ref",
-      value: ref.value,
-      ...(ref.label ? { label: ref.label } : {}),
-    })),
+    material: dedupedMaterial,
   });
 }
 
@@ -159,7 +162,7 @@ function imageIntentTarget(
   prompt: string;
   aspect: string | null;
   resolution: string | null;
-  material: { value: string; label?: string }[];
+  material: IntentMaterial[];
   currentImage: string | null;
 } {
   switch (kind) {
@@ -200,7 +203,9 @@ function imageIntentTarget(
         prompt: normalizeVisualAssetPromptCanvas(row.prompt),
         aspect: assetSheetAspectForType(base?.type ?? "character"),
         resolution: null,
-        material: baseReference ? [{ value: baseReference, label: base?.name }] : [],
+        material: baseReference
+          ? [{ role: "identity_ref", value: baseReference, label: base?.name }]
+          : [],
         currentImage: row.generatedImagePath ?? baseReference,
       };
     }
@@ -220,7 +225,7 @@ function imageIntentTarget(
         }).prompt,
         aspect: projectVideoRatio(db, row.projectId),
         resolution: null,
-        material: refs.material,
+        material: resolveStoryboardContinuityMaterial(db, { projectId, storyboardId: id }),
         currentImage: row.imagePath,
       };
     }
@@ -236,7 +241,7 @@ function imageIntentTarget(
         prompt: row.prompt,
         aspect: row.aspectRatio,
         resolution: row.quality,
-        material: references.map((value) => ({ value })),
+        material: references.map((value) => ({ role: "identity_ref", value })),
         currentImage: row.resultImagePath,
       };
     }
@@ -271,7 +276,7 @@ function storyboardReferenceMaterial(
   db: MarkArtLandDb,
   projectId: string,
   storyboardId: string,
-): { refs: StoryboardAssetRef[]; material: { value: string; label?: string }[] } {
+): { refs: StoryboardAssetRef[]; material: IntentMaterial[] } {
   const links = db
     .select()
     .from(storyboardAssets)
@@ -284,7 +289,7 @@ function storyboardReferenceMaterial(
     .orderBy(asc(storyboardAssets.order))
     .all();
   const refs: StoryboardAssetRef[] = [];
-  const material: { value: string; label?: string }[] = [];
+  const material: IntentMaterial[] = [];
   for (const link of links) {
     if (link.assetKind === "derived_asset") {
       const row = db
@@ -298,7 +303,7 @@ function storyboardReferenceMaterial(
         .get();
       const path = row?.generated ?? row?.reference;
       refs.push({ assetId: link.assetId, assetKind: "derived_asset", order: link.order });
-      if (path) material.push({ value: path, label: row?.name });
+      if (path) material.push({ role: "identity_ref", value: path, label: row?.name });
     } else {
       const row = db
         .select({
@@ -311,7 +316,7 @@ function storyboardReferenceMaterial(
         .get();
       const path = row?.generated ?? row?.reference;
       refs.push({ assetId: link.assetId, assetKind: "asset", order: link.order });
-      if (path) material.push({ value: path, label: row?.name });
+      if (path) material.push({ role: "identity_ref", value: path, label: row?.name });
     }
   }
   return { refs, material };

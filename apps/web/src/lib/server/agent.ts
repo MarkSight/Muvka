@@ -82,6 +82,7 @@ import { createApprovalContext } from "./approvalHost";
 import { auditOwner } from "./audit/auditOwner";
 import { auditedStateAccess } from "./audit/auditTurn";
 import { serverContext } from "./context";
+import { admitEpisodeContinuity } from "./continuityAdmission";
 import {
   createAsset,
   deleteAssets,
@@ -509,7 +510,7 @@ function deleteChapterRows(db: Db, projectId: string, ids: string[]): number {
 }
 
 /** Db-backed project state access — the agent's window onto structured state. */
-function stateAccess(projectId: string): ProjectStateAccess {
+export function stateAccess(projectId: string): ProjectStateAccess {
   const { db, taskCenter } = serverContext();
   return {
     async read(kind, query) {
@@ -2096,6 +2097,37 @@ function stateAccess(projectId: string): ProjectStateAccess {
           state: result.task.state,
           reused: result.reused,
         });
+      }
+      if (type === "video_generation" && relatedObject?.kind === "video_track") {
+        const track = db
+          .select({
+            scriptEpisodeId: videoTracks.scriptEpisodeId,
+            legacyScriptEpisodeId: storyboards.scriptEpisodeId,
+          })
+          .from(videoTracks)
+          .leftJoin(
+            storyboards,
+            and(
+              eq(storyboards.projectId, videoTracks.projectId),
+              eq(storyboards.id, videoTracks.storyboardId),
+            ),
+          )
+          .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, relatedObject.id)))
+          .get();
+        const episodeId = track?.scriptEpisodeId ?? track?.legacyScriptEpisodeId;
+        if (!episodeId) return { error: "continuity_unavailable" };
+        const admission = admitEpisodeContinuity(db, {
+          projectId,
+          episodeId,
+          confirmed: payload.confirmed === true,
+        });
+        if (!admission.ok) return { error: admission.code };
+        if (admission.value.decision !== "ready") {
+          return {
+            error: admission.value.errorCode,
+            admission: admission.value,
+          };
+        }
       }
       const explicitModel = (input.model as string | null) ?? null;
       const workflowBinding = resolveProjectTaskBinding(db, projectId, {

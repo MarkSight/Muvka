@@ -1,6 +1,11 @@
 # Changelog
 
-<<<<<<< HEAD
+## 2026-08-14
+
+### Improved
+
+- 完成分镜视频连贯性本地闭环：episode 策略与角色绑定统一进入 resolver/audit，Production、Agent、轨道生成与宣发批次共享准入规则，成功视频以 EOF-safe 原子末帧和 source fingerprint 续接后镜；外部已取消任务保持 `CANCELLED`，仅复用其已交付的逐镜、检查点、role 与转场基线。
+
 ## 2026-08-13
 
 ### New
@@ -35,6 +40,7 @@
 
 ### Improved
 
+- 纠正分镜视频连贯性目标的实施设计与任务图：按真实 shared 导出、Drizzle 迁移、数据对象 owner、三入口 admission、EOF-safe 媒体落盘、Production 页面接线和三语错误消费者重新划分 owner，增加视频质量 REQUIRED 前置的显式协调阻断，并把行为验证集中到目标末端。
 - 补齐旧数据库 baseline 表兼容、任务取消后的章节失败态、流订阅快照竞态、客户端幽灵流清理、端点租约边界和关系替换事务语义，并为对应 owner 增加回归覆盖。
 - 参考技能导入改为隔离 staging 与失败逆序恢复；任务租约 schema 通过幂等兼容迁移补齐，不修改既有 baseline。
 - 建立本次审计的设计、任务与修复复盘记录；根门禁受本地缓存日志权限与历史运行日志残留影响的范围已单独记录。

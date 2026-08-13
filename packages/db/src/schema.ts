@@ -1,4 +1,6 @@
 import type {
+  ContinuityEnforcement,
+  ContinuityPolicy,
   CreativeObjectCapability,
   ScenarioCapabilityBinding,
   ScenarioObjectGraph,
@@ -262,6 +264,15 @@ export const scriptEpisodes = sqliteTable(
     /** asset extraction lifecycle for this episode */
     extractState: text("extract_state").notNull().default("idle"),
     errorReason: text("error_reason"),
+    /** Missing legacy values normalize to manual at the schema boundary. */
+    continuityPolicy: text("continuity_policy")
+      .notNull()
+      .$type<ContinuityPolicy>()
+      .default("manual"),
+    continuityEnforcement: text("continuity_enforcement")
+      .notNull()
+      .$type<ContinuityEnforcement>()
+      .default("off"),
     version: integer("version").notNull().default(0),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
@@ -269,6 +280,34 @@ export const scriptEpisodes = sqliteTable(
   (t) => [
     index("script_episodes_project_idx").on(t.projectId),
     index("script_episodes_ep_idx").on(t.projectId, t.episode),
+  ],
+);
+
+/**
+ * One episode-level override per base character. The bound target is
+ * polymorphic because it may point to either assets or derived_assets;
+ * the continuity write owner validates project and target consistency.
+ */
+export const episodeCharacterBindings = sqliteTable(
+  "episode_character_bindings",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    scriptEpisodeId: text("script_episode_id")
+      .notNull()
+      .references(() => scriptEpisodes.id),
+    characterAssetId: text("character_asset_id")
+      .notNull()
+      .references(() => assets.id),
+    boundAssetKind: text("bound_asset_kind").notNull().default("asset"),
+    boundAssetId: text("bound_asset_id").notNull(),
+  },
+  (t) => [
+    uniqueIndex("ecb_episode_character_unique").on(t.scriptEpisodeId, t.characterAssetId),
+    index("ecb_project_idx").on(t.projectId),
+    index("ecb_character_idx").on(t.characterAssetId),
+    index("ecb_bound_target_idx").on(t.boundAssetKind, t.boundAssetId),
+    check("ecb_bound_asset_kind_check", sql`${t.boundAssetKind} IN ('asset','derived_asset')`),
   ],
 );
 

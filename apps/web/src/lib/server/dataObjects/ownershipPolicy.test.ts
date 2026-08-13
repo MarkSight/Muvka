@@ -65,6 +65,21 @@ function findUnauthorizedWriters(writers: DirectWriter[]): DirectWriter[] {
 }
 
 describe("data object ownership policy", () => {
+  it("continuity 绑定表只有一个 command/query owner", () => {
+    const continuityOwners = DATA_OBJECT_OWNERSHIP.filter((ownership) =>
+      ownership.tables.includes("episodeCharacterBindings"),
+    );
+
+    expect(continuityOwners).toHaveLength(1);
+    expect(continuityOwners[0]).toMatchObject({
+      aggregate: "continuity",
+      commandOwner: "apps/web/src/lib/server/dataObjects/continuityCommands.ts",
+      queryOwner: "apps/web/src/lib/server/dataObjects/continuityCommands.ts",
+      writePolicy: "owner_only",
+      temporaryDirectWriters: [],
+    });
+  });
+
   it("accounts for every current direct writer", () => {
     expect(findUnauthorizedWriters(scanDirectWriters())).toEqual([]);
   });

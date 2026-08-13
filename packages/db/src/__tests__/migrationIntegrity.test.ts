@@ -5,12 +5,14 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { afterEach, describe, expect, it } from "vitest";
 import { createDb, ensureSecuritySchema, projects, runMigrations } from "../index.js";
 
 /**
@@ -23,6 +25,7 @@ import { createDb, ensureSecuritySchema, projects, runMigrations } from "../inde
  * `drizzle-kit generate` 手滑再长出孤儿/重复迁移时 CI 立刻报红。
  */
 const drizzleDir = fileURLToPath(new URL("../../drizzle", import.meta.url));
+const temporaryFolders: string[] = [];
 
 interface Journal {
   entries: { idx: number; tag: string; when: number }[];
@@ -31,6 +34,30 @@ interface Journal {
 function loadJournal(): Journal {
   return JSON.parse(readFileSync(`${drizzleDir}/meta/_journal.json`, "utf8"));
 }
+
+function migrationsBefore(tagSuffix: string): string {
+  const folder = mkdtempSync(join(tmpdir(), "markartland-migration-fixture-"));
+  temporaryFolders.push(folder);
+  mkdirSync(join(folder, "meta"));
+  const journal = loadJournal();
+  const target = journal.entries.find((entry) => entry.tag.endsWith(tagSuffix));
+  if (!target) throw new Error(`Migration ending in ${tagSuffix} is missing from the journal`);
+  const entries = journal.entries.filter((entry) => entry.idx < target.idx);
+  for (const entry of entries) {
+    copyFileSync(join(drizzleDir, `${entry.tag}.sql`), join(folder, `${entry.tag}.sql`));
+  }
+  writeFileSync(
+    join(folder, "meta", "_journal.json"),
+    JSON.stringify({ version: "7", dialect: "sqlite", entries }),
+  );
+  return folder;
+}
+
+afterEach(() => {
+  for (const folder of temporaryFolders.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
 
 describe("migration integrity", () => {
   const journal = loadJournal();
@@ -55,19 +82,16 @@ describe("migration integrity", () => {
     expect(new Set(prefixes).size).toBe(prefixes.length);
   });
 
-  it("压平后只有一个 baseline，并登记 promo、镜头控制与资产柜迁移", () => {
-    expect(sqlFiles).toHaveLength(4);
-    expect(sqlFiles).toContain("0000_baseline.sql");
-    expect(sqlFiles).toContain("0001_promo_pipeline.sql");
-    expect(sqlFiles.some((file) => file.startsWith("0002_") && file.endsWith(".sql"))).toBe(true);
-    expect(sqlFiles.some((file) => file.startsWith("0003_") && file.endsWith(".sql"))).toBe(true);
-    expect(journal.entries).toHaveLength(4);
-    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3]);
+  it("压平后只有一个 baseline，并按序登记 promo、镜头控制、资产柜与 continuity 迁移", () => {
+    expect(sqlFiles).toHaveLength(5);
+    expect(journal.entries).toHaveLength(5);
+    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
       "0001_promo_pipeline",
       journal.entries[2]!.tag,
       journal.entries[3]!.tag,
+      "0004_continuity",
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);
@@ -132,20 +156,7 @@ describe("migration integrity", () => {
 
   it("旧 video_tracks 行升级后保留既有字段值，新增字段仍为空回退", () => {
     const db = createDb(":memory:");
-    const baselineOnly = mkdtempSync(join(tmpdir(), "markartland-baseline-"));
-    mkdirSync(join(baselineOnly, "meta"));
-    copyFileSync(`${drizzleDir}/0000_baseline.sql`, join(baselineOnly, "0000_baseline.sql"));
-    copyFileSync(
-      `${drizzleDir}/meta/0000_snapshot.json`,
-      join(baselineOnly, "meta", "0000_snapshot.json"),
-    );
-    const baselineEntry = journal.entries[0]!;
-    writeFileSync(
-      join(baselineOnly, "meta", "_journal.json"),
-      JSON.stringify({ version: "7", dialect: "sqlite", entries: [baselineEntry] }),
-    );
-
-    runMigrations(db, baselineOnly);
+    migrate(db, { migrationsFolder: migrationsBefore("_continuity") });
     db.$client
       .prepare(
         "INSERT INTO video_tracks (id, project_id, ord, prompt, reference_asset_ids, duration_sec, state, audio_asset_ids, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

@@ -1,12 +1,13 @@
 import { serverContext } from "@/lib/server/context";
+import { admitEpisodeContinuity } from "@/lib/server/continuityAdmission";
 import { transitionTrackGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
-import { videoTracks } from "@markartland/db";
-import { newId } from "@markartland/shared";
+import { storyboards, videoTracks } from "@markartland/db";
+import { type ContinuityAdmissionResult, newId } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -14,6 +15,7 @@ import { z } from "zod";
 const Body = z.object({
   trackIds: z.array(z.string()).min(1),
   model: z.string().nullable().default(null),
+  confirmed: z.boolean().optional().default(false),
 });
 
 /** Single or batch video generation — one task per track. */
@@ -28,8 +30,21 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const { db, taskCenter } = serverContext();
   const defaultModel = defaultModelRefForKind(db, projectId, "video");
   const rows = db
-    .select({ id: videoTracks.id, order: videoTracks.order, model: videoTracks.model })
+    .select({
+      id: videoTracks.id,
+      order: videoTracks.order,
+      model: videoTracks.model,
+      scriptEpisodeId: videoTracks.scriptEpisodeId,
+      legacyScriptEpisodeId: storyboards.scriptEpisodeId,
+    })
     .from(videoTracks)
+    .leftJoin(
+      storyboards,
+      and(
+        eq(storyboards.projectId, videoTracks.projectId),
+        eq(storyboards.id, videoTracks.storyboardId),
+      ),
+    )
     .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.id, parsed.data.trackIds)))
     .all();
 
@@ -40,6 +55,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   }
 
   const submission = emptyTaskSubmission();
+  const failures: Array<{
+    trackId: string;
+    code: string;
+    message: string;
+    admission?: ContinuityAdmissionResult;
+  }> = [];
   assertTaskEntrypoint("video_generation", "page_route");
   // Batch-invariant: every selected track resolves the same node. Resolving it
   // per row would repeat two scenario reads and one audit event per track.
@@ -48,7 +69,41 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     relatedObjectKind: "video_track",
     providerKind: "video",
   });
+  const admissionByEpisode = new Map<string, ReturnType<typeof admitEpisodeContinuity>>();
   for (const row of rows) {
+    const episodeId = row.scriptEpisodeId ?? row.legacyScriptEpisodeId;
+    if (!episodeId) {
+      failures.push({
+        trackId: row.id,
+        code: "continuity_unavailable",
+        message: "continuity_unavailable",
+      });
+      continue;
+    }
+
+    let admission = admissionByEpisode.get(episodeId);
+    if (!admission) {
+      admission = admitEpisodeContinuity(db, {
+        projectId,
+        episodeId,
+        confirmed: parsed.data.confirmed,
+      });
+      admissionByEpisode.set(episodeId, admission);
+    }
+    if (!admission.ok) {
+      failures.push({ trackId: row.id, code: admission.code, message: admission.message });
+      continue;
+    }
+    if (admission.value.decision !== "ready") {
+      failures.push({
+        trackId: row.id,
+        code: admission.value.errorCode,
+        message: admission.value.errorCode,
+        admission: admission.value,
+      });
+      continue;
+    }
+
     const result = taskCenter.createOrReuseActive({
       projectId,
       type: "video_generation",
@@ -68,5 +123,5 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     addTaskSubmission(submission, result);
   }
 
-  return NextResponse.json(submission);
+  return NextResponse.json({ ...submission, failures });
 }
