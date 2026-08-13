@@ -3677,8 +3677,8 @@ describe("regression: 技能注入生命周期不稳定（20260701-提示词与�
 
     const skillInstructionsAcrossTurns = session.history.filter(
       (message) =>
-        message.content.includes("SKELETON INSTRUCTIONS") ||
-        message.content.includes("DIRECTOR PLAN INSTRUCTIONS"),
+        agentMessageText(message.content).includes("SKELETON INSTRUCTIONS") ||
+        agentMessageText(message.content).includes("DIRECTOR PLAN INSTRUCTIONS"),
     );
     expect(skillInstructionsAcrossTurns).toHaveLength(1);
     const lastAssistant = session.history[session.history.length - 1];
