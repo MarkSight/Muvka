@@ -23,6 +23,8 @@ import { TrackReferenceMentionChips } from "@/components/TrackReferenceMentionCh
 import { ChannelVariantMatrix } from "@/components/ad/ChannelVariantMatrix";
 import { DeliveryChecklist } from "@/components/ad/DeliveryChecklist";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
+import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
+import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
 import { api } from "@/lib/api";
 import {
   isStreaming,
@@ -137,6 +139,7 @@ export default function ProductionPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [episodeId, setEpisodeId] = useState<string | null>(null);
   const [active, setActive] = useState("asset_list");
+  const { confirm, dialog: revisionConfirmDialog } = useConfirm();
   useAgentSurfaceOverrides(
     useMemo(
       () => ({
@@ -298,6 +301,37 @@ export default function ProductionPage() {
           )}
           {active === "channel_variants" && <ChannelVariantMatrix projectId={projectId} />}
           {active === "delivery" && <DeliveryChecklist projectId={projectId} />}
+          <EpisodeRevisionHistory
+            projectId={projectId}
+            episodeId={episodeId}
+            labels={{
+              title: t.episodeRevisionHistory,
+              retention: (limit) => t.episodeRevisionRetention.replace("{limit}", String(limit)),
+              savePointName: t.episodeRevisionSavePointName,
+              createSavePoint: t.episodeRevisionCreateSavePoint,
+              loading: t.loading,
+              loadFailed: t.episodeRevisionLoadFailed,
+              automaticSnapshot: (version) =>
+                t.episodeRevisionAutomaticSnapshot.replace("{version}", String(version)),
+              restore: t.restore,
+              diffSummary: (changed, opaque) =>
+                t.episodeRevisionDiffSummary
+                  .replace("{changed}", String(changed))
+                  .replace("{opaque}", String(opaque)),
+              restoreFailed: t.episodeRevisionRestoreFailed,
+              nextPage: t.nextPage,
+              previousPage: t.previousPage,
+            }}
+            onConfirmRestore={() =>
+              confirm({
+                title: t.episodeRevisionRestoreTitle,
+                message: t.episodeRevisionRestoreConfirm,
+                confirmLabel: t.restore,
+                destructive: true,
+              })
+            }
+          />
+          {revisionConfirmDialog}
         </>
       )}
     </div>
@@ -1172,35 +1206,43 @@ function EpisodeStoryboardTable({
                         )}
                       </td>
                       <td className="px-2 py-2">
-                        <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
-                          <button
-                            type="button"
-                            className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
-                            disabled={promptState.disabled}
-                            onClick={() => runPrompt(row)}
-                          >
-                            {promptState.busy && <Loader2 size={12} className="animate-spin" />}
-                            {promptState.label}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
-                            disabled={imageState.disabled}
-                            onClick={() => runImages([row.id])}
-                          >
-                            {imageState.busy && <Loader2 size={12} className="animate-spin" />}
-                            {imageState.label}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
-                            disabled={audioState.disabled}
-                            title={row.subtitle?.trim() ? undefined : t.empty}
-                            onClick={() => runAudio([row.id])}
-                          >
-                            {audioState.busy && <Loader2 size={12} className="animate-spin" />}
-                            {audioState.label}
-                          </button>
+                        <div className="space-y-2">
+                          <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              disabled={promptState.disabled}
+                              onClick={() => runPrompt(row)}
+                            >
+                              {promptState.busy && <Loader2 size={12} className="animate-spin" />}
+                              {promptState.label}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              disabled={imageState.disabled}
+                              onClick={() => runImages([row.id])}
+                            >
+                              {imageState.busy && <Loader2 size={12} className="animate-spin" />}
+                              {imageState.label}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              disabled={audioState.disabled}
+                              title={row.subtitle?.trim() ? undefined : t.empty}
+                              onClick={() => runAudio([row.id])}
+                            >
+                              {audioState.busy && <Loader2 size={12} className="animate-spin" />}
+                              {audioState.label}
+                            </button>
+                          </div>
+                          <ReviewAnnotations
+                            projectId={projectId}
+                            targetKind="storyboard"
+                            targetId={row.id}
+                            labels={reviewAnnotationLabels(t)}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -1642,6 +1684,12 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     />
                   </div>
                 )}
+                <ReviewAnnotations
+                  projectId={projectId}
+                  targetKind="video_track"
+                  targetId={track.id}
+                  labels={reviewAnnotationLabels(t)}
+                />
               </div>
             </div>
           );
@@ -1660,6 +1708,22 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
 }
 
 /* ── shared bits ────────────────────────────────────────────────────────── */
+
+function reviewAnnotationLabels(t: Dict) {
+  return {
+    title: t.reviewAnnotations,
+    loading: t.reviewAnnotationsLoading,
+    loadFailed: t.reviewAnnotationsLoadFailed,
+    empty: t.reviewAnnotationsEmpty,
+    placeholder: t.reviewAnnotationsPlaceholder,
+    inputLabel: t.reviewAnnotationsInputLabel,
+    add: t.reviewAnnotationsAdd,
+    resolve: t.reviewAnnotationsResolve,
+    reopen: t.reviewAnnotationsReopen,
+    saveFailed: t.reviewAnnotationsSaveFailed,
+    statusFailed: t.reviewAnnotationsStatusFailed,
+  };
+}
 
 function VideoTrackBatchToolbar({
   count,

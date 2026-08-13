@@ -20,6 +20,8 @@ export const ProjectChangeDomain = z.enum([
   "creative_memory",
   "tasks",
   "agent_history",
+  "episode_revision",
+  "review_annotations",
 ]);
 export type ProjectChangeDomain = z.infer<typeof ProjectChangeDomain>;
 
