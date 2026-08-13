@@ -13,6 +13,7 @@ import {
   directorStyles,
   episodeOutlines,
   episodeProductionWorkspaces,
+  episodeRevisionHeads,
   imageFlows,
   materializeForProvider,
   mediaCandidates,
@@ -22,6 +23,7 @@ import {
   productionWorkspaces,
   projects,
   promoBatchRuns,
+  reviewAnnotations,
   scriptEpisodeAssets,
   scriptEpisodes,
   scriptWorkspaces,
@@ -235,6 +237,8 @@ function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
     .where(eq(episodeProductionWorkspaces.projectId, projectId))
     .run();
   db.delete(productionWorkspaces).where(eq(productionWorkspaces.projectId, projectId)).run();
+  db.delete(reviewAnnotations).where(eq(reviewAnnotations.projectId, projectId)).run();
+  db.delete(episodeRevisionHeads).where(eq(episodeRevisionHeads.projectId, projectId)).run();
   db.delete(scriptEpisodes).where(eq(scriptEpisodes.projectId, projectId)).run();
   db.delete(scriptWorkspaces).where(eq(scriptWorkspaces.projectId, projectId)).run();
   db.delete(episodeOutlines).where(eq(episodeOutlines.projectId, projectId)).run();

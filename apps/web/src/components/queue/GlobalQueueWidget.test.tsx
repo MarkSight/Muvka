@@ -1,0 +1,78 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import {
+  type QueueTask,
+  QueueTaskCard,
+  formatTaskDuration,
+  getTaskNavigationPath,
+} from "./QueueTaskCard";
+
+function task(overrides: Partial<QueueTask> = {}): QueueTask {
+  return {
+    id: "task-1",
+    projectId: "project-1",
+    type: "video_generation",
+    relatedObject: { kind: "video_track", id: "track-1" },
+    model: "model",
+    description: "Generate video",
+    state: "running",
+    startTime: 1_000,
+    endTime: null,
+    failureReason: null,
+    retryCount: 0,
+    createdAt: 1_000,
+    thumbnailPath: null,
+    ...overrides,
+  };
+}
+
+describe("GlobalQueueWidget queue card contract", () => {
+  it("formats seconds, minutes, and hours from real task timestamps", () => {
+    expect(formatTaskDuration({ startTime: 1_000, endTime: 5_000 }, 9_000)).toBe("4s");
+    expect(formatTaskDuration({ startTime: 0, endTime: 61_000 }, 9_000)).toBe("1m 1s");
+    expect(formatTaskDuration({ startTime: 0, endTime: 3_661_000 }, 9_000)).toBe("1h 1m 1s");
+  });
+
+  it("navigates only to known project-local destinations", () => {
+    expect(getTaskNavigationPath(task())).toBe("/p/project-1/production");
+    expect(getTaskNavigationPath(task({ relatedObject: { kind: "asset", id: "asset-1" } }))).toBe(
+      "/p/project-1/assets",
+    );
+    expect(getTaskNavigationPath(task({ relatedObject: { kind: "unknown", id: "x" } }))).toBeNull();
+  });
+
+  it("renders an active card with the real state and cancel action", () => {
+    const html = renderToStaticMarkup(
+      <QueueTaskCard task={task()} onCancel={() => undefined} onNavigate={() => undefined} />,
+    );
+    expect(html).toContain("Generate video");
+    expect(html).toContain("Running");
+    expect(html).toContain("Cancel");
+    expect(html).toContain("View");
+  });
+
+  it("renders a failed card with retry action and failure detail", () => {
+    const html = renderToStaticMarkup(
+      <QueueTaskCard
+        task={task({ state: "failed", failureReason: "provider failed" })}
+        onRetry={() => undefined}
+      />,
+    );
+    expect(html).toContain("Failed");
+    expect(html).toContain("provider failed");
+    expect(html).toContain("Retry");
+  });
+
+  it("uses a thumbnail when one is available", () => {
+    const html = renderToStaticMarkup(
+      <QueueTaskCard task={task({ thumbnailPath: "/media/thumbnail.png" })} />,
+    );
+    expect(html).toContain('src="/media/thumbnail.png"');
+  });
+
+  it("falls back to an icon when a thumbnail is unavailable", () => {
+    const html = renderToStaticMarkup(<QueueTaskCard task={task({ thumbnailPath: null })} />);
+    expect(html).not.toContain("<img");
+  });
+});

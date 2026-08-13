@@ -1,21 +1,26 @@
 "use client";
 
+import { useConfirm } from "@/components/ConfirmDialog";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
+import { useBatchActionSummary } from "@/components/queue/BatchActionSummary";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
+import { useSelection } from "@/lib/client/selection";
 import {
   formatTaskStreamItem,
   isTaskUnfinished,
   taskLiveStreamKey,
 } from "@/lib/client/taskStreamPreview";
 import { useI18n } from "@/lib/i18n/provider";
+import type { TaskType } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Square } from "lucide-react";
 import { useParams } from "next/navigation";
-import { Fragment } from "react";
+import { Fragment, useMemo, useState } from "react";
 
 interface TaskRow {
   id: string;
@@ -28,6 +33,8 @@ interface TaskRow {
   retryCount: number;
   createdAt: number;
   relatedObject: { kind: string; id: string } | null;
+  thumbnailPath?: string | null;
+  endTime: number | null;
 }
 
 export default function TasksPage() {
@@ -63,6 +70,10 @@ export default function TasksPage() {
   });
 
   const hasUnfinished = tasks.data?.tasks.some(isUnfinished) ?? false;
+  const failedTasks = useMemo(
+    () => tasks.data?.tasks.filter((task) => task.state === "failed") ?? [],
+    [tasks.data?.tasks],
+  );
 
   return (
     <div className="space-y-4">
@@ -85,6 +96,7 @@ export default function TasksPage() {
         )}
       </div>
       <div className="panel overflow-x-auto">
+        <FailedBatchActions projectId={projectId} tasks={failedTasks} />
         <table className="w-full min-w-[760px] text-left text-xs">
           <thead className="text-zinc-500">
             <tr>
@@ -160,14 +172,97 @@ export default function TasksPage() {
             ))}
             {!tasks.isLoading && tasks.data?.tasks.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-zinc-500">
-                  {t.empty}
+                <td colSpan={6} className="p-3">
+                  <EmptyState
+                    spec={{
+                      variant: "action",
+                      iconKey: "plus",
+                      titleKey: "workflowEmptyTasksTitle",
+                      bodyKey: "workflowEmptyTasksBody",
+                      primaryCta: {
+                        labelKey: "workflowEmptyTasksCta",
+                        href: `/p/${projectId}/production`,
+                      },
+                    }}
+                  />
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+function FailedBatchActions({ projectId, tasks }: { projectId: string; tasks: TaskRow[] }) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const selection = useSelection(tasks.map((task) => task.id));
+  const taskType = (tasks[0]?.type ?? "export") as TaskType;
+  const summary = useBatchActionSummary(projectId, taskType, selection.selected.size);
+  const { confirm, dialog } = useConfirm();
+  const selectedIds = tasks
+    .filter((task) => selection.selected.has(task.id))
+    .map((task) => task.id);
+  const [busy, setBusy] = useState(false);
+
+  if (tasks.length === 0) return null;
+
+  const retrySelected = async () => {
+    if (selectedIds.length === 0) return;
+    const approved = await confirm({
+      title: t.queueRetrySelected,
+      message: summary.message,
+      confirmLabel: t.queueRetrySelected,
+    });
+    if (!approved) return;
+    setBusy(true);
+    try {
+      await api(`/api/projects/${projectId}/tasks`, {
+        method: "POST",
+        json: { action: "retry_batch", taskIds: selectedIds },
+      });
+      await invalidateTasksQuery(queryClient, projectId);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-b border-edge px-3 py-2 text-xs">
+      <label className="inline-flex items-center gap-2 text-zinc-300">
+        <input
+          type="checkbox"
+          checked={selection.selected.size === tasks.length}
+          onChange={() =>
+            selection.selected.size === tasks.length
+              ? selection.clear()
+              : selection.replaceAll(tasks.map((task) => task.id))
+          }
+        />
+        {t.queueTabFailed} ({tasks.length})
+      </label>
+      <button
+        type="button"
+        className="btn-ghost px-2 py-1"
+        disabled={busy || selectedIds.length === 0}
+        onClick={() => void retrySelected()}
+      >
+        {t.queueRetrySelected}
+      </button>
+      <span className="text-zinc-500">{summary.loading ? t.loading : ""}</span>
+      {tasks.map((task) => (
+        <label key={task.id} className="inline-flex items-center gap-1 text-zinc-500">
+          <input
+            type="checkbox"
+            checked={selection.selected.has(task.id)}
+            onChange={() => selection.toggle(task.id)}
+          />
+          {task.type}
+        </label>
+      ))}
+      {dialog}
     </div>
   );
 }

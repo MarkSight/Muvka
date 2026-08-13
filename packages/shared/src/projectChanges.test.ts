@@ -48,7 +48,7 @@ describe("project change contract", () => {
     expect(collectProjectChanges({ changes: [change, change] })).toEqual([change]);
   });
 
-  it("accepts novel and planning domains used by agent state operations", () => {
+  it("accepts novel, planning, and revision review domains used by state operations", () => {
     expect(
       collectProjectChanges({
         changes: [
@@ -60,8 +60,10 @@ describe("project change contract", () => {
           projectChange("worldbuilding", { projectId: "p1" }),
           projectChange("episode_outlines", { projectId: "p1" }),
           projectChange("creative_memory", { projectId: "p1" }),
+          projectChange("episode_revision", { projectId: "p1", scriptEpisodeId: "ep1" }),
+          projectChange("review_annotations", { projectId: "p1", objectId: "ann_1" }),
         ],
       }),
-    ).toHaveLength(8);
+    ).toHaveLength(10);
   });
 });

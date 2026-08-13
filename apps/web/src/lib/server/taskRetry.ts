@@ -37,6 +37,40 @@ export function retryTaskWithCurrentModel(
   return taskCenter.retry(taskId);
 }
 
+export function retryFailedBatch(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  taskIds: string[],
+  projectId: string,
+): {
+  retried: TaskRow[];
+  skipped: { id: string; reason: "not_found" | "not_failed_at_retry_time" }[];
+} {
+  const retried: TaskRow[] = [];
+  const skipped: { id: string; reason: "not_found" | "not_failed_at_retry_time" }[] = [];
+
+  for (const id of taskIds) {
+    const task = taskCenter.get(id);
+    if (!task || task.projectId !== projectId) {
+      skipped.push({ id, reason: "not_found" });
+      continue;
+    }
+    if (task.state !== "failed") {
+      skipped.push({ id, reason: "not_failed_at_retry_time" });
+      continue;
+    }
+
+    const updated = retryTaskWithCurrentModel(db, taskCenter, id);
+    if (updated?.state === "pending") {
+      retried.push(updated);
+    } else {
+      skipped.push({ id, reason: "not_failed_at_retry_time" });
+    }
+  }
+
+  return { retried, skipped };
+}
+
 function taskModelKind(task: TaskRow) {
   if (task.type === "prompt_generation") {
     return task.relatedObject?.kind === "video_track" ? ("video" as const) : ("text" as const);

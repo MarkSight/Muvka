@@ -3,18 +3,25 @@
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
 import { ProjectChangeSubscriber } from "@/components/agent/ProjectChangeSubscriber";
+import { GlobalQueueWidget } from "@/components/queue/GlobalQueueWidget";
+import { ResumeRecapBanner } from "@/components/queue/ResumeRecapBanner";
 import { SettingsModal } from "@/components/settings/SettingsModal";
+import { CommandPalette } from "@/components/workflow/CommandPalette";
+import { ContinueBanner } from "@/components/workflow/ContinueBanner";
+import { WorkflowTodoPanel } from "@/components/workflow/WorkflowTodoPanel";
 import { api } from "@/lib/api";
 import { activitySnapshot, isActivityBusy, subscribeActivity } from "@/lib/client/activity";
+import { useDocumentBadge } from "@/lib/client/documentBadge";
 import { GenerationStreamProvider } from "@/lib/client/generationStream";
 import { projectStagePrimaryWarmupTarget, projectWarmupTargets } from "@/lib/client/projectWarmup";
+import { useTaskNotifications } from "@/lib/client/taskNotifications";
 import { LOCALES } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
 import { type Scenario, getScenario } from "@/lib/scenarios/registry";
 import { useTheme } from "@/lib/theme/provider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Home, Moon, Settings, Sun } from "lucide-react";
+import { Home, ListChecks, Moon, Search, Settings, Sun } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
@@ -33,7 +40,22 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   const router = useRouter();
   const queryClient = useQueryClient();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [todoOpen, setTodoOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const base = `/p/${params.projectId}`;
+  useTaskNotifications(params.projectId);
+  useDocumentBadge(params.projectId);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // Warm the destination page's primary query on hover/focus. prefetchQuery
   // respects staleTime, so a fresh cache is left untouched.
@@ -106,12 +128,31 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     <AgentSurfaceProvider projectId={params.projectId}>
       <GenerationStreamProvider projectId={params.projectId}>
         <ProjectChangeSubscriber projectId={params.projectId} />
+        <GlobalQueueWidget projectId={params.projectId} />
         <div className="flex h-screen overflow-hidden">
           <aside className="flex h-screen w-52 shrink-0 flex-col overflow-y-auto border-r border-edge bg-panel p-3">
             <Link href="/" className="mb-4 flex items-center gap-2 px-2 text-white">
               <Home size={16} />
               <span className="font-semibold">{t.appName}</span>
             </Link>
+            <div className="mb-3 space-y-1 border-b border-edge pb-3">
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
+                onClick={() => setTodoOpen((open) => !open)}
+              >
+                <ListChecks size={15} />
+                <span>{t.workflowTodoTitle}</span>
+              </button>
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
+                onClick={() => setPaletteOpen(true)}
+              >
+                <Search size={15} />
+                <span>{t.workflowCommandOpen}</span>
+              </button>
+            </div>
             <nav className="flex-1 space-y-1">
               {nav.map(({ id, href, label, icon: Icon }) => (
                 <Link
@@ -170,7 +211,14 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
 
             <ConnectionDots projectId={params.projectId} />
           </aside>
-          <main className="min-w-0 flex-1 overflow-y-auto p-6">{children}</main>
+          <main className="min-w-0 flex-1 overflow-y-auto p-6">
+            <ResumeRecapBanner projectId={params.projectId} />
+            <ContinueBanner projectId={params.projectId} entryStageId={scenario.entryStageId} />
+            {todoOpen && (
+              <WorkflowTodoPanel projectId={params.projectId} onClose={() => setTodoOpen(false)} />
+            )}
+            <div className="mt-4">{children}</div>
+          </main>
           {scenario.stages
             .filter((stage) => stage.panel)
             .some((stage) => pathname.startsWith(`${base}/${stage.id}`)) && (
@@ -180,6 +228,11 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
             projectId={params.projectId}
             open={settingsOpen}
             onClose={() => setSettingsOpen(false)}
+          />
+          <CommandPalette
+            projectId={params.projectId}
+            open={paletteOpen}
+            onOpenChange={setPaletteOpen}
           />
         </div>
       </GenerationStreamProvider>

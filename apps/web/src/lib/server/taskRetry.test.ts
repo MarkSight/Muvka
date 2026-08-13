@@ -10,7 +10,7 @@ import {
 } from "@markartland/db";
 import { TaskCenter } from "@markartland/tasks";
 import { describe, expect, it } from "vitest";
-import { retryTaskWithCurrentModel } from "./taskRetry";
+import { retryFailedBatch, retryTaskWithCurrentModel } from "./taskRetry";
 
 function makeDb() {
   const db = createDb(":memory:");
@@ -156,5 +156,65 @@ describe("retryTaskWithCurrentModel", () => {
     const retried = retryTaskWithCurrentModel(db, new TaskCenter(db), "tsk_1");
 
     expect(retried?.model).toBe("deepseek::deepseek-v4-flash");
+  });
+
+  it("retries only failed tasks in the project and is idempotent", () => {
+    const db = makeDb();
+    db.insert(tasks)
+      .values([
+        {
+          id: "tsk_failed",
+          projectId: "prj_1",
+          type: "export",
+          relatedObject: null,
+          state: "failed",
+          startTime: 1,
+          endTime: 2,
+          payload: {},
+          createdAt: 1,
+        },
+        {
+          id: "tsk_succeeded",
+          projectId: "prj_1",
+          type: "export",
+          relatedObject: null,
+          state: "succeeded",
+          startTime: 1,
+          endTime: 2,
+          payload: {},
+          createdAt: 1,
+        },
+        {
+          id: "tsk_other_project",
+          projectId: "prj_2",
+          type: "export",
+          relatedObject: null,
+          state: "failed",
+          startTime: 1,
+          endTime: 2,
+          payload: {},
+          createdAt: 1,
+        },
+      ])
+      .run();
+    const center = new TaskCenter(db);
+    const ids = ["tsk_failed", "tsk_succeeded", "tsk_other_project", "tsk_missing"];
+
+    const first = retryFailedBatch(db, center, ids, "prj_1");
+    expect(first.retried.map((task) => task.id)).toEqual(["tsk_failed"]);
+    expect(first.skipped).toEqual([
+      { id: "tsk_succeeded", reason: "not_failed_at_retry_time" },
+      { id: "tsk_other_project", reason: "not_found" },
+      { id: "tsk_missing", reason: "not_found" },
+    ]);
+
+    const second = retryFailedBatch(db, center, ids, "prj_1");
+    expect(second.retried).toEqual([]);
+    expect(second.skipped).toEqual([
+      { id: "tsk_failed", reason: "not_failed_at_retry_time" },
+      { id: "tsk_succeeded", reason: "not_failed_at_retry_time" },
+      { id: "tsk_other_project", reason: "not_found" },
+      { id: "tsk_missing", reason: "not_found" },
+    ]);
   });
 });

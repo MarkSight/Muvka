@@ -5,6 +5,7 @@ import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGen
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StreamingTextView } from "@/components/StreamingOutput";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import {
   type GenerationStreamSlice,
@@ -38,7 +39,13 @@ export interface EpisodeFull extends EpisodeSummary {
  * the selected one. Episodes usually arrive from the agent's <scriptItem>
  * output; manual creation/editing is for fixes and imports.
  */
-export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
+export function EpisodeScriptsPanel({
+  projectId,
+  onFocusEpisode,
+}: {
+  projectId: string;
+  onFocusEpisode?: (episodeId: string) => void;
+}) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -156,7 +163,15 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
       {episodes.isLoading ? (
         <LoadingPanel label={t.loading} className="min-h-32" />
       ) : rows.length === 0 && incoming.length === 0 ? (
-        <p className="text-sm text-zinc-500">{t.noEpisodes}</p>
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "workflowGuideEmptyActionTitle",
+            bodyKey: "noEpisodes",
+            primaryCta: { labelKey: "newEpisode", onClick: () => create.mutate() },
+          }}
+        />
       ) : (
         <div className="panel divide-y divide-edge">
           {rows.map((ep) => (
@@ -166,7 +181,10 @@ export function EpisodeScriptsPanel({ projectId }: { projectId: string }) {
               className={`flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-zinc-800/50 ${
                 selectedId === ep.id ? "bg-zinc-800/70" : ""
               }`}
-              onClick={() => setSelectedId(selectedId === ep.id ? null : ep.id)}
+              onClick={() => {
+                onFocusEpisode?.(ep.id);
+                setSelectedId(selectedId === ep.id ? null : ep.id);
+              }}
             >
               <span className="chip bg-zinc-800 text-zinc-400">EP{ep.episode}</span>
               <span className="flex-1 truncate text-zinc-200">{ep.name || t.empty}</span>

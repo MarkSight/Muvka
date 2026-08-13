@@ -4,6 +4,7 @@ import {
   createDb,
   projects,
   runMigrations,
+  scriptEpisodes,
   storyboardAssets,
   storyboards,
   users,
@@ -25,6 +26,17 @@ function makeDb() {
     .run();
   db.insert(projects)
     .values({ id: "prj_1", userId: "usr_1", name: "Project", createdAt: 1, updatedAt: 1 })
+    .run();
+  db.insert(scriptEpisodes)
+    .values({
+      id: "sep_1",
+      projectId: "prj_1",
+      episode: 1,
+      name: "Episode",
+      structured: {},
+      createdAt: 1,
+      updatedAt: 1,
+    })
     .run();
   return db;
 }

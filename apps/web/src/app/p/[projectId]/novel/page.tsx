@@ -4,6 +4,8 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
+import { EmptyState } from "@/components/workflow/EmptyState";
+import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
@@ -760,6 +762,7 @@ function ChaptersSheet({
   onChanged: () => void;
 }) {
   const { t } = useI18n();
+  const { setAnchor } = useWorkflowAnchor(projectId);
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
@@ -854,7 +857,17 @@ function ChaptersSheet({
     });
     return (
       <div className="panel space-y-3 p-6 text-center text-sm text-zinc-500">
-        <p>{canWrite ? t.noOutlineYet : t.empty}</p>
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "workflowGuideEmptyActionTitle",
+            bodyKey: canWrite ? "noOutlineYet" : "empty",
+            primaryCta: canWrite
+              ? { labelKey: "generateOutline", onClick: () => outline.mutate() }
+              : undefined,
+          }}
+        />
         {operationMessage && (
           <div className="rounded-md border border-red-500/40 bg-red-950/30 p-2 text-red-200">
             {operationMessage}
@@ -1028,7 +1041,10 @@ function ChaptersSheet({
                 <button
                   type="button"
                   className="flex-1 truncate text-left text-zinc-200 hover:text-white"
-                  onClick={() => setOpen(open === c.id ? null : c.id)}
+                  onClick={() => {
+                    setAnchor({ stageId: "novel", objectKind: "chapter", objectId: c.id });
+                    setOpen(open === c.id ? null : c.id);
+                  }}
                 >
                   {c.title}
                 </button>
