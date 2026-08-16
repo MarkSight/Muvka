@@ -142,11 +142,15 @@ test("reuses an existing production Web build even when sources change", async (
   const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-"));
   const appDir = join(rootDir, "apps", "web", "src");
   const buildDir = join(rootDir, "apps", "web", ".next");
+  const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
+  const runtimeBin = join(runtimeBinDir, "next");
   await mkdir(appDir, { recursive: true });
   await mkdir(buildDir, { recursive: true });
+  await mkdir(runtimeBinDir, { recursive: true });
   await writeFile(join(rootDir, "package.json"), '{"name":"runtime-build-test"}\n');
   await writeFile(join(appDir, "page.tsx"), "export default function Page() { return null; }\n");
   await writeFile(join(buildDir, "BUILD_ID"), "test-build\n");
+  await writeFile(runtimeBin, "#!/usr/bin/env node\n");
 
   assert.equal(hasRuntimeWebBuild({ rootDir }), true);
   await writeFile(
@@ -155,6 +159,21 @@ test("reuses an existing production Web build even when sources change", async (
   );
   assert.equal(hasRuntimeWebBuild({ rootDir }), true);
   assert.equal(hasRuntimeWebBuild({ rootDir: join(rootDir, "missing") }), false);
+});
+
+test("regression: does not reuse a production build when its Web runtime dependency is missing (20260816)", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-dependency-"));
+  const buildDir = join(rootDir, "apps", "web", ".next");
+  const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
+  const runtimeBin = join(runtimeBinDir, "next");
+  await mkdir(buildDir, { recursive: true });
+  await writeFile(join(buildDir, "BUILD_ID"), "test-build\n");
+
+  assert.equal(hasRuntimeWebBuild({ rootDir }), false);
+
+  await mkdir(runtimeBinDir, { recursive: true });
+  await writeFile(runtimeBin, "#!/usr/bin/env node\n");
+  assert.equal(hasRuntimeWebBuild({ rootDir }), true);
 });
 
 test("detects registry tarball network failures without treating lockfile errors as mirrors", () => {

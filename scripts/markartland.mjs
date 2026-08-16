@@ -206,13 +206,26 @@ function installSqlitePrebuild() {
 }
 
 export function hasRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
+  return hasRuntimeWebBuildMarker({ rootDir }) && hasRuntimeWebDependency({ rootDir });
+}
+
+function hasRuntimeWebBuildMarker({ rootDir = ROOT_DIR } = {}) {
   return existsSync(join(rootDir, "apps", "web", ".next", "BUILD_ID"));
+}
+
+function hasRuntimeWebDependency({ rootDir = ROOT_DIR } = {}) {
+  return existsSync(join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin", "next"));
 }
 
 function ensureRuntimeWebBuild() {
   if (hasRuntimeWebBuild()) {
     console.log("Reusing the existing production Web build.");
     return;
+  }
+  if (hasRuntimeWebBuildMarker()) {
+    throw new Error(
+      "Production Web build exists, but the Web runtime dependency is incomplete. Choose option 1 to repair dependencies.",
+    );
   }
   console.log("Production Web build is missing; building it once before startup.");
   pnpm(["--filter", "@markartland/web", "build"]);
@@ -364,6 +377,11 @@ function ensureDependencies() {
   if (!existsSync(resolve(ROOT_DIR, "node_modules"))) {
     throw new Error("Dependencies are missing. Choose option 1 first.");
   }
+  if (!hasRuntimeWebDependency()) {
+    throw new Error(
+      "Web runtime dependencies are incomplete. Choose option 1 to repair dependencies.",
+    );
+  }
 }
 
 function currentBranch() {
@@ -487,6 +505,17 @@ async function askReleaseTag() {
 function installWorkspace() {
   requireCommand("node", "Install Node.js 20 or newer.");
   pnpmWithRegistryFallback(["install", "--ignore-scripts"], { label: "Install dependencies" });
+  if (!hasRuntimeWebDependency()) {
+    console.log("Web runtime dependency is incomplete; forcing a dependency repair.");
+    pnpmWithRegistryFallback(["install", "--force", "--ignore-scripts"], {
+      label: "Repair incomplete dependencies",
+    });
+  }
+  if (!hasRuntimeWebDependency()) {
+    throw new Error(
+      "Web runtime dependency is still incomplete after repair. Check the pnpm store and retry option 1.",
+    );
+  }
   installSqlitePrebuild();
   pnpm(["--filter", "@markartland/db", "generate"]);
   pnpm(["build"]);
