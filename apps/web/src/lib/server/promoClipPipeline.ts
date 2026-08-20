@@ -1,7 +1,18 @@
 import type { MarkArtLandDb } from "@markartland/db";
-import { ClipBriefSchema } from "@markartland/shared";
+import { ClipBriefSchema, type CreativeTags } from "@markartland/shared";
 import type { CreateTaskResult, TaskCenter } from "@markartland/tasks";
 import { admitEpisodeContinuity } from "./continuityAdmission";
+import { type OperationContext, domainFailure } from "./dataObjects/contracts";
+import {
+  type DeliveryVariantComparison,
+  type PromoteVariantMemberInput,
+  addVariantMember,
+  createVariantGroup,
+  promoteVariantMember,
+  readVariantComparison,
+  regenerateVariantMember,
+} from "./dataObjects/variantGroupCommands";
+import { DeliveryGateAssertionError, assertProjectDeliveryGate } from "./deliveryGateAssertion";
 import { buildPromoHookSwapFfmpegArgs } from "./ffmpeg";
 import {
   type LocalEndpointKind,
@@ -629,6 +640,210 @@ export interface PromoHookSwapPlanItem {
   outputPath: string;
   tags: Readonly<Record<string, string>>;
   ffmpegArgs: string[];
+}
+
+const PROMO_DELIVERY_DIMENSIONS = new Set(["aspect", "aspect_ratio", "locale", "language"]);
+
+export interface PromoHookVariantLineageMember {
+  /** Must identify one hook in the shared-body swap state. */
+  hookId: string;
+  /** The one intentional experiment value; aspect and locale are never valid axes. */
+  axisValue: string;
+  creativeTags: CreativeTags;
+  taskId?: string | null;
+  gateRunId?: string | null;
+  outcome?: Record<string, unknown> | null;
+}
+
+export interface PromoHookVariantLineageScope {
+  db: MarkArtLandDb;
+  context: OperationContext;
+  batchId: string;
+  clipId: string;
+  /** Stable identity of the body reused by every hook. Its bytes stay in `hookSwap`. */
+  sharedBodyId: string;
+  hookSwap: PromoHookSwapState;
+  aspectRatio: PromoDeliveryAspect;
+  locale: PromoDeliveryLocale;
+}
+
+export interface CreatePromoHookVariantGroupInput extends PromoHookVariantLineageScope {
+  groupKey: string;
+  axis: string;
+  baseline: PromoHookVariantLineageMember;
+}
+
+export interface AddPromoHookVariantMemberInput extends PromoHookVariantLineageScope {
+  groupId: string;
+  member: PromoHookVariantLineageMember;
+}
+
+export interface RegeneratePromoHookVariantMemberInput extends AddPromoHookVariantMemberInput {
+  memberId: string;
+}
+
+function requiredPromoLineageText(value: string | null | undefined): string | null {
+  const normalized = value?.trim();
+  return normalized || null;
+}
+
+function isPromoDeliveryDimension(axis: string): boolean {
+  return PROMO_DELIVERY_DIMENSIONS.has(axis.trim().toLowerCase());
+}
+
+function promoHookVariantMemberInput(
+  scope: PromoHookVariantLineageScope,
+  member: PromoHookVariantLineageMember,
+) {
+  if (!(scope.hookSwap.bodyBytes instanceof Uint8Array) || scope.hookSwap.bodyBytes.length === 0) {
+    return null;
+  }
+  const hook = scope.hookSwap.hooks.find((candidate) => candidate.id === member.hookId);
+  if (!hook) return null;
+  const axisValue = requiredPromoLineageText(member.axisValue);
+  const batchId = requiredPromoLineageText(scope.batchId);
+  const clipId = requiredPromoLineageText(scope.clipId);
+  if (
+    !axisValue ||
+    !batchId ||
+    !clipId ||
+    member.creativeTags.hookVariantId !== hook.id ||
+    member.creativeTags.aspect !== scope.aspectRatio
+  ) {
+    return null;
+  }
+  return {
+    candidateKind: "promo_hook",
+    candidateId: hook.id,
+    axisValue,
+    aspectRatio: scope.aspectRatio,
+    locale: scope.locale,
+    batchId,
+    clipId,
+    taskId: requiredPromoLineageText(member.taskId),
+    gateRunId: requiredPromoLineageText(member.gateRunId),
+    tags: { ...member.creativeTags },
+    outcome: member.outcome ?? null,
+  };
+}
+
+/**
+ * Creates the durable baseline for a hook experiment without treating the
+ * native aspect/locale delivery fan-out as an experiment dimension. The swap
+ * state supplies one shared body and bounds membership to its existing hooks.
+ */
+export function createPromoHookVariantGroup(
+  input: CreatePromoHookVariantGroupInput,
+): ReturnType<typeof createVariantGroup> {
+  const groupKey = requiredPromoLineageText(input.groupKey);
+  const axis = requiredPromoLineageText(input.axis);
+  const sharedBodyId = requiredPromoLineageText(input.sharedBodyId);
+  const baseline = promoHookVariantMemberInput(input, input.baseline);
+  if (!groupKey || !axis || !sharedBodyId || !baseline) {
+    return domainFailure("invalid_input", "promo hook variant lineage is incomplete");
+  }
+  if (isPromoDeliveryDimension(axis)) {
+    return domainFailure(
+      "invalid_input",
+      "aspect and locale are delivery dimensions, not experiment axes",
+    );
+  }
+  return createVariantGroup(input.db, input.context, {
+    groupKey,
+    targetKind: "promo_shared_body",
+    targetId: sharedBodyId,
+    axis,
+    baseline,
+  });
+}
+
+/** Adds one existing hook to a shared-body lineage while preserving native delivery dimensions. */
+export function addPromoHookVariantMember(
+  input: AddPromoHookVariantMemberInput,
+): ReturnType<typeof addVariantMember> {
+  const groupId = requiredPromoLineageText(input.groupId);
+  const member = promoHookVariantMemberInput(input, input.member);
+  if (!groupId || !member) {
+    return domainFailure("invalid_input", "promo hook variant member is incomplete");
+  }
+  return addVariantMember(input.db, input.context, groupId, member);
+}
+
+/**
+ * Replaces exactly one non-baseline hook member. The aggregate command marks
+ * only that predecessor superseded; shared body, baseline and sibling hooks
+ * remain untouched.
+ */
+export function regeneratePromoHookVariantMember(
+  input: RegeneratePromoHookVariantMemberInput,
+): ReturnType<typeof regenerateVariantMember> {
+  const groupId = requiredPromoLineageText(input.groupId);
+  const memberId = requiredPromoLineageText(input.memberId);
+  const member = promoHookVariantMemberInput(input, input.member);
+  if (!groupId || !memberId || !member) {
+    return domainFailure("invalid_input", "promo hook regeneration lineage is incomplete");
+  }
+  return regenerateVariantMember(input.db, input.context, groupId, memberId, member);
+}
+
+export interface PromotePromoHookVariantInput extends PromoHookVariantLineageScope {
+  groupId: string;
+  memberId: string;
+  policyVersion: string;
+  sourceFingerprint: string;
+  workflowTargetObjectIds?: string[];
+  decision: PromoteVariantMemberInput;
+}
+
+/**
+ * Promotion is deliberately a two-step adapter: resolve the member through
+ * the group owner, then require a current passing delivery assertion before
+ * that owner records the reviewer decision. This prevents stale pass evidence
+ * from becoming a winner during a later batch or locale/aspect fan-out.
+ */
+export function promotePromoHookVariant(
+  input: PromotePromoHookVariantInput,
+): ReturnType<typeof promoteVariantMember> {
+  const groupId = requiredPromoLineageText(input.groupId);
+  const memberId = requiredPromoLineageText(input.memberId);
+  const policyVersion = requiredPromoLineageText(input.policyVersion);
+  const sourceFingerprint = requiredPromoLineageText(input.sourceFingerprint);
+  if (!groupId || !memberId || !policyVersion || !sourceFingerprint) {
+    return domainFailure("invalid_input", "promo hook variant promotion is incomplete");
+  }
+  const comparison = readVariantComparison(input.db, input.context, groupId);
+  if (!comparison.ok) return comparison;
+  const member = comparison.value.members.find((candidate) => candidate.id === memberId);
+  if (!member) return domainFailure("not_found", "Promo hook variant member not found");
+
+  try {
+    const assertion = assertProjectDeliveryGate(input.db, input.context, {
+      target: "delivery_variant",
+      candidateKind: member.candidateKind,
+      candidateId: member.candidateId,
+      policyVersion,
+      sourceFingerprint,
+      workflowTargetObjectIds: input.workflowTargetObjectIds,
+      // Variant promotion requires an automated current pass, never a manual bypass.
+      allowManualApproval: false,
+    });
+    if (!assertion.allowed) {
+      return domainFailure(
+        "invalid_transition",
+        "Current delivery gate pass is required for promotion",
+      );
+    }
+  } catch (reason) {
+    if (reason instanceof DeliveryGateAssertionError) {
+      return domainFailure(
+        "invalid_transition",
+        "Current delivery gate pass is required for promotion",
+        { details: reason.evaluation.reasons },
+      );
+    }
+    throw reason;
+  }
+  return promoteVariantMember(input.db, input.context, groupId, memberId, input.decision);
 }
 
 /** Builds one deterministic hook + shared-body composition for each hook unit. */

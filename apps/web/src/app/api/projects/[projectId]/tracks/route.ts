@@ -1,4 +1,5 @@
 import { serverContext } from "@/lib/server/context";
+import { readProjectDeliveryQuality } from "@/lib/server/deliveryQualityReadModel";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { buildEpisodeTracks } from "@/lib/server/trackBuild";
@@ -9,6 +10,7 @@ import {
   videoTrackStoryboards,
   videoTracks,
 } from "@markartland/db";
+import { newId } from "@markartland/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -27,6 +29,18 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const summary = url.searchParams.get("view") === "summary";
 
   const { db } = serverContext();
+  const deliveryQuality = readProjectDeliveryQuality(db, {
+    projectId,
+    actor: "user",
+    source: "api",
+    operationId: newId("op"),
+  });
+  if (!deliveryQuality.ok) {
+    return NextResponse.json(
+      { error: deliveryQuality.code },
+      { status: deliveryQuality.code === "not_found" ? 404 : 400 },
+    );
+  }
   // Keep tracks in sync with storyboards without a manual build step: when
   // scoped to an episode, reconcile any storyboards that don't yet have a
   // track before reading. Idempotent and cheap once everything is built.
@@ -113,6 +127,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
     candidates,
     trackStoryboards,
     trackReferences,
+    deliveryQuality: deliveryQuality.value,
   });
 }
 

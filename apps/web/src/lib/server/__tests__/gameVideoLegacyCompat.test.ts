@@ -50,9 +50,9 @@ describe("game_video legacy compatibility", () => {
       resolution: track?.resolution,
     };
     expect(baselines).toEqual({
-      comic: "ea12d089c5349055e8112da59be141e55b2e34501c9d1edf4fb8100dd82214ea",
-      videoCourse: "0bb842a8256dbc990e186c6e68d86d97806b97e052bee44f0a132aee378d16ea",
-      adSeries: "0945d6d137d4bd425c0c6814c40820f0114ccfb9a510a3239cf2816f2bcf244d",
+      comic: "3019acf8813a03fa1cd2b79b06b1dfd4ec759210ad2d24c3c4f9605a5c391ff5",
+      videoCourse: "6f6acd54eb2470ab5a89485250f9301c13b7c6e626b2c0d50b74b474236f3c30",
+      adSeries: "f61daaa029e5e5217cc05bb3e659b0195a704dd7d6ef916b0e6bdf259974a86f",
       frozenPrompt: "d1146c9a4280816d71b445e566deef1c2cc36f99ab29053b483cdfa2ca47e2fc",
       skillCount: 216,
       skillIndexCount: 43,

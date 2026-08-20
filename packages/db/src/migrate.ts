@@ -34,6 +34,7 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
   ensureLegacySchemaCompatibility(db, { repairPromoPurpose: promoApplied });
   ensureSecuritySchema(db);
   ensureTaskExecutionLeaseSchema(db);
+  ensureAgentMemorySchema(db);
   ensurePerformanceIndexes(db);
   ensureRevisionReviewSchema(db);
 }
@@ -137,6 +138,85 @@ export function ensureTaskExecutionLeaseSchema(db: MarkArtLandDb): void {
   db.$client.exec(
     "CREATE INDEX IF NOT EXISTS tasks_execution_lease_idx ON tasks(state, worker_heartbeat_at)",
   );
+}
+
+/**
+ * Add the durable decision-candidate and context-pin contracts to both fresh
+ * baseline databases and historical databases that already registered the
+ * squashed baseline hash. All statements share one SQLite transaction so a
+ * malformed historical table cannot leave a partially upgraded schema.
+ */
+export function ensureAgentMemorySchema(db: MarkArtLandDb): void {
+  db.$client.transaction(() => {
+    const memoryColumns = db.$client.prepare("PRAGMA table_info(creative_memory)").all() as {
+      name: string;
+    }[];
+    const memoryColumnNames = new Set(memoryColumns.map((column) => column.name));
+    const addMemoryColumn = (name: string, definition: string) => {
+      if (!memoryColumnNames.has(name)) {
+        db.$client.exec(`ALTER TABLE creative_memory ADD COLUMN ${name} ${definition}`);
+        memoryColumnNames.add(name);
+      }
+    };
+
+    addMemoryColumn("decision_key", "TEXT");
+    addMemoryColumn("source_session_id", "TEXT");
+    addMemoryColumn("source_turn_id", "TEXT");
+    addMemoryColumn("candidate_fingerprint", "TEXT");
+    addMemoryColumn("confirmed_at", "INTEGER");
+    addMemoryColumn("confirmed_by", "TEXT");
+
+    db.$client.exec(`
+      CREATE INDEX IF NOT EXISTS memory_decision_key_idx
+        ON creative_memory(project_id, kind, decision_key);
+      CREATE INDEX IF NOT EXISTS memory_candidate_fingerprint_idx
+        ON creative_memory(project_id, candidate_fingerprint);
+
+      CREATE TABLE IF NOT EXISTS agent_decision_candidates (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+        turn_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        decision_key TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'provisional'
+          CHECK (status IN ('provisional', 'confirmed', 'rejected')),
+        confirmed_memory_id TEXT REFERENCES creative_memory(id) ON DELETE SET NULL,
+        confirmed_at INTEGER,
+        confirmed_by TEXT,
+        rejected_at INTEGER,
+        rejected_by TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS agent_decision_candidate_idempotency_unique
+        ON agent_decision_candidates(project_id, session_id, turn_id, fingerprint);
+      CREATE INDEX IF NOT EXISTS agent_decision_candidates_project_status_idx
+        ON agent_decision_candidates(project_id, status, updated_at);
+      CREATE INDEX IF NOT EXISTS agent_decision_candidates_session_idx
+        ON agent_decision_candidates(session_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS agent_context_pins (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+        episode_id TEXT NOT NULL DEFAULT '',
+        message_id TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+        ord INTEGER NOT NULL DEFAULT 0 CHECK (ord >= 0),
+        snapshot TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS agent_context_pins_scope_message_unique
+        ON agent_context_pins(project_id, session_id, episode_id, message_id);
+      CREATE INDEX IF NOT EXISTS agent_context_pins_recall_idx
+        ON agent_context_pins(project_id, session_id, episode_id, enabled, ord);
+    `);
+  })();
 }
 
 /**
@@ -592,6 +672,38 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
       client
         .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
         .run(providerUserScopeHash, providerUserScopeEntry.when);
+    }
+  }
+
+  // rescue-c17dd7d (20260814): idx 6 adds the agent-recall (agent_decision_candidates,
+  // agent_context_pins, creative_memory decision columns) and delivery-quality
+  // (delivery_gate_runs/results, delivery_timelines/items, delivery_variant_groups/
+  // members) tables in one incremental migration. A database that already carries
+  // this shape (e.g. a rebuilt fixture whose migration history was reset) must not
+  // have drizzle's migrator re-attempt the CREATE TABLE statements.
+  const deliveryQualityEntry = journal.entries.find((entry) => entry.idx === 6);
+  const deliveryQualitySchemaPresent =
+    tableExists(db, "delivery_gate_runs") &&
+    tableExists(db, "delivery_gate_results") &&
+    tableExists(db, "delivery_timelines") &&
+    tableExists(db, "delivery_timeline_items") &&
+    tableExists(db, "delivery_variant_groups") &&
+    tableExists(db, "delivery_variant_members") &&
+    tableExists(db, "agent_decision_candidates") &&
+    tableExists(db, "agent_context_pins") &&
+    columnExists(db, "creative_memory", "decision_key");
+  if (deliveryQualityEntry && deliveryQualitySchemaPresent) {
+    const deliveryQualitySqlPath = join(folder, `${deliveryQualityEntry.tag}.sql`);
+    const deliveryQualityHash = createHash("sha256")
+      .update(readFileSync(deliveryQualitySqlPath, "utf8"))
+      .digest("hex");
+    const deliveryQualityAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(deliveryQualityHash) as { hash: string } | undefined;
+    if (!deliveryQualityAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(deliveryQualityHash, deliveryQualityEntry.when);
     }
   }
 }

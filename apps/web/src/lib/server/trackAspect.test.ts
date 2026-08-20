@@ -1,5 +1,14 @@
 import { join } from "node:path";
-import { createDb, projects, runMigrations, users, videoTracks } from "@markartland/db";
+import {
+  createDb,
+  deliveryGateRuns,
+  mediaCandidates,
+  projects,
+  runMigrations,
+  users,
+  videoTracks,
+} from "@markartland/db";
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { clipDeliveryStatus, resolveTrackAspect } from "./trackAspect";
 
@@ -113,6 +122,44 @@ function clipFixture(options: { includeWide?: boolean; includeVertical?: boolean
       .run();
   }
 
+  const tracks = [
+    includeWide && { id: "trk_wide", aspect: "wide" },
+    includeVertical && { id: "trk_vertical", aspect: "vertical" },
+  ].filter((track): track is { id: string; aspect: "wide" | "vertical" } => Boolean(track));
+  if (tracks.length > 0) {
+    db.insert(mediaCandidates)
+      .values(
+        tracks.map((track) => ({
+          id: `cmp_${track.aspect}`,
+          projectId: clipInput.projectId,
+          targetKind: "video_track",
+          targetId: track.id,
+          mediaKind: "video_composite",
+          selected: true,
+          state: "succeeded",
+          createdAt: 1,
+          selectedAt: 1,
+        })),
+      )
+      .run();
+    db.insert(deliveryGateRuns)
+      .values(
+        tracks.map((track) => ({
+          id: `gate_${track.aspect}`,
+          projectId: clipInput.projectId,
+          candidateKind: "media_candidate",
+          candidateId: `cmp_${track.aspect}`,
+          policyVersion: "delivery-v1",
+          sourceFingerprint: `${track.aspect}-v1`,
+          status: "pass",
+          createdAt: 1,
+          updatedAt: 1,
+          completedAt: 1,
+        })),
+      )
+      .run();
+  }
+
   return db;
 }
 
@@ -131,6 +178,45 @@ describe("clipDeliveryStatus", () => {
       complete: false,
       missingAspects: ["9:16"],
       blockers: { "9:16": "missing_video" },
+    });
+  });
+
+  it("reports a selected video without its selected composite as missing_composite", () => {
+    const db = clipFixture();
+    db.delete(mediaCandidates).where(eq(mediaCandidates.id, "cmp_vertical")).run();
+
+    expect(clipDeliveryStatus(db, clipInput)).toMatchObject({
+      complete: false,
+      missingAspects: ["9:16"],
+      blockers: { "9:16": "missing_composite" },
+    });
+  });
+
+  it("reports the current gate failure for a selected composite", () => {
+    const db = clipFixture();
+    db.update(deliveryGateRuns)
+      .set({ status: "fail", updatedAt: 2, completedAt: 2 })
+      .where(eq(deliveryGateRuns.id, "gate_vertical"))
+      .run();
+
+    expect(clipDeliveryStatus(db, clipInput)).toMatchObject({
+      complete: false,
+      missingAspects: ["9:16"],
+      blockers: { "9:16": "gate_failed" },
+    });
+  });
+
+  it("reports an unchecked selected composite until its current gate passes", () => {
+    const db = clipFixture();
+    db.update(deliveryGateRuns)
+      .set({ status: "unchecked", updatedAt: 2, completedAt: null })
+      .where(eq(deliveryGateRuns.id, "gate_vertical"))
+      .run();
+
+    expect(clipDeliveryStatus(db, clipInput)).toMatchObject({
+      complete: false,
+      missingAspects: ["9:16"],
+      blockers: { "9:16": "unchecked" },
     });
   });
 

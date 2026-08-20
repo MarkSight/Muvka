@@ -2,6 +2,8 @@ import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { extname, sep } from "node:path";
 import {
   type MarkArtLandDb,
+  agentContextPins,
+  agentDecisionCandidates,
   agentSessions,
   assets,
   audioBindings,
@@ -249,6 +251,8 @@ function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
   db.delete(novels).where(eq(novels.projectId, projectId)).run();
   db.delete(characterBios).where(eq(characterBios.projectId, projectId)).run();
   db.delete(worldbuilding).where(eq(worldbuilding.projectId, projectId)).run();
+  db.delete(agentDecisionCandidates).where(eq(agentDecisionCandidates.projectId, projectId)).run();
+  db.delete(agentContextPins).where(eq(agentContextPins.projectId, projectId)).run();
   db.delete(creativeMemory).where(eq(creativeMemory.projectId, projectId)).run();
   db.delete(directorStyles).where(eq(directorStyles.projectId, projectId)).run();
   db.delete(versionSnapshots).where(eq(versionSnapshots.projectId, projectId)).run();

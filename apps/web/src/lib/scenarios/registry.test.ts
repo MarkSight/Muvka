@@ -403,6 +403,22 @@ describe("ad_series independent pipeline", () => {
 });
 
 describe("builtin configs reference only real capabilities", () => {
+  it("makes every published review gate reachable through a review_note output", () => {
+    for (const config of BUILTIN_SCENARIOS) {
+      if (!config.published) continue;
+
+      const resolved = ScenarioConfigSchema.parse(config);
+      for (const gate of resolved.reviewGates) {
+        const reviewNodes = resolved.stageGraph.nodes.filter(
+          (node) => node.type === "review" && node.reviewGateId === gate.id,
+        );
+        expect(reviewNodes).not.toEqual([]);
+        expect(reviewNodes.every((node) => node.outputObjects.includes("review_note"))).toBe(true);
+        expect(resolved.objectGraph.objects).toContain("review_note");
+      }
+    }
+  });
+
   it("every builtin stage id exists in the catalog", () => {
     for (const scenario of BUILTIN_SCENARIOS) {
       for (const stage of scenario.stages ?? []) {

@@ -18,7 +18,19 @@ import {
   normalizeResolution,
 } from "@markartland/shared";
 import { and, asc, eq } from "drizzle-orm";
+import {
+  type AgentRecallContext,
+  type BuildAgentRecallContextInput,
+  buildAgentRecallContext,
+} from "./agentRecallContext";
 import { resolveStoryboardContinuityMaterial } from "./continuityResolver";
+import {
+  type DomainResult,
+  type OperationContext,
+  createOperationContext,
+  domainFailure,
+  domainSuccess,
+} from "./dataObjects/contracts";
 import { buildProjectTurnContext } from "./projectContext";
 import { artStyleAnchors, projectVideoRatio } from "./styleManual";
 
@@ -39,22 +51,72 @@ export type GenerationEnvelope = {
   injectPositiveStyle: boolean;
 };
 
+export interface ProjectAgentTurnRecallInput
+  extends Omit<BuildAgentRecallContextInput, "projectId"> {
+  operation: Omit<OperationContext, "projectId">;
+}
+
+export interface ProjectAgentTurnContextResult {
+  text: string;
+  recall: AgentRecallContext;
+}
+
+/** Keeps the legacy string contract byte-for-byte when recall is not requested. */
 export function buildProjectAgentTurnContext(
   db: MarkArtLandDb,
   projectId: string,
   surface?: ProjectSurfaceContext,
-): string {
+): string;
+/** Detailed overload injects recall text and exposes its deterministic budget metadata. */
+export function buildProjectAgentTurnContext(
+  db: MarkArtLandDb,
+  projectId: string,
+  surface: ProjectSurfaceContext | undefined,
+  recall: ProjectAgentTurnRecallInput,
+): DomainResult<ProjectAgentTurnContextResult>;
+export function buildProjectAgentTurnContext(
+  db: MarkArtLandDb,
+  projectId: string,
+  surface?: ProjectSurfaceContext,
+  recall?: ProjectAgentTurnRecallInput,
+): string | DomainResult<ProjectAgentTurnContextResult> {
   const projectContext = buildProjectTurnContext(db, projectId);
-  if (!surface) return projectContext;
-  const lines = [
-    "",
-    "[SYSTEM SURFACE CONTEXT]",
-    `- stage: ${surface.stage}`,
-    surface.route ? `- route: ${surface.route}` : null,
-    surface.activeTab ? `- active tab: ${surface.activeTab}` : null,
-    surface.scriptEpisodeId ? `- selected scriptEpisodeId: ${surface.scriptEpisodeId}` : null,
-  ].filter((line): line is string => typeof line === "string");
-  return `${projectContext}\n${lines.join("\n")}`;
+  if (!surface && !recall) return projectContext;
+  let baseContext = projectContext;
+  if (surface) {
+    const lines = [
+      "",
+      "[SYSTEM SURFACE CONTEXT]",
+      `- stage: ${surface.stage}`,
+      surface.route ? `- route: ${surface.route}` : null,
+      surface.activeTab ? `- active tab: ${surface.activeTab}` : null,
+      surface.scriptEpisodeId ? `- selected scriptEpisodeId: ${surface.scriptEpisodeId}` : null,
+    ].filter((line): line is string => typeof line === "string");
+    baseContext = `${projectContext}\n${lines.join("\n")}`;
+  }
+  if (!recall) return baseContext;
+
+  let operation: OperationContext;
+  try {
+    operation = createOperationContext({ ...recall.operation, projectId });
+  } catch (error) {
+    return domainFailure(
+      "invalid_input",
+      error instanceof Error ? error.message : "Invalid recall operation context",
+    );
+  }
+  const recallContext = buildAgentRecallContext(db, operation, {
+    projectId,
+    sessionId: recall.sessionId,
+    ...(recall.episodeId === undefined ? {} : { episodeId: recall.episodeId }),
+    ...(recall.tokenBudget === undefined ? {} : { tokenBudget: recall.tokenBudget }),
+    ...(recall.archive === undefined ? {} : { archive: recall.archive }),
+  });
+  if (!recallContext.ok) return recallContext;
+  return domainSuccess({
+    text: recallContext.value.text ? `${baseContext}\n\n${recallContext.value.text}` : baseContext,
+    recall: recallContext.value,
+  });
 }
 
 export function buildGenerationEnvelope(

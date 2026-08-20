@@ -59,6 +59,7 @@ import {
   resolveStoryboardAssetRefs,
 } from "@markartland/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
+import { readAgentArchiveChunk, searchAgentArchive } from "./agentArchive";
 import { type EpisodeCaptureRef, inferEpisodeCaptureRef } from "./agentCapture";
 import {
   clearActiveAgentSessionId as clearPersistedActiveSessionId,
@@ -515,6 +516,20 @@ export function stateAccess(projectId: string): ProjectStateAccess {
   return {
     async read(kind, query) {
       switch (kind) {
+        case "agent_archive_search":
+          return searchAgentArchive(db, {
+            projectId,
+            query: typeof query?.query === "string" ? query.query : "",
+            offset: typeof query?.offset === "number" ? query.offset : undefined,
+            limit: typeof query?.limit === "number" ? query.limit : undefined,
+          });
+        case "agent_archive_read":
+          return readAgentArchiveChunk(db, {
+            projectId,
+            sessionId: typeof query?.sessionId === "string" ? query.sessionId : "",
+            chunkIndex: typeof query?.chunkIndex === "number" ? query.chunkIndex : -1,
+            maxChars: typeof query?.maxChars === "number" ? query.maxChars : undefined,
+          });
         case "novels":
           return db.select().from(novels).where(eq(novels.projectId, projectId)).all();
         case "story_bible":

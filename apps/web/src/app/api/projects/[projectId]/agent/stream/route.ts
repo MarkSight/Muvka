@@ -10,6 +10,7 @@ import {
   saveAgentTranscript,
 } from "@/lib/server/agent";
 import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
+import { extractDecisionCandidatesFromPersistedTurn } from "@/lib/server/agentDecisionExtraction";
 import { createAgentDocStreamBridge } from "@/lib/server/agentDocStream";
 import { resolveAgentMentionReferences } from "@/lib/server/agentReferenceInputs";
 import { createAgentStoryboardStreamBridge } from "@/lib/server/agentStoryboardStream";
@@ -26,7 +27,11 @@ import { auditOwner } from "@/lib/server/audit/auditOwner";
 import { createAuditTurnListener } from "@/lib/server/audit/auditTurn";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { defaultTextModelName, resolveTextModelCandidate } from "@/lib/server/llm";
+import {
+  buildRecordingLlmClient,
+  defaultTextModelName,
+  resolveTextModelCandidate,
+} from "@/lib/server/llm";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
 import { resolveProviderFileReference } from "@/lib/server/providerReferences";
 import {
@@ -182,7 +187,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     throw error;
   }
   const { text, transcriptAttachments, agentFiles } = builtMessage;
-  const projectContext = buildProjectAgentTurnContext(db, projectId, parsed.data.context);
 
   let agentRuntime: ReturnType<typeof getAgentSession>;
   try {
@@ -221,6 +225,59 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         release();
         return;
       }
+      const turnId = `${session.sessionId}:${activeTurn.startedAt}`;
+      const recallOperationId = `${turnId}:recall`;
+      const projectContext = buildProjectAgentTurnContext(db, projectId, parsed.data.context, {
+        operation: {
+          actor: "user",
+          source: "api",
+          operationId: recallOperationId,
+        },
+        sessionId: session.sessionId,
+        ...(parsed.data.context?.scriptEpisodeId
+          ? { episodeId: parsed.data.context.scriptEpisodeId }
+          : {}),
+      });
+      if (!projectContext.ok) {
+        writer.write({
+          type: "data-agent_recall",
+          transient: true,
+          data: {
+            status: "failed",
+            operationId: recallOperationId,
+            turnId,
+            code: projectContext.code,
+            retryable: projectContext.retryable,
+          },
+        });
+        console.error(
+          `[agent-recall] operation=${recallOperationId} code=${projectContext.code} retryable=${projectContext.retryable}`,
+        );
+        agentTurnRegistry.finish(projectId, session.sessionId, turn);
+        release();
+        return;
+      }
+      writer.write({
+        type: "data-agent_recall",
+        transient: true,
+        data: {
+          status: "ready",
+          operationId: recallOperationId,
+          turnId,
+          tokenBudget: projectContext.value.recall.tokenBudget,
+          estimatedTokens: projectContext.value.recall.estimatedTokens,
+          truncatedCount: projectContext.value.recall.truncatedCount,
+          unavailableCount: projectContext.value.recall.unavailableCount,
+          counts: projectContext.value.recall.counts,
+          archiveState: projectContext.value.recall.archiveState,
+          sources: projectContext.value.recall.entries.map((entry) => ({
+            source: entry.source,
+            sourceId: entry.sourceId,
+            sourceLabel: entry.sourceLabel,
+            estimatedTokens: entry.estimatedTokens,
+          })),
+        },
+      });
       // Open the audit trace for this turn. Everything the turn does (model
       // rounds via llm.ts, state reads/writes via the audited state access, and
       // the session events below) funnels into this single traceId.
@@ -246,7 +303,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       const transcript = beginAgentTranscriptTurn(
         loadAgentTranscript(projectId, session.sessionId, session.visibleHistory()),
         {
-          turnId: `${session.sessionId}:${activeTurn.startedAt}`,
+          turnId,
           content: lastText,
           startedAt: activeTurn.startedAt,
           experimental_attachments: transcriptAttachments,
@@ -343,13 +400,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         await auditOwner.runInTrace(auditTrace, () =>
           session.send(text, {
             signal: turn.signal,
-            context: projectContext,
+            context: projectContext.value.text,
             files: agentFiles,
             model: effectiveModel ?? undefined,
             effort: parsed.data.effort,
             surface: workflowSurfaceFromStage(parsed.data.context?.stage),
             scriptEpisodeId: parsed.data.context?.scriptEpisodeId,
-            turnId: `${session.sessionId}:${activeTurn.startedAt}`,
+            turnId,
           }),
         );
         persistTurn();
@@ -358,6 +415,19 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           transcriptPersistence.flush();
         } else {
           transcriptPersistence.finish({ state: "completed", finishedAt: Date.now() });
+          const completedTranscript = transcriptPersistence.snapshot();
+          const completedTail = completedTranscript.messages.at(-1);
+          const persistedAssistantText =
+            completedTail?.role === "assistant" ? completedTail.content : "";
+          triggerDecisionCandidateExtraction({
+            db,
+            projectId,
+            sessionId: session.sessionId,
+            turnId,
+            userText: lastText,
+            assistantText: persistedAssistantText,
+            model: effectiveModel,
+          });
         }
         writeAgentTurnFinish(writer, state, db, projectId, effectiveModel ?? undefined);
         // Capture has persisted the documents; settle their live streams so
@@ -529,6 +599,51 @@ function safeListSkillNames(): string[] {
 function isAbortError(err: unknown): boolean {
   if (err instanceof DOMException && err.name === "AbortError") return true;
   return err instanceof Error && /abort/i.test(err.name + err.message);
+}
+
+/**
+ * Starts the isolated candidate extractor only after the caller has synchronously persisted the
+ * completed transcript snapshot. This observer is deliberately detached: provider/parser/storage
+ * failures remain retryable extraction outcomes and can never turn a completed chat turn into a
+ * failed one.
+ */
+function triggerDecisionCandidateExtraction(input: {
+  db: MarkArtLandDb;
+  projectId: string;
+  sessionId: string;
+  turnId: string;
+  userText: string;
+  assistantText: string;
+  model: string;
+}): void {
+  const operationId = `${input.turnId}:decision-extraction`;
+  void extractDecisionCandidatesFromPersistedTurn(
+    input.db,
+    buildRecordingLlmClient(input.db, input.projectId, "agent_decision_extraction"),
+    {
+      projectId: input.projectId,
+      sessionId: input.sessionId,
+      turnId: input.turnId,
+      state: "completed",
+      userText: input.userText,
+      assistantText: input.assistantText,
+      operationId,
+      model: input.model,
+    },
+  )
+    .then((result) => {
+      if (!result.ok) {
+        console.error(
+          `[agent-decision-extraction] operation=${operationId} code=${result.code} retryable=${result.retryable}`,
+        );
+      }
+    })
+    .catch((error: unknown) => {
+      const errorName = error instanceof Error ? error.name : "unknown";
+      console.error(
+        `[agent-decision-extraction] operation=${operationId} code=unexpected_error retryable=true error=${errorName}`,
+      );
+    });
 }
 
 /** Concatenated text of a v5 UI message's text parts. */

@@ -772,6 +772,231 @@ export const mediaCandidates = sqliteTable(
   ],
 );
 
+/**
+ * One immutable delivery-quality evaluation attempt. The candidate reference is
+ * polymorphic because gates protect clip composites, delivery assets, and
+ * delivery variants through the same owner.
+ */
+export const deliveryGateRuns = sqliteTable(
+  "delivery_gate_runs",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    candidateKind: text("candidate_kind").notNull(),
+    candidateId: text("candidate_id").notNull(),
+    policyVersion: text("policy_version").notNull(),
+    sourceFingerprint: text("source_fingerprint").notNull(),
+    status: text("status").notNull().default("pending"),
+    manualDecision: text("manual_decision", { mode: "json" }).$type<Record<
+      string,
+      unknown
+    > | null>(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    completedAt: integer("completed_at"),
+  },
+  (t) => [
+    uniqueIndex("delivery_gate_runs_fingerprint_unique").on(
+      t.projectId,
+      t.candidateKind,
+      t.candidateId,
+      t.policyVersion,
+      t.sourceFingerprint,
+    ),
+    index("delivery_gate_runs_candidate_idx").on(
+      t.projectId,
+      t.candidateKind,
+      t.candidateId,
+      t.createdAt,
+    ),
+    index("delivery_gate_runs_status_idx").on(t.projectId, t.status, t.updatedAt),
+  ],
+);
+
+/** Named completeness/spec/visual/manual evidence produced by a gate run. */
+export const deliveryGateResults = sqliteTable(
+  "delivery_gate_results",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    gateRunId: text("gate_run_id")
+      .notNull()
+      .references(() => deliveryGateRuns.id, { onDelete: "cascade" }),
+    checkSource: text("check_source").notNull(),
+    checkId: text("check_id").notNull(),
+    status: text("status").notNull(),
+    ruleSource: text("rule_source").notNull().default(""),
+    expected: text("expected", { mode: "json" }).$type<unknown>(),
+    actual: text("actual", { mode: "json" }).$type<unknown>(),
+    detail: text("detail").notNull().default(""),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("delivery_gate_results_check_unique").on(t.gateRunId, t.checkSource, t.checkId),
+    index("delivery_gate_results_run_idx").on(t.gateRunId, t.createdAt),
+    index("delivery_gate_results_project_status_idx").on(t.projectId, t.status),
+  ],
+);
+
+/**
+ * Immutable-at-start episode delivery snapshot. Lifecycle fields may change,
+ * while the ordered member rows below remain the captured source of truth.
+ */
+export const deliveryTimelines = sqliteTable(
+  "delivery_timelines",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    timelineKey: text("timeline_key").notNull(),
+    sourceFingerprint: text("source_fingerprint").notNull(),
+    aspectRatio: text("aspect_ratio").notNull(),
+    locale: text("locale").notNull(),
+    status: text("status").notNull().default("preview"),
+    taskId: text("task_id"),
+    outputCandidateId: text("output_candidate_id"),
+    errorCode: text("error_code"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    startedAt: integer("started_at"),
+    completedAt: integer("completed_at"),
+  },
+  (t) => [
+    uniqueIndex("delivery_timelines_key_unique").on(t.projectId, t.timelineKey),
+    index("delivery_timelines_project_status_idx").on(t.projectId, t.status, t.updatedAt),
+    index("delivery_timelines_source_idx").on(t.projectId, t.sourceFingerprint),
+  ],
+);
+
+/** Ordered clip membership and all inputs frozen into a delivery timeline. */
+export const deliveryTimelineItems = sqliteTable(
+  "delivery_timeline_items",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    timelineId: text("timeline_id")
+      .notNull()
+      .references(() => deliveryTimelines.id, { onDelete: "cascade" }),
+    scriptEpisodeId: text("script_episode_id")
+      .notNull()
+      .references(() => scriptEpisodes.id, { onDelete: "restrict" }),
+    videoTrackId: text("video_track_id")
+      .notNull()
+      .references(() => videoTracks.id, { onDelete: "restrict" }),
+    selectedCompositeId: text("selected_composite_id")
+      .notNull()
+      .references(() => mediaCandidates.id, { onDelete: "restrict" }),
+    order: integer("ord").notNull(),
+    episodeOrder: integer("episode_ord").notNull(),
+    clipOrder: integer("clip_ord").notNull(),
+    inMs: integer("in_ms").notNull(),
+    outMs: integer("out_ms").notNull(),
+    transition: text("transition", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    audio: text("audio", { mode: "json" }).notNull().$type<Record<string, unknown>>().default({}),
+    subtitle: text("subtitle", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    overlay: text("overlay", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    gateRunIds: text("gate_run_ids", { mode: "json" }).notNull().$type<string[]>().default([]),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("delivery_timeline_items_order_unique").on(t.timelineId, t.order),
+    uniqueIndex("delivery_timeline_items_track_unique").on(t.timelineId, t.videoTrackId),
+    index("delivery_timeline_items_project_idx").on(t.projectId, t.timelineId),
+    index("delivery_timeline_items_episode_idx").on(t.timelineId, t.episodeOrder, t.clipOrder),
+  ],
+);
+
+/** One-axis experiment group; aspect and locale remain delivery dimensions. */
+export const deliveryVariantGroups = sqliteTable(
+  "delivery_variant_groups",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    groupKey: text("group_key").notNull(),
+    targetKind: text("target_kind").notNull(),
+    targetId: text("target_id").notNull(),
+    axis: text("axis").notNull(),
+    baselineMemberId: text("baseline_member_id"),
+    winnerMemberId: text("winner_member_id"),
+    winnerReviewer: text("winner_reviewer"),
+    winnerReason: text("winner_reason"),
+    winnerAt: integer("winner_at"),
+    status: text("status").notNull().default("active"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("delivery_variant_groups_key_unique").on(t.projectId, t.groupKey),
+    index("delivery_variant_groups_target_idx").on(
+      t.projectId,
+      t.targetKind,
+      t.targetId,
+      t.updatedAt,
+    ),
+  ],
+);
+
+/** Durable member lineage; regeneration supersedes one member, never the group baseline. */
+export const deliveryVariantMembers = sqliteTable(
+  "delivery_variant_members",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    groupId: text("group_id")
+      .notNull()
+      .references(() => deliveryVariantGroups.id, { onDelete: "cascade" }),
+    candidateKind: text("candidate_kind").notNull(),
+    candidateId: text("candidate_id").notNull(),
+    axisValue: text("axis_value").notNull(),
+    aspectRatio: text("aspect_ratio").notNull(),
+    locale: text("locale").notNull(),
+    baselineMemberId: text("baseline_member_id"),
+    sourceMemberId: text("source_member_id"),
+    supersedesMemberId: text("supersedes_member_id"),
+    batchId: text("batch_id"),
+    clipId: text("clip_id"),
+    taskId: text("task_id"),
+    gateRunId: text("gate_run_id").references(() => deliveryGateRuns.id, {
+      onDelete: "set null",
+    }),
+    tags: text("tags", { mode: "json" }).notNull().$type<Record<string, unknown>>().default({}),
+    outcome: text("outcome", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    status: text("status").notNull().default("active"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("delivery_variant_members_candidate_unique").on(
+      t.groupId,
+      t.candidateKind,
+      t.candidateId,
+    ),
+    index("delivery_variant_members_group_idx").on(t.groupId, t.status, t.createdAt),
+    index("delivery_variant_members_clip_idx").on(t.projectId, t.batchId, t.clipId),
+    index("delivery_variant_members_lineage_idx").on(t.groupId, t.supersedesMemberId),
+  ],
+);
+
 export const tasks = sqliteTable(
   "tasks",
   {
@@ -969,10 +1194,22 @@ export const creativeMemory = sqliteTable(
     kind: text("kind").notNull(),
     title: text("title").notNull(),
     content: text("content").notNull(),
+    /** Stable user-facing key used to surface, rather than overwrite, decision conflicts. */
+    decisionKey: text("decision_key"),
+    /** Provenance is populated only for human-confirmed decision memories. */
+    sourceSessionId: text("source_session_id"),
+    sourceTurnId: text("source_turn_id"),
+    candidateFingerprint: text("candidate_fingerprint"),
+    confirmedAt: integer("confirmed_at"),
+    confirmedBy: text("confirmed_by"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
-  (t) => [index("memory_project_idx").on(t.projectId)],
+  (t) => [
+    index("memory_project_idx").on(t.projectId),
+    index("memory_decision_key_idx").on(t.projectId, t.kind, t.decisionKey),
+    index("memory_candidate_fingerprint_idx").on(t.projectId, t.candidateFingerprint),
+  ],
 );
 
 export const versionSnapshots = sqliteTable(
@@ -1065,6 +1302,93 @@ export const agentSessions = sqliteTable(
     updatedAt: integer("updated_at").notNull(),
   },
   (t) => [index("sessions_project_idx").on(t.projectId)],
+);
+
+/**
+ * A provisional decision extracted only after a turn has completed and been
+ * persisted. Confirmation remains a separate, human-owned command that writes
+ * a `creative_memory(kind=decision)` row with the provenance columns above.
+ */
+export const agentDecisionCandidates = sqliteTable(
+  "agent_decision_candidates",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: "cascade" }),
+    turnId: text("turn_id").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    decisionKey: text("decision_key").notNull(),
+    title: text("title").notNull().default(""),
+    content: text("content").notNull(),
+    status: text("status").notNull().default("provisional"),
+    confirmedMemoryId: text("confirmed_memory_id").references(() => creativeMemory.id, {
+      onDelete: "set null",
+    }),
+    confirmedAt: integer("confirmed_at"),
+    confirmedBy: text("confirmed_by"),
+    rejectedAt: integer("rejected_at"),
+    rejectedBy: text("rejected_by"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("agent_decision_candidate_idempotency_unique").on(
+      t.projectId,
+      t.sessionId,
+      t.turnId,
+      t.fingerprint,
+    ),
+    index("agent_decision_candidates_project_status_idx").on(t.projectId, t.status, t.updatedAt),
+    index("agent_decision_candidates_session_idx").on(t.sessionId, t.createdAt),
+    check(
+      "agent_decision_candidates_status_check",
+      sql`${t.status} IN ('provisional','confirmed','rejected')`,
+    ),
+  ],
+);
+
+/** Durable context independent from the recent-tail compression lifecycle. */
+export const agentContextPins = sqliteTable(
+  "agent_context_pins",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: "cascade" }),
+    /** Empty string denotes project/session scope; otherwise this is the episode scope id. */
+    episodeId: text("episode_id").notNull().default(""),
+    messageId: text("message_id").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    order: integer("ord").notNull().default(0),
+    snapshot: text("snapshot").notNull(),
+    contentHash: text("content_hash").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("agent_context_pins_scope_message_unique").on(
+      t.projectId,
+      t.sessionId,
+      t.episodeId,
+      t.messageId,
+    ),
+    index("agent_context_pins_recall_idx").on(
+      t.projectId,
+      t.sessionId,
+      t.episodeId,
+      t.enabled,
+      t.order,
+    ),
+    check("agent_context_pins_enabled_check", sql`${t.enabled} IN (0,1)`),
+    check("agent_context_pins_order_check", sql`${t.order} >= 0`),
+  ],
 );
 
 export const approvalEvents = sqliteTable(

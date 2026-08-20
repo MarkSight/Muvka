@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { LlmCallInput, LlmClient, LlmResponse, LlmStreamHandlers } from "@markartland/agent";
 import {
@@ -10,6 +10,7 @@ import {
   chapters,
   characterBios,
   comfyApiFiles,
+  deliveryGateRuns,
   derivedAssets,
   imageFlows,
   materializeForProvider,
@@ -104,6 +105,14 @@ import {
   upsertLastFrameReference,
 } from "./dataObjects/trackCommands";
 import { defaultModelRefForKind } from "./defaultModels";
+import { DeliveryGateAssertionError, assertProjectDeliveryGate } from "./deliveryGateAssertion";
+import {
+  cancelDeliveryTimeline,
+  completeDeliveryTimeline,
+  failDeliveryTimeline,
+  markDeliveryTimelineRunning,
+  readDeliveryTimelineForWorker,
+} from "./deliveryTimeline";
 import { buildTextFallbackCard, getOrCreateFeatureCard, persistFeatureCard } from "./featureCards";
 import {
   type FfmpegCommandRunner,
@@ -417,12 +426,198 @@ const CompositeTaskPayloadSchema = z.object({
   candidateId: z.string().min(1).optional(),
 });
 
+const DeliveryTimelineCompositeTaskPayloadSchema = z.object({
+  timelineId: z.string().trim().min(1),
+  outputPath: z.string().trim().min(1),
+});
+
+class DeliveryTimelineWorkerError extends Error {
+  readonly retry = { retry: false as const };
+
+  constructor(readonly code: string) {
+    super(code);
+    this.name = "DeliveryTimelineWorkerError";
+  }
+}
+
+function operationContextForTask(task: TaskRow) {
+  return {
+    projectId: task.projectId,
+    actor: "worker" as const,
+    source: "task" as const,
+    operationId: task.id,
+  };
+}
+
+function deliveryTimelineFailureCode(error: unknown): string {
+  if (error instanceof DeliveryTimelineWorkerError) return error.code;
+  if (error instanceof Error && error.message.trim()) return error.message.trim();
+  return "timeline_compose_failed";
+}
+
+function deliveryTimelineGateFailureCode(reasons: readonly string[]): string {
+  return `timeline_gate_${reasons.join("_") || "rejected"}`;
+}
+
+async function runDeliveryTimelineComposite(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal: AbortSignal,
+  payload: z.infer<typeof DeliveryTimelineCompositeTaskPayloadSchema>,
+): Promise<void> {
+  const context = operationContextForTask(task);
+  const workerRead = readDeliveryTimelineForWorker(db, task.projectId, payload.timelineId, task.id);
+  if (!workerRead.ok) throw new DeliveryTimelineWorkerError("timeline_not_runnable");
+
+  const running = markDeliveryTimelineRunning(db, context, payload.timelineId, task.id);
+  if (!running.ok) throw new DeliveryTimelineWorkerError("timeline_not_runnable");
+
+  try {
+    if (signal.aborted) throw new DeliveryTimelineWorkerError("timeline_cancelled");
+
+    const completed = db
+      .select()
+      .from(mediaCandidates)
+      .where(
+        and(
+          eq(mediaCandidates.projectId, task.projectId),
+          eq(mediaCandidates.targetKind, "delivery_timeline"),
+          eq(mediaCandidates.targetId, payload.timelineId),
+          eq(mediaCandidates.mediaKind, "video_composite"),
+          eq(mediaCandidates.state, "succeeded"),
+        ),
+      )
+      .orderBy(desc(mediaCandidates.createdAt), desc(mediaCandidates.id))
+      .get();
+    if (completed?.filePath) {
+      const result = completeDeliveryTimeline(
+        db,
+        context,
+        payload.timelineId,
+        task.id,
+        completed.id,
+      );
+      if (!result.ok) throw new DeliveryTimelineWorkerError("timeline_complete_failed");
+      return;
+    }
+
+    const candidates = db
+      .select()
+      .from(mediaCandidates)
+      .where(
+        and(
+          eq(mediaCandidates.projectId, task.projectId),
+          inArray(
+            mediaCandidates.id,
+            workerRead.value.items.map((item) => item.selectedCompositeId),
+          ),
+        ),
+      )
+      .all();
+    const candidatesById = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+    const segments = workerRead.value.items.map((item) => {
+      const candidate = candidatesById.get(item.selectedCompositeId);
+      if (!candidate?.filePath || candidate.state !== "succeeded") {
+        throw new DeliveryTimelineWorkerError("timeline_segment_unavailable");
+      }
+      return { path: candidate.filePath, kind: "cg" as const };
+    });
+
+    for (const item of workerRead.value.items) {
+      if (item.gateRunIds.length === 0) {
+        throw new DeliveryTimelineWorkerError("timeline_gate_evidence_missing");
+      }
+      const gates = db
+        .select()
+        .from(deliveryGateRuns)
+        .where(
+          and(
+            eq(deliveryGateRuns.projectId, task.projectId),
+            inArray(deliveryGateRuns.id, item.gateRunIds),
+          ),
+        )
+        .all();
+      if (gates.length !== item.gateRunIds.length) {
+        throw new DeliveryTimelineWorkerError("timeline_gate_evidence_missing");
+      }
+      for (const gate of gates) {
+        try {
+          const assertion = assertProjectDeliveryGate(db, context, {
+            target: "delivery_asset",
+            candidateKind: gate.candidateKind,
+            candidateId: gate.candidateId,
+            policyVersion: gate.policyVersion,
+            sourceFingerprint: gate.sourceFingerprint,
+            workflowTargetObjectIds: [item.videoTrackId],
+          });
+          if (!assertion.allowed) {
+            throw new DeliveryTimelineWorkerError(
+              deliveryTimelineGateFailureCode(assertion.reasons),
+            );
+          }
+        } catch (error) {
+          if (error instanceof DeliveryGateAssertionError) {
+            throw new DeliveryTimelineWorkerError(
+              deliveryTimelineGateFailureCode(error.evaluation.reasons),
+            );
+          }
+          throw error;
+        }
+      }
+    }
+
+    const temporaryOutputPath = `${payload.outputPath}.${task.id}.tmp`;
+    await runFfmpeg(buildCompositeFfmpegArgs({ segments, outputPath: temporaryOutputPath }), {});
+    if (signal.aborted) throw new DeliveryTimelineWorkerError("timeline_cancelled");
+    await rename(temporaryOutputPath, payload.outputPath);
+    if (signal.aborted) throw new DeliveryTimelineWorkerError("timeline_cancelled");
+
+    const candidate = {
+      id: newId("dtc"),
+      projectId: task.projectId,
+      targetKind: "delivery_timeline",
+      targetId: payload.timelineId,
+      mediaKind: "video_composite",
+      filePath: payload.outputPath,
+      state: "succeeded",
+      errorReason: null,
+      prompt: null,
+      model: null,
+      selected: false,
+      selectedAt: null,
+      createdAt: now(),
+    };
+    db.insert(mediaCandidates).values(candidate).run();
+    const result = completeDeliveryTimeline(db, context, payload.timelineId, task.id, candidate.id);
+    if (!result.ok) throw new DeliveryTimelineWorkerError("timeline_complete_failed");
+  } catch (error) {
+    if (signal.aborted || deliveryTimelineFailureCode(error) === "timeline_cancelled") {
+      const cancelled = cancelDeliveryTimeline(db, context, payload.timelineId);
+      if (!cancelled.ok) throw new DeliveryTimelineWorkerError("timeline_cancel_failed");
+      throw new DeliveryTimelineWorkerError("timeline_cancelled");
+    }
+    const failed = failDeliveryTimeline(
+      db,
+      context,
+      payload.timelineId,
+      task.id,
+      deliveryTimelineFailureCode(error),
+    );
+    if (!failed.ok) throw new DeliveryTimelineWorkerError("timeline_fail_transition_failed");
+    throw error;
+  }
+}
+
 async function runVideoComposite(
   db: MarkArtLandDb,
   task: TaskRow,
   signal: AbortSignal,
 ): Promise<void> {
   if (signal.aborted) throw new Error("composite_cancelled");
+  const timelinePayload = DeliveryTimelineCompositeTaskPayloadSchema.safeParse(task.payload);
+  if (timelinePayload.success) {
+    return runDeliveryTimelineComposite(db, task, signal, timelinePayload.data);
+  }
   const payload = CompositeTaskPayloadSchema.parse(task.payload);
   await runFfmpeg(
     buildCompositeFfmpegArgs({

@@ -118,6 +118,58 @@ describe("i18n dictionaries", () => {
     }
   });
 
+  it("keeps agent memory controls and archive states aligned across all locales", () => {
+    const agentMemoryKeys = [
+      "agentMemoryProjectMemory",
+      "agentMemoryArchivedConversation",
+      "agentMemorySearchArchive",
+      "agentMemorySearchArchivePlaceholder",
+      "agentMemoryArchiveResults",
+      "agentMemoryReadArchive",
+      "agentMemoryArchiveUnavailable",
+      "agentMemoryArchiveMetadataUnavailable",
+      "agentMemoryArchiveFileUnavailable",
+      "agentMemoryArchiveLegacyUnavailable",
+      "agentMemoryArchiveSessionUnavailable",
+      "agentMemoryDecisionLog",
+      "agentMemoryDecisionProvisional",
+      "agentMemoryDecisionConfirmed",
+      "agentMemoryDecisionRejected",
+      "agentMemoryDecisionSource",
+      "agentMemoryDecisionKey",
+      "agentMemoryDecisionFingerprint",
+      "agentMemoryDecisionEdit",
+      "agentMemoryDecisionSave",
+      "agentMemoryDecisionConfirm",
+      "agentMemoryDecisionReject",
+      "agentMemoryDecisionMerge",
+      "agentMemoryDecisionKeepBoth",
+      "agentMemoryDecisionConflict",
+      "agentMemoryDecisionEmpty",
+      "agentMemoryDecisionError",
+      "agentMemoryDecisionPermissionDenied",
+      "agentMemoryDecisionSourceSession",
+      "agentMemoryDecisionSourceTurn",
+      "agentMemoryPinMessage",
+      "agentMemoryUnpinMessage",
+      "agentMemoryPinnedMessages",
+      "agentMemoryPinUnavailable",
+      "agentMemoryDeletePin",
+      "agentMemoryDeletePinConfirm",
+      "agentMemoryRecallContext",
+      "agentMemoryRecallTruncated",
+      "agentMemoryRecallUnavailable",
+      "agentMemoryRecallTruncatedCount",
+      "agentMemoryRecallUnavailableCount",
+      "agentMemoryPreviousPage",
+      "agentMemoryNextPage",
+    ] as const;
+
+    for (const dict of Object.values(DICTIONARIES)) {
+      for (const key of agentMemoryKeys) expect(dict[key]).toBeTruthy();
+    }
+  });
+
   it("keeps client UI CJK copy inside the dictionary file", () => {
     const production = readFileSync(
       fileURLToPath(new URL("../../app/p/[projectId]/production/page.tsx", import.meta.url)),

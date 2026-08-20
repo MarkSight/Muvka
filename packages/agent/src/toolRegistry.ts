@@ -480,6 +480,28 @@ export function buildCoreTools(): ToolDef<any>[] {
       execute: (args, ctx) => ctx.state.searchMemory(args.query),
     },
     {
+      name: "search_agent_archive",
+      description:
+        "Search archived conversation chunks by session, topic, title, or content. Returns a paginated, length-bounded preview with its source session and chunk; unavailable legacy or missing chunks remain explicit.",
+      parameters: z.object({
+        query: z.string().trim().min(1).max(256),
+        offset: z.number().int().nonnegative().default(0),
+        limit: z.number().int().min(1).max(50).default(20),
+      }),
+      execute: (args, ctx) => ctx.state.read("agent_archive_search", args),
+    },
+    {
+      name: "read_agent_archive_chunk",
+      description:
+        "Read one archived conversation chunk by its source session and chunk index. Content is length-bounded and unavailable legacy or missing chunks remain explicit.",
+      parameters: z.object({
+        sessionId: z.string().min(1),
+        chunkIndex: z.number().int().nonnegative(),
+        maxChars: z.number().int().positive().max(24_000).optional(),
+      }),
+      execute: (args, ctx) => ctx.state.read("agent_archive_read", args),
+    },
+    {
       name: "generate_object_prompt",
       description:
         "Generate or regenerate the prompt for exactly one existing asset, derived asset, storyboard, or video track through the standard dependency-checked task service.",

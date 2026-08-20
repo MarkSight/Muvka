@@ -1,11 +1,11 @@
 import type { MarkArtLandDb } from "@markartland/db";
-import { projects, videoTracks } from "@markartland/db";
+import { deliveryGateRuns, mediaCandidates, projects, videoTracks } from "@markartland/db";
 import {
   DEFAULT_RESOLUTION,
   DEFAULT_VIDEO_RATIO,
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 
 export type TrackAspectSource = "request" | "track" | "project" | "default";
 
@@ -25,7 +25,10 @@ export type PromoDeliveryBlocker =
   | "missing_video"
   | "missing_composite"
   | "gate_failed"
-  | "awaiting_manual_review";
+  | "manual"
+  | "stale"
+  | "legacy_unchecked"
+  | "unchecked";
 
 export interface ClipDeliveryStatus {
   complete: boolean;
@@ -33,7 +36,11 @@ export interface ClipDeliveryStatus {
   blockers: Partial<Record<PromoDeliveryAspect, PromoDeliveryBlocker>>;
 }
 
-/** A promo clip is complete when every recipe aspect has a selected video candidate. */
+/**
+ * Resolves delivery from the selected composite and its most recent gate fact. Older track
+ * selections and JSON gate payloads remain visible as unchecked rather than being promoted to
+ * delivery completion.
+ */
 export function clipDeliveryStatus(
   db: MarkArtLandDb,
   input: {
@@ -64,10 +71,95 @@ export function clipDeliveryStatus(
     if (!track) {
       missingAspects.push(aspect);
       blockers[aspect] = "missing_video";
+      continue;
+    }
+
+    const composite = db
+      .select()
+      .from(mediaCandidates)
+      .where(
+        and(
+          eq(mediaCandidates.projectId, input.projectId),
+          eq(mediaCandidates.targetKind, "video_track"),
+          eq(mediaCandidates.targetId, track.id),
+          eq(mediaCandidates.mediaKind, "video_composite"),
+          eq(mediaCandidates.selected, true),
+        ),
+      )
+      .orderBy(
+        desc(mediaCandidates.selectedAt),
+        desc(mediaCandidates.createdAt),
+        desc(mediaCandidates.id),
+      )
+      .get();
+    if (!composite) {
+      missingAspects.push(aspect);
+      blockers[aspect] = "missing_composite";
+      continue;
+    }
+
+    const gate = db
+      .select({ status: deliveryGateRuns.status })
+      .from(deliveryGateRuns)
+      .where(
+        and(
+          eq(deliveryGateRuns.projectId, input.projectId),
+          eq(deliveryGateRuns.candidateKind, "media_candidate"),
+          eq(deliveryGateRuns.candidateId, composite.id),
+        ),
+      )
+      .orderBy(desc(deliveryGateRuns.createdAt), desc(deliveryGateRuns.id))
+      .get();
+    const blocker = deliveryGateBlocker(gate?.status, composite.errorReason);
+    if (blocker) {
+      missingAspects.push(aspect);
+      blockers[aspect] = blocker;
     }
   }
 
   return { complete: missingAspects.length === 0, missingAspects, blockers };
+}
+
+function deliveryGateBlocker(
+  status: string | null | undefined,
+  legacyErrorReason: string | null,
+): PromoDeliveryBlocker | null {
+  switch (status) {
+    case "pass":
+      return null;
+    case "fail":
+      return "gate_failed";
+    case "manual":
+      return "manual";
+    case "stale":
+      return "stale";
+    case "pending":
+    case "unchecked":
+      return "unchecked";
+    case undefined:
+    case null:
+      return hasLegacyGateEvidence(legacyErrorReason) ? "legacy_unchecked" : "unchecked";
+    default:
+      return "unchecked";
+  }
+}
+
+function hasLegacyGateEvidence(errorReason: string | null): boolean {
+  if (!errorReason) return false;
+  try {
+    const parsed: unknown = JSON.parse(errorReason);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      "gate" in parsed &&
+      (["pass", "manual", "fail"] as const).includes(
+        (parsed as { gate?: unknown }).gate as "pass" | "manual" | "fail",
+      )
+    );
+  } catch {
+    return false;
+  }
 }
 
 const nonEmpty = (value: string | null | undefined): string | null => {

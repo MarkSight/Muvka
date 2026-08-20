@@ -115,6 +115,7 @@ const COMIC_DRAMA: ScenarioConfigInput = {
       "media_candidate",
       "task",
       "delivery_asset",
+      "review_note",
     ],
     relations: [
       { from: "project", to: "novel", type: "owns" },
@@ -201,7 +202,7 @@ const COMIC_DRAMA: ScenarioConfigInput = {
         "review",
         "Delivery review",
         ["video_track"],
-        ["delivery_asset"],
+        ["delivery_asset", "review_note"],
         ["review", "approve"],
         "comic_delivery_review",
       ),
@@ -320,8 +321,17 @@ function briefSourcedScenario(input: {
   parallelNodeIds?: string[];
   /** Conditional edges, keyed `from->to`; the edge is otherwise unconditional. */
   edgeConditions?: Record<string, ScenarioStageGraph["edges"][number]["condition"]>;
+  /**
+   * A published delivery review must emit human-review evidence. The historical
+   * game_video configuration overrides this to preserve its frozen shape.
+   */
+  deliveryReviewOutputObjects?: string[];
 }): ScenarioConfigInput {
   const gateId = `${input.id}_delivery_review`;
+  const deliveryReviewOutputObjects = input.deliveryReviewOutputObjects ?? [
+    "delivery_asset",
+    "review_note",
+  ];
   const parallel = new Set(input.parallelNodeIds ?? []);
   const isParallel = (nodeId: string) => parallel.has(nodeId);
   const edge = (from: string, to: string): ScenarioStageGraph["edges"][number] => ({
@@ -360,7 +370,7 @@ function briefSourcedScenario(input: {
         "audio_binding",
         "media_candidate",
         "task",
-        "delivery_asset",
+        ...deliveryReviewOutputObjects,
         ...(input.extraObjects ?? []),
       ],
       relations: [
@@ -434,7 +444,7 @@ function briefSourcedScenario(input: {
           "review",
           input.labels.review,
           ["video_track"],
-          ["delivery_asset"],
+          deliveryReviewOutputObjects,
           ["review", "approve"],
           gateId,
         ),
@@ -565,6 +575,7 @@ const AD_SERIES: ScenarioConfigInput = {
       "channel_variant",
       "delivery_asset",
       "delivery_variant",
+      "review_note",
     ],
     relations: [
       { from: "project", to: "product", type: "owns" },
@@ -668,7 +679,7 @@ const AD_SERIES: ScenarioConfigInput = {
         "review",
         "Campaign delivery review",
         ["video_track", "delivery_variant"],
-        ["delivery_asset"],
+        ["delivery_asset", "review_note"],
         ["review", "approve"],
         "ad_series_delivery_review",
       ),
@@ -789,6 +800,8 @@ const GAME_VIDEO = briefSourcedScenario({
   },
   // Fork/Join (upstream Phase 2): gameplay clips render concurrently.
   parallelNodeIds: ["storyboard_video"],
+  // Keep the historical, unpublished scenario byte-for-byte compatible.
+  deliveryReviewOutputObjects: ["delivery_asset"],
 });
 
 // The historical game-video template remains resolvable for existing projects;
@@ -832,6 +845,7 @@ const GAME_PROMO: ScenarioConfigInput = {
       "media_candidate",
       "task",
       "delivery_asset",
+      "review_note",
       "delivery_variant",
     ],
     relations: [
@@ -922,7 +936,7 @@ const GAME_PROMO: ScenarioConfigInput = {
         "review",
         "Promotion delivery review",
         ["video_track"],
-        ["delivery_asset"],
+        ["delivery_asset", "review_note"],
         ["review", "approve"],
         "game_promo_delivery_review",
       ),

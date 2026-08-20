@@ -9,7 +9,7 @@ import { scenarioDisplayDescription, scenarioDisplayName } from "@/lib/scenarios
 import { stageIcon } from "@/lib/scenarios/icons";
 import { type OverviewCountKey, type Scenario, getScenario } from "@/lib/scenarios/registry";
 import { useQuery } from "@tanstack/react-query";
-import { MoreHorizontal, Plus, Sparkles, Trash2 } from "lucide-react";
+import { Bookmark, ListChecks, MoreHorizontal, Plus, Search, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -84,6 +84,14 @@ function ConsoleRail({
     { label: t.qaPlan, prompt: t.qaPlanPrompt },
     { label: t.qaReview, prompt: t.qaReviewPrompt },
   ];
+
+  const revealMemorySurface = (label: string, focusSearch = false) => {
+    const surface = Array.from(document.querySelectorAll<HTMLElement>("[aria-label]")).find(
+      (element) => element.getAttribute("aria-label") === label,
+    );
+    surface?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (focusSearch) surface?.querySelector<HTMLInputElement>("input")?.focus();
+  };
 
   return (
     <aside className="w-72 shrink-0 space-y-4 overflow-y-auto">
@@ -212,6 +220,38 @@ function ConsoleRail({
               {action.label}
             </button>
           ))}
+        </div>
+      </div>
+
+      <div className="panel space-y-2 p-3">
+        <p className="text-[10px] uppercase tracking-wide text-zinc-500">
+          {t.agentMemoryProjectMemory}
+        </p>
+        <div className="space-y-1.5">
+          <button
+            type="button"
+            className="btn-ghost w-full justify-start text-left text-xs"
+            onClick={() => revealMemorySurface(t.agentMemoryDecisionLog)}
+          >
+            <ListChecks size={13} />
+            {t.agentMemoryDecisionLog}
+          </button>
+          <button
+            type="button"
+            className="btn-ghost w-full justify-start text-left text-xs"
+            onClick={() => revealMemorySurface(t.agentMemoryPinnedMessages)}
+          >
+            <Bookmark size={13} />
+            {t.agentMemoryPinnedMessages}
+          </button>
+          <button
+            type="button"
+            className="btn-ghost w-full justify-start text-left text-xs"
+            onClick={() => revealMemorySurface(t.agentMemoryArchivedConversation, true)}
+          >
+            <Search size={13} />
+            {t.agentMemorySearchArchive}
+          </button>
         </div>
       </div>
       {dialog}

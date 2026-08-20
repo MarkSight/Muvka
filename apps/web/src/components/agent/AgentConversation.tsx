@@ -3,6 +3,12 @@
 import { MarkdownView } from "@/components/MarkdownView";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { AgentProposalDiffCard } from "@/components/agent/AgentProposalDiffCard";
+import {
+  ContextRecallControls,
+  type ContextRecallControlsLabels,
+  type RecallCounts,
+} from "@/components/agent/ContextRecallControls";
+import { DecisionLog, type DecisionLogLabels } from "@/components/agent/DecisionLog";
 import type { GenerationContextView } from "@/components/generationContextPanel";
 import { GenerationContextPanel } from "@/components/generationContextPanelUI";
 import {
@@ -18,7 +24,7 @@ import { beginActivity } from "@/lib/client/activity";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
 import type { ProjectChange } from "@markartland/shared";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import {
   AtSign,
@@ -325,6 +331,7 @@ function ChatSession({
   const [turn, setTurn] = useState<AgentTurn | null>(initialTurn);
   const localTurnStartedRevisionRef = useRef<number | null>(null);
   const [submissionError, setSubmissionError] = useState<Error | null>(null);
+  const [recall, setRecall] = useState<RecallCounts | undefined>(undefined);
   // A3: recent data-sync events with tool name, so StepsBlock can show "Updated:
   // X" chips next to the tool that triggered the change. Transient — cleared
   // after a short TTL so historical tool rounds don't accumulate stale chips.
@@ -454,6 +461,32 @@ function ChatSession({
             ...prev,
             [payload.toolCallId as string]: payload.durationMs as number,
           }));
+        }
+      } else if (dataPart.type === "data-agent_recall") {
+        const payload = dataPart.data as {
+          status?: unknown;
+          truncatedCount?: unknown;
+          unavailableCount?: unknown;
+        };
+        if (payload.status === "failed") {
+          // Recall observations belong to one turn only. A failed recall must
+          // not leave the previous turn's counts visible as current context.
+          setRecall(undefined);
+          return;
+        }
+        if (
+          payload.status === "ready" &&
+          typeof payload.truncatedCount === "number" &&
+          Number.isInteger(payload.truncatedCount) &&
+          payload.truncatedCount >= 0 &&
+          typeof payload.unavailableCount === "number" &&
+          Number.isInteger(payload.unavailableCount) &&
+          payload.unavailableCount >= 0
+        ) {
+          setRecall({
+            truncatedCount: payload.truncatedCount,
+            unavailableCount: payload.unavailableCount,
+          });
         }
       }
     },
@@ -705,6 +738,81 @@ function ChatSession({
   }
 
   const visibleError = error ? coerceChatError(error) : submissionError;
+  const pinsKey = ["agent-memory-pins", projectId, sessionId] as const;
+  const pins = useQuery({
+    queryKey: pinsKey,
+    enabled: sessionId !== null,
+    queryFn: () =>
+      api<{ pins: { items: { messageId: string; enabled: boolean }[] } }>(
+        `/api/projects/${projectId}/agent-memory?resource=pins&sessionId=${encodeURIComponent(sessionId ?? "")}&limit=100`,
+      ),
+  });
+  const pinMessage = useMutation({
+    mutationFn: (input: { action: "pin_create" | "pin_unpin"; messageId: string }) =>
+      api(`/api/projects/${projectId}/agent-memory`, {
+        method: input.action === "pin_create" ? "POST" : "PATCH",
+        json: { action: input.action, sessionId, messageId: input.messageId },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: pinsKey }),
+  });
+  // Disabled pins remain durable and are shown by ContextRecallControls, but
+  // only enabled pins represent transcript messages currently in recall.
+  const pinnedMessageIds = new Set(
+    pins.data?.pins.items.filter((pin) => pin.enabled).map((pin) => pin.messageId) ?? [],
+  );
+  const contextRecallLabels: ContextRecallControlsLabels = {
+    projectMemory: t.agentMemoryProjectMemory,
+    archivedConversation: t.agentMemoryArchivedConversation,
+    searchArchive: t.agentMemorySearchArchive,
+    searchArchivePlaceholder: t.agentMemorySearchArchivePlaceholder,
+    archiveResults: t.agentMemoryArchiveResults,
+    readArchive: t.agentMemoryReadArchive,
+    archiveUnavailable: t.agentMemoryArchiveUnavailable,
+    archiveMetadataUnavailable: t.agentMemoryArchiveMetadataUnavailable,
+    archiveFileUnavailable: t.agentMemoryArchiveFileUnavailable,
+    archiveLegacyUnavailable: t.agentMemoryArchiveLegacyUnavailable,
+    archiveSessionUnavailable: t.agentMemoryArchiveSessionUnavailable,
+    pinnedMessages: t.agentMemoryPinnedMessages,
+    unpinMessage: t.agentMemoryUnpinMessage,
+    pinUnavailable: t.agentMemoryPinUnavailable,
+    deletePin: t.agentMemoryDeletePin,
+    deletePinConfirm: t.agentMemoryDeletePinConfirm,
+    recallContext: t.agentMemoryRecallContext,
+    recallTruncated: t.agentMemoryRecallTruncated,
+    recallUnavailable: t.agentMemoryRecallUnavailable,
+    recallTruncatedCount: t.agentMemoryRecallTruncatedCount,
+    recallUnavailableCount: t.agentMemoryRecallUnavailableCount,
+    loading: t.loading,
+    empty: t.empty,
+    error: t.toolError,
+    permissionDenied: t.agentMemoryDecisionPermissionDenied,
+    previousPage: t.agentMemoryPreviousPage,
+    nextPage: t.agentMemoryNextPage,
+    updatePin: t.agentMemoryPinMessage,
+  };
+  const decisionLogLabels: DecisionLogLabels = {
+    title: t.agentMemoryDecisionLog,
+    provisional: t.agentMemoryDecisionProvisional,
+    confirmed: t.agentMemoryDecisionConfirmed,
+    rejected: t.agentMemoryDecisionRejected,
+    source: t.agentMemoryDecisionSource,
+    decisionKey: t.agentMemoryDecisionKey,
+    fingerprint: t.agentMemoryDecisionFingerprint,
+    edit: t.agentMemoryDecisionEdit,
+    save: t.agentMemoryDecisionSave,
+    confirm: t.agentMemoryDecisionConfirm,
+    reject: t.agentMemoryDecisionReject,
+    merge: t.agentMemoryDecisionMerge,
+    keepBoth: t.agentMemoryDecisionKeepBoth,
+    conflict: t.agentMemoryDecisionConflict,
+    empty: t.agentMemoryDecisionEmpty,
+    error: t.agentMemoryDecisionError,
+    permissionDenied: t.agentMemoryDecisionPermissionDenied,
+    sourceSession: t.agentMemoryDecisionSourceSession,
+    sourceTurn: t.agentMemoryDecisionSourceTurn,
+    loading: t.loading,
+    cancel: t.cancel,
+  };
 
   return (
     <>
@@ -725,6 +833,23 @@ function ChatSession({
               toolTimings={toolTimings}
               projectId={projectId}
               onProposal={onProposal}
+              pin={
+                sessionId
+                  ? {
+                      isPinned: pinnedMessageIds.has(message.id),
+                      pending: pinMessage.isPending,
+                      disabled: i === messages.length - 1 && streaming,
+                      onToggle: () =>
+                        pinMessage.mutate({
+                          action: pinnedMessageIds.has(message.id) ? "pin_unpin" : "pin_create",
+                          messageId: message.id,
+                        }),
+                      label: pinnedMessageIds.has(message.id)
+                        ? t.agentMemoryUnpinMessage
+                        : t.agentMemoryPinMessage,
+                    }
+                  : undefined
+              }
             />
           ))}
           {thinking && (
@@ -756,6 +881,21 @@ function ChatSession({
               onDismiss={() => setPendingQuestion(null)}
             />
           )}
+          <div className="space-y-5 pt-3">
+            <DecisionLog projectId={projectId} labels={decisionLogLabels} />
+            {sessionId ? (
+              <ContextRecallControls
+                projectId={projectId}
+                sessionId={sessionId}
+                labels={contextRecallLabels}
+                recall={recall}
+              />
+            ) : (
+              <div className="panel p-3 text-sm text-amber-200">
+                {t.agentMemoryArchiveSessionUnavailable}
+              </div>
+            )}
+          </div>
         </div>
         {showScrollToBottom && (
           <div className="absolute bottom-2 left-1/2 -translate-x-1/2">
@@ -922,6 +1062,7 @@ function MessageView({
   toolTimings,
   projectId,
   onProposal,
+  pin,
 }: {
   message: UIMessage;
   isLast: boolean;
@@ -931,6 +1072,13 @@ function MessageView({
   toolTimings: Record<string, number>;
   projectId: string;
   onProposal?: (proposal: AgentTextProposal) => void;
+  pin?: {
+    isPinned: boolean;
+    pending: boolean;
+    disabled: boolean;
+    onToggle: () => void;
+    label: string;
+  };
 }) {
   if (message.role === "user") {
     const text = message.parts
@@ -950,6 +1098,7 @@ function MessageView({
             📎 {att.filename ?? att.mediaType}
           </div>
         ))}
+        <TranscriptPinButton pin={pin} />
       </div>
     );
   }
@@ -1027,7 +1176,26 @@ function MessageView({
           </div>
         );
       })}
+      <TranscriptPinButton pin={pin} />
     </div>
+  );
+}
+
+function TranscriptPinButton({
+  pin,
+}: {
+  pin?: { pending: boolean; disabled: boolean; onToggle: () => void; label: string };
+}) {
+  if (!pin) return null;
+  return (
+    <button
+      type="button"
+      className="btn-ghost text-xs"
+      disabled={pin.pending || pin.disabled}
+      onClick={pin.onToggle}
+    >
+      {pin.label}
+    </button>
   );
 }
 
