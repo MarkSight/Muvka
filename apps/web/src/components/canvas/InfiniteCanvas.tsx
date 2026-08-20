@@ -47,8 +47,13 @@ import {
 // biome-ignore lint/style/useImportType: the current JSX test transform needs the React runtime value.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasAssetConnectionLabel } from "./CanvasAssetConnectionLabel";
+import type { CanvasCardData } from "./CanvasCard";
+import { CanvasConnectPicker } from "./CanvasConnectPicker";
+import { CanvasInspectorPanel } from "./CanvasInspectorPanel";
 import { CanvasShortcutOverlay } from "./CanvasShortcutOverlay";
 import { CanvasSnapGuides } from "./CanvasSnapGuides";
+import { CanvasToolbar } from "./CanvasToolbar";
+import { CanvasWaterfallView } from "./CanvasWaterfallView";
 import { nextCandidateId } from "./canvasCandidateCycle";
 import { CanvasCheckpointSaver, CanvasCommandStack } from "./canvasCommandStack";
 import { type ConnectReasonKey, invalidConnectReason } from "./canvasConnectReason";
@@ -64,13 +69,16 @@ import {
   nodePortCapabilities,
 } from "./canvasGraph";
 import { type CanvasDirection, findNearestInDirection } from "./canvasKeyboardNav";
+import { createLayoutWriter } from "./canvasLayoutPersistence";
 import { resolveLodTier } from "./canvasLod";
+import { pruneRatios } from "./canvasMediaRatio";
 import {
   type CanvasPointerSample,
   type DisposeCanvasPointerSession,
   beginCanvasPointerSession,
 } from "./canvasPointerSession";
 import { resolveRegenerateFlow } from "./canvasRegenerateGate";
+import { relationHighlight } from "./canvasRelationHighlight";
 import {
   type NodeBounds,
   type SnapGuide,
@@ -78,6 +86,15 @@ import {
   computeSnapGuides,
   resolveEndpointBinding,
 } from "./canvasSnapping";
+import {
+  EDGE_DIM_OPACITY,
+  UNGROUPED_SCENE,
+  type WaterfallDensity,
+  type WaterfallEdgeInput,
+  projectWaterfallItems,
+} from "./canvasViewModel";
+import { type CanvasViewPrefs, DEFAULT_VIEW_PREFS, parseViewPrefs } from "./canvasViewPreferences";
+import { groupWaterfallItems } from "./canvasWaterfallGrouping";
 
 /*
  * Infinite canvas for one script episode. Nodes are a live view over the
@@ -117,6 +134,10 @@ interface CanvasNode {
   aspectSource?: TrackAspectSource | null;
   /** storyboard scene number, used by the "by scene" auto-layout */
   sceneNo?: number;
+  /** stable creation timestamp; used as a tiebreaker sort key (waterfall view) */
+  createdAt: number;
+  /** production order for storyboard/track; used as a stable sort key (waterfall view) */
+  orderIndex?: number;
 }
 
 type LayoutMode = "type" | "scene";
@@ -234,6 +255,7 @@ interface AssetRow {
   generatedImagePath: string | null;
   referenceImagePath: string | null;
   filePath: string | null;
+  createdAt: number;
 }
 interface DerivedRow {
   id: string;
@@ -243,6 +265,7 @@ interface DerivedRow {
   prompt: string;
   generationState: string;
   generatedImagePath: string | null;
+  createdAt: number;
 }
 interface StoryboardRow {
   id: string;
@@ -420,9 +443,14 @@ export function InfiniteCanvas({
   const layoutQ = useQuery({
     queryKey: ["canvas-layout", projectId, episodeId],
     queryFn: () =>
-      api<{ layout: { positions?: Record<string, XY>; viewport?: ViewState } }>(
-        `/api/projects/${projectId}/canvas/${episodeId}`,
-      ),
+      api<{
+        layout: {
+          positions?: Record<string, XY>;
+          viewport?: ViewState;
+          view?: unknown;
+          mediaRatios?: Record<string, number>;
+        };
+      }>(`/api/projects/${projectId}/canvas/${episodeId}`),
   });
   const tasksQ = useQuery({
     queryKey: ["tasks", projectId],
@@ -456,6 +484,7 @@ export function InfiniteCanvas({
               : (a.generatedImagePath ?? a.referenceImagePath),
         },
         candidates: assetCandidates.get(`asset:${a.id}:image`) ?? [],
+        createdAt: a.createdAt,
       });
     }
     for (const d of assetsQ.data?.derivedAssets ?? []) {
@@ -471,6 +500,7 @@ export function InfiniteCanvas({
         state: d.generationState,
         media: { kind: "image", src: d.generatedImagePath },
         candidates: assetCandidates.get(`derived_asset:${d.id}:image`) ?? [],
+        createdAt: d.createdAt,
       });
     }
     for (const s of storyboards.data?.storyboards ?? []) {
@@ -494,6 +524,8 @@ export function InfiniteCanvas({
         audioPath: s.audioPath,
         audioState: s.audioState,
         sceneNo: s.sceneNo,
+        createdAt: 0,
+        orderIndex: s.order,
       });
     }
     for (const tr of tracksQ.data?.tracks ?? []) {
@@ -520,6 +552,8 @@ export function InfiniteCanvas({
           ? { kind: "video", src: cand.filePath }
           : { kind: "image", src: tr.storyboardImagePath },
         candidates: trackCandidates,
+        createdAt: 0,
+        orderIndex: tr.order,
       });
     }
 
@@ -632,6 +666,52 @@ export function InfiniteCanvas({
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
   const seeded = useRef(false);
+
+  /* ── waterfall view: mode/density/panel-width preference, filters, media
+   * ratios ──────────────────────────────────────────────────────────────
+   * View preferences are read from the same layout blob as positions/
+   * viewport (D-002) but persisted through a separate debounced writer
+   * (canvasLayoutPersistence.ts) so the existing positions/viewport saver
+   * above is never touched (D-030). Scene/kind/keyword filters are
+   * intentionally NOT persisted (they're a transient browsing context).
+   */
+  const [viewPrefs, setViewPrefsState] = useState<CanvasViewPrefs>(() => parseViewPrefs(undefined));
+  const [mediaRatios, setMediaRatios] = useState<Record<string, number>>({});
+  const [filterScenes, setFilterScenes] = useState<number[] | null>(null);
+  const [filterKinds, setFilterKinds] = useState<CanvasNodeKind[] | null>(null);
+  const [keyword, setKeyword] = useState("");
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [waterfallResetKey, setWaterfallResetKey] = useState(0);
+
+  const viewWriterRef = useRef<ReturnType<typeof createLayoutWriter> | null>(null);
+  const liveMediaSrcKeysRef = useRef<string[]>([]);
+  if (!viewWriterRef.current) {
+    viewWriterRef.current = createLayoutWriter({
+      read: async () => {
+        const result = await api<{ layout: Record<string, unknown> }>(
+          `/api/projects/${projectId}/canvas/${episodeId}`,
+        );
+        return result.layout ?? {};
+      },
+      write: async (blob) => {
+        try {
+          await api(`/api/projects/${projectId}/canvas/${episodeId}`, {
+            method: "PUT",
+            json: { layout: blob },
+          });
+          return { ok: true };
+        } catch (error) {
+          const conflict = error instanceof Error && error.message === "version_conflict";
+          return { ok: false, conflict };
+        }
+      },
+      liveMediaRatioKeys: () => liveMediaSrcKeysRef.current,
+    });
+  }
+  const persistViewPatch = useCallback((patch: Record<string, unknown>) => {
+    viewWriterRef.current?.queue(patch);
+  }, []);
+
   useEffect(() => {
     if (!seeded.current && layoutQ.data) {
       const initial = localState(
@@ -641,9 +721,120 @@ export function InfiniteCanvas({
       );
       historyRef.current?.reset(initial);
       applyLocalState(initial);
+      setViewPrefsState(parseViewPrefs(layoutQ.data.layout));
+      setMediaRatios(layoutQ.data.layout?.mediaRatios ?? {});
       seeded.current = true;
     }
   }, [applyLocalState, layoutQ.data, localState]);
+
+  const setViewMode = useCallback(
+    (mode: CanvasViewPrefs["mode"]) => {
+      setViewPrefsState((prev) => {
+        const next = { ...prev, mode };
+        persistViewPatch({ view: next });
+        return next;
+      });
+    },
+    [persistViewPatch],
+  );
+  const setDensity = useCallback(
+    (density: WaterfallDensity) => {
+      setViewPrefsState((prev) => {
+        const next = { ...prev, density };
+        persistViewPatch({ view: next });
+        return next;
+      });
+    },
+    [persistViewPatch],
+  );
+  const setInspectorWidth = useCallback(
+    (inspectorWidth: number) => {
+      setViewPrefsState((prev) => {
+        const next = { ...prev, inspectorWidth };
+        persistViewPatch({ view: next });
+        return next;
+      });
+    },
+    [persistViewPatch],
+  );
+  const onRatiosLearned = useCallback(
+    (patch: Record<string, number>) => {
+      setMediaRatios((prev) => {
+        const next = { ...prev, ...patch };
+        persistViewPatch({ mediaRatios: pruneRatios(next, liveMediaSrcKeysRef.current) });
+        return next;
+      });
+    },
+    [persistViewPatch],
+  );
+
+  /* ── waterfall projection: nodes/edges never leave this file; the waterfall
+   * modules only receive the plain contract defined in canvasViewModel.ts
+   * (D-028/D-029/D-030) ─────────────────────────────────────────────────── */
+  const waterfallItems = useMemo(
+    () =>
+      projectWaterfallItems(
+        nodes.map((n) => ({
+          id: n.id,
+          kind: n.kind,
+          baseAssetId: n.baseAssetId,
+          sceneNo: n.sceneNo,
+          order: n.orderIndex,
+          createdAt: n.createdAt,
+          name: n.name,
+          title: n.title,
+          subtitle: n.subtitle,
+          prompt: n.prompt,
+          assetType: n.assetType,
+        })),
+        ratio,
+      ),
+    [nodes, ratio],
+  );
+  const waterfallEdges = useMemo<WaterfallEdgeInput[]>(
+    () => edges.map((e) => ({ from: e.from, to: e.to, kind: e.kind })),
+    [edges],
+  );
+  const waterfallFilter = useMemo(
+    () => ({ scenes: filterScenes, kinds: filterKinds, keyword }),
+    [filterScenes, filterKinds, keyword],
+  );
+  const waterfallGroups = useMemo(
+    () => groupWaterfallItems(waterfallItems, waterfallEdges, waterfallFilter),
+    [waterfallItems, waterfallEdges, waterfallFilter],
+  );
+  const hasActiveFilter = filterScenes !== null || filterKinds !== null || keyword.trim() !== "";
+  const reuseCountById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const group of waterfallGroups)
+      for (const [id, count] of group.reuseCount) map.set(id, count);
+    return map;
+  }, [waterfallGroups]);
+  const placeholderRatioById = useMemo(
+    () => new Map(waterfallItems.map((item) => [item.id, item.placeholderRatio])),
+    [waterfallItems],
+  );
+  // Nodes hidden by an active filter are also hidden in the graph view
+  // (design要点⑤), but every existing interaction (marquee, keyboard nav,
+  // drag, fitView bounds) keeps operating on the full node set — filtering
+  // is render-only, so B1–B3 mechanics are unchanged.
+  const visibleWaterfallIds = useMemo(() => {
+    if (!hasActiveFilter) return null;
+    const ids = new Set<string>();
+    for (const group of waterfallGroups) for (const item of group.items) ids.add(item.id);
+    return ids;
+  }, [waterfallGroups, hasActiveFilter]);
+  const graphNodes = useMemo(
+    () => (visibleWaterfallIds ? nodes.filter((n) => visibleWaterfallIds.has(n.id)) : nodes),
+    [nodes, visibleWaterfallIds],
+  );
+  const graphEdges = useMemo(
+    () =>
+      visibleWaterfallIds
+        ? edges.filter((e) => visibleWaterfallIds.has(e.from) && visibleWaterfallIds.has(e.to))
+        : edges,
+    [edges, visibleWaterfallIds],
+  );
 
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingSave = useRef<CanvasLocalState | null>(null);
@@ -1591,72 +1782,214 @@ export function InfiniteCanvas({
       )
     : [];
 
-  return (
-    <div className="relative flex h-full w-full overflow-hidden rounded-lg border border-edge bg-surface">
-      {confirmDialog}
-      {operationMessage && (
-        <div className="absolute left-3 top-3 z-30 max-w-sm rounded-md border border-red-500/40 bg-red-950/90 p-3 text-xs text-red-100 shadow-lg">
-          {operationMessage}
-        </div>
+  /* ── waterfall card wiring: every write still goes through the existing
+   * mutations above (D-030) — CanvasCard/CanvasWaterfallView only ever see
+   * typed callbacks, never a mutation or `@/lib/api` call directly. ────── */
+  useEffect(() => {
+    liveMediaSrcKeysRef.current = nodes
+      .map((n) => n.media.src)
+      .filter((src): src is string => !!src);
+  }, [nodes]);
+
+  const srcOf = useCallback((id: string) => nodeById.get(id)?.media.src ?? null, [nodeById]);
+  const placeholderRatioOf = useCallback(
+    (id: string) => placeholderRatioById.get(id) ?? 9 / 16,
+    [placeholderRatioById],
+  );
+  const cardDataOf = useCallback(
+    (id: string): CanvasCardData | undefined => {
+      const node = nodeById.get(id);
+      if (!node) return undefined;
+      const trackAspect =
+        promoMode && node.kind === "track" ? canvasTrackAspect(node, ratio) : null;
+      return {
+        id: node.id,
+        kind: node.kind,
+        index: node.index,
+        title: node.title,
+        subtitle: node.subtitle,
+        state: node.state,
+        media: node.media,
+        previewRatio: nodePreviewRatio(node, ratio),
+        reuseCount: reuseCountById.get(id),
+        trackAspect,
+      };
+    },
+    [nodeById, promoMode, ratio, reuseCountById],
+  );
+  const primaryOf = useCallback(
+    (id: string) => {
+      const node = nodeById.get(id);
+      if (!node) return { busy: false, disabled: true, label: "" };
+      return taskButtonState({
+        label:
+          node.kind === "track" ? t.generateVideo : node.media.src ? t.repaint : t.generateImage,
+        activeLabel: t.generating,
+        active: isNodeGenerationTaskActive(taskRows, node),
+        submitting: generate.isPending,
+      });
+    },
+    [nodeById, taskRows, generate.isPending, t],
+  );
+  const handleWaterfallSelect = useCallback(
+    (id: string, modifiers: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => {
+      const modified = modifiers.shiftKey || modifiers.metaKey || modifiers.ctrlKey;
+      const beforeSelection = localState();
+      if (modified) {
+        const next = new Set(selected);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        recordLocalState(beforeSelection, localState(undefined, undefined, next));
+      } else {
+        recordLocalState(beforeSelection, localState(undefined, undefined, new Set([id])));
+      }
+    },
+    [selected, localState, recordLocalState],
+  );
+  const handleWaterfallPreview = useCallback(
+    (id: string) => {
+      const node = nodeById.get(id);
+      if (node?.media.src)
+        setLightbox({
+          kind: node.media.kind,
+          src: node.media.src,
+          ratio: nodePreviewRatio(node, ratio),
+        });
+    },
+    [nodeById, ratio],
+  );
+  const [connectPickerFor, setConnectPickerFor] = useState<string | null>(null);
+  const deleteWaterfallCard = useCallback(
+    async (id: string) => {
+      if (
+        !(await confirm({
+          title: t.deleteCanvasNodesTitle,
+          message: `${t.deleteCanvasNodesBody}\n${t.selectedCount}: 1`,
+          confirmLabel: t.delete,
+          destructive: true,
+        }))
+      )
+        return;
+      deleteNodes.mutate([id]);
+    },
+    [
+      confirm,
+      deleteNodes,
+      t.delete,
+      t.deleteCanvasNodesBody,
+      t.deleteCanvasNodesTitle,
+      t.selectedCount,
+    ],
+  );
+
+  const allWaterfallGroups = useMemo(
+    () =>
+      groupWaterfallItems(waterfallItems, waterfallEdges, {
+        scenes: null,
+        kinds: null,
+        keyword: "",
+      }),
+    [waterfallItems, waterfallEdges],
+  );
+  const sceneOptions = allWaterfallGroups.map((group) => ({
+    key: group.key,
+    label: group.key === UNGROUPED_SCENE ? t.canvasUngroupedScene : `#${group.key}`,
+    count: group.items.length,
+  }));
+  const kindOptions: { kind: NodeKind; label: string }[] = [
+    { kind: "asset", label: t.canvasKindAsset },
+    { kind: "derived", label: t.canvasKindDerived },
+    { kind: "storyboard", label: t.canvasKindStoryboard },
+    { kind: "track", label: t.canvasKindTrack },
+  ];
+
+  const onToolbarTidy = () => {
+    if (viewPrefs.mode === "waterfall") {
+      setFilterScenes(null);
+      setFilterKinds(null);
+      setKeyword("");
+      setDensity(DEFAULT_VIEW_PREFS.density);
+      setWaterfallResetKey((value) => value + 1);
+    } else {
+      arrange(layoutMode);
+    }
+  };
+  const onToolbarFit = () => {
+    if (viewPrefs.mode === "waterfall") {
+      setWaterfallResetKey((value) => value + 1);
+    } else {
+      fitView();
+    }
+  };
+
+  // Relation highlight is shared by both views (D-012): a hovered or
+  // selected node's direct upstream/downstream lights up, everything else
+  // stays dimmed. Selection takes priority over hover.
+  const graphFocusIds = selected.size > 0 ? selectedList : hoveredId ? [hoveredId] : [];
+  const graphHighlight = useMemo(
+    () => relationHighlight(waterfallEdges, graphFocusIds),
+    [waterfallEdges, graphFocusIds],
+  );
+
+  const trailingActions = (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+        disabled={!historyRef.current?.canUndo}
+        onClick={undoCanvas}
+        title={t.canvasUndo}
+        aria-label={t.canvasUndo}
+      >
+        <Undo2 size={14} />
+      </button>
+      <button
+        type="button"
+        className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+        disabled={!historyRef.current?.canRedo}
+        onClick={redoCanvas}
+        title={t.canvasRedo}
+        aria-label={t.canvasRedo}
+      >
+        <Redo2 size={14} />
+      </button>
+      {selected.size > 1 && (
+        <>
+          <button
+            type="button"
+            className="btn px-2 py-1.5 text-xs"
+            disabled={selectedGenerateState.disabled}
+            onClick={runGenerateSelected}
+          >
+            {selectedGenerateState.busy ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <Wand2 size={14} />
+            )}
+            {selectedGenerateState.label}
+          </button>
+          <button
+            type="button"
+            className="btn-ghost bg-panel px-2 py-1.5 text-xs text-red-400"
+            disabled={busy}
+            onClick={removeSelected}
+          >
+            <Trash2 size={14} />
+          </button>
+        </>
       )}
-      {/* toolbar */}
-      <div className="absolute right-3 top-3 z-20 flex items-center gap-2">
-        <button
-          type="button"
-          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
-          disabled={!historyRef.current?.canUndo}
-          onClick={undoCanvas}
-          title={t.canvasUndo}
-          aria-label={t.canvasUndo}
-        >
-          <Undo2 size={14} />
-        </button>
-        <button
-          type="button"
-          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
-          disabled={!historyRef.current?.canRedo}
-          onClick={redoCanvas}
-          title={t.canvasRedo}
-          aria-label={t.canvasRedo}
-        >
-          <Redo2 size={14} />
-        </button>
-        {selected.size > 1 && (
-          <>
-            <button
-              type="button"
-              className="btn px-2 py-1.5 text-xs"
-              disabled={selectedGenerateState.disabled}
-              onClick={runGenerateSelected}
-            >
-              {selectedGenerateState.busy ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <Wand2 size={14} />
-              )}
-              {selectedGenerateState.label}
-            </button>
-            <button
-              type="button"
-              className="btn-ghost bg-panel px-2 py-1.5 text-xs text-red-400"
-              disabled={busy}
-              onClick={removeSelected}
-            >
-              <Trash2 size={14} />
-            </button>
-          </>
-        )}
-        <NewAssetButton onCreate={(v) => createAsset.mutate(v)} disabled={busy} />
-        <button
-          type="button"
-          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
-          disabled={busy}
-          onClick={() => createStoryboard.mutate()}
-          title={t.newStoryboard}
-        >
-          <Plus size={14} />
-          {t.newStoryboard}
-        </button>
+      <NewAssetButton onCreate={(v) => createAsset.mutate(v)} disabled={busy} />
+      <button
+        type="button"
+        className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+        disabled={busy}
+        onClick={() => createStoryboard.mutate()}
+        title={t.newStoryboard}
+      >
+        <Plus size={14} />
+        {t.newStoryboard}
+      </button>
+      {viewPrefs.mode === "graph" && (
         <button
           type="button"
           className="btn-ghost bg-panel px-2 py-1.5 text-xs"
@@ -1666,391 +1999,494 @@ export function InfiniteCanvas({
           <LayoutGrid size={14} />
           {layoutMode === "type" ? t.arrangeByScene : t.arrangeByType}
         </button>
-        <button
-          type="button"
-          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
-          onClick={() => arrange(layoutMode)}
-          title={t.tidyLayout}
-        >
-          <AlignStartVertical size={14} />
-        </button>
-        <button
-          type="button"
-          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
-          onClick={fitView}
-          title={t.fitView}
-        >
-          <Maximize size={14} />
-        </button>
-      </div>
-      {connectFrom && (
-        <div className="absolute left-3 top-3 z-20 rounded-md bg-panel px-2 py-1 text-[11px] text-zinc-400">
-          {t.connectHint}
+      )}
+    </div>
+  );
+
+  return (
+    <div className="relative flex h-full w-full flex-col overflow-hidden rounded-lg border border-edge bg-surface">
+      {confirmDialog}
+      {operationMessage && (
+        <div className="absolute left-3 top-3 z-30 max-w-sm rounded-md border border-red-500/40 bg-red-950/90 p-3 text-xs text-red-100 shadow-lg">
+          {operationMessage}
         </div>
       )}
-      {nodes.length === 0 && (
-        <p className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 px-6 text-center text-sm text-zinc-500">
-          {t.canvasEmpty}
-        </p>
-      )}
+      <CanvasToolbar
+        viewMode={viewPrefs.mode}
+        onViewModeChange={setViewMode}
+        sceneOptions={sceneOptions}
+        selectedScenes={filterScenes}
+        onScenesChange={setFilterScenes}
+        kindOptions={kindOptions}
+        selectedKinds={filterKinds}
+        onKindsChange={setFilterKinds}
+        keyword={keyword}
+        onKeywordChange={setKeyword}
+        density={viewPrefs.density}
+        onDensityChange={setDensity}
+        graphLayoutMode={layoutMode}
+        onTidyLayout={onToolbarTidy}
+        onFitView={onToolbarFit}
+        trailingActions={trailingActions}
+      />
+      <div className="relative flex flex-1 overflow-hidden">
+        <div className="relative h-full min-w-0 flex-1 overflow-hidden">
+          {viewPrefs.mode === "graph" && (
+            <>
+              {connectFrom && (
+                <div className="absolute left-3 top-3 z-20 rounded-md bg-panel px-2 py-1 text-[11px] text-zinc-400">
+                  {t.connectHint}
+                </div>
+              )}
+              {graphNodes.length === 0 && (
+                <p className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 px-6 text-center text-sm text-zinc-500">
+                  {t.canvasEmpty}
+                </p>
+              )}
 
-      {/* pannable surface */}
-      <div
-        ref={surfaceRef}
-        className="h-full w-full cursor-grab active:cursor-grabbing"
-        onPointerDown={startPan}
-        onWheel={onWheel}
-      >
-        <div
-          ref={transformRef}
-          className="relative h-full w-full origin-top-left"
-          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
-        >
-          {promoMode && (
-            <div
-              data-testid="canvas-track-columns"
-              className="pointer-events-none absolute left-0 top-0 z-10 text-[11px] font-semibold uppercase tracking-wide text-zinc-500"
-            >
+              {/* pannable surface */}
               <div
-                data-testid="canvas-track-column-16-9"
-                className="absolute whitespace-nowrap"
-                style={{ left: COL_X.right, top: 12 }}
+                ref={surfaceRef}
+                className="h-full w-full cursor-grab active:cursor-grabbing"
+                onPointerDown={startPan}
+                onWheel={onWheel}
               >
-                16:9
+                <div
+                  ref={transformRef}
+                  className="relative h-full w-full origin-top-left"
+                  style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
+                >
+                  {promoMode && (
+                    <div
+                      data-testid="canvas-track-columns"
+                      className="pointer-events-none absolute left-0 top-0 z-10 text-[11px] font-semibold uppercase tracking-wide text-zinc-500"
+                    >
+                      <div
+                        data-testid="canvas-track-column-16-9"
+                        className="absolute whitespace-nowrap"
+                        style={{ left: COL_X.right, top: 12 }}
+                      >
+                        16:9
+                      </div>
+                      <div
+                        data-testid="canvas-track-column-9-16"
+                        className="absolute whitespace-nowrap"
+                        style={{ left: COL_X.portrait, top: 12 }}
+                      >
+                        9:16
+                      </div>
+                    </div>
+                  )}
+                  {/* edges */}
+                  <svg
+                    className="pointer-events-none absolute left-0 top-0 overflow-visible"
+                    width={1}
+                    height={1}
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <marker
+                        id="arrow"
+                        viewBox="0 0 10 10"
+                        refX="8"
+                        refY="5"
+                        markerWidth="6"
+                        markerHeight="6"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="currentColor" />
+                      </marker>
+                    </defs>
+                    {graphEdges.map((e) => {
+                      const a = outputAnchor(e.from);
+                      const b = inputAnchor(e.to);
+                      const variation = e.kind === "asset_variation";
+                      const isHighlighted = graphHighlight.edges.has(e.id);
+                      return (
+                        <path
+                          key={e.id}
+                          d={canvasEdgePath(a, b)}
+                          fill="none"
+                          className={
+                            variation
+                              ? "stroke-amber-500 text-amber-500"
+                              : edgeKindColor(nodeById.get(e.to)?.kind ?? "storyboard")
+                          }
+                          strokeWidth={2}
+                          strokeOpacity={isHighlighted ? 0.9 : EDGE_DIM_OPACITY}
+                          strokeDasharray={variation ? "3 3" : undefined}
+                          markerEnd="url(#arrow)"
+                        />
+                      );
+                    })}
+                    {connectFrom && pointer && (
+                      <path
+                        d={canvasEdgePath(outputAnchor(connectFrom), pointer)}
+                        fill="none"
+                        className={edgeKindColor(nodeById.get(connectFrom)?.kind ?? "storyboard")}
+                        strokeWidth={2}
+                        strokeDasharray="5 4"
+                        markerEnd="url(#arrow)"
+                      />
+                    )}
+                  </svg>
+                  <CanvasSnapGuides guides={snapGuides} />
+
+                  {/* marquee */}
+                  {marquee && (
+                    <div
+                      className="pointer-events-none absolute border border-accent bg-accent/10"
+                      style={{
+                        left: Math.min(marquee.a.x, marquee.b.x),
+                        top: Math.min(marquee.a.y, marquee.b.y),
+                        width: Math.abs(marquee.a.x - marquee.b.x),
+                        height: Math.abs(marquee.a.y - marquee.b.y),
+                      }}
+                    />
+                  )}
+
+                  {/* nodes */}
+                  {graphNodes.map((node) => {
+                    const p = posOf(node.id);
+                    const isSel = selected.has(node.id);
+                    const isRelated =
+                      graphHighlight.upstream.has(node.id) ||
+                      graphHighlight.downstream.has(node.id);
+                    const ports = nodePortCapabilities(node.kind);
+                    const nodeGenerateState = taskButtonState({
+                      label:
+                        node.kind === "track"
+                          ? t.generateVideo
+                          : node.media.src
+                            ? t.repaint
+                            : t.generateImage,
+                      activeLabel: t.generating,
+                      active: isNodeGenerationTaskActive(taskRows, node),
+                      submitting: generate.isPending,
+                    });
+                    const previewRatio = nodePreviewRatio(node, ratio);
+                    const dimensions = nodeDimensions(node, ratio);
+                    const trackAspect =
+                      promoMode && node.kind === "track" ? canvasTrackAspect(node, ratio) : null;
+                    const lod = resolveLodTier(view.scale);
+                    return (
+                      <div
+                        key={node.id}
+                        data-canvas-node={node.id}
+                        className={`absolute select-none rounded-md border result-surface result-structured shadow-sm ${
+                          isSel
+                            ? "border-accent ring-1 ring-accent"
+                            : isRelated
+                              ? "border-sky-400 ring-1 ring-sky-400/60"
+                              : "border-edge"
+                        }`}
+                        style={{ left: p.x, top: p.y, width: dimensions.width }}
+                        onPointerDown={(event) => startDrag(event, node.id)}
+                        onDragStart={(event) => event.preventDefault()}
+                        onMouseEnter={() => setHoveredId(node.id)}
+                        onMouseLeave={() =>
+                          setHoveredId((current) => (current === node.id ? null : current))
+                        }
+                      >
+                        {ports.input && (
+                          <button
+                            type="button"
+                            data-canvas-input={node.id}
+                            aria-label={t.canvasInputPort}
+                            title={
+                              connectTarget?.id === node.id && connectTarget.reason
+                                ? connectReasonText(connectTarget.reason)
+                                : t.canvasInputPort
+                            }
+                            className={`absolute -left-2 z-10 h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-panel transition hover:scale-125 hover:bg-teal-400 ${
+                              connectTarget?.id === node.id
+                                ? connectTarget.valid
+                                  ? "scale-125 bg-teal-500 ring-2 ring-teal-500/40"
+                                  : "scale-125 bg-red-500 ring-2 ring-red-500/40"
+                                : nodeKindColor(node.kind)
+                            }`}
+                            style={{ top: dimensions.height / 2 }}
+                          />
+                        )}
+                        {lod === "full" ? (
+                          <>
+                            <div className="flex items-center gap-1 px-2 py-1">
+                              <NodeKindDot kind={node.kind} />
+                              {node.index && (
+                                <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                                  {node.index}
+                                </span>
+                              )}
+                              <span
+                                className="flex-1 truncate text-xs font-medium text-white"
+                                title={node.subtitle ?? node.title}
+                              >
+                                {node.title}
+                              </span>
+                              {trackAspect && <TrackAspectBadge {...trackAspect} />}
+                              {node.kind === "asset" &&
+                                (variationCount.get(node.refId) ?? 0) > 0 && (
+                                  <span
+                                    className="chip bg-amber-900 px-1 py-0 text-[10px] text-amber-300"
+                                    title={t.variations}
+                                  >
+                                    ◇ {variationCount.get(node.refId)}
+                                  </span>
+                                )}
+                            </div>
+                            <div
+                              className="block w-full"
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                if (node.media.src)
+                                  setLightbox({
+                                    kind: node.media.kind,
+                                    src: node.media.src,
+                                    ratio: previewRatio,
+                                  });
+                              }}
+                            >
+                              <MediaPreview
+                                projectId={projectId}
+                                src={node.media.src}
+                                kind={node.media.kind}
+                                ratio={previewRatio}
+                                state={node.state}
+                                alt={node.title}
+                                className="w-full rounded-none border-x-0"
+                              />
+                            </div>
+                            {isSel && selected.size === 1 && (
+                              <div className="space-y-1 px-2 py-1">
+                                <button
+                                  type="button"
+                                  className="btn-ghost flex-1 justify-center px-1 py-1 text-[11px]"
+                                  disabled={nodeGenerateState.disabled}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    runGenerate(node);
+                                  }}
+                                >
+                                  {nodeGenerateState.busy ? (
+                                    <Loader2 size={12} className="animate-spin" />
+                                  ) : node.kind === "track" ? (
+                                    <Film size={12} />
+                                  ) : node.media.src ? (
+                                    <RefreshCw size={12} />
+                                  ) : (
+                                    <ImageIcon size={12} />
+                                  )}
+                                  {nodeGenerateState.label}
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        ) : lod === "label" ? (
+                          <div
+                            className={[
+                              "flex min-h-10 items-center gap-2 px-2 py-1 text-xs text-white",
+                              nodeKindColor(node.kind),
+                            ].join(" ")}
+                            title={node.title}
+                          >
+                            <NodeKindDot kind={node.kind} />
+                            <span className="truncate">{node.title}</span>
+                          </div>
+                        ) : (
+                          <div
+                            className={["h-10 w-full rounded-md", nodeKindColor(node.kind)].join(
+                              " ",
+                            )}
+                            aria-label={node.title}
+                            title={node.title}
+                          />
+                        )}
+                        {ports.output && (
+                          <button
+                            type="button"
+                            aria-label={t.canvasOutputPort}
+                            title={t.canvasOutputPort}
+                            className={[
+                              "absolute -right-2 z-10 h-3 w-3 -translate-y-1/2 rotate-45 rounded-sm border border-panel transition hover:scale-125",
+                              nodeKindColor(node.kind),
+                            ].join(" ")}
+                            style={{ top: dimensions.height / 2 }}
+                            onPointerDown={(event) => startConnect(event, node.id)}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-              <div
-                data-testid="canvas-track-column-9-16"
-                className="absolute whitespace-nowrap"
-                style={{ left: COL_X.portrait, top: 12 }}
-              >
-                9:16
-              </div>
-            </div>
-          )}
-          {/* edges */}
-          <svg
-            className="pointer-events-none absolute left-0 top-0 overflow-visible"
-            width={1}
-            height={1}
-            aria-hidden="true"
-          >
-            <defs>
-              <marker
-                id="arrow"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="currentColor" />
-              </marker>
-            </defs>
-            {edges.map((e) => {
-              const a = outputAnchor(e.from);
-              const b = inputAnchor(e.to);
-              const variation = e.kind === "asset_variation";
-              return (
-                <path
-                  key={e.id}
-                  d={canvasEdgePath(a, b)}
-                  fill="none"
-                  className={
-                    variation
-                      ? "stroke-amber-500 text-amber-500"
-                      : edgeKindColor(nodeById.get(e.to)?.kind ?? "storyboard")
+
+              {createMenu && nodeById.has(createMenu.sourceId) && (
+                <ConnectedNodeMenu
+                  key={`${createMenu.sourceId}:${createMenu.point.x}:${createMenu.point.y}`}
+                  sourceTitle={nodeById.get(createMenu.sourceId)?.title ?? ""}
+                  options={compatibleCreateKinds(
+                    nodeById.get(createMenu.sourceId)?.kind ?? "track",
+                  )}
+                  screen={createMenu.screen}
+                  busy={createConnectedNode.isPending}
+                  failed={createConnectedNode.isError}
+                  onClose={() => setCreateMenu(null)}
+                  onCreate={(nodeType, details) =>
+                    createConnectedNode.mutate({
+                      sourceId: createMenu.sourceId,
+                      nodeType,
+                      position: createMenu.point,
+                      ...details,
+                    })
                   }
-                  strokeWidth={2}
-                  strokeOpacity={variation ? 0.7 : 0.5}
-                  strokeDasharray={variation ? "3 3" : undefined}
-                  markerEnd="url(#arrow)"
                 />
-              );
-            })}
-            {connectFrom && pointer && (
-              <path
-                d={canvasEdgePath(outputAnchor(connectFrom), pointer)}
-                fill="none"
-                className={edgeKindColor(nodeById.get(connectFrom)?.kind ?? "storyboard")}
-                strokeWidth={2}
-                strokeDasharray="5 4"
-                markerEnd="url(#arrow)"
-              />
-            )}
-          </svg>
-          <CanvasSnapGuides guides={snapGuides} />
-
-          {/* marquee */}
-          {marquee && (
-            <div
-              className="pointer-events-none absolute border border-accent bg-accent/10"
-              style={{
-                left: Math.min(marquee.a.x, marquee.b.x),
-                top: Math.min(marquee.a.y, marquee.b.y),
-                width: Math.abs(marquee.a.x - marquee.b.x),
-                height: Math.abs(marquee.a.y - marquee.b.y),
+              )}
+            </>
+          )}
+          {viewPrefs.mode === "waterfall" && (
+            <CanvasWaterfallView
+              key={waterfallResetKey}
+              projectId={projectId}
+              groups={waterfallGroups}
+              edges={waterfallEdges}
+              density={viewPrefs.density}
+              totalItemCount={waterfallItems.length}
+              hasActiveFilter={hasActiveFilter}
+              onClearFilters={() => {
+                setFilterScenes(null);
+                setFilterKinds(null);
+                setKeyword("");
               }}
+              cardDataOf={cardDataOf}
+              primaryOf={primaryOf}
+              mediaRatios={mediaRatios}
+              srcOf={srcOf}
+              placeholderRatioOf={placeholderRatioOf}
+              onRatiosLearned={onRatiosLearned}
+              selected={selected}
+              hoveredId={hoveredId}
+              onHoverChange={setHoveredId}
+              onSelect={handleWaterfallSelect}
+              onOpenLightbox={handleWaterfallPreview}
+              onPrimaryAction={(id) => {
+                const node = nodeById.get(id);
+                if (node) runGenerate(node);
+              }}
+              onPreview={handleWaterfallPreview}
+              onGeneratePrompt={(id) => {
+                const node = nodeById.get(id);
+                if (node) runGeneratePrompt(node);
+              }}
+              onConnect={(id) => setConnectPickerFor(id)}
+              onDelete={(id) => deleteWaterfallCard(id)}
             />
           )}
-
-          {/* nodes */}
-          {nodes.map((node) => {
-            const p = posOf(node.id);
-            const isSel = selected.has(node.id);
-            const ports = nodePortCapabilities(node.kind);
-            const nodeGenerateState = taskButtonState({
-              label:
-                node.kind === "track"
-                  ? t.generateVideo
-                  : node.media.src
-                    ? t.repaint
-                    : t.generateImage,
-              activeLabel: t.generating,
-              active: isNodeGenerationTaskActive(taskRows, node),
-              submitting: generate.isPending,
-            });
-            const previewRatio = nodePreviewRatio(node, ratio);
-            const dimensions = nodeDimensions(node, ratio);
-            const trackAspect =
-              promoMode && node.kind === "track" ? canvasTrackAspect(node, ratio) : null;
-            const lod = resolveLodTier(view.scale);
-            return (
-              <div
-                key={node.id}
-                data-canvas-node={node.id}
-                className={`absolute select-none rounded-md border result-surface result-structured shadow-sm ${
-                  isSel ? "border-accent ring-1 ring-accent" : "border-edge"
-                }`}
-                style={{ left: p.x, top: p.y, width: dimensions.width }}
-                onPointerDown={(event) => startDrag(event, node.id)}
-                onDragStart={(event) => event.preventDefault()}
-              >
-                {ports.input && (
-                  <button
-                    type="button"
-                    data-canvas-input={node.id}
-                    aria-label={t.canvasInputPort}
-                    title={
-                      connectTarget?.id === node.id && connectTarget.reason
-                        ? connectReasonText(connectTarget.reason)
-                        : t.canvasInputPort
-                    }
-                    className={`absolute -left-2 z-10 h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-panel transition hover:scale-125 hover:bg-teal-400 ${
-                      connectTarget?.id === node.id
-                        ? connectTarget.valid
-                          ? "scale-125 bg-teal-500 ring-2 ring-teal-500/40"
-                          : "scale-125 bg-red-500 ring-2 ring-red-500/40"
-                        : nodeKindColor(node.kind)
-                    }`}
-                    style={{ top: dimensions.height / 2 }}
-                  />
-                )}
-                {lod === "full" ? (
-                  <>
-                    <div className="flex items-center gap-1 px-2 py-1">
-                      <NodeKindDot kind={node.kind} />
-                      {node.index && (
-                        <span className="shrink-0 font-mono text-[10px] text-zinc-500">
-                          {node.index}
-                        </span>
-                      )}
-                      <span
-                        className="flex-1 truncate text-xs font-medium text-white"
-                        title={node.subtitle ?? node.title}
-                      >
-                        {node.title}
-                      </span>
-                      {trackAspect && <TrackAspectBadge {...trackAspect} />}
-                      {node.kind === "asset" && (variationCount.get(node.refId) ?? 0) > 0 && (
-                        <span
-                          className="chip bg-amber-900 px-1 py-0 text-[10px] text-amber-300"
-                          title={t.variations}
-                        >
-                          ◇ {variationCount.get(node.refId)}
-                        </span>
-                      )}
-                    </div>
-                    <div
-                      className="block w-full"
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        if (node.media.src)
-                          setLightbox({
-                            kind: node.media.kind,
-                            src: node.media.src,
-                            ratio: previewRatio,
-                          });
-                      }}
-                    >
-                      <MediaPreview
-                        projectId={projectId}
-                        src={node.media.src}
-                        kind={node.media.kind}
-                        ratio={previewRatio}
-                        state={node.state}
-                        alt={node.title}
-                        className="w-full rounded-none border-x-0"
-                      />
-                    </div>
-                    {isSel && selected.size === 1 && (
-                      <div className="space-y-1 px-2 py-1">
-                        <button
-                          type="button"
-                          className="btn-ghost flex-1 justify-center px-1 py-1 text-[11px]"
-                          disabled={nodeGenerateState.disabled}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            runGenerate(node);
-                          }}
-                        >
-                          {nodeGenerateState.busy ? (
-                            <Loader2 size={12} className="animate-spin" />
-                          ) : node.kind === "track" ? (
-                            <Film size={12} />
-                          ) : node.media.src ? (
-                            <RefreshCw size={12} />
-                          ) : (
-                            <ImageIcon size={12} />
-                          )}
-                          {nodeGenerateState.label}
-                        </button>
-                      </div>
-                    )}
-                  </>
-                ) : lod === "label" ? (
-                  <div
-                    className={[
-                      "flex min-h-10 items-center gap-2 px-2 py-1 text-xs text-white",
-                      nodeKindColor(node.kind),
-                    ].join(" ")}
-                    title={node.title}
-                  >
-                    <NodeKindDot kind={node.kind} />
-                    <span className="truncate">{node.title}</span>
-                  </div>
-                ) : (
-                  <div
-                    className={["h-10 w-full rounded-md", nodeKindColor(node.kind)].join(" ")}
-                    aria-label={node.title}
-                    title={node.title}
-                  />
-                )}
-                {ports.output && (
-                  <button
-                    type="button"
-                    aria-label={t.canvasOutputPort}
-                    title={t.canvasOutputPort}
-                    className={[
-                      "absolute -right-2 z-10 h-3 w-3 -translate-y-1/2 rotate-45 rounded-sm border border-panel transition hover:scale-125",
-                      nodeKindColor(node.kind),
-                    ].join(" ")}
-                    style={{ top: dimensions.height / 2 }}
-                    onPointerDown={(event) => startConnect(event, node.id)}
-                  />
-                )}
-              </div>
-            );
-          })}
+          {connectPickerFor && nodeById.has(connectPickerFor) && (
+            <div className="absolute bottom-16 left-3 z-40">
+              <CanvasConnectPicker
+                source={{
+                  id: connectPickerFor,
+                  kind: nodeById.get(connectPickerFor)?.kind ?? "asset",
+                  refId: nodeById.get(connectPickerFor)?.refId ?? "",
+                  title: nodeById.get(connectPickerFor)?.title ?? "",
+                }}
+                candidates={nodes.map((n) => ({
+                  id: n.id,
+                  kind: n.kind,
+                  refId: n.refId,
+                  title: n.title,
+                }))}
+                onConnect={(payload) => {
+                  link.mutate(payload);
+                  setConnectPickerFor(null);
+                }}
+                onClose={() => setConnectPickerFor(null)}
+              />
+            </div>
+          )}
         </div>
+        {shortcutOpen && (
+          <CanvasShortcutOverlay
+            labels={{
+              title: t.canvasShortcutTitle,
+              move: t.canvasShortcutMove,
+              cycle: t.canvasShortcutCycle,
+              toggle: t.canvasShortcutToggle,
+              delete: t.canvasShortcutDelete,
+              close: t.canvasShortcutClose,
+            }}
+            onClose={() => setShortcutOpen(false)}
+          />
+        )}
+
+        {/* inspector */}
+        {soleNode && (
+          <CanvasInspectorPanel width={viewPrefs.inspectorWidth} onWidthChange={setInspectorWidth}>
+            <Inspector
+              key={soleNode.id}
+              node={soleNode}
+              edges={nodeEdges}
+              nodeById={nodeById}
+              projectId={projectId}
+              ratio={nodePreviewRatio(soleNode, ratio)}
+              busy={busy}
+              generationActive={isNodeGenerationTaskActive(taskRows, soleNode)}
+              generationSubmitting={generate.isPending}
+              promptActive={
+                isObjectPromptTaskActive(taskRows, soleNode) || generatePrompt.isPending
+              }
+              promptSubmitting={generatePrompt.isPending}
+              promptError={latestObjectPromptFailure(taskRows, {
+                kind:
+                  soleNode.kind === "track"
+                    ? "video_track"
+                    : soleNode.kind === "derived"
+                      ? "derived_asset"
+                      : soleNode.kind,
+                id: soleNode.refId,
+              })}
+              audioActive={
+                soleNode.kind === "storyboard" && isStoryboardAudioTaskActive(taskRows, soleNode)
+              }
+              audioSubmitting={generateAudio.isPending}
+              editSubmitting={editImage.isPending}
+              onClose={() =>
+                recordLocalState(localState(), localState(undefined, undefined, new Set()))
+              }
+              onGenerate={() => runGenerate(soleNode)}
+              onGeneratePrompt={() => runGeneratePrompt(soleNode)}
+              onGenerateAudio={() => generateAudio.mutate(soleNode.refId)}
+              variationCount={variationCount.get(soleNode.refId) ?? 0}
+              onAddVariation={(kind, name, prompt) =>
+                addDerived.mutate({ baseId: soleNode.refId, kind, name, prompt })
+              }
+              onResync={() => resyncVariation.mutate(soleNode.refId)}
+              onPromote={() => promoteVariation.mutate(soleNode.refId)}
+              onDelete={removeSelected}
+              onUnlink={(payload) => unlink.mutate(payload)}
+              onSave={(prompt, name) => savePrompt.mutate({ node: soleNode, prompt, name })}
+              onPreview={() =>
+                soleNode.media.src &&
+                setLightbox({
+                  kind: soleNode.media.kind,
+                  src: soleNode.media.src,
+                  ratio: nodePreviewRatio(soleNode, ratio),
+                })
+              }
+              onEdit={(instruction) =>
+                editImage.mutate({ kind: soleNode.kind, id: soleNode.refId, instruction })
+              }
+              onSelectCandidate={(candidateId) => {
+                if (soleNode.kind === "track") {
+                  selectVideoCandidate.mutate({ trackId: soleNode.refId, candidateId });
+                } else {
+                  selectMediaCandidate.mutate(candidateId);
+                }
+              }}
+            />
+          </CanvasInspectorPanel>
+        )}
       </div>
-
-      {createMenu && nodeById.has(createMenu.sourceId) && (
-        <ConnectedNodeMenu
-          key={`${createMenu.sourceId}:${createMenu.point.x}:${createMenu.point.y}`}
-          sourceTitle={nodeById.get(createMenu.sourceId)?.title ?? ""}
-          options={compatibleCreateKinds(nodeById.get(createMenu.sourceId)?.kind ?? "track")}
-          screen={createMenu.screen}
-          busy={createConnectedNode.isPending}
-          failed={createConnectedNode.isError}
-          onClose={() => setCreateMenu(null)}
-          onCreate={(nodeType, details) =>
-            createConnectedNode.mutate({
-              sourceId: createMenu.sourceId,
-              nodeType,
-              position: createMenu.point,
-              ...details,
-            })
-          }
-        />
-      )}
-      {shortcutOpen && (
-        <CanvasShortcutOverlay
-          labels={{
-            title: t.canvasShortcutTitle,
-            move: t.canvasShortcutMove,
-            cycle: t.canvasShortcutCycle,
-            toggle: t.canvasShortcutToggle,
-            delete: t.canvasShortcutDelete,
-            close: t.canvasShortcutClose,
-          }}
-          onClose={() => setShortcutOpen(false)}
-        />
-      )}
-
-      {/* inspector */}
-      {soleNode && (
-        <Inspector
-          key={soleNode.id}
-          node={soleNode}
-          edges={nodeEdges}
-          nodeById={nodeById}
-          projectId={projectId}
-          ratio={nodePreviewRatio(soleNode, ratio)}
-          busy={busy}
-          generationActive={isNodeGenerationTaskActive(taskRows, soleNode)}
-          generationSubmitting={generate.isPending}
-          promptActive={isObjectPromptTaskActive(taskRows, soleNode) || generatePrompt.isPending}
-          promptSubmitting={generatePrompt.isPending}
-          promptError={latestObjectPromptFailure(taskRows, {
-            kind:
-              soleNode.kind === "track"
-                ? "video_track"
-                : soleNode.kind === "derived"
-                  ? "derived_asset"
-                  : soleNode.kind,
-            id: soleNode.refId,
-          })}
-          audioActive={
-            soleNode.kind === "storyboard" && isStoryboardAudioTaskActive(taskRows, soleNode)
-          }
-          audioSubmitting={generateAudio.isPending}
-          editSubmitting={editImage.isPending}
-          onClose={() =>
-            recordLocalState(localState(), localState(undefined, undefined, new Set()))
-          }
-          onGenerate={() => runGenerate(soleNode)}
-          onGeneratePrompt={() => runGeneratePrompt(soleNode)}
-          onGenerateAudio={() => generateAudio.mutate(soleNode.refId)}
-          variationCount={variationCount.get(soleNode.refId) ?? 0}
-          onAddVariation={(kind, name, prompt) =>
-            addDerived.mutate({ baseId: soleNode.refId, kind, name, prompt })
-          }
-          onResync={() => resyncVariation.mutate(soleNode.refId)}
-          onPromote={() => promoteVariation.mutate(soleNode.refId)}
-          onDelete={removeSelected}
-          onUnlink={(payload) => unlink.mutate(payload)}
-          onSave={(prompt, name) => savePrompt.mutate({ node: soleNode, prompt, name })}
-          onPreview={() =>
-            soleNode.media.src &&
-            setLightbox({
-              kind: soleNode.media.kind,
-              src: soleNode.media.src,
-              ratio: nodePreviewRatio(soleNode, ratio),
-            })
-          }
-          onEdit={(instruction) =>
-            editImage.mutate({ kind: soleNode.kind, id: soleNode.refId, instruction })
-          }
-          onSelectCandidate={(candidateId) => {
-            if (soleNode.kind === "track") {
-              selectVideoCandidate.mutate({ trackId: soleNode.refId, candidateId });
-            } else {
-              selectMediaCandidate.mutate(candidateId);
-            }
-          }}
-        />
-      )}
 
       {/* agent command bar — acts on the current selection */}
       <div className="absolute bottom-3 left-3 z-20 w-80 max-w-[calc(100%-1.5rem)]">

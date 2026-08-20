@@ -57,6 +57,7 @@ export function MediaPreview({
   className = "",
   fit = "cover",
   onClick,
+  onNaturalSize,
 }: {
   projectId: string;
   src: string | null | undefined;
@@ -73,15 +74,24 @@ export function MediaPreview({
   fit?: "contain" | "cover";
   /** when set on an image, the thumbnail becomes clickable (e.g. open a lightbox) */
   onClick?: () => void;
+  /**
+   * Reports the media's intrinsic pixel size once metadata is available
+   * (image `onLoad`, video `loadedmetadata`); never called for audio. Fires
+   * at most once per resolved src — a src change resets the report. Optional
+   * and additive: omitting it is a strict no-op for every existing caller.
+   */
+  onNaturalSize?: (width: number, height: number) => void;
 }) {
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const url = resolveSrc(projectId, src);
+  const naturalSizeReportedForUrlRef = useRef<string | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset load failure when the resolved media URL changes
   useEffect(() => {
     setFailed(false);
     setRetryKey(0);
+    naturalSizeReportedForUrlRef.current = null;
   }, [url]);
   useEffect(() => {
     if (!failed || !url || state === "failed") return;
@@ -97,6 +107,13 @@ export function MediaPreview({
   const ok = mediaUrl && !failed;
   const handleLoad = () => setFailed(false);
   const handleError = () => setFailed(true);
+  const reportNaturalSize = (width: number, height: number) => {
+    if (!onNaturalSize || !url) return;
+    if (!(width > 0) || !(height > 0)) return;
+    if (naturalSizeReportedForUrlRef.current === url) return;
+    naturalSizeReportedForUrlRef.current = url;
+    onNaturalSize(width, height);
+  };
 
   const stateLabel =
     failed || state === "failed"
@@ -143,6 +160,7 @@ export function MediaPreview({
             onClick={onClick}
             onReady={handleLoad}
             onError={handleError}
+            onNaturalSize={reportNaturalSize}
           />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
@@ -156,7 +174,13 @@ export function MediaPreview({
             loading="lazy"
             decoding="async"
             className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : ""}`}
-            onLoad={handleLoad}
+            onLoad={(event) => {
+              handleLoad();
+              reportNaturalSize(
+                event.currentTarget.naturalWidth,
+                event.currentTarget.naturalHeight,
+              );
+            }}
             onError={handleError}
             onClick={onClick}
           />
@@ -177,12 +201,14 @@ function VideoPreview({
   onClick,
   onReady,
   onError,
+  onNaturalSize,
 }: {
   src: string;
   fitClass: string;
   onClick?: () => void;
   onReady: () => void;
   onError: () => void;
+  onNaturalSize?: (width: number, height: number) => void;
 }) {
   const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -231,9 +257,11 @@ function VideoPreview({
         className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : "cursor-pointer"}`}
         onError={onError}
         onClick={onClick ?? togglePlayback}
-        onLoadedMetadata={() => {
+        onLoadedMetadata={(event) => {
           onReady();
           syncProgress();
+          const video = event.currentTarget;
+          onNaturalSize?.(video.videoWidth, video.videoHeight);
         }}
         onLoadedData={onReady}
         onCanPlay={onReady}

@@ -1,0 +1,115 @@
+import { readFileSync } from "node:fs";
+import { globSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, vi } from "vitest";
+import { projectWaterfallItems } from "./canvasViewModel";
+
+describe("projectWaterfallItems — D-029 contract", () => {
+  it("projects the full field set for a well-formed node", () => {
+    const [item] = projectWaterfallItems(
+      [
+        {
+          id: "sb:1",
+          kind: "storyboard",
+          sceneNo: 2,
+          order: 1,
+          createdAt: 1234,
+          name: "",
+          title: "Storyboard 2-1",
+          subtitle: "A tense hallway",
+          prompt: "wide shot, dim light",
+        },
+      ],
+      "16:9",
+    );
+    expect(item).toMatchObject({
+      id: "sb:1",
+      kind: "storyboard",
+      sceneNo: 2,
+      order: 1,
+      createdAt: 1234,
+    });
+    expect(item?.placeholderRatio).toBeGreaterThan(0);
+    expect(item?.searchText).toContain("storyboard 2-1");
+  });
+
+  it("D-029: a missing createdAt falls back to 0 rather than being omitted", () => {
+    const [item] = projectWaterfallItems([{ id: "as:1", kind: "asset", name: "Hero" }], "9:16");
+    expect(item?.createdAt).toBe(0);
+  });
+
+  it("D-029: an unparsable preview ratio falls back to the 9:16 placeholder", () => {
+    const [item] = projectWaterfallItems(
+      [{ id: "tr:1", kind: "track", name: "Track" }],
+      "not-a-ratio",
+    );
+    expect(item?.placeholderRatio).toBeCloseTo(9 / 16, 4);
+  });
+
+  it("D-029: searchText is name+title+subtitle+prompt, lowercased and trimmed", () => {
+    const [item] = projectWaterfallItems(
+      [
+        {
+          id: "as:1",
+          kind: "asset",
+          name: "  Hero  ",
+          title: "HERO",
+          subtitle: "Protagonist",
+          prompt: "Brave Warrior",
+        },
+      ],
+      "9:16",
+    );
+    expect(item?.searchText).toBe("hero hero protagonist brave warrior");
+  });
+
+  it("D-029: a duplicate id keeps only the first occurrence and never throws", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const items = projectWaterfallItems(
+      [
+        { id: "as:1", kind: "asset", name: "First", createdAt: 1 },
+        { id: "as:1", kind: "asset", name: "Second", createdAt: 2 },
+      ],
+      "9:16",
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]?.createdAt).toBe(1);
+    warnSpy.mockRestore();
+  });
+
+  it("D-029: an empty node list returns an empty array, never null/undefined", () => {
+    expect(projectWaterfallItems([], "9:16")).toEqual([]);
+  });
+
+  it("is a pure, idempotent function — the same input always yields the same output", () => {
+    const nodes = [{ id: "as:1", kind: "asset" as const, name: "Hero", createdAt: 5 }];
+    expect(projectWaterfallItems(nodes, "9:16")).toEqual(projectWaterfallItems(nodes, "9:16"));
+  });
+});
+
+describe("D-028: module boundary tripwire", () => {
+  const moduleDir = fileURLToPath(new URL(".", import.meta.url));
+  const sourceFiles = globSync("canvasViewModel.ts", { cwd: moduleDir })
+    .concat(globSync("canvasWaterfall*.ts", { cwd: moduleDir }))
+    .filter((file) => !file.endsWith(".test.ts"));
+
+  it("covers the canvasViewModel + canvasWaterfall* core modules", () => {
+    expect(sourceFiles.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("none of canvasViewModel.ts / canvasWaterfall*.ts import React, InfiniteCanvas, or the query layer", () => {
+    for (const file of sourceFiles) {
+      const contents = readFileSync(`${moduleDir}${file}`, "utf-8");
+      // Only real `import ...` statements are checked — explanatory comments
+      // are allowed to mention InfiniteCanvas.tsx by name (see D-028 notes).
+      const importLines = contents
+        .split("\n")
+        .filter((line) => line.trimStart().startsWith("import "));
+      for (const line of importLines) {
+        expect(line).not.toMatch(/from ["']react["']/);
+        expect(line).not.toMatch(/InfiniteCanvas/);
+        expect(line).not.toMatch(/@\/lib\/api/);
+      }
+    }
+  });
+});
