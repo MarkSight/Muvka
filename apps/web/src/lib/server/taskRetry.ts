@@ -9,7 +9,7 @@ function isUsableTaskModel(db: MarkArtLandDb, task: TaskRow): boolean {
   const kind = taskModelKind(task);
   if (kind !== "text") return true;
   try {
-    resolveTextLlm(db, task.model);
+    resolveTextLlm(db, task.projectId, task.model);
     return true;
   } catch {
     return false;

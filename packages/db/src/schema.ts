@@ -805,21 +805,38 @@ export const tasks = sqliteTable(
   ],
 );
 
-export const providerConfigs = sqliteTable("provider_configs", {
-  id: text("id").primaryKey(),
-  providerId: text("provider_id").notNull(),
-  enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
-  inputValues: text("input_values", { mode: "json" })
-    .notNull()
-    .$type<Record<string, string>>()
-    .default({}),
-  enabledModels: text("enabled_models", { mode: "json" }).notNull().$type<string[]>().default([]),
-  /** scheduler pool overrides; null → fall back to the provider def defaults */
-  concurrency: integer("concurrency"),
-  rateLimitPerMin: integer("rate_limit_per_min"),
-  lastTestAt: integer("last_test_at"),
-  lastTestOk: integer("last_test_ok", { mode: "boolean" }),
-});
+export const providerConfigs = sqliteTable(
+  "provider_configs",
+  {
+    id: text("id").primaryKey(),
+    providerId: text("provider_id").notNull(),
+    /**
+     * NULL = system tier (admin-managed, shared fallback). Non-null = that
+     * user's personal override, invisible to every other user including
+     * admin — mirrors the `requireProject` isolation precedent with no
+     * bypass. See docs/designs/2026-08-20-用户绑定LLM连接隔离.md.
+     */
+    userId: text("user_id").references(() => users.id),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+    inputValues: text("input_values", { mode: "json" })
+      .notNull()
+      .$type<Record<string, string>>()
+      .default({}),
+    enabledModels: text("enabled_models", { mode: "json" }).notNull().$type<string[]>().default([]),
+    /** scheduler pool overrides; null → fall back to the provider def defaults */
+    concurrency: integer("concurrency"),
+    rateLimitPerMin: integer("rate_limit_per_min"),
+    lastTestAt: integer("last_test_at"),
+    lastTestOk: integer("last_test_ok", { mode: "boolean" }),
+  },
+  (t) => [
+    uniqueIndex("provider_configs_user_unique")
+      .on(t.providerId, t.userId)
+      .where(sql`${t.userId} is not null`),
+    uniqueIndex("provider_configs_system_unique").on(t.providerId).where(sql`${t.userId} is null`),
+    index("provider_configs_user_idx").on(t.userId),
+  ],
+);
 
 export const providerFileReferences = sqliteTable(
   "provider_file_references",
@@ -835,6 +852,13 @@ export const providerFileReferences = sqliteTable(
     purpose: text("purpose").notNull().default("inference"),
     sourceKind: text("source_kind").notNull().default("unknown"),
     sourceId: text("source_id").notNull().default(""),
+    /**
+     * Which provider_configs row's credentials created this reference; a
+     * file uploaded under one user's key is not valid under another's or
+     * the system's. NULL on rows migrated from before per-user connections
+     * existed — treated as "owner unknown", never reused across owners.
+     */
+    configId: text("config_id").references(() => providerConfigs.id),
     providerReference: text("provider_reference", { mode: "json" }).$type<Record<
       string,
       string
@@ -857,6 +881,7 @@ export const providerFileReferences = sqliteTable(
       t.purpose,
       t.sourceKind,
       t.sourceId,
+      t.configId,
     ),
     index("provider_file_refs_state_idx").on(t.state),
     index("provider_file_refs_local_idx").on(t.localRef),
@@ -871,6 +896,8 @@ export const providerSkillReferences = sqliteTable(
     skillMd5: text("skill_md5").notNull(),
     providerId: text("provider_id").notNull(),
     modelName: text("model_name").notNull(),
+    /** Same owner-scoping rationale as providerFileReferences.configId. */
+    configId: text("config_id").references(() => providerConfigs.id),
     providerReference: text("provider_reference", { mode: "json" }).$type<Record<
       string,
       string
@@ -889,6 +916,7 @@ export const providerSkillReferences = sqliteTable(
       t.skillMd5,
       t.providerId,
       t.modelName,
+      t.configId,
     ),
     index("provider_skill_refs_state_idx").on(t.state),
     index("provider_skill_refs_skill_idx").on(t.skillName),

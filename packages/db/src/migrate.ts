@@ -574,6 +574,26 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
       }
     })();
   }
+
+  const providerUserScopeEntry = journal.entries.find((entry) => entry.idx === 5);
+  const providerUserScopeSchemaPresent =
+    columnExists(db, "provider_configs", "user_id") &&
+    columnExists(db, "provider_file_references", "config_id") &&
+    columnExists(db, "provider_skill_references", "config_id");
+  if (providerUserScopeEntry && providerUserScopeSchemaPresent) {
+    const providerUserScopeSqlPath = join(folder, `${providerUserScopeEntry.tag}.sql`);
+    const providerUserScopeHash = createHash("sha256")
+      .update(readFileSync(providerUserScopeSqlPath, "utf8"))
+      .digest("hex");
+    const providerUserScopeAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(providerUserScopeHash) as { hash: string } | undefined;
+    if (!providerUserScopeAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(providerUserScopeHash, providerUserScopeEntry.when);
+    }
+  }
 }
 
 /**

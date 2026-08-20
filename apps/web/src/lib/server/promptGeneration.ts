@@ -8,7 +8,6 @@ import {
   eq,
   imageFlows,
   projects,
-  providerConfigs,
   scriptEpisodes,
   scriptWorkspaces,
   storyboardAssets,
@@ -43,6 +42,10 @@ import { buildTextFallbackCard } from "./featureCards";
 import { assertPromptPrerequisites } from "./flowGuardConfig";
 import { generationStream } from "./generationStream";
 import { buildRecordingLlmClient, resolveTextLlm } from "./llm";
+import {
+  enabledProviderConfigsForOwner,
+  resolveOwnerIdForProject,
+} from "./providerConfigResolution";
 import { type ResolvedSkillRoute, SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
 import {
@@ -773,7 +776,7 @@ export function resolveObjectPrompt(
   }
   if (textModel) {
     try {
-      resolveTextLlm(db, textModel);
+      resolveTextLlm(db, projectId, textModel);
     } catch {
       throw new PromptGenerationError(
         "prompt_authoring_model_invalid",
@@ -1321,7 +1324,7 @@ export function resolveObjectPrompt(
       }
     }
     const model = row.model ?? defaultModelRefForKind(db, projectId, "video");
-    const profile = videoPromptProfile(db, model);
+    const profile = videoPromptProfile(db, projectId, model);
     if (project.projectType === "game_promo") {
       const clipBrief = readPromoClipBrief(promoEpisode?.structured);
       const featureCards = readPromoFeatureCardInputs(db, projectId, memberRows, clipBrief);
@@ -1550,7 +1553,7 @@ function resolveStyle(db: MarkArtLandDb, projectId: string, artStyle: string, ta
 
 function imagePromptProfile(db: MarkArtLandDb, projectId: string) {
   const modelRef = defaultModelRefForKind(db, projectId, "image");
-  const resolved = resolveImageModel(db, modelRef);
+  const resolved = resolveImageModel(db, projectId, modelRef);
   return {
     providerId: resolved.providerId,
     modelName: resolved.model.modelName,
@@ -1559,8 +1562,8 @@ function imagePromptProfile(db: MarkArtLandDb, projectId: string) {
   };
 }
 
-function videoPromptProfile(db: MarkArtLandDb, modelRef: string | null) {
-  const resolved = resolveVideoModel(db, modelRef);
+function videoPromptProfile(db: MarkArtLandDb, projectId: string, modelRef: string | null) {
+  const resolved = resolveVideoModel(db, projectId, modelRef);
   return {
     providerId: resolved.providerId,
     modelName: resolved.model.modelName,
@@ -1570,16 +1573,17 @@ function videoPromptProfile(db: MarkArtLandDb, modelRef: string | null) {
   };
 }
 
-function resolveImageModel(db: MarkArtLandDb, ref: string | null) {
-  return resolveModel(db, "image", ref);
+function resolveImageModel(db: MarkArtLandDb, projectId: string, ref: string | null) {
+  return resolveModel(db, projectId, "image", ref);
 }
 
-function resolveVideoModel(db: MarkArtLandDb, ref: string | null) {
-  return resolveModel(db, "video", ref);
+function resolveVideoModel(db: MarkArtLandDb, projectId: string, ref: string | null) {
+  return resolveModel(db, projectId, "video", ref);
 }
 
 function resolveModel<K extends "image" | "video">(
   db: MarkArtLandDb,
+  projectId: string,
   kind: K,
   ref: string | null,
 ): {
@@ -1592,13 +1596,9 @@ function resolveModel<K extends "image" | "video">(
       `没有可用的${kind === "image" ? "图片" : "视频"}模型。`,
     );
   const [providerHint, modelName] = ref.includes("::") ? ref.split("::", 2) : [null, ref];
+  const ownerId = resolveOwnerIdForProject(db, projectId);
   const enabled = new Set(
-    db
-      .select({ id: providerConfigs.providerId })
-      .from(providerConfigs)
-      .where(eq(providerConfigs.enabled, true))
-      .all()
-      .map((row) => row.id),
+    enabledProviderConfigsForOwner(db, ownerId).map((entry) => entry.config.providerId),
   );
   for (const provider of BUILTIN_PROVIDERS) {
     if (!enabled.has(provider.id) || (providerHint && provider.id !== providerHint)) continue;

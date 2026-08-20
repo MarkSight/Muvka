@@ -16,7 +16,17 @@ import {
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, FolderCog, HardDrive, Layers, Plug, Route, Server, X } from "lucide-react";
+import {
+  BarChart3,
+  FolderCog,
+  HardDrive,
+  KeyRound,
+  Layers,
+  Plug,
+  Route,
+  Server,
+  X,
+} from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ModelPicker } from "./ModelPicker";
@@ -34,6 +44,7 @@ import { providerInputAttributes } from "./providerInputState";
 
 type Section =
   | "project"
+  | "myConnections"
   | "connections"
   | "services"
   | "scenarios"
@@ -41,12 +52,24 @@ type Section =
   | "storage"
   | "usage";
 
+interface CurrentUser {
+  id: string;
+  name: string;
+  locale: string;
+  role: string;
+}
+
 /**
  * Unified settings entry point, shown as a popup with internal left-side
  * section navigation. Project-bound comic-drama settings live under
  * "Project"; everything else (connections, model services) is global. Model
  * selection — including the sub-agent model — lives ONLY in "Model Services"
  * so there is a single global source of truth (no project/agent model tiers).
+ *
+ * "My Connections" (personal provider keys, visible to any signed-in user) is
+ * distinct from the admin-only system "Connections"/"Model Services" tabs —
+ * see docs/designs/2026-08-20-用户绑定LLM连接隔离.md. Non-admins never see the
+ * system tabs at all (the API would 403 them anyway).
  */
 export function SettingsModal({
   projectId,
@@ -58,19 +81,30 @@ export function SettingsModal({
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const [section, setSection] = useState<Section>(projectId ? "project" : "storage");
+  const [section, setSection] = useState<Section>(projectId ? "project" : "myConnections");
+  const me = useQuery({
+    queryKey: ["me"],
+    queryFn: () => api<{ user: CurrentUser | null }>("/api/auth/me"),
+    enabled: open,
+  });
   if (!open) return null;
+  const isAdmin = me.data?.user?.role === "admin";
 
   const sections: { id: Section; label: string; icon: typeof FolderCog }[] = [
     ...(projectId ? [{ id: "project" as const, label: t.projectSettings, icon: FolderCog }] : []),
-    { id: "connections", label: t.modelConnections, icon: Plug },
-    { id: "services", label: t.modelServices, icon: Server },
+    { id: "myConnections", label: t.myConnections, icon: KeyRound },
+    ...(isAdmin
+      ? [
+          { id: "connections" as const, label: t.modelConnections, icon: Plug },
+          { id: "services" as const, label: t.modelServices, icon: Server },
+        ]
+      : []),
     { id: "scenarios", label: t.scenariosSection, icon: Layers },
     { id: "skillRoutes", label: t.skillRoutesSection, icon: Route },
     { id: "storage", label: t.storage, icon: HardDrive },
     ...(projectId ? [{ id: "usage" as const, label: t.usage, icon: BarChart3 }] : []),
   ];
-  const activeSection = sections.some((item) => item.id === section) ? section : "storage";
+  const activeSection = sections.some((item) => item.id === section) ? section : "myConnections";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -115,8 +149,9 @@ export function SettingsModal({
             <X size={16} />
           </button>
           {activeSection === "project" && projectId && <ProjectSection projectId={projectId} />}
-          {activeSection === "connections" && <ConnectionsSection />}
-          {activeSection === "services" && <ServicesSection />}
+          {activeSection === "myConnections" && <MyConnectionsSection />}
+          {activeSection === "connections" && isAdmin && <ConnectionsSection />}
+          {activeSection === "services" && isAdmin && <ServicesSection />}
           {activeSection === "scenarios" && <ScenariosSection />}
           {activeSection === "skillRoutes" && <SkillRoutesSection />}
           {activeSection === "storage" && <StorageSection />}
@@ -333,30 +368,77 @@ interface ProviderConfig {
 
 function ConnectionsSection() {
   const { t } = useI18n();
+  return (
+    <ConnectionsPanel
+      title={t.modelConnections}
+      apiBase="/api/providers"
+      queryKeyPrefix="providers"
+      showPoolLimits
+      showComfyFiles
+    />
+  );
+}
+
+/**
+ * Personal provider connections — same UI shape as the admin "Connections"
+ * tab, scoped to `/api/me/providers/*` so it only ever reads/writes the
+ * signed-in user's own rows. No pool-limit fields (personal connections reuse
+ * the provider's built-in concurrency/rate defaults, per product decision).
+ */
+function MyConnectionsSection() {
+  const { t } = useI18n();
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-zinc-500">{t.myConnectionsHint}</p>
+      <ConnectionsPanel
+        title={t.myConnections}
+        apiBase="/api/me/providers"
+        queryKeyPrefix="my-providers"
+        showPoolLimits={false}
+        showComfyFiles={false}
+      />
+    </div>
+  );
+}
+
+function ConnectionsPanel({
+  title,
+  apiBase,
+  queryKeyPrefix,
+  showPoolLimits,
+  showComfyFiles,
+}: {
+  title: string;
+  apiBase: string;
+  queryKeyPrefix: string;
+  showPoolLimits: boolean;
+  showComfyFiles: boolean;
+}) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
   const [testResult, setTestResult] = useState<Record<string, string>>({});
 
   const data = useQuery({
-    queryKey: ["providers"],
-    queryFn: () => api<{ providers: ProviderDef[]; configs: ProviderConfig[] }>("/api/providers"),
+    queryKey: [queryKeyPrefix],
+    queryFn: () => api<{ providers: ProviderDef[]; configs: ProviderConfig[] }>(apiBase),
   });
 
   const save = useMutation({
     mutationFn: ({ providerId, body }: { providerId: string; body: unknown }) =>
-      api(`/api/providers/${providerId}`, { method: "PUT", json: body }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["providers"] }),
+      api(`${apiBase}/${providerId}`, { method: "PUT", json: body }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [queryKeyPrefix] }),
   });
 
   const test = useMutation({
     mutationFn: (providerId: string) =>
-      api<{ status: { state: string; detail: string } }>(`/api/providers/${providerId}/test`, {
+      api<{ status: { state: string; detail: string } }>(`${apiBase}/${providerId}/test`, {
         method: "POST",
       }),
     onSuccess: (result, providerId) => {
       setTestResult((prev) => ({ ...prev, [providerId]: result.status.state }));
-      queryClient.invalidateQueries({ queryKey: ["providers"] });
+      queryClient.invalidateQueries({ queryKey: [queryKeyPrefix] });
       queryClient.invalidateQueries({ queryKey: ["connections"] });
     },
   });
@@ -365,7 +447,7 @@ function ConnectionsSection() {
 
   return (
     <div className="space-y-3">
-      <h2 className="text-base font-semibold text-white">{t.modelConnections}</h2>
+      <h2 className="text-base font-semibold text-white">{title}</h2>
       <div className="divide-y divide-edge rounded-md border border-edge">
         {data.data?.providers.map((provider) => {
           const config = configFor(provider.id);
@@ -457,11 +539,13 @@ function ConnectionsSection() {
                       {t.test}
                     </button>
                   </div>
-                  <PoolLimits
-                    def={provider}
-                    config={config}
-                    onSave={(body) => save.mutate({ providerId: provider.id, body })}
-                  />
+                  {showPoolLimits && (
+                    <PoolLimits
+                      def={provider}
+                      config={config}
+                      onSave={(body) => save.mutate({ providerId: provider.id, body })}
+                    />
+                  )}
                   <div className="flex flex-wrap gap-1.5">
                     {provider.models.map((model) => (
                       <span key={model.modelName} className="chip bg-zinc-800 text-zinc-400">
@@ -470,7 +554,7 @@ function ConnectionsSection() {
                       </span>
                     ))}
                   </div>
-                  {provider.id === "comfyui" && <ComfyFilesManager />}
+                  {showComfyFiles && provider.id === "comfyui" && <ComfyFilesManager />}
                 </div>
               )}
             </div>

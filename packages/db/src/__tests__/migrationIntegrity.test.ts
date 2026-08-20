@@ -82,16 +82,17 @@ describe("migration integrity", () => {
     expect(new Set(prefixes).size).toBe(prefixes.length);
   });
 
-  it("压平后只有一个 baseline，并按序登记 promo、镜头控制、资产柜与 continuity 迁移", () => {
-    expect(sqlFiles).toHaveLength(5);
-    expect(journal.entries).toHaveLength(5);
-    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4]);
+  it("压平后只有一个 baseline，并按序登记 promo、镜头控制、资产柜、continuity 与用户绑定连接迁移", () => {
+    expect(sqlFiles).toHaveLength(6);
+    expect(journal.entries).toHaveLength(6);
+    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4, 5]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
       "0001_promo_pipeline",
       journal.entries[2]!.tag,
       journal.entries[3]!.tag,
       "0004_continuity",
+      "0005_provider_user_scope",
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);

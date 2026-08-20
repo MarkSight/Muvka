@@ -10,5 +10,7 @@ export async function GET() {
   const { db } = serverContext();
   const user = db.select().from(users).where(eq(users.id, userId)).get();
   if (!user) return NextResponse.json({ user: null });
-  return NextResponse.json({ user: { id: user.id, name: user.name, locale: user.locale } });
+  return NextResponse.json({
+    user: { id: user.id, name: user.name, locale: user.locale, role: user.role },
+  });
 }

@@ -4,129 +4,113 @@
 
 ### Fixed
 
-- 修复启动器在生产构建标记存在但 Web 运行时依赖缺失时错误复用构建的问题；依赖修复流程现在会按需强制重建残缺链接。详见 [修复复盘](docs/fixlog/20260816-web-runtime-startup.md)。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-08-14
 
 ### Improved
 
-- 完成分镜视频连贯性本地闭环：episode 策略与角色绑定统一进入 resolver/audit，Production、Agent、轨道生成与宣发批次共享准入规则，成功视频以 EOF-safe 原子末帧和 source fingerprint 续接后镜；外部已取消任务保持 `CANCELLED`，仅复用其已交付的逐镜、检查点、role 与转场基线。
-- 校准分镜视频连贯性任务证据中的迁移最终编号：合并后 owner 为 `0004_continuity.sql`，journal idx=4 与 `0004_snapshot.json` 三向一致；仅修正文档恢复入口，不改变迁移契约、28 个完成节点或外部取消边界。
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
 
 ## 2026-08-13
 
 ### New
 
-- Added a cross-page task queue bubble and panel using the existing task query and project change invalidation path, with all/completed/failed views, duration, thumbnails, cancel, navigation, and failed-subset retry.
-- Added background completion notifications, title/favicon unread badges, resume recap, and batch confirmation summaries for count, cost availability, and historical wait estimates; unknown values retain explicit fallback copy.
+- 视频课程、系列广告、游戏视频三个场景正式可用（原为未发布模板）：它们不再声明没有表支撑的领域对象，而是运行与漫剧相同的实体链——项目简介 → 规划文档 → 单元脚本 → 导演计划 → 资产 → 分镜 → 视频轨道，一节课 / 一条广告 / 一个玩法片段各自就是一个 script episode，因此生成、任务、流式、画布与导出全部开箱可用。新增场景源材料契约 `scenarioSourceKind`（`novel` 以章节事件为前置，`brief` 以项目简介为前置，派生自对象图、不新增存储字段也不新增迁移），brief 场景缺简介时返回 `project_brief_required` 并在创建入口即拦截。新增 `packages/skills/library/scenario-workflows/` 九个场景工作流技能（课程大纲/教学策略/课节脚本、战役蓝图/投放策略/广告脚本、世界观蓝图/内容策略/片段脚本），经技能路由矩阵按「目标 + 项目类型」选中；导演计划、分镜表、衍生资产刻意不设场景行，直接复用通用技能。九个包均不进模型技能索引（仍为 43 项），冻结提示词与前缀缓存逐字节不变。剧本区三个规划文档标签按场景显示（三语言），漫剧与自定义场景文案不受影响。设计见 `docs/designs/2026-07-23-新场景可用化与对象化缺陷修复.md`。
 
 ### Improved
 
-- Extended the tasks route with bounded batch-retry input and read-only thumbnail decoration while preserving task-center state semantics and existing cancel/single-retry behavior; completed queue localization and aggregate coverage in three languages.
-
-- 完成镜头控制与候选回填链路：镜头强度/运动区域、关键帧元数据、跨同剧集候选回填 lineage、口型同步任务与生产页入口；候选回填复用成功媒体且不改变当前选择，未实现的连续性/rough-cut 能力明确显示不可用。
-
-- 完成工作流引导与续接定位：项目布局新增“继续上次”、七类确定性下一步待办和 Cmd/Ctrl+K 跨对象命令面板；
-  novel/script/production 记录可续接锚点，tasks/assets/novel/script 接入统一空态，production 提供 track mode
-  偏好确认与四项分批生成节奏。会话状态复用既有 `settings` 表，不新增数据库结构或检索索引。
-
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
 
 ### Improved
 
-- 完成无限画布直接操作与语义吸附：节点拖拽支持边界/控制点/等距吸附和指示线，连线拖拽提供稳定非法方向原因与节点类型色彩，补齐键盘导航、快捷键提示、候选循环、缩放降级和重生成确认门；既有框选、拖线候选菜单、批量操作和重生成流程保持兼容。
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
 
 ## 2026-08-12
 
 ### Fixed
 
-- 修复运行时锁回归测试硬编码旧版本号，版本 bump 后合法产品锁被误判为无法证明身份的问题；测试现在复用根 manifest 版本。详见 [修复复盘](docs/fixlog/20260812-runtime-host-test-version-drift.md)。
-- 完成本轮全库逻辑、鲁棒性与安全审计：登录限流改为用户名、来源地址和组合键三维事务计数；项目媒体读取增加项目媒体引用边界与完整单范围校验；所有 API JSON 请求统一采用有界读取，文件上传采用有界 multipart 读取。
-- 修复跨项目关系写入、会话覆盖、全局用量越界、批次删除残留、重复上传孤儿文件、章节提前完成、审批并发重复决策和旧 Agent 错误信息泄漏等问题。
-- 修复审批通过后回合停在 `approval_required`、任务中心双实例误取消 running 任务、全局 ID 越过项目边界读取，以及关系替换中途失败留下半套数据的问题；审批现在可续接原回合，任务使用持久化 owner/heartbeat 租约。
-- 修复本地运行时停止、启动锁竞争、版本漂移、脚本路径越界、文档合并参数注入和发布自动修复误暂存未跟踪文件等操作安全问题。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ### Improved
 
-- 纠正分镜视频连贯性目标的实施设计与任务图：按真实 shared 导出、Drizzle 迁移、数据对象 owner、三入口 admission、EOF-safe 媒体落盘、Production 页面接线和三语错误消费者重新划分 owner，增加视频质量 REQUIRED 前置的显式协调阻断，并把行为验证集中到目标末端。
-- 补齐旧数据库 baseline 表兼容、任务取消后的章节失败态、流订阅快照竞态、客户端幽灵流清理、端点租约边界和关系替换事务语义，并为对应 owner 增加回归覆盖。
-- 参考技能导入改为隔离 staging 与失败逆序恢复；任务租约 schema 通过幂等兼容迁移补齐，不修改既有 baseline。
-- 建立本次审计的设计、任务与修复复盘记录；根门禁受本地缓存日志权限与历史运行日志残留影响的范围已单独记录。
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
 
 ## 2026-08-10
 
 ### Improved
 
-- 修复不同本地端点类型切换时，租约已到期却因等待者未被唤醒而错误超时的问题。
-- 游戏宣发视频提示契约改为动作优先的单段正向描述，身份与视觉风格在按时长增长的预算中优先保留；视频伪影抑制词通过独立负向条件运输，不再混入正向文本。
-- 已注册视频工作流现在按首帧、尾帧和身份参考角色投影输入，并在仅有单图能力时明确降级；多镜头轨道改为逐镜头生成、成功候选检查点恢复和确定性合成。
-- 降级特征卡携带稳定机器标记；每次视频提交写入不含原始提示词和本地路径的审计摘要，交付门可记录具名失败类、镜头索引与生成参数摘要。
-- 合成层新增显式 `hard_cut`、`match_cut`、`crossfade` 预设，默认硬切行为不变；计时转场缺少片段时长时快速失败。
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
 
 ## 2026-08-07
 
 ### New
 
-- 新增「游戏宣发视频」场景 `game_promo`：从游戏简介出发生成世界观母带与宣发叙事策略，在片段规划表里不限量生成片段配方（每条可自选出场角色、场景、叙事风格、时长与画幅），再逐条立项成独立片段。既有「游戏视频」场景保持原样，仅从新建入口下架。
-- 新增素材导入与三视图派生：可直接拖入本地角色三视图、场景图、真机玩法录屏与卡面，并一键派生单身位定妆图；素材可从其它项目引入复用，同一张图的特征卡跨项目直接命中缓存。
-- 新增片段工作台与双画幅交付：每个片段独占一张画布，视频轨道按 16:9 / 9:16 分列，可分别编辑提示词、重生成、挑候选；改提示词、换参考、改选候选三条修改路径互不覆盖。
-- 新增批量循环出片：一份循环总指令（叙事风格、出场阵容规则、时长、画幅、语言、数量、单一实验轴）冻结后按两相执行——先整批读图写剧本与提示词，再整批出视频与合成；单条失败不拖垮整批，可停止、继续与重试失败项。
-- 新增确定性合成与交付门：成片由字幕、游戏名、CTA 等确定性图层与真机镜位合成产出，交付前按固定清单做一次画面体检，未过门的成片不进交付墙也不可导出。
-- 新增本地视觉识别接入：可连接本地 LM Studio 的视觉模型读取角色与场景图，产出结构化特征卡并驱动提示词，同一角色跨片段复用同一份特征；视觉不可用时降级为文本特征卡并标记低置信，不静默跳过。
-- 新增游戏宣发视频流程的架构索引与项目关系说明：统一登记 `clip_plan` 工作区、`promo_batch_runs`、`promo_batch` / `delivery` stage、素材上传端点、引擎方言扩展点和 `promoClipPipeline` owner；一个宣发片段对应一个 `script_episode`，按画幅生成对应 `video_tracks`。
+- 视频课程、系列广告、游戏视频三个场景正式可用（原为未发布模板）：它们不再声明没有表支撑的领域对象，而是运行与漫剧相同的实体链——项目简介 → 规划文档 → 单元脚本 → 导演计划 → 资产 → 分镜 → 视频轨道，一节课 / 一条广告 / 一个玩法片段各自就是一个 script episode，因此生成、任务、流式、画布与导出全部开箱可用。新增场景源材料契约 `scenarioSourceKind`（`novel` 以章节事件为前置，`brief` 以项目简介为前置，派生自对象图、不新增存储字段也不新增迁移），brief 场景缺简介时返回 `project_brief_required` 并在创建入口即拦截。新增 `packages/skills/library/scenario-workflows/` 九个场景工作流技能（课程大纲/教学策略/课节脚本、战役蓝图/投放策略/广告脚本、世界观蓝图/内容策略/片段脚本），经技能路由矩阵按「目标 + 项目类型」选中；导演计划、分镜表、衍生资产刻意不设场景行，直接复用通用技能。九个包均不进模型技能索引（仍为 43 项），冻结提示词与前缀缓存逐字节不变。剧本区三个规划文档标签按场景显示（三语言），漫剧与自定义场景文案不受影响。设计见 `docs/designs/2026-07-23-新场景可用化与对象化缺陷修复.md`。
 
 ### Fixed
 
-- 修复提交流程在本机保留无 `package.json` 的已退役目录时版本 bump 抛出 `ENOENT` 的问题；自动发现现在只处理真实存在的工作区 manifest。详见 [修复复盘](docs/fixlog/20260807-版本清单发现修复.md)。
-- 清偿游戏宣发批次对账的双重派生：页面现在只消费服务端批次详情的矩阵与对账 read model，避免任务行变化后页面与服务端显示不同。
-- 清偿本地端点租约覆盖缺口：ComfyUI transport 与 LM Studio 文本/视觉调用统一经过 `localEndpointLease`，跨端点请求有界等待，同类请求保持可重入，远端 provider 不被串行化。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-08-06
 
 ### Fixed
 
-- 修复九类场景任务与图片流任务可被 Agent 创建、却因没有注册 worker 而永远停在「排队中」且不报错、不超时的问题；这些能力现在在入口即被拒绝并给出可读原因，同时新增「每个可创建任务类型必须有 worker」的对账测试。详见 [修复复盘](docs/fixlog/20260806-全系统流程与逻辑缺陷清查修复.md)。
-- 修复图片/视频/语音 worker 在前置检查阶段失败时，资产、分镜、视频轨道永远停在「排队中」且无失败原因的问题；任务终止态对账现在同时覆盖 cancelled 与 failed，资产状态机也补齐了 `queued -> failed`。
-- 修复单对象提示词生成的四个入口返回结构与批量入口不一致、导致去重/复用提示恒不显示，且三个旧 route 把 `PromptGenerationError` 泄漏成 500 的问题；四个入口现在共用同一提交结构与同一错误映射。
-- 修复历史口令哈希长度异常时登录与改密返回 500 而非 `invalid_credentials` 的问题。
-- 修复 `auth_sessions` 中已过期/已吊销会话从不清理导致表无界增长，且 `lastSeenAt` 只写不读的问题。
-- 修复 `pnpm dev` 起来的开发态页面渲染正常却完全无法交互的问题：CSP 拦截 Next 开发运行时的 `eval`，React 从不 hydrate；`'unsafe-eval'` 现在只在非生产构建下加入，线上策略不变。
-- 修复主题脚本 nonce 在每次页面加载都触发 hydration mismatch 告警、淹没真实 hydration 问题的情况。
-- 修复重新入队的任务保留上一次失败的 `endTime`（早于新的 `startTime`）的问题。
-- 修复 `pnpm validate` 发布闸门实际不可用的问题：`pnpm lint` 在 main 上有 33 项未修复诊断，`pnpm test` 中一条脚本测试因硬编码 Windows 路径在 macOS/Linux 恒失败。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ### Improved
 
-- 图片流状态改由统一状态机接管，四类图片目标不再有裸 SQL 写状态的例外，并补齐此前缺失的 `projectId` 作用域。
-- 移除场景配置中的 `customTaskTypes`：该字段既无持久化列也无执行路径，唯一实际作用是放行它自己声称要防止的「静默死节点」。
-- lint 与 git 扫描范围排除构建产物（`release`、`out`、`coverage`、`**/*.app`）与已退役的 `apps/desktop/`。
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
 
 ## 2026-07-29
 
 ### Fixed
 
-- 修复用户覆盖风格技能保留旧运行时工具映射且未声明权限、导致技能检查持续报错并被禁用的问题；该类风格参考包现在仅声明只读资源能力。详见 [修复复盘](docs/fixlog/2026-07-29-skill-tool-contract-repair.md)。
-- 修复更早历史数据库缺少视频远端恢复列时，启动迁移或后台恢复读取失败并连带阻断历史项目读取和创建项目的问题；兼容迁移现以幂等方式补齐该组列。详见 [修复复盘](docs/fixlog/2026-07-29-旧库启动索引兼容回归.md)。
-- 修复生产页面每请求 CSP nonce 未进入静态 HTML、导致浏览器拦截 Next 启动脚本而项目列表为空、创建项目无响应的问题；根布局现在按请求渲染并让全部脚本携带匹配 nonce，继续保留 `strict-dynamic`。
-- 修复历史重复分镜清理后候选媒体仍指向已删除 ID、导致文件仍在却显示为未生成的问题；去重现在同步迁移候选媒体并恢复保留分镜的已选预览。详见 [修复复盘](docs/fixlog/2026-07-29-旧库启动索引兼容回归.md)。
-- 修复历史基础资产图片路径已丢失、导致现存图片被显示为未生成的问题；启动维护现在只依据持久化会话中精确的资产/项目/成功状态/路径证据恢复当前 Data Root 内仍存在的图片，不按名称或文件名猜测。详见 [修复复盘](docs/fixlog/2026-07-29-旧库启动索引兼容回归.md)。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ### Improved
 
-- 桌面运行时改由壳无关服务宿主统一管理：健康检查通过后调用系统默认浏览器，回环健康身份校验、运行锁、日志和进程所有权只保留一份；默认端口被其他程序占用时改用动态回环端口，不会接管或结束无关进程。生产运行时只保留一份 Next 服务，移除了旧壳 ABI 重建、下载镜像、修复状态机和原生桌面壳依赖。
-- 一键安装、启动与发布路径新增依赖边界审计：工作区清单、锁文件和运行入口会拒绝旧原生桌面运行时回流，同时允许前端浏览器兼容数据保持必要的间接依赖。
-- 本地生产启动现在复用已有完整构建，不因源码或依赖变更阻塞；仅构建缺失时构建一次，安装/修复仍完整构建。
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
 
 ## 2026-07-28
 
 ### Fixed
 
-- 修复旧数据库在登记新 baseline 后仍缺少当前项目读取所需表/列、导致已有项目无法打开的问题；启动迁移现在以单事务幂等补齐真实旧 schema，保留旧账号、项目和业务行，并用 14 条历史迁移形状的回归测试锁定。详见 [修复复盘](docs/fixlog/2026-07-28-旧数据读取兼容回归.md)。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-07-23
 
 ### Fixed
 
-- 修复 2026-07-07 工作流对象化落地后的六处缺陷：① 对象词表与运行时 `relatedObject.kind` 对不上（`episode_workspace`/`storyboard_table`/`episode_derived_assets` 不在目录，`script_workspace` 无产出节点），导致六个创作文档目标中四个解析为未绑定、小说侧任务全部无候选、项目工作流对象实例视图恒为空——新增持久化 kind 别名解析并补全 comic_drama 节点流与全部 16 个任务类型的能力绑定，绑定改为「产出节点优先于消费节点」，16 条真实 (任务类型, 对象 kind) 对逐条回归锁定；② 审核门要求的 `review_note` 任务全仓无人创建，任何接入方都会被永久阻断——门的可达性成为一等概念，不可达时返回 `review_unreachable` 且不阻断；③ `tracks/generate` 把入参恒定的工作流绑定解析放在每轨循环内，批量生成产生成倍的查询与重复审计事件；④ 能力绑定的 `taskTypes` 在保存边界未按 `TaskType` 校验，拼写错误可持久化成永不命中的死节点；⑤ 每轮项目上下文把「comic-drama package」硬编码给所有场景；⑥ `pnpm lint` 在 main 上失败（上一次提交遗留 4 个文件）。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ### New
 
@@ -136,14 +120,16 @@
 
 ### Improved
 
-- 认证安全加固四项定点修复：① 新增 `PATCH /api/auth/password` 密码修改 API，验证旧密码后更新哈希并撤销全部会话、重发新会话；② 登录限流从内存迁移到 SQLite 持久化（`login_attempts` 表），限流键升级为 `username|ip` 双维度，服务重启不再清零；③ 新增 `auth_audit` 审计表，login/logout/password_change/rate_limited 事件全量记录（观察者隔离，永不阻断认证流）；④ CSP 从静态 `unsafe-inline` 升级为中间件每请求 nonce + `strict-dynamic`，彻底移除内联脚本执行许可。设计见 `docs/designs/2026-07-23-认证安全加固-密码修改-限流持久化-审计日志-CSP-nonce.md`。
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
 
 ## 2026-07-16
 
 ### Fixed
 
 - 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
-
 - Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-07-11
@@ -165,7 +151,6 @@
 - New 项目工作流只读视图：新增 `readProjectWorkflowView` 与 `GET /api/projects/[projectId]/workflow`，按场景对象图和节点流汇总任务 payload 中的 `workflowNodeId`/`workflowReviewGateId`，输出对象实例引用、节点任务状态计数和未绑定任务列表，为后续对象化页面渲染提供服务端契约。
 - New 工作流审核门评估契约：新增 `workflowReviewGate` 服务端 owner，按项目工作流只读视图评估 `reviewGates`，只把成功的 `review_note` 任务视为通过证据，生成任务不会被误当作审核通过；当前先提供统一阻断错误 `workflow_review_gate_blocked`，未强制接入既有生成入口。
 - Improved 工作流对象化兼容与可观测性：对象化字段在共享 Schema 和 DB baseline 中都有空结构默认值，任务绑定未命中时不阻断旧任务链；`auditOwner` 新增 `workflow_task_binding` 事件，记录任务类型、对象类型、provider kind、候选节点、命中节点和审核门，便于解释节点调度决策。
-
 - New 工作流对象化基础契约：在不改变 `comic_drama` 现有导航、入口、面板挂载和提示词行为的前提下，把场景配置从一级 stage 组合扩展为 `objectGraph`、`stageGraph`、`capabilityBindings`、`reviewGates` 四层对象级契约；新增共享对象能力目录，覆盖漫画、课程视频、系列广告和游戏视频所需的项目、课节、幻灯、广告概念、游戏世界、玩法片段、视频轨道、交付资产等对象；`scenario_configs` 新增对应 JSON 字段并带空结构默认值，服务端保存时拒绝未知对象、断裂对象关系、断裂节点流、断裂能力绑定和断裂审核门。课程视频、系列广告、游戏视频改为未发布但结构完整的内置模板，创建入口仍由 `published && available` 控制。设计见 `docs/designs/2026-07-07-工作流对象化改造设计.md`。
 - Improved 场景设置页与创建入口接入对象化配置：设置→场景配置在新建、编辑、放出切换时保留 `objectGraph`、`stageGraph`、`capabilityBindings`、`reviewGates`，新增对象能力目录复选、对象关系、节点、连线、能力绑定和审核门的结构化编辑区，保存前用共享 helper 做本地引用校验，避免坏配置进入 API；首页创建弹窗继续只允许已放出且可用的场景创建项目，同时把未放出的对象化模板展示为锁定预览，显示对象数与节点数但不允许选择。新增 source-level 回归测试锁定设置页不丢对象字段、创建入口不把未发布模板混入可创建列表。
 - Improved UI 操作 owner 治理：把界面操作从页面散写收敛为 5 个 client owner。新增 `taskSubmission` helper 统一消费 taskIds/created/reused/deduped/failures、刷新 `tasks` query 并映射提交错误；新增 `selection` helper 统一追加/替换/清空/剪枝/readyIds；升级通用 `ConfirmDialog` 支持标题、正文、destructive、pending 与 promise API；`projectWarmup` 成为唯一 stage warmup owner，layout 不再维护第二份预热表，full key 与 summary 例外分域测试锁定；新增 `useAgentConversations` 统一 agent 页和画布命令条的会话选择、创建、删除、加载更多、localStorage 与 history invalidation。资产页、制作页、无限画布、novel 页、分集删除和 agent 删除对话已迁移到共享 owner，候选选择/批量任务失败改为局部可见反馈，画布与分集删除显示真实影响说明，skills 资源编辑文案进入三语言字典并清理 novel 乱码注释。设计见 `docs/designs/2026-07-07-ui-operation-owner-contract-design.md`。
@@ -503,3 +488,5 @@
 - Injected dynamic project context into each agent turn without storing that context in user-visible chat history.
 - Improved project and episode production UI behavior around script workspaces, production panels, skills, markdown editing, storyboard routing, and localized labels.
 - Added parsing and test coverage for storyboard input and tagged structured output edge cases.
+
+## 2026-08-20

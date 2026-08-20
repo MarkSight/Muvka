@@ -1,8 +1,12 @@
-import { type MarkArtLandDb, modelBindings, providerConfigs } from "@markartland/db";
+import { type MarkArtLandDb, modelBindings } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { defaultTextModelName, encodeModelRef } from "./llm";
+import {
+  enabledProviderConfigsForOwner,
+  resolveOwnerIdForProject,
+} from "./providerConfigResolution";
 
 export type TaskModelKind = "text" | "image" | "video" | "tts";
 
@@ -81,14 +85,15 @@ function firstEnabledModelForKind(
 }
 
 export function repairInvalidDefaultModelBindings(db: MarkArtLandDb): void {
-  const configs = db
-    .select()
-    .from(providerConfigs)
-    .all()
-    .map((config) => ({ ...config, lastTestAt: null, lastTestOk: null }));
-  const enabled = new Set(
-    configs.filter((config) => config.enabled).map((config) => config.providerId),
-  );
+  // The global default binding must stay valid against the SYSTEM tier only:
+  // it's every user's fallback, so its validity can't depend on any one
+  // user's personal connections (ownerId=null forces system-tier scoping).
+  const configs = enabledProviderConfigsForOwner(db, null).map((entry) => ({
+    ...entry.config,
+    lastTestAt: null,
+    lastTestOk: null,
+  }));
+  const enabled = new Set(configs.map((config) => config.providerId));
   const bindings = db
     .select()
     .from(modelBindings)
@@ -114,13 +119,14 @@ export function repairInvalidDefaultModelBindings(db: MarkArtLandDb): void {
 
 export function defaultModelRefForKind(
   db: MarkArtLandDb,
-  // Resolution is global-only; projectId is kept for call-site compatibility
-  // but no longer selects a project-scoped model.
-  _projectId: string,
+  // The model binding itself is still global-only (no project/user tier —
+  // see docs/designs/2026-08-20-用户绑定LLM连接隔离.md "范围收缩"). projectId
+  // is used to resolve which user's provider-config tier applies below.
+  projectId: string,
   kind: TaskModelKind,
 ): string | null {
   if (kind === "text") {
-    const textModel = defaultTextModelName(db, _projectId);
+    const textModel = defaultTextModelName(db, projectId);
     if (textModel) return textModel;
   }
   const bindings = db
@@ -132,12 +138,12 @@ export function defaultModelRefForKind(
     .from(modelBindings)
     .where(and(eq(modelBindings.slot, "default"), isNull(modelBindings.projectId)))
     .all();
-  const configs = db
-    .select()
-    .from(providerConfigs)
-    .where(eq(providerConfigs.enabled, true))
-    .all()
-    .map((config) => ({ ...config, lastTestAt: null, lastTestOk: null }));
+  const ownerId = resolveOwnerIdForProject(db, projectId);
+  const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) => ({
+    ...entry.config,
+    lastTestAt: null,
+    lastTestOk: null,
+  }));
 
   return resolveDefaultModelRef({
     kind,

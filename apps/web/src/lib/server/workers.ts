@@ -18,7 +18,7 @@ import {
   novelMemory,
   novels,
   projects,
-  providerConfigs,
+  type providerConfigs,
   scriptEpisodeAssets,
   scriptEpisodes,
   storyBible,
@@ -159,6 +159,10 @@ import {
   compileImageGenerationIntent,
 } from "./promptInjectionPolicy";
 import { summarizeVideoGenerationInput } from "./promptObservability";
+import {
+  enabledProviderConfigsForOwner,
+  resolveOwnerIdForProject,
+} from "./providerConfigResolution";
 import { hydrateProviderConfig } from "./secrets";
 import { skillSource } from "./skills";
 import { discardStoredFile, storageRoot, storeBytes, storeRemoteAsset } from "./storage";
@@ -2058,18 +2062,23 @@ function parseModelSelection(raw?: string | null): {
   return { providerId, modelName: rest };
 }
 
-/** Resolve an enabled provider serving `kind`: explicit model → global default binding → first enabled. */
+/**
+ * Resolve an enabled provider serving `kind`: explicit model → global default
+ * binding → first enabled. Credential tier is scoped to projectId's owner
+ * (personal connection → system fallback — see
+ * docs/designs/2026-08-20-用户绑定LLM连接隔离.md) so one user's generation
+ * never runs on another user's key.
+ */
 function resolveJobProvider(
   db: MarkArtLandDb,
+  projectId: string,
   kind: "image" | "video" | "tts",
   modelRef?: string | null,
 ): ResolvedJobProvider {
-  const configs = db
-    .select()
-    .from(providerConfigs)
-    .where(eq(providerConfigs.enabled, true))
-    .all()
-    .map(hydrateProviderConfig);
+  const ownerId = resolveOwnerIdForProject(db, projectId);
+  const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) =>
+    hydrateProviderConfig(entry.config),
+  );
   const enabled = new Map(configs.map((c) => [c.providerId, c]));
 
   const candidates: ResolvedJobProvider[] = [];
@@ -2366,7 +2375,7 @@ async function runImageGeneration(
 
   target.setState("generating");
   try {
-    const resolved = resolveJobProvider(db, "image", task.model);
+    const resolved = resolveJobProvider(db, task.projectId, "image", task.model);
     const resultUrl = await dispatchJob(db, resolved, "image", intent, signal, onProviderSubmitted);
     target.finish(resultUrl);
     recordMediaCandidate(db, {
@@ -2654,7 +2663,7 @@ async function runVideoGeneration(
   );
   let candidateId: string | null = null;
   try {
-    const resolved = resolveJobProvider(db, "video", task.model ?? track.model);
+    const resolved = resolveJobProvider(db, task.projectId, "video", task.model ?? track.model);
     const modelRef = task.model ?? track.model ?? resolved.modelName;
     const selectedVideoModel = resolved.def.models.find(
       (model) => model.kind === "video" && model.modelName === resolved.modelName,
@@ -2972,7 +2981,7 @@ async function runVideoLipsync(
   if (source?.state !== "succeeded" || !source.filePath)
     throw new Error("Selected video candidate is not ready for lip sync");
 
-  const resolved = resolveJobProvider(db, "video", task.model ?? track.model);
+  const resolved = resolveJobProvider(db, task.projectId, "video", task.model ?? track.model);
   const model = resolved.def.models.find(
     (candidate): candidate is Extract<ModelDef, { kind: "video" }> =>
       candidate.kind === "video" && candidate.modelName === resolved.modelName,
@@ -3275,7 +3284,7 @@ async function buildTrackVideoPrompt(
     return row;
   });
 
-  const resolved = resolveJobProvider(db, "video", task.model ?? track.model);
+  const resolved = resolveJobProvider(db, task.projectId, "video", task.model ?? track.model);
   const videoModel = resolved.def.models.find(
     (m) => m.kind === "video" && m.modelName === resolved.modelName,
   );
@@ -3430,7 +3439,7 @@ async function runVoiceBinding(db: MarkArtLandDb, task: TaskRow): Promise<void> 
     { voiceBindState: "generating" },
   );
   try {
-    const resolved = resolveJobProvider(db, "tts", task.model);
+    const resolved = resolveJobProvider(db, task.projectId, "tts", task.model);
     const ttsModel = resolved.def.models.find(
       (m) => m.kind === "tts" && m.modelName === resolved.modelName,
     );
@@ -3516,7 +3525,7 @@ async function runTtsGeneration(
 
   try {
     if (signal?.aborted) throw new Error("cancelled");
-    const resolved = resolveJobProvider(db, "tts", task.model);
+    const resolved = resolveJobProvider(db, task.projectId, "tts", task.model);
     if (resolved.def.transport !== "generic_tts") {
       throw new Error(
         `Provider ${resolved.def.id} cannot synthesize speech — enable a Generic TTS provider.`,

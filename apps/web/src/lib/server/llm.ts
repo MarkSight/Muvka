@@ -12,12 +12,7 @@ import {
   clampOutputTokens,
   errorCodeForFinishReason,
 } from "@markartland/agent";
-import {
-  type MarkArtLandDb,
-  materializeForProvider,
-  modelBindings,
-  providerConfigs,
-} from "@markartland/db";
+import { type MarkArtLandDb, materializeForProvider, modelBindings } from "@markartland/db";
 import { BUILTIN_PROVIDERS, resolveTextModel } from "@markartland/providers";
 import {
   type ProviderConfig,
@@ -29,6 +24,11 @@ import { and, eq, isNull } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
 import { recordLlmTimeoutDiagnostic, recordLongLlmOutput } from "./llmDiagnostics";
 import { providerPolicyFetch } from "./outboundPolicy";
+import {
+  type ProviderConfigTier,
+  enabledProviderConfigsForOwner,
+  resolveOwnerIdForProject,
+} from "./providerConfigResolution";
 import {
   type ProviderSkillSourceForUpload,
   anthropicSkillProviderOptions,
@@ -46,6 +46,8 @@ export interface ResolvedText {
   providerId: string;
   modelName: string;
   maxOutputTokens: number;
+  /** Whose credentials this call actually used — decision-explainability for D1-D3. */
+  matchedTier: ProviderConfigTier;
 }
 
 const MODEL_REF_SEPARATOR = "::";
@@ -147,15 +149,23 @@ export function resolveTextModelCandidate(
 }
 
 /**
- * Resolve a text LanguageModel from the enabled provider configs. With a
- * model name, the matching provider wins; otherwise the first enabled
- * provider's first text model is used.
+ * Resolve a text LanguageModel from the provider configs enabled for
+ * projectId's owner (personal connection first, system-shared fallback —
+ * see docs/designs/2026-08-20-用户绑定LLM连接隔离.md). With a model name, the
+ * matching provider wins; otherwise the first enabled provider's first text
+ * model is used.
  */
-export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): ResolvedText {
-  const configs = db.select().from(providerConfigs).where(eq(providerConfigs.enabled, true)).all();
+export function resolveTextLlm(
+  db: MarkArtLandDb,
+  projectId: string,
+  modelName?: string | null,
+): ResolvedText {
+  const ownerId = resolveOwnerIdForProject(db, projectId);
+  const tiered = enabledProviderConfigsForOwner(db, ownerId);
+  const tierByProvider = new Map(tiered.map((entry) => [entry.config.providerId, entry.tier]));
   const match = resolveTextModelCandidate(
-    configs.map((config) => ({
-      ...hydrateProviderConfig(config),
+    tiered.map((entry) => ({
+      ...hydrateProviderConfig(entry.config),
       lastTestAt: null,
       lastTestOk: null,
     })),
@@ -181,6 +191,7 @@ export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): Re
       modelName: match.modelName,
       maxOutputTokens:
         capability?.kind === "text" ? capability.maxOutputTokens : TEXT_GENERATION_TOKEN_LIMIT,
+      matchedTier: tierByProvider.get(match.providerId) ?? "system",
     };
   }
   throw new Error(
@@ -189,23 +200,27 @@ export function resolveTextLlm(db: MarkArtLandDb, modelName?: string | null): Re
 }
 
 /**
- * Preferred text model — a SINGLE global source of truth:
+ * Preferred text model — model SELECTION is a SINGLE global source of truth:
  * global default binding (Settings → Model Services) → first enabled provider.
  *
  * The former project-level `projects.defaultTextModel` tier was removed: it
  * silently shadowed the global default, so switching the global text model had
- * no effect and conversations could flip provider mid-stream. `projectId` is
- * retained only for call-site compatibility. A per-conversation override lives
- * solely in the agent dialog picker and is threaded as an explicit per-turn
- * model, never persisted as a project default.
+ * no effect and conversations could flip provider mid-stream. A per-conversation
+ * override lives solely in the agent dialog picker and is threaded as an
+ * explicit per-turn model, never persisted as a project default.
+ *
+ * `projectId` is used to resolve the CREDENTIAL tier (personal connection →
+ * system fallback) for whichever provider gets selected — see
+ * docs/designs/2026-08-20-用户绑定LLM连接隔离.md. Model selection itself stays
+ * global/unowned by any one user.
  */
-export function defaultTextModelName(db: MarkArtLandDb, _projectId: string): string | undefined {
-  const configs = db
-    .select()
-    .from(providerConfigs)
-    .where(eq(providerConfigs.enabled, true))
-    .all()
-    .map((config) => ({ ...config, lastTestAt: null, lastTestOk: null }));
+export function defaultTextModelName(db: MarkArtLandDb, projectId: string): string | undefined {
+  const ownerId = resolveOwnerIdForProject(db, projectId);
+  const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) => ({
+    ...entry.config,
+    lastTestAt: null,
+    lastTestOk: null,
+  }));
   const resolveEnabledRef = (modelRef?: string | null): string | undefined => {
     const match = resolveTextModelCandidate(configs, BUILTIN_PROVIDERS, modelRef);
     return match ? encodeModelRef(match.providerId, match.modelName) : undefined;
@@ -237,7 +252,7 @@ export function buildRecordingLlmClient(
   projectId: string,
   source: string,
 ): LlmClient {
-  const inner = new AiSdkClient((modelName) => resolveTextLlm(db, modelName).model);
+  const inner = new AiSdkClient((modelName) => resolveTextLlm(db, projectId, modelName).model);
   const record = (
     resolved: ResolvedText,
     input: LlmCallInput,
@@ -273,6 +288,7 @@ export function buildRecordingLlmClient(
       source,
       providerId: resolved.providerId,
       model: resolved.modelName,
+      matchedTier: resolved.matchedTier,
       purpose: input.purpose ?? "worker_text",
       finishReason: response.finishReason ?? null,
       errorCode: response.finishReason ? errorCodeForFinishReason(response.finishReason) : null,
@@ -344,6 +360,7 @@ export function buildRecordingLlmClient(
       source,
       providerId: resolved.providerId,
       model: resolved.modelName,
+      matchedTier: resolved.matchedTier,
       purpose: input.purpose ?? "worker_text",
       finishReason: null,
       errorCode: error.code,
@@ -368,7 +385,7 @@ export function buildRecordingLlmClient(
 
   return {
     async call(input) {
-      const resolved = resolveTextLlm(db, input.model);
+      const resolved = resolveTextLlm(db, projectId, input.model);
       const prepared = await prepareProviderSkillUploadOptions(db, input, resolved);
       const collector = createLifecyclePerformanceCollector();
       const audited = withLifecycleAudit(prepared, resolved, source, collector);
@@ -387,7 +404,7 @@ export function buildRecordingLlmClient(
       return response;
     },
     async stream(input, handlers) {
-      const resolved = resolveTextLlm(db, input.model);
+      const resolved = resolveTextLlm(db, projectId, input.model);
       const prepared = await prepareProviderSkillUploadOptions(db, input, resolved);
       const collector = createLifecyclePerformanceCollector();
       const audited = withLifecycleAudit(prepared, resolved, source, collector);

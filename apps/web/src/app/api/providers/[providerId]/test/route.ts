@@ -1,6 +1,7 @@
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { providerPolicyFetch } from "@/lib/server/outboundPolicy";
+import { configRowForScope } from "@/lib/server/providerConfigResolution";
 import { hydrateProviderConfig } from "@/lib/server/secrets";
 import { providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS, checkConnection } from "@markartland/providers";
@@ -8,7 +9,7 @@ import { now } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
-/** Connection test button in Model Connections. */
+/** Connection test button in Model Connections (system tier only). */
 export async function POST(_req: Request, ctx: { params: Promise<{ providerId: string }> }) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
@@ -18,11 +19,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ providerId: s
   if (!def) return NextResponse.json({ error: "unknown_provider" }, { status: 404 });
 
   const { db } = serverContext();
-  const config = db
-    .select()
-    .from(providerConfigs)
-    .where(eq(providerConfigs.providerId, providerId))
-    .get();
+  const config = configRowForScope(db, providerId, null);
   if (!config) return NextResponse.json({ error: "not_configured" }, { status: 400 });
 
   const status = await checkConnection(

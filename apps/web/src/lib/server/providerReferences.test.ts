@@ -2,12 +2,15 @@ import { mkdirSync, mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type MarkArtLandDb,
   createDb,
   eq,
+  providerConfigs,
   providerFileReferences,
   providerSkillReferences,
   runMigrations,
   toDataRef,
+  users,
 } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import type { ProviderConfig } from "@markartland/shared";
@@ -31,8 +34,12 @@ function makeDb() {
   return { db, root };
 }
 
-function config(providerId: string): ProviderConfig {
-  return {
+// `configId` on provider_file_references/provider_skill_references is a real
+// FK, so tests must back every fixture ProviderConfig with an actual row —
+// insert is idempotent since the same providerId may be seeded more than
+// once per test file (fresh :memory: db per test, but not per call).
+function config(db: MarkArtLandDb, providerId: string): ProviderConfig {
+  const row: ProviderConfig = {
     id: `cfg_${providerId}`,
     providerId,
     enabled: true,
@@ -43,6 +50,8 @@ function config(providerId: string): ProviderConfig {
     lastTestAt: null,
     lastTestOk: null,
   };
+  db.insert(providerConfigs).values(row).onConflictDoNothing().run();
+  return row;
 }
 
 describe("provider reference resolver", () => {
@@ -60,7 +69,7 @@ describe("provider reference resolver", () => {
       filename: "a.pdf",
       mediaType: "application/pdf",
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: config(db, "anthropic"),
       modelName: "claude-sonnet-4-6",
       sourceKind: "agent_attachment",
       upload: async (input) => {
@@ -74,7 +83,7 @@ describe("provider reference resolver", () => {
       filename: "a.pdf",
       mediaType: "application/pdf",
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: config(db, "anthropic"),
       modelName: "claude-sonnet-4-6",
       sourceKind: "agent_attachment",
       upload: async () => {
@@ -109,7 +118,7 @@ describe("provider reference resolver", () => {
       filename: "deleted.pdf",
       mediaType: "application/pdf",
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: config(db, "anthropic"),
       modelName: "claude-sonnet-4-6",
       sourceKind: "agent_attachment",
       upload: async () =>
@@ -123,7 +132,7 @@ describe("provider reference resolver", () => {
       filename: "deleted.pdf",
       mediaType: "application/pdf",
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: config(db, "anthropic"),
       modelName: "claude-sonnet-4-6",
       sourceKind: "agent_attachment",
       upload: async () => {
@@ -152,7 +161,7 @@ describe("provider reference resolver", () => {
         filename: "scoped.pdf",
         mediaType: "application/pdf",
         providerDef: anthropic,
-        providerConfig: config("anthropic"),
+        providerConfig: config(db, "anthropic"),
         modelName: "claude-sonnet-4-6",
         sourceKind: "agent_attachment",
         purpose,
@@ -171,6 +180,63 @@ describe("provider reference resolver", () => {
     expect(db.select().from(providerFileReferences).all()).toHaveLength(2);
   });
 
+  it("does not reuse a provider file reference uploaded under a different owner's connection (D10)", async () => {
+    const { db, root } = makeDb();
+    const filePath = join(root, "projects", "p1", "uploads", "owned.pdf");
+    mkdirSync(join(filePath, ".."), { recursive: true });
+    writeFileSync(filePath, "owned bytes");
+    const localRef = toDataRef(filePath);
+    let calls = 0;
+
+    const ownerConfig = (suffix: string): ProviderConfig => {
+      // Distinct userId per owner — two NULL-userId (system-tier) rows for the
+      // same providerId would collide on provider_configs_system_unique, which
+      // isn't what this test is exercising (D10 is about *different owners*).
+      db.insert(users)
+        .values({
+          id: `usr_${suffix}`,
+          name: `usr_${suffix}`,
+          passwordHash: "h",
+          locale: "en",
+          createdAt: 1,
+        })
+        .onConflictDoNothing()
+        .run();
+      const row = { ...config(db, "anthropic"), id: `cfg_anthropic_${suffix}` };
+      db.insert(providerConfigs)
+        .values({ ...row, userId: `usr_${suffix}` })
+        .onConflictDoNothing()
+        .run();
+      return row;
+    };
+
+    const resolve = (providerConfig: ProviderConfig) =>
+      resolveProviderFileReference({
+        db,
+        localRef,
+        filename: "owned.pdf",
+        mediaType: "application/pdf",
+        providerDef: anthropic,
+        providerConfig,
+        modelName: "claude-sonnet-4-6",
+        sourceKind: "agent_attachment",
+        upload: async () => {
+          calls += 1;
+          return { providerReference: { anthropic: `file_${calls}` }, warnings: [] } as any;
+        },
+      });
+
+    const first = await resolve(ownerConfig("a"));
+    const second = await resolve(ownerConfig("b"));
+
+    expect(first).toMatchObject({ providerReference: { anthropic: "file_1" } });
+    // If the second owner's identical file content reused the first owner's
+    // reference, this would be cache: "hit" — it must upload fresh instead.
+    expect(second).toMatchObject({ providerReference: { anthropic: "file_2" }, cache: "uploaded" });
+    expect(calls).toBe(2);
+    expect(db.select().from(providerFileReferences).all()).toHaveLength(2);
+  });
+
   it("records provider reference audit summaries without file contents", async () => {
     const { db, root } = makeDb();
     const filePath = join(root, "projects", "p1", "uploads", "audit.pdf");
@@ -185,7 +251,7 @@ describe("provider reference resolver", () => {
         filename: "audit.pdf",
         mediaType: "application/pdf",
         providerDef: anthropic,
-        providerConfig: config("anthropic"),
+        providerConfig: config(db, "anthropic"),
         modelName: "claude-sonnet-4-6",
         sourceKind: "agent_attachment",
         sourceId: "att_1",
@@ -198,7 +264,7 @@ describe("provider reference resolver", () => {
         filename: "audit.pdf",
         mediaType: "application/pdf",
         providerDef: anthropic,
-        providerConfig: config("anthropic"),
+        providerConfig: config(db, "anthropic"),
         modelName: "claude-sonnet-4-6",
         sourceKind: "agent_attachment",
         sourceId: "att_1",
@@ -233,7 +299,7 @@ describe("provider reference resolver", () => {
       filename: "a.png",
       mediaType: "image/png",
       providerDef: compatible,
-      providerConfig: config("openai-compatible"),
+      providerConfig: config(db, "openai-compatible"),
       modelName: "custom",
       sourceKind: "agent_attachment",
     });
@@ -257,7 +323,7 @@ describe("provider reference resolver", () => {
       filename: "b.pdf",
       mediaType: "application/pdf",
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: config(db, "anthropic"),
       modelName: "claude-sonnet-4-6",
       sourceKind: "agent_attachment",
       upload: async () => {
@@ -284,7 +350,7 @@ describe("provider reference resolver", () => {
       filename: "outside.pdf",
       mediaType: "application/pdf",
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: config(db, "anthropic"),
       modelName: "claude-sonnet-4-6",
       sourceKind: "agent_attachment",
     });
@@ -308,7 +374,7 @@ describe("provider reference resolver", () => {
       filename: "expired.pdf",
       mediaType: "application/pdf",
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: config(db, "anthropic"),
       modelName: "claude-sonnet-4-6",
       sourceKind: "agent_attachment",
       now: () => 100,
@@ -325,7 +391,7 @@ describe("provider reference resolver", () => {
       filename: "expired.pdf",
       mediaType: "application/pdf",
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: config(db, "anthropic"),
       modelName: "claude-sonnet-4-6",
       sourceKind: "agent_attachment",
       now: () => 200,
@@ -353,7 +419,7 @@ describe("provider reference resolver", () => {
         filename: "same.pdf",
         mediaType: "application/pdf",
         providerDef: anthropic,
-        providerConfig: config("anthropic"),
+        providerConfig: config(db, "anthropic"),
         modelName: "claude-sonnet-4-6",
         sourceKind: "agent_attachment",
         upload: async () => {
@@ -376,6 +442,7 @@ describe("provider reference resolver", () => {
     mkdirSync(join(filePath, ".."), { recursive: true });
     writeFileSync(filePath, "fresh bytes");
     const localRef = toDataRef(filePath);
+    const providerConfig = config(db, "anthropic");
     db.insert(providerFileReferences)
       .values({
         id: "pfr_fresh",
@@ -389,6 +456,7 @@ describe("provider reference resolver", () => {
         purpose: "inference",
         sourceKind: "agent_attachment",
         sourceId: "",
+        configId: providerConfig.id,
         state: "uploading",
         createdAt: 100,
         updatedAt: 100,
@@ -401,7 +469,7 @@ describe("provider reference resolver", () => {
       filename: "fresh.pdf",
       mediaType: "application/pdf",
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig,
       modelName: "claude-sonnet-4-6",
       sourceKind: "agent_attachment",
       now: () => 150,
@@ -427,6 +495,7 @@ describe("provider reference resolver", () => {
     mkdirSync(join(filePath, ".."), { recursive: true });
     writeFileSync(filePath, "stale bytes");
     const localRef = toDataRef(filePath);
+    const providerConfig = config(db, "anthropic");
     db.insert(providerFileReferences)
       .values({
         id: "pfr_stale",
@@ -440,6 +509,7 @@ describe("provider reference resolver", () => {
         purpose: "inference",
         sourceKind: "agent_attachment",
         sourceId: "",
+        configId: providerConfig.id,
         state: "uploading",
         createdAt: 100,
         updatedAt: 100,
@@ -452,7 +522,7 @@ describe("provider reference resolver", () => {
       filename: "stale.pdf",
       mediaType: "application/pdf",
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig,
       modelName: "claude-sonnet-4-6",
       sourceKind: "agent_attachment",
       now: () => 2_000,
@@ -491,7 +561,7 @@ describe("provider reference resolver", () => {
       db,
       skill,
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: config(db, "anthropic"),
       modelName: "claude-sonnet-4-6",
       upload: async (input) => {
         uploadFiles.push(
@@ -507,7 +577,7 @@ describe("provider reference resolver", () => {
       db,
       skill,
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: config(db, "anthropic"),
       modelName: "claude-sonnet-4-6",
       upload: async () => {
         throw new Error("cache miss");
@@ -545,7 +615,7 @@ describe("provider reference resolver", () => {
         db,
         skill: { name: "style-pack", md5, rootDir: skillRoot, files: [] },
         providerDef: anthropic,
-        providerConfig: config("anthropic"),
+        providerConfig: config(db, "anthropic"),
         modelName: "claude-sonnet-4-6",
         upload: async () => {
           calls += 1;
@@ -572,7 +642,7 @@ describe("provider reference resolver", () => {
       db,
       skill: { name: "local-skill", md5: "local-md5", rootDir: skillRoot, files: [] },
       providerDef: compatible,
-      providerConfig: config("openai-compatible"),
+      providerConfig: config(db, "openai-compatible"),
       modelName: "custom",
       upload: async () => {
         throw new Error("unsupported provider must not upload skill");
@@ -597,6 +667,7 @@ describe("provider reference resolver", () => {
       rootDir: skillRoot,
       files: [],
     };
+    const providerConfigFresh = config(db, "anthropic");
     db.insert(providerSkillReferences)
       .values({
         id: "psr_fresh",
@@ -604,6 +675,7 @@ describe("provider reference resolver", () => {
         skillMd5: skill.md5,
         providerId: "anthropic",
         modelName: "claude-sonnet-4-6",
+        configId: providerConfigFresh.id,
         state: "uploading",
         createdAt: 100,
         updatedAt: 100,
@@ -614,7 +686,7 @@ describe("provider reference resolver", () => {
       db,
       skill,
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: providerConfigFresh,
       modelName: "claude-sonnet-4-6",
       now: () => 150,
       uploadTakeoverMs: 1_000,
@@ -644,6 +716,7 @@ describe("provider reference resolver", () => {
       rootDir: skillRoot,
       files: [],
     };
+    const providerConfigStale = config(db, "anthropic");
     db.insert(providerSkillReferences)
       .values({
         id: "psr_stale",
@@ -651,6 +724,7 @@ describe("provider reference resolver", () => {
         skillMd5: skill.md5,
         providerId: "anthropic",
         modelName: "claude-sonnet-4-6",
+        configId: providerConfigStale.id,
         state: "uploading",
         createdAt: 100,
         updatedAt: 100,
@@ -661,7 +735,7 @@ describe("provider reference resolver", () => {
       db,
       skill,
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: providerConfigStale,
       modelName: "claude-sonnet-4-6",
       now: () => 2_000,
       uploadTakeoverMs: 1_000,
@@ -696,7 +770,7 @@ describe("provider reference resolver", () => {
       db,
       skill,
       providerDef: anthropic,
-      providerConfig: config("anthropic"),
+      providerConfig: config(db, "anthropic"),
       modelName: "claude-sonnet-4-6",
       upload: async () => {
         throw new Error("should not upload");

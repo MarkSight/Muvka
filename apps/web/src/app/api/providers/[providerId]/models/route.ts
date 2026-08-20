@@ -2,11 +2,10 @@ import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { cachedModelDiscovery, modelDiscoveryCacheKey } from "@/lib/server/modelDiscoveryCache";
 import { providerPolicyFetch } from "@/lib/server/outboundPolicy";
+import { configRowForScope } from "@/lib/server/providerConfigResolution";
 import { hydrateProviderConfig } from "@/lib/server/secrets";
-import { providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS, discoverProviderModels } from "@markartland/providers";
 import { ModelKind } from "@markartland/shared";
-import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 export async function GET(req: Request, ctx: { params: Promise<{ providerId: string }> }) {
@@ -23,11 +22,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ providerId: str
   const forceRefresh = url.searchParams.get("refresh") === "1";
 
   const { db } = serverContext();
-  const config = db
-    .select()
-    .from(providerConfigs)
-    .where(eq(providerConfigs.providerId, providerId))
-    .get();
+  const config = configRowForScope(db, providerId, null);
   const providerConfig = config
     ? { ...hydrateProviderConfig(config), lastTestAt: null, lastTestOk: null }
     : null;

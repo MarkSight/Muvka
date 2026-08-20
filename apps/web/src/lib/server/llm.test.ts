@@ -198,6 +198,9 @@ describe("prepareProviderSkillUploadOptions", () => {
       lastTestAt: null,
       lastTestOk: null,
     };
+    // provider_skill_references.configId is a real FK — back the fixture
+    // with an actual provider_configs row.
+    db.insert(providerConfigs).values(providerConfig).run();
 
     const prepared = await prepareProviderSkillUploadOptions(
       db,
@@ -225,6 +228,7 @@ describe("prepareProviderSkillUploadOptions", () => {
         providerId: "anthropic",
         modelName: "claude-sonnet-4-6",
         maxOutputTokens: 4096,
+        matchedTier: "system",
       },
       {
         upload: async () =>
@@ -268,6 +272,7 @@ describe("prepareProviderSkillUploadOptions", () => {
         providerId: local.id,
         modelName: "deepseek-v4-flash",
         maxOutputTokens: 4096,
+        matchedTier: "system",
       },
     );
 

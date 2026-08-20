@@ -182,6 +182,7 @@ export async function resolveProviderFileReference(
     purpose,
     sourceKind,
     sourceId,
+    input.providerConfig.id,
   ].join("\0");
   return withInflight(fileUploadInflight, inflightKey, () =>
     resolveProviderFileReferenceUpload({
@@ -220,6 +221,9 @@ async function resolveProviderFileReferenceUpload(input: {
         eq(providerFileReferences.purpose, input.purpose),
         eq(providerFileReferences.sourceKind, input.sourceKind),
         eq(providerFileReferences.sourceId, input.sourceId),
+        // A reference created under one owner's key is not valid under
+        // another's or the system's — never reuse across owners (D10/D13).
+        eq(providerFileReferences.configId, input.input.providerConfig.id),
       ),
     )
     .get();
@@ -290,6 +294,7 @@ async function resolveProviderFileReferenceUpload(input: {
         purpose: input.purpose,
         sourceKind: input.sourceKind,
         sourceId: input.sourceId,
+        configId: input.input.providerConfig.id,
         state: "uploading",
         createdAt: now,
         updatedAt: now,
@@ -425,6 +430,7 @@ export async function resolveProviderSkillReference(
     input.skill.md5,
     input.providerDef.id,
     input.modelName,
+    input.providerConfig.id,
   ].join("\0");
   return withInflight(skillUploadInflight, inflightKey, () =>
     resolveProviderSkillReferenceUpload(input),
@@ -443,6 +449,8 @@ async function resolveProviderSkillReferenceUpload(
         eq(providerSkillReferences.skillMd5, input.skill.md5),
         eq(providerSkillReferences.providerId, input.providerDef.id),
         eq(providerSkillReferences.modelName, input.modelName),
+        // Same owner-scoping rationale as the file-reference match above.
+        eq(providerSkillReferences.configId, input.providerConfig.id),
       ),
     )
     .get();
@@ -495,6 +503,7 @@ async function resolveProviderSkillReferenceUpload(
         skillMd5: input.skill.md5,
         providerId: input.providerDef.id,
         modelName: input.modelName,
+        configId: input.providerConfig.id,
         state: "uploading",
         createdAt: now,
         updatedAt: now,

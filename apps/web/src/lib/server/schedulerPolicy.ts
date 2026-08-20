@@ -2,6 +2,10 @@ import { type MarkArtLandDb, chapters, modelBindings, providerConfigs } from "@m
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import type { PoolPolicy, TaskRow } from "@markartland/tasks";
 import { and, eq, isNull } from "drizzle-orm";
+import {
+  enabledProviderConfigsForOwner,
+  resolveOwnerIdForProject,
+} from "./providerConfigResolution";
 
 /**
  * Builds the scheduler's PoolPolicy from the live provider registry + configs,
@@ -208,33 +212,43 @@ function parseProviderRef(raw?: string | null): { providerId?: string; modelName
   return { providerId, modelName: rest };
 }
 
-/** Resolve the enabled provider a task will use — mirrors resolveJobProvider's order. */
-function resolveProviderId(
+const POOL_KEY_SEPARATOR = "::";
+
+/** Pool keys are `${providerId}::${configId}` — see `resolveProviderConfigForTask`. */
+function decodePoolKey(poolKey: string): { providerId: string; configId: string | null } {
+  const sep = poolKey.indexOf(POOL_KEY_SEPARATOR);
+  if (sep === -1) return { providerId: poolKey, configId: null };
+  return { providerId: poolKey.slice(0, sep), configId: poolKey.slice(sep + 2) || null };
+}
+
+/**
+ * Resolve the enabled provider config a task will use, scoped to the task's
+ * project owner (personal connection → system fallback — see
+ * docs/designs/2026-08-20-用户绑定LLM连接隔离.md). Mirrors resolveJobProvider's
+ * order. Returns the winning config row's own id so the pool key can isolate
+ * concurrency/rate-limit per credential, not just per providerId.
+ */
+function resolveProviderConfigForTask(
   db: MarkArtLandDb,
   kind: "image" | "video" | "tts" | "text",
+  ownerId: string | null,
   modelRef?: string | null,
-): string | null {
-  const enabled = new Set(
-    db
-      .select({ id: providerConfigs.providerId })
-      .from(providerConfigs)
-      .where(eq(providerConfigs.enabled, true))
-      .all()
-      .map((c) => c.id),
-  );
+): { providerId: string; configId: string } | null {
+  const tiered = enabledProviderConfigsForOwner(db, ownerId);
+  const byProvider = new Map(tiered.map((entry) => [entry.config.providerId, entry.config.id]));
   const offers = (id: string) =>
     BUILTIN_PROVIDERS.find((p) => p.id === id)?.models.some((m) => m.kind === kind) ?? false;
 
   const sel = parseProviderRef(modelRef);
-  if (sel.providerId && enabled.has(sel.providerId) && offers(sel.providerId))
-    return sel.providerId;
+  if (sel.providerId && byProvider.has(sel.providerId) && offers(sel.providerId)) {
+    const configId = byProvider.get(sel.providerId);
+    if (configId) return { providerId: sel.providerId, configId };
+  }
   if (sel.modelName) {
     for (const def of BUILTIN_PROVIDERS) {
-      if (
-        enabled.has(def.id) &&
-        def.models.some((m) => m.kind === kind && m.modelName === sel.modelName)
-      ) {
-        return def.id;
+      const configId = byProvider.get(def.id);
+      if (configId && def.models.some((m) => m.kind === kind && m.modelName === sel.modelName)) {
+        return { providerId: def.id, configId };
       }
     }
   }
@@ -249,28 +263,34 @@ function resolveProviderId(
       ),
     )
     .get();
-  if (binding && enabled.has(binding.providerId)) return binding.providerId;
+  if (binding) {
+    const configId = byProvider.get(binding.providerId);
+    if (configId) return { providerId: binding.providerId, configId };
+  }
   for (const def of BUILTIN_PROVIDERS) {
-    if (enabled.has(def.id) && offers(def.id)) return def.id;
+    const configId = byProvider.get(def.id);
+    if (configId && offers(def.id)) return { providerId: def.id, configId };
   }
   return null;
 }
 
-function configFor(db: MarkArtLandDb, providerId: string) {
-  return db.select().from(providerConfigs).where(eq(providerConfigs.providerId, providerId)).get();
-}
-
 /** Effective concurrency: per-connection override → provider default → 1. */
-export function effectiveConcurrency(db: MarkArtLandDb, providerId: string): number {
+export function effectiveConcurrency(db: MarkArtLandDb, poolKey: string): number {
+  const { providerId, configId } = decodePoolKey(poolKey);
   const def = BUILTIN_PROVIDERS.find((p) => p.id === providerId);
-  const cfg = configFor(db, providerId);
+  const cfg = configId
+    ? db.select().from(providerConfigs).where(eq(providerConfigs.id, configId)).get()
+    : undefined;
   return cfg?.concurrency ?? def?.defaultConcurrency ?? 1;
 }
 
 /** Effective requests/min (0 = unlimited). */
-export function effectiveRateLimit(db: MarkArtLandDb, providerId: string): number {
+export function effectiveRateLimit(db: MarkArtLandDb, poolKey: string): number {
+  const { providerId, configId } = decodePoolKey(poolKey);
   const def = BUILTIN_PROVIDERS.find((p) => p.id === providerId);
-  const cfg = configFor(db, providerId);
+  const cfg = configId
+    ? db.select().from(providerConfigs).where(eq(providerConfigs.id, configId)).get()
+    : undefined;
   return cfg?.rateLimitPerMin ?? def?.defaultRateLimitPerMin ?? 0;
 }
 
@@ -294,7 +314,10 @@ export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
     }
     const kind = TYPE_KIND[task.type];
     if (!kind) return null;
-    return resolveProviderId(db, kind, task.model);
+    const ownerId = resolveOwnerIdForProject(db, task.projectId);
+    const resolved = resolveProviderConfigForTask(db, kind, ownerId, task.model);
+    if (!resolved) return null;
+    return `${resolved.providerId}${POOL_KEY_SEPARATOR}${resolved.configId}`;
   };
   const serialKey = (task: TaskRow): string | null => {
     if (task.type === "creative_document_generation" && task.relatedObject) {
@@ -323,8 +346,8 @@ export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
   };
   return {
     poolKey,
-    concurrency: (providerId) => effectiveConcurrency(db, providerId),
-    rateLimitPerMin: (providerId) => effectiveRateLimit(db, providerId),
+    concurrency: (poolKey) => effectiveConcurrency(db, poolKey),
+    rateLimitPerMin: (poolKey) => effectiveRateLimit(db, poolKey),
     // Dispatch is NEVER gated on a health probe. A periodic /system_stats ping
     // can transiently time out (e.g. ComfyUI busy on the GPU, or a slow
     // Tailscale hop) and would otherwise HOLD the whole pool — the job sits in

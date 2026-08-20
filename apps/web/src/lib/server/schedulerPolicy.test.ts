@@ -79,9 +79,9 @@ describe("buildPoolPolicy", () => {
 
     const policy = buildPoolPolicy(db);
 
-    expect(policy.poolKey?.(task("story_bible_generation"))).toBe("deepseek");
-    expect(policy.poolKey?.(task("chapter_outline_generation"))).toBe("deepseek");
-    expect(policy.poolKey?.(task("chapter_writing"))).toBe("deepseek");
+    expect(policy.poolKey?.(task("story_bible_generation"))).toBe("deepseek::cfg_1");
+    expect(policy.poolKey?.(task("chapter_outline_generation"))).toBe("deepseek::cfg_1");
+    expect(policy.poolKey?.(task("chapter_writing"))).toBe("deepseek::cfg_1");
   });
 
   it("keeps pure video prompt formatting out of the video provider pool", () => {
@@ -103,7 +103,75 @@ describe("buildPoolPolicy", () => {
     const policy = buildPoolPolicy(db);
 
     expect(policy.poolKey?.(task("video_prompt_generation"))).toBeNull();
-    expect(policy.poolKey?.(task("video_generation"))).toBe("comfyui");
+    expect(policy.poolKey?.(task("video_generation"))).toBe("comfyui::cfg_1");
+  });
+
+  it("gives two users' personal connections for the same provider distinct pools with independent concurrency (D8)", () => {
+    const db = makeDb();
+    db.insert(users)
+      .values([
+        { id: "usr_a", name: "A", passwordHash: "h", locale: "en", createdAt: 1 },
+        { id: "usr_b", name: "B", passwordHash: "h", locale: "en", createdAt: 1 },
+      ])
+      .run();
+    db.insert(projects)
+      .values([
+        { id: "prj_a", userId: "usr_a", name: "A", createdAt: 1, updatedAt: 1 },
+        { id: "prj_b", userId: "usr_b", name: "B", createdAt: 1, updatedAt: 1 },
+      ])
+      .run();
+    db.insert(providerConfigs)
+      .values([
+        {
+          id: "cfg_a",
+          providerId: "deepseek",
+          userId: "usr_a",
+          enabled: true,
+          concurrency: 3,
+          rateLimitPerMin: null,
+          inputValues: { apiKey: "a-key" },
+          enabledModels: [],
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+        {
+          id: "cfg_b",
+          providerId: "deepseek",
+          userId: "usr_b",
+          enabled: true,
+          concurrency: 9,
+          rateLimitPerMin: null,
+          inputValues: { apiKey: "b-key" },
+          enabledModels: [],
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+      ])
+      .run();
+    db.insert(modelBindings)
+      .values({
+        id: "bnd_1",
+        projectId: null,
+        kind: "text",
+        slot: "default",
+        providerId: "deepseek",
+        modelName: "deepseek-chat",
+      })
+      .run();
+
+    const policy = buildPoolPolicy(db);
+    const taskA = { ...task("story_bible_generation"), projectId: "prj_a" } as TaskRow;
+    const taskB = { ...task("story_bible_generation"), projectId: "prj_b" } as TaskRow;
+
+    const poolA = policy.poolKey?.(taskA);
+    const poolB = policy.poolKey?.(taskB);
+    expect(poolA).toBe("deepseek::cfg_a");
+    expect(poolB).toBe("deepseek::cfg_b");
+    expect(poolA).not.toBe(poolB);
+    // Each pool's concurrency comes from its own owner's config row, not a
+    // shared/blended value — a's personal limit never throttles b's or vice versa.
+    expect(policy.concurrency?.(poolA!)).toBe(3);
+    expect(policy.concurrency?.(poolB!)).toBe(9);
   });
 
   it("serializes chapter writing by source novel", () => {

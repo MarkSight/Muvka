@@ -4,7 +4,6 @@ import {
   and,
   comfyApiFiles,
   eq,
-  providerConfigs,
   videoCandidates,
   videoTracks,
 } from "@markartland/db";
@@ -19,6 +18,10 @@ import { newId, now } from "@markartland/shared";
 import { desc, inArray, isNotNull } from "drizzle-orm";
 import { pollComfyJobResult } from "./comfyClient";
 import { transitionTrackGeneration } from "./dataObjects/generationStateTransitions";
+import {
+  resolveOwnerIdForProject,
+  resolveProviderConfigForOwner,
+} from "./providerConfigResolution";
 import { hydrateProviderConfig } from "./secrets";
 import { storeRemoteAsset } from "./storage";
 
@@ -296,7 +299,14 @@ async function recoverOneVideoCandidate(
     );
     return "blocked";
   }
-  const polled = await pollRemoteCandidate(db, providerId, candidate.remoteModel, remoteJobId);
+  const ownerId = resolveOwnerIdForProject(db, candidate.projectId);
+  const polled = await pollRemoteCandidate(
+    db,
+    providerId,
+    ownerId,
+    candidate.remoteModel,
+    remoteJobId,
+  );
   if (polled.state === "running") {
     db.update(videoCandidates)
       .set({
@@ -404,6 +414,7 @@ async function recoverOneVideoCandidate(
 async function pollRemoteCandidate(
   db: MarkArtLandDb,
   providerId: string,
+  ownerId: string | null,
   model: string | null,
   remoteJobId: string,
 ): Promise<{
@@ -412,16 +423,12 @@ async function pollRemoteCandidate(
   error?: string;
 }> {
   const def = BUILTIN_PROVIDERS.find((provider) => provider.id === providerId);
-  const config = db
-    .select()
-    .from(providerConfigs)
-    .where(and(eq(providerConfigs.providerId, providerId), eq(providerConfigs.enabled, true)))
-    .get();
-  if (!def || !config) {
+  const resolved = resolveProviderConfigForOwner(db, providerId, ownerId);
+  if (!def || !resolved) {
     return { state: "failed", error: "Provider is not enabled for remote recovery." };
   }
   const providerConfig = {
-    ...hydrateProviderConfig(config),
+    ...hydrateProviderConfig(resolved.config),
     lastTestAt: null,
     lastTestOk: null,
   } satisfies ProviderConfig;

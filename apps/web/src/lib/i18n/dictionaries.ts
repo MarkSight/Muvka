@@ -227,6 +227,9 @@ const en = {
   skills: "Skills",
   projectSettings: "Project",
   modelConnections: "Model Connections",
+  myConnections: "My Connections",
+  myConnectionsHint:
+    "Your own API keys, visible only to you. Falls back to the shared system connection below when you haven't configured one.",
   modelServices: "Model Services",
   agentSettings: "Agent",
   test: "Test",
@@ -1354,6 +1357,8 @@ const zh: Dict = {
   skills: "技能",
   projectSettings: "项目设置",
   modelConnections: "模型连接",
+  myConnections: "我的连接",
+  myConnectionsHint: "只有你自己能看到的个人 API key；未配置时自动使用下方系统共享连接。",
   modelServices: "模型服务",
   agentSettings: "智能体",
   test: "测试",
@@ -2460,6 +2465,9 @@ const ja: Dict = {
   skills: "スキル",
   projectSettings: "プロジェクト設定",
   modelConnections: "モデル接続",
+  myConnections: "マイ接続",
+  myConnectionsHint:
+    "自分専用の API キー（他のユーザーには見えません）。未設定の場合は下のシステム共有接続にフォールバックします。",
   modelServices: "モデルサービス",
   agentSettings: "エージェント",
   test: "テスト",

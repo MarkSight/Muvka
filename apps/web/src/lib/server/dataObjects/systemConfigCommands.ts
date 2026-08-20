@@ -5,6 +5,13 @@ import { and, eq, isNull } from "drizzle-orm";
 import { repairInvalidDefaultModelBindings } from "../defaultModels";
 import { sealProviderInputValues } from "../secrets";
 
+/**
+ * `ownerId=null` writes the system-tier row (admin's shared connection,
+ * unchanged behavior). A non-null `ownerId` writes that user's personal
+ * override row — `/api/me/providers/*` is the only caller that passes one.
+ * Both `/api/providers/*` (admin) and `/api/me/providers/*` call this same
+ * function so there is exactly one write owner for provider_configs.
+ */
 export function upsertProviderConfig(
   db: MarkArtLandDb,
   def: (typeof BUILTIN_PROVIDERS)[number],
@@ -15,11 +22,15 @@ export function upsertProviderConfig(
     concurrency?: number | null;
     rateLimitPerMin?: number | null;
   },
+  ownerId: string | null = null,
 ) {
+  const ownerClause = ownerId
+    ? eq(providerConfigs.userId, ownerId)
+    : isNull(providerConfigs.userId);
   const existing = db
     .select()
     .from(providerConfigs)
-    .where(eq(providerConfigs.providerId, def.id))
+    .where(and(eq(providerConfigs.providerId, def.id), ownerClause))
     .get();
   if (existing) {
     const inputValues = patch.inputValues
@@ -46,6 +57,7 @@ export function upsertProviderConfig(
       .values({
         id,
         providerId: def.id,
+        userId: ownerId,
         enabled: patch.enabled ?? false,
         inputValues: patch.inputValues
           ? sealProviderInputValues({ configId: id, def, submitted: patch.inputValues })
@@ -56,7 +68,16 @@ export function upsertProviderConfig(
       })
       .run();
   }
-  repairInvalidDefaultModelBindings(db);
+  // The global default binding only needs to stay valid against the system
+  // tier (every user's fallback) — a personal-tier write must not perturb it.
+  if (!ownerId) repairInvalidDefaultModelBindings(db);
+}
+
+/** Idempotent: deleting a row that doesn't exist (already gone, or never existed) is a no-op. */
+export function deleteProviderConfig(db: MarkArtLandDb, providerId: string, ownerId: string): void {
+  db.delete(providerConfigs)
+    .where(and(eq(providerConfigs.providerId, providerId), eq(providerConfigs.userId, ownerId)))
+    .run();
 }
 
 export function upsertGlobalModelBinding(
