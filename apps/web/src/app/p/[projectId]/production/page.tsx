@@ -3,6 +3,7 @@
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
 import { AssetDerivedRows, type DerivedAssetPreviewItem } from "@/components/AssetDerivedRows";
 import { AssetMentionText } from "@/components/AssetMentionText";
+import { BlockingEditor } from "@/components/BlockingEditor";
 import { type CameraPreset, CameraPresetControl } from "@/components/CameraPresetControl";
 import { CandidateBackfillPicker } from "@/components/CandidateBackfillPicker";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -67,6 +68,7 @@ import {
 } from "@/lib/client/taskSubmission";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
+import { mergeCameraDirectives } from "@/lib/server/promptBlockingProjection";
 import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1440,6 +1442,7 @@ interface Track {
     cameraIntensity?: "low" | "medium" | "high";
     motionRegions?: import("@markartland/shared").MotionRegion[];
   };
+  storyboardBlocking?: import("@markartland/shared").StoryboardBlocking;
   lastFrameImagePath?: string | null;
 }
 
@@ -1590,19 +1593,44 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
+  const trackQueryKey = ["episode-tracks", projectId, episodeId] as const;
+  // D-010: blocking edits reuse this file's existing optimistic-mutation idiom
+  // (react-query onMutate/onError), the same pattern every other storyboard/track
+  // edit below already uses — not the separate, still-unadopted-anywhere
+  // useOptimisticAction hook, to avoid mixing two competing async abstractions.
   const editStoryboard = useMutation({
     mutationFn: (input: {
       storyboardId: string;
       cameraMovement?: CameraPreset;
       cameraIntensity?: "low" | "medium" | "high";
       motionRegions?: import("@markartland/shared").MotionRegion[];
+      blocking?: import("@markartland/shared").StoryboardBlocking;
     }) =>
       api(`/api/projects/${projectId}/storyboards/${input.storyboardId}`, {
         method: "PATCH",
         json: input,
       }),
+    onMutate: async (input) => {
+      if (input.blocking === undefined) return undefined;
+      await queryClient.cancelQueries({ queryKey: trackQueryKey });
+      const previous = queryClient.getQueryData<typeof data.data>(trackQueryKey);
+      if (previous) {
+        queryClient.setQueryData(trackQueryKey, {
+          ...previous,
+          tracks: previous.tracks.map((track) =>
+            track.storyboardId === input.storyboardId
+              ? { ...track, storyboardBlocking: input.blocking }
+              : track,
+          ),
+        });
+      }
+      return { previous };
+    },
     onSuccess: () => invalidate(),
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+    onError: (error, _input, context) => {
+      if (context?.previous) queryClient.setQueryData(trackQueryKey, context.previous);
+      setOperationMessage(taskSubmissionErrorMessage(error, t));
+    },
   });
   const backfill = useMutation({
     mutationFn: (input: { trackId: string; sourceCandidateId: string }) =>
@@ -1962,6 +1990,27 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     targetAspect={ratio}
                     reframeEntryHref={`/p/${projectId}/production`}
                   />
+                  <div className="space-y-2 lg:col-span-2">
+                    {"version" in (track.storyboardBlocking ?? {}) &&
+                      mergeCameraDirectives(
+                        (
+                          track.storyboardBlocking as {
+                            camera: Parameters<typeof mergeCameraDirectives>[0];
+                          }
+                        ).camera,
+                        track.storyboardVideoDesc?.cameraMovement ?? "static",
+                        track.storyboardVideoDesc?.cameraIntensity ?? "medium",
+                      ).conflict && (
+                        <p className="text-xs text-amber-400">{t.blockingCameraConflict}</p>
+                      )}
+                    <BlockingEditor
+                      value={track.storyboardBlocking ?? {}}
+                      onChange={(next) =>
+                        track.storyboardId &&
+                        editStoryboard.mutate({ storyboardId: track.storyboardId, blocking: next })
+                      }
+                    />
+                  </div>
                 </div>
                 {track.failureReason && (
                   <p className="text-xs text-red-400">{track.failureReason}</p>

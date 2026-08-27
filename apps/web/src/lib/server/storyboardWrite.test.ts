@@ -277,4 +277,68 @@ describe("applyStoryboardEdit (single in-place edit)", () => {
     });
     expect(result).toEqual({ error: "Invalid motion regions" });
   });
+
+  it("D-009 合法写入: persists a well-formed blocking layout", () => {
+    const db = makeDb();
+    writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("blocking", 1), { replace: true });
+    const target = db
+      .select()
+      .from(storyboards)
+      .where(eq(storyboards.scriptEpisodeId, EP.id))
+      .get();
+    if (!target) throw new Error("seed row missing");
+
+    const blocking = {
+      version: 1,
+      stage: { widthM: 10, depthM: 8 },
+      actors: [{ id: "a1", assetId: null, label: "旁白者", x: 1, y: 1, facingDeg: 0 }],
+      camera: { x: 0, y: 0, heightM: 1.5, facingDeg: 0, shotSize: "medium", endPose: null },
+    };
+    const result = applyStoryboardEdit(db, "prj_1", target.id, { blocking });
+    expect("error" in result).toBe(false);
+    const row = db.select().from(storyboards).where(eq(storyboards.id, target.id)).get();
+    expect(row?.blocking).toEqual(blocking);
+  });
+
+  it("D-009 非法拒绝: an invalid blocking payload is rejected and the stored value is left untouched", () => {
+    const db = makeDb();
+    writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("blocking", 1), { replace: true });
+    const target = db
+      .select()
+      .from(storyboards)
+      .where(eq(storyboards.scriptEpisodeId, EP.id))
+      .get();
+    if (!target) throw new Error("seed row missing");
+    const before = db.select().from(storyboards).where(eq(storyboards.id, target.id)).get();
+
+    const result = applyStoryboardEdit(db, "prj_1", target.id, {
+      blocking: { version: 1, stage: { widthM: 999 } }, // out of bounds + missing camera
+    });
+    expect(result).toEqual({ error: "invalid_blocking" });
+    const after = db.select().from(storyboards).where(eq(storyboards.id, target.id)).get();
+    expect(after?.blocking).toEqual(before?.blocking); // untouched, not silently emptied
+  });
+
+  it("D-009 空对象清除走位: writing {} clears a previously-set blocking layout", () => {
+    const db = makeDb();
+    writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("blocking", 1), { replace: true });
+    const target = db
+      .select()
+      .from(storyboards)
+      .where(eq(storyboards.scriptEpisodeId, EP.id))
+      .get();
+    if (!target) throw new Error("seed row missing");
+    const blocking = {
+      version: 1,
+      stage: { widthM: 10, depthM: 8 },
+      actors: [],
+      camera: { x: 0, y: 0, heightM: 1.5, facingDeg: 0, shotSize: "medium", endPose: null },
+    };
+    applyStoryboardEdit(db, "prj_1", target.id, { blocking });
+
+    const result = applyStoryboardEdit(db, "prj_1", target.id, { blocking: {} });
+    expect("error" in result).toBe(false);
+    const row = db.select().from(storyboards).where(eq(storyboards.id, target.id)).get();
+    expect(row?.blocking).toEqual({});
+  });
 });

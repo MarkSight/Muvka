@@ -7,6 +7,7 @@ import type {
   ScenarioParameter,
   ScenarioReviewGate,
   ScenarioStageGraph,
+  StoryboardBlocking,
 } from "@markartland/shared";
 import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { sql } from "drizzle-orm";
@@ -579,6 +580,8 @@ export const storyboards = sqliteTable(
     audioPath: text("audio_path"),
     audioState: text("audio_state").notNull().default("idle"),
     audioError: text("audio_error"),
+    /** spatial blocking (A-1); `{}` = no blocking, see StoryboardBlockingSchema */
+    blocking: text("blocking", { mode: "json" }).notNull().$type<StoryboardBlocking>().default({}),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },

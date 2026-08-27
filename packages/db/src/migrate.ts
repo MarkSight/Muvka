@@ -706,6 +706,27 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
         .run(deliveryQualityHash, deliveryQualityEntry.when);
     }
   }
+
+  // 2026-08-26 (多模态创作工作台对标优化 D-002): idx 7 adds storyboards.blocking.
+  // A database that already carries the column (e.g. a rebuilt fixture whose
+  // migration history was reset) must not have drizzle's migrator re-attempt
+  // the ALTER TABLE ADD COLUMN statement.
+  const blockingEntry = journal.entries.find((entry) => entry.idx === 7);
+  const blockingSchemaPresent = columnExists(db, "storyboards", "blocking");
+  if (blockingEntry && blockingSchemaPresent) {
+    const blockingSqlPath = join(folder, `${blockingEntry.tag}.sql`);
+    const blockingHash = createHash("sha256")
+      .update(readFileSync(blockingSqlPath, "utf8"))
+      .digest("hex");
+    const blockingAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(blockingHash) as { hash: string } | undefined;
+    if (!blockingAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(blockingHash, blockingEntry.when);
+    }
+  }
 }
 
 /**

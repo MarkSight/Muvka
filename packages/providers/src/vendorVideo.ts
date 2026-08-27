@@ -168,6 +168,23 @@ async function runSeedance(r: Resolved, p: VideoJobParams): Promise<string> {
   });
 }
 
+/**
+ * D-013: fold the optional composition-reference bitmap (D-012) into the
+ * existing Hailuo H3 reference-image gradient as one more slot. Absent
+ * bitmap → returns `referenceImages` unchanged (same order, same entries) —
+ * gradient behavior is identical to before this function existed. Never
+ * mutates its input, never touches the vendor's request-building or the
+ * ComfyUI workflow files (B4) — this is purely a caller-facing gradient
+ * assembly helper, not called from any pipeline yet (see F04-001).
+ */
+export function withBlockingCompositionReference(
+  referenceImages: { url: string; role: string }[],
+  blockingLayoutUrl?: string | null,
+): { url: string; role: string }[] {
+  if (!blockingLayoutUrl) return referenceImages;
+  return [...referenceImages, { url: blockingLayoutUrl, role: "composition_reference" }];
+}
+
 // ── Hailuo (MiniMax) ──────────────────────────────────────────────────────
 // POST /v1/video_generation { model, prompt, duration, resolution,
 // first_frame_image, last_frame_image } → { task_id, base_resp };

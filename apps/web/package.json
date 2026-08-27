@@ -1,6 +1,6 @@
 {
   "name": "@markartland/web",
-  "version": "0.2.34",
+  "version": "0.2.35",
   "private": true,
   "scripts": {
     "dev": "next dev -H 127.0.0.1 -p 4520",

@@ -27,6 +27,7 @@ import {
   type CameraMovement,
   type MotionRegion,
   type ShotSize,
+  StoryboardBlockingSchema,
   type VideoDesc,
   newId,
   normalizeStoryboardInput,
@@ -356,6 +357,8 @@ export interface StoryboardEditPatch {
   dialogue?: VideoDesc["dialogue"];
   /** when present, the row's ordered asset links are rewritten to these ids */
   associateAssetsIds?: string[];
+  /** raw input, validated against StoryboardBlockingSchema below (D-004 fail-closed) */
+  blocking?: unknown;
 }
 
 /**
@@ -403,6 +406,13 @@ export function applyStoryboardEdit(
   if (patch.soundEffects !== undefined) videoDesc.soundEffects = patch.soundEffects;
   if (patch.dialogue !== undefined) videoDesc.dialogue = patch.dialogue;
 
+  let blockingUpdate: { blocking: ReturnType<typeof StoryboardBlockingSchema.parse> } | undefined;
+  if (patch.blocking !== undefined) {
+    const parsedBlocking = StoryboardBlockingSchema.safeParse(patch.blocking);
+    if (!parsedBlocking.success) return { error: "invalid_blocking" };
+    blockingUpdate = { blocking: parsedBlocking.data };
+  }
+
   let relatedAssetIds = current.relatedAssetIds;
   if (patch.associateAssetsIds !== undefined) {
     const catalog = assetMentionCatalog(db, projectId);
@@ -427,6 +437,7 @@ export function applyStoryboardEdit(
       ...(patch.order !== undefined ? { order: patch.order } : {}),
       ...(patch.subtitle !== undefined ? { subtitle: patch.subtitle } : {}),
       ...(patch.trackId !== undefined ? { trackId: patch.trackId } : {}),
+      ...(blockingUpdate ?? {}),
       videoDesc,
       relatedAssetIds,
       updatedAt: now(),

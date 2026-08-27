@@ -259,7 +259,7 @@ export default function DeliveryPage() {
         )}
       </section>
 
-      <DeliveryQualityWall quality={data.deliveryQuality} />
+      <DeliveryQualityWall quality={data.deliveryQuality} projectId={projectId} />
     </div>
   );
 }
@@ -668,7 +668,13 @@ function DeliveryStatusBadge({ status }: { status: DeliveryStatus }) {
  * selecting a short-form candidate remains the existing track relation, while timeline and
  * variant lifecycle changes are deliberately not recreated as client-side table writes.
  */
-function DeliveryQualityWall({ quality }: { quality: DeliveryQualityData | undefined }) {
+function DeliveryQualityWall({
+  quality,
+  projectId,
+}: {
+  quality: DeliveryQualityData | undefined;
+  projectId: string;
+}) {
   const gates = quality?.gates ?? [];
   const timelines = quality?.timelines ?? [];
   const profiles = quality?.profiles ?? [];
@@ -684,7 +690,7 @@ function DeliveryQualityWall({ quality }: { quality: DeliveryQualityData | undef
           保留成片网格的既有采用关系，并集中呈现冻结时间线、质量证据、交付模式与单轴变体决策。
         </p>
       </div>
-      <DeliveryTimelinePanel timelines={timelines} />
+      <DeliveryTimelinePanel timelines={timelines} projectId={projectId} />
       <div className="grid gap-4 xl:grid-cols-2">
         <DeliveryGatePanel gates={gates} />
         <DeliveryProfilePanel profiles={profiles} />
@@ -694,7 +700,64 @@ function DeliveryQualityWall({ quality }: { quality: DeliveryQualityData | undef
   );
 }
 
-function DeliveryTimelinePanel({ timelines }: { timelines: DeliveryTimelineView[] }) {
+interface EditingProjectExportOutcome {
+  ok: boolean;
+  unmapped?: Array<{ itemId: string; field: string }>;
+  missing?: Array<{ itemId: string; reason: string }>;
+}
+
+/** D-017: same-format download trigger used elsewhere in this app (see BranchIntegrityPanel). */
+function downloadTextFile(filename: string, contents: string, mimeType: string) {
+  const blob = new Blob([contents], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function DeliveryTimelinePanel({
+  timelines,
+  projectId,
+}: {
+  timelines: DeliveryTimelineView[];
+  projectId: string;
+}) {
+  const { t } = useI18n();
+  const [outcomes, setOutcomes] = useState<Record<string, EditingProjectExportOutcome>>({});
+  const exportEditingProject = useMutation({
+    mutationFn: async (timelineId: string) => {
+      // Raw fetch, not the shared `api()` helper: a 422 "missing media" reply
+      // is a normal outcome here, not a request failure — its body (the
+      // `missing` list) must reach the UI, not be collapsed into a thrown Error.
+      const res = await fetch(
+        `/api/projects/${projectId}/delivery/timelines/${timelineId}/editing-project`,
+      );
+      const body = (await res.json()) as {
+        xml?: string;
+        unmapped?: Array<{ itemId: string; field: string }>;
+        filename?: string;
+        missing?: Array<{ itemId: string; reason: string }>;
+      };
+      return { timelineId, ok: res.ok, body };
+    },
+    onSuccess: ({ timelineId, ok, body }) => {
+      if (ok && body.xml && body.filename) {
+        downloadTextFile(body.filename, body.xml, "application/xml");
+        setOutcomes((current) => ({
+          ...current,
+          [timelineId]: { ok: true, unmapped: body.unmapped ?? [] },
+        }));
+      } else {
+        setOutcomes((current) => ({
+          ...current,
+          [timelineId]: { ok: false, missing: body.missing ?? [] },
+        }));
+      }
+    },
+  });
+
   return (
     <section className="panel space-y-3 p-4" aria-labelledby="delivery-timeline-heading">
       <div className="flex items-center justify-between gap-3">
@@ -738,6 +801,45 @@ function DeliveryTimelinePanel({ timelines }: { timelines: DeliveryTimelineView[
                       ? `输入已变化：${timeline.staleReason}`
                       : `失败原因：${timeline.errorCode}`}
                   </p>
+                )}
+                {status === "succeeded" && (
+                  <div className="mt-2 space-y-1">
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={
+                        exportEditingProject.isPending &&
+                        exportEditingProject.variables === timeline.id
+                      }
+                      onClick={() => exportEditingProject.mutate(timeline.id)}
+                    >
+                      {exportEditingProject.isPending &&
+                      exportEditingProject.variables === timeline.id
+                        ? t.deliveryEditingProjectExportPending
+                        : t.deliveryEditingProjectExportAction}
+                    </button>
+                    {outcomes[timeline.id]?.ok &&
+                      (outcomes[timeline.id]?.unmapped?.length ?? 0) > 0 && (
+                        <p className="text-xs text-amber-300">
+                          {t.deliveryEditingProjectExportUnmapped.replace(
+                            "{fields}",
+                            (outcomes[timeline.id]?.unmapped ?? [])
+                              .map((entry) => entry.field)
+                              .join("、"),
+                          )}
+                        </p>
+                      )}
+                    {outcomes[timeline.id]?.ok === false && (
+                      <p className="text-xs text-red-400">
+                        {t.deliveryEditingProjectExportMissing.replace(
+                          "{items}",
+                          (outcomes[timeline.id]?.missing ?? [])
+                            .map((entry) => entry.itemId)
+                            .join("、"),
+                        )}
+                      </p>
+                    )}
+                  </div>
                 )}
               </article>
             );

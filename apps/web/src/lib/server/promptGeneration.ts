@@ -26,6 +26,7 @@ import {
   type PromptDependencyNode,
   type PromptDependencyReceipt,
   type PromptTargetKind,
+  StoryboardBlockingSchema,
   type StoryboardReferenceAlias,
   VideoDescSchema,
   canonicalizeStoryboardReferences,
@@ -42,6 +43,7 @@ import { buildTextFallbackCard } from "./featureCards";
 import { assertPromptPrerequisites } from "./flowGuardConfig";
 import { generationStream } from "./generationStream";
 import { buildRecordingLlmClient, resolveTextLlm } from "./llm";
+import { projectBlockingToPromptText } from "./promptBlockingProjection";
 import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
@@ -1162,6 +1164,39 @@ export function resolveObjectPrompt(
       ["emit", "validate"],
       "当前分镜全部结构化事实",
     );
+    // A-D1/A-D2/A-D3: `blocking` is `{}` (no spatial data) on virtually every
+    // existing row — skip entirely so the manifest/fingerprint/source stay
+    // byte-identical to before this feature existed (D-019). Only a non-empty,
+    // schema-valid blocking adds a node and a source fact; invalid blocking
+    // fails closed before any write, never falling back to empty (D-004).
+    let blockingPromptText = "";
+    if (Object.keys(row.blocking as object).length > 0) {
+      const parsedBlocking = StoryboardBlockingSchema.safeParse(row.blocking);
+      if (!parsedBlocking.success) {
+        throw new PromptGenerationError(
+          "prompt_blocking_invalid",
+          "走位数据无效，已保留原提示词。",
+        );
+      }
+      blockingPromptText = projectBlockingToPromptText(
+        parsedBlocking.data,
+        desc.cameraMovement,
+        desc.cameraIntensity ?? "medium",
+        { resolveAssetLabel: (assetId) => resolveBlockingActorLabel(db, projectId, assetId) },
+      );
+      add(
+        "blocking",
+        "storyboards:blocking",
+        "required",
+        {
+          blocking: parsedBlocking.data,
+          text: blockingPromptText,
+          contentHash: hash(stableJson(parsedBlocking.data)),
+        },
+        ["constrain"],
+        "空间走位",
+      );
+    }
     add(
       "script_episode",
       "script_episodes",
@@ -1218,7 +1253,7 @@ export function resolveObjectPrompt(
           : `${ref.token}=${ref.name}`;
       })
       .join("；");
-    source = `只生成当前分镜的图片提示词，不得加入父剧本或其他镜头中当前行没有的事件。不得输出对白、字幕、水印、音乐或解释。关联对象必须在引用前缀和正文使用相同的 @图N 标记，正文不得用名称替代标记；脚本里出现引用映射中的角色名（含其基础身份名）时，一律改用对应 @图N。\n引用映射：${refsText || "无"}\n当前分镜：${stableJson(storyboardFacts(row, desc))}\n同场连续性：${stableJson(siblings)}\n父剧本仅用于一致性校验：${stableJson({ content: episode.content, structured: episode.structured })}`;
+    source = `只生成当前分镜的图片提示词，不得加入父剧本或其他镜头中当前行没有的事件。不得输出对白、字幕、水印、音乐或解释。关联对象必须在引用前缀和正文使用相同的 @图N 标记，正文不得用名称替代标记；脚本里出现引用映射中的角色名（含其基础身份名）时，一律改用对应 @图N。\n引用映射：${refsText || "无"}\n当前分镜：${stableJson(storyboardFacts(row, desc))}\n同场连续性：${stableJson(siblings)}\n父剧本仅用于一致性校验：${stableJson({ content: episode.content, structured: episode.structured })}${blockingPromptText ? `\n空间走位（确定性输入，直接采用不得重新解释）：${blockingPromptText}` : ""}`;
   } else if (target.kind === "image_flow") {
     const row = db
       .select()
@@ -1849,6 +1884,30 @@ function resolveAssetDependency(
     .get();
   if (!asset) throw new PromptGenerationError("prompt_reference_missing", `关联资产不存在：${id}`);
   return { source: "assets", name: asset.name, value: pickAsset(asset), base: null };
+}
+
+/**
+ * D-007: unlike {@link resolveAssetDependency}, never throws — a blocking
+ * actor marker referencing a deleted asset degrades to its stored plain-text
+ * label (handled by the caller) instead of blocking prompt generation.
+ */
+function resolveBlockingActorLabel(
+  db: MarkArtLandDb,
+  projectId: string,
+  assetId: string,
+): string | undefined {
+  const asset = db
+    .select({ name: assets.name })
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, assetId)))
+    .get();
+  if (asset) return asset.name;
+  const derived = db
+    .select({ name: derivedAssets.name })
+    .from(derivedAssets)
+    .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, assetId)))
+    .get();
+  return derived?.name;
 }
 
 export type VideoTrackReferenceClosureItem = {

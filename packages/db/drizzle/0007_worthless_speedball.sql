@@ -1,0 +1,1 @@
+ALTER TABLE `storyboards` ADD `blocking` text DEFAULT '{}' NOT NULL;

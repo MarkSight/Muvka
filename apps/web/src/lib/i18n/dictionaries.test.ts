@@ -179,9 +179,41 @@ describe("i18n dictionaries", () => {
       fileURLToPath(new URL("../../app/p/[projectId]/connectionIndicators.ts", import.meta.url)),
       "utf8",
     );
+    const blockingEditor = readFileSync(
+      fileURLToPath(new URL("../../components/BlockingEditor.tsx", import.meta.url)),
+      "utf8",
+    );
 
-    expect(`${production}\n${connectionIndicators}`).not.toMatch(
+    expect(`${production}\n${connectionIndicators}\n${blockingEditor}`).not.toMatch(
       /"[^"]*[\u4e00-\u9fffぁ-んァ-ン][^"]*"|'[^']*[\u4e00-\u9fffぁ-んァ-ン][^']*'/,
     );
+  });
+
+  it("covers the blocking editor's copy across all locales (D-011, F03-003)", () => {
+    const blockingKeys = [
+      "blockingEmptyHint",
+      "blockingAdd",
+      "blockingClear",
+      "blockingStageLabel",
+      "blockingStageAria",
+      "blockingCameraAria",
+      "blockingActorAria",
+      "blockingActorsCount",
+      "blockingAddActor",
+      "blockingActorLimitError",
+      "blockingRemoveActor",
+      "blockingActorDefaultLabel",
+      "blockingCameraSectionTitle",
+      "blockingShotSizeLabel",
+      "blockingFacingLabel",
+      "blockingCameraConflict",
+      "deliveryEditingProjectExportAction",
+      "deliveryEditingProjectExportPending",
+      "deliveryEditingProjectExportUnmapped",
+      "deliveryEditingProjectExportMissing",
+    ] as const;
+    for (const dict of Object.values(DICTIONARIES)) {
+      for (const key of blockingKeys) expect(dict[key]).toBeTruthy();
+    }
   });
 });

@@ -1426,3 +1426,68 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
     expect(videoFormatter).not.toHaveBeenCalled();
   });
 });
+
+describe("走位依赖节点接线 (D-003/D-004, F02-003)", () => {
+  function seedStoryboard(db: MarkArtLandDb, blocking: unknown) {
+    insertEpisode(db);
+    db.insert(storyboards)
+      .values({
+        id: "sb_1",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        episode: 1,
+        sceneNo: 1,
+        order: 0,
+        videoDesc: { visual: "空镜头", cameraMovement: "static" },
+        blocking: blocking as never,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+  }
+
+  it("D-003 (A-D1): blocking={} 不新增依赖节点，source 与既有行为一致（D-019 前提）", () => {
+    const db = makeDb();
+    seedStoryboard(db, {});
+    const resolved = resolveObjectPrompt(db, "prj_1", { kind: "storyboard", id: "sb_1" });
+    expect(resolved.manifest.nodes.map((node) => node.id)).not.toContain("blocking");
+    expect(resolved.source).not.toContain("空间走位");
+  });
+
+  it("D-003 (A-D2): 合法非空 blocking 新增 blocking 依赖节点并把投影文本带入 source", () => {
+    const db = makeDb();
+    const blocking = {
+      version: 1 as const,
+      stage: { widthM: 10, depthM: 8 },
+      actors: [{ id: "a1", assetId: null, label: "旁白者", x: 1, y: 1, facingDeg: 0 }],
+      camera: {
+        x: 0,
+        y: 0,
+        heightM: 1.5,
+        facingDeg: 0,
+        shotSize: "medium" as const,
+        endPose: null,
+      },
+    };
+    seedStoryboard(db, blocking);
+    const resolved = resolveObjectPrompt(db, "prj_1", { kind: "storyboard", id: "sb_1" });
+    expect(resolved.manifest.nodes.map((node) => node.id)).toContain("blocking");
+    expect(resolved.source).toContain("空间走位");
+    expect(resolved.source).toContain("旁白者");
+  });
+
+  it("D-004 (A-D3): 非法 blocking fail-closed，抛 prompt_blocking_invalid 且既有提示词未被覆盖", () => {
+    const db = makeDb();
+    seedStoryboard(db, { version: 1, stage: { widthM: 999 } }); // 越界 + 缺 camera
+    db.update(storyboards)
+      .set({ visualPrompt: "既有提示词" })
+      .where(eq(storyboards.id, "sb_1"))
+      .run();
+
+    expect(() => resolveObjectPrompt(db, "prj_1", { kind: "storyboard", id: "sb_1" })).toThrow(
+      expect.objectContaining({ code: "prompt_blocking_invalid" }),
+    );
+    const row = db.select().from(storyboards).where(eq(storyboards.id, "sb_1")).get();
+    expect(row?.visualPrompt).toBe("既有提示词");
+  });
+});

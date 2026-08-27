@@ -8,6 +8,7 @@ import {
   buildWanBody,
   isVendorVideoTransport,
   runVendorVideoJob,
+  withBlockingCompositionReference,
 } from "../vendorVideo.js";
 
 const base = {
@@ -65,6 +66,33 @@ describe("vendor video body builders", () => {
         (reference) => reference.url && reference.role,
       ),
     ).toBe(true);
+  });
+
+  it("D-013 无位图则与接线前逐字段一致: an absent bitmap URL leaves the gradient untouched", () => {
+    const existing = [
+      { url: "data:ref1", role: "character identity" },
+      { url: "data:ref2", role: "scene" },
+    ];
+    expect(withBlockingCompositionReference(existing)).toEqual(existing);
+    expect(withBlockingCompositionReference(existing, null)).toEqual(existing);
+    expect(withBlockingCompositionReference(existing, undefined)).toEqual(existing);
+    expect(withBlockingCompositionReference([])).toEqual([]);
+  });
+
+  it("D-013 有位图则占用一个槽位: a present bitmap URL is appended as one more slot, without mutating the input", () => {
+    const existing = [
+      { url: "data:ref1", role: "character identity" },
+      { url: "data:ref2", role: "scene" },
+    ];
+    const before = JSON.stringify(existing);
+    const result = withBlockingCompositionReference(existing, "data:blocking-layout");
+    expect(result).toHaveLength(existing.length + 1);
+    expect(result.slice(0, existing.length)).toEqual(existing);
+    expect(result[existing.length]).toEqual({
+      url: "data:blocking-layout",
+      role: "composition_reference",
+    });
+    expect(JSON.stringify(existing)).toBe(before); // input untouched
   });
 
   it("preserves the pre-H3 Hailuo 2.3 and 02 bodies byte-for-byte", () => {

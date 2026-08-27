@@ -13,7 +13,13 @@ const queryState = vi.hoisted(() => ({
 
 const apiMock = vi.hoisted(() => vi.fn());
 const mutationState = vi.hoisted(() => ({
-  options: null as { mutationFn: (input: unknown) => Promise<unknown> } | null,
+  // Multiple components on this page each call useMutation once; render order
+  // is deterministic (parent hooks before child components), so index 0 is
+  // always DeliveryPage's own candidateSelection mutation.
+  calls: [] as { mutationFn: (input: unknown) => Promise<unknown> }[],
+  get options() {
+    return this.calls[0] ?? null;
+  },
 }));
 
 vi.mock("@/lib/api", () => ({ api: apiMock }));
@@ -28,6 +34,10 @@ vi.mock("@/lib/i18n/provider", () => ({
     t: {
       loading: "加载中…",
       retry: "重试",
+      deliveryEditingProjectExportAction: "导出剪辑工程",
+      deliveryEditingProjectExportPending: "导出中…",
+      deliveryEditingProjectExportUnmapped: "以下内容未携带进工程文件：{fields}",
+      deliveryEditingProjectExportMissing: "导出失败，缺失媒体：{items}",
     },
   }),
 }));
@@ -38,8 +48,8 @@ vi.mock("@tanstack/react-query", () => ({
     return queryState.current;
   },
   useMutation: (options: { mutationFn: (input: unknown) => Promise<unknown> }) => {
-    mutationState.options = options;
-    return { isPending: false, mutate: vi.fn() };
+    mutationState.calls.push(options);
+    return { isPending: false, mutate: vi.fn(), variables: undefined };
   },
 }));
 
@@ -164,8 +174,33 @@ const deliveryData = {
   ],
 };
 
+const deliveryDataWithSucceededTimeline = {
+  ...deliveryData,
+  deliveryQuality: {
+    timelines: [
+      {
+        id: "tl_succeeded",
+        timelineKey: "main",
+        aspectRatio: "16:9",
+        locale: "zh",
+        status: "succeeded",
+        items: [],
+      },
+      {
+        id: "tl_running",
+        timelineKey: "draft",
+        aspectRatio: "16:9",
+        locale: "zh",
+        status: "running",
+        items: [],
+      },
+    ],
+  },
+};
+
 function renderPage(state: typeof queryState.current) {
   queryState.current = state;
+  mutationState.calls.length = 0;
   return renderToStaticMarkup(React.createElement(DeliveryPage));
 }
 
@@ -300,5 +335,72 @@ describe("delivery page", () => {
         json: { selectedCandidateId: null },
       }),
     );
+  });
+
+  it("D-017: existing adoption/abandonment mutation (index 0) is untouched by adding the export mutation (B1)", () => {
+    renderPage({ isLoading: false, data: deliveryDataWithSucceededTimeline, error: null });
+    // candidateSelection must still be the FIRST useMutation call on this page.
+    expect(mutationState.calls).toHaveLength(2);
+    expect(mutationState.options).toBe(mutationState.calls[0]);
+  });
+
+  it("D-017: offers an export action only on a succeeded timeline, not on a running one", () => {
+    const html = renderPage({
+      isLoading: false,
+      data: deliveryDataWithSucceededTimeline,
+      error: null,
+    });
+
+    expect(html).toContain('data-testid="delivery-timeline-tl_succeeded"');
+    expect(html).toContain('data-testid="delivery-timeline-tl_running"');
+    const succeededArticle = html.slice(
+      html.indexOf('data-testid="delivery-timeline-tl_succeeded"'),
+      html.indexOf('data-testid="delivery-timeline-tl_running"'),
+    );
+    const runningArticle = html.slice(html.indexOf('data-testid="delivery-timeline-tl_running"'));
+    expect(succeededArticle).toContain("导出剪辑工程");
+    expect(runningArticle).not.toContain("导出剪辑工程");
+  });
+
+  it("导出成功/失败: the export mutationFn distinguishes a normal export from a missing-media rejection", async () => {
+    renderPage({ isLoading: false, data: deliveryDataWithSucceededTimeline, error: null });
+    const exportMutationFn = mutationState.calls[1]?.mutationFn as (
+      timelineId: string,
+    ) => Promise<{ timelineId: string; ok: boolean; body: Record<string, unknown> }>;
+    expect(exportMutationFn).toBeTruthy();
+
+    const originalFetch = global.fetch;
+    try {
+      global.fetch = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              xml: "<fcpxml/>",
+              unmapped: [{ itemId: "a", field: "overlay" }],
+              filename: "main.fcpxml",
+            }),
+            { status: 200 },
+          ),
+      ) as unknown as typeof fetch;
+      const success = await exportMutationFn("tl_succeeded");
+      expect(success.ok).toBe(true);
+      expect(success.body.unmapped).toEqual([{ itemId: "a", field: "overlay" }]);
+
+      global.fetch = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: "editing_project_missing_media",
+              missing: [{ itemId: "b", reason: "media_file_missing" }],
+            }),
+            { status: 422 },
+          ),
+      ) as unknown as typeof fetch;
+      const failure = await exportMutationFn("tl_succeeded");
+      expect(failure.ok).toBe(false);
+      expect(failure.body.missing).toEqual([{ itemId: "b", reason: "media_file_missing" }]);
+    } finally {
+      global.fetch = originalFetch;
+    }
   });
 });

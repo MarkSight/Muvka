@@ -82,14 +82,15 @@ describe("migration integrity", () => {
     expect(new Set(prefixes).size).toBe(prefixes.length);
   });
 
-  it("压平后只有一个 baseline，并按序登记 promo、镜头控制、资产柜、continuity、用户绑定连接与召回/交付质量迁移", () => {
+  it("压平后只有一个 baseline，并按序登记 promo、镜头控制、资产柜、continuity、用户绑定连接、召回/交付质量与走位迁移", () => {
     // 20260814-rescue-c17dd7d: 0002_delivery_quality（原孤儿分支的 idx 2，与 main
     // 当时的 0002_condemned_dakota_north 冲突）已重新以 drizzle-kit 增量生成的迁移
     // 落回主干序列尾部（在 0005_provider_user_scope 之后的 idx 6），不再抢占既有 idx。
-    // 文件名由 drizzle-kit 随机生成，断言只锁 "0006_" 前缀，不锁具体名字。
-    expect(sqlFiles).toHaveLength(7);
-    expect(journal.entries).toHaveLength(7);
-    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    // 20260826: idx 7 追加 storyboards.blocking（多模态创作工作台对标优化 D-002）。
+    // 文件名由 drizzle-kit 随机生成，断言只锁数字前缀，不锁具体名字。
+    expect(sqlFiles).toHaveLength(8);
+    expect(journal.entries).toHaveLength(8);
+    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
       "0001_promo_pipeline",
@@ -98,10 +99,12 @@ describe("migration integrity", () => {
       "0004_continuity",
       "0005_provider_user_scope",
       journal.entries[6]!.tag,
+      journal.entries[7]!.tag,
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);
     expect(journal.entries[6]?.tag).toMatch(/^0006_/);
+    expect(journal.entries[7]?.tag).toMatch(/^0007_/);
   });
 
   it("promo pipeline schema includes nullable fallback columns and one project-scoped batch table", () => {

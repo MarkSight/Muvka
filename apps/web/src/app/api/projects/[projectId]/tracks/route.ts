@@ -112,6 +112,19 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
             .map((row) => [row.id, row.videoDesc]),
         )
       : new Map<string, Record<string, unknown>>();
+  // D-010: the row's spatial blocking rides along so the production panel can
+  // open the editor without a second round trip.
+  const storyboardBlocking =
+    !summary && storyboardIds.length > 0
+      ? new Map(
+          db
+            .select({ id: storyboards.id, blocking: storyboards.blocking })
+            .from(storyboards)
+            .where(inArray(storyboards.id, storyboardIds))
+            .all()
+            .map((row) => [row.id, row.blocking]),
+        )
+      : new Map<string, Record<string, unknown>>();
   const tracksWithSource = tracks.map((track) => ({
     ...track,
     storyboardUpdatedAt: track.storyboardId
@@ -119,6 +132,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
       : null,
     storyboardVideoDesc: track.storyboardId
       ? (storyboardVideoDesc.get(track.storyboardId) ?? {})
+      : {},
+    storyboardBlocking: track.storyboardId
+      ? (storyboardBlocking.get(track.storyboardId) ?? {})
       : {},
   }));
 

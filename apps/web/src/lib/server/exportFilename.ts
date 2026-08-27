@@ -59,6 +59,15 @@ function normalizeTemplate(template: string | undefined): string {
   return /\.mp4$/i.test(value) ? value : `${value}.mp4`;
 }
 
+/** Standard-format editing-project export, sharing the promo naming sanitizers (D-017). */
+export interface EditingProjectFilenameInput {
+  timelineKey: string;
+}
+
+export function buildEditingProjectFileName(input: EditingProjectFilenameInput): string {
+  return `${safeExportSegment(input.timelineKey)}.fcpxml`;
+}
+
 export function buildPromoExportFileName(input: PromoExportFilenameInput): string {
   const sequence = Math.max(0, Math.trunc(input.sequence)).toString().padStart(3, "0");
   const duration = Math.max(0, Math.trunc(input.durationSec));
