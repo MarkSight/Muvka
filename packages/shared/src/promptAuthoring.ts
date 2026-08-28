@@ -39,6 +39,14 @@ export const PromptDependencyNodeSchema = z.object({
   order: z.number().int().nonnegative(),
   fingerprint: z.string(),
   summary: z.string(),
+  /**
+   * Optional un-truncated, human-readable rendering of this node's fact — set
+   * only where a plain-text form exists (e.g. the blocking node's projected
+   * spatial description). `summary` stays a truncated JSON audit snippet for
+   * every node; `detail` is what a basis-preview UI should show first when
+   * present, falling back to `summary` otherwise.
+   */
+  detail: z.string().optional(),
 });
 export type PromptDependencyNode = z.infer<typeof PromptDependencyNodeSchema>;
 

@@ -1210,6 +1210,16 @@ const en = {
   deliveryEditingProjectExportPending: "Exporting…",
   deliveryEditingProjectExportUnmapped: "Not carried over into the file: {fields}",
   deliveryEditingProjectExportMissing: "Export failed — missing media: {items}",
+  promptBasisPreviewButton: "Preview basis",
+  promptBasisPreviewTitle: "Generation basis preview",
+  promptBasisPreviewClose: "Close",
+  promptBasisPreviewEmpty: "No dependency facts for this target.",
+  promptBasisPreviewRawToggle: "View raw summary",
+  promptBasisPreviewLoadFailed: "Failed to load the basis preview.",
+  promptBasisPreviewRequirementRequired: "Required",
+  promptBasisPreviewRequirementConditional: "Conditional",
+  promptBasisPreviewRequirementOptional: "Optional",
+  promptBasisPreviewRequirementForbidden: "Forbidden",
 };
 
 export type Dict = typeof en;
@@ -2402,6 +2412,16 @@ const zh: Dict = {
   deliveryEditingProjectExportPending: "导出中…",
   deliveryEditingProjectExportUnmapped: "以下内容未携带进工程文件：{fields}",
   deliveryEditingProjectExportMissing: "导出失败，缺失媒体：{items}",
+  promptBasisPreviewButton: "预览生成依据",
+  promptBasisPreviewTitle: "生成依据预览",
+  promptBasisPreviewClose: "关闭",
+  promptBasisPreviewEmpty: "该对象暂无依赖事实。",
+  promptBasisPreviewRawToggle: "查看原始摘要",
+  promptBasisPreviewLoadFailed: "依据预览加载失败。",
+  promptBasisPreviewRequirementRequired: "必需",
+  promptBasisPreviewRequirementConditional: "有条件",
+  promptBasisPreviewRequirementOptional: "可选",
+  promptBasisPreviewRequirementForbidden: "禁止",
 };
 
 const ja: Dict = {
@@ -3612,6 +3632,16 @@ const ja: Dict = {
   deliveryEditingProjectExportPending: "エクスポート中…",
   deliveryEditingProjectExportUnmapped: "ファイルに含まれない項目：{fields}",
   deliveryEditingProjectExportMissing: "エクスポート失敗 — メディア不足：{items}",
+  promptBasisPreviewButton: "生成根拠をプレビュー",
+  promptBasisPreviewTitle: "生成根拠プレビュー",
+  promptBasisPreviewClose: "閉じる",
+  promptBasisPreviewEmpty: "この対象には依存事実がありません。",
+  promptBasisPreviewRawToggle: "元の要約を表示",
+  promptBasisPreviewLoadFailed: "根拠プレビューの読み込みに失敗しました。",
+  promptBasisPreviewRequirementRequired: "必須",
+  promptBasisPreviewRequirementConditional: "条件付き",
+  promptBasisPreviewRequirementOptional: "任意",
+  promptBasisPreviewRequirementForbidden: "禁止",
 };
 
 export const DICTIONARIES: Record<Locale, Dict> = { en, zh, ja };

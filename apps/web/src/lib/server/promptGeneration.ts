@@ -62,7 +62,7 @@ import {
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
 import { resolveTrackAspect } from "./trackAspect";
 
-type Target = { kind: PromptTargetKind; id: string };
+export type Target = { kind: PromptTargetKind; id: string };
 
 type ResolvedPrompt = {
   target: Target;
@@ -796,6 +796,7 @@ export function resolveObjectPrompt(
     value: unknown,
     consumption: PromptDependencyConsumption[],
     evidence: string,
+    detail?: string,
   ) => {
     const summary = summarize(value);
     nodes.push({
@@ -805,6 +806,7 @@ export function resolveObjectPrompt(
       order: nodes.length,
       fingerprint: hash(stableJson(value)),
       summary,
+      ...(detail ? { detail } : {}),
     });
     receipts.push({ nodeId: id, consumption, evidence });
   };
@@ -1195,6 +1197,7 @@ export function resolveObjectPrompt(
         },
         ["constrain"],
         "空间走位",
+        blockingPromptText,
       );
     }
     add(
@@ -1537,6 +1540,36 @@ export function resolveObjectPrompt(
     storyboardFacts: resolvedStoryboardFacts,
     forbiddenTexts,
     videoAspectInstruction,
+  };
+}
+
+export interface PromptBasisPreview {
+  manifest: PromptDependencyManifest;
+  referenceMap: ResolvedPrompt["referenceMap"];
+  currentPromptFingerprint: string;
+}
+
+/**
+ * D-025: read-only preview of the deterministic facts `resolveObjectPrompt`
+ * would feed into generation — no task is created, no LLM is called, no DB
+ * write happens (same pure-read guarantee as `resolveObjectPrompt` itself).
+ * Lets the UI show "what will be used" before the user commits to spending an
+ * actual generation. Any `PromptGenerationError` `resolveObjectPrompt` would
+ * throw for a real run (missing style skill, no text model, invalid stored
+ * blocking, …) surfaces here identically, since it's the same code path.
+ */
+export function previewObjectPromptBasis(
+  db: MarkArtLandDb,
+  projectId: string,
+  target: Target,
+  authoringModel?: string | null,
+  translateTo?: "en" | "zh" | null,
+): PromptBasisPreview {
+  const resolved = resolveObjectPrompt(db, projectId, target, authoringModel, translateTo);
+  return {
+    manifest: resolved.manifest,
+    referenceMap: resolved.referenceMap,
+    currentPromptFingerprint: promptFingerprint(resolved.currentPrompt),
   };
 }
 

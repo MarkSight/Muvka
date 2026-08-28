@@ -24,6 +24,7 @@ import {
   useProjectRatio,
 } from "@/components/MediaPreview";
 import { MotionRegionBrush } from "@/components/MotionRegionBrush";
+import { PromptBasisPreviewPanel } from "@/components/PromptBasisPreview";
 import { PromptEnhancePanel } from "@/components/PromptEnhancePanel";
 import { RoughCutPreviewPanel } from "@/components/RoughCutPreviewPanel";
 import { SafeZoneOverlay } from "@/components/SafeZoneOverlay";
@@ -69,6 +70,7 @@ import {
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { mergeCameraDirectives } from "@/lib/server/promptBlockingProjection";
+import type { PromptDependencyManifest } from "@markartland/shared";
 import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1029,6 +1031,25 @@ function EpisodeStoryboardTable({
     generatePrompt.mutate(row);
   };
 
+  // D-025: which row's deterministic-basis preview is expanded, if any. Only
+  // one at a time — fetched lazily so browsing the table never fires N basis
+  // requests.
+  const [previewStoryboardId, setPreviewStoryboardId] = useState<string | null>(null);
+  const basisPreviewQ = useQuery({
+    queryKey: ["prompt-basis-preview", projectId, "storyboard", previewStoryboardId],
+    queryFn: () =>
+      api<{ manifest: PromptDependencyManifest }>(
+        `/api/projects/${projectId}/prompts/preview?kind=storyboard&id=${previewStoryboardId}`,
+      ),
+    enabled: !!previewStoryboardId,
+  });
+  const requirementLabels = {
+    required: t.promptBasisPreviewRequirementRequired,
+    conditional: t.promptBasisPreviewRequirementConditional,
+    optional: t.promptBasisPreviewRequirementOptional,
+    forbidden: t.promptBasisPreviewRequirementForbidden,
+  };
+
   const rows = data.data?.storyboards ?? [];
   const { selected, toggle, replaceAll, clear } = useSelection(rows.map((r) => r.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
@@ -1340,6 +1361,17 @@ function EpisodeStoryboardTable({
                             <button
                               type="button"
                               className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              onClick={() =>
+                                setPreviewStoryboardId(
+                                  previewStoryboardId === row.id ? null : row.id,
+                                )
+                              }
+                            >
+                              {t.promptBasisPreviewButton}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
                               disabled={imageState.disabled}
                               onClick={() => runImages([row.id])}
                             >
@@ -1399,6 +1431,30 @@ function EpisodeStoryboardTable({
                               />
                             )}
                           </div>
+                        </td>
+                      </tr>
+                    )}
+                    {previewStoryboardId === row.id && (
+                      <tr className="bg-zinc-950/40 text-zinc-300">
+                        <td />
+                        <td colSpan={columnCount - 1} className="px-3 pb-3">
+                          {basisPreviewQ.isLoading ? (
+                            <p className="text-xs text-zinc-500">{t.loading}</p>
+                          ) : basisPreviewQ.data ? (
+                            <PromptBasisPreviewPanel
+                              manifest={basisPreviewQ.data.manifest}
+                              labels={{
+                                title: t.promptBasisPreviewTitle,
+                                close: t.promptBasisPreviewClose,
+                                empty: t.promptBasisPreviewEmpty,
+                                rawToggle: t.promptBasisPreviewRawToggle,
+                                requirement: requirementLabels,
+                              }}
+                              onClose={() => setPreviewStoryboardId(null)}
+                            />
+                          ) : (
+                            <p className="text-xs text-red-400">{t.promptBasisPreviewLoadFailed}</p>
+                          )}
                         </td>
                       </tr>
                     )}

@@ -36,6 +36,8 @@ import {
   buildGamePromoPromptAssemblyResult,
   buildPromoAspectReframeInstruction,
   enqueueObjectPromptGeneration,
+  previewObjectPromptBasis,
+  promptFingerprint,
   resolveObjectPrompt,
   resolveVideoTrackReferenceClosure,
   runObjectPromptGeneration,
@@ -1489,5 +1491,61 @@ describe("走位依赖节点接线 (D-003/D-004, F02-003)", () => {
     );
     const row = db.select().from(storyboards).where(eq(storyboards.id, "sb_1")).get();
     expect(row?.visualPrompt).toBe("既有提示词");
+  });
+});
+
+describe("D-025 生成前依据预览 (previewObjectPromptBasis)", () => {
+  function seedStoryboard(db: MarkArtLandDb, blocking: unknown) {
+    insertEpisode(db);
+    db.insert(storyboards)
+      .values({
+        id: "sb_1",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        episode: 1,
+        sceneNo: 1,
+        order: 0,
+        videoDesc: { visual: "空镜头", cameraMovement: "static" },
+        blocking: blocking as never,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+  }
+
+  it("与 resolveObjectPrompt 算出同一份 manifest/referenceMap，且不写库、不调用 LLM", () => {
+    const db = makeDb();
+    seedStoryboard(db, {});
+    const resolved = resolveObjectPrompt(db, "prj_1", { kind: "storyboard", id: "sb_1" });
+    llmCall.mockClear();
+    const preview = previewObjectPromptBasis(db, "prj_1", { kind: "storyboard", id: "sb_1" });
+
+    expect(preview.manifest).toEqual(resolved.manifest);
+    expect(preview.referenceMap).toEqual(resolved.referenceMap);
+    expect(preview.currentPromptFingerprint).toBe(promptFingerprint(resolved.currentPrompt));
+    expect(llmCall).not.toHaveBeenCalled();
+    // no write: the row's own fields are untouched by a pure read
+    const row = db.select().from(storyboards).where(eq(storyboards.id, "sb_1")).get();
+    expect(row?.visualPrompt).toBe("");
+  });
+
+  it("非空走位时 manifest 里的 blocking 节点带 detail（投影文本），供预览直接展示", () => {
+    const db = makeDb();
+    seedStoryboard(db, {
+      version: 1,
+      stage: { widthM: 10, depthM: 8 },
+      actors: [{ id: "a1", assetId: null, label: "旁白者", x: 1, y: 1, facingDeg: 0 }],
+      camera: { x: 0, y: 0, heightM: 1.5, facingDeg: 0, shotSize: "medium", endPose: null },
+    });
+    const preview = previewObjectPromptBasis(db, "prj_1", { kind: "storyboard", id: "sb_1" });
+    const blockingNode = preview.manifest.nodes.find((node) => node.id === "blocking");
+    expect(blockingNode?.detail).toContain("旁白者");
+  });
+
+  it("目标不存在时抛出与 resolveObjectPrompt 相同的 PromptGenerationError（同一代码路径）", () => {
+    const db = makeDb();
+    expect(() =>
+      previewObjectPromptBasis(db, "prj_1", { kind: "storyboard", id: "sb_missing" }),
+    ).toThrow(expect.objectContaining({ code: "prompt_target_not_found" }));
   });
 });
