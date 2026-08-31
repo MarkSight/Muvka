@@ -2,8 +2,9 @@
 
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { useI18n } from "@/lib/i18n/provider";
-import { Check } from "lucide-react";
+import { AlertTriangle, Check } from "lucide-react";
 import { useMemo } from "react";
+import { partitionCandidates, shouldRenderCandidateStrip } from "./mediaCandidateStripModel";
 
 export interface MediaCandidate {
   id: string;
@@ -25,6 +26,9 @@ const SIZES: Record<"sm" | "md", number> = { sm: 72, md: 104 };
  * size (so they never balloon to fill a wide panel) and selection is shown as a
  * ring + check badge on the thumbnail itself. Audio has no useful thumbnail, so
  * it falls back to a stacked list of full-width players.
+ *
+ * Failed candidates get no tile at all (D-007). A track that burned a dozen
+ * attempts used to render a dozen empty frames; they collapse into one line.
  */
 export function MediaCandidateStrip({
   projectId,
@@ -49,21 +53,38 @@ export function MediaCandidateStrip({
   onBackfillEntry?: () => void;
 }) {
   const { t } = useI18n();
-  const sorted = useMemo(
-    () => [...candidates].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)),
+  const { visible, failedCount, failureReason } = useMemo(
+    () => partitionCandidates(candidates),
     [candidates],
   );
   // A lone image/video candidate is already shown by the host's main preview, so
   // the comparison strip adds nothing — only show it once there's a real choice.
   // Audio is the exception: it has no main preview, so its single player stays.
-  if ((kind === "audio" ? sorted.length === 0 : sorted.length <= 1) && !onBackfillEntry)
+  if (
+    !shouldRenderCandidateStrip({
+      visibleCount: visible.length,
+      failedCount,
+      isAudio: kind === "audio",
+      hasBackfillEntry: !!onBackfillEntry,
+    })
+  )
     return null;
+  const failureNotice = failedCount > 0 && (
+    <div
+      data-testid="candidate-failure-summary"
+      className="flex items-center gap-1.5 rounded-md border border-red-500/40 bg-red-950/25 px-2 py-1 text-[11px] text-red-300"
+      title={failureReason ?? undefined}
+    >
+      <AlertTriangle size={12} />
+      {`${failedCount} ${t.candidatesFailed}`}
+    </div>
+  );
 
   return (
     <div className={`space-y-1.5 ${className}`}>
       <div className="flex items-center gap-2">
         <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.candidates}</span>
-        <span className="text-[11px] text-zinc-600">{sorted.length}</span>
+        <span className="text-[11px] text-zinc-600">{visible.length}</span>
         {onBackfillEntry && (
           <button
             type="button"
@@ -74,9 +95,10 @@ export function MediaCandidateStrip({
           </button>
         )}
       </div>
+      {failureNotice}
       {kind === "audio" ? (
         <div className="space-y-1.5">
-          {sorted.map((candidate) => {
+          {visible.map((candidate) => {
             const selectable = candidate.state === "succeeded" && !!candidate.filePath;
             return (
               <div key={candidate.id} className="flex items-center gap-2">
@@ -111,7 +133,7 @@ export function MediaCandidateStrip({
         </div>
       ) : (
         <div className="flex gap-2 overflow-x-auto pb-1">
-          {sorted.map((candidate) => {
+          {visible.map((candidate) => {
             const selectable = candidate.state === "succeeded" && !!candidate.filePath;
             return (
               <div key={candidate.id} className="shrink-0" style={{ width: SIZES[size] }}>

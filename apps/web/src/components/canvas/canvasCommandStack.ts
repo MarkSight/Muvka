@@ -20,14 +20,24 @@ export class CanvasCommandStack<T> {
   private cursor = 0;
   private checkpoint: CanvasCheckpoint<T>;
 
+  /**
+   * Always invoked as a plain call, never as a method on this instance.
+   * `structuredClone` is a WebIDL operation on the global object: given any
+   * other receiver the browser throws `TypeError: Illegal invocation`. Node
+   * has no such receiver check, so calling it as a method passed every unit
+   * test here and still crashed the canvas page on mount in a real browser.
+   */
+  private readonly cloneState: (state: T) => T;
+
   constructor(
     initial: T,
     private readonly limit = 80,
-    private readonly clone: (state: T) => T = structuredClone,
+    clone: (state: T) => T = structuredClone,
   ) {
     if (!Number.isInteger(limit) || limit < 1) {
       throw new RangeError("Canvas history limit must be a positive integer");
     }
+    this.cloneState = (state) => clone(state);
     this.checkpoint = { state: clone(initial), commands: [], cursor: 0 };
   }
 
@@ -42,14 +52,14 @@ export class CanvasCommandStack<T> {
   reset(state: T) {
     this.commands = [];
     this.cursor = 0;
-    this.checkpoint = { state: this.clone(state), commands: [], cursor: 0 };
+    this.checkpoint = { state: this.cloneState(state), commands: [], cursor: 0 };
   }
 
   record(command: CanvasCommand<T>): T {
     const nextCommand = {
       ...command,
-      before: this.clone(command.before),
-      after: this.clone(command.after),
+      before: this.cloneState(command.before),
+      after: this.cloneState(command.after),
     };
     this.commands = this.commands.slice(0, this.cursor);
     const previous = this.commands.at(-1);
@@ -60,21 +70,21 @@ export class CanvasCommandStack<T> {
       if (this.commands.length > this.limit) this.commands.shift();
     }
     this.cursor = this.commands.length;
-    return this.clone(nextCommand.after);
+    return this.cloneState(nextCommand.after);
   }
 
   undo(): T | null {
     if (!this.canUndo) return null;
     this.cursor -= 1;
     const state = this.commands[this.cursor]?.before;
-    return state == null ? null : this.clone(state);
+    return state == null ? null : this.cloneState(state);
   }
 
   redo(): T | null {
     if (!this.canRedo) return null;
     const state = this.commands[this.cursor]?.after ?? null;
     this.cursor += 1;
-    return state == null ? null : this.clone(state);
+    return state == null ? null : this.cloneState(state);
   }
 
   acceptCheckpoint(state: T) {
@@ -83,11 +93,11 @@ export class CanvasCommandStack<T> {
 
   createCheckpoint(state: T): CanvasCheckpoint<T> {
     return {
-      state: this.clone(state),
+      state: this.cloneState(state),
       commands: this.commands.map((command) => ({
         ...command,
-        before: this.clone(command.before),
-        after: this.clone(command.after),
+        before: this.cloneState(command.before),
+        after: this.cloneState(command.after),
       })),
       cursor: this.cursor,
     };
@@ -95,11 +105,11 @@ export class CanvasCommandStack<T> {
 
   acceptCheckpointCandidate(checkpoint: CanvasCheckpoint<T>) {
     this.checkpoint = {
-      state: this.clone(checkpoint.state),
+      state: this.cloneState(checkpoint.state),
       commands: checkpoint.commands.map((command) => ({
         ...command,
-        before: this.clone(command.before),
-        after: this.clone(command.after),
+        before: this.cloneState(command.before),
+        after: this.cloneState(command.after),
       })),
       cursor: checkpoint.cursor,
     };
@@ -108,11 +118,11 @@ export class CanvasCommandStack<T> {
   rejectPending(): T {
     this.commands = this.checkpoint.commands.map((command) => ({
       ...command,
-      before: this.clone(command.before),
-      after: this.clone(command.after),
+      before: this.cloneState(command.before),
+      after: this.cloneState(command.after),
     }));
     this.cursor = this.checkpoint.cursor;
-    return this.clone(this.checkpoint.state);
+    return this.cloneState(this.checkpoint.state);
   }
 }
 

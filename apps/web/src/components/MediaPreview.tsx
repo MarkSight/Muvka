@@ -4,8 +4,9 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { useQuery } from "@tanstack/react-query";
-import { Film, Image as ImageIcon, Music, Pause, Play } from "lucide-react";
+import { AlertTriangle, Film, Image as ImageIcon, Music, Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { resolveMediaRenderMode, shouldRetryMediaLoad } from "./mediaFailureView";
 
 export type MediaKind = "image" | "video" | "audio";
 
@@ -46,6 +47,11 @@ function urlWithRetryToken(url: string, retryKey: number): string {
  * Uniform image/video/audio preview with a generated-or-stub fallback. When no
  * media exists yet (or it fails to load) a placeholder is shown at the project
  * aspect ratio, labelled by generation state.
+ *
+ * A failed generation is deliberately picture-less (D-002): `state === "failed"`
+ * renders the failure notice and mounts no media element, so neither a stale
+ * file from an earlier run nor a stand-in frame borrowed from a neighbouring
+ * object can be mistaken for a result.
  */
 export function MediaPreview({
   projectId,
@@ -94,7 +100,7 @@ export function MediaPreview({
     naturalSizeReportedForUrlRef.current = null;
   }, [url]);
   useEffect(() => {
-    if (!failed || !url || state === "failed") return;
+    if (!shouldRetryMediaLoad({ state, hasSrc: !!url, loadFailed: failed })) return;
     const retryDelayMs = kind === "video" ? 1200 : 1800;
     const timer = window.setTimeout(() => {
       setRetryKey((value) => value + 1);
@@ -104,7 +110,8 @@ export function MediaPreview({
   }, [failed, kind, state, url]);
 
   const mediaUrl = url ? urlWithRetryToken(url, retryKey) : null;
-  const ok = mediaUrl && !failed;
+  const renderMode = resolveMediaRenderMode({ state, hasSrc: !!mediaUrl, loadFailed: failed });
+  const ok = renderMode === "media" && mediaUrl;
   const handleLoad = () => setFailed(false);
   const handleError = () => setFailed(true);
   const reportNaturalSize = (width: number, height: number) => {
@@ -121,9 +128,21 @@ export function MediaPreview({
       : state === "generating" || state === "queued"
         ? (t as Record<string, string>)[`state_${state}`]
         : t.notGenerated;
+  const failureLabel = t.mediaGenerationFailed;
 
   // Audio has no visual frame — render a slim player or a labelled stub bar.
   if (kind === "audio") {
+    if (renderMode === "failure") {
+      return (
+        <div
+          data-testid="media-failure-notice"
+          className={`flex items-center gap-2 rounded-md border border-red-500/40 bg-red-950/30 px-3 py-2 text-xs text-red-300 ${className}`}
+        >
+          <AlertTriangle size={14} />
+          {failureLabel}
+        </div>
+      );
+    }
     return ok ? (
       // biome-ignore lint/a11y/useMediaCaption: user-generated audio has no captions
       <audio
@@ -185,6 +204,17 @@ export function MediaPreview({
             onClick={onClick}
           />
         )
+      ) : renderMode === "failure" ? (
+        // No <img>/<video> is mounted here on purpose: a failed generation
+        // shows a notice and nothing else, so no request goes out and no
+        // misleading frame can appear behind the badge.
+        <div
+          data-testid="media-failure-notice"
+          className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-red-950/20 text-red-400"
+        >
+          <AlertTriangle size={20} />
+          <span className="px-1 text-center text-[11px] leading-tight">{failureLabel}</span>
+        </div>
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-zinc-600">
           <Icon size={22} />

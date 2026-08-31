@@ -67,14 +67,16 @@ import {
   summarizeTaskSubmission,
   taskSubmissionErrorMessage,
 } from "@/lib/client/taskSubmission";
+import { trackPreviewMedia } from "@/lib/client/trackPreviewMedia";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { mergeCameraDirectives } from "@/lib/server/promptBlockingProjection";
+import { downloadableTrackIds } from "@/lib/server/trackArchiveSelection";
 import type { PromptDependencyManifest } from "@markartland/shared";
 import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, X } from "lucide-react";
+import { Download, Loader2, X } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
 import {
@@ -1767,6 +1769,23 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     .filter((tr) => selected.has(tr.id) && tr.prompt && !trackBusy(tr))
     .map((tr) => tr.id);
   const trackById = new Map(tracks.map((tr) => [tr.id, tr]));
+  // D-012: with a selection, the batch download is that selection; without
+  // one it is the whole episode. Either way only tracks that really have a
+  // finished take are counted, so the button's number is what lands on disk.
+  const downloadScopeTracks =
+    selectedIds.length > 0 ? tracks.filter((tr) => selected.has(tr.id)) : tracks;
+  const downloadIds = downloadableTrackIds(downloadScopeTracks, data.data?.candidates ?? []);
+  const runDownload = () => {
+    if (downloadIds.length === 0 || !episodeId) return;
+    const query = new URLSearchParams({ scriptEpisodeId: episodeId });
+    if (selectedIds.length > 0) query.set("trackIds", downloadIds.join(","));
+    const anchor = document.createElement("a");
+    anchor.href = `/api/projects/${projectId}/tracks/archive?${query.toString()}`;
+    anchor.rel = "noopener";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  };
   const runPrompt = async (ids: string[]) => {
     if (ids.length === 0) return;
     const hasExisting = ids.some((id) => trackById.get(id)?.prompt.trim());
@@ -1794,6 +1813,8 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           videoActionCount={selectedVideoIds.length}
           promptUngeneratedCount={promptUngenerated.length}
           videoUngeneratedCount={videoUngenerated.length}
+          downloadCount={downloadIds.length}
+          downloadScopeIsSelection={selectedIds.length > 0}
           promptBusy={generatePrompt.isPending}
           videoBusy={generate.isPending}
           onSelectPromptUngenerated={() => replaceAll(promptUngenerated)}
@@ -1801,6 +1822,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           onClear={clear}
           onGeneratePrompts={() => runPrompt(selectedPromptIds)}
           onGenerateVideos={() => runVideos(selectedVideoIds)}
+          onDownloadVideos={runDownload}
         />
       )}
       {operationMessage && (
@@ -1823,6 +1845,13 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
             (trackCands.length === 1 && trackCands[0]?.state === "succeeded"
               ? trackCands[0]
               : undefined);
+          // D-004/D-005: the slot reports the state of whatever it is actually
+          // showing, and a failed track with no take shows no picture at all.
+          const previewMedia = trackPreviewMedia({
+            trackState: track.state,
+            storyboardImagePath: track.storyboardImagePath,
+            result: resultVideo ?? null,
+          });
           const promptActive =
             isActiveGenerationState(track.state) || isVideoPromptTaskActive(taskRows, track.id);
           const videoActive =
@@ -1873,17 +1902,17 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
               />
               <MediaPreview
                 projectId={projectId}
-                src={resultVideo?.filePath ?? track.storyboardImagePath}
-                kind={resultVideo?.filePath ? "video" : "image"}
+                src={previewMedia.src}
+                kind={previewMedia.kind}
                 ratio={ratio}
-                state={track.state}
+                state={previewMedia.state}
                 className="w-24 shrink-0"
                 onClick={
-                  resultVideo?.filePath || track.storyboardImagePath
+                  previewMedia.src
                     ? () =>
                         setPreview({
-                          kind: resultVideo?.filePath ? "video" : "image",
-                          src: (resultVideo?.filePath ?? track.storyboardImagePath) as string,
+                          kind: previewMedia.kind,
+                          src: previewMedia.src as string,
                           title: `#${track.order + 1}`,
                           prompt: track.prompt,
                         })
@@ -2152,6 +2181,8 @@ function VideoTrackBatchToolbar({
   videoActionCount,
   promptUngeneratedCount,
   videoUngeneratedCount,
+  downloadCount,
+  downloadScopeIsSelection,
   promptBusy,
   videoBusy,
   onSelectPromptUngenerated,
@@ -2159,12 +2190,17 @@ function VideoTrackBatchToolbar({
   onClear,
   onGeneratePrompts,
   onGenerateVideos,
+  onDownloadVideos,
 }: {
   count: number;
   promptActionCount: number;
   videoActionCount: number;
   promptUngeneratedCount: number;
   videoUngeneratedCount: number;
+  /** how many of the tracks in scope actually have a finished take to package */
+  downloadCount: number;
+  /** true when the scope is the current selection, false when it is the whole episode */
+  downloadScopeIsSelection: boolean;
   promptBusy: boolean;
   videoBusy: boolean;
   onSelectPromptUngenerated: () => void;
@@ -2172,6 +2208,7 @@ function VideoTrackBatchToolbar({
   onClear: () => void;
   onGeneratePrompts: () => void;
   onGenerateVideos: () => void;
+  onDownloadVideos: () => void;
 }) {
   const { t } = useI18n();
   const promptState = taskButtonState({
@@ -2210,6 +2247,18 @@ function VideoTrackBatchToolbar({
       </button>
       <button type="button" className="btn-ghost text-xs" disabled={count === 0} onClick={onClear}>
         {t.clearSelection}
+      </button>
+      <button
+        type="button"
+        data-testid="download-selected-videos"
+        className="btn-ghost text-xs"
+        disabled={downloadCount === 0}
+        title={downloadScopeIsSelection ? t.downloadVideosSelected : t.downloadVideosAll}
+        onClick={onDownloadVideos}
+      >
+        <Download size={12} />
+        {t.downloadVideos}
+        {downloadCount > 0 ? ` (${downloadCount})` : ""}
       </button>
       <span className="ml-auto text-xs text-zinc-500">
         {count} {t.selectedCount}
