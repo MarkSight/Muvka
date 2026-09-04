@@ -1,6 +1,7 @@
 "use client";
 
 import { useI18n } from "@/lib/i18n/provider";
+import { isActiveGenerationState } from "@markartland/shared/enums";
 import React from "react";
 
 const STATE_COLORS: Record<string, string> = {
@@ -18,8 +19,6 @@ const STATE_COLORS: Record<string, string> = {
   ignored: "bg-zinc-800 text-zinc-400",
 };
 
-const SPINNING_STATES = new Set(["queued", "generating"]);
-
 export function StateChip({
   state,
   error,
@@ -36,7 +35,7 @@ export function StateChip({
       className={`chip inline-flex items-center gap-1 ${STATE_COLORS[state] ?? STATE_COLORS.idle}`}
       title={state === "failed" && error ? error : undefined}
     >
-      {showSpinner && SPINNING_STATES.has(state) && (
+      {showSpinner && isActiveGenerationState(state) && (
         <span className="h-2 w-2 animate-spin rounded-full border border-current border-t-transparent" />
       )}
       {label}

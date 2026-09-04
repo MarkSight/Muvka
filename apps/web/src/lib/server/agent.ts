@@ -48,6 +48,7 @@ import {
   type TaskType,
   UNTITLED_NOVEL,
   assertTaskCreatable,
+  modelKindForTask,
   newId,
   nextAvailableEpisode,
   normalizeScriptEpisodeInput,
@@ -143,7 +144,7 @@ import {
   replaceTrackStoryboards,
   updateTrack,
 } from "./dataObjects/trackCommands";
-import { defaultModelRefForTaskType, modelKindForTaskType } from "./defaultModels";
+import { defaultModelRefForTaskType } from "./defaultModels";
 import { createProjectFlowGuard } from "./flowGuardConfig";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { deleteAssetRows, deleteDerivedAssetRows, deleteStoryboardRows } from "./mediaMutations";
@@ -2148,13 +2149,22 @@ export function stateAccess(projectId: string): ProjectStateAccess {
       const workflowBinding = resolveProjectTaskBinding(db, projectId, {
         type,
         relatedObjectKind: relatedObject?.kind,
-        providerKind: modelKindForTaskType(type),
+        providerKind: modelKindForTask({
+          type,
+          relatedObjectKind: relatedObject?.kind,
+        }),
       });
       const result = taskCenter.createOrReuseActive({
         projectId,
         type,
         relatedObject,
-        model: defaultModelRefForTaskType(db, projectId, type, explicitModel),
+        model: defaultModelRefForTaskType(
+          db,
+          projectId,
+          type,
+          explicitModel,
+          relatedObject?.kind,
+        ),
         description: String(input.description ?? ""),
         payload: { ...payload, ...workflowBinding },
       });

@@ -1,5 +1,12 @@
 import { join } from "node:path";
-import { createDb, modelBindings, projects, runMigrations, users } from "@markartland/db";
+import {
+  createDb,
+  modelBindings,
+  projects,
+  providerConfigs,
+  runMigrations,
+  users,
+} from "@markartland/db";
 import type { TaskRow } from "@markartland/tasks";
 import { describe, expect, it } from "vitest";
 import { withDisplayTaskModels } from "./taskPresentation";
@@ -55,5 +62,64 @@ describe("withDisplayTaskModels", () => {
     } satisfies TaskRow;
 
     expect(withDisplayTaskModels(db, "prj_1", [task])[0]?.model).toBe("deepseek::deepseek-chat");
+  });
+
+  it("regression: displays the video default for a video-track prompt task", () => {
+    const db = makeDb();
+    db.insert(users)
+      .values({ id: "usr_1", name: "Mark", passwordHash: "hash", locale: "zh", createdAt: 1 })
+      .run();
+    db.insert(projects)
+      .values({
+        id: "prj_1",
+        userId: "usr_1",
+        name: "Video",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(providerConfigs)
+      .values({
+        id: "pcf_vidu",
+        providerId: "vidu",
+        enabled: true,
+        inputValues: {},
+        enabledModels: [],
+        concurrency: null,
+        rateLimitPerMin: null,
+        lastTestAt: null,
+        lastTestOk: null,
+      })
+      .run();
+    db.insert(modelBindings)
+      .values({
+        id: "bnd_video",
+        projectId: null,
+        kind: "video",
+        slot: "default",
+        providerId: "vidu",
+        modelName: "ViduQ3-pro",
+      })
+      .run();
+    const task = {
+      id: "tsk_video_prompt",
+      projectId: "prj_1",
+      type: "prompt_generation",
+      relatedObject: { kind: "video_track", id: "trk_1" },
+      model: null,
+      description: "Generate video prompt",
+      state: "succeeded",
+      startTime: 1,
+      endTime: 2,
+      workerOwner: null,
+      workerHeartbeatAt: null,
+      failureReason: null,
+      retryCount: 0,
+      maxRetries: 2,
+      payload: {},
+      createdAt: 1,
+    } satisfies TaskRow;
+
+    expect(withDisplayTaskModels(db, "prj_1", [task])[0]?.model).toBe("vidu::ViduQ3-pro");
   });
 });

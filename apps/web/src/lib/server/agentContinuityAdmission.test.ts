@@ -30,7 +30,6 @@ vi.mock("./taskCreationPolicy", () => ({
 }));
 vi.mock("./defaultModels", () => ({
   defaultModelRefForTaskType: () => "video-model",
-  modelKindForTaskType: () => "video",
 }));
 
 import { stateAccess } from "./agent";

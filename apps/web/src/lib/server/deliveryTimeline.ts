@@ -12,6 +12,7 @@ import {
   videoTracks,
 } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
+import { canonicalJsonStringify } from "@markartland/shared/canonicalJson";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
 import {
@@ -100,22 +101,8 @@ function withTransaction<T>(db: TimelineDb, callback: (tx: TimelineDb) => T): T 
   return callback(db);
 }
 
-function sortJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortJson);
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, child]) => [key, sortJson(child)]),
-  );
-}
-
-function stableJson(value: unknown): string {
-  return JSON.stringify(sortJson(value));
-}
-
 function fingerprint(value: unknown): string {
-  return createHash("sha256").update(stableJson(value)).digest("hex");
+  return createHash("sha256").update(canonicalJsonStringify(value)).digest("hex");
 }
 
 function jsonRecord(

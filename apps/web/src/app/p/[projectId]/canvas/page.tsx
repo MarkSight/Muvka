@@ -8,6 +8,7 @@ import { InfiniteCanvas } from "@/components/canvas/InfiniteCanvas";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { useI18n } from "@/lib/i18n/provider";
+import { isActiveGenerationState } from "@markartland/shared/enums";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -33,9 +34,8 @@ function clipCompletionState(
   const tracks = summary?.tracks ?? [];
   if (tracks.length > 0 && tracks.every((track) => track.state === "succeeded")) return "done";
   if (
-    episode.extractState === "queued" ||
-    episode.extractState === "generating" ||
-    tracks.some((track) => track.state === "queued" || track.state === "generating")
+    isActiveGenerationState(episode.extractState) ||
+    tracks.some((track) => isActiveGenerationState(track.state))
   ) {
     return "processing";
   }

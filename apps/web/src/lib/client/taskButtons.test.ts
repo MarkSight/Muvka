@@ -48,6 +48,24 @@ describe("taskButtons", () => {
     ).toBe(false);
   });
 
+  it("detects equivalent payloads regardless of object key insertion order", () => {
+    expect(
+      isEquivalentTaskActive(
+        [
+          {
+            type: "prompt_generation",
+            state: "pending",
+            payload: { target: "storyboard", context: { z: 2, a: 1 } },
+          },
+        ],
+        {
+          type: "prompt_generation",
+          payload: { context: { a: 1, z: 2 }, target: "storyboard" },
+        },
+      ),
+    ).toBe(true);
+  });
+
   it("returns disabled busy state for active or submitting buttons", () => {
     expect(taskButtonState({ active: true, label: "Generate", activeLabel: "Running" })).toEqual({
       busy: true,

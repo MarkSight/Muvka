@@ -45,6 +45,7 @@ import {
   taskSubmissionErrorMessage,
 } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
+import { isActiveGenerationState } from "@markartland/shared/enums";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Plus, X } from "lucide-react";
@@ -147,10 +148,6 @@ function fromDerivedPreviewItem(item: DerivedAssetPreviewItem): AssetPreviewItem
     media: { kind: item.kind, src: item.src },
     ratio: item.ratio,
   };
-}
-
-function isActiveGenerationState(state: string): boolean {
-  return state === "queued" || state === "generating";
 }
 
 function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {

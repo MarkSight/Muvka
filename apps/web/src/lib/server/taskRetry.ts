@@ -1,7 +1,8 @@
 import { type MarkArtLandDb, tasks } from "@markartland/db";
+import { modelKindForTask } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
-import { defaultModelRefForKind, modelKindForTaskType } from "./defaultModels";
+import { defaultModelRefForKind } from "./defaultModels";
 import { resolveTextLlm } from "./llm";
 
 function isUsableTaskModel(db: MarkArtLandDb, task: TaskRow): boolean {
@@ -72,8 +73,8 @@ export function retryFailedBatch(
 }
 
 function taskModelKind(task: TaskRow) {
-  if (task.type === "prompt_generation") {
-    return task.relatedObject?.kind === "video_track" ? ("video" as const) : ("text" as const);
-  }
-  return modelKindForTaskType(task.type);
+  return modelKindForTask({
+    type: task.type,
+    relatedObjectKind: task.relatedObject?.kind,
+  });
 }

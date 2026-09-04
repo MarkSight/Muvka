@@ -15,11 +15,28 @@ describe("connection indicators", () => {
   it("marks only the model kind used by active tasks as busy", () => {
     const busy = busyKindsFromTasks([
       { type: "asset_image_generation", state: "running" },
+      { type: "asset_feature_extraction", state: "pending" },
+      { type: "creative_document_generation", state: "running" },
       { type: "chapter_event_extraction", state: "succeeded" },
-      { type: "video_generation", state: "pending" },
+      {
+        type: "prompt_generation",
+        state: "pending",
+        relatedObject: { kind: "video_track", id: "trk_1" },
+      },
+      { type: "video_lipsync", state: "running" },
     ]);
 
-    expect(busy).toEqual(new Set(["image", "video"]));
+    expect(busy).toEqual(new Set(["image", "text", "video"]));
+  });
+
+  it("does not report a provider for active local-only or unknown tasks", () => {
+    const busy = busyKindsFromTasks([
+      { type: "video_composite", state: "running" },
+      { type: "delivery_gate_check", state: "pending" },
+      { type: "future_task", state: "running" },
+    ]);
+
+    expect(busy).toEqual(new Set());
   });
 
   it("does not keep video busy after the video task has finished", () => {

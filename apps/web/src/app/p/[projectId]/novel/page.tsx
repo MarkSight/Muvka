@@ -24,6 +24,7 @@ import { estimateTextareaRows } from "@/lib/client/textareaRows";
 import { evaluateSourceAnchor } from "@/lib/eventSourceAnchor";
 import { useI18n } from "@/lib/i18n/provider";
 import { UNTITLED_NOVEL } from "@markartland/shared";
+import { isActiveGenerationState } from "@markartland/shared/enums";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
@@ -97,7 +98,6 @@ interface SourceFocus {
   end: number;
 }
 
-const isActive = (s: string) => s === "queued" || s === "generating";
 const activeTasksRefetch = activeOnlyQueryRefetchInterval<{ tasks: TaskLike[] }>(
   1500,
   (data) => data?.tasks,
@@ -185,7 +185,7 @@ export default function NovelPage() {
     queryKey: ["bible", projectId],
     queryFn: () => api<{ bible: BibleRow | null }>(`/api/projects/${projectId}/novel/bible`),
     refetchInterval: (q) =>
-      q.state.data?.bible && isActive(q.state.data.bible.state) ? 2000 : false,
+      q.state.data?.bible && isActiveGenerationState(q.state.data.bible.state) ? 2000 : false,
   });
 
   const tasks = useQuery({
@@ -612,7 +612,8 @@ function BibleSheet({
       characters.filter((_, idx) => idx !== i),
     );
 
-  const bibleActive = isActive(bible.state) || isStoryBibleTaskActive(tasks, novelId);
+  const bibleActive =
+    isActiveGenerationState(bible.state) || isStoryBibleTaskActive(tasks, novelId);
   const outlineActive = isChapterOutlineTaskActive(tasks, novelId, false);
   const regenerateState = taskButtonState({
     label: t.regenerateBible,
@@ -882,7 +883,7 @@ function ChaptersSheet({
       ?.id ?? null;
   const writingActive =
     isAnyChapterWritingTaskActive(tasks) ||
-    chapters.some((chapter) => isActive(chapter.writeState));
+    chapters.some((chapter) => isActiveGenerationState(chapter.writeState));
   const selectedReadyForExtraction = selected.filter(
     (id) => !isChapterEventExtractionTaskActive(tasks, id),
   );
@@ -1069,9 +1070,10 @@ function ChaptersSheet({
         <div className="panel divide-y divide-edge">
           {chapters.map((c) => {
             const chapterWriteActive =
-              isActive(c.writeState) || isChapterWritingTaskActive(tasks, c.id);
+              isActiveGenerationState(c.writeState) || isChapterWritingTaskActive(tasks, c.id);
             const chapterExtractionActive =
-              isActive(c.eventState) || isChapterEventExtractionTaskActive(tasks, c.id);
+              isActiveGenerationState(c.eventState) ||
+              isChapterEventExtractionTaskActive(tasks, c.id);
             const writeChapterState = taskButtonState({
               label: t.writeChapter,
               activeLabel: t.generating,

@@ -1,10 +1,10 @@
 import { type MarkArtLandDb, chapters, tasks } from "@markartland/db";
 import { newId } from "@markartland/shared";
+import { ACTIVE_GENERATION_STATES } from "@markartland/shared/enums";
 import { and, inArray } from "drizzle-orm";
 import { updateChapter } from "./dataObjects/narrativeCommands";
 
 const ACTIVE_TASK_STATES = ["pending", "running"];
-const ACTIVE_TEXT_STATES = ["queued", "generating"];
 
 const INTERRUPTED_WRITE_ERROR = "Chapter writing was interrupted before completion.";
 const INTERRUPTED_EVENT_ERROR = "Chapter event extraction was interrupted before completion.";
@@ -55,7 +55,7 @@ export function repairStaleTextGenerationStates(db: MarkArtLandDb): {
       eventError: chapters.eventError,
     })
     .from(chapters)
-    .where(and(inArray(chapters.writeState, ACTIVE_TEXT_STATES)))
+    .where(and(inArray(chapters.writeState, [...ACTIVE_GENERATION_STATES])))
     .all();
 
   for (const row of rows) {
@@ -80,7 +80,7 @@ export function repairStaleTextGenerationStates(db: MarkArtLandDb): {
       eventError: chapters.eventError,
     })
     .from(chapters)
-    .where(inArray(chapters.eventState, ACTIVE_TEXT_STATES))
+    .where(inArray(chapters.eventState, [...ACTIVE_GENERATION_STATES]))
     .all();
 
   for (const row of eventRows) {

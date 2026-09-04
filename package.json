@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "turbo run build",
+    "package:portable": "node scripts/package-portable.mjs",
     "dev": "turbo run dev",
     "typecheck": "turbo run typecheck",
     "test": "node scripts/run-script-tests.mjs && turbo run test",
