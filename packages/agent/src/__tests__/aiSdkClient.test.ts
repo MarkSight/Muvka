@@ -15,6 +15,7 @@ import {
   normalizeSdkErrorCode,
   normalizeTextProtocolToolCalls,
   normalizeToolCallArguments,
+  qwenCompatibilityOptions,
   recoverableToolNameFromError,
   sanitizeLifecycleEvent,
   selectCompleteStreamText,
@@ -34,6 +35,52 @@ const baseLifecycleInput = (overrides: Partial<LlmCallInput> = {}): LlmCallInput
   purpose: "agent_turn",
   model: "provider::model",
   ...overrides,
+});
+
+describe("Qwen OpenAI-compatible compatibility", () => {
+  it("uses textual DSML tools, disables thinking, and preserves provider options", () => {
+    const options = qwenCompatibilityOptions(
+      baseLifecycleInput({
+        model: "openai-compatible::Qwen3.8-27B-FP8",
+        system: "Produce the next project artifact.",
+        providerOptions: {
+          openaiCompatible: { temperature: 0.2 },
+          customProvider: { trace: "keep" },
+        },
+      }),
+    );
+
+    expect(options.toolChoice).toBe("none");
+    expect(options.instructions).toContain("Qwen compatibility contract");
+    expect(options.instructions).toContain('"name":"read_project_state"');
+    expect(options.providerOptions).toEqual({
+      openaiCompatible: {
+        temperature: 0.2,
+        chat_template_kwargs: { enable_thinking: false },
+      },
+      customProvider: { trace: "keep" },
+    });
+  });
+
+  it("only adds the no-thinking provider option for Qwen calls without tools", () => {
+    const options = qwenCompatibilityOptions(
+      baseLifecycleInput({ model: "Qwen3.8-27B-FP8", tools: [] }),
+    );
+
+    expect(options.toolChoice).toBeUndefined();
+    expect(options.instructions).not.toContain("Available tools:");
+    expect(options.providerOptions).toEqual({
+      openaiCompatible: { chat_template_kwargs: { enable_thinking: false } },
+    });
+  });
+
+  it("does not alter non-Qwen provider behavior", () => {
+    const options = qwenCompatibilityOptions(baseLifecycleInput({ model: "provider::model" }));
+
+    expect(options).toEqual({
+      instructions: expect.stringContaining("Visible output contract"),
+    });
+  });
 });
 
 describe("lifecycle audit summaries", () => {
