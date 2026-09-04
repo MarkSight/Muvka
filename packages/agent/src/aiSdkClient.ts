@@ -60,7 +60,9 @@ export class AiSdkClient implements LlmClient {
         ...(requestOptions.providerOptions
           ? { providerOptions: requestOptions.providerOptions }
           : {}),
-        ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
+        ...(requestOptions.maxOutputTokens !== undefined
+          ? { maxOutputTokens: requestOptions.maxOutputTokens }
+          : {}),
         stopWhen: isStepCount(1),
         abortSignal: input.abortSignal,
         onStart: () => lifecycle.emit({ kind: "call_start", status: "started" }),
@@ -134,7 +136,9 @@ export class AiSdkClient implements LlmClient {
         ...(requestOptions.providerOptions
           ? { providerOptions: requestOptions.providerOptions }
           : {}),
-        ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
+        ...(requestOptions.maxOutputTokens !== undefined
+          ? { maxOutputTokens: requestOptions.maxOutputTokens }
+          : {}),
         stopWhen: isStepCount(1),
         abortSignal: input.abortSignal,
         onStart: () => lifecycle.emit({ kind: "call_start", status: "started" }),
@@ -254,18 +258,23 @@ const VISIBLE_ANSWER_SYSTEM_GUARD =
   "Visible output contract: never include hidden reasoning, chain-of-thought, draft notes, self-checks, or <think>...</think> blocks in the visible answer. Return only the final requested content.";
 const QWEN_TEXT_TOOL_PROTOCOL =
   'Qwen compatibility contract: this endpoint does not support native automatic tool choice. When a tool is needed, emit only the textual DSML tool protocol below; do not emit a native tool-call wrapper, Markdown, or explanatory text. Use the exact tool name and JSON-compatible parameter values. For string values set string="true"; for objects, arrays, numbers, booleans, and null set string="false". A no-argument tool uses an empty invoke element. Format: <｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="tool_name"><｜｜DSML｜｜parameter name="field" string="false">JSON_VALUE</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>. If no tool is needed, answer normally while following the requested output schema.';
+// The running local Qwen service advertises max_model_len=32768. Keep the
+// caller's larger budget intent, but never send a request the service rejects.
+const QWEN_MAX_OUTPUT_TOKENS = 32768;
 let lifecycleCallCounter = 0;
 
 export function qwenCompatibilityOptions(input: LlmCallInput): {
   instructions: string;
   toolChoice?: "none";
   providerOptions?: LlmCallInput["providerOptions"];
+  maxOutputTokens?: number;
 } {
   const instructions = withVisibleAnswerGuard(input.system);
   if (!isQwenModel(input.model)) {
     return {
       instructions,
       ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+      ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
     };
   }
 
@@ -292,6 +301,9 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
         : instructions,
     ...(input.tools.length > 0 ? { toolChoice: "none" as const } : {}),
     providerOptions,
+    ...(input.maxOutputTokens !== undefined
+      ? { maxOutputTokens: Math.min(input.maxOutputTokens, QWEN_MAX_OUTPUT_TOKENS) }
+      : {}),
   };
 }
 

@@ -64,10 +64,11 @@ describe("Qwen OpenAI-compatible compatibility", () => {
 
   it("only adds the no-thinking provider option for Qwen calls without tools", () => {
     const options = qwenCompatibilityOptions(
-      baseLifecycleInput({ model: "Qwen3.8-27B-FP8", tools: [] }),
+      baseLifecycleInput({ model: "Qwen3.8-27B-FP8", tools: [], maxOutputTokens: 262144 }),
     );
 
     expect(options.toolChoice).toBeUndefined();
+    expect(options.maxOutputTokens).toBe(32768);
     expect(options.instructions).not.toContain("Available tools:");
     expect(options.providerOptions).toEqual({
       openaiCompatible: { chat_template_kwargs: { enable_thinking: false } },
