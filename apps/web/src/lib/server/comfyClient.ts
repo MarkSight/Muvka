@@ -297,7 +297,15 @@ async function runComfyJobInternal(
     throw new Error("Stored ComfyUI workflow is not valid JSON");
   }
   const mapping = analyzeComfyWorkflow(graph);
-  const projectedIntent = mapping.imageSlots
+  // A workflow that names its keyframe inputs keeps first/last-frame roles; one
+  // that exposes only N generic loaders gets them folded into identity refs.
+  // MiniMax H3 names its keyframe edges, so it takes the first branch.
+  const hasFrameSlots =
+    Boolean(mapping.imageSlots) ||
+    (mapping.linkSlots ?? []).some(
+      (slot) => slot.role === "first_frame" || slot.role === "last_frame",
+    );
+  const projectedIntent = hasFrameSlots
     ? intent
     : {
         ...intent,
@@ -309,7 +317,8 @@ async function runComfyJobInternal(
       };
   const projection = project(projectedIntent, inputContractFromComfy(mapping));
   if (!projection.feasible) {
-    const needed = mapping.imagePaths.length;
+    const needed =
+      mapping.imagePaths.length + (mapping.linkSlots ?? []).filter((slot) => slot.required).length;
     const provided = intent.material.filter((m) => m.role === "identity_ref").length;
     if (needed > 0 && projection.gaps.includes("identity_ref")) {
       const plural = needed === 1 ? "" : "s";
@@ -322,11 +331,53 @@ async function runComfyJobInternal(
     throw new Error(`This workflow still needs ${projection.gaps.join(", ")}.`);
   }
 
+  // ── MiniMax H3 edge inputs ───────────────────────────────────────────────
+  // H3 takes reference images/clips/soundtracks as graph EDGES, so each
+  // uploaded file is attached to one named slot rather than filling a list.
+  const h3Slots = mapping.linkSlots ?? [];
+  const fieldsFor = (predicate: (role: string, kind: string) => boolean): string[] =>
+    h3Slots.filter((slot) => predicate(slot.role, slot.kind)).map((slot) => slot.field);
+  const refImageFields = fieldsFor((role, kind) => role === "identity_ref" && kind === "image");
+  const motionFields = fieldsFor((role) => role === "motion_video");
+  const h3AudioFields = fieldsFor((_role, kind) => kind === "audio");
+  const frameFields = fieldsFor((role) => role === "first_frame" || role === "last_frame");
+
+  const linkValues: Record<string, string[]> = {};
+  /** Upload the i-th item of `values` into the i-th slot of `fields`. */
+  const fillLinkSlots = async (fields: string[], values: string[]): Promise<void> => {
+    for (let i = 0; i < fields.length; i += 1) {
+      const field = fields[i];
+      const path = values[i];
+      if (!field || !path) continue;
+      linkValues[field] = [await uploadImage(baseUrl, path, signal)];
+      throwIfAborted(signal);
+    }
+  };
+
+  if (h3Slots.length > 0) {
+    // Identity references first, then style references — both live in the same
+    // ref_image_N slots, capped by how many the model actually accepts.
+    const images = (projection.payload.images as string[] | undefined) ?? [];
+    const styleImages = (projection.payload.style_images as string[] | undefined) ?? [];
+    await fillLinkSlots(refImageFields, [...images, ...styleImages]);
+    await fillLinkSlots(
+      motionFields,
+      (projection.payload.motion_videos as string[] | undefined) ?? [],
+    );
+    await fillLinkSlots(h3AudioFields, (projection.payload.audio as string[] | undefined) ?? []);
+    for (const field of frameFields) {
+      const value = projection.payload[field];
+      if (typeof value === "string" && value) await fillLinkSlots([field], [value]);
+    }
+  }
+
   const localImages = mapping.imageSlots
     ? mapping.imageSlots
         .map((slot) => projection.payload[slot.field])
         .filter((value): value is string => typeof value === "string" && value.length > 0)
-    : ((projection.payload.images as string[] | undefined) ?? []);
+    : refImageFields.length > 0 && mapping.imagePaths.length === 0
+      ? []
+      : ((projection.payload.images as string[] | undefined) ?? []);
   const imageNames: string[] = [];
   for (const path of localImages) {
     imageNames.push(await uploadImage(baseUrl, path, signal));
@@ -335,8 +386,15 @@ async function runComfyJobInternal(
 
   // Audio-driven (lipsync) clips, when the workflow declares a LoadAudio input
   // and the request actually supplies one. ComfyUI stores all uploads in its
-  // input/ dir, so the image-upload transport serves audio too.
-  const localAudio = (projection.payload.audio as string[] | undefined) ?? [];
+  // input/ dir, so the image-upload transport serves audio too. On an H3 graph
+  // `audio` already means the omni-reference soundtrack, so the classic slot
+  // (renamed to avoid the clash) is the one used here.
+  const localAudio =
+    h3AudioFields.length > 0
+      ? []
+      : ((projection.payload.audio as string[] | undefined) ??
+        (projection.payload.driving_audio as string[] | undefined) ??
+        []);
   const audioNames: string[] = [];
   for (const path of localAudio) {
     audioNames.push(await uploadImage(baseUrl, path, signal));
@@ -352,6 +410,7 @@ async function runComfyJobInternal(
     negativePrompt: String(projection.payload.negative ?? ""),
     imageNames,
     audioNames,
+    ...(Object.keys(linkValues).length > 0 ? { linkValues } : {}),
     width,
     height,
     durationSec:

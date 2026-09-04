@@ -2,11 +2,15 @@ import { type GenerationIntent, GenerationIntentSchema } from "@markartland/shar
 import { describe, expect, it } from "vitest";
 import {
   type ComfyGraph,
+  H3_FRAME_GRID,
+  H3_MAX_PIXELS,
   analyzeComfyWorkflow,
   applyWorkflowInputs,
   comfyViewUrl,
   extractComfyOutput,
+  fitDimensions,
   framesForDuration,
+  framesForGrid,
   inputContractFromComfy,
   parseLtxTierConfigRows,
   serializeLtxTierConfigRows,
@@ -617,5 +621,321 @@ describe("extractComfyOutput + comfyViewUrl — read the result file", () => {
 
   it("returns undefined while still running (no outputs yet)", () => {
     expect(extractComfyOutput({ "prompt-1": { status: {} } }, "prompt-1", "110")).toBeUndefined();
+  });
+});
+
+/* ── MiniMax H3 ─────────────────────────────────────────────────────────────
+ * H3 differs from every workflow the detector was built for: the conditioning
+ * node owns the prompt and the frame count, reference inputs are graph EDGES
+ * typed IMAGE/AUDIO (not filename widgets), length snaps to a 17n+5 grid, and
+ * the model renders native audio. Fixtures mirror exported API-format graphs.
+ */
+
+/** ComfyUI expands an Autogrow input to `ref_images.ref_image_0` … `_8`. */
+const h3Ref2VGraph: ComfyGraph = {
+  "1": {
+    class_type: "UNETLoader",
+    inputs: {
+      unet_name: "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+      weight_dtype: "default",
+    },
+  },
+  "2": {
+    class_type: "CLIPLoader",
+    inputs: { clip_name: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", type: "minimax" },
+  },
+  "3": { class_type: "VAELoader", inputs: { vae_name: "minimax_h3_video_vae_fp16.safetensors" } },
+  "4": { class_type: "VAELoader", inputs: { vae_name: "minimax_h3_audio_vae_fp32.safetensors" } },
+  "5": { class_type: "LoadImage", inputs: { image: "red_superboy_on_city_roof.png" } },
+  "6": { class_type: "LoadImage", inputs: { image: "mecha_dragon_lightning.png" } },
+  "7": { class_type: "PrimitiveFloat", inputs: { value: 5 }, _meta: { title: "Float (Duration)" } },
+  "8": {
+    class_type: "ComfyMathExpression",
+    inputs: {
+      expression: "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17",
+      "values.a": ["7", 0],
+    },
+  },
+  "9": {
+    class_type: "MiniMaxH3ReferenceToVideo",
+    inputs: {
+      clip: ["2", 0],
+      vae: ["3", 0],
+      audio_vae: ["4", 0],
+      "ref_images.ref_image_0": ["5", 0],
+      "ref_images.ref_image_1": ["6", 0],
+      prompt: "old prompt",
+      width: 1344,
+      height: 768,
+      length: ["8", 0],
+      ref_image_size: "match",
+    },
+  },
+  "10": { class_type: "RandomNoise", inputs: { noise_seed: 42 } },
+  "11": { class_type: "BasicGuider", inputs: { model: ["1", 0], conditioning: ["9", 0] } },
+  "12": {
+    class_type: "BasicScheduler",
+    inputs: { model: ["1", 0], scheduler: "simple", steps: 20, denoise: 1 },
+  },
+  "13": { class_type: "KSamplerSelect", inputs: { sampler_name: "res_multistep" } },
+  "14": {
+    class_type: "SamplerCustomAdvanced",
+    inputs: {
+      noise: ["10", 0],
+      guider: ["11", 0],
+      sampler: ["13", 0],
+      sigmas: ["12", 0],
+      latent_image: ["9", 1],
+    },
+  },
+  "15": { class_type: "VAEDecode", inputs: { samples: ["14", 0], vae: ["3", 0] } },
+  "16": { class_type: "VAEDecodeAudio", inputs: { samples: ["14", 1], vae: ["4", 0] } },
+  "17": { class_type: "CreateVideo", inputs: { images: ["15", 0], audio: ["16", 0], fps: 24 } },
+  "18": { class_type: "SaveVideo", inputs: { video: ["17", 0], filename_prefix: "H3" } },
+};
+
+const h3Fl2VGraph: ComfyGraph = {
+  "1": {
+    class_type: "CLIPLoader",
+    inputs: { clip_name: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", type: "minimax" },
+  },
+  "2": { class_type: "VAELoader", inputs: { vae_name: "minimax_h3_video_vae_fp16.safetensors" } },
+  "3": { class_type: "VAELoader", inputs: { vae_name: "minimax_h3_audio_vae_fp32.safetensors" } },
+  "4": { class_type: "LoadImage", inputs: { image: "start.png" } },
+  "5": { class_type: "LoadImage", inputs: { image: "end.png" } },
+  "6": {
+    class_type: "MiniMaxH3ImageToVideo",
+    inputs: {
+      clip: ["1", 0],
+      vae: ["3", 0],
+      prompt: "old prompt",
+      width: 1344,
+      height: 768,
+      length: 124,
+      first_frame: ["4", 0],
+      last_frame: ["5", 0],
+    },
+  },
+  "7": { class_type: "RandomNoise", inputs: { noise_seed: 1 } },
+  "8": { class_type: "BasicGuider", inputs: { model: ["1", 0], conditioning: ["6", 0] } },
+  "9": {
+    class_type: "SamplerCustomAdvanced",
+    inputs: {
+      noise: ["7", 0],
+      guider: ["8", 0],
+      sampler: ["7", 0],
+      sigmas: ["8", 0],
+      latent_image: ["6", 1],
+    },
+  },
+  "10": { class_type: "VAEDecode", inputs: { samples: ["9", 0], vae: ["2", 0] } },
+  "11": { class_type: "VAEDecodeAudio", inputs: { samples: ["9", 1], vae: ["3", 0] } },
+  "12": { class_type: "CreateVideo", inputs: { images: ["10", 0], audio: ["11", 0], fps: 24 } },
+  "13": { class_type: "SaveVideo", inputs: { video: ["12", 0], filename_prefix: "H3" } },
+};
+
+describe("MiniMax H3 — frame grid and pixel ceiling", () => {
+  it("snaps seconds onto H3's 17n+5 latent grid", () => {
+    expect(framesForGrid(5, 24, H3_FRAME_GRID)).toBe(124); // 5s ≈ 120 → 124
+    expect(framesForGrid(10, 24, H3_FRAME_GRID)).toBe(243); // 240 → 243
+    expect(framesForGrid(15, 24, H3_FRAME_GRID)).toBe(362); // 360 → 362
+  });
+
+  it("clamps into the trained range instead of extrapolating", () => {
+    expect(framesForGrid(2, 24, H3_FRAME_GRID)).toBe(124);
+    expect(framesForGrid(60, 24, H3_FRAME_GRID)).toBe(362);
+  });
+
+  it("keeps the legacy 4n+1 behaviour when a workflow declares no grid", () => {
+    expect(framesForGrid(5, 24, undefined)).toBe(framesForDuration(5, 24));
+    expect(framesForGrid(5, 24, undefined)).toBe(121);
+  });
+
+  it("snaps to a 32px grid and shrinks to fit H3's trained pixel area", () => {
+    const fit = fitDimensions(1920, 1080, 32, H3_MAX_PIXELS);
+    expect(fit.width % 32).toBe(0);
+    expect(fit.height % 32).toBe(0);
+    expect(fit.width * fit.height).toBeLessThanOrEqual(H3_MAX_PIXELS);
+  });
+
+  it("leaves an in-range size untouched", () => {
+    expect(fitDimensions(1344, 768, 32, H3_MAX_PIXELS)).toEqual({ width: 1344, height: 768 });
+  });
+});
+
+describe("MiniMax H3 — detecting an omni-reference (ref2va) graph", () => {
+  const mapping = analyzeComfyWorkflow(h3Ref2VGraph);
+
+  it("takes the prompt from the H3 node, not a CLIPTextEncode", () => {
+    expect(mapping.promptPath).toBe("9.inputs.prompt");
+  });
+
+  it("has no negative input: H3 is CFG-distilled", () => {
+    expect(mapping.negativePromptPath).toBeUndefined();
+  });
+
+  it("owns the frame count and the seconds node behind the math chain", () => {
+    expect(mapping.frameLengthPath).toBe("9.inputs.length");
+    expect(mapping.durationPath).toBe("7.inputs.value");
+    expect(mapping.fps).toBe(24);
+  });
+
+  it("declares H3's frame grid, pixel ceiling and native audio", () => {
+    expect(mapping.frameGrid).toEqual(H3_FRAME_GRID);
+    expect(mapping.dimensionStep).toBe(32);
+    expect(mapping.maxPixels).toBe(H3_MAX_PIXELS);
+    expect(mapping.generatesAudio).toBe(true);
+    expect(mapping.h3Task).toBe("ref2va");
+  });
+
+  it("exposes the model's full reference capacity as edge slots", () => {
+    expect(mapping.linkSlots?.length).toBe(9);
+    expect(mapping.linkSlots?.every((slot) => slot.role === "identity_ref")).toBe(true);
+    expect(mapping.linkSlots?.[0]?.path).toBe("9.inputs.ref_images.ref_image_0");
+    expect(mapping.linkSlots?.[8]?.path).toBe("9.inputs.ref_images.ref_image_8");
+  });
+
+  it("reuses the loader the workflow already wires", () => {
+    expect(mapping.linkSlots?.[0]?.loader).toEqual({ nodeId: "5", widgetKey: "image" });
+    expect(mapping.linkSlots?.[1]?.loader).toEqual({ nodeId: "6", widgetKey: "image" });
+    expect(mapping.linkSlots?.[2]?.loader).toBeUndefined();
+  });
+
+  it("does not bill H3's own loaders as generic reference images", () => {
+    expect(mapping.imagePaths).toEqual([]);
+    expect(mapping.outputNodeId).toBe("18");
+  });
+
+  it("contracts every reference slot as optional, plus native audio", () => {
+    const contract = inputContractFromComfy(mapping);
+    const images = contract.slots.find((slot) => slot.field === "images");
+    expect(images).toMatchObject({ role: "identity_ref", min: 0, max: 9, required: false });
+    expect(contract.slots.find((slot) => slot.field === "style_images")?.max).toBe(9);
+    expect(contract.audio).toBe(true);
+    expect(contract.scalarFields.negative).toBe("");
+    expect(
+      GenerationIntentSchema.parse({ modality: "video", content: { text: "x" } }),
+    ).toBeTruthy();
+  });
+
+  it("projects several references without inventing any", () => {
+    const contract = inputContractFromComfy(mapping);
+    const intent = GenerationIntentSchema.parse({
+      modality: "video",
+      content: { text: "a hero shot" },
+      material: [
+        { role: "identity_ref", value: "/tmp/a.png" },
+        { role: "identity_ref", value: "/tmp/b.png" },
+      ],
+    });
+    const projection = project(intent, contract);
+    expect(projection.feasible).toBe(true);
+    expect(projection.payload.images).toEqual(["/tmp/a.png", "/tmp/b.png"]);
+    expect(projection.payload.generate_audio).toBe(true);
+  });
+});
+
+describe("MiniMax H3 — injecting into an omni-reference graph", () => {
+  const mapping = analyzeComfyWorkflow(h3Ref2VGraph);
+
+  it("writes prompt, frame count, size and seed onto the H3 node", () => {
+    const submitted = applyWorkflowInputs(h3Ref2VGraph, mapping, {
+      prompt: "a hero shot",
+      durationSec: 10,
+      width: 1920,
+      height: 1080,
+      seed: 7,
+      linkValues: {
+        "ref_images.ref_image_0": ["hero.png"],
+        "ref_images.ref_image_1": ["mecha.png"],
+      },
+    });
+    const node = submitted["9"];
+    expect(node?.inputs.prompt).toBe("a hero shot");
+    expect(node?.inputs.length).toBe(243); // 10s at 24fps → 17n+5
+    expect(node?.inputs.width).toBe(1344);
+    expect(node?.inputs.height).toBe(736);
+    expect(submitted["10"]?.inputs.noise_seed).toBe(7);
+  });
+
+  it("fills wired slots in place and grafts a loader for the rest", () => {
+    const submitted = applyWorkflowInputs(h3Ref2VGraph, mapping, {
+      linkValues: {
+        "ref_images.ref_image_0": ["hero.png"],
+        "ref_images.ref_image_1": ["mecha.png"],
+        "ref_images.ref_image_2": ["third.png"],
+      },
+    });
+    expect(submitted["5"]?.inputs.image).toBe("hero.png");
+    expect(submitted["6"]?.inputs.image).toBe("mecha.png");
+    const grafted = submitted["9"]?.inputs["ref_images.ref_image_2"];
+    expect(grafted).toEqual(["19", 0]);
+    expect(submitted["19"]?.class_type).toBe("LoadImage");
+    expect(submitted["19"]?.inputs.image).toBe("third.png");
+  });
+
+  it("severs unfilled slots so a template's demo images can never leak in", () => {
+    const submitted = applyWorkflowInputs(h3Ref2VGraph, mapping, { prompt: "t2v only" });
+    const inputs = submitted["9"]?.inputs ?? {};
+    expect(inputs).not.toHaveProperty("ref_images.ref_image_0");
+    expect(inputs).not.toHaveProperty("ref_images.ref_image_1");
+    expect(submitted["5"]).toBeUndefined();
+    expect(submitted["6"]).toBeUndefined();
+    expect(submitted["9"]?.inputs.prompt).toBe("t2v only");
+  });
+
+  it("drops the seconds→frames chain it has bypassed", () => {
+    const submitted = applyWorkflowInputs(h3Ref2VGraph, mapping, { durationSec: 5 });
+    expect(submitted["9"]?.inputs.length).toBe(124);
+    expect(submitted["8"]).toBeUndefined();
+    expect(submitted["7"]).toBeUndefined();
+  });
+});
+
+describe("MiniMax H3 — keyframe (fl2va) graphs", () => {
+  const mapping = analyzeComfyWorkflow(h3Fl2VGraph);
+
+  it("detects first/last frame edges", () => {
+    expect(mapping.h3Task).toBe("fl2va");
+    expect(mapping.linkSlots?.map((slot) => slot.role)).toEqual(["first_frame", "last_frame"]);
+    expect(mapping.imagePaths).toEqual([]);
+  });
+
+  it("contracts both keyframes as optional single slots", () => {
+    const contract = inputContractFromComfy(mapping);
+    expect(contract.slots.find((slot) => slot.field === "first_frame")).toMatchObject({
+      role: "first_frame",
+      min: 0,
+      max: 1,
+      required: false,
+    });
+    expect(contract.slots.find((slot) => slot.field === "last_frame")?.max).toBe(1);
+  });
+
+  it("keeps a half-filled keyframe pair valid by severing the missing side", () => {
+    const submitted = applyWorkflowInputs(h3Fl2VGraph, mapping, {
+      linkValues: { first_frame: ["start_only.png"] },
+    });
+    expect(submitted["6"]?.inputs.first_frame).toEqual(["4", 0]);
+    expect(submitted["4"]?.inputs.image).toBe("start_only.png");
+    expect(submitted["6"]?.inputs).not.toHaveProperty("last_frame");
+    expect(submitted["5"]).toBeUndefined();
+  });
+
+  it("upgrades a text-to-video graph when a first frame is supplied", () => {
+    const t2v: ComfyGraph = structuredClone(h3Fl2VGraph);
+    const node = t2v["6"];
+    if (node) {
+      delete node.inputs.first_frame;
+      delete node.inputs.last_frame;
+    }
+    const t2vMapping = analyzeComfyWorkflow(t2v);
+    expect(t2vMapping.linkSlots?.length).toBe(2);
+    const submitted = applyWorkflowInputs(t2v, t2vMapping, {
+      linkValues: { first_frame: ["keyframe.png"] },
+    });
+    expect(submitted["6"]?.inputs.first_frame).toEqual(["14", 0]);
+    expect(submitted["14"]?.class_type).toBe("LoadImage");
+    expect(submitted["14"]?.inputs.image).toBe("keyframe.png");
   });
 });

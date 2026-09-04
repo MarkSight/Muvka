@@ -68,6 +68,24 @@ export interface ComfyWorkflowMapping {
   outputNodeId?: string;
   /** present when the graph degrades to 0..N images via a ReferenceLatent ladder */
   referenceChain?: ComfyReferenceChain;
+  /**
+   * MiniMax H3 keyframe / omni-reference inputs. These are graph EDGES, so the
+   * engine wires a loader node to them instead of writing a filename widget.
+   */
+  linkSlots?: ComfyLinkSlot[];
+  /**
+   * The lattice `frameLengthPath` snaps to. Defaults to the legacy 4n+1 video
+   * latent grid; MiniMax H3 uses 17n+5.
+   */
+  frameGrid?: ComfyFrameGrid;
+  /** width/height snap grid, when the model enforces one (H3: 32). */
+  dimensionStep?: number;
+  /** hard pixel-area ceiling; larger requests are scaled down (H3: 768×1344). */
+  maxPixels?: number;
+  /** the workflow renders its own soundtrack (H3 emits native stereo audio). */
+  generatesAudio?: boolean;
+  /** the H3 task family, when the graph contains an H3 conditioning node. */
+  h3Task?: "fl2va" | "ref2va";
 }
 
 export interface ComfyImageSlot {
@@ -76,6 +94,89 @@ export interface ComfyImageSlot {
   role: "first_frame" | "last_frame" | "identity_ref";
   required: boolean;
 }
+
+/* ── MiniMax H3 ────────────────────────────────────────────────────────────
+ * H3 is an omni-modal video model whose ComfyUI nodes take IMAGE/AUDIO inputs
+ * as graph EDGES (not filename widgets) and express clip length as a frame
+ * count on a 17k+5 grid. That is a different injection shape from the
+ * LoadImage + CLIPTextEncode + INTConstant workflows the detector was built
+ * for, so it gets its own slot type and its own duration/resolution grid.
+ */
+
+export const H3_IMAGE_TO_VIDEO = "MiniMaxH3ImageToVideo";
+export const H3_REFERENCE_TO_VIDEO = "MiniMaxH3ReferenceToVideo";
+export const H3_EMPTY_LATENT = "EmptyMiniMaxH3LatentAV";
+export const H3_ADD_GUIDE = "MiniMaxH3AddGuide";
+
+/**
+ * H3's latent length is a frame count on a 17k+5 grid at 24 fps: 5, 22, 39 …
+ * (124 ≈ 5s, 362 ≈ 15s is the trained range — outside it the model is
+ * untested, so requests are clamped into it rather than extrapolated).
+ */
+export const H3_FRAME_GRID = { step: 17, offset: 5, min: 124, max: 362 };
+/** 768 × 1344: the model's trained pixel area. Larger requests are scaled down. */
+export const H3_MAX_PIXELS = 768 * 1344;
+/** width/height must land on this grid. */
+export const H3_DIMENSION_STEP = 32;
+/** H3 renders native stereo audio, always. */
+export const H3_FPS = 24;
+
+/** A ComfyUI IMAGE/AUDIO input is a graph edge, so we must point it at a loader. */
+export interface ComfyLinkSlot {
+  /** node input path, e.g. "136.inputs.ref_images.ref_image_0" */
+  path: string;
+  /** payload field the projector fills */
+  field: string;
+  role: "first_frame" | "last_frame" | "identity_ref" | "motion_video" | "audio_follow";
+  required: boolean;
+  /** "audio" slots are wired to a LoadAudio node; the rest to LoadImage */
+  kind: "image" | "audio";
+  /** the loader node already feeding this input, when the graph wires one */
+  loader?: { nodeId: string; widgetKey: string };
+}
+
+/** The lattice a workflow's frame-count input snaps to (default: legacy 4n+1). */
+export interface ComfyFrameGrid {
+  step: number;
+  offset: number;
+  min: number;
+  max: number;
+}
+
+/**
+ * One autogrow reference group on `MiniMaxH3ReferenceToVideo`. ComfyUI expands
+ * an `Autogrow` input into dotted ids: `<group>.<prefix><index>`, zero-based
+ * (ref_images.ref_image_0 … ref_image_8). Every group is optional (min 0), so
+ * the graph must tolerate any subset being connected.
+ */
+const H3_AUTOGROW_GROUPS = [
+  {
+    re: /^(?:ref_images\.)?ref_image_(\d+)$/,
+    role: "identity_ref",
+    kind: "image",
+    max: 9,
+  },
+  {
+    re: /^(?:ref_videos\.)?ref_video_(\d+)$/,
+    role: "motion_video",
+    kind: "image",
+    max: 3,
+  },
+  {
+    re: /^(?:ref_audios\.)?ref_audio_(\d+)$/,
+    role: "audio_follow",
+    kind: "audio",
+    max: 3,
+  },
+] as const;
+
+/** Classes that turn a seconds value into a frame count inside the graph. */
+const SEC_TO_FRAME_CLASSES = new Set([
+  "ComfyMathExpression",
+  "MathExpression",
+  "SimpleMath+",
+  "SimpleMath",
+]);
 
 const NEGATIVE_RE = /neg|负/i;
 const SECONDS_RE = /秒|second|duration/i;
@@ -117,11 +218,66 @@ function constValue(node: ComfyNode): number | undefined {
  * A non-positive, fractional, or non-finite step is invalid and falls back to
  * the legacy step so callers cannot emit a malformed latent length.
  */
-export function framesForDuration(seconds: number, fps: number, step = 4): number {
+export function framesForDuration(seconds: number, fps: number, step = 4, offset = 1): number {
   const safeStep = Number.isInteger(step) && step > 0 ? step : 4;
+  const safeOffset = Number.isInteger(offset) ? offset : 1;
   const raw = Math.round(Math.max(0, seconds) * (fps > 0 ? fps : DEFAULT_FPS));
-  const snapped = Math.round((raw - 1) / safeStep) * safeStep + 1;
+  const snapped = Math.round((raw - safeOffset) / safeStep) * safeStep + safeOffset;
   return Math.max(1, snapped);
+}
+
+/** The legacy 4n+1 video-latent grid, used when a workflow declares none. */
+const LEGACY_FRAME_GRID: ComfyFrameGrid = {
+  step: 4,
+  offset: 1,
+  min: 1,
+  max: Number.MAX_SAFE_INTEGER,
+};
+
+/**
+ * Snap a duration to a workflow's frame grid, then clamp into its valid span.
+ * MiniMax H3 uses 17n+5 and is only trained on ~124–362 frames, so a 3s
+ * request becomes the shortest trained clip rather than an untested extrapolation.
+ */
+export function framesForGrid(seconds: number, fps: number, grid?: ComfyFrameGrid): number {
+  const g =
+    grid && Number.isInteger(grid.step) && grid.step > 0
+      ? { ...LEGACY_FRAME_GRID, ...grid }
+      : LEGACY_FRAME_GRID;
+  const raw = Math.round(Math.max(0, seconds) * (fps > 0 ? fps : DEFAULT_FPS));
+  const snapped = Math.round((raw - g.offset) / g.step) * g.step + g.offset;
+  return Math.min(g.max, Math.max(g.min, snapped));
+}
+
+/**
+ * Snap a pixel size onto the model's grid and scale it down to fit its area
+ * ceiling. H3 is trained at 768×1344 = 1,032,192 px; asking for more produces
+ * an out-of-distribution latent, so we preserve the aspect ratio and shrink.
+ */
+export function fitDimensions(
+  width: number,
+  height: number,
+  step?: number,
+  maxPixels?: number,
+): { width: number; height: number } {
+  const grid = step && Number.isInteger(step) && step > 0 ? step : 1;
+  let w = Math.max(grid, Math.round(width / grid) * grid);
+  let h = Math.max(grid, Math.round(height / grid) * grid);
+  const cap = maxPixels && maxPixels > 0 ? maxPixels : Number.POSITIVE_INFINITY;
+  if (w * h > cap) {
+    const scale = Math.sqrt(cap / (w * h));
+    w = Math.max(grid, Math.floor((w * scale) / grid) * grid);
+    h = Math.max(grid, Math.floor((h * scale) / grid) * grid);
+  }
+  if (w * h > cap) {
+    // A degenerate grid (e.g. 32 with a tiny cap) can still overflow; fall back
+    // to the largest grid-aligned size that fits by shrinking the long edge.
+    while (w * h > cap && (w > grid || h > grid)) {
+      if (w >= h) w -= grid;
+      else h -= grid;
+    }
+  }
+  return { width: w, height: h };
 }
 
 export type LtxTierId = "preview" | "master" | "vertical";
@@ -279,22 +435,222 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
   // use the LTX whitelist path after the complete graph has been inspected.
   if (!durationPath) durationPath = ltxDurationFallbackPath;
 
-  const imageSlots = detectFrameImageSlots(graph, imagePaths);
+  // MiniMax H3 takes over the graph: its own conditioning node owns the prompt,
+  // the frame count, and the pixel size, and its reference inputs are edges.
+  const h3NodeId = ids.find((id) => {
+    const cls = graph[id]?.class_type ?? "";
+    return cls === H3_IMAGE_TO_VIDEO || cls === H3_REFERENCE_TO_VIDEO;
+  });
+  const h3 = h3NodeId ? detectMiniMaxH3(graph, h3NodeId) : undefined;
+
+  if (h3) {
+    // The H3 node's own length is authoritative — a workflow may feed it
+    // through a seconds→frames math chain, which we deliberately bypass.
+    if (h3.lengthPath) frameLengthPath = h3.lengthPath;
+    if (!durationPath) {
+      durationPath = secondsPathForFrameChain(graph, h3.nodeId);
+    }
+    if (h3.widthPath && h3.heightPath) {
+      dimensionPaths.unshift({ width: h3.widthPath, height: h3.heightPath });
+    }
+    if (fps === undefined) fps = H3_FPS;
+    sawVideoOutput = true;
+  }
+
+  // Loaders that feed H3 edges are NOT generic reference slots: billing them as
+  // identity_ref would make the template's own sample images mandatory.
+  const h3LoaderIds = new Set(h3?.slots.map((slot) => slot.loader?.nodeId ?? "") ?? []);
+  if (h3) {
+    for (const id of ids) {
+      if (graph[id]?.class_type !== H3_ADD_GUIDE) continue;
+      for (const key of ["image", "audio"]) {
+        const loader = loaderForInput(graph, id, key, key === "audio" ? "audio" : "image");
+        if (loader) h3LoaderIds.add(loader.nodeId);
+      }
+    }
+  }
+  const genericImagePaths = h3
+    ? imagePaths.filter((p) => !h3LoaderIds.has(p.split(".")[0] ?? ""))
+    : imagePaths;
+  const genericAudioPaths = h3
+    ? audioPaths.filter((p) => !h3LoaderIds.has(p.split(".")[0] ?? ""))
+    : audioPaths;
+
+  const imageSlots = detectFrameImageSlots(graph, genericImagePaths);
   return {
     kind: sawVideoOutput ? "video" : "image",
-    imagePaths,
+    imagePaths: genericImagePaths,
     ...(imageSlots ? { imageSlots } : {}),
-    audioPaths,
-    promptPath: clipPositive[0],
-    negativePromptPath: clipNegative[0],
+    audioPaths: genericAudioPaths,
+    promptPath: h3?.promptPath ?? clipPositive[0],
+    // H3 is CFG-distilled: it has no negative conditioning input to fill.
+    negativePromptPath: h3 ? undefined : clipNegative[0],
     durationPath,
     frameLengthPath,
     ...(fps !== undefined ? { fps } : {}),
     dimensionPaths,
     seedPaths,
     outputNodeId,
-    referenceChain: detectReferenceChain(graph, imagePaths.length),
+    referenceChain: detectReferenceChain(graph, genericImagePaths.length),
+    ...(h3
+      ? {
+          linkSlots: h3.slots,
+          frameGrid: H3_FRAME_GRID,
+          dimensionStep: H3_DIMENSION_STEP,
+          maxPixels: H3_MAX_PIXELS,
+          generatesAudio: true,
+          h3Task: h3.task,
+        }
+      : {}),
   };
+}
+
+/**
+ * MiniMax H3 reference/keyframe inputs are typed IMAGE/AUDIO, so a value is a
+ * graph EDGE, never a filename. Resolve the loader node already wired to an
+ * input (LoadImage for frames, LoadAudio/VHS_LoadVideo for sound/clips) so the
+ * engine can reuse it instead of grafting a duplicate.
+ */
+function loaderForInput(
+  graph: ComfyGraph,
+  nodeId: string,
+  inputKey: string,
+  kind: "image" | "audio",
+): { nodeId: string; widgetKey: string } | undefined {
+  const start = linkTarget(graph[nodeId]?.inputs[inputKey]);
+  if (!start) return undefined;
+  const wanted = kind === "audio" ? /^LoadAudio/i : /^LoadImage$/i;
+  const widgetKey = kind === "audio" ? "audio" : "image";
+  const seen = new Set<string>();
+  const stack = [start];
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (!id || seen.has(id) || !graph[id]) continue;
+    seen.add(id);
+    if (wanted.test(graph[id]?.class_type ?? "")) return { nodeId: id, widgetKey };
+    for (const v of Object.values(graph[id]?.inputs ?? {})) {
+      const t = linkTarget(v);
+      if (t) stack.push(t);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Build one edge slot, attaching the loader the graph already wires to it (so
+ * the engine reuses that node rather than grafting a duplicate).
+ */
+function linkSlot(
+  graph: ComfyGraph,
+  base: Omit<ComfyLinkSlot, "required" | "loader">,
+): ComfyLinkSlot {
+  const inputKey = base.path.split(".inputs.")[1] ?? "";
+  const nodeId = base.path.split(".")[0] ?? "";
+  const loader = inputKey ? loaderForInput(graph, nodeId, inputKey, base.kind) : undefined;
+  return { ...base, required: false, ...(loader ? { loader } : {}) };
+}
+
+interface H3Detection {
+  nodeId: string;
+  task: "fl2va" | "ref2va";
+  promptPath?: string;
+  widthPath?: string;
+  heightPath?: string;
+  lengthPath?: string;
+  slots: ComfyLinkSlot[];
+}
+
+/**
+ * Read one MiniMax H3 conditioning node: prompt widget, frame count, pixel
+ * size, and every keyframe/reference edge it accepts. Reference groups are
+ * ComfyUI `Autogrow` inputs, expanded to `<group>.<prefix><index>`; we expose
+ * the model's full documented capacity (9 images / 3 clips / 3 audio) because
+ * every entry is optional and the engine only ever fills what was supplied.
+ */
+function detectMiniMaxH3(graph: ComfyGraph, nodeId: string): H3Detection {
+  const node = graph[nodeId];
+  const inputs = node?.inputs ?? {};
+  const task = node?.class_type === H3_REFERENCE_TO_VIDEO ? "ref2va" : "fl2va";
+  const slots: ComfyLinkSlot[] = [];
+
+  if (task === "fl2va") {
+    // first_frame / last_frame are optional inputs, so they only appear in an
+    // API-format export when the author connected them. We expose both
+    // regardless: an I2V request upgrades a T2V graph, and an unfilled slot is
+    // simply left out of the submitted graph.
+    for (const [key, role] of [
+      ["first_frame", "first_frame"],
+      ["last_frame", "last_frame"],
+    ] as const) {
+      slots.push(
+        linkSlot(graph, { path: `${nodeId}.inputs.${key}`, field: key, role, kind: "image" }),
+      );
+    }
+  } else {
+    for (const g of H3_AUTOGROW_GROUPS) {
+      // Discover the key shape from what the export actually contains
+      // ("ref_images.ref_image_0", or a flattened "ref_image_0"), then expose
+      // the model's full capacity using that same shape.
+      const sample = Object.keys(inputs).find((key) => g.re.test(key));
+      if (!sample) continue;
+      const prefix = sample.replace(/\d+$/, "");
+      for (let i = 0; i < g.max; i += 1) {
+        const key = `${prefix}${i}`;
+        slots.push(
+          linkSlot(graph, {
+            path: `${nodeId}.inputs.${key}`,
+            field: key,
+            role: g.role,
+            kind: g.kind,
+          }),
+        );
+      }
+    }
+  }
+
+  // A widget the author left inline is written in place; a widget fed by a
+  // primitive node is written at the SOURCE so the rest of the graph (preview
+  // notes, downstream switch nodes) stays consistent. Either way the value
+  // lands on the H3 node, because these inputs accept literals as well as links.
+  const isOfKind = (value: unknown, kind: "string" | "number"): boolean =>
+    kind === "string" ? typeof value === "string" : typeof value === "number";
+  const scalarPath = (key: "prompt" | "width" | "height", kind: "string" | "number") => {
+    if (!(key in inputs)) return undefined;
+    const raw = inputs[key];
+    if (isOfKind(raw, kind)) return `${nodeId}.inputs.${key}`;
+    const up = linkTarget(raw);
+    if (up && isOfKind(graph[up]?.inputs?.value, kind)) return `${up}.inputs.value`;
+    return `${nodeId}.inputs.${key}`;
+  };
+
+  return {
+    nodeId,
+    task,
+    ...{ promptPath: scalarPath("prompt", "string") },
+    ...{ widthPath: scalarPath("width", "number") },
+    ...{ heightPath: scalarPath("height", "number") },
+    ...("length" in inputs ? { lengthPath: `${nodeId}.inputs.length` } : {}),
+    slots,
+  };
+}
+
+/**
+ * The seconds node behind a seconds→frames math chain, when the H3 `length`
+ * input is fed by one. Writing seconds there keeps the graph's own arithmetic
+ * consistent even though the engine also writes the snapped frame count.
+ */
+function secondsPathForFrameChain(graph: ComfyGraph, nodeId: string): string | undefined {
+  const target = linkTarget(graph[nodeId]?.inputs.length);
+  if (!target) return undefined;
+  if (!SEC_TO_FRAME_CLASSES.has(graph[target]?.class_type ?? "")) return undefined;
+  for (const [key, value] of Object.entries(graph[target]?.inputs ?? {})) {
+    if (typeof value === "number" && value > 0 && value <= 60) {
+      return `${target}.inputs.${key}`;
+    }
+    const up = linkTarget(value);
+    if (up && typeof graph[up]?.inputs?.value === "number") return `${up}.inputs.value`;
+  }
+  return undefined;
 }
 
 const FIRST_FRAME_TITLE_RE = /first|start|begin|首帧|起始/i;
@@ -449,12 +805,94 @@ export function inputContractFromComfy(mapping: ComfyWorkflowMapping): InputCont
   const capacity = mapping.imagePaths.length;
   const adaptable = mapping.referenceChain !== undefined;
   const audioCapacity = mapping.audioPaths.length;
+  const linkSlots = mapping.linkSlots ?? [];
+  /** physical slots of a given (role, kind) on the H3 node */
+  const countOf = (role: string, kind?: string): number =>
+    linkSlots.filter((s) => s.role === role && (kind === undefined || s.kind === kind)).length;
+  // H3 ref images accept identity AND style material — both land in the same
+  // ref_image_N slots, appended in that order and capped by the real capacity.
+  const refImageCapacity = countOf("identity_ref", "image");
+  const motionCapacity = countOf("motion_video");
+  const linkAudioCapacity = countOf("audio_follow");
   return InputContractSchema.parse({
     kind: mapping.kind,
+    // H3 renders its own soundtrack in the same forward pass — no separate
+    // audio request, and nothing to toggle.
+    audio: mapping.generatesAudio === true,
     // Expose a negative slot only when the workflow actually has a negative CLIP
     // node, so the projector forwards the suppression prompt to runComfyJob.
     scalarFields: mapping.negativePromptPath ? { negative: "negative" } : {},
     slots: [
+      // ── MiniMax H3 edge inputs ──
+      ...(countOf("first_frame") > 0
+        ? [
+            {
+              role: "first_frame",
+              required: false,
+              min: 0,
+              max: countOf("first_frame"),
+              field: "first_frame",
+              as: "url",
+            },
+          ]
+        : []),
+      ...(countOf("last_frame") > 0
+        ? [
+            {
+              role: "last_frame",
+              required: false,
+              min: 0,
+              max: countOf("last_frame"),
+              field: "last_frame",
+              as: "url",
+            },
+          ]
+        : []),
+      ...(refImageCapacity > 0
+        ? [
+            {
+              role: "identity_ref",
+              required: false,
+              min: 0,
+              max: refImageCapacity,
+              field: "images",
+              as: "url_array",
+            },
+            {
+              role: "style_ref",
+              required: false,
+              min: 0,
+              max: refImageCapacity,
+              field: "style_images",
+              as: "url_array",
+            },
+          ]
+        : []),
+      ...(motionCapacity > 0
+        ? [
+            {
+              role: "motion_video",
+              required: false,
+              min: 0,
+              max: motionCapacity,
+              field: "motion_videos",
+              as: "url_array",
+            },
+          ]
+        : []),
+      ...(linkAudioCapacity > 0
+        ? [
+            {
+              role: "audio_follow",
+              required: false,
+              min: 0,
+              max: linkAudioCapacity,
+              field: "audio",
+              as: "url_array",
+            },
+          ]
+        : []),
+      // ── classic LoadImage / LoadAudio workflows ──
       ...(mapping.imageSlots
         ? mapping.imageSlots.map((slot) => ({
             role: slot.role,
@@ -478,7 +916,8 @@ export function inputContractFromComfy(mapping: ComfyWorkflowMapping): InputCont
           : []),
       // Audio-driven (lipsync) is optional and engine-driven: a clip is sent
       // only when the request actually supplies one, rather than forcing a
-      // fixed on/off.
+      // fixed on/off. On an H3 graph the "audio" field already means the
+      // omni-reference soundtrack, so the classic slot moves aside.
       ...(audioCapacity > 0
         ? [
             {
@@ -486,7 +925,7 @@ export function inputContractFromComfy(mapping: ComfyWorkflowMapping): InputCont
               required: false,
               min: 0,
               max: audioCapacity,
-              field: "audio",
+              field: linkAudioCapacity > 0 ? "driving_audio" : "audio",
               as: "url_array",
             },
           ]
@@ -518,6 +957,12 @@ export interface ComfyInjectValues {
   imageNames?: string[];
   /** uploaded driving-audio filenames for audio-driven (lipsync) workflows */
   audioNames?: string[];
+  /**
+   * Uploaded filenames by MiniMax H3 link-slot field. These are wired to the
+   * graph as EDGES (a loader node is grafted or reused), not written as widget
+   * values. Fields: first_frame, last_frame, ref_images…, ref_audios…
+   */
+  linkValues?: Record<string, string[]>;
   /** clip length in seconds; goes to the 秒数 node and (as frames) the length node */
   durationSec?: number;
   /** output pixel size, computed from the project ratio + resolution */
@@ -539,6 +984,21 @@ export function applyWorkflowInputs(
   if (values.prompt && mapping.promptPath) setByPath(clone, mapping.promptPath, values.prompt);
   if (values.negativePrompt && mapping.negativePromptPath) {
     setByPath(clone, mapping.negativePromptPath, values.negativePrompt);
+  }
+
+  // MiniMax H3 reference/keyframe edges — before the classic path, so an H3
+  // graph never inherits the template's own sample images.
+  const linkValues = values.linkValues ?? {};
+  for (const slot of mapping.linkSlots ?? []) {
+    const supplied = linkValues[slot.field] ?? [];
+    const name = supplied[0];
+    if (!name) {
+      // Sever the slot: a leftover link would inject the workflow author's
+      // demo image/audio into the user's generation.
+      deleteInput(clone, slot.path);
+      continue;
+    }
+    wireLinkSlot(clone, slot, name);
   }
 
   const names = values.imageNames ?? [];
@@ -580,11 +1040,18 @@ export function applyWorkflowInputs(
   }
 
   // Pixel size: overwrite the sample workflow's placeholder width/height with
-  // the project-derived dimensions on every Empty/Latent node.
+  // the project-derived dimensions on every Empty/Latent node, snapped to the
+  // model's grid (H3: 32) and scaled down to fit its trained pixel area.
   if (values.width !== undefined && values.height !== undefined) {
+    const { width, height } = fitDimensions(
+      values.width,
+      values.height,
+      mapping.dimensionStep,
+      mapping.maxPixels,
+    );
     for (const dim of mapping.dimensionPaths) {
-      setByPath(clone, dim.width, values.width);
-      setByPath(clone, dim.height, values.height);
+      setByPath(clone, dim.width, width);
+      setByPath(clone, dim.height, height);
     }
   }
 
@@ -597,7 +1064,7 @@ export function applyWorkflowInputs(
       setByPath(
         clone,
         mapping.frameLengthPath,
-        framesForDuration(values.durationSec, mapping.fps ?? DEFAULT_FPS),
+        framesForGrid(values.durationSec, mapping.fps ?? DEFAULT_FPS, mapping.frameGrid),
       );
     }
   }
@@ -606,8 +1073,98 @@ export function applyWorkflowInputs(
   }
   // Pruning last keeps the sampler (and its seed) but removes the now-orphaned
   // reference groups — the same minimal graph the reference vendor builds.
-  if (chain) pruneUnreachable(clone, mapping.outputNodeId);
+  if (chain || mapping.linkSlots?.length) pruneUnreachable(clone, mapping.outputNodeId);
   return clone;
+}
+
+const VIDEO_FILE_RE = /\.(mp4|mov|webm|mkv|avi|m4v|gif)$/i;
+
+/**
+ * Point one H3 edge input at an uploaded file. Reuses the loader the workflow
+ * already wires when it is the right class; otherwise grafts a fresh
+ * LoadImage/LoadAudio node. Reference-video slots are only filled when the
+ * graph already has a loader that can play a clip — we never guess at a custom
+ * video-loader pack being installed.
+ */
+function wireLinkSlot(clone: ComfyGraph, slot: ComfyLinkSlot, name: string): void {
+  const existing = slot.loader ? clone[slot.loader.nodeId] : undefined;
+  const isVideoFile = VIDEO_FILE_RE.test(name);
+
+  if (isVideoFile) {
+    // VHS_LoadVideo-style nodes expose a `video` widget; anything else can't
+    // take a clip, so leave the slot severed rather than emit a broken graph.
+    if (existing && "video" in (existing.inputs ?? {})) {
+      existing.inputs.video = name;
+      writeInput(clone, slot.path, [slot.loader?.nodeId, 0]);
+    } else {
+      deleteInput(clone, slot.path);
+    }
+    return;
+  }
+
+  const widgetKey = slot.kind === "audio" ? "audio" : "image";
+  const wantedClass = slot.kind === "audio" ? "LoadAudio" : "LoadImage";
+  if (existing && existing.class_type === wantedClass) {
+    existing.inputs[widgetKey] = name;
+    writeInput(clone, slot.path, [slot.loader?.nodeId, 0]);
+    return;
+  }
+  const id = nextNodeId(clone);
+  clone[id] = {
+    class_type: wantedClass,
+    inputs: { [widgetKey]: name },
+    _meta: { title: `MarkArtLand ${slot.role} input` },
+  };
+  writeInput(clone, slot.path, [id, 0]);
+}
+
+/**
+ * Write a node input by path. Everything after `.inputs.` is ONE flat key:
+ * ComfyUI's API format stores MiniMax H3's autogrow references as
+ * `"ref_images.ref_image_0"`, not as a nested object.
+ */
+function writeInput(graph: ComfyGraph, path: string, value: unknown): void {
+  const nodeId = path.slice(0, path.indexOf(".inputs."));
+  const key = path.slice(path.indexOf(".inputs.") + ".inputs.".length);
+  const node = nodeId && key ? graph[nodeId] : undefined;
+  if (!node) return;
+  node.inputs[key] = value;
+}
+
+/** Remove a node input by path (flat key — see {@link writeInput}). */
+function deleteInput(graph: ComfyGraph, path: string): void {
+  const at = path.indexOf(".inputs.");
+  if (at === -1) return;
+  const nodeId = path.slice(0, at);
+  const key = path.slice(at + ".inputs.".length);
+  if (!nodeId || !key) return;
+  const inputs = graph[nodeId]?.inputs;
+  if (inputs) delete inputs[key];
+}
+
+/** A free node id above every id already in the graph. */
+function nextNodeId(graph: ComfyGraph): string {
+  let max = 0;
+  for (const key of Object.keys(graph)) {
+    const n = Number(key);
+    if (Number.isInteger(n) && n > max) max = n;
+  }
+  return String(max + 1);
+}
+
+/** Remove a dotted node-input path ("10.inputs.ref_images.ref_image_0"). */
+function deleteByPath(graph: ComfyGraph, path: string): void {
+  const keys = path.split(".");
+  if (keys.length < 2) return;
+  const last = keys.pop();
+  if (last === undefined) return;
+  let cursor: Record<string, unknown> = graph as unknown as Record<string, unknown>;
+  for (const key of keys) {
+    const next = cursor[key];
+    if (next == null || typeof next !== "object") return;
+    cursor = next as Record<string, unknown>;
+  }
+  delete cursor[last];
 }
 
 export interface ComfyOutputRef {
