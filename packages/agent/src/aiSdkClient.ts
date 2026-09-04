@@ -286,6 +286,14 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
     },
   } satisfies NonNullable<LlmCallInput["providerOptions"]>;
 
+  // Passing the full context limit as max_tokens leaves no room for the
+  // prompt. Omit the field for oversized caller budgets so vLLM computes the
+  // remaining output budget from the actual prompt length.
+  const maxOutputTokens =
+    input.maxOutputTokens === undefined || input.maxOutputTokens >= QWEN_MAX_OUTPUT_TOKENS
+      ? undefined
+      : Math.min(input.maxOutputTokens, QWEN_MAX_OUTPUT_TOKENS);
+
   return {
     instructions:
       input.tools.length > 0
@@ -301,9 +309,7 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
         : instructions,
     ...(input.tools.length > 0 ? { toolChoice: "none" as const } : {}),
     providerOptions,
-    ...(input.maxOutputTokens !== undefined
-      ? { maxOutputTokens: Math.min(input.maxOutputTokens, QWEN_MAX_OUTPUT_TOKENS) }
-      : {}),
+    ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
   };
 }
 

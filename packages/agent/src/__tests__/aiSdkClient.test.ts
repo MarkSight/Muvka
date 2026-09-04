@@ -68,7 +68,7 @@ describe("Qwen OpenAI-compatible compatibility", () => {
     );
 
     expect(options.toolChoice).toBeUndefined();
-    expect(options.maxOutputTokens).toBe(131072);
+    expect(options.maxOutputTokens).toBeUndefined();
     expect(options.instructions).not.toContain("Available tools:");
     expect(options.providerOptions).toEqual({
       openaiCompatible: { chat_template_kwargs: { enable_thinking: false } },
