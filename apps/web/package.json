@@ -1,11 +1,11 @@
 {
   "name": "@markartland/web",
-  "version": "0.2.40",
+  "version": "0.2.41",
   "private": true,
   "scripts": {
-    "dev": "next dev -H 127.0.0.1 -p 4520",
+    "dev": "node ../../scripts/next-serve.mjs dev",
     "build": "node ../../scripts/rimraf.mjs .next && node ../../scripts/next-build.mjs",
-    "start": "next start -H 127.0.0.1 -p 4520",
+    "start": "node ../../scripts/next-serve.mjs start",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests"
   },

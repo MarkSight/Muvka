@@ -1,8 +1,18 @@
 import type { NextConfig } from "next";
 import { securityHeadersConfig } from "../../scripts/security-headers.mjs";
 
+// Remote dev access (e.g. iterating directly on a deployment server over a
+// private network) needs its origin allow-listed for `next dev`'s CSRF check.
+// Opt-in only, mirrors MARKARTLAND_ALLOWED_HOSTS in requestSecurity.ts — see
+// that file's comment for why this must never default to permissive.
+const extraDevOrigins = (process.env.MARKARTLAND_ALLOWED_HOSTS ?? "")
+  .split(",")
+  .map((host) => host.trim())
+  .filter(Boolean)
+  .map((host) => `${host}:${process.env.MARKARTLAND_PORT || "4520"}`);
+
 const nextConfig: NextConfig = {
-  allowedDevOrigins: ["127.0.0.1:4520"],
+  allowedDevOrigins: ["127.0.0.1:4520", ...extraDevOrigins],
   compress: true,
   poweredByHeader: false,
   async headers() {

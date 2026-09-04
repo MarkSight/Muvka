@@ -46,6 +46,33 @@ describe("mutation request metadata", () => {
       validateMutationMetadata(request({ "content-length": String(33 * 1024 * 1024) })),
     ).toEqual({ code: "payload_too_large", status: 413 });
   });
+
+  it("stays loopback-only by default and only widens via explicit MARKARTLAND_ALLOWED_HOSTS opt-in", () => {
+    const previous = process.env.MARKARTLAND_ALLOWED_HOSTS;
+    try {
+      delete process.env.MARKARTLAND_ALLOWED_HOSTS;
+      expect(validateMutationMetadata(request({ host: "192.0.2.10:4520" }))?.code).toBe(
+        "invalid_host",
+      );
+
+      process.env.MARKARTLAND_ALLOWED_HOSTS = "192.0.2.10, other.example";
+      expect(validateMutationMetadata(request({ host: "192.0.2.10:4520" }))).toBeNull();
+      expect(
+        validateMutationMetadata(
+          request({
+            host: "192.0.2.10:4520",
+            origin: "http://192.0.2.10:4520",
+          }),
+        ),
+      ).toBeNull();
+      expect(validateMutationMetadata(request({ host: "still-untrusted.test" }))?.code).toBe(
+        "invalid_host",
+      );
+    } finally {
+      if (previous === undefined) delete process.env.MARKARTLAND_ALLOWED_HOSTS;
+      else process.env.MARKARTLAND_ALLOWED_HOSTS = previous;
+    }
+  });
 });
 
 describe("bounded JSON body", () => {

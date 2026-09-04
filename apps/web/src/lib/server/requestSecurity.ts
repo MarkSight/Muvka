@@ -10,8 +10,28 @@ export type RequestSecurityError = {
 
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+/**
+ * The app has no CSRF token scheme for mutations, so "only loopback can reach
+ * this server" is the actual CSRF boundary. A remote deployment (e.g. behind
+ * a private, ACL'd network like Tailscale) needs a wider trust set, but that
+ * must be an explicit operator opt-in — never a default — or this stops being
+ * a security boundary at all. MARKARTLAND_ALLOWED_HOSTS is a comma-separated
+ * hostname allowlist (no scheme/port) for exactly that opt-in; unset, behavior
+ * is unchanged from loopback-only.
+ */
+function allowedRemoteHosts(): ReadonlySet<string> {
+  const raw = process.env.MARKARTLAND_ALLOWED_HOSTS ?? "";
+  return new Set(
+    raw
+      .split(",")
+      .map((host) => host.trim())
+      .filter(Boolean),
+  );
+}
+
 function isLoopbackHost(hostname: string): boolean {
-  return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]";
+  if (hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]") return true;
+  return allowedRemoteHosts().has(hostname);
 }
 
 function parseHost(value: string): URL | null {
