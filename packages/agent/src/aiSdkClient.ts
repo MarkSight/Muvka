@@ -128,12 +128,14 @@ export class AiSdkClient implements LlmClient {
   async stream(input: LlmCallInput, handlers: LlmStreamHandlers): Promise<LlmResponse> {
     const lifecycle = createLlmLifecycleEmitter(input);
     const tools = this.buildTools(input);
-    try {
-      const result = streamText({
+    const run = (textProtocolFallback = false) =>
+      streamText({
         model: this.resolveModel(input.model),
-        instructions: withVisibleAnswerGuard(input.system),
+        instructions: textProtocolFallback
+          ? withTextProtocolToolFallback(input.system, input.tools)
+          : withVisibleAnswerGuard(input.system),
         messages: toModelMessages(input.messages),
-        ...(input.tools.length > 0 ? { tools } : {}),
+        ...(!textProtocolFallback && input.tools.length > 0 ? { tools } : {}),
         ...skillEffortOptions(input.effort),
         ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
         ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
@@ -161,7 +163,7 @@ export class AiSdkClient implements LlmClient {
             finishReason: "error",
           }),
       });
-
+    const consume = async (result: ReturnType<typeof run>): Promise<LlmResponse> => {
       let streamedText = "";
       const toolCalls: ToolCall[] = [];
       const inlineReasoningFilter = createInlineReasoningDeltaFilter(
@@ -243,6 +245,14 @@ export class AiSdkClient implements LlmClient {
         usage: response.usage,
       });
       return response;
+    };
+    try {
+      try {
+        return await consume(run());
+      } catch (error) {
+        if (!isMissingToolParserError(error) || input.tools.length === 0) throw error;
+        return await consume(run(true));
+      }
     } catch (error) {
       lifecycle.emitError(error);
       throw error;
