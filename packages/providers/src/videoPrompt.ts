@@ -333,18 +333,35 @@ export function renderLtxParagraph(input: VideoPromptInput): VideoPromptRenderRe
   return { prompt, negativePrompt: negative, images, durationSec: input.durationSec };
 }
 
+// MiniMax H3 official prompt structure (Full-Reference / Ref2VA mode). Source:
+// MiniMax-AI/MiniMax-H3 `.claude/skills/h3-prompt-writing/references/ref-en.txt`
+// and `base-en.txt` (fetched 2026-09-03/04; mirrored under
+// docs/designs/2026-09-03-minimax-h3提示词适配.md and the accompanying
+// .markgate task notes). Six sections in fixed order: subject_definitions,
+// summary, retention_analysis, detailed_description, overall_soundscape,
+// non_diegetic_music. H3 has no negative-prompt concept — the official guide
+// explicitly calls "requiring and forbidding BGM in the same prompt" an error,
+// so this renderer never emits a negative/forbidden-content section.
 const H3_MAX_PROMPT_CHARS = 7000;
-const H3_REFERENCE_ROLES = [
-  "character identity",
-  "scene",
-  "prop",
-  "style",
-  "atmosphere",
-  "character identity",
-  "scene",
-  "prop",
-  "style",
-] as const;
+
+// Official camera vocabulary (motion type only; amplitude/speed are appended
+// separately from VideoDesc.cameraIntensity, per base-en.txt §4.3). Every verb
+// below reads naturally after "The camera ___".
+const H3_CAMERA_VERB: Record<string, string> = {
+  static: "holds a static shot",
+  pan_left: "pans left",
+  pan_right: "pans right",
+  tilt_up: "tilts up",
+  tilt_down: "tilts down",
+  push_in: "pushes in",
+  pull_out: "pulls out",
+  tracking: "tracks the subject",
+  handheld: "shakes slightly",
+  crane: "pedestals up",
+  orbit: "arcs around the subject",
+  zoom_in: "zooms in",
+  zoom_out: "zooms out",
+};
 
 function h3Clause(value: string, fallback: string): string {
   return (value || fallback)
@@ -353,82 +370,157 @@ function h3Clause(value: string, fallback: string): string {
     .trim();
 }
 
-function h3AudioInstructions(input: VideoPromptInput): string {
-  const dialogue = input.desc.dialogue
-    .filter((item) => item.line.trim())
-    .map((item) => {
-      const speaker =
-        item.speaker.trim() || (item.kind === "narration" ? "The narrator" : "A character");
-      return `${speaker} says: "${h3Clause(item.line.replace(/"/g, ""), "")}"`;
-    });
-  const effects = input.desc.soundEffects.map((effect) => h3Clause(effect, "")).filter(Boolean);
-  const cues = [
-    dialogue.length > 0 ? `Dialogue: ${dialogue.join("; ")}` : "",
-    effects.length > 0 ? `Environment and effects: ${effects.join(", ")}` : "",
-  ].filter(Boolean);
-  return cues.length > 0 ? cues.join(". ") : "Ambient sound remains natural and restrained.";
+function h3CameraSentence(desc: VideoDesc): string {
+  const verb = H3_CAMERA_VERB[desc.cameraMovement] ?? H3_CAMERA_VERB.static;
+  // Medium amplitude/normal speed are omitted per the official guide.
+  const qualifier =
+    desc.cameraIntensity === "low"
+      ? " with small amplitude at slow speed"
+      : desc.cameraIntensity === "high"
+        ? " with large amplitude at fast speed"
+        : "";
+  return `The camera ${verb}${qualifier}.`;
 }
 
-function h3SectionsText(
-  referenceLines: string[],
-  storyboard: string,
-  audio: string | null,
-  negative: string | null,
-): string {
-  return [
-    referenceLines.length > 0
-      ? ["REFERENCE IMAGE ROLES", ...referenceLines].join("\n")
-      : "REFERENCE IMAGE ROLES\nNo reference image roles supplied.",
-    storyboard,
-    audio ? `AUDIO INSTRUCTIONS\n${audio}` : "",
-    negative ? `NEGATIVE\n${negative}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+function h3LangTag(text: string): string {
+  return /[\u4e00-\u9fff]/.test(text) ? "Chinese" : "English";
+}
+
+function h3JoinList(items: string[]): string {
+  if (items.length === 0) return "";
+  if (items.length === 1) return items[0] ?? "";
+  if (items.length === 2) return `${items[0] ?? ""} and ${items[1] ?? ""}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1] ?? ""}`;
+}
+
+/**
+ * Renders dialogue/narration/inner-voice lines using the official speaker-ID
+ * and <d> syntax (base-en.txt §4.4). Speaker IDs are assigned stably in order
+ * of first appearance within this shot; voiceover lines add the mandatory
+ * "lips remain closed" clause only when the line is tied to a known on-screen
+ * subject, never a fabricated one.
+ */
+function h3DialogueLines(input: VideoPromptInput): string[] {
+  const { desc, assetNames } = input;
+  const assetNameById = new Map<string, string>();
+  desc.assetIds.forEach((id, index) => {
+    if (assetNames[index]) assetNameById.set(id, assetNames[index]);
+  });
+  const speakerIndex = new Map<string, number>();
+  let nextIndex = 1;
+  const lines: string[] = [];
+  for (const item of desc.dialogue) {
+    const line = item.line.trim();
+    if (!line) continue;
+    const assetName = item.characterAssetId ? assetNameById.get(item.characterAssetId) : undefined;
+    const key = assetName || item.speaker.trim() || `${item.kind}:${item.speaker}`;
+    if (!speakerIndex.has(key)) {
+      speakerIndex.set(key, nextIndex);
+      nextIndex += 1;
+    }
+    const sx = `(S${speakerIndex.get(key)})`;
+    const label =
+      assetName || h3Clause(item.speaker, item.kind === "narration" ? "The narrator" : "A voice");
+    const quoted = `<d>[${h3LangTag(line)}] ${line}</d>`;
+    if (item.kind === "dialogue") {
+      lines.push(`${label} ${sx} says, ${quoted}`);
+    } else {
+      const lipsClause = assetName ? ` while ${label}'s lips remain completely closed` : "";
+      lines.push(`${label} ${sx} says in an off-screen voiceover: ${quoted}${lipsClause}.`);
+    }
+  }
+  return lines;
+}
+
+function h3SectionsText(sections: Array<{ key: string; body: string }>): string {
+  return sections.map((section) => `${section.key}:\n${section.body}`).join("\n\n");
 }
 
 export function renderMinimaxH3(input: VideoPromptInput): VideoPromptRenderResult {
+  const { desc, assetNames } = input;
   const referencePaths = (input.referenceImagePaths ?? []).slice(0, 9);
-  const referenceCount = Math.min(9, Math.max(referencePaths.length, input.assetNames.length));
-  const referenceLines = Array.from({ length: referenceCount }, (_, index) => {
-    const role = H3_REFERENCE_ROLES[index] ?? "visual reference";
-    const subject = h3Clause(input.assetNames[index] ?? "", `reference image ${index + 1}`);
-    return `Reference ${index + 1} | role: ${role} | subject: ${subject}`;
-  });
 
-  const duration = Math.max(1, Number.isFinite(input.durationSec) ? input.durationSec : 1);
-  const midpoint = Number((duration / 2).toFixed(2));
-  const scene = h3Clause(input.desc.scene, input.desc.visual || "the scene");
-  const visual = h3Clause(input.desc.visual, scene);
-  const action = h3Clause(input.desc.characterAction, "the subject moves through the shot");
-  const camera = CAMERA_TEXT[input.desc.cameraMovement] ?? CAMERA_TEXT.static;
-  const storyboard = [
-    "TIME-CODE STORYBOARD",
-    `[0 to ${midpoint} seconds] Establish ${scene}; ${SHOT_SIZE_TEXT[input.desc.shotSize] ?? "medium shot"}.`,
-    `[${midpoint} to ${duration} seconds] ${visual}; ${action}; ${camera}.`,
-  ].join("\n");
+  const subjectLabel = (index: number): string =>
+    h3Clause(assetNames[index] ?? "", `supplementary reference image ${index + 1}`);
 
-  let audio: string | null = `AUDIO INSTRUCTIONS\n${h3AudioInstructions(input)}`;
-  let negative: string | null =
-    "no readable text, no logos, no watermark, no flicker, no duplicate subjects, no deformed anatomy";
-  let prompt = h3SectionsText(referenceLines, storyboard, audio, negative);
+  const buildSections = (referenceCount: number): string => {
+    const labels = Array.from({ length: referenceCount }, (_, index) => subjectLabel(index));
+    const subjectPhrases = labels.map((label, index) => `<Subject ${index + 1}> (${label})`);
+    const scene = h3Clause(desc.scene, desc.visual || "the scene");
+    const visual = h3Clause(desc.visual, scene);
 
-  if (prompt.length > H3_MAX_PROMPT_CHARS) {
-    negative = null;
-    prompt = h3SectionsText(referenceLines, storyboard, audio, negative);
-  }
-  if (prompt.length > H3_MAX_PROMPT_CHARS) {
-    audio = null;
-    prompt = h3SectionsText(referenceLines, storyboard, audio, negative);
-  }
-  while (prompt.length > H3_MAX_PROMPT_CHARS && referenceLines.length > 0) {
-    referenceLines.pop();
-    prompt = h3SectionsText(referenceLines, storyboard, audio, negative);
+    const subjectDefinitions =
+      labels.length > 0
+        ? labels
+            .map(
+              (label, index) =>
+                `<Subject ${index + 1}> is ${label}, preserved from its reference image.`,
+            )
+            .join("\n")
+        : "N/A - no reference images were supplied for this shot.";
+
+    const summaryBody =
+      subjectPhrases.length > 0
+        ? `[reference generation] The target video features ${h3JoinList(subjectPhrases)} in ${scene}; ${visual}.`
+        : `[reference generation] The target video shows ${scene}; ${visual}.`;
+
+    const retentionAnalysis =
+      labels.length > 0
+        ? labels
+            .map(
+              (label, index) =>
+                `<Subject ${index + 1}> (appears in [Shot 1]): fully_preserved - ${label}'s appearance is retained from its reference image.`,
+            )
+            .join("\n")
+        : "N/A - no reference images were supplied for this shot.";
+
+    const shot = SHOT_SIZE_TEXT[desc.shotSize] ?? "medium shot";
+    const action = h3Clause(desc.characterAction, "moves through the shot");
+    const emotionClause = desc.emotion ? `, conveying ${h3Clause(desc.emotion, "")}` : "";
+    const lightingClause = desc.lighting ? ` Lighting: ${h3Clause(desc.lighting, "")}.` : "";
+    const subjectMention =
+      subjectPhrases.length > 0 ? ` featuring ${h3JoinList(subjectPhrases)}` : "";
+    const style = h3Clause(input.styleFragment ?? "", "Cinematic style.");
+    const openingSentence = /[.!?]$/.test(style) ? style : `${style}.`;
+    const shotSentence =
+      `[Shot 1] A ${shot} establishes ${scene}${subjectMention}. ${visual}. ${action}${emotionClause}.${lightingClause} ${h3CameraSentence(desc)}`.replace(
+        /\s+/g,
+        " ",
+      );
+    const detailedDescription = [openingSentence, shotSentence, ...h3DialogueLines(input)].join(
+      " ",
+    );
+
+    const effects = desc.soundEffects.map((effect) => h3Clause(effect, "")).filter(Boolean);
+    const soundscapeBody =
+      effects.length > 0 ? `${effects.join(", ")} continue throughout the shot.` : "N/A";
+    // No music track is modeled in VideoDesc; H3 requires an explicit N/A
+    // rather than silence being implied by omission.
+    const musicBody = "N/A";
+
+    return h3SectionsText([
+      { key: "subject_definitions", body: subjectDefinitions },
+      { key: "summary", body: summaryBody },
+      { key: "retention_analysis", body: retentionAnalysis },
+      { key: "detailed_description", body: detailedDescription },
+      { key: "overall_soundscape", body: soundscapeBody },
+      { key: "non_diegetic_music", body: musicBody },
+    ]);
+  };
+
+  let referenceCount = referencePaths.length;
+  let prompt = buildSections(referenceCount);
+  // Degrade by dropping the least-important (highest-index) reference
+  // subjects first — never by dropping a whole section or inventing a
+  // negative-prompt block H3 does not support.
+  while (prompt.length > H3_MAX_PROMPT_CHARS && referenceCount > 0) {
+    referenceCount -= 1;
+    prompt = buildSections(referenceCount);
   }
 
   return {
     prompt,
-    images: referencePaths,
+    images: referencePaths.slice(0, referenceCount),
     durationSec: input.durationSec,
   };
 }

@@ -136,7 +136,7 @@ describe("buildVideoPrompt", () => {
     }
   });
 
-  it("minimax_h3_reference emits ordered roles, timecodes, audio, and negatives", () => {
+  it("minimax_h3_reference emits the official six-section Ref2VA structure with <Subject N> tags", () => {
     const built = buildVideoPrompt("minimax_h3_reference", {
       ...base,
       durationSec: 6,
@@ -144,24 +144,87 @@ describe("buildVideoPrompt", () => {
     });
 
     expect(built.images).toEqual(["/img/linyan.png", "/img/rooftop.png", "/img/sword.png"]);
-    expect(built.prompt).toContain("REFERENCE IMAGE ROLES");
-    expect(built.prompt).toContain("Reference 1 | role: character identity | subject: Lin Yan");
-    expect(built.prompt).toContain("Reference 2 | role: scene | subject: City rooftop");
-    expect(built.prompt).toContain("[0 to 3 seconds]");
-    expect(built.prompt).toContain("[3 to 6 seconds]");
-    expect(built.prompt).toContain("AUDIO INSTRUCTIONS");
-    expect(built.prompt).toContain('Lin Yan says: "You came."');
-    expect(built.prompt).toContain("NEGATIVE");
-    expect(built.prompt.length).toBeLessThanOrEqual(7000);
-    expect(built.prompt.indexOf("REFERENCE IMAGE ROLES")).toBeLessThan(
-      built.prompt.indexOf("[0 to 3 seconds]"),
+
+    // Six official sections, in fixed order, each on its own "key:" line.
+    const sectionOrder = [
+      "subject_definitions:",
+      "summary:",
+      "retention_analysis:",
+      "detailed_description:",
+      "overall_soundscape:",
+      "non_diegetic_music:",
+    ];
+    let lastIndex = -1;
+    for (const section of sectionOrder) {
+      const index = built.prompt.indexOf(section);
+      expect(index).toBeGreaterThan(lastIndex);
+      lastIndex = index;
+    }
+
+    expect(built.prompt).toContain("<Subject 1> is Lin Yan, preserved from its reference image.");
+    expect(built.prompt).toContain(
+      "<Subject 2> is City rooftop, preserved from its reference image.",
     );
-    expect(built.prompt.indexOf("AUDIO INSTRUCTIONS")).toBeLessThan(
-      built.prompt.indexOf("NEGATIVE"),
+    expect(built.prompt).toContain(
+      "<Subject 1> (appears in [Shot 1]): fully_preserved - Lin Yan's appearance is retained from its reference image.",
+    );
+    expect(built.prompt).toContain("[reference generation]");
+    expect(built.prompt).toContain("[Shot 1]");
+    expect(built.prompt).toContain("The camera pushes in.");
+    // Official dialogue syntax: stable speaker ID + <d>[Language] verbatim text</d>.
+    expect(built.prompt).toContain("Lin Yan (S1) says, <d>[English] You came.</d>");
+    expect(built.prompt).toContain(
+      "overall_soundscape:\nrain, distant thunder continue throughout the shot.",
+    );
+    expect(built.prompt).toContain("non_diegetic_music:\nN/A");
+
+    // H3 has no negative-prompt concept.
+    expect(built.prompt).not.toContain("NEGATIVE");
+    expect(built.negativePrompt).toBeUndefined();
+    expect(built.prompt.length).toBeLessThanOrEqual(7000);
+  });
+
+  it("minimax_h3_reference renders Chinese dialogue verbatim with a matching language tag", () => {
+    const built = buildVideoPrompt("minimax_h3_reference", {
+      ...base,
+      referenceImagePaths: ["/img/linyan.png"],
+      desc: {
+        ...desc,
+        dialogue: [
+          {
+            characterAssetId: "ast_linyan",
+            speaker: "Lin Yan",
+            line: "你来了。",
+            kind: "dialogue",
+          },
+        ],
+      },
+    });
+    expect(built.prompt).toContain("Lin Yan (S1) says, <d>[Chinese] 你来了。</d>");
+  });
+
+  it("minimax_h3_reference marks off-screen narration/inner-voice lines per the official voiceover syntax", () => {
+    const built = buildVideoPrompt("minimax_h3_reference", {
+      ...base,
+      referenceImagePaths: ["/img/linyan.png"],
+      desc: {
+        ...desc,
+        dialogue: [
+          {
+            characterAssetId: "ast_linyan",
+            speaker: "Lin Yan",
+            line: "I should not have come here.",
+            kind: "inner_voice",
+          },
+        ],
+      },
+    });
+    expect(built.prompt).toContain(
+      "Lin Yan (S1) says in an off-screen voiceover: <d>[English] I should not have come here.</d> while Lin Yan's lips remain completely closed.",
     );
   });
 
-  it("minimax_h3_reference drops whole optional sections before secondary roles when oversized", () => {
+  it("minimax_h3_reference drops the lowest-priority reference subjects (never a whole section) when oversized", () => {
     const longName = "reference detail ".repeat(70).trim();
     const built = buildVideoPrompt("minimax_h3_reference", {
       ...base,
@@ -174,9 +237,19 @@ describe("buildVideoPrompt", () => {
     });
 
     expect(built.prompt.length).toBeLessThanOrEqual(7000);
-    expect(built.prompt).not.toContain("NEGATIVE");
-    expect(built.prompt).not.toContain("AUDIO INSTRUCTIONS");
-    expect((built.prompt.match(/Reference \d+ \| role:/g) ?? []).length).toBeLessThan(9);
+    expect(built.images.length).toBeLessThan(9);
+    // All six sections still appear — degrade shrinks reference subjects, it
+    // never removes a required official section.
+    for (const section of [
+      "subject_definitions:",
+      "summary:",
+      "retention_analysis:",
+      "detailed_description:",
+      "overall_soundscape:",
+      "non_diegetic_music:",
+    ]) {
+      expect(built.prompt).toContain(section);
+    }
   });
 
   it("baseline: preserves every existing dialect output byte-for-byte before the renderer refactor", () => {
