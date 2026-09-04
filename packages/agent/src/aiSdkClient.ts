@@ -258,9 +258,9 @@ const VISIBLE_ANSWER_SYSTEM_GUARD =
   "Visible output contract: never include hidden reasoning, chain-of-thought, draft notes, self-checks, or <think>...</think> blocks in the visible answer. Return only the final requested content.";
 const QWEN_TEXT_TOOL_PROTOCOL =
   'Qwen compatibility contract: this endpoint does not support native automatic tool choice. When a tool is needed, emit only the textual DSML tool protocol below; do not emit a native tool-call wrapper, Markdown, or explanatory text. Use the exact tool name and JSON-compatible parameter values. For string values set string="true"; for objects, arrays, numbers, booleans, and null set string="false". A no-argument tool uses an empty invoke element. Format: <｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="tool_name"><｜｜DSML｜｜parameter name="field" string="false">JSON_VALUE</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>. If no tool is needed, answer normally while following the requested output schema.';
-// The running local Qwen service advertises max_model_len=32768. Keep the
+// The running local Qwen service advertises max_model_len=131072. Keep the
 // caller's larger budget intent, but never send a request the service rejects.
-const QWEN_MAX_OUTPUT_TOKENS = 32768;
+const QWEN_MAX_OUTPUT_TOKENS = 131072;
 let lifecycleCallCounter = 0;
 
 export function qwenCompatibilityOptions(input: LlmCallInput): {
