@@ -271,6 +271,24 @@ export const BUILTIN_PROVIDERS = [
         frameStep: 8,
         dimensionMultiple: 32,
       },
+      {
+        // Local MiniMax H3 full-reference (Ref2VA) workflow. Runs on the
+        // dedicated ref2va ComfyUI instance (separate GPU/process from the
+        // fl2va instance the other comfyui-video* entries above target), so
+        // it overrides only baseUrl and inherits the provider's /prompt and
+        // /history/{id} endpoints. Durations/resolutions match the official
+        // H3 API contract (v2/video_generation): 4-15 integer seconds,
+        // 768P|2K (no 1080P on H3 — that belongs to H3-Max).
+        kind: "video",
+        name: "ComfyUI MiniMax H3 (reference)",
+        modelName: "comfyui-minimax-h3-ref2va",
+        promptFormat: "minimax_h3_reference",
+        maxReferenceImages: 9,
+        supportsAudio: true,
+        durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        resolutions: ["768P", "2K"],
+        endpoints: { baseUrl: "http://127.0.0.1:8189" },
+      },
     ],
   },
   {

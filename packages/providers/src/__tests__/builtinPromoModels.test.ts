@@ -81,5 +81,16 @@ describe("promo video provider declarations", () => {
       frameStep: 8,
       dimensionMultiple: 32,
     });
+    expect(models).toContainEqual({
+      kind: "video",
+      name: "ComfyUI MiniMax H3 (reference)",
+      modelName: "comfyui-minimax-h3-ref2va",
+      promptFormat: "minimax_h3_reference",
+      maxReferenceImages: 9,
+      supportsAudio: true,
+      durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      resolutions: ["768P", "2K"],
+      endpoints: { baseUrl: "http://127.0.0.1:8189" },
+    });
   });
 });
