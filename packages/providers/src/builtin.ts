@@ -423,6 +423,105 @@ export const BUILTIN_PROVIDERS = [
     ],
   },
   {
+    // Self-hosted Qwen3-TTS-12Hz-1.7B-CustomVoice, served via vLLM-Omni's
+    // OpenAI-compatible /v1/audio/speech endpoint (generic_tts transport).
+    // Unlike the -Base variant (voice cloning via ref_audio/ref_text, not
+    // representable in TtsModelDefSchema), CustomVoice takes a fixed preset
+    // `voice` id — a direct match for the existing {voice} contract, no
+    // transport changes needed. No API key: local, unauthenticated server.
+    id: "qwen3-tts-customvoice-local",
+    version: "1.0",
+    defaultConcurrency: 3,
+    defaultRateLimitPerMin: 0,
+    name: "Qwen3-TTS CustomVoice (self-hosted)",
+    description:
+      "Local Qwen3-TTS-12Hz-1.7B-CustomVoice via vLLM-Omni — fixed preset voices, no API key needed",
+    transport: "generic_tts",
+    inputs: [{ ...baseUrlInput("http://127.0.0.1:8003"), required: true }],
+    endpoints: {
+      baseUrl: "http://127.0.0.1:8003",
+      submitPath: "/v1/audio/speech",
+      pollPath: "",
+      authHeader: "Authorization",
+      authPrefix: "Bearer ",
+    },
+    models: [
+      {
+        kind: "tts",
+        name: "Qwen3-TTS CustomVoice 1.7B",
+        modelName: "Qwen3-TTS-12Hz-1.7B-CustomVoice",
+        // The 9 premium preset speakers documented for this checkpoint.
+        // Native-language hint per Qwen's model card; each can speak any
+        // supported language, native language just gives best quality.
+        voices: [
+          {
+            title: "Vivian",
+            voiceId: "vivian",
+            gender: "female",
+            ageHint: "young adult",
+            styleHint: "bright, slightly edgy (Chinese)",
+          },
+          {
+            title: "Serena",
+            voiceId: "serena",
+            gender: "female",
+            ageHint: "young adult",
+            styleHint: "warm, gentle (Chinese)",
+          },
+          {
+            title: "Uncle_Fu",
+            voiceId: "uncle_fu",
+            gender: "male",
+            ageHint: "senior",
+            styleHint: "low, mellow (Chinese)",
+          },
+          {
+            title: "Dylan",
+            voiceId: "dylan",
+            gender: "male",
+            ageHint: "young adult",
+            styleHint: "clear, natural (Beijing dialect)",
+          },
+          {
+            title: "Eric",
+            voiceId: "eric",
+            gender: "male",
+            ageHint: "young adult",
+            styleHint: "husky, bright (Sichuan dialect)",
+          },
+          {
+            title: "Ryan",
+            voiceId: "ryan",
+            gender: "male",
+            ageHint: "adult",
+            styleHint: "dynamic, rhythmic (English)",
+          },
+          {
+            title: "Aiden",
+            voiceId: "aiden",
+            gender: "male",
+            ageHint: "adult",
+            styleHint: "sunny, clear midrange (English)",
+          },
+          {
+            title: "Ono_Anna",
+            voiceId: "ono_anna",
+            gender: "female",
+            ageHint: "young adult",
+            styleHint: "playful, nimble (Japanese)",
+          },
+          {
+            title: "Sohee",
+            voiceId: "sohee",
+            gender: "female",
+            ageHint: "young adult",
+            styleHint: "warm, emotive (Korean)",
+          },
+        ],
+      },
+    ],
+  },
+  {
     // Seedance (ByteDance) on Volcengine Ark — Bearer auth, submit+poll, native
     // audio. Transport = first-party seedance_ark adapter.
     id: "seedance-volcengine",
