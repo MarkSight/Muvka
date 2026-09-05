@@ -1,5 +1,7 @@
 import { type ProviderDef, TEXT_GENERATION_TOKEN_LIMIT } from "@markartland/shared";
 
+const LOCAL_TEXT_MODEL_TOKEN_LIMIT = 128 * 1024;
+
 const apiKeyInput = {
   key: "apiKey",
   label: "API Key",
@@ -209,8 +211,8 @@ export const BUILTIN_PROVIDERS = [
         // are the host-side fallback capability for dynamically loaded models.
         // Keep enough output room for long storyboard/tool payloads; the
         // execution layer still applies purpose and total-call budgets.
-        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
-        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
+        contextWindow: LOCAL_TEXT_MODEL_TOKEN_LIMIT,
+        maxOutputTokens: LOCAL_TEXT_MODEL_TOKEN_LIMIT,
         supportsPromptCache: false,
       },
       {
@@ -219,8 +221,8 @@ export const BUILTIN_PROVIDERS = [
         modelName: "qwen3.6-27b",
         supportsThinking: false,
         supportsVision: true,
-        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
-        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
+        contextWindow: LOCAL_TEXT_MODEL_TOKEN_LIMIT,
+        maxOutputTokens: LOCAL_TEXT_MODEL_TOKEN_LIMIT,
         supportsPromptCache: false,
       },
     ],
