@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import {
   createTrack,
   deleteTracks,
+  repairSelectedVideoTrackStates,
   replaceTrackReferences,
   replaceTrackStoryboards,
   updateTrack,
@@ -231,6 +232,63 @@ describe("track relation commands", () => {
     });
     expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBeNull();
     expect(db.select().from(videoCandidates).all()).toHaveLength(1);
+  });
+
+  it("recovers a failed track when a playable candidate is selected", () => {
+    const db = fixture();
+    db.update(videoTracks)
+      .set({ state: "failed", failureReason: "remote provider unavailable" })
+      .run();
+    db.insert(videoCandidates)
+      .values({
+        id: "candidate_recovery",
+        projectId: "prj_1",
+        trackId: "trk_1",
+        filePath: "storage/videos/recovered.mp4",
+        state: "succeeded",
+        createdAt: 1,
+      })
+      .run();
+
+    expect(
+      updateTrack(db, context, "trk_1", { selectedCandidateId: "candidate_recovery" }),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        state: "succeeded",
+        failureReason: null,
+        selectedCandidateId: "candidate_recovery",
+      },
+    });
+  });
+
+  it("repairs persisted failed selections through the command owner", () => {
+    const db = fixture();
+    db.update(videoTracks)
+      .set({
+        state: "failed",
+        failureReason: "stale failure",
+        selectedCandidateId: "candidate_existing",
+      })
+      .run();
+    db.insert(videoCandidates)
+      .values({
+        id: "candidate_existing",
+        projectId: "prj_1",
+        trackId: "trk_1",
+        filePath: "storage/videos/existing.mp4",
+        state: "succeeded",
+        createdAt: 1,
+      })
+      .run();
+
+    expect(repairSelectedVideoTrackStates(db)).toBe(1);
+    expect(db.select().from(videoTracks).get()).toMatchObject({
+      state: "succeeded",
+      failureReason: null,
+      selectedCandidateId: "candidate_existing",
+    });
+    expect(repairSelectedVideoTrackStates(db)).toBe(0);
   });
 
   it("delegates deletion and relation cleanup to mediaMutations", () => {

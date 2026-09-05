@@ -10,6 +10,8 @@ import { now, projectChange, withAssetProvenance } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
+type GenerationDb = Pick<MarkArtLandDb, "select" | "update">;
+
 export type AssetGenerationAction =
   | "queue"
   | "retry"
@@ -126,7 +128,9 @@ const mediaRule: Record<MediaGenerationAction, { from: string[]; to: string }> =
   fail: { from: ["queued", "generating"], to: "failed" },
   cancel: { from: ["queued", "generating"], to: "idle" },
   interrupt: { from: ["queued", "generating"], to: "idle" },
-  recover: { from: ["idle", "failed", "generating"], to: "succeeded" },
+  // A successful selected candidate is an explicit recovery signal even when
+  // a previous remote attempt left the track blocked or expired.
+  recover: { from: ["idle", "failed", "blocked", "expired", "generating"], to: "succeeded" },
 };
 
 export function transitionStoryboardGeneration(
@@ -186,7 +190,7 @@ export function transitionStoryboardGeneration(
 }
 
 export function transitionTrackGeneration(
-  db: MarkArtLandDb,
+  db: GenerationDb,
   context: OperationContext,
   id: string,
   action: MediaGenerationAction,

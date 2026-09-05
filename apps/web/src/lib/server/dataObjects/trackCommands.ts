@@ -23,6 +23,7 @@ import {
   domainFailure,
   domainSuccess,
 } from "./contracts";
+import { transitionTrackGeneration } from "./generationStateTransitions";
 
 type RelationDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
 type TransactionalRelationDb = RelationDb & {
@@ -130,15 +131,20 @@ export function updateTrack(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
-  const current = db
+  let current = db
     .select()
     .from(videoTracks)
     .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, id)))
     .get();
   if (!current) return domainFailure("not_found", "Video track not found");
+  let recovered = false;
   if (patch.selectedCandidateId) {
     const candidate = db
-      .select({ id: videoCandidates.id })
+      .select({
+        id: videoCandidates.id,
+        state: videoCandidates.state,
+        filePath: videoCandidates.filePath,
+      })
       .from(videoCandidates)
       .where(
         and(
@@ -149,9 +155,23 @@ export function updateTrack(
       )
       .get();
     if (!candidate) return domainFailure("invalid_relation", "Candidate does not belong to track");
+    if (
+      candidate.state === "succeeded" &&
+      candidate.filePath &&
+      current.state !== "succeeded" &&
+      ["idle", "failed", "blocked", "expired", "generating"].includes(current.state)
+    ) {
+      const transition = transitionTrackGeneration(db, context, id, "recover", {
+        selectedCandidateId: candidate.id,
+      });
+      if (!transition.ok) return transition;
+      current = transition.value;
+      recovered = true;
+    }
   }
   const { id: _id, projectId: _project, createdAt: _created, ...values } = patch;
-  if (!hasPatchChanges(current, values)) return domainSuccess(current, [], { reused: true });
+  if (!hasPatchChanges(current, values))
+    return domainSuccess(current, [], recovered ? {} : { reused: true });
   db.update(videoTracks)
     .set({ ...values, updatedAt: now() })
     .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, id)))
@@ -163,6 +183,31 @@ export function updateTrack(
     .get();
   if (!value) return domainFailure("operation_failed", "Video track disappeared after update");
   return domainSuccess(value, [projectChange("video_tracks", { projectId, objectId: id })]);
+}
+
+/**
+ * Startup repair for a persisted selection made before track recovery was
+ * wired into the selection command. Only a successful candidate with a real
+ * file can settle a non-successful track; all other rows remain untouched.
+ */
+export function repairSelectedVideoTrackStates(db: RelationDb): number {
+  let recovered = 0;
+  for (const track of db.select().from(videoTracks).all()) {
+    if (!track.selectedCandidateId || track.state === "succeeded") continue;
+    const result = updateTrack(
+      db,
+      {
+        projectId: track.projectId,
+        actor: "system",
+        source: "maintenance",
+        operationId: newId("op"),
+      },
+      track.id,
+      { selectedCandidateId: track.selectedCandidateId },
+    );
+    if (result.ok && result.value.state === "succeeded") recovered += 1;
+  }
+  return recovered;
 }
 
 function validateStoryboards(db: RelationDb, projectId: string, ids: string[]) {

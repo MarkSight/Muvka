@@ -10,6 +10,7 @@ describe("maintenance adapters", () => {
       "legacy_asset_session_media",
       "data_root_refs",
       "storyboard_repair",
+      "selected_video_candidate_recovery",
       "project_purge",
       "usage_append",
     ]);

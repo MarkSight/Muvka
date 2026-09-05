@@ -4,6 +4,7 @@ import { reconcileProjectAssets } from "../assetReconcile";
 import { recoverLegacyAssetMediaFromSessionSnapshots } from "../legacyAssetMediaRecovery";
 import { ensureMediaCandidatesBackfilled } from "../mediaCandidates";
 import { ensureStoryboardRowsRepaired } from "../storyboardsMaintenance";
+import { repairSelectedVideoTrackStates } from "./trackCommands";
 
 export interface MaintenanceWriteContract {
   id: string;
@@ -51,6 +52,14 @@ export const MAINTENANCE_WRITE_CONTRACTS: readonly MaintenanceWriteContract[] = 
       "idempotent once duplicate logical keys and dangling pointers or candidate targets are absent",
   },
   {
+    id: "selected_video_candidate_recovery",
+    path: "apps/web/src/lib/server/dataObjects/trackCommands.ts",
+    trigger: "startup_once",
+    tables: ["videoTracks", "videoCandidates"],
+    action: "settle tracks that already select a successful candidate with a stored file",
+    settlement: "idempotent once every usable selected candidate has a succeeded track state",
+  },
+  {
     id: "project_purge",
     path: "apps/web/src/lib/server/projectDeletion.ts",
     trigger: "project_purge",
@@ -72,6 +81,7 @@ export function runStartupDataRepairs(db: MarkArtLandDb): void {
   recoverLegacyAssetMediaFromSessionSnapshots(db);
   ensureStoryboardRowsRepaired(db);
   ensureMediaCandidatesBackfilled(db);
+  repairSelectedVideoTrackStates(db);
   for (const project of db.select({ id: projects.id }).from(projects).all())
     reconcileProjectAssets(db, project.id);
 }
