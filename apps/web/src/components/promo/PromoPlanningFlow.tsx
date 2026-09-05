@@ -61,10 +61,17 @@ function optionList(values: string[]): ClipPlanOption[] {
   return values.map((id) => ({ id, label: id }));
 }
 
-export function PromoPlanningFlow({ projectId }: { projectId: string }) {
+export function PromoPlanningFlow({
+  projectId,
+  clipPlanOnly = false,
+}: {
+  projectId: string;
+  clipPlanOnly?: boolean;
+}) {
+  const visibleKinds = clipPlanOnly ? kinds.filter((spec) => spec.kind === "clip_plan") : kinds;
   return (
     <div className="space-y-4" data-testid="promo-planning-flow">
-      {kinds.map((spec) => (
+      {visibleKinds.map((spec) => (
         <PromoPlanningCard key={spec.kind} projectId={projectId} spec={spec} />
       ))}
     </div>
