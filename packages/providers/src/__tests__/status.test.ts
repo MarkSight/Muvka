@@ -30,6 +30,10 @@ describe("checkConnection", () => {
     (p) => p.id === "qwen3-tts-customvoice-local",
   ) as ProviderDef;
 
+  it("defaults the self-hosted TTS builtin to serial, matching the single-GPU comfyui builtin", () => {
+    expect(ttsDef.defaultConcurrency).toBe(1);
+  });
+
   it("pings the self-hosted TTS server's /v1/models instead of guessing from config", async () => {
     let requestedUrl = "";
     const fetchImpl = (async (url: string) => {

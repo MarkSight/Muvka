@@ -5,7 +5,10 @@ import React from "react";
 
 const STATE_COLORS: Record<string, string> = {
   idle: "bg-zinc-700 text-zinc-300",
-  pending: "bg-zinc-700 text-zinc-300",
+  // A task's own "pending" means it's admitted and waiting on a scheduler
+  // slot, not merely idle — give it the same treatment as "queued" so it
+  // reads as active waiting rather than "nothing happening".
+  pending: "bg-amber-900 text-amber-300",
   queued: "bg-amber-900 text-amber-300",
   generating: "bg-blue-900 text-blue-300",
   running: "bg-blue-900 text-blue-300",
@@ -18,7 +21,7 @@ const STATE_COLORS: Record<string, string> = {
   ignored: "bg-zinc-800 text-zinc-400",
 };
 
-const SPINNING_STATES = new Set(["queued", "generating"]);
+const SPINNING_STATES = new Set(["pending", "queued", "generating"]);
 
 export function StateChip({
   state,

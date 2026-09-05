@@ -429,9 +429,12 @@ export const BUILTIN_PROVIDERS = [
     // representable in TtsModelDefSchema), CustomVoice takes a fixed preset
     // `voice` id — a direct match for the existing {voice} contract, no
     // transport changes needed. No API key: local, unauthenticated server.
+    // Single self-hosted GPU process (like "comfyui"), not a scalable cloud
+    // API — this id is only ever the one local deployment, so it gets the
+    // same serial default rather than the generic-tts template's 3.
     id: "qwen3-tts-customvoice-local",
     version: "1.0",
-    defaultConcurrency: 3,
+    defaultConcurrency: 1,
     defaultRateLimitPerMin: 0,
     name: "Qwen3-TTS CustomVoice (self-hosted)",
     description:
