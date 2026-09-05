@@ -454,7 +454,11 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
       dimensionPaths.unshift({ width: h3.widthPath, height: h3.heightPath });
     }
     if (fps === undefined) fps = H3_FPS;
-    sawVideoOutput = true;
+    // Do NOT force sawVideoOutput here: an H3 node only means "MiniMax H3 owns
+    // the conditioning," not "this graph outputs video" — a first-frame H3
+    // workflow can terminate in SaveImage instead of SaveVideo/CreateVideo.
+    // kind stays driven by the actual output node detected during the node
+    // walk above.
   }
 
   // Loaders that feed H3 edges are NOT generic reference slots: billing them as
