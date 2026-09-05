@@ -176,9 +176,14 @@ export async function startRuntime(
   if (instance.kind === "reused")
     return { ...instance, origin: `http://${LOOPBACK}:${instance.port}`, child: null };
   if (!existsSync(layout.nextBin)) throw new Error(`Runtime resource missing: ${layout.nextBin}`);
+  // Bind host is operator-configurable via MARKARTLAND_HOST for remote
+  // deployments (matches scripts/next-serve.mjs); health checks, the probed
+  // origin, and the port-availability probe below all stay on LOOPBACK since
+  // those always run on the same machine regardless of the bind address.
+  const bindHost = process.env.MARKARTLAND_HOST || LOOPBACK;
   const child = spawnImpl(
     layout.node,
-    [layout.nextBin, "start", "-H", LOOPBACK, "-p", String(instance.port)],
+    [layout.nextBin, "start", "-H", bindHost, "-p", String(instance.port)],
     {
       cwd: layout.webDir,
       env: {

@@ -8,6 +8,7 @@ import {
   acquireRuntimeInstance,
   decideNavigation,
   resolveRuntimeLayout,
+  startRuntime,
   stopRuntime,
 } from "./runtime-host.mjs";
 
@@ -90,6 +91,72 @@ test("runtime host selects a dynamic loopback port without touching an unrelated
   assert.notEqual(instance.port, occupied);
   assert.equal(listener.listening, true);
   await new Promise((resolveDone) => listener.close(resolveDone));
+});
+
+test("regression: runtime host binds MARKARTLAND_HOST for remote deployments but keeps health checks and origin on loopback（2026-09-05；start-web silently bound 127.0.0.1 on a remote server despite MARKARTLAND_HOST=0.0.0.0 being set, because it never read the variable — matching scripts/next-serve.mjs, which does）", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
+  const dataRoot = join(root, "data");
+  mkdirSync(dataRoot);
+  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+  mkdirSync(join(layout.webDir, "node_modules", "next", "dist", "bin"), { recursive: true });
+  writeFileSync(layout.nextBin, "");
+  const previousHost = process.env.MARKARTLAND_HOST;
+  process.env.MARKARTLAND_HOST = "0.0.0.0";
+  try {
+    let spawnedArgs;
+    const runtime = await startRuntime(
+      layout,
+      { kind: "new", port: 4520, token: "t" },
+      {
+        spawnImpl: (_command, args) => {
+          spawnedArgs = args;
+          return { exitCode: null, stdout: { on() {} }, stderr: { on() {} } };
+        },
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({ product: "markartland", version: PACKAGE_VERSION, token: "t" }),
+            { status: 200 },
+          ),
+      },
+    );
+    assert.deepEqual(spawnedArgs.slice(2, 4), ["-H", "0.0.0.0"]);
+    assert.equal(runtime.origin, "http://127.0.0.1:4520");
+  } finally {
+    if (previousHost === undefined) Reflect.deleteProperty(process.env, "MARKARTLAND_HOST");
+    else process.env.MARKARTLAND_HOST = previousHost;
+  }
+});
+
+test("runtime host defaults to loopback when MARKARTLAND_HOST is unset", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
+  const dataRoot = join(root, "data");
+  mkdirSync(dataRoot);
+  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+  mkdirSync(join(layout.webDir, "node_modules", "next", "dist", "bin"), { recursive: true });
+  writeFileSync(layout.nextBin, "");
+  const previousHost = process.env.MARKARTLAND_HOST;
+  Reflect.deleteProperty(process.env, "MARKARTLAND_HOST");
+  try {
+    let spawnedArgs;
+    await startRuntime(
+      layout,
+      { kind: "new", port: 4520, token: "t" },
+      {
+        spawnImpl: (_command, args) => {
+          spawnedArgs = args;
+          return { exitCode: null, stdout: { on() {} }, stderr: { on() {} } };
+        },
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({ product: "markartland", version: PACKAGE_VERSION, token: "t" }),
+            { status: 200 },
+          ),
+      },
+    );
+    assert.deepEqual(spawnedArgs.slice(2, 4), ["-H", "127.0.0.1"]);
+  } finally {
+    if (previousHost !== undefined) process.env.MARKARTLAND_HOST = previousHost;
+  }
 });
 
 test("runtime host stops a persisted process by pid on non-Windows platforms", async () => {
