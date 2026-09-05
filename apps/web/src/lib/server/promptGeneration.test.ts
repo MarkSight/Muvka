@@ -1107,6 +1107,7 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
     projectType?: string;
     aspectRatio?: string | null;
     aspectNotes?: { "16:9": string; "9:16": string };
+    episodeContent?: string;
   }) {
     const db = makeDb();
     if (opts.projectType) {
@@ -1119,6 +1120,12 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
     if (opts.aspectNotes) {
       db.update(scriptEpisodes)
         .set({ structured: { aspectNotes: opts.aspectNotes } })
+        .where(eq(scriptEpisodes.id, "sep_1"))
+        .run();
+    }
+    if (opts.episodeContent) {
+      db.update(scriptEpisodes)
+        .set({ content: opts.episodeContent })
         .where(eq(scriptEpisodes.id, "sep_1"))
         .run();
     }
@@ -1205,6 +1212,31 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
     expect(vertical).toContain("9:16");
     expect(vertical).toContain("主体放大");
 
+    const contentFallback = makeTrackFixture({
+      model: "generic-video::first-frame-default",
+      firstImagePath: "objects/sb_1.png",
+      projectType: "game_promo",
+      aspectRatio: "9:16",
+      episodeContent: [
+        "## 结构化字段",
+        "- **aspectNotes**：",
+        "  - **16:9（主）**：主体与玩法信息横向展开，左右保留安全区。",
+        "  - **9:16（重构图，非裁剪）**：主体放大并在上下保留呼吸空间。",
+      ].join("\n"),
+    });
+    const fallbackCenter = new TaskCenter(contentFallback);
+    const fallbackTask = enqueueObjectPromptGeneration(contentFallback, fallbackCenter, "prj_1", {
+      target: { kind: "video_track", id: "trk_1" },
+      mode: "generate",
+    });
+    let fallbackInstruction = "";
+    await runObjectPromptGeneration(contentFallback, fallbackTask.task, async (_task, resolved) => {
+      fallbackInstruction = resolved.videoAspectInstruction ?? "";
+      contentFallback.update(videoTracks).set({ prompt: fallbackInstruction }).run();
+      return undefined;
+    });
+    expect(fallbackInstruction).toContain("9:16");
+    expect(fallbackInstruction).toContain("主体放大并在上下保留呼吸空间");
     const missing = makeTrackFixture({
       model: "generic-video::first-frame-default",
       firstImagePath: "objects/sb_1.png",

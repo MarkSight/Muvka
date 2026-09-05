@@ -1341,7 +1341,9 @@ export function resolveObjectPrompt(
             .get()
         : undefined;
       if (promoAspect === "16:9" || promoAspect === "9:16") {
-        const aspectNotes = promoAspectNotesFromStructured(promoEpisode?.structured);
+        const aspectNotes =
+          promoAspectNotesFromStructured(promoEpisode?.structured) ??
+          promoAspectNotesFromContent(promoEpisode?.content);
         if (!aspectNotes) {
           throw new PromptGenerationError(
             "prompt_aspect_notes_missing",
@@ -2133,4 +2135,49 @@ function sortJson(value: unknown): unknown {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, child]) => [key, sortJson(child)]),
   );
+}
+
+/**
+ * Older promo-clip writes persisted the canonical script in `content` while
+ * keeping only the clip snapshot in `structured`. Keep the strict
+ * aspectNotes contract, but read that already-authored content instead of
+ * discarding a valid script and killing the whole batch.
+ */
+function promoAspectNotesFromContent(content: string | null | undefined): PromoAspectNotes | null {
+  const raw = content?.trim();
+  if (!raw) return null;
+
+  const jsonCandidates = [raw];
+  const fencedJson = raw.match(/```(?:json)?\s*([\s\S]*?)```/iu)?.[1]?.trim();
+  if (fencedJson) jsonCandidates.push(fencedJson);
+  for (const candidate of jsonCandidates) {
+    try {
+      const parsed = JSON.parse(candidate) as unknown;
+      const notes = promoAspectNotesFromStructured(parsed);
+      if (notes) return notes;
+    } catch {
+      // The durable script is commonly Markdown; continue with its explicit
+      // aspectNotes section when the whole content is not JSON.
+    }
+  }
+
+  const lines = raw.split(/\r?\n/u);
+  const markerIndex = lines.findIndex((line) => /aspectNotes/i.test(line));
+  if (markerIndex < 0) return null;
+
+  let wide = "";
+  let vertical = "";
+  for (const line of lines.slice(markerIndex + 1, markerIndex + 80)) {
+    const normalized = line.replace(/\*\*/gu, "").replace(/__/gu, "").trim();
+    const match = normalized.match(
+      /^(?:[-*]\s*)?(16:9|9:16)(?:\s*(?:（[^）]*）|\([^)]*\)))?\s*[:：]\s*(.+)$/u,
+    );
+    if (!match) continue;
+    const note = match[2]?.trim();
+    if (!note) continue;
+    if (match[1] === "16:9") wide = note;
+    if (match[1] === "9:16") vertical = note;
+    if (wide && vertical) return { "16:9": wide, "9:16": vertical };
+  }
+  return null;
 }
