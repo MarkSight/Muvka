@@ -2272,8 +2272,12 @@ describe("AgentSession", () => {
     });
 
     await expect(
-      session.send("/host-routed-skill build this", { hostRoutedSkill: true }),
+      session.send("/host-routed-skill build this", {
+        hostRoutedSkill: true,
+        context: "PROJECT CONTEXT",
+      }),
     ).resolves.toBe("host task done");
+    expect(llm.calls[0]?.messages[0]?.content).toBe("PROJECT CONTEXT");
     expect(
       llm.calls[1]?.messages.some((m) =>
         agentMessageText(m.content).includes("host subagent done"),

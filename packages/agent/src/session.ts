@@ -1020,7 +1020,10 @@ export class AgentSession {
     try {
       result = await runToolLoop({
         system: instructions,
-        messages: [{ role: "user", content: task }],
+        messages: [
+          ...(this.turnContext ? [this.turnContext] : []),
+          { role: "user", content: task },
+        ],
         registry: this.tools,
         context: this.toolContext(invocationStack),
         policy: options?.tools,
