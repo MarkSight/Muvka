@@ -686,3 +686,38 @@ describe("regression: 衍生资产分析只能靠聊天代理自觉走技能，�
     expect(result.task.payload).toMatchObject({ target, skill });
   });
 });
+
+describe("background creative workflow targets", () => {
+  it("passes production_workspace for a shooting-plan background task", async () => {
+    const db = makeDb();
+    insertWorkspace(db, "skeleton", "skeleton");
+    insertWorkspace(db, "strategy", "strategy");
+    insertEpisode(db, "sep_1", 1, "script");
+    const result = enqueueCreativeDocumentGeneration(db, new TaskCenter(db), "prj_1", {
+      target: "shooting_plan",
+      episodeId: "sep_1",
+    });
+
+    let workflowTarget: { kind: string; id?: string } | undefined;
+    await runCreativeDocumentGeneration(
+      db,
+      result.task,
+      new AbortController().signal,
+      async (input) => {
+        workflowTarget = input.workflowTarget;
+        db.insert(episodeProductionWorkspaces)
+          .values({
+            id: "epw_plan",
+            projectId: "prj_1",
+            scriptEpisodeId: "sep_1",
+            kind: "shooting_plan",
+            content: "generated plan",
+            updatedAt: 1,
+          })
+          .run();
+      },
+    );
+
+    expect(workflowTarget).toEqual({ kind: "production_workspace", id: "sep_1" });
+  });
+});

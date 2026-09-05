@@ -2472,6 +2472,7 @@ export async function runBackgroundAgentSkill(input: {
   task: string;
   signal: AbortSignal;
   episodeId?: string;
+  workflowTarget?: { kind: string; id?: string };
   writeGuard: (kind: string, data: Record<string, unknown>, action?: string) => string | null;
 }): Promise<string> {
   const { db } = serverContext();
@@ -2492,6 +2493,10 @@ export async function runBackgroundAgentSkill(input: {
       activeTab: input.skill,
       ...(input.episodeId ? { scriptEpisodeId: input.episodeId } : {}),
     }),
+    ...(input.episodeId
+      ? { surface: input.workflowTarget ? ("production" as const) : ("script" as const) }
+      : {}),
+    ...(input.workflowTarget ? { target: input.workflowTarget } : {}),
     ...(input.episodeId ? { scriptEpisodeId: input.episodeId } : {}),
   });
 }

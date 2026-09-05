@@ -217,6 +217,7 @@ export async function runCreativeDocumentGeneration(
     task: string;
     signal: AbortSignal;
     episodeId?: string;
+    workflowTarget?: { kind: string; id?: string };
     writeGuard: (kind: string, data: Record<string, unknown>, action?: string) => string | null;
   }) => Promise<unknown>,
 ): Promise<void> {
@@ -255,6 +256,7 @@ export async function runCreativeDocumentGeneration(
     task: resolved.task,
     signal,
     episodeId: resolved.episodeId,
+    workflowTarget: workflowTargetForBackgroundSkill(resolved),
     writeGuard: (kind, data, action) =>
       creativeDocumentWriteGuard(db, task.projectId, resolved, kind, data, action),
   });
@@ -753,4 +755,28 @@ function storyboardCount(
     .from(storyboards)
     .where(and(eq(storyboards.projectId, projectId), eq(storyboards.scriptEpisodeId, episodeId)))
     .all().length;
+}
+
+/**
+ * Background creative tasks already know the object they are producing. Pass
+ * that object to workflow routing explicitly; otherwise an episode id alone
+ * is interpreted as the script-episode target, which routes production skills
+ * back to the clip-script stage in scenario-aware workflows.
+ */
+function workflowTargetForBackgroundSkill(
+  target: ResolvedCreativeDocumentTarget,
+): { kind: string; id?: string } | undefined {
+  if (!target.episodeId) return undefined;
+  switch (target.target) {
+    case "episode_script":
+      return { kind: "script_episode", id: target.episodeId };
+    case "shooting_plan":
+      return { kind: "production_workspace", id: target.episodeId };
+    case "storyboard_table":
+      return { kind: "storyboard", id: target.episodeId };
+    case "derived_assets":
+      return { kind: "asset", id: target.episodeId };
+    default:
+      return undefined;
+  }
 }
