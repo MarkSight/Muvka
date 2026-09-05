@@ -191,6 +191,14 @@ if (!agentSessionGlobal.__malAgentSessions) {
 }
 const sessions = agentSessionGlobal.__malAgentSessions;
 
+/**
+ * Remote clip-script subagents may need more tool turns to inspect the
+ * project state and commit one structured result. Keep this floor local to
+ * the background clip-script path; other Agent sessions retain the operator's
+ * configured limit.
+ */
+const BACKGROUND_PROMO_CLIP_MAX_TOOL_ROUNDS = 48;
+
 /** Test seam for proving that independently evaluated route bundles converge. */
 export function agentSessionRegistryIdentity(): object {
   return sessions;
@@ -2307,6 +2315,7 @@ function createProjectAgentSession(
   resolvedSessionId: string,
   persisted?: AgentSessionRow,
   writeGuard?: (kind: string, data: Record<string, unknown>, action?: string) => string | null,
+  maxToolRoundsFloor?: number,
 ): { session: AgentSession; idle: IdleManager } {
   // Global orchestration settings + per-project model override. Both are read
   // at session start — the prompt itself stays free of them (cache stability).
@@ -2369,7 +2378,7 @@ function createProjectAgentSession(
     subagentModel: agentSettings.subagentModel ?? undefined,
     compressionThreshold: agentSettings.compressionThreshold,
     keepRecent: agentSettings.keepRecent,
-    maxToolRounds: agentSettings.maxToolRounds,
+    maxToolRounds: Math.max(agentSettings.maxToolRounds, maxToolRoundsFloor ?? 0),
     // Some remote providers pause between streamed reasoning chunks. Keep the
     // hard request ceiling while allowing a longer activity gap for this app.
     llmIdleTimeoutMs: 120_000,
@@ -2466,11 +2475,14 @@ export async function runBackgroundAgentSkill(input: {
   writeGuard: (kind: string, data: Record<string, unknown>, action?: string) => string | null;
 }): Promise<string> {
   const { db } = serverContext();
+  const maxToolRoundsFloor =
+    input.skill === "promo-clip-script" ? BACKGROUND_PROMO_CLIP_MAX_TOOL_ROUNDS : undefined;
   const { session } = createProjectAgentSession(
     input.projectId,
     `background-${input.taskId}`,
     undefined,
     input.writeGuard,
+    maxToolRoundsFloor,
   );
   return session.send(`/${input.skill} ${input.task}`, {
     signal: input.signal,
