@@ -26,9 +26,12 @@ vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 vi.mock("@/components/StageLoadingShell", () => ({
   LoadingPanel: ({ label }: { label: string }) => React.createElement("div", null, label),
 }));
-vi.mock("@/lib/i18n/provider", () => ({
-  useI18n: () => ({ t: { loading: "加载中…", retry: "重试" } }),
-}));
+vi.mock("@/lib/i18n/provider", async () => {
+  const { DICTIONARIES } = await import("@/lib/i18n/dictionaries");
+  return {
+    useI18n: () => ({ t: DICTIONARIES.en }),
+  };
+});
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => queryState.current,
   useMutation: () => ({ isPending: false, mutate: vi.fn(), error: null }),
@@ -342,8 +345,8 @@ describe("交付重构集成：D-092、D-093、D-094、D-098", () => {
     const html = renderToStaticMarkup(React.createElement(DeliveryPage));
     expect(html).toContain('data-testid="delivery-profile-delivery-landscape-hd"');
     expect(html).toContain('data-testid="delivery-profile-delivery-portrait-hd"');
-    expect(html).toContain("原生生成（默认）");
-    expect(html).toContain("安全区：8% / 10%");
-    expect(html).not.toContain("还没有可交付的成片");
+    expect(html).toContain("Native generation (default)");
+    expect(html).toContain("Safe area: 8% / 10%");
+    expect(html).not.toContain("No deliverable clips yet");
   });
 });

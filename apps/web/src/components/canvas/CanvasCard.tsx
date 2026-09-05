@@ -1,6 +1,8 @@
 "use client";
 
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
+import type { Dict } from "@/lib/i18n/dictionaries";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { TrackAspectSource } from "@/lib/server/trackAspect";
 import { Film, Image as ImageIcon, Link2, Loader2, RefreshCw, Trash2, Wand2 } from "lucide-react";
@@ -61,11 +63,11 @@ export interface CanvasCardProps {
 // a cycle (E05-F03 makes InfiniteCanvas.tsx import CanvasCard.tsx). Keep the
 // markup and depth mapping identical so the existing four-layer-depth
 // tripwire test passes unchanged for both call sites.
-const TRACK_ASPECT_SOURCE_LABEL: Record<TrackAspectSource, string> = {
-  request: "请求",
-  track: "轨道",
-  project: "项目",
-  default: "默认",
+const TRACK_ASPECT_SOURCE_LABEL: Record<TrackAspectSource, keyof Dict> = {
+  request: "canvasAspectSource_request",
+  track: "canvasAspectSource_track",
+  project: "canvasAspectSource_project",
+  default: "canvasAspectSource_default",
 };
 const TRACK_ASPECT_LOOKUP_DEPTH: Record<TrackAspectSource, number> = {
   request: 1,
@@ -75,15 +77,18 @@ const TRACK_ASPECT_LOOKUP_DEPTH: Record<TrackAspectSource, number> = {
 };
 
 function CardTrackAspectBadge({ aspect, source }: { aspect: string; source: TrackAspectSource }) {
+  const { t } = useI18n();
+  const depth = TRACK_ASPECT_LOOKUP_DEPTH[source];
   return (
     <span
       data-testid="track-aspect-badge"
       data-aspect-source={source}
-      data-aspect-lookup-depth={TRACK_ASPECT_LOOKUP_DEPTH[source]}
+      data-aspect-lookup-depth={depth}
       className="chip shrink-0 bg-surface px-1 py-0 text-[10px] text-zinc-300"
-      title={`画幅解析：${TRACK_ASPECT_LOOKUP_DEPTH[source]} 层`}
+      title={interpolateMessage(t.canvasAspectBadgeTitle, { depth })}
     >
-      {aspect} · {TRACK_ASPECT_SOURCE_LABEL[source]} · {TRACK_ASPECT_LOOKUP_DEPTH[source]}层
+      {aspect} · {t[TRACK_ASPECT_SOURCE_LABEL[source]]} · {depth}
+      {t.canvasAspectBadgeDepthUnit}
     </span>
   );
 }

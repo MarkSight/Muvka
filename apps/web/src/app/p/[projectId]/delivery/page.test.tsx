@@ -29,18 +29,12 @@ vi.mock("@/components/StageLoadingShell", () => ({
     React.createElement("div", { "data-testid": "loading-panel" }, label),
 }));
 
-vi.mock("@/lib/i18n/provider", () => ({
-  useI18n: () => ({
-    t: {
-      loading: "加载中…",
-      retry: "重试",
-      deliveryEditingProjectExportAction: "导出剪辑工程",
-      deliveryEditingProjectExportPending: "导出中…",
-      deliveryEditingProjectExportUnmapped: "以下内容未携带进工程文件：{fields}",
-      deliveryEditingProjectExportMissing: "导出失败，缺失媒体：{items}",
-    },
-  }),
-}));
+vi.mock("@/lib/i18n/provider", async () => {
+  const { DICTIONARIES } = await import("@/lib/i18n/dictionaries");
+  return {
+    useI18n: () => ({ t: DICTIONARIES.en }),
+  };
+});
 
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (options: { queryFn: () => Promise<unknown> }) => {
@@ -206,20 +200,20 @@ function renderPage(state: typeof queryState.current) {
 
 describe("delivery page", () => {
   it("renders loading, empty, error, and permission-denied states", () => {
-    expect(renderPage({ isLoading: true, data: undefined, error: null })).toContain("加载中…");
+    expect(renderPage({ isLoading: true, data: undefined, error: null })).toContain("Loading…");
     expect(
       renderPage({
         isLoading: false,
         data: { tracks: [], candidates: [], episodes: [] },
         error: null,
       }),
-    ).toContain("还没有可交付的成片");
+    ).toContain("No deliverable clips yet");
     expect(
       renderPage({ isLoading: false, data: undefined, error: new Error("network_error") }),
-    ).toContain("交付墙加载失败");
+    ).toContain("Failed to load the delivery wall");
     expect(
       renderPage({ isLoading: false, data: undefined, error: new Error("request_failed_403") }),
-    ).toContain("无法访问交付墙");
+    ).toContain("Cannot access the delivery wall");
   });
 
   it("groups selected candidates by episode and places wide and vertical cells side by side", () => {
@@ -227,24 +221,23 @@ describe("delivery page", () => {
 
     expect(html).toContain('data-testid="delivery-grid"');
     expect(html).toContain('data-testid="delivery-episode-episode-1"');
-    expect(html).toContain("横屏");
-    expect(html).toContain("竖屏");
+    expect(html).toContain("Landscape 16:9");
+    expect(html).toContain("Portrait 9:16");
     expect(html).toContain("/clips/one-wide.mp4");
     expect(html).toContain("/clips/one-vertical.mp4");
-    expect(html).toContain("完成");
-    expect(html).toContain("缺竖屏");
-    expect(html).toContain("阻塞");
-    expect(html).not.toContain("待接入交付数据");
+    expect(html).toContain("Complete");
+    expect(html).toContain("Missing portrait");
+    expect(html).toContain("Blocked");
   });
 
   it("renders the five required filters and exposes the delivery status choices", () => {
     const html = renderPage({ isLoading: false, data: deliveryData, error: null });
 
-    expect(html).toContain('aria-label="叙事风格"');
-    expect(html).toContain('aria-label="画风包"');
-    expect(html).toContain('aria-label="出场角色"');
-    expect(html).toContain('aria-label="时长档"');
-    expect(html).toContain('aria-label="完成状态"');
+    expect(html).toContain('aria-label="Narrative style"');
+    expect(html).toContain('aria-label="Style pack"');
+    expect(html).toContain('aria-label="Characters"');
+    expect(html).toContain('aria-label="Duration tier"');
+    expect(html).toContain('aria-label="Completion status"');
     expect(html).toContain("hero-reveal");
     expect(html).toContain("neon-city");
     expect(html).toContain("15s");
@@ -311,8 +304,8 @@ describe("delivery page", () => {
 
     expect(html).toContain('data-testid="delivery-candidate-candidate-wide-1-alt"');
     expect(html).toContain('data-testid="delivery-candidate-candidate-vertical-2"');
-    expect(html).toContain("采用");
-    expect(html).toContain("废弃");
+    expect(html).toContain("Adopt");
+    expect(html).toContain("Discard");
     expect(mutationState.options).not.toBeNull();
 
     await mutationState.options?.mutationFn({
@@ -358,8 +351,8 @@ describe("delivery page", () => {
       html.indexOf('data-testid="delivery-timeline-tl_running"'),
     );
     const runningArticle = html.slice(html.indexOf('data-testid="delivery-timeline-tl_running"'));
-    expect(succeededArticle).toContain("导出剪辑工程");
-    expect(runningArticle).not.toContain("导出剪辑工程");
+    expect(succeededArticle).toContain("Export editing project");
+    expect(runningArticle).not.toContain("Export editing project");
   });
 
   it("导出成功/失败: the export mutationFn distinguishes a normal export from a missing-media rejection", async () => {

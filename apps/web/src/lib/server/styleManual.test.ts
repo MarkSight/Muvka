@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { type MarkArtLandDb, createDb, projects, runMigrations, users } from "@markartland/db";
+import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
 import { describe, expect, it } from "vitest";
 import {
   artStyleAnchors,
@@ -96,6 +97,36 @@ describe("extractArtManualSection", () => {
     expect(manual).toContain("单画面主视图");
     expect(manual).not.toContain("character design sheet");
     expect(manual).not.toContain("纯道具静物展示");
+  });
+
+  it("regression: realpeople-modern-city's shared prelude no longer leaks scene/prop/roadmap content into character generation（2026-09-05）", () => {
+    // The pack's README-style prelude (kept for every object type via
+    // extractArtManualSection's "prelude + matching section" contract) used to
+    // dump a full authoring-only catalog ahead of the actual character
+    // section: a 关键视觉元素 overview covering SCENE spaces (写字楼/办公室,
+    // 城市街头 …), PROP categories, and a six-way shot-size (景别) table,
+    // followed by an internal project roadmap/usage-notes/changelog block.
+    // None of that is a generation instruction, but every character/prop/scene
+    // prompt call received it as system-prompt context — diluting the
+    // character section's own explicit "neutral seamless backdrop only" rule
+    // with unrelated office/street/home/restaurant scene prose and six
+    // competing shot-size options, which is the concrete mechanism behind a
+    // character image coming back with a busy background or extra "views".
+    const source = new FileSkillSource([builtinLibraryDir()]);
+    const pack = source.find("style-realpeople-modern-city")?.instructions ?? "";
+    expect(pack).not.toBe("");
+
+    const characterSection = extractArtManualSection(pack, "character", false);
+    expect(characterSection).not.toContain("关键视觉元素");
+    expect(characterSection).not.toContain("场景视觉元素");
+    expect(characterSection).not.toContain("镜头语言元素");
+    expect(characterSection).not.toContain("项目阶段规划");
+    expect(characterSection).not.toContain("版本记录");
+    expect(characterSection).not.toContain("目标受众");
+    // The legitimate global constraint and the character-specific "clean
+    // backdrop only" rule must both survive the trim.
+    expect(characterSection).toContain("严禁内容");
+    expect(characterSection).toContain("中灰无缝背景纸");
   });
 });
 

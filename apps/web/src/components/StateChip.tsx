@@ -19,6 +19,14 @@ const STATE_COLORS: Record<string, string> = {
   abandoned_pending: "bg-violet-950 text-violet-300",
   expired: "bg-zinc-800 text-zinc-400",
   ignored: "bg-zinc-800 text-zinc-400",
+  // Promo batch / reconciliation states beyond the shared TaskState set.
+  completed: "bg-emerald-900 text-emerald-300",
+  completed_with_failures: "bg-amber-900 text-amber-300",
+  stopping: "bg-blue-900 text-blue-300",
+  stopped: "bg-zinc-800 text-zinc-400",
+  blocked: "bg-red-900 text-red-300",
+  waiting: "bg-amber-900 text-amber-300",
+  approved: "bg-emerald-900 text-emerald-300",
 };
 
 const SPINNING_STATES = new Set(["pending", "queued", "generating"]);

@@ -182,7 +182,7 @@ export function enqueueClipPlanGeneration(
     type: "creative_document_generation",
     relatedObject: { kind: "clip_plan", id: `${projectId}:clip_plan` },
     model: defaultModelRefForKind(db, projectId, "text"),
-    description: `追加生成 ${input.count} 条片段配方`,
+    description: `Append ${input.count} clip plan entries`,
     payload: {
       target: "clip_plan",
       skill: "promo-clip-plan",
@@ -314,7 +314,7 @@ function resolveCreativeDocumentTarget(
       relatedObject: { kind: "script_workspace", id: `${projectId}:skeleton` },
       skill: workflowSkillFor(db, projectId, "skeleton"),
       task: "生成当前项目的故事骨架。目标工作区为空，只执行首次生成并保存。",
-      description: "生成故事骨架",
+      description: "Generate story skeleton",
     };
   }
   if (input.target === "strategy") {
@@ -323,7 +323,7 @@ function resolveCreativeDocumentTarget(
       relatedObject: { kind: "script_workspace", id: `${projectId}:strategy` },
       skill: workflowSkillFor(db, projectId, "strategy"),
       task: "生成当前项目的改编策略。目标工作区为空，只执行首次生成并保存。",
-      description: "生成改编策略",
+      description: "Generate adaptation strategy",
     };
   }
   if (input.target === "clip_plan") {
@@ -332,7 +332,7 @@ function resolveCreativeDocumentTarget(
       relatedObject: { kind: "clip_plan", id: `${projectId}:clip_plan` },
       skill: "promo-clip-plan",
       task: "追加生成片段配方，只能向 clip_plan 工作区追加 ClipBrief rows，不得覆盖已有行。最多读取项目状态三次，随后立即写入 rows。",
-      description: "追加生成片段配方",
+      description: "Append clip plan entries",
     };
   }
   if (input.target === "episode_script") {
@@ -361,7 +361,7 @@ function resolveCreativeDocumentTarget(
       },
       skill: workflowSkillFor(db, projectId, "episode_script"),
       task: `生成并保存 EP${episodeNumber} 分集剧本。只生成这一集，不修改已有剧本。`,
-      description: `生成 EP${episodeNumber} 分集剧本`,
+      description: `Generate EP${episodeNumber} episode script`,
     };
   }
 
@@ -382,7 +382,7 @@ function resolveCreativeDocumentTarget(
       relatedObject: { kind: "episode_workspace", id: `${episode.id}:shooting_plan` },
       skill: workflowSkillFor(db, projectId, "shooting_plan"),
       task: `为 EP${episode.episode} 生成并保存导演计划。只处理 scriptEpisodeId=${episode.id}。`,
-      description: `生成 EP${episode.episode} 导演计划`,
+      description: `Generate EP${episode.episode} director plan`,
     };
   }
   if (input.target === "derived_assets") {
@@ -399,7 +399,7 @@ function resolveCreativeDocumentTarget(
         `只处理 scriptEpisodeId=${episode.id}；每次 write_project_state（kind="derived_assets"）的 data 必须同时携带 scriptEpisodeId="${episode.id}" 与 baseAssetId。`,
         `若预划清单为空或明确声明无需衍生，不要写入任何内容，直接返回"${DERIVED_ASSETS_NONE_DECLARATION}"。`,
       ].join(""),
-      description: `分析 EP${episode.episode} 衍生资产`,
+      description: `Analyze EP${episode.episode} derived assets`,
     };
   }
   return {
@@ -409,7 +409,7 @@ function resolveCreativeDocumentTarget(
     relatedObject: { kind: "storyboard_table", id: episode.id },
     skill: workflowSkillFor(db, projectId, "storyboard_table"),
     task: `为 EP${episode.episode} 生成并保存完整分镜表。只处理 scriptEpisodeId=${episode.id}。`,
-    description: `生成 EP${episode.episode} 分镜表`,
+    description: `Generate EP${episode.episode} storyboard`,
   };
 }
 

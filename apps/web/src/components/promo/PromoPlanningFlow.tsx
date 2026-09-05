@@ -8,6 +8,7 @@ import {
   ClipPlanTable,
 } from "@/components/promo/ClipPlanTable";
 import { api } from "@/lib/api";
+import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { type ClipBrief, ClipBriefSchema } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,10 +35,26 @@ interface WorkspaceResponse {
   } | null;
 }
 
-const kinds: Array<{ kind: PlanningKind; title: string; next: string }> = [
-  { kind: "skeleton", title: "游戏世界观母带", next: "先生成一段完整世界观叙事" },
-  { kind: "strategy", title: "宣发叙事策略", next: "再确定受众、渠道、画幅与叙事策略" },
-  { kind: "clip_plan", title: "片段规划表", next: "最后追加片段配方并立项" },
+const kinds: Array<{
+  kind: PlanningKind;
+  titleKey: keyof Dict;
+  nextKey: keyof Dict;
+}> = [
+  {
+    kind: "skeleton",
+    titleKey: "docGamePromoWorldBible",
+    nextKey: "promoPlanningSkeletonNext",
+  },
+  {
+    kind: "strategy",
+    titleKey: "docGamePromoNarrativeStrategy",
+    nextKey: "promoPlanningStrategyNext",
+  },
+  {
+    kind: "clip_plan",
+    titleKey: "docGamePromoClipPlan",
+    nextKey: "promoPlanningClipPlanNext",
+  },
 ];
 
 function optionList(values: string[]): ClipPlanOption[] {
@@ -124,8 +141,8 @@ function PromoPlanningCard({
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-xs uppercase tracking-wide text-accent">{spec.kind}</p>
-          <h2 className="text-base font-semibold text-white">{spec.title}</h2>
-          {state === "empty" && <p className="mt-1 text-xs text-zinc-500">{spec.next}</p>}
+          <h2 className="text-base font-semibold text-white">{t[spec.titleKey]}</h2>
+          {state === "empty" && <p className="mt-1 text-xs text-zinc-500">{t[spec.nextKey]}</p>}
         </div>
         {state === "empty" && spec.kind !== "clip_plan" && (
           <CreativeDocumentGenerateButton
@@ -136,14 +153,12 @@ function PromoPlanningCard({
         )}
       </div>
       {state === "loading" && <p className="text-sm text-zinc-500">{t.loading}</p>}
-      {state === "error" && (
-        <p className="text-sm text-red-400">Could not load this planning document.</p>
-      )}
+      {state === "error" && <p className="text-sm text-red-400">{t.promoPlanningLoadError}</p>}
       {state === "empty" && spec.kind === "clip_plan" && <ClipPlanEmpty projectId={projectId} />}
       {state === "ready" && spec.kind !== "clip_plan" && (
         <MarkdownEditor
           content={content}
-          heading={spec.title}
+          heading={t[spec.titleKey]}
           saving={save.isPending}
           onSave={({ content: nextContent }) => save.mutateAsync({ content: nextContent })}
           heightClass="min-h-40"
@@ -166,6 +181,7 @@ function PromoPlanningCard({
 }
 
 function ClipPlanEmpty({ projectId }: { projectId: string }) {
+  const { t } = useI18n();
   const generate = useMutation({
     mutationFn: () =>
       api(`/api/projects/${projectId}/clip-plan/rows/generate`, {
@@ -180,7 +196,7 @@ function ClipPlanEmpty({ projectId }: { projectId: string }) {
       disabled={generate.isPending}
       onClick={() => generate.mutate()}
     >
-      {generate.isPending ? "Generating…" : "Generate first recipe"}
+      {generate.isPending ? t.generating : t.promoPlanningGenerateFirst}
     </button>
   );
 }

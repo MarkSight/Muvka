@@ -19,6 +19,8 @@ import {
   invalidateTaskSubmissionQueries,
   taskSubmissionErrorMessage,
 } from "@/lib/client/taskSubmission";
+import type { Dict } from "@/lib/i18n/dictionaries";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { TrackAspectSource } from "@/lib/server/trackAspect";
 import { useChat } from "@ai-sdk/react";
@@ -148,11 +150,11 @@ type LayoutMode = "type" | "scene";
  * change in this owner instead of a silently stale label map.
  */
 export const TRACK_ASPECT_SOURCE_BADGES = {
-  request: "请求",
-  track: "轨道",
-  project: "项目",
-  default: "默认",
-} satisfies Record<TrackAspectSource, string>;
+  request: "canvasAspectSource_request",
+  track: "canvasAspectSource_track",
+  project: "canvasAspectSource_project",
+  default: "canvasAspectSource_default",
+} satisfies Record<TrackAspectSource, keyof Dict>;
 
 const TRACK_ASPECT_LOOKUP_DEPTH = {
   request: 1,
@@ -168,15 +170,18 @@ export function TrackAspectBadge({
   aspect: string;
   source: TrackAspectSource;
 }) {
+  const { t } = useI18n();
+  const depth = TRACK_ASPECT_LOOKUP_DEPTH[source];
   return (
     <span
       data-testid="track-aspect-badge"
       data-aspect-source={source}
-      data-aspect-lookup-depth={TRACK_ASPECT_LOOKUP_DEPTH[source]}
+      data-aspect-lookup-depth={depth}
       className="chip shrink-0 bg-surface px-1 py-0 text-[10px] text-zinc-300"
-      title={`画幅解析：${TRACK_ASPECT_LOOKUP_DEPTH[source]} 层`}
+      title={interpolateMessage(t.canvasAspectBadgeTitle, { depth })}
     >
-      {aspect} · {TRACK_ASPECT_SOURCE_BADGES[source]} · {TRACK_ASPECT_LOOKUP_DEPTH[source]}层
+      {aspect} · {t[TRACK_ASPECT_SOURCE_BADGES[source]]} · {depth}
+      {t.canvasAspectBadgeDepthUnit}
     </span>
   );
 }
@@ -506,7 +511,9 @@ export function InfiniteCanvas({
     for (const s of storyboards.data?.storyboards ?? []) {
       const sbIndex = `${s.sceneNo}-${s.order + 1}`;
       const desc = s.visualPrompt?.trim() || s.subtitle?.trim();
-      const sbName = desc ? `分镜 ${sbIndex}：${desc}` : `分镜 ${sbIndex}`;
+      const sbName = desc
+        ? interpolateMessage(t.canvasStoryboardNodeWithDesc, { index: sbIndex, desc })
+        : interpolateMessage(t.canvasStoryboardNodeName, { index: sbIndex });
       nodes.push({
         id: `sb:${s.id}`,
         kind: "storyboard",
@@ -535,7 +542,9 @@ export function InfiniteCanvas({
         .map((candidate) => ({ ...candidate, selected: tr.selectedCandidateId === candidate.id }));
       const trIndex = `#${tr.order + 1}`;
       const trDesc = tr.prompt?.trim();
-      const trName = trDesc ? `视频轨道 ${trIndex}：${trDesc}` : `视频轨道 ${trIndex}`;
+      const trName = trDesc
+        ? interpolateMessage(t.canvasTrackNodeWithDesc, { index: trIndex, desc: trDesc })
+        : interpolateMessage(t.canvasTrackNodeName, { index: trIndex });
       nodes.push({
         id: `tr:${tr.id}`,
         kind: "track",
@@ -602,7 +611,7 @@ export function InfiniteCanvas({
     }
 
     return { nodes, edges };
-  }, [assetsQ.data, storyboards.data, tracksQ.data]);
+  }, [assetsQ.data, storyboards.data, tracksQ.data, t]);
 
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("type");
   const autoPos = useMemo(

@@ -394,7 +394,7 @@ function phaseSummary(
           : "pending";
   return {
     phase,
-    label: phase === "phase1" ? "相 1：文本 / 视觉" : "相 2：视频 / 合成",
+    label: phase === "phase1" ? "Phase 1: text / visual" : "Phase 2: video / composite",
     stages,
     completed,
     total,

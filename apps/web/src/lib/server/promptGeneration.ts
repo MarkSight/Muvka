@@ -627,64 +627,7 @@ export async function runObjectPromptGeneration(
     return;
   }
 
-  const llm = buildRecordingLlmClient(db, task.projectId, `task:prompt_generation:${target.kind}`);
-  const response = await llm.call({
-    system: before.system,
-    messages: [{ role: "user", content: before.source }],
-    tools: [],
-    model: task.model ?? undefined,
-    purpose: "asset_prompt",
-  });
-  const rawOutput = response.text;
-  let output = compilePromptOutput(before, rawOutput);
-  try {
-    validatePromptOutput(before, output);
-  } catch (error) {
-    // One bounded repair round (policy asset_prompt maxRepairCalls=1): a model
-    // that deviates from the output contract (markdown wrap, missing reference,
-    // name/dialogue leak…) gets the exact violation fed back ONCE instead of
-    // hard-failing the task with maxRetries:0. Deterministic checks stay the
-    // gate; the repair only re-runs the same single-shot call with feedback.
-    if (!(error instanceof PromptGenerationError)) throw error;
-    promptTrace({
-      operationId: task.id,
-      operation: "repair_attempt",
-      projectId: task.projectId,
-      target,
-      decision: error.code,
-    });
-    const repairResponse = await llm.call({
-      system: before.system,
-      messages: [
-        { role: "user", content: before.source },
-        { role: "assistant", content: rawOutput },
-        { role: "user", content: repairInstruction(before, error) },
-      ],
-      tools: [],
-      model: task.model ?? undefined,
-      purpose: "asset_prompt",
-    });
-    output = compilePromptOutput(before, repairResponse.text);
-    try {
-      validatePromptOutput(before, output);
-    } catch (repairError) {
-      promptTrace({
-        operationId: task.id,
-        operation: "repair_failed",
-        projectId: task.projectId,
-        target,
-        decision: repairError instanceof PromptGenerationError ? repairError.code : "unknown_error",
-      });
-      throw repairError;
-    }
-    promptTrace({
-      operationId: task.id,
-      operation: "repair_succeeded",
-      projectId: task.projectId,
-      target,
-      decision: error.code,
-    });
-  }
+  const output = await authorPromptOutput(db, task.projectId, target, before, task.model, task.id);
 
   // D-005/D-006: reviewMode delivers the candidate to the generation stream and
   // performs zero DB writes — the caller diffs it and only writes back through
@@ -719,7 +662,7 @@ export async function runObjectPromptGeneration(
         "提示词或关联依赖在生成期间发生变化，本次生成结果未覆盖。",
       );
     }
-    writePrompt(transactionDb, task.projectId, target, output);
+    writePrompt(transactionDb, task.projectId, target, output, "authored");
   });
   promptTrace({
     operationId: task.id,
@@ -729,6 +672,180 @@ export async function runObjectPromptGeneration(
     decision: "fingerprints_match_committed",
     dependencyFingerprint,
   });
+}
+
+/**
+ * Shared LLM-authoring core: call the text model against an already-resolved
+ * `before` context, compile the output, validate it, and run the existing
+ * single bounded repair round (policy asset_prompt maxRepairCalls=1) on
+ * violation. Returns the final validated text or throws PromptGenerationError.
+ * Never touches the database — callers own what happens to the result
+ * (stream it for review, or commit it under their own torn-read guard), which
+ * differs between the standalone `prompt_generation` task
+ * ({@link runObjectPromptGeneration}) and the merged regenerate-then-dispatch
+ * flow ({@link authorObjectPrompt}, used by `runImageGeneration`).
+ */
+async function authorPromptOutput(
+  db: MarkArtLandDb,
+  projectId: string,
+  target: Target,
+  before: ResolvedPrompt,
+  model: string | null | undefined,
+  traceOperationId: string,
+): Promise<string> {
+  const llm = buildRecordingLlmClient(db, projectId, `task:prompt_generation:${target.kind}`);
+  const response = await llm.call({
+    system: before.system,
+    messages: [{ role: "user", content: before.source }],
+    tools: [],
+    model: model ?? undefined,
+    purpose: "asset_prompt",
+  });
+  const rawOutput = response.text;
+  let output = compilePromptOutput(before, rawOutput);
+  try {
+    validatePromptOutput(before, output);
+  } catch (error) {
+    if (!(error instanceof PromptGenerationError)) throw error;
+    promptTrace({
+      operationId: traceOperationId,
+      operation: "repair_attempt",
+      projectId,
+      target,
+      decision: error.code,
+    });
+    const repairResponse = await llm.call({
+      system: before.system,
+      messages: [
+        { role: "user", content: before.source },
+        { role: "assistant", content: rawOutput },
+        { role: "user", content: repairInstruction(before, error) },
+      ],
+      tools: [],
+      model: model ?? undefined,
+      purpose: "asset_prompt",
+    });
+    output = compilePromptOutput(before, repairResponse.text);
+    try {
+      validatePromptOutput(before, output);
+    } catch (repairError) {
+      promptTrace({
+        operationId: traceOperationId,
+        operation: "repair_failed",
+        projectId,
+        target,
+        decision: repairError instanceof PromptGenerationError ? repairError.code : "unknown_error",
+      });
+      throw repairError;
+    }
+    promptTrace({
+      operationId: traceOperationId,
+      operation: "repair_succeeded",
+      projectId,
+      target,
+      decision: error.code,
+    });
+  }
+  return output;
+}
+
+/**
+ * Author + validate + commit a fresh prompt for `target`, folded into the
+ * merged "regenerate prompt then dispatch media" flow (`runImageGeneration`
+ * with `promptMode: "regenerate"`) instead of a separate `prompt_generation`
+ * task — the two used to be independent, order-unguaranteed tasks racing
+ * against each other, which is the root cause fixed by
+ * docs/designs/2026-09-05-提示词生成与媒体生成原子化.md. On success writes
+ * `promptStatus: "authored"`; on failure the caller is responsible for
+ * setting `promptStatus: "failed"` and surfacing the error (via the same
+ * generation-state machine the image/video dispatch failure already uses),
+ * and for NOT proceeding to media dispatch.
+ */
+export async function authorObjectPrompt(
+  db: MarkArtLandDb,
+  projectId: string,
+  target: Target,
+  options: {
+    authoringModel?: string | null;
+    translateTo?: "en" | "zh" | null;
+    traceOperationId: string;
+  },
+): Promise<string> {
+  const before = resolveObjectPrompt(
+    db,
+    projectId,
+    target,
+    options.authoringModel,
+    options.translateTo,
+  );
+  assertPromptPrerequisites(before);
+  assertManifestClosed(before.manifest);
+  const output = await authorPromptOutput(
+    db,
+    projectId,
+    target,
+    before,
+    options.authoringModel,
+    options.traceOperationId,
+  );
+  db.transaction((tx) => {
+    const transactionDb = tx as unknown as MarkArtLandDb;
+    const latest = resolveObjectPrompt(transactionDb, projectId, target, options.authoringModel);
+    if (
+      promptFingerprint(latest.currentPrompt) !== promptFingerprint(before.currentPrompt) ||
+      latest.manifest.fingerprint !== before.manifest.fingerprint
+    ) {
+      throw new PromptGenerationError(
+        "prompt_concurrent_change",
+        "提示词或关联依赖在生成期间发生变化，本次生成结果未覆盖。",
+      );
+    }
+    writePrompt(transactionDb, projectId, target, output, "authored");
+  });
+  promptTrace({
+    operationId: options.traceOperationId,
+    operation: "save",
+    projectId,
+    target,
+    decision: "fingerprints_match_committed",
+  });
+  return output;
+}
+
+/**
+ * Mark the last authoring attempt for `target` as failed, leaving the
+ * existing prompt/visualPrompt text untouched (fail closed — never overwrite
+ * a possibly-good prior prompt with nothing). Called by
+ * `workers.ts::runImageGeneration` when the merged regenerate-then-dispatch
+ * flow's authoring phase (`authorObjectPrompt`) throws, before it re-throws
+ * to skip media dispatch entirely. Scoped to the three target kinds that
+ * flow covers — asset/derived_asset/storyboard.
+ */
+export function markPromptAuthoringFailed(
+  db: MarkArtLandDb,
+  projectId: string,
+  target: { kind: "asset" | "derived_asset" | "storyboard"; id: string },
+): void {
+  if (target.kind === "asset") {
+    updateAsset(
+      db,
+      { projectId, actor: "system", source: "task", operationId: newId("op") },
+      target.id,
+      { promptStatus: "failed" },
+    );
+  } else if (target.kind === "derived_asset") {
+    updateDerivedAsset(
+      db,
+      { projectId, actor: "system", source: "task", operationId: newId("op") },
+      target.id,
+      { promptStatus: "failed" },
+    );
+  } else {
+    db.update(storyboards)
+      .set({ promptStatus: "failed", updatedAt: now() })
+      .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, target.id)))
+      .run();
+  }
 }
 
 export function recordPromptGenerationFailure(task: TaskRow, error: unknown): void {
@@ -1864,24 +1981,30 @@ function streamPromptCandidate(task: TaskRow, target: Target, text: string): voi
   generationStream.finish(task.projectId, key);
 }
 
-function writePrompt(db: MarkArtLandDb, projectId: string, target: Target, prompt: string) {
+function writePrompt(
+  db: MarkArtLandDb,
+  projectId: string,
+  target: Target,
+  prompt: string,
+  status?: "authored",
+) {
   if (target.kind === "asset") {
     updateAsset(
       db,
       { projectId, actor: "system", source: "task", operationId: newId("op") },
       target.id,
-      { prompt },
+      { prompt, ...(status ? { promptStatus: status } : {}) },
     );
   } else if (target.kind === "derived_asset") {
     updateDerivedAsset(
       db,
       { projectId, actor: "system", source: "task", operationId: newId("op") },
       target.id,
-      { prompt },
+      { prompt, ...(status ? { promptStatus: status } : {}) },
     );
   } else if (target.kind === "storyboard") {
     db.update(storyboards)
-      .set({ visualPrompt: prompt, updatedAt: now() })
+      .set({ visualPrompt: prompt, updatedAt: now(), ...(status ? { promptStatus: status } : {}) })
       .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, target.id)))
       .run();
   } else if (target.kind === "image_flow") {

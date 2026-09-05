@@ -21,14 +21,15 @@ export type ThreeViewDerivationAsset = {
   generatedImagePath?: string | null;
 };
 
+/** Dictionary keys resolved by the caller; keeps this helper locale-free. */
 export function threeViewDerivationEntry(
   asset: ThreeViewDerivationAsset,
   hasDerivedPoses = false,
-): "派生定妆位" | "重新派生" | null {
+): "threeViewRederive" | "threeViewDerivePoses" | null {
   if (asset.type !== "character" || asset.sheetKind !== "three_view" || !asset.referenceImagePath) {
     return null;
   }
-  return hasDerivedPoses ? "重新派生" : "派生定妆位";
+  return hasDerivedPoses ? "threeViewRederive" : "threeViewDerivePoses";
 }
 
 export type DerivedTemplateKind = "pose" | "expression_grid" | "costume_prop_sheet";
@@ -147,9 +148,7 @@ export function AssetDerivedRows({
       {baseAsset &&
         threeViewReferenceHint({ sheetKind: baseAsset.sheetKind, poseCount }) ===
           "three_view_sheet_reference_warning" && (
-          <p className="mb-2 text-[11px] text-amber-300">
-            视频参考将使用三视图，画面可能出现并排三人。
-          </p>
+          <p className="mb-2 text-[11px] text-amber-300">{t.threeViewVideoReferenceWarning}</p>
         )}
       <div className="space-y-2">
         {derived.map((d) => {

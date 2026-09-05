@@ -57,6 +57,13 @@
       "when": 1787835835558,
       "tag": "0007_worthless_speedball",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1788612573172,
+      "tag": "0008_fantastic_toro",
+      "breakpoints": true
     }
   ]
 }

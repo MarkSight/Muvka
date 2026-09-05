@@ -5,6 +5,7 @@ import { StateChip } from "@/components/StateChip";
 import { api } from "@/lib/api";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { isTaskUnfinished } from "@/lib/client/taskStreamPreview";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type {
   LoopReconciliation,
@@ -60,7 +61,7 @@ export interface PromoLoopRecipeDraft {
 }
 
 const DEFAULT_PROMO_LOOP_RECIPE: PromoLoopRecipeDraft = {
-  name: "角色高光循环",
+  name: "Character highlights loop",
   purpose: "ua_creative",
   narrativeStyleIds: ["promo-narrative-cinematic-teaser"],
   sceneStyleIds: ["style-2-d-flat-design"],
@@ -179,6 +180,7 @@ function PromoLoopRecipeEditor({
   isPending: boolean;
   error: string | null;
 }) {
+  const { t } = useI18n();
   const validation = validatePromoLoopRecipe(recipe);
   const update = (patch: Partial<PromoLoopRecipeDraft>) => onChange({ ...recipe, ...patch });
   const updateCasting = (patch: Partial<PromoLoopRecipeDraft["casting"]>) =>
@@ -205,11 +207,9 @@ function PromoLoopRecipeEditor({
     >
       <div>
         <h2 id="promo-loop-recipe-heading" className="text-base font-semibold text-white">
-          循环配方编辑
+          {t.promoLoopRecipeTitle}
         </h2>
-        <p className="mt-1 text-xs text-zinc-500">
-          冻结本轮总指令；页面只提交结构化配方，不生成提示词模板。
-        </p>
+        <p className="mt-1 text-xs text-zinc-500">{t.promoLoopRecipeHint}</p>
       </div>
       <form
         className="panel grid gap-4 p-4"
@@ -220,13 +220,13 @@ function PromoLoopRecipeEditor({
       >
         <div className="grid gap-3 md:grid-cols-3">
           <RecipeInput
-            label="配方名称"
+            label={t.promoLoopNameLabel}
             value={recipe.name}
             onChange={(value) => update({ name: value })}
             testId="promo-loop-name"
           />
           <label className="space-y-1 text-xs text-zinc-400">
-            <span>投放用途</span>
+            <span>{t.promoPurpose}</span>
             <select
               className="input w-full"
               value={recipe.purpose}
@@ -234,13 +234,13 @@ function PromoLoopRecipeEditor({
                 update({ purpose: event.target.value as PromoLoopRecipeDraft["purpose"] })
               }
             >
-              <option value="ua_creative">ua_creative（默认买量）</option>
-              <option value="social_short">social_short</option>
-              <option value="official_trailer">official_trailer</option>
+              <option value="ua_creative">{t.promoPurpose_ua_creative}</option>
+              <option value="social_short">{t.promoPurpose_social_short}</option>
+              <option value="official_trailer">{t.promoPurpose_official_trailer}</option>
             </select>
           </label>
           <RecipeInput
-            label="循环数量"
+            label={t.promoLoopCountLabel}
             type="number"
             min={1}
             value={recipe.count}
@@ -251,47 +251,47 @@ function PromoLoopRecipeEditor({
 
         <div className="grid gap-3 md:grid-cols-3">
           <RecipeInput
-            label="叙事风格（逗号分隔）"
+            label={t.promoLoopNarrativeStylesLabel}
             value={csvValue(recipe.narrativeStyleIds)}
             onChange={(value) => update({ narrativeStyleIds: csvStrings(value) })}
           />
           <RecipeInput
-            label="场景风格（逗号分隔）"
+            label={t.promoLoopSceneStylesLabel}
             value={csvValue(recipe.sceneStyleIds)}
             onChange={(value) => update({ sceneStyleIds: csvStrings(value) })}
           />
           <RecipeInput
-            label="形式（逗号分隔）"
+            label={t.promoLoopFormatsLabel}
             value={csvValue(recipe.formats)}
             onChange={(value) => update({ formats: csvStrings(value) })}
           />
         </div>
 
         <fieldset className="grid gap-3 rounded border border-edge p-3 md:grid-cols-4">
-          <legend className="px-1 text-xs text-zinc-400">选角规则</legend>
+          <legend className="px-1 text-xs text-zinc-400">{t.promoLoopCastingLegend}</legend>
           <RecipeInput
-            label="总人数"
+            label={t.promoLoopCastingTotal}
             type="number"
             min={1}
             value={recipe.casting.total}
             onChange={(value) => updateCasting({ total: Math.max(1, Number(value) || 1) })}
           />
           <RecipeInput
-            label="主角数"
+            label={t.promoLoopCastingLeads}
             type="number"
             min={1}
             value={recipe.casting.leadCount}
             onChange={(value) => updateCasting({ leadCount: Math.max(1, Number(value) || 1) })}
           />
           <RecipeInput
-            label="配角数"
+            label={t.promoLoopCastingSupports}
             type="number"
             min={0}
             value={recipe.casting.supportCount}
             onChange={(value) => updateCasting({ supportCount: Math.max(0, Number(value) || 0) })}
           />
           <RecipeInput
-            label="角色池（逗号分隔）"
+            label={t.promoLoopCastingPool}
             value={csvValue(recipe.casting.pool)}
             onChange={(value) => updateCasting({ pool: csvStrings(value) })}
           />
@@ -301,7 +301,7 @@ function PromoLoopRecipeEditor({
             onChange={(value) => updateCasting({ seed: value || "default" })}
           />
           <RecipeInput
-            label="连续不重复 N"
+            label={t.promoLoopCastingNoRepeat}
             type="number"
             min={0}
             value={recipe.casting.noRepeatWithinN}
@@ -310,7 +310,7 @@ function PromoLoopRecipeEditor({
             }
           />
           <label className="space-y-1 text-xs text-zinc-400">
-            <span>轮换</span>
+            <span>{t.promoLoopRotation}</span>
             <select
               className="input w-full"
               value={recipe.casting.rotation}
@@ -329,24 +329,24 @@ function PromoLoopRecipeEditor({
 
         <div className="grid gap-3 md:grid-cols-4">
           <RecipeInput
-            label="时长档位（逗号分隔）"
+            label={t.promoLoopDurationTiersLabel}
             value={csvValue(recipe.durationTiers)}
             onChange={(value) => update({ durationTiers: csvStrings(value) })}
           />
           <RecipeInput
-            label="每片变体数"
+            label={t.promoLoopVariantsPerClip}
             type="number"
             min={1}
             value={recipe.variantsPerClip}
             onChange={(value) => update({ variantsPerClip: Math.max(1, Number(value) || 1) })}
           />
           <RecipeInput
-            label="引擎档位"
+            label={t.promoLoopEngineTier}
             value={recipe.engineTier}
             onChange={(value) => update({ engineTier: value })}
           />
           <RecipeInput
-            label="并发数"
+            label={t.promoLoopConcurrency}
             type="number"
             min={1}
             value={recipe.concurrency}
@@ -356,7 +356,7 @@ function PromoLoopRecipeEditor({
 
         <div className="grid gap-3 md:grid-cols-4">
           <label className="space-y-1 text-xs text-zinc-400">
-            <span>变体轴（单选）</span>
+            <span>{t.promoLoopVariantAxisLabel}</span>
             <select
               className="input w-full"
               value={recipe.variantAxis}
@@ -365,25 +365,25 @@ function PromoLoopRecipeEditor({
               }
               data-testid="promo-loop-variant-axis"
             >
-              <option value="hook">hook</option>
-              <option value="style">style</option>
-              <option value="cast">cast</option>
-              <option value="cta">cta</option>
-              <option value="duration">duration</option>
+              <option value="hook">{t.promoAxis_hook}</option>
+              <option value="style">{t.promoAxis_style}</option>
+              <option value="cast">{t.promoAxis_cast}</option>
+              <option value="cta">{t.promoAxis_cta}</option>
+              <option value="duration">{t.promoAxis_duration}</option>
             </select>
           </label>
           <RecipeInput
-            label="钩子变体（逗号分隔）"
+            label={t.promoLoopHookVariantsLabel}
             value={csvValue(recipe.hookTypeIds)}
             onChange={(value) => update({ hookTypeIds: csvStrings(value) })}
           />
           <RecipeInput
-            label="CTA 变体（逗号分隔）"
+            label={t.promoLoopCtaVariantsLabel}
             value={csvValue(recipe.ctaVariantIds)}
             onChange={(value) => update({ ctaVariantIds: csvStrings(value) })}
           />
           <RecipeInput
-            label="最大重试"
+            label={t.promoLoopMaxRetries}
             type="number"
             min={0}
             value={recipe.maxRetries}
@@ -396,13 +396,17 @@ function PromoLoopRecipeEditor({
             role="alert"
             data-testid="promo-loop-variant-conflict"
           >
-            变体轴冲突：{conflict.join("、")}。一次循环只能展开一个实验轴。
+            {interpolateMessage(t.promoLoopVariantConflict, {
+              axes: conflict
+                .map((axis) => (t as Record<string, string>)[`promoAxis_${axis}`] ?? axis)
+                .join("、"),
+            })}
           </p>
         )}
 
         <div className="grid gap-3 md:grid-cols-3">
           <RecipeInput
-            label="玩法证明池（资产 ID，逗号分隔）"
+            label={t.promoLoopProofPoolLabel}
             value={csvValue(recipe.gameplayProof.poolAssetIds)}
             onChange={(value) =>
               update({
@@ -411,7 +415,7 @@ function PromoLoopRecipeEditor({
             }
           />
           <div className="space-y-2 text-xs text-zinc-400">
-            <span className="block">画幅</span>
+            <span className="block">{t.videoRatio}</span>
             <label className="mr-3 inline-flex items-center gap-1">
               <input
                 type="checkbox"
@@ -430,14 +434,14 @@ function PromoLoopRecipeEditor({
             </label>
           </div>
           <div className="space-y-2 text-xs text-zinc-400">
-            <span className="block">语言</span>
+            <span className="block">{t.language}</span>
             <label className="mr-3 inline-flex items-center gap-1">
               <input
                 type="checkbox"
                 checked={recipe.locales.includes("zh")}
                 onChange={() => toggleLocale("zh")}
               />
-              中文
+              {t.promoLocale_zh}
             </label>
             <label className="inline-flex items-center gap-1">
               <input
@@ -445,14 +449,14 @@ function PromoLoopRecipeEditor({
                 checked={recipe.locales.includes("en")}
                 onChange={() => toggleLocale("en")}
               />
-              English
+              {t.promoLocale_en}
             </label>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
-          <span>音频：LTX 同步音频（不做音乐）</span>
-          <span>叠加层：字幕 / 游戏名 / CTA 由确定性后期处理</span>
+          <span>{t.promoLoopAudioNote}</span>
+          <span>{t.promoLoopOverlayNote}</span>
           <label className="inline-flex items-center gap-1">
             <input
               type="checkbox"
@@ -463,7 +467,7 @@ function PromoLoopRecipeEditor({
                 })
               }
             />
-            要求玩法证明
+            {t.promoLoopRequireProof}
           </label>
           <label className="inline-flex items-center gap-1">
             <input
@@ -473,7 +477,7 @@ function PromoLoopRecipeEditor({
                 update({ overlay: { ...recipe.overlay, subtitles: event.target.checked } })
               }
             />
-            字幕
+            {t.promoOverlaySubtitles}
           </label>
           <label className="inline-flex items-center gap-1">
             <input
@@ -483,7 +487,7 @@ function PromoLoopRecipeEditor({
                 update({ overlay: { ...recipe.overlay, gameName: event.target.checked } })
               }
             />
-            游戏名
+            {t.promoOverlayGameName}
           </label>
           <label className="inline-flex items-center gap-1">
             <input
@@ -493,7 +497,7 @@ function PromoLoopRecipeEditor({
                 update({ overlay: { ...recipe.overlay, cta: event.target.checked } })
               }
             />
-            CTA
+            {t.promoOverlayCta}
           </label>
         </div>
 
@@ -501,9 +505,9 @@ function PromoLoopRecipeEditor({
           <button
             type="button"
             className="btn-ghost"
-            onClick={() => onChange(DEFAULT_PROMO_LOOP_RECIPE)}
+            onClick={() => onChange({ ...DEFAULT_PROMO_LOOP_RECIPE, name: t.promoLoopNameDefault })}
           >
-            套用用户原话式预设
+            {t.promoLoopApplyPreset}
           </button>
           <div className="flex items-center gap-3">
             {error && <span className="text-sm text-red-300">{error}</span>}
@@ -513,7 +517,7 @@ function PromoLoopRecipeEditor({
               disabled={!validation.ok || isPending}
               data-testid="promo-loop-submit"
             >
-              {isPending ? "创建中…" : "冻结配方并创建循环"}
+              {isPending ? t.promoLoopCreating : t.promoLoopSubmit}
             </button>
           </div>
         </div>
@@ -523,39 +527,50 @@ function PromoLoopRecipeEditor({
 }
 
 function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgress }) {
-  const phase = (summary: LoopReconciliationPhaseSummary) => (
-    <div
-      className="space-y-2 rounded border border-edge p-3"
-      data-testid={`promo-loop-${summary.phase}`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="font-medium text-zinc-200">{summary.label}</h3>
-        <StateChip state={summary.state} />
-      </div>
+  const { t } = useI18n();
+  const phase = (summary: LoopReconciliationPhaseSummary) => {
+    const label = summary.phase === "phase1" ? t.promoPhase1Label : t.promoPhase2Label;
+    return (
       <div
-        className="h-2 overflow-hidden rounded bg-zinc-800"
-        role="progressbar"
-        tabIndex={0}
-        aria-valuenow={summary.percent}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label={`${summary.label}进度`}
+        className="space-y-2 rounded border border-edge p-3"
+        data-testid={`promo-loop-${summary.phase}`}
       >
-        <div className="h-full bg-accent transition-all" style={{ width: `${summary.percent}%` }} />
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-medium text-zinc-200">{label}</h3>
+          <StateChip state={summary.state} />
+        </div>
+        <div
+          className="h-2 overflow-hidden rounded bg-zinc-800"
+          role="progressbar"
+          tabIndex={0}
+          aria-valuenow={summary.percent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={interpolateMessage(t.promoPhaseProgressAria, { label })}
+        >
+          <div
+            className="h-full bg-accent transition-all"
+            style={{ width: `${summary.percent}%` }}
+          />
+        </div>
+        <p className="text-xs text-zinc-500">
+          {interpolateMessage(t.promoPhaseProgress, {
+            completed: summary.completed,
+            total: summary.total,
+            percent: summary.percent,
+            blocked: summary.blocked,
+          })}
+        </p>
+        <div className="flex flex-wrap gap-1 text-[11px] text-zinc-500">
+          {summary.stages.map((stage) => (
+            <span key={stage} className="rounded bg-zinc-900 px-1.5 py-0.5">
+              {(t as Record<string, string>)[`promoStage_${stage}`] ?? stage}
+            </span>
+          ))}
+        </div>
       </div>
-      <p className="text-xs text-zinc-500">
-        {summary.completed}/{summary.total} 个阶段完成 · {summary.percent}% · blocked{" "}
-        {summary.blocked}
-      </p>
-      <div className="flex flex-wrap gap-1 text-[11px] text-zinc-500">
-        {summary.stages.map((stage) => (
-          <span key={stage} className="rounded bg-zinc-900 px-1.5 py-0.5">
-            {stage}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
+    );
+  };
   return (
     <section
       className="space-y-3"
@@ -564,11 +579,9 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
     >
       <div>
         <h2 id="promo-loop-phases-heading" className="text-base font-semibold text-white">
-          两相流水线进度
+          {t.promoPhasesTitle}
         </h2>
-        <p className="mt-1 text-xs text-zinc-500">
-          相 1 全批完成后才打开 barrier，相 1 失败的片段不会进入相 2。
-        </p>
+        <p className="mt-1 text-xs text-zinc-500">{t.promoPhasesHint}</p>
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         {phase(progress.phase1)}
@@ -578,7 +591,7 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
         className="panel flex items-center justify-center gap-2 p-3 text-sm"
         data-testid="promo-loop-barrier"
       >
-        <span className="text-zinc-400">barrier</span>
+        <span className="text-zinc-400">{t.promoBarrierLabel}</span>
         <StateChip
           state={
             progress.barrier === "locked"
@@ -590,10 +603,10 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
         />
         <span className="text-zinc-500">
           {progress.barrier === "locked"
-            ? "等待相 1 全批完成"
+            ? t.promoBarrierWaiting
             : progress.barrier === "complete"
-              ? "两相已完成"
-              : "可以切换到视频相"}
+              ? t.promoBarrierComplete
+              : t.promoBarrierReady}
         </span>
       </div>
     </section>
@@ -601,6 +614,9 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
 }
 
 function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
+  const { t } = useI18n();
+  const tLabels = t as Record<string, string>;
+  const gateLabel = (gate: string) => tLabels[`promoGate_${gate}`] ?? gate;
   return (
     <section
       className="space-y-3"
@@ -609,22 +625,20 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
     >
       <div>
         <h2 id="promo-loop-reconciliation-heading" className="text-base font-semibold text-white">
-          循环对账单
+          {t.promoReconciliationTitle}
         </h2>
-        <p className="mt-1 text-xs text-zinc-500">
-          计划量、结果、视觉门、特征卡置信度与创意标签在同一份只读对账中呈现。
-        </p>
+        <p className="mt-1 text-xs text-zinc-500">{t.promoReconciliationHint}</p>
       </div>
       <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {[
-          ["计划", report.planned],
-          ["成功", report.succeeded],
-          ["blocked", report.blocked.total],
-          ["运行中", report.running],
-          ["过视觉门", report.passedGate],
-          ["低置信特征卡", report.lowConfidenceFeatureCards],
-        ].map(([label, value]) => (
-          <div key={label} className="panel p-3" data-testid={`promo-reconciliation-${label}`}>
+          ["planned", t.promoReconPlanned, report.planned],
+          ["succeeded", t.state_succeeded, report.succeeded],
+          ["blocked", t.state_blocked, report.blocked.total],
+          ["running", t.promoReconRunning, report.running],
+          ["passedGate", t.promoReconPassedGate, report.passedGate],
+          ["lowConfidence", t.promoReconLowConfidence, report.lowConfidenceFeatureCards],
+        ].map(([id, label, value]) => (
+          <div key={id} className="panel p-3" data-testid={`promo-reconciliation-${id}`}>
             <p className="text-xs text-zinc-500">{label}</p>
             <p className="mt-1 text-lg font-semibold text-white">{value}</p>
           </div>
@@ -632,38 +646,39 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
       </div>
       <div className="panel flex flex-wrap gap-4 p-3 text-xs text-zinc-400">
         <span>
-          变体轴：<strong className="text-zinc-200">{report.variantAxis}</strong>
+          {t.promoReconVariantAxis}
+          <strong className="text-zinc-200">
+            {(report.variantAxis &&
+              (tLabels[`promoAxis_${report.variantAxis}`] ?? report.variantAxis)) ||
+              "—"}
+          </strong>
         </span>
         <span>
-          seed：<strong className="text-zinc-200">{report.seed}</strong>
+          seed：<strong className="text-zinc-200">{report.seed ?? "—"}</strong>
         </span>
         <span>
-          合成玩法证明占比：
+          {t.promoReconSyntheticProof}
           <strong className="text-zinc-200">
             {Math.round(report.syntheticGameplayProofRatio * 100)}%
           </strong>
         </span>
         {Object.entries(report.blocked.byReason).map(([reason, count]) => (
-          <span key={reason}>
-            blocked/{reason}：{count}
-          </span>
+          <span key={reason}>{interpolateMessage(t.promoReconBlockedBy, { reason, count })}</span>
         ))}
       </div>
       <div className="panel overflow-x-auto">
         {report.items.length === 0 ? (
-          <p className="px-3 py-5 text-sm text-zinc-500">
-            还没有可对账片段。下一步：先冻结循环配方并创建批次。
-          </p>
+          <p className="px-3 py-5 text-sm text-zinc-500">{t.promoReconEmpty}</p>
         ) : (
           <table className="w-full min-w-[760px] text-left text-xs">
             <thead className="text-zinc-500">
               <tr>
-                <th className="px-3 py-2">片段</th>
-                <th className="px-3 py-2">状态</th>
-                <th className="px-3 py-2">视觉门</th>
-                <th className="px-3 py-2">特征卡</th>
-                <th className="px-3 py-2">标签向量</th>
-                <th className="px-3 py-2">原因</th>
+                <th className="px-3 py-2">{t.promoReconColClip}</th>
+                <th className="px-3 py-2">{t.status}</th>
+                <th className="px-3 py-2">{t.promoReconColGate}</th>
+                <th className="px-3 py-2">{t.promoReconColFeatureCard}</th>
+                <th className="px-3 py-2">{t.promoReconColTags}</th>
+                <th className="px-3 py-2">{t.promoReconColReason}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-edge">
@@ -673,7 +688,9 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
                   <td className="px-3 py-2">
                     <StateChip state={item.state} />
                   </td>
-                  <td className="px-3 py-2">{item.deliveryGate}</td>
+                  <td className="px-3 py-2">
+                    {item.deliveryGate ? gateLabel(item.deliveryGate) : "—"}
+                  </td>
                   <td className="px-3 py-2">{item.featureCardConfidence ?? "—"}</td>
                   <td className="max-w-60 px-3 py-2 text-zinc-500">
                     {item.tagVector ? JSON.stringify(item.tagVector) : "—"}
@@ -704,13 +721,13 @@ function isDeterministicFailure(reason: string | null): boolean {
   return reason !== null && DETERMINISTIC_FAILURE.test(reason);
 }
 
-const stageLabels: Partial<Record<PromoBatchStage, string>> = {
-  script: "剧本",
-  shooting_plan: "拍摄计划",
-  storyboard: "分镜",
-  keyframe: "关键帧",
-  track_prompt: "轨道提示词",
-  video: "视频",
+const stageLabels: Record<string, string> = {
+  script: "promoStage_script",
+  shooting_plan: "promoStage_shooting_plan",
+  storyboard: "promoStage_storyboard",
+  keyframe: "promoStage_keyframe",
+  track_prompt: "promoStage_track_prompt",
+  video: "promoStage_video",
 };
 
 interface PromoBatchRow {
@@ -732,7 +749,7 @@ interface PromoBatchDetailResponse extends PromoBatchResponse {
 const EMPTY_LOOP_PHASE_PROGRESS: LoopReconciliationPhaseProgress = {
   phase1: {
     phase: "phase1",
-    label: "相 1：文本 / 视觉",
+    label: "Phase 1: text / visual",
     stages: [],
     completed: 0,
     total: 0,
@@ -742,7 +759,7 @@ const EMPTY_LOOP_PHASE_PROGRESS: LoopReconciliationPhaseProgress = {
   },
   phase2: {
     phase: "phase2",
-    label: "相 2：视频 / 合成",
+    label: "Phase 2: video / composite",
     stages: [],
     completed: 0,
     total: 0,
@@ -804,7 +821,10 @@ function PromoBatchPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
-  const [recipe, setRecipe] = React.useState(DEFAULT_PROMO_LOOP_RECIPE);
+  const [recipe, setRecipe] = React.useState<PromoLoopRecipeDraft>(() => ({
+    ...DEFAULT_PROMO_LOOP_RECIPE,
+    name: t.promoLoopNameDefault,
+  }));
   const batches = useQuery({
     queryKey: ["promo-batches", projectId],
     queryFn: () => loadPromoBatches(projectId),
@@ -901,7 +921,7 @@ function PromoBatchPage() {
   if (state === "loading") {
     return (
       <div className="space-y-4">
-        <h1 className="text-lg font-semibold text-white">游戏宣发批量循环</h1>
+        <h1 className="text-lg font-semibold text-white">{t.promoBatchPageTitle}</h1>
         <LoadingPanel label={t.loading} />
       </div>
     );
@@ -909,15 +929,15 @@ function PromoBatchPage() {
 
   if (state === "permission_denied") {
     return (
-      <PromoBatchStatePanel title="无法访问批量循环" message="当前项目不允许查看批量循环任务。" />
+      <PromoBatchStatePanel title={t.promoBatchDeniedTitle} message={t.promoBatchDeniedMessage} />
     );
   }
 
   if (state === "error") {
     return (
       <PromoBatchStatePanel
-        title="批量循环加载失败"
-        message="任务列表暂时无法读取，请稍后重试。"
+        title={t.promoBatchErrorTitle}
+        message={t.promoBatchErrorMessage}
         action={
           <button
             type="button"
@@ -940,10 +960,8 @@ function PromoBatchPage() {
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-xs uppercase tracking-wide text-accent">promo_batch</p>
-            <h1 className="text-lg font-semibold text-white">游戏宣发批量循环</h1>
-            <p className="mt-1 text-sm text-zinc-500">
-              循环配方、两相流水线、对账单与全项目任务流集中在此处。
-            </p>
+            <h1 className="text-lg font-semibold text-white">{t.promoBatchPageTitle}</h1>
+            <p className="mt-1 text-sm text-zinc-500">{t.promoBatchPageHint}</p>
           </div>
           <Link
             href={`/p/${projectId}/script#clip-plan`}
@@ -951,7 +969,7 @@ function PromoBatchPage() {
             data-testid="promo-batch-create"
           >
             <Plus size={15} />
-            创建新批次
+            {t.promoBatchCreateNew}
           </Link>
         </header>
 
@@ -960,8 +978,8 @@ function PromoBatchPage() {
             className="panel border-accent/30 p-4 text-sm text-zinc-400"
             data-testid="promo-batch-empty"
           >
-            <strong className="text-zinc-200">还没有批量循环。</strong>{" "}
-            下一步：先确认玩法证明素材，再冻结循环配方并创建第一轮批次。
+            <strong className="text-zinc-200">{t.promoBatchEmptyTitle}</strong>{" "}
+            {t.promoBatchEmptyNext}
           </div>
         )}
 
@@ -980,10 +998,12 @@ function PromoBatchPage() {
         <section className="space-y-3" aria-labelledby="promo-batch-list-heading">
           <div className="flex items-center justify-between gap-3">
             <h2 id="promo-batch-list-heading" className="text-base font-semibold text-white">
-              批次列表
+              {t.promoBatchListTitle}
             </h2>
             <span className="text-xs text-zinc-500">
-              {batches.data?.batches?.length ?? 0} 个批次
+              {interpolateMessage(t.promoBatchCount, {
+                count: batches.data?.batches?.length ?? 0,
+              })}
             </span>
           </div>
           <div className="panel" data-testid="promo-batch-list">
@@ -1017,7 +1037,7 @@ function PromoBatchPage() {
                             data-testid={`promo-batch-retry-failed-${batch.id}`}
                           >
                             <RotateCcw size={11} />
-                            {t.retry}失败项
+                            {t.promoBatchRetryFailed}
                           </button>
                         )}
                         {canStop && (
@@ -1030,7 +1050,7 @@ function PromoBatchPage() {
                             }
                           >
                             <Square size={11} />
-                            停止
+                            {t.stop}
                           </button>
                         )}
                         {canResume && (
@@ -1043,7 +1063,7 @@ function PromoBatchPage() {
                             }
                           >
                             <RotateCcw size={11} />
-                            继续
+                            {t.promoBatchResume}
                           </button>
                         )}
                       </div>
@@ -1052,9 +1072,7 @@ function PromoBatchPage() {
                 })}
               </ul>
             ) : (
-              <div className="px-3 py-5 text-sm text-zinc-500">
-                还没有批次。先完成片段规划，再创建第一轮批量出片。
-              </div>
+              <div className="px-3 py-5 text-sm text-zinc-500">{t.promoBatchListEmpty}</div>
             )}
           </div>
         </section>
@@ -1086,31 +1104,33 @@ function PromoBatchMatrix({
   clips: PromoBatchClipView[];
   retry: TaskMutation;
 }) {
+  const { t } = useI18n();
+  const tLabels = t as Record<string, string>;
   const stages = (clips[0] ? Object.keys(clips[0].stages) : []) as PromoBatchStage[];
   return (
     <section className="space-y-3" aria-labelledby="promo-batch-matrix-heading">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 id="promo-batch-matrix-heading" className="text-base font-semibold text-white">
-            片段出片进度
+            {t.promoMatrixTitle}
           </h2>
-          <p className="mt-1 text-xs text-zinc-500">每个状态格直接聚合任务流中的最新任务。</p>
+          <p className="mt-1 text-xs text-zinc-500">{t.promoMatrixHint}</p>
         </div>
-        <span className="text-xs text-zinc-500">{clips.length} 个片段</span>
+        <span className="text-xs text-zinc-500">
+          {interpolateMessage(t.promoMatrixClipCount, { count: clips.length })}
+        </span>
       </div>
       <div className="panel overflow-x-auto" data-testid="promo-batch-matrix">
         {clips.length === 0 ? (
-          <div className="px-3 py-5 text-sm text-zinc-500">
-            还没有可出片的片段。先在片段规划表中完成配方并创建批次。
-          </div>
+          <div className="px-3 py-5 text-sm text-zinc-500">{t.promoMatrixEmpty}</div>
         ) : (
           <table className="w-full min-w-[900px] text-left text-xs">
             <thead className="text-zinc-500">
               <tr>
-                <th className="px-3 py-2 font-medium">片段</th>
+                <th className="px-3 py-2 font-medium">{t.promoReconColClip}</th>
                 {stages.map((stage) => (
                   <th key={stage} className="px-3 py-2 font-medium">
-                    {stageLabels[stage] ?? stage}
+                    {tLabels[stageLabels[stage] ?? `promoStage_${stage}`] ?? stage}
                   </th>
                 ))}
               </tr>
@@ -1128,17 +1148,15 @@ function PromoBatchMatrix({
                         cell.retryCount < cell.maxRetries,
                     );
                     const reason = cell.failureReason ?? undefined;
+                    const stageLabel =
+                      tLabels[stageLabels[stage] ?? `promoStage_${stage}`] ?? stage;
                     return (
                       <td
                         key={stage}
                         className="px-3 py-2 align-top"
                         data-testid={`promo-batch-cell-${row.clipId}-${stage}`}
                         title={reason}
-                        aria-label={
-                          reason
-                            ? `${stageLabels[stage] ?? stage}：${reason}`
-                            : (stageLabels[stage] ?? stage)
-                        }
+                        aria-label={reason ? `${stageLabel}：${reason}` : stageLabel}
                       >
                         <div className="flex min-w-24 flex-col items-start gap-1">
                           <StateChip state={cell.state} error={reason} />
@@ -1157,7 +1175,7 @@ function PromoBatchMatrix({
                               ) : (
                                 <RotateCcw size={11} />
                               )}
-                              重试
+                              {t.retry}
                             </button>
                           )}
                         </div>
@@ -1207,6 +1225,7 @@ function PromoProjectTasks({
   cancel: TaskMutation;
   title: string;
 }) {
+  const { t } = useI18n();
   return (
     <section
       className="space-y-3"
@@ -1218,33 +1237,35 @@ function PromoProjectTasks({
           <h2 id="promo-project-tasks-heading" className="text-base font-semibold text-white">
             {title}
           </h2>
-          <p className="mt-1 text-xs text-zinc-500">
-            显示该项目全部任务，包括非批量与 agent 发起的任务。
-          </p>
+          <p className="mt-1 text-xs text-zinc-500">{t.promoProjectTasksHint}</p>
         </div>
-        <span className="text-xs text-zinc-500">{tasks.length} 项</span>
+        <span className="text-xs text-zinc-500">
+          {interpolateMessage(t.promoProjectTasksCount, { count: tasks.length })}
+        </span>
       </div>
       <div className="panel overflow-x-auto">
         {empty ? (
           <div className="space-y-2 px-3 py-6 text-center text-sm text-zinc-500">
-            <p>还没有任务。</p>
-            <p>先在剧本页完成片段规划，再从上方创建第一轮批次。</p>
+            <p>{t.promoProjectTasksEmptyTitle}</p>
+            <p>{t.promoProjectTasksEmptyNext}</p>
           </div>
         ) : (
           <table className="w-full min-w-[760px] text-left text-xs">
             <thead className="text-zinc-500">
               <tr>
-                <th className="px-3 py-2 font-medium">类型</th>
-                <th className="px-3 py-2 font-medium">任务</th>
-                <th className="w-40 px-3 py-2 font-medium">模型</th>
-                <th className="w-28 px-3 py-2 font-medium">状态</th>
+                <th className="px-3 py-2 font-medium">{t.taskType}</th>
+                <th className="px-3 py-2 font-medium">{t.promoProjectColTask}</th>
+                <th className="w-40 px-3 py-2 font-medium">{t.taskModel}</th>
+                <th className="w-28 px-3 py-2 font-medium">{t.taskState}</th>
                 <th className="w-32 px-3 py-2 font-medium" />
               </tr>
             </thead>
             <tbody className="divide-y divide-edge">
               {tasks.map((task) => (
                 <tr key={task.id} data-task-id={task.id}>
-                  <td className="px-3 py-2 font-mono text-zinc-400">{task.type}</td>
+                  <td className="px-3 py-2 font-mono text-zinc-400">
+                    {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
+                  </td>
                   <td className="px-3 py-2 text-zinc-200">
                     {task.description}
                     {task.failureReason && (
@@ -1268,7 +1289,7 @@ function PromoProjectTasks({
                         ) : (
                           <Square size={11} />
                         )}
-                        停止
+                        {t.stop}
                       </button>
                     )}
                     {task.state === "failed" && (
@@ -1283,7 +1304,7 @@ function PromoProjectTasks({
                         ) : (
                           <RotateCcw size={11} />
                         )}
-                        重试
+                        {t.retry}
                       </button>
                     )}
                   </td>

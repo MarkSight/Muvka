@@ -15,6 +15,12 @@ const Body = z.object({
   assetIds: z.array(z.string()).default([]),
   derivedAssetIds: z.array(z.string()).default([]),
   model: z.string().nullable().default(null),
+  // "regenerate": author a fresh, standard-service-validated prompt before
+  // dispatch (see docs/designs/2026-09-05-提示词生成与媒体生成原子化.md).
+  // Defaults to "reuse" (today's behavior — dispatch whatever prompt text is
+  // currently stored) so any caller not yet updated to pass this explicitly
+  // keeps working unchanged.
+  promptMode: z.enum(["reuse", "regenerate"]).default("reuse"),
 });
 
 /** Batch-queue image generation for assets and/or derived assets. */
@@ -49,6 +55,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         relatedObject: { kind: "asset", id: row.id },
         model,
         description: `Generate image: ${row.name}`,
+        payload: { promptMode: parsed.data.promptMode },
       });
       if (!result.reused) {
         transitionAssetGeneration(
@@ -81,6 +88,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         relatedObject: { kind: "derived_asset", id: row.id },
         model,
         description: `Generate derived image: ${row.name}`,
+        payload: { promptMode: parsed.data.promptMode },
       });
       if (!result.reused) {
         transitionAssetGeneration(

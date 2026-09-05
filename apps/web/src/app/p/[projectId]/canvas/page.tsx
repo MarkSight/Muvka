@@ -7,6 +7,8 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { InfiniteCanvas } from "@/components/canvas/InfiniteCanvas";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
+import type { Dict } from "@/lib/i18n/dictionaries";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
@@ -42,11 +44,11 @@ function clipCompletionState(
   return episode.extractState === "succeeded" ? "ready" : "draft";
 }
 
-function clipCompletionLabel(t: Record<string, string>, state: ClipCompletionState): string {
-  if (state === "blocked") return t.state_failed ?? "失败";
-  if (state === "processing") return t.state_generating ?? "生成中";
-  if (state === "done") return t.state_succeeded ?? "已完成";
-  return t.ready ?? "待处理";
+function clipCompletionLabel(t: Dict, state: ClipCompletionState): string {
+  if (state === "blocked") return t.state_failed;
+  if (state === "processing") return t.state_generating;
+  if (state === "done") return t.state_succeeded;
+  return t.ready;
 }
 
 /**
@@ -198,17 +200,18 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
                           kind="image"
                           ratio="16:9"
                           state="succeeded"
-                          alt={`${clip.name} thumbnail`}
+                          alt={interpolateMessage(t.canvasThumbnailAlt, { name: clip.name })}
                           className="h-full w-full"
                         />
                       ) : (
                         <div className="flex h-full items-center justify-center text-[10px] text-zinc-600">
-                          thumbnail
+                          {t.canvasThumbnailPlaceholder}
                         </div>
                       )}
                     </div>
                     <span className="min-w-0 flex-1 truncate text-xs text-zinc-200">
-                      {clip.name || `片段 ${clip.episode}`}
+                      {clip.name ||
+                        interpolateMessage(t.canvasClipFallbackName, { episode: clip.episode })}
                     </span>
                     <span
                       data-testid="clip-completion-badge"
@@ -220,7 +223,7 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
                             : "bg-surface text-zinc-400"
                       }`}
                     >
-                      {clipCompletionLabel(text, state)}
+                      {clipCompletionLabel(t, state)}
                     </span>
                   </button>
                 );

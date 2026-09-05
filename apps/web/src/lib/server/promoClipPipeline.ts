@@ -291,7 +291,7 @@ export function createPromoClipTask(
       id: promoClipTargetId(input),
     },
     model: input.model ?? null,
-    description: input.description ?? `游戏宣发片段 ${input.clipId} · ${input.stage}`,
+    description: input.description ?? `Game promo clip ${input.clipId} · ${input.stage}`,
     payload: {
       pipeline: "game_promo_clip",
       clipId: input.clipId,

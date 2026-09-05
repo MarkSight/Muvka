@@ -2,6 +2,8 @@
 
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
+import type { Dict } from "@/lib/i18n/dictionaries";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
@@ -11,6 +13,13 @@ const DELIVERY_ASPECTS = ["16:9", "9:16"] as const;
 type DeliveryAspect = (typeof DELIVERY_ASPECTS)[number];
 type DeliveryFilterKey = "narrativeStyle" | "stylePack" | "character" | "duration" | "status";
 type DeliveryStatus = "complete" | "missing" | "processing" | "blocked";
+
+/**
+ * Data-level placeholder for clips without a labeled narrative style / style
+ * pack. Kept locale-neutral so filter matching is stable; it is rendered
+ * through `t.deliveryUnlabeled`.
+ */
+const UNLABELED_SENTINEL = "__unlabeled__";
 
 interface DeliveryTrack {
   id: string;
@@ -170,7 +179,7 @@ export default function DeliveryPage() {
 
   if (tracks.isLoading) {
     return (
-      <DeliveryStatePanel title="交付墙">
+      <DeliveryStatePanel title={t.delivery}>
         <LoadingPanel label={t.loading} />
       </DeliveryStatePanel>
     );
@@ -178,13 +187,13 @@ export default function DeliveryPage() {
 
   if (tracks.error) {
     if (isPermissionDenied(tracks.error)) {
-      return <DeliveryStatePanel title="无法访问交付墙" message="当前项目不允许查看交付墙。" />;
+      return <DeliveryStatePanel title={t.deliveryDeniedTitle} message={t.deliveryDeniedMessage} />;
     }
 
     return (
       <DeliveryStatePanel
-        title="交付墙加载失败"
-        message="成片数据暂时无法读取，请稍后重试。"
+        title={t.deliveryErrorTitle}
+        message={t.deliveryErrorMessage}
         action={
           <button type="button" className="btn" onClick={() => void tracks.refetch()}>
             {t.retry}
@@ -196,12 +205,7 @@ export default function DeliveryPage() {
 
   const data = normalizeDeliveryData(tracks.data);
   if (data.tracks.length === 0 && !hasDeliveryQualityRecords(data.deliveryQuality)) {
-    return (
-      <DeliveryStatePanel
-        title="交付墙"
-        message="还没有可交付的成片。先在片段制作页完成视频生成，再回到这里查看。"
-      />
-    );
+    return <DeliveryStatePanel title={t.delivery} message={t.deliveryEmptyMessage} />;
   }
 
   const groups = buildDeliveryGroups(data);
@@ -212,15 +216,13 @@ export default function DeliveryPage() {
     <div className="space-y-6">
       <header>
         <p className="text-xs uppercase tracking-wide text-accent">delivery</p>
-        <h1 className="text-lg font-semibold text-white">交付墙</h1>
-        <p className="mt-1 text-sm text-zinc-500">
-          横竖画幅并排查看候选，按片段属性筛选交付状态并采用最终版本。
-        </p>
+        <h1 className="text-lg font-semibold text-white">{t.delivery}</h1>
+        <p className="mt-1 text-sm text-zinc-500">{t.deliveryPageHint}</p>
       </header>
 
       {candidateSelection.error && (
         <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
-          候选选定失败，请稍后重试。
+          {t.deliverySelectFailed}
         </div>
       )}
 
@@ -233,15 +235,18 @@ export default function DeliveryPage() {
       <section className="space-y-3" aria-labelledby="delivery-grid-heading">
         <div className="flex items-center justify-between gap-3">
           <h2 id="delivery-grid-heading" className="text-base font-semibold text-white">
-            成片网格
+            {t.deliveryGridTitle}
           </h2>
           <span className="text-xs text-zinc-500">
-            {visibleGroups.length}/{groups.length} 个片段
+            {interpolateMessage(t.deliveryGridCount, {
+              shown: visibleGroups.length,
+              total: groups.length,
+            })}
           </span>
         </div>
         {visibleGroups.length === 0 ? (
           <div className="panel p-5 text-sm text-zinc-400" data-testid="delivery-filter-empty">
-            没有符合当前筛选条件的片段。
+            {t.deliveryFilterEmpty}
           </div>
         ) : (
           <div className="space-y-4" data-testid="delivery-grid">
@@ -368,12 +373,12 @@ function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
 
       return {
         episode,
-        narrativeStyle: readString(brief.narrativeStyleId) || "未标注",
+        narrativeStyle: readString(brief.narrativeStyleId) || UNLABELED_SENTINEL,
         stylePack:
           readString(brief.stylePackId) ||
           readString(brief.sceneStyleId) ||
           readString(brief.sceneStyle) ||
-          "未标注",
+          UNLABELED_SENTINEL,
         characters: readStrings(brief.castAssetIds ?? brief.characterIds),
         duration: formatDuration(brief.durationTier ?? brief.durationSec ?? tracks[0]?.durationSec),
         requiredAspects,
@@ -440,41 +445,47 @@ function DeliveryFilters({
   options: ReturnType<typeof deliveryFilterOptions>;
   onChange: (key: DeliveryFilterKey, value: string) => void;
 }) {
+  const { t } = useI18n();
+  const localizeOption = (value: string) =>
+    value === UNLABELED_SENTINEL ? t.deliveryUnlabeled : value;
   return (
-    <section className="panel grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-5" aria-label="交付墙筛选">
+    <section
+      className="panel grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-5"
+      aria-label={t.deliveryFilterAria}
+    >
       <FilterSelect
-        label="叙事风格"
+        label={t.deliveryFilterNarrativeStyle}
         value={filters.narrativeStyle}
-        options={options.narrativeStyles}
+        options={options.narrativeStyles.map(localizeOption)}
         onChange={(value) => onChange("narrativeStyle", value)}
       />
       <FilterSelect
-        label="画风包"
+        label={t.deliveryFilterStylePack}
         value={filters.stylePack}
-        options={options.stylePacks}
+        options={options.stylePacks.map(localizeOption)}
         onChange={(value) => onChange("stylePack", value)}
       />
       <FilterSelect
-        label="出场角色"
+        label={t.deliveryFilterCharacter}
         value={filters.character}
         options={options.characters}
         onChange={(value) => onChange("character", value)}
       />
       <FilterSelect
-        label="时长档"
+        label={t.deliveryFilterDuration}
         value={filters.duration}
         options={options.durations}
         onChange={(value) => onChange("duration", value)}
       />
       <FilterSelect
-        label="完成状态"
+        label={t.deliveryFilterStatus}
         value={filters.status}
         options={[
-          ["all", "全部"],
-          ["complete", "完成"],
-          ["missing", "缺少画幅"],
-          ["processing", "处理中"],
-          ["blocked", "阻塞"],
+          ["all", t.deliveryFilterAll],
+          ["complete", t.deliveryStatus_complete],
+          ["missing", t.deliveryStatus_missing],
+          ["processing", t.deliveryStatus_processing],
+          ["blocked", t.deliveryStatus_blocked],
         ]}
         onChange={(value) => onChange("status", value)}
       />
@@ -493,6 +504,7 @@ function FilterSelect({
   options: readonly (string | readonly [string, string])[];
   onChange: (value: string) => void;
 }) {
+  const { t } = useI18n();
   return (
     <label className="space-y-1 text-xs text-zinc-400">
       <span>{label}</span>
@@ -502,7 +514,7 @@ function FilterSelect({
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >
-        <option value="">全部</option>
+        <option value="">{t.deliveryFilterAll}</option>
         {options.map((option) => {
           const [optionValue, optionLabel] = Array.isArray(option) ? option : [option, option];
           return (
@@ -525,6 +537,9 @@ function DeliveryEpisodeGroup({
   onSelectCandidate: (trackId: string, candidateId: string | null) => void;
   selectionPending: boolean;
 }) {
+  const { t } = useI18n();
+  const localizeOption = (value: string) =>
+    value === UNLABELED_SENTINEL ? t.deliveryUnlabeled : value;
   return (
     <article
       className="panel space-y-3 p-4"
@@ -534,10 +549,12 @@ function DeliveryEpisodeGroup({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-zinc-200">
-            {group.episode.name || `片段 ${group.episode.episode}`}
+            {group.episode.name ||
+              interpolateMessage(t.deliveryEpisodeFallbackName, { episode: group.episode.episode })}
           </h3>
           <p className="mt-1 text-xs text-zinc-500">
-            {group.narrativeStyle} · {group.stylePack} · {group.duration}
+            {localizeOption(group.narrativeStyle)} · {localizeOption(group.stylePack)} ·{" "}
+            {group.duration || t.deliveryDurationUnlabeled}
             {group.characters.length > 0 ? ` · ${group.characters.join("、")}` : ""}
           </p>
         </div>
@@ -569,6 +586,7 @@ function DeliveryCellView({
   onSelectCandidate: (trackId: string, candidateId: string | null) => void;
   selectionPending: boolean;
 }) {
+  const { t } = useI18n();
   return (
     <div
       className={`overflow-hidden rounded border bg-surface ${
@@ -578,13 +596,15 @@ function DeliveryCellView({
       data-delivery-cell-status={cell.missing ? "missing" : "selected"}
     >
       <div className="flex items-center justify-between gap-2 p-3">
-        <span className="text-sm font-semibold text-zinc-200">{aspectLabel(cell.aspect)}</span>
+        <span className="text-sm font-semibold text-zinc-200">{aspectLabel(cell.aspect, t)}</span>
         <span className={`text-xs ${cell.missing ? "text-amber-300" : "text-emerald-300"}`}>
           {cell.missing
             ? required
-              ? `缺${cell.aspect === "9:16" ? "竖屏" : "横屏"}`
-              : "未配置"
-            : "已选候选"}
+              ? cell.aspect === "9:16"
+                ? t.deliveryMissingVertical
+                : t.deliveryMissingLandscape
+              : t.deliveryUnconfigured
+            : t.deliverySelected}
         </span>
       </div>
       {cell.candidate?.filePath ? (
@@ -594,16 +614,23 @@ function DeliveryCellView({
           preload="metadata"
           src={cell.candidate.filePath}
         >
-          <track kind="captions" srcLang="zh" label="字幕" src="data:text/vtt,WEBVTT" />
+          <track
+            kind="captions"
+            srcLang="zh"
+            label={t.captionsTrackLabel}
+            src="data:text/vtt,WEBVTT"
+          />
         </video>
       ) : (
         <div className="flex aspect-video items-center justify-center bg-black px-4 text-center text-sm text-zinc-500">
-          {cell.candidate ? "候选已选，媒体文件待落盘" : "尚未选定该画幅的候选成片。"}
+          {cell.candidate ? t.deliveryMediaPending : t.deliveryNoCandidate}
         </div>
       )}
       {cell.candidates.length > 0 && cell.track && (
         <div className="space-y-2 border-t border-edge p-3" data-testid="delivery-candidates">
-          <p className="text-xs uppercase tracking-wide text-zinc-500">候选版本</p>
+          <p className="text-xs uppercase tracking-wide text-zinc-500">
+            {t.deliveryCandidateVersions}
+          </p>
           {cell.candidates.map((candidate) => {
             const selected = candidate.id === cell.track?.selectedCandidateId;
             const selectable = candidate.state === "succeeded" && Boolean(candidate.filePath);
@@ -623,7 +650,7 @@ function DeliveryCellView({
                     disabled={selectionPending}
                     onClick={() => onSelectCandidate(cell.track?.id ?? "", null)}
                   >
-                    废弃
+                    {t.deliveryDiscard}
                   </button>
                 ) : (
                   selectable && (
@@ -633,7 +660,7 @@ function DeliveryCellView({
                       disabled={selectionPending}
                       onClick={() => onSelectCandidate(cell.track?.id ?? "", candidate.id)}
                     >
-                      采用
+                      {t.deliveryAdopt}
                     </button>
                   )
                 )}
@@ -647,11 +674,12 @@ function DeliveryCellView({
 }
 
 function DeliveryStatusBadge({ status }: { status: DeliveryStatus }) {
+  const { t } = useI18n();
   const labels: Record<DeliveryStatus, string> = {
-    complete: "完成",
-    missing: "缺少画幅",
-    processing: "处理中",
-    blocked: "阻塞",
+    complete: t.deliveryStatus_complete,
+    missing: t.deliveryStatus_missing,
+    processing: t.deliveryStatus_processing,
+    blocked: t.deliveryStatus_blocked,
   };
   return (
     <span
@@ -675,6 +703,7 @@ function DeliveryQualityWall({
   quality: DeliveryQualityData | undefined;
   projectId: string;
 }) {
+  const { t } = useI18n();
   const gates = quality?.gates ?? [];
   const timelines = quality?.timelines ?? [];
   const profiles = quality?.profiles ?? [];
@@ -684,11 +713,9 @@ function DeliveryQualityWall({
       <div>
         <p className="text-xs uppercase tracking-wide text-accent">quality lifecycle</p>
         <h2 id="delivery-quality-heading" className="mt-1 text-base font-semibold text-white">
-          长片与变体交付状态
+          {t.deliveryQualityTitle}
         </h2>
-        <p className="mt-1 text-sm text-zinc-500">
-          保留成片网格的既有采用关系，并集中呈现冻结时间线、质量证据、交付模式与单轴变体决策。
-        </p>
+        <p className="mt-1 text-sm text-zinc-500">{t.deliveryQualityHint}</p>
       </div>
       <DeliveryTimelinePanel timelines={timelines} projectId={projectId} />
       <div className="grid gap-4 xl:grid-cols-2">
@@ -763,16 +790,16 @@ function DeliveryTimelinePanel({
       <div className="flex items-center justify-between gap-3">
         <div>
           <h3 id="delivery-timeline-heading" className="text-sm font-semibold text-zinc-200">
-            长片时间线
+            {t.deliveryTimelineTitle}
           </h3>
-          <p className="mt-1 text-xs text-zinc-500">
-            preview → queued → running → succeeded，可重试或标记 stale。
-          </p>
+          <p className="mt-1 text-xs text-zinc-500">{t.deliveryTimelineHint}</p>
         </div>
-        <span className="text-xs text-zinc-500">{timelines.length} 条</span>
+        <span className="text-xs text-zinc-500">
+          {interpolateMessage(t.deliveryTimelineCount, { count: timelines.length })}
+        </span>
       </div>
       {timelines.length === 0 ? (
-        <QualityEmpty label="尚无冻结时间线；已有短片仍可在上方交付墙浏览和采用。" />
+        <QualityEmpty label={t.deliveryTimelineEmpty} />
       ) : (
         <div className="space-y-2" data-testid="delivery-timeline-list">
           {timelines.map((timeline) => {
@@ -788,9 +815,15 @@ function DeliveryTimelinePanel({
                   <div>
                     <p className="text-sm text-zinc-200">{timeline.timelineKey}</p>
                     <p className="mt-1 text-xs text-zinc-500">
-                      {timeline.aspectRatio} · {timeline.locale} · {timeline.items?.length ?? 0}{" "}
-                      个片段
-                      {timeline.taskId ? ` · 任务 ${timeline.taskId}` : ""}
+                      {timeline.aspectRatio} · {timeline.locale} ·{" "}
+                      {interpolateMessage(t.deliveryTimelineItems, {
+                        count: timeline.items?.length ?? 0,
+                      })}
+                      {timeline.taskId
+                        ? interpolateMessage(t.deliveryTimelineTaskSuffix, {
+                            taskId: timeline.taskId,
+                          })
+                        : ""}
                     </p>
                   </div>
                   <QualityBadge status={status} />
@@ -798,8 +831,12 @@ function DeliveryTimelinePanel({
                 {(timeline.staleReason || timeline.errorCode) && (
                   <p className="mt-2 text-xs text-amber-200">
                     {timeline.staleReason
-                      ? `输入已变化：${timeline.staleReason}`
-                      : `失败原因：${timeline.errorCode}`}
+                      ? interpolateMessage(t.deliveryTimelineStaleReason, {
+                          reason: timeline.staleReason,
+                        })
+                      : interpolateMessage(t.deliveryTimelineFailedReason, {
+                          code: timeline.errorCode ?? "",
+                        })}
                   </p>
                 )}
                 {status === "succeeded" && (
@@ -851,18 +888,17 @@ function DeliveryTimelinePanel({
 }
 
 function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
+  const { t } = useI18n();
   return (
     <section className="panel space-y-3 p-4" aria-labelledby="delivery-gate-heading">
       <div>
         <h3 id="delivery-gate-heading" className="text-sm font-semibold text-zinc-200">
-          交付 gate 证据
+          {t.deliveryGateTitle}
         </h3>
-        <p className="mt-1 text-xs text-zinc-500">
-          current、stale、unchecked、manual、fail 都保留原始检查和人工决定。
-        </p>
+        <p className="mt-1 text-xs text-zinc-500">{t.deliveryGateHint}</p>
       </div>
       {gates.length === 0 ? (
-        <QualityEmpty label="尚无可展示的 gate 记录；旧项目不会因此被判为通过。" />
+        <QualityEmpty label={t.deliveryGateEmpty} />
       ) : (
         <div className="space-y-2" data-testid="delivery-gate-list">
           {gates.map((gate) => (
@@ -879,24 +915,26 @@ function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
               </div>
               <p className="mt-1 text-xs text-zinc-500">
                 {gate.applicability === "current"
-                  ? "当前证据"
+                  ? t.deliveryGateCurrent
                   : gate.applicability === "stale"
-                    ? "源或策略已变化"
+                    ? t.deliveryGateStale
                     : gate.applicability === "legacy_unchecked"
-                      ? "旧记录待复核"
-                      : "尚未完成检查"}
+                      ? t.deliveryGateLegacyUnchecked
+                      : t.deliveryGateUnchecked}
               </p>
               {gate.manualDecision && (
                 <p className="mt-2 text-xs text-zinc-300">
-                  人工审核：{gate.manualDecision.reviewer || "未署名"} ·{" "}
-                  {gate.manualDecision.reason || "未填写原因"}
+                  {interpolateMessage(t.deliveryGateManualDecision, {
+                    reviewer: gate.manualDecision.reviewer || t.deliveryGateNoReviewer,
+                    reason: gate.manualDecision.reason || t.deliveryGateNoReason,
+                  })}
                 </p>
               )}
               {gate.checks && gate.checks.length > 0 && (
                 <ul className="mt-2 space-y-1 text-xs text-zinc-500">
                   {gate.checks.map((check) => (
                     <li key={check.id}>
-                      {check.source}/{check.id}：{check.status}
+                      {check.source}/{check.id}：{qualityStatusLabel(check.status, t)}
                       {check.detail ? ` · ${check.detail}` : ""}
                     </li>
                   ))}
@@ -911,18 +949,17 @@ function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
 }
 
 function DeliveryProfilePanel({ profiles }: { profiles: DeliveryProfileView[] }) {
+  const { t } = useI18n();
   return (
     <section className="panel space-y-3 p-4" aria-labelledby="delivery-profile-heading">
       <div>
         <h3 id="delivery-profile-heading" className="text-sm font-semibold text-zinc-200">
-          交付 profile 与重构图
+          {t.deliveryProfileTitle}
         </h3>
-        <p className="mt-1 text-xs text-zinc-500">
-          native_generate 保持默认；master_reframe 必须显式选择且使用当前 gate 允许的主片。
-        </p>
+        <p className="mt-1 text-xs text-zinc-500">{t.deliveryProfileHint}</p>
       </div>
       {profiles.length === 0 ? (
-        <QualityEmpty label="尚无 profile 读模型；成片仍按其既有画幅显示。" />
+        <QualityEmpty label={t.deliveryProfileEmpty} />
       ) : (
         <div className="grid gap-2 sm:grid-cols-2" data-testid="delivery-profile-list">
           {profiles.map((profile) => (
@@ -936,12 +973,16 @@ function DeliveryProfilePanel({ profiles }: { profiles: DeliveryProfileView[] })
                 {profile.aspectRatio} · {profile.resolution.width}×{profile.resolution.height}
               </p>
               <p className="mt-1 text-xs text-zinc-400">
-                {profile.mode === "master_reframe" ? "主片重构（显式）" : "原生生成（默认）"}
+                {profile.mode === "master_reframe"
+                  ? t.deliveryProfileMasterReframe
+                  : t.deliveryProfileNative}
               </p>
               {profile.safeArea && (
                 <p className="mt-1 text-xs text-zinc-500">
-                  安全区：{Math.round(profile.safeArea.left * 100)}% /{" "}
-                  {Math.round(profile.safeArea.top * 100)}%
+                  {interpolateMessage(t.deliveryProfileSafeArea, {
+                    left: Math.round(profile.safeArea.left * 100),
+                    top: Math.round(profile.safeArea.top * 100),
+                  })}
                 </p>
               )}
             </article>
@@ -953,18 +994,18 @@ function DeliveryProfilePanel({ profiles }: { profiles: DeliveryProfileView[] })
 }
 
 function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView[] }) {
+  const { t } = useI18n();
+  const tLabels = t as Record<string, string>;
   return (
     <section className="panel space-y-3 p-4" aria-labelledby="delivery-variant-heading">
       <div>
         <h3 id="delivery-variant-heading" className="text-sm font-semibold text-zinc-200">
-          变体对比与晋级
+          {t.deliveryVariantTitle}
         </h3>
-        <p className="mt-1 text-xs text-zinc-500">
-          并排保留 baseline、候选、QC、任务、标签与结果；缺值不生成排名，只有 gate pass 可晋级。
-        </p>
+        <p className="mt-1 text-xs text-zinc-500">{t.deliveryVariantHint}</p>
       </div>
       {variants.length === 0 ? (
-        <QualityEmpty label="尚无单轴变体组。画幅和语言属于交付维度，不会被显示为实验轴。" />
+        <QualityEmpty label={t.deliveryVariantEmpty} />
       ) : (
         <div className="space-y-3" data-testid="delivery-variant-list">
           {variants.map((variant) => (
@@ -976,7 +1017,9 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-sm text-zinc-200">{variant.groupKey}</p>
-                  <p className="mt-1 text-xs text-zinc-500">实验轴：{variant.axis}</p>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    {interpolateMessage(t.deliveryVariantAxis, { axis: variant.axis })}
+                  </p>
                 </div>
                 <QualityBadge status={variant.status} />
               </div>
@@ -984,12 +1027,12 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
                 <table className="w-full min-w-[620px] text-left text-xs text-zinc-400">
                   <thead className="text-zinc-500">
                     <tr>
-                      <th className="pb-2 pr-3">成员</th>
-                      <th className="pb-2 pr-3">候选</th>
-                      <th className="pb-2 pr-3">画幅/语言</th>
-                      <th className="pb-2 pr-3">gate</th>
-                      <th className="pb-2 pr-3">状态</th>
-                      <th className="pb-2">结果</th>
+                      <th className="pb-2 pr-3">{t.deliveryVariantColMember}</th>
+                      <th className="pb-2 pr-3">{t.deliveryVariantColCandidate}</th>
+                      <th className="pb-2 pr-3">{t.deliveryVariantColAspectLocale}</th>
+                      <th className="pb-2 pr-3">{t.deliveryVariantColGate}</th>
+                      <th className="pb-2 pr-3">{t.status}</th>
+                      <th className="pb-2">{t.deliveryVariantColOutcome}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -997,20 +1040,27 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
                       <tr key={member.id} className="border-t border-edge/50">
                         <td className="py-2 pr-3">
                           {member.isWinner
-                            ? "晋级"
+                            ? t.deliveryVariantPromoted
                             : member.isBaseline
-                              ? "基线"
+                              ? t.deliveryVariantBaseline
                               : member.supersedesMemberId
-                                ? "重生成"
-                                : "候选"}
+                                ? t.deliveryVariantRegenerated
+                                : t.deliveryVariantCandidate}
                         </td>
                         <td className="py-2 pr-3">{member.axisValue}</td>
                         <td className="py-2 pr-3">
                           {member.aspectRatio}/{member.locale}
                         </td>
-                        <td className="py-2 pr-3">{member.gateStatus ?? "unchecked"}</td>
-                        <td className="py-2 pr-3">{member.status}</td>
-                        <td className="py-2">{formatOutcome(member.outcome, member.tags)}</td>
+                        <td className="py-2 pr-3">
+                          {member.gateStatus
+                            ? (tLabels[`deliveryQualityStatus_${member.gateStatus}`] ??
+                              member.gateStatus)
+                            : t.deliveryQualityStatus_unchecked}
+                        </td>
+                        <td className="py-2 pr-3">
+                          {tLabels[`deliveryQualityStatus_${member.status}`] ?? member.status}
+                        </td>
+                        <td className="py-2">{formatOutcome(member.outcome, member.tags, t)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1018,13 +1068,13 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
               </div>
               {variant.winnerMemberId ? (
                 <p className="mt-2 text-xs text-emerald-200">
-                  晋级由 {variant.winnerReviewer || "未署名审核者"} 确认：
-                  {variant.winnerReason || "未填写原因"}
+                  {interpolateMessage(t.deliveryVariantWinner, {
+                    reviewer: variant.winnerReviewer || t.deliveryGateNoReviewer,
+                    reason: variant.winnerReason || t.deliveryGateNoReason,
+                  })}
                 </p>
               ) : (
-                <p className="mt-2 text-xs text-zinc-500">
-                  尚未晋级；仅 current pass 成员可以调用既有晋级命令。
-                </p>
+                <p className="mt-2 text-xs text-zinc-500">{t.deliveryVariantNoWinner}</p>
               )}
             </article>
           ))}
@@ -1041,42 +1091,28 @@ function QualityEmpty({ label }: { label: string }) {
 }
 
 function QualityBadge({ status }: { status: string }) {
+  const { t } = useI18n();
   return (
     <span
       className="rounded border border-edge px-2 py-1 text-xs text-zinc-300"
       data-quality-status={status}
     >
-      {qualityStatusLabel(status)}
+      {qualityStatusLabel(status, t)}
     </span>
   );
 }
 
-function qualityStatusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    pass: "通过",
-    manual: "人工审核",
-    fail: "失败",
-    stale: "已过期",
-    unchecked: "待检查",
-    pending: "待检查",
-    preview: "预览",
-    queued: "排队",
-    running: "处理中",
-    succeeded: "已完成",
-    failed: "失败",
-    cancelled: "已取消",
-    active: "进行中",
-    promoted: "已晋级",
-  };
-  return labels[status] ?? status;
+function qualityStatusLabel(status: string, t: Dict): string {
+  return (t as Record<string, string>)[`deliveryQualityStatus_${status}`] ?? status;
 }
 
 function formatOutcome(
   outcome: Record<string, unknown> | null | undefined,
   tags: Record<string, unknown> | undefined,
+  t: Dict,
 ): string {
   const source = outcome ?? tags;
-  if (!source || Object.keys(source).length === 0) return "未记录";
+  if (!source || Object.keys(source).length === 0) return t.deliveryOutcomeUnrecorded;
   return Object.entries(source)
     .map(([key, value]) => `${key}: ${String(value)}`)
     .join(" · ");
@@ -1108,7 +1144,7 @@ function readStrings(value: unknown): string[] {
 function formatDuration(value: unknown): string {
   const duration =
     typeof value === "number" || typeof value === "string" ? String(value).trim() : "";
-  return duration ? (duration.endsWith("s") ? duration : `${duration}s`) : "未标注时长";
+  return duration ? (duration.endsWith("s") ? duration : `${duration}s`) : "";
 }
 
 function normalizeAspect(value: string | null): DeliveryAspect | null {
@@ -1127,8 +1163,8 @@ function isBlockedState(value: string | null | undefined): boolean {
   return value === "failed" || value === "blocked" || value === "expired";
 }
 
-function aspectLabel(aspect: DeliveryAspect): string {
-  return aspect === "16:9" ? "横屏 16:9" : "竖屏 9:16";
+function aspectLabel(aspect: DeliveryAspect, t: Dict): string {
+  return aspect === "16:9" ? t.deliveryAspectLandscape : t.deliveryAspectPortrait;
 }
 
 function DeliveryStatePanel({

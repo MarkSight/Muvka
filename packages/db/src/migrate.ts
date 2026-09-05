@@ -727,6 +727,30 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
         .run(blockingHash, blockingEntry.when);
     }
   }
+
+  // 2026-09-05 (提示词生成与媒体生成原子化): idx 8 adds prompt_status to
+  // assets/derived_assets/storyboards. A database that already carries the
+  // columns (e.g. a rebuilt fixture whose migration history was reset) must
+  // not have drizzle's migrator re-attempt the ALTER TABLE ADD COLUMN statements.
+  const promptStatusEntry = journal.entries.find((entry) => entry.idx === 8);
+  const promptStatusSchemaPresent =
+    columnExists(db, "assets", "prompt_status") &&
+    columnExists(db, "derived_assets", "prompt_status") &&
+    columnExists(db, "storyboards", "prompt_status");
+  if (promptStatusEntry && promptStatusSchemaPresent) {
+    const promptStatusSqlPath = join(folder, `${promptStatusEntry.tag}.sql`);
+    const promptStatusHash = createHash("sha256")
+      .update(readFileSync(promptStatusSqlPath, "utf8"))
+      .digest("hex");
+    const promptStatusAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(promptStatusHash) as { hash: string } | undefined;
+    if (!promptStatusAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(promptStatusHash, promptStatusEntry.when);
+    }
+  }
 }
 
 /**

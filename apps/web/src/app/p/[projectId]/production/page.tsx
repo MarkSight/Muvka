@@ -580,7 +580,11 @@ function EpisodeAssetsPanel({
     mutationFn: (assetIds: string[]) =>
       api<TaskSubmissionResponse>(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
-        json: { assetIds },
+        // Always author a fresh prompt before dispatch (see the 2026-09-05
+        // prompt authoring design note) — this button does not distinguish
+        // first-time from overwrite, so both now go through the merged
+        // regenerate-then-dispatch flow.
+        json: { assetIds, promptMode: "regenerate" },
       }),
     onSuccess: (response) => {
       const summary = summarizeTaskSubmission(response);
@@ -981,7 +985,10 @@ function EpisodeStoryboardTable({
     mutationFn: (storyboardIds: string[]) =>
       api<TaskSubmissionResponse>(`/api/projects/${projectId}/storyboards/generate`, {
         method: "POST",
-        json: { storyboardIds },
+        // Always author a fresh prompt before dispatch (see the 2026-09-05
+        // prompt authoring design note) — same reasoning as the asset
+        // panel's `generate` mutation above.
+        json: { storyboardIds, promptMode: "regenerate" },
       }),
     onSuccess: (response) => {
       const summary = summarizeTaskSubmission(response);

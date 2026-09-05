@@ -73,9 +73,7 @@ export function TrackReferenceMentionChips({
         const role = referenceRoleLabel(ref.role, t);
         const title = display.kind === "mention" ? undefined : `${role} ${display.label}`;
         const warning =
-          ref.referenceWarning === "three_view_fallback"
-            ? "参考为三视图，画面可能出现并排三人"
-            : null;
+          ref.referenceWarning === "three_view_fallback" ? t.threeViewMentionWarning : null;
         return (
           <span
             key={`${ref.sourceKind}:${ref.sourceId}:${ref.role}:${ref.order}`}

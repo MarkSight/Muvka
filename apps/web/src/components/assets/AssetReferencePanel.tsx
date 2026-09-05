@@ -72,8 +72,13 @@ export function AssetReferencePanel({
     mutationFn: () =>
       api<{ taskSubmission: unknown }>(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
+        // "救援" is explicitly a regenerate/repair action — always author a
+        // fresh prompt before dispatch (docs/designs/2026-09-05-提示词生成
+        // 与媒体生成原子化.md).
         json:
-          assetKind === "derived_asset" ? { derivedAssetIds: [assetId] } : { assetIds: [assetId] },
+          assetKind === "derived_asset"
+            ? { derivedAssetIds: [assetId], promptMode: "regenerate" }
+            : { assetIds: [assetId], promptMode: "regenerate" },
       }),
   });
 

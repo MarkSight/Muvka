@@ -414,6 +414,8 @@ export const assets = sqliteTable(
     name: text("name").notNull(),
     description: text("description").notNull().default(""),
     prompt: text("prompt").notNull().default(""),
+    /** unauthored | authored | failed — see promptGeneration.ts::authorObjectPrompt. */
+    promptStatus: text("prompt_status").notNull().default("unauthored"),
     referenceImagePath: text("reference_image_path"),
     generatedImagePath: text("generated_image_path"),
     generationState: text("generation_state").notNull().default("idle"),
@@ -460,6 +462,8 @@ export const derivedAssets = sqliteTable(
     kind: text("kind").notNull(),
     name: text("name").notNull(),
     prompt: text("prompt").notNull().default(""),
+    /** unauthored | authored | failed — see promptGeneration.ts::authorObjectPrompt. */
+    promptStatus: text("prompt_status").notNull().default("unauthored"),
     referenceImagePath: text("reference_image_path"),
     generatedImagePath: text("generated_image_path"),
     generationState: text("generation_state").notNull().default("idle"),
@@ -557,6 +561,8 @@ export const storyboards = sqliteTable(
     durationSec: real("duration_sec").notNull().default(3),
     trackId: text("track_id"),
     visualPrompt: text("visual_prompt").notNull().default(""),
+    /** unauthored | authored | failed — see promptGeneration.ts::authorObjectPrompt. */
+    promptStatus: text("prompt_status").notNull().default("unauthored"),
     videoDesc: text("video_desc", { mode: "json" })
       .notNull()
       .$type<Record<string, unknown>>()

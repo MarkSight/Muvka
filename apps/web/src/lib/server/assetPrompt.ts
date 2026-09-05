@@ -25,9 +25,14 @@ export function buildThreeViewPosePrompt(source: string, pose: ThreeViewPoseName
  * when every entry point was unified onto that service. Only the deterministic
  * helpers it still depends on live here:
  *  - `promptLooksPolished` / `compileAssetImagePrompt`: the post-LLM structure
- *    guard and fallback compiler used by the standard service.
+ *    guard and fallback compiler used by the standard service, and re-applied
+ *    by `promptInjectionPolicy.ts::structuredAssetPrompt` at image-dispatch
+ *    time as a second, defense-in-depth gate — the standard service authors
+ *    `assets.prompt` asynchronously with no ordering guarantee against an
+ *    image-generation task for the same object, so a dispatch-time check is
+ *    the only way to guarantee the turnaround structure survives that race.
  *  - `isArtManualAssetType`: asset-type narrowing reused by the asset-extraction
- *    worker.
+ *    worker and by the same dispatch-time gate.
  */
 
 export function isArtManualAssetType(type: string): type is ArtManualAssetType {

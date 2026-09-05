@@ -123,7 +123,11 @@ export function QueueTaskCard({
         {showThumbnail ? (
           <img
             src={task.thumbnailPath ?? undefined}
-            alt={task.description || task.type}
+            alt={
+              task.description ||
+              (t as Record<string, string>)[`taskType_${task.type}`] ||
+              task.type
+            }
             className="h-full w-full object-cover"
             onError={() => setFailedThumbnailPath(task.thumbnailPath ?? null)}
           />
@@ -134,7 +138,9 @@ export function QueueTaskCard({
 
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-xs text-zinc-300">{task.type}</span>
+          <span className="font-mono text-xs text-zinc-300">
+            {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
+          </span>
           <StateChip state={task.state} error={task.failureReason} showSpinner />
         </div>
         <p className="line-clamp-2 text-sm text-zinc-200">{task.description}</p>

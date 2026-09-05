@@ -334,7 +334,7 @@ function queueStoryboardStage(
       type: "storyboard_image_generation",
       relatedObject: { kind: "storyboard", id: storyboard.id },
       model,
-      description: `生成片段 ${metadata.clipId} 的首帧`,
+      description: `Generate clip ${metadata.clipId} first frame`,
       payload: { ...imageMetadata },
       maxRetries: 0,
     });
@@ -398,7 +398,7 @@ function queueVideoStage(
     type: "video_generation",
     relatedObject: { kind: "video_track", id: trackId },
     model,
-    description: `生成片段 ${metadata.clipId} 的视频`,
+    description: `Generate clip ${metadata.clipId} video`,
     payload: { ...videoMetadata, ...binding },
     maxRetries: 0,
   });
@@ -477,7 +477,7 @@ function queueCompositeStage(
     projectId: task.projectId,
     type: "video_composite",
     relatedObject: { kind: "video_track", id: trackId },
-    description: `合成片段 ${metadata.clipId} 的可交付视频`,
+    description: `Composite deliverable video for clip ${metadata.clipId}`,
     payload: {
       ...compositeMetadata,
       segments: [{ path: materializeForProvider(source.filePath), kind: "cg" }],
@@ -532,7 +532,7 @@ function queueDeliveryGateStage(
     projectId: task.projectId,
     type: "delivery_gate_check",
     relatedObject: { kind: "video_track", id: trackId },
-    description: `检查片段 ${metadata.clipId} 的交付质量`,
+    description: `Check delivery quality for clip ${metadata.clipId}`,
     payload: {
       ...gateMetadata,
       candidateId,

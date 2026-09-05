@@ -110,6 +110,15 @@ export function updateAsset(
   if (!current) return domainFailure("not_found", "Asset not found");
   const { id: _id, projectId: _project, createdAt: _created, ...values } = patch;
   if (values.tags !== undefined) values.tags = cleanTags(values.tags);
+  // Any write to `prompt` that doesn't also explicitly set `promptStatus`
+  // bypassed the standard authoring service (agent draft, manual PATCH,
+  // extraction worker) — reset the status so the UI/dispatch layer never
+  // mistakes it for a validated, standard-authored prompt. Only
+  // `promptGeneration.ts::authorObjectPrompt`'s own write passes `promptStatus`
+  // explicitly, so this can't clobber a real authoring result.
+  if (values.prompt !== undefined && values.promptStatus === undefined) {
+    values.promptStatus = "unauthored";
+  }
   if (!hasPatchChanges(current, values)) return domainSuccess(current, [], { reused: true });
   db.update(assets)
     .set({ ...values, updatedAt: now() })
@@ -411,6 +420,12 @@ export function updateDerivedAsset(
     ...values
   } = patch;
   if (values.tags !== undefined) values.tags = cleanTags(values.tags);
+  // See updateAsset's identical rule: a prompt write that doesn't explicitly
+  // carry promptStatus bypassed standard authoring and must not keep a stale
+  // "authored" status.
+  if (values.prompt !== undefined && values.promptStatus === undefined) {
+    values.promptStatus = "unauthored";
+  }
   if (!hasPatchChanges(current, values)) return domainSuccess(current, [], { reused: true });
   db.update(derivedAssets)
     .set(values)

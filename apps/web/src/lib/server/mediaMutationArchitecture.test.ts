@@ -27,7 +27,11 @@ describe("media mutation architecture", () => {
   it("does not persist failure candidates or clear prior object errors after cancellation", () => {
     const workers = source("./workers.ts");
 
-    expect(workers.match(/if \(signal\?\.aborted\) \{/g)).toHaveLength(3);
+    // 2026-09-05: runImageGeneration's new merged-authoring phase (promptMode:
+    // "regenerate") added a 4th abort-checkpoint, mirroring the same pattern
+    // as the pre-existing three (see docs/designs/2026-09-05-提示词生成与媒体
+    // 生成原子化.md).
+    expect(workers.match(/if \(signal\?\.aborted\) \{/g)).toHaveLength(4);
     expect(workers).toContain('target.setState("idle")');
     expect(workers).toContain("transitionStoryboardAudio");
     expect(workers).toContain("discardVideoCandidate(db, candidateId)");

@@ -14,6 +14,11 @@ import { z } from "zod";
 const Body = z.object({
   storyboardIds: z.array(z.string()).min(1),
   model: z.string().nullable().default(null),
+  // "regenerate": author a fresh, standard-service-validated prompt before
+  // dispatch (see docs/designs/2026-09-05-提示词生成与媒体生成原子化.md).
+  // Defaults to "reuse" (today's behavior) so any caller not yet updated to
+  // pass this explicitly keeps working unchanged.
+  promptMode: z.enum(["reuse", "regenerate"]).default("reuse"),
 });
 
 /** Enqueue storyboard image (re)generation — same task the worker drives for the `storyboard` image target. */
@@ -47,6 +52,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       relatedObject: { kind: "storyboard", id: row.id },
       model,
       description: `Generate storyboard image: ${row.sceneNo}-${row.order + 1}`,
+      payload: { promptMode: parsed.data.promptMode },
     });
     if (!result.reused) {
       transitionStoryboardGeneration(

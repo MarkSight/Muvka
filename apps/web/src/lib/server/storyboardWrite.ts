@@ -431,7 +431,13 @@ export function applyStoryboardEdit(
 
   db.update(storyboards)
     .set({
-      ...(patch.visualPrompt !== undefined ? { visualPrompt: patch.visualPrompt } : {}),
+      // This path is a manual/agent edit, never the standard authoring
+      // service (which writes visualPrompt through promptGeneration.ts's own
+      // writePrompt call) — always reset promptStatus so a stale "authored"
+      // flag can't survive a text change made outside that pipeline.
+      ...(patch.visualPrompt !== undefined
+        ? { visualPrompt: patch.visualPrompt, promptStatus: "unauthored" }
+        : {}),
       ...(patch.durationSec !== undefined ? { durationSec: patch.durationSec } : {}),
       ...(patch.sceneNo !== undefined ? { sceneNo: patch.sceneNo } : {}),
       ...(patch.order !== undefined ? { order: patch.order } : {}),

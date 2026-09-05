@@ -76,6 +76,10 @@ export function upsertStoryboardRowBySlot(
     durationSec: input.durationSec,
     trackId: input.trackId,
     visualPrompt: input.visualPrompt,
+    // This is the agent/extraction write path, never the standard authoring
+    // service — reset so a prior successful authoring doesn't linger as a
+    // stale "authored" status once the agent overwrites the row's own draft.
+    promptStatus: "unauthored" as const,
     videoDesc: input.videoDesc,
     ...(input.relatedAssetIds ? { relatedAssetIds: input.relatedAssetIds } : {}),
     subtitle: input.subtitle,
@@ -112,7 +116,7 @@ export function repairStoryboardRows(db: MarkArtLandDb): {
     const repaired = promptFromVideoDesc(row.videoDesc as Partial<VideoDesc>);
     if (!repaired) continue;
     db.update(storyboards)
-      .set({ visualPrompt: repaired, updatedAt: row.updatedAt })
+      .set({ visualPrompt: repaired, promptStatus: "unauthored", updatedAt: row.updatedAt })
       .where(and(eq(storyboards.projectId, row.projectId), eq(storyboards.id, row.id)))
       .run();
     row.visualPrompt = repaired;

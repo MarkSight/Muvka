@@ -82,7 +82,7 @@ export function saveSkillRoute(
 
   const id = input.id ?? newId("srt");
   if (input.id && !isKnownRouteId(db, input.id)) {
-    return { error: "skill_route_not_found", message: `路由行不存在：${input.id}` };
+    return { error: "skill_route_not_found", message: `Skill route not found: ${input.id}` };
   }
 
   if (input.enabled) {
@@ -97,7 +97,7 @@ export function saveSkillRoute(
     if (conflict) {
       return {
         error: "skill_route_conflict",
-        message: `与路由行 ${conflict.id}（→ ${conflict.skillName}）同键同优先级冲突；请调整优先级或停用其一。`,
+        message: `Conflicts with route ${conflict.id} (→ ${conflict.skillName}) on the same key and priority; adjust the priority or disable one.`,
       };
     }
   }
@@ -130,7 +130,7 @@ export function deleteSkillRoute(
   const existing = db.select().from(skillRoutes).where(eq(skillRoutes.id, id)).get();
   const builtin = BUILTIN_SKILL_ROUTES.some((row) => row.id === id);
   if (!existing && !builtin) {
-    return { error: "skill_route_not_found", message: `路由行不存在：${id}` };
+    return { error: "skill_route_not_found", message: `Skill route not found: ${id}` };
   }
   if (existing) db.delete(skillRoutes).where(eq(skillRoutes.id, id)).run();
   return { reset: builtin };

@@ -1,5 +1,7 @@
 "use client";
 
+import { interpolateMessage } from "@/lib/i18n/interpolate";
+import { useI18n } from "@/lib/i18n/provider";
 import type { ClipBrief } from "@markartland/shared";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -58,26 +60,32 @@ function toggleId(selected: readonly string[], id: string): string[] {
 
 function AssetMultiSelect({
   label,
+  assetType,
   assets,
   selectedIds,
   onChange,
 }: {
   label: string;
+  /** raw asset type used for filtering ("character" / "scene"); never localized */
+  assetType: string;
   assets: readonly ClipPlanAssetOption[];
   selectedIds: readonly string[];
   onChange: (ids: string[]) => void;
 }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const filtered = useMemo(
-    () => filterClipPlanAssets(assets, query, label),
-    [assets, label, query],
+    () => filterClipPlanAssets(assets, query, assetType),
+    [assets, assetType, query],
   );
   const paged = useMemo(() => paginateClipPlanAssets(filtered, page, 24), [filtered, page]);
 
   return (
     <fieldset className="space-y-2 rounded border border-edge bg-surface/40 p-2">
-      <legend className="px-1 text-xs font-medium text-zinc-300">{label} assets</legend>
+      <legend className="px-1 text-xs font-medium text-zinc-300">
+        {interpolateMessage(t.clipPlanAssetFieldset, { label })}
+      </legend>
       <input
         className="input w-full text-xs"
         value={query}
@@ -85,8 +93,8 @@ function AssetMultiSelect({
           setQuery(event.target.value);
           setPage(1);
         }}
-        placeholder={`Search ${label} assets by id or name`}
-        aria-label={`${label} asset search`}
+        placeholder={interpolateMessage(t.clipPlanSearchPlaceholder, { label })}
+        aria-label={interpolateMessage(t.clipPlanSearchAria, { label })}
       />
       <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
         {paged.items.map((asset) => {
@@ -117,13 +125,17 @@ function AssetMultiSelect({
       </div>
       <div className="flex items-center justify-between text-[11px] text-zinc-500">
         <span>
-          {paged.total} assets · page {paged.page}/{paged.totalPages}
+          {interpolateMessage(t.clipPlanAssetCount, {
+            total: paged.total,
+            page: paged.page,
+            totalPages: paged.totalPages,
+          })}
         </span>
         <span className="flex items-center gap-1">
           <button
             type="button"
             className="btn-ghost p-1"
-            aria-label={`Previous ${label} asset page`}
+            aria-label={interpolateMessage(t.clipPlanPrevPageAria, { label })}
             disabled={paged.page <= 1}
             onClick={() => setPage((current) => current - 1)}
           >
@@ -132,7 +144,7 @@ function AssetMultiSelect({
           <button
             type="button"
             className="btn-ghost p-1"
-            aria-label={`Next ${label} asset page`}
+            aria-label={interpolateMessage(t.clipPlanNextPageAria, { label })}
             disabled={paged.page >= paged.totalPages}
             onClick={() => setPage((current) => current + 1)}
           >
@@ -159,6 +171,7 @@ export function ClipPlanTable({
   hookTypes: ClipPlanOption[];
   onChange: (rows: ClipBrief[]) => void;
 }) {
+  const { t } = useI18n();
   const updateRow = (index: number, patch: Partial<ClipBrief>) => {
     onChange(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)));
   };
@@ -168,12 +181,16 @@ export function ClipPlanTable({
       {rows.map((row, index) => (
         <article key={row.id} className="space-y-3 rounded-lg border border-edge bg-panel p-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-white">Clip {index + 1}</h2>
-            <span className="text-xs text-zinc-500">{row.status}</span>
+            <h2 className="text-sm font-semibold text-white">
+              {interpolateMessage(t.clipPlanClipTitle, { index: index + 1 })}
+            </h2>
+            <span className="text-xs text-zinc-500">
+              {(t as Record<string, string>)[`clipPlanStatus_${row.status}`] ?? row.status}
+            </span>
           </div>
           <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-4">
             <label className="space-y-1 text-xs text-zinc-400">
-              Title
+              {t.clipPlanColTitle}
               <input
                 className="input w-full"
                 value={row.title}
@@ -181,7 +198,7 @@ export function ClipPlanTable({
               />
             </label>
             <label className="space-y-1 text-xs text-zinc-400">
-              Narrative style
+              {t.clipPlanColNarrativeStyle}
               <select
                 className="input w-full"
                 value={row.narrativeStyleId}
@@ -195,7 +212,7 @@ export function ClipPlanTable({
               </select>
             </label>
             <label className="space-y-1 text-xs text-zinc-400">
-              Scene style
+              {t.clipPlanColSceneStyle}
               <select
                 className="input w-full"
                 value={row.sceneStyleId}
@@ -209,7 +226,7 @@ export function ClipPlanTable({
               </select>
             </label>
             <label className="space-y-1 text-xs text-zinc-400">
-              Hook type
+              {t.clipPlanColHookType}
               <select
                 className="input w-full"
                 value={row.hookType}
@@ -225,7 +242,7 @@ export function ClipPlanTable({
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
             <label className="flex items-center gap-1">
-              Duration
+              {t.clipPlanColDuration}
               <input
                 className="input w-20"
                 type="number"
@@ -233,9 +250,9 @@ export function ClipPlanTable({
                 value={row.durationSec}
                 onChange={(event) => updateRow(index, { durationSec: Number(event.target.value) })}
               />
-              sec
+              {t.clipPlanDurationUnit}
             </label>
-            <span>Aspects</span>
+            <span>{t.clipPlanColAspects}</span>
             {["16:9", "9:16", "1:1", "4:3", "3:4"].map((aspect) => (
               <label key={aspect} className="flex items-center gap-1">
                 <input
@@ -255,13 +272,15 @@ export function ClipPlanTable({
           </div>
           <div className="grid gap-2 lg:grid-cols-2">
             <AssetMultiSelect
-              label="character"
+              label={t.clipPlanAssetsCharacter}
+              assetType="character"
               assets={assets}
               selectedIds={row.castAssetIds}
               onChange={(castAssetIds) => updateRow(index, { castAssetIds })}
             />
             <AssetMultiSelect
-              label="scene"
+              label={t.clipPlanAssetsScene}
+              assetType="scene"
               assets={assets}
               selectedIds={row.sceneAssetIds}
               onChange={(sceneAssetIds) => updateRow(index, { sceneAssetIds })}
@@ -269,7 +288,7 @@ export function ClipPlanTable({
           </div>
           <div className="grid gap-2 md:grid-cols-2">
             <label className="space-y-1 text-xs text-zinc-400">
-              New setting note
+              {t.clipPlanColNewSettingNote}
               <textarea
                 className="input min-h-20 w-full resize-y"
                 value={row.newSettingNote}
@@ -277,7 +296,7 @@ export function ClipPlanTable({
               />
             </label>
             <label className="space-y-1 text-xs text-zinc-400">
-              CTA
+              {t.clipPlanColCta}
               <textarea
                 className="input min-h-20 w-full resize-y"
                 value={row.cta}

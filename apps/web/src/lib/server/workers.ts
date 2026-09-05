@@ -158,7 +158,9 @@ import {
   pendingPromoShots,
 } from "./promoShotGeneration";
 import {
+  authorObjectPrompt,
   autoEnqueueObjectPrompt,
+  markPromptAuthoringFailed,
   recordPromptGenerationFailure,
   runObjectPromptGeneration,
 } from "./promptGeneration";
@@ -2555,6 +2557,38 @@ async function runImageGeneration(
   if (!id) throw new Error("Task has no related object");
 
   const target = imageTarget(db, task.projectId, targetKind, id);
+
+  // Merged regenerate-then-dispatch (docs/designs/2026-09-05-提示词生成与媒体生成原子化.md):
+  // when the caller asked to regenerate, author a fresh, standard-service-
+  // validated prompt BEFORE reading it for dispatch below — this closes the
+  // race where the standard service's own async, best-effort authoring
+  // (autoEnqueueObjectPrompt) might not have landed yet, which used to let a
+  // raw/unauthored prompt reach the image model unchanged. Scoped to the
+  // three kinds this flow covers; image_flow keeps its existing "reuse
+  // whatever is stored" behavior.
+  if (
+    task.payload.promptMode === "regenerate" &&
+    (targetKind === "asset" || targetKind === "derived_asset" || targetKind === "storyboard")
+  ) {
+    try {
+      await authorObjectPrompt(
+        db,
+        task.projectId,
+        { kind: targetKind, id },
+        { traceOperationId: task.id },
+      );
+    } catch (error) {
+      if (signal?.aborted) {
+        target.setState("idle");
+        throw error;
+      }
+      const reason = error instanceof Error ? error.message : String(error);
+      markPromptAuthoringFailed(db, task.projectId, { kind: targetKind, id });
+      target.setState("failed", `提示词生成失败：${reason}`);
+      throw error;
+    }
+  }
+
   // An edit instruction turns this into an image-to-image refinement: the
   // current result becomes the leading reference and the instruction is folded
   // into the prompt, leaving the stored prompt untouched.

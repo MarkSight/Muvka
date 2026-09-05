@@ -23,6 +23,22 @@ describe("AssetDerivedRows preview contract", () => {
     ).toBeNull();
   });
 
+  it("returns dictionary keys (not locale-bound strings) for the three-view derivation entry", () => {
+    expect(
+      threeViewDerivationEntry({
+        type: "character",
+        sheetKind: "three_view",
+        referenceImagePath: "x",
+      }),
+    ).toBe("threeViewDerivePoses");
+    expect(
+      threeViewDerivationEntry(
+        { type: "character", sheetKind: "three_view", referenceImagePath: "x" },
+        true,
+      ),
+    ).toBe("threeViewRederive");
+  });
+
   it("B2.4 distinguishes pose references from the three-view fallback hint", () => {
     expect(threeViewReferenceHint({ sheetKind: "three_view", poseCount: 3 })).toBe(
       "derived_pose_reference",

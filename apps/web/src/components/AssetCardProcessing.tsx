@@ -1,7 +1,10 @@
 "use client";
 
 import { MentionTextarea } from "@/components/MentionTextarea";
-import { runAssetCardProcessing } from "@/components/assetCardProcessingAction";
+import {
+  type AssetProcessingInput,
+  runAssetCardProcessing,
+} from "@/components/assetCardProcessingAction";
 import { api } from "@/lib/api";
 import { taskButtonState } from "@/lib/client/taskButtons";
 import { useI18n } from "@/lib/i18n/provider";
@@ -46,8 +49,8 @@ export function AssetCardProcessing({
   };
 
   const process = useMutation({
-    mutationFn: (input: { prompt?: string }) =>
-      runAssetCardProcessing(api, projectId, asset.id, input.prompt),
+    mutationFn: (input: AssetProcessingInput) =>
+      runAssetCardProcessing(api, projectId, asset.id, input),
     onSuccess: invalidate,
   });
 
@@ -74,7 +77,7 @@ export function AssetCardProcessing({
 
   const saveAndRegenerate = () => {
     process.mutate(
-      { prompt: draft },
+      { prompt: draft, promptMode: "reuse" },
       {
         onSuccess: () => setEditing(false),
       },
@@ -100,7 +103,7 @@ export function AssetCardProcessing({
             className="btn-ghost px-1.5 py-1 text-xs"
             title={regenerateState.label}
             disabled={regenerateState.disabled}
-            onClick={() => process.mutate({ prompt: asset.prompt })}
+            onClick={() => process.mutate({ promptMode: "regenerate" })}
           >
             {regenerateState.busy ? (
               <Loader2 size={13} className="animate-spin" />
@@ -113,7 +116,7 @@ export function AssetCardProcessing({
             className="btn-ghost px-2 py-1 text-xs"
             title={generateState.label}
             disabled={generateState.disabled}
-            onClick={() => process.mutate({})}
+            onClick={() => process.mutate({ promptMode: "reuse" })}
           >
             {generateState.busy ? <Loader2 size={13} className="animate-spin" /> : "▶"}
           </button>

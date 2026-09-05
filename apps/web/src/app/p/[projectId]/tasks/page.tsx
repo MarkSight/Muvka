@@ -119,7 +119,9 @@ export default function TasksPage() {
             {tasks.data?.tasks.map((task) => (
               <Fragment key={task.id}>
                 <tr>
-                  <td className="px-3 py-2 font-mono text-zinc-400">{task.type}</td>
+                  <td className="px-3 py-2 font-mono text-zinc-400">
+                    {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
+                  </td>
                   <td className="px-3 py-2 text-zinc-200">
                     {task.description}
                     {task.failureReason && (
@@ -259,7 +261,7 @@ function FailedBatchActions({ projectId, tasks }: { projectId: string; tasks: Ta
             checked={selection.selected.has(task.id)}
             onChange={() => selection.toggle(task.id)}
           />
-          {task.type}
+          {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
         </label>
       ))}
       {dialog}

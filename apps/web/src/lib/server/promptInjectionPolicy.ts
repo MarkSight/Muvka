@@ -23,6 +23,7 @@ import {
   type BuildAgentRecallContextInput,
   buildAgentRecallContext,
 } from "./agentRecallContext";
+import { compileAssetImagePrompt, isArtManualAssetType, promptLooksPolished } from "./assetPrompt";
 import { resolveStoryboardContinuityMaterial } from "./continuityResolver";
 import {
   type DomainResult,
@@ -135,7 +136,13 @@ export function buildGenerationEnvelope(
         ? null
         : projectVideoRatio(db, projectId)),
     resolution: normalizeResolution(target?.resolution ?? projectImageQuality(db, projectId)),
-    injectPositiveStyle: targetKind === "storyboard" || targetKind === "image_flow",
+    // Unified owner: the mode-B quality-lock anchor is the one deterministic
+    // backstop against style drift and must reach every image-bearing target,
+    // not just storyboard/image_flow. Character/prop/scene base assets define
+    // the identity later referenced (via identity_ref material) by every
+    // derived asset and storyboard, so excluding them left cross-character
+    // consistency resting entirely on one free-text LLM call with no anchor.
+    injectPositiveStyle: targetKind !== "video",
   };
 }
 
@@ -201,6 +208,26 @@ function appendPhraseOnce(prompt: string, phrase: string | null): string {
   return cleanPrompt ? `${cleanPrompt}, ${cleanPhrase}` : cleanPhrase;
 }
 
+/**
+ * Same structural gate `promptGeneration.ts::compilePromptOutput` applies to a
+ * freshly-authored prompt, re-applied at image-dispatch time. The standard
+ * service authors `assets.prompt` asynchronously (`autoEnqueueObjectPrompt`) —
+ * a task-center job with no ordering guarantee against an image-generation
+ * task for the same object, and best-effort (silently skipped when a style
+ * skill/model is missing). Either way an image can be dispatched while
+ * `assets.prompt` is still empty/interim, in which case this falls back to
+ * the raw `description`. Without re-checking here, that race or gap silently
+ * drops the character/prop/scene turnaround structure — exactly the shape of
+ * "one object's image looks fine, another doesn't" reported in practice.
+ * Scoped to base assets only: derived assets have no single deterministic
+ * shape (costume/expression/pose/prop-derivative all differ) and forcing a
+ * turnaround template on them would corrupt single-pose derivatives.
+ */
+function structuredAssetPrompt(type: string, prompt: string): string {
+  if (!isArtManualAssetType(type)) return prompt;
+  return promptLooksPolished(type, prompt) ? prompt : compileAssetImagePrompt(type, prompt);
+}
+
 function normalizeVisualAssetPromptCanvas(prompt: string): string {
   const cleaned = prompt
     .replace(
@@ -236,7 +263,9 @@ function imageIntentTarget(
         .get();
       if (!row) throw new Error(`Asset not found: ${id}`);
       return {
-        prompt: normalizeVisualAssetPromptCanvas(row.prompt || row.description),
+        prompt: normalizeVisualAssetPromptCanvas(
+          structuredAssetPrompt(row.type, row.prompt || row.description),
+        ),
         aspect: assetSheetAspectForType(row.type),
         resolution: null,
         material: [],

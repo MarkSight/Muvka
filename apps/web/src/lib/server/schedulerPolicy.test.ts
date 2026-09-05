@@ -89,11 +89,117 @@ describe("buildPoolPolicy", () => {
     expect(policy.poolKey?.(task("chapter_writing"))).toBe("deepseek::cfg_1");
   });
 
-  it("keeps pure video prompt formatting out of the video provider pool", () => {
+  it("routes the retired video_prompt_generation task type through the text pool, not the video pool", () => {
+    // Regression: the legacy `video_prompt_generation` task type is never
+    // created by current code (video-track prompts now run as
+    // `prompt_generation`, gated separately below), but a task persisted by an
+    // older build must still drain through the correct pool on restart — the
+    // narrative pass it runs hits the project's TEXT model, never the video
+    // provider, so it must never be gated on (or exempt via) the video pool.
+    const db = makeDb();
+    db.insert(providerConfigs)
+      .values([
+        {
+          id: "cfg_video",
+          providerId: "comfyui",
+          enabled: true,
+          concurrency: null,
+          rateLimitPerMin: null,
+          inputValues: {},
+          enabledModels: [],
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+        {
+          id: "cfg_text",
+          providerId: "deepseek",
+          enabled: true,
+          concurrency: null,
+          rateLimitPerMin: null,
+          inputValues: {},
+          enabledModels: [],
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+      ])
+      .run();
+    db.insert(modelBindings)
+      .values({
+        id: "bnd_1",
+        projectId: null,
+        kind: "text",
+        slot: "default",
+        providerId: "deepseek",
+        modelName: "deepseek-chat",
+      })
+      .run();
+
+    const policy = buildPoolPolicy(db);
+
+    expect(policy.poolKey?.(task("video_prompt_generation"))).toBe("deepseek::cfg_text");
+    expect(policy.poolKey?.(task("video_generation"))).toBe("comfyui::cfg_video");
+  });
+
+  it("gates a video-track prompt_generation task on the TEXT pool, not the track's video model", () => {
+    // Regression: a video_track prompt_generation task's narrative-synthesis
+    // pass calls the LLM via the project's default text model (see
+    // synthesizeTrackNarrative in workers.ts) even though `task.model` on the
+    // task row holds the track's VIDEO model (used only for prompt
+    // formatting). Before this fix, poolKey() exempted this task from pooling
+    // entirely, letting it hit the single-GPU text model fully unthrottled.
+    const db = makeDb();
+    db.insert(providerConfigs)
+      .values([
+        {
+          id: "cfg_video",
+          providerId: "comfyui",
+          enabled: true,
+          concurrency: null,
+          rateLimitPerMin: null,
+          inputValues: {},
+          enabledModels: [],
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+        {
+          id: "cfg_text",
+          providerId: "deepseek",
+          enabled: true,
+          concurrency: null,
+          rateLimitPerMin: null,
+          inputValues: {},
+          enabledModels: [],
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+      ])
+      .run();
+    db.insert(modelBindings)
+      .values({
+        id: "bnd_1",
+        projectId: null,
+        kind: "text",
+        slot: "default",
+        providerId: "deepseek",
+        modelName: "deepseek-chat",
+      })
+      .run();
+
+    const policy = buildPoolPolicy(db);
+    const row = {
+      ...task("prompt_generation"),
+      relatedObject: { kind: "video_track", id: "trk_1" },
+      model: "comfyui::wan-i2v",
+    } as TaskRow;
+
+    expect(policy.poolKey?.(row)).toBe("deepseek::cfg_text");
+  });
+
+  it("leaves a video-track prompt_generation task ungated when no text provider is configured", () => {
     const db = makeDb();
     db.insert(providerConfigs)
       .values({
-        id: "cfg_1",
+        id: "cfg_video",
         providerId: "comfyui",
         enabled: true,
         concurrency: null,
@@ -106,9 +212,13 @@ describe("buildPoolPolicy", () => {
       .run();
 
     const policy = buildPoolPolicy(db);
+    const row = {
+      ...task("prompt_generation"),
+      relatedObject: { kind: "video_track", id: "trk_1" },
+      model: "comfyui::wan-i2v",
+    } as TaskRow;
 
-    expect(policy.poolKey?.(task("video_prompt_generation"))).toBeNull();
-    expect(policy.poolKey?.(task("video_generation"))).toBe("comfyui::cfg_1");
+    expect(policy.poolKey?.(row)).toBeNull();
   });
 
   it("gives two users' personal connections for the same provider distinct pools with independent concurrency (D8)", () => {

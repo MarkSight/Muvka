@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import type { TrackAspectSource } from "@/lib/server/trackAspect";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -37,7 +38,9 @@ describe("track aspect source badges", () => {
       expect(html).toContain('data-testid="track-aspect-badge"');
       expect(html).toContain(`data-aspect-source="${source}"`);
       expect(html).toContain(`data-aspect-lookup-depth="${lookupDepths[source]}"`);
-      expect(html).toContain(`9:16 · ${TRACK_ASPECT_SOURCE_BADGES[source]}`);
+      const label =
+        DICTIONARIES.en[TRACK_ASPECT_SOURCE_BADGES[source] as keyof typeof DICTIONARIES.en];
+      expect(html).toContain(`9:16 · ${label} · ${lookupDepths[source]}`);
     }
   });
 

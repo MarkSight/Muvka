@@ -275,6 +275,79 @@ describe("prompt injection policy", () => {
     expect(intent.resolution).toBe("480p");
   });
 
+  it("regression: base asset image dispatch keeps turnaround structure when the prompt is empty or interim（2026-09-05）", () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_sunglasses",
+        projectId: "prj_1",
+        type: "character",
+        name: "墨镜男",
+        // No `prompt` yet: the standard service's `prompt_generation` task is
+        // async and best-effort (autoEnqueueObjectPrompt) — an image task for
+        // this same object can run before it lands, or after it silently
+        // skipped (missing style skill/model). Either way `assets.prompt` can
+        // still be empty when image dispatch reads it.
+        description: "戴墨镜的男性角色，黑色皮夹克",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+
+    const intent = compileImageGenerationIntent(db, {
+      projectId: "prj_1",
+      targetKind: "asset",
+      targetId: "ast_sunglasses",
+    });
+
+    expect(intent.content.text).toContain("front view");
+    expect(intent.content.text).toContain("side view");
+    expect(intent.content.text).toContain("back view");
+    expect(intent.content.text).toContain("戴墨镜的男性角色，黑色皮夹克");
+    expect(intent.content.text).toContain("16:9 canvas");
+  });
+
+  it("regression: base asset and derived asset images carry the project's positive style anchor same as storyboard/image_flow（2026-09-05）", () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "Lead",
+        description: "Female lead",
+        prompt: "character design sheet, front view, side view, back view",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(derivedAssets)
+      .values({
+        id: "drv_1",
+        projectId: "prj_1",
+        baseAssetId: "ast_1",
+        kind: "costume",
+        name: "Lead - rain coat",
+        prompt: "same character wearing a yellow rain coat",
+        createdAt: 1,
+      })
+      .run();
+
+    const assetIntent = compileImageGenerationIntent(db, {
+      projectId: "prj_1",
+      targetKind: "asset",
+      targetId: "ast_1",
+    });
+    const derivedIntent = compileImageGenerationIntent(db, {
+      projectId: "prj_1",
+      targetKind: "derived_asset",
+      targetId: "drv_1",
+    });
+
+    expect(assetIntent.content.text).toContain("live-action cinematic photography");
+    expect(derivedIntent.content.text).toContain("live-action cinematic photography");
+  });
+
   it("does not resolve an image target from another project", () => {
     const db = makeDb();
     db.insert(projects)

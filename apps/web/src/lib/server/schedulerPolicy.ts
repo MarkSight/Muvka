@@ -24,7 +24,12 @@ const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
   chapter_event_extraction: "text",
   asset_extraction: "text",
   prompt_generation: "text",
-  video_prompt_generation: null,
+  // Retired task type — no code creates it anymore (see the RETIRED worker
+  // registration in workers.ts); every video-track prompt now runs as a
+  // `prompt_generation` task, gated below in poolKey(). Kept as "text" only so
+  // a pre-retirement task persisted by an older build still drains through the
+  // correct pool on restart, instead of running unthrottled.
+  video_prompt_generation: "text",
   asset_image_generation: "image",
   derived_asset_generation: "image",
   storyboard_image_generation: "image",
@@ -320,7 +325,23 @@ export function startHealthLoop(_db: MarkArtLandDb, _intervalMs = 15_000): () =>
 export function buildPoolPolicy(db: MarkArtLandDb): Partial<PoolPolicy> {
   const poolKey = (task: TaskRow): string | null => {
     if (task.type === "prompt_generation" && task.relatedObject?.kind === "video_track") {
-      return null;
+      // `task.model` on this task is the track's own VIDEO model (used only by
+      // the deterministic per-provider prompt FORMAT layer) — resolving a
+      // "text" pool against it would either miss (video providers rarely
+      // offer a text-kind model) or, worse, coincidentally match the wrong
+      // provider's pool. But this task's narrative-synthesis pass genuinely
+      // calls the LLM through the project's default TEXT model regardless of
+      // the track's video model (see synthesizeTrackNarrative /
+      // defaultTextModelName in workers.ts/llm.ts), so it must still be
+      // gated — just resolved against "text" with no model hint, mirroring
+      // defaultTextModelName's own resolution (binding -> first enabled).
+      // This is NOT a nested/reentrant task-center dispatch (the narrative
+      // call happens inline inside this same task, never via a second
+      // enqueue), so gating it here carries no pool-slot deadlock risk.
+      const ownerId = resolveOwnerIdForProject(db, task.projectId);
+      const resolved = resolveProviderConfigForTask(db, "text", ownerId, null);
+      if (!resolved) return null;
+      return `${resolved.providerId}${POOL_KEY_SEPARATOR}${resolved.configId}`;
     }
     const kind = TYPE_KIND[task.type];
     if (!kind) return null;

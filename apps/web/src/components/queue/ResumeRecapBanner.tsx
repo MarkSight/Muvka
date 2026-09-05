@@ -111,10 +111,12 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
             >
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-medium text-zinc-200">
-                  {task.description || task.type}
+                  {task.description ||
+                    (t as Record<string, string>)[`taskType_${task.type}`] ||
+                    task.type}
                 </span>
                 <span className="block truncate font-mono text-[10px] text-zinc-500">
-                  {task.type}
+                  {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
                 </span>
               </span>
               <StateChip state={task.state} error={task.failureReason} />

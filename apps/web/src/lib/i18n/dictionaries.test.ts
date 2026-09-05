@@ -183,10 +183,71 @@ describe("i18n dictionaries", () => {
       fileURLToPath(new URL("../../components/BlockingEditor.tsx", import.meta.url)),
       "utf8",
     );
-
-    expect(`${production}\n${connectionIndicators}\n${blockingEditor}`).not.toMatch(
-      /"[^"]*[\u4e00-\u9fffぁ-んァ-ン][^"]*"|'[^']*[\u4e00-\u9fffぁ-んァ-ン][^']*'/,
+    // Pages/components migrated to full i18n in 2026-09-05-i18n全量审查修复:
+    // any literal CJK copy here is a regression back to hardcoding.
+    const promoBatchPage = readFileSync(
+      fileURLToPath(new URL("../../app/p/[projectId]/promo_batch/page.tsx", import.meta.url)),
+      "utf8",
     );
+    const deliveryPage = readFileSync(
+      fileURLToPath(new URL("../../app/p/[projectId]/delivery/page.tsx", import.meta.url)),
+      "utf8",
+    );
+    const clipPlanTable = readFileSync(
+      fileURLToPath(new URL("../../components/promo/ClipPlanTable.tsx", import.meta.url)),
+      "utf8",
+    );
+    const promoPlanningFlow = readFileSync(
+      fileURLToPath(new URL("../../components/promo/PromoPlanningFlow.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(
+      `${production}\n${connectionIndicators}\n${blockingEditor}\n${promoBatchPage}\n${deliveryPage}\n${clipPlanTable}\n${promoPlanningFlow}`,
+    ).not.toMatch(/"[^"]*[\u4e00-\u9fffぁ-んァ-ン][^"]*"|'[^']*[\u4e00-\u9fffぁ-んァ-ン][^']*'/);
+  });
+
+  it("covers every shared TaskType value with a localized label in all locales", async () => {
+    const { TaskType } = await import("@markartland/shared");
+    for (const type of TaskType.options) {
+      for (const dict of Object.values(DICTIONARIES)) {
+        const label = (dict as Record<string, string>)[`taskType_${type}`];
+        expect(label, `taskType_${type} missing`).toBeTruthy();
+        expect(label).not.toMatch(/_/); // must be human copy, not the raw enum
+      }
+    }
+    expect(DICTIONARIES.zh.taskType_creative_document_generation).toBe("创意文档生成");
+    expect(DICTIONARIES.en.taskType_creative_document_generation).toBe(
+      "Creative document generation",
+    );
+  });
+
+  it("covers promo batch and reconciliation states beyond the shared TaskState set", () => {
+    for (const state of [
+      "completed",
+      "completed_with_failures",
+      "stopping",
+      "stopped",
+      "blocked",
+      "waiting",
+      "approved",
+    ]) {
+      for (const dict of Object.values(DICTIONARIES)) {
+        expect((dict as Record<string, string>)[`state_${state}`], `state_${state}`).toBeTruthy();
+      }
+    }
+    expect(DICTIONARIES.zh.state_completed_with_failures).toBe("完成（含失败）");
+  });
+
+  it("uses the corrected game promo terminology across locales", () => {
+    // 片段规划 (not 配方), 阶段 (not 相), 设定集 (not 母带)
+    for (const dict of Object.values(DICTIONARIES)) {
+      expect((dict as Record<string, string>).promoLoopRecipeTitle).not.toMatch(/配方|recipe/i);
+    }
+    expect(DICTIONARIES.zh.promoLoopRecipeTitle).toBe("循环配置");
+    expect(DICTIONARIES.zh.promoPhasesTitle).toBe("两阶段流水线进度");
+    expect(DICTIONARIES.zh.docGamePromoWorldBible).toBe("游戏世界观设定集");
+    expect(DICTIONARIES.zh.promoPlanningClipPlanNext).not.toContain("配方");
   });
 
   it("covers the blocking editor's copy across all locales (D-011, F03-003)", () => {

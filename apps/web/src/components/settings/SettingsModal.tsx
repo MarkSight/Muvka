@@ -302,17 +302,16 @@ function ProjectSection({ projectId }: { projectId: string }) {
         </Field>
         {form.projectType === "game_promo" && (
           <div className="col-span-2">
-            <Field label="导出文件名模板">
+            <Field label={t.settingsExportFilenameTemplate}>
               <input
                 className="input w-full font-mono text-xs"
-                aria-label="导出文件名模板"
+                aria-label={t.settingsExportFilenameTemplate}
                 value={exportFilenameTemplate}
                 placeholder={DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE}
                 onChange={(e) => setExportFilenameTemplate(e.target.value)}
               />
               <p className="mt-1 text-xs text-zinc-500">
-                可用占位符：{"{gameName}"}、{"{sequence}"}、{"{narrativeStyle}"}、{"{durationSec}"}
-                、{"{aspect}"}、{"{locale}"}；画幅会写成 16x9 或 9x16。
+                {t.settingsExportFilenameHint.replace("{gameName}", "{gameName}")}
               </p>
             </Field>
           </div>

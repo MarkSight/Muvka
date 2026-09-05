@@ -32,6 +32,7 @@ vi.mock("./llm", async (importOriginal) => {
 
 import {
   PromptGenerationError,
+  authorObjectPrompt,
   buildGamePromoPromptAssembly,
   buildGamePromoPromptAssemblyResult,
   buildPromoAspectReframeInstruction,
@@ -682,6 +683,78 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     expect(db.select().from(videoTracks).get()?.prompt).toBe(
       "deterministic formatted video prompt",
     );
+  });
+});
+
+describe("regression: 提示词生成与媒体生成原子化 authorObjectPrompt（2026-09-05）", () => {
+  beforeEach(() => {
+    llmCall.mockReset();
+  });
+
+  it("成功时写回 prompt 与 promptStatus=authored，并返回校验通过的文本", async () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "墨镜男",
+        description: "戴墨镜的男性角色，黑色皮夹克",
+        prompt: "",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    llmCall.mockResolvedValue({
+      text: "character design sheet, front view, side view, back view, 16:9 canvas, no text",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+
+    const output = await authorObjectPrompt(
+      db,
+      "prj_1",
+      { kind: "asset", id: "ast_1" },
+      {
+        traceOperationId: "op_1",
+      },
+    );
+
+    expect(output).toContain("front view");
+    const row = db.select().from(assets).where(eq(assets.id, "ast_1")).get();
+    expect(row?.prompt).toBe(output);
+    expect(row?.promptStatus).toBe("authored");
+  });
+
+  it("持续违约时抛出且不覆盖既有 prompt/promptStatus（fail closed）", async () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "墨镜男",
+        description: "戴墨镜的男性角色，黑色皮夹克",
+        prompt: "旧的合法提示词",
+        promptStatus: "authored",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    // 两次调用都返回违规画幅指令，触发一次修复轮后仍失败。
+    llmCall.mockResolvedValue({
+      text: "character design sheet, aspect ratio 4:1, front side back views, no text",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+
+    await expect(
+      authorObjectPrompt(db, "prj_1", { kind: "asset", id: "ast_1" }, { traceOperationId: "op_1" }),
+    ).rejects.toMatchObject({ code: "prompt_invalid_asset_aspect" });
+
+    const row = db.select().from(assets).where(eq(assets.id, "ast_1")).get();
+    expect(row?.prompt).toBe("旧的合法提示词");
+    expect(row?.promptStatus).toBe("authored");
   });
 });
 

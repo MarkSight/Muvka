@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,11 +21,12 @@ vi.mock("react", async () => {
   return actual;
 });
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
-vi.mock("@/lib/i18n/provider", () => ({
-  useI18n: () => ({
-    t: { loading: "Loading", retry: "Retry", tasks: "Tasks" },
-  }),
-}));
+vi.mock("@/lib/i18n/provider", async () => {
+  const { DICTIONARIES } = await import("@/lib/i18n/dictionaries");
+  return {
+    useI18n: () => ({ t: DICTIONARIES.en }),
+  };
+});
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (input: { queryKey: readonly unknown[] }) =>
     input.queryKey[0] === "promo-batch-detail"
@@ -229,8 +231,8 @@ describe("promo_batch page skeleton", () => {
     ]);
 
     const html = renderPage();
-    expect(cellHtml(html, "clip-1", "video")).toContain(">重试</button>");
-    expect(cellHtml(html, "clip-2", "video")).not.toContain(">重试</button>");
+    expect(cellHtml(html, "clip-1", "video")).toContain(">Retry</button>");
+    expect(cellHtml(html, "clip-2", "video")).not.toContain(">Retry</button>");
   });
 
   it("keeps non-batch and agent tasks in the project task flow", () => {
@@ -241,7 +243,7 @@ describe("promo_batch page skeleton", () => {
     ];
 
     expect(visiblePromoTasks(tasks)).toEqual(tasks);
-    expect(pageSource).toContain("显示该项目全部任务，包括非批量与 agent 发起的任务。");
+    expect(DICTIONARIES.zh.promoProjectTasksHint).toContain("显示该项目全部任务");
   });
 
   it("renders the three loop areas and all four page-state markers", () => {
@@ -251,8 +253,8 @@ describe("promo_batch page skeleton", () => {
     expect(pageSource).toContain('data-testid="promo-project-tasks"');
     expect(pageSource).toContain("loading");
     expect(pageSource).toContain("permission_denied");
-    expect(pageSource).toContain("批量循环");
-    expect(pageSource).toContain("下一步");
+    expect(pageSource).toContain("t.promoBatchPageTitle");
+    expect(pageSource).not.toMatch(/[\u4e00-\u9fff]/);
   });
 
   it("uses the frozen loop defaults without embedding prompt templates", () => {
@@ -328,7 +330,9 @@ describe("promo_batch page skeleton", () => {
 
     const html = renderPage();
 
-    expect(html).toMatch(/data-testid="promo-reconciliation-计划"><p[^>]*>计划<\/p><p[^>]*>7<\/p>/);
+    expect(html).toMatch(
+      /data-testid="promo-reconciliation-planned"><p[^>]*>Planned<\/p><p[^>]*>7<\/p>/,
+    );
     expect(html).toContain('data-testid="promo-reconciliation-item-server-derived-clip"');
     expect(html).not.toContain('data-testid="promo-reconciliation-item-client-only-clip"');
   });
