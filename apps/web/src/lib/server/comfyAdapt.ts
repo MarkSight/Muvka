@@ -94,11 +94,9 @@ async function enrichWithLlm(
   const parsed = parseJsonObject(response.text);
   if (!parsed) return null;
 
-  const kind = parsed.kind === "video" ? "video" : parsed.kind === "image" ? "image" : undefined;
   const fam = parsed.styleFamily;
   const styleFamily = fam === "2d" || fam === "3d" || fam === "realpeople" ? fam : null;
   return {
-    ...(kind ? { kind } : {}),
     maxReferenceImages:
       typeof parsed.maxReferenceImages === "number"
         ? parsed.maxReferenceImages

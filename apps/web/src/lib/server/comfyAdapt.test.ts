@@ -32,6 +32,11 @@ const ltxWorkflowGraph: ComfyGraph = {
   },
 };
 
+const h3FirstFrameWorkflowGraph: ComfyGraph = {
+  "1": { class_type: "MiniMaxH3ImageToVideo", inputs: { prompt: "prompt" } },
+  "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } },
+};
+
 describe("buildComfyAdaptMeta", () => {
   it("persists deterministic injection mapping and recognizes native LTX audio", () => {
     const meta = buildComfyAdaptMeta(ltxWorkflowGraph);
@@ -44,5 +49,11 @@ describe("buildComfyAdaptMeta", () => {
       durationPath: "8.inputs.length",
       outputNodeId: "12",
     });
+  });
+
+  it("classifies a first-frame workflow by its deterministic SaveImage output", () => {
+    const meta = buildComfyAdaptMeta(h3FirstFrameWorkflowGraph);
+    expect(meta.kind).toBe("image");
+    expect(meta.mapping.outputNodeId).toBe("2");
   });
 });
