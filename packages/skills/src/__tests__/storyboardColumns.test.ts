@@ -47,4 +47,19 @@ describe("storyboard-table skill header parity", () => {
       expect(documented.has(col.key), `skill table is missing a "${col.key}" column`).toBe(true);
     }
   });
+
+  it("runs structured storyboard writes in an isolated subagent", () => {
+    const frontmatter =
+      readFileSync(
+        fileURLToPath(
+          new URL("../../library/execution/storyboard-table/SKILL.md", import.meta.url),
+        ),
+        "utf8",
+      ).split("---")[1] ?? "";
+    expect(frontmatter).toMatch(/^execution: subagent$/m);
+    expect(frontmatter).toMatch(/^completion: tool_commit$/m);
+    expect(frontmatter).toMatch(
+      /^required-tools: \[write_storyboard_rows, write_project_state\]$/m,
+    );
+  });
 });
