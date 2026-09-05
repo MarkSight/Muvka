@@ -48,12 +48,14 @@ export class AiSdkClient implements LlmClient {
   async call(input: LlmCallInput): Promise<LlmResponse> {
     const lifecycle = createLlmLifecycleEmitter(input);
     const tools = this.buildTools(input);
-    try {
-      const result = await generateText({
+    const run = (textProtocolFallback = false) =>
+      generateText({
         model: this.resolveModel(input.model),
-        instructions: withVisibleAnswerGuard(input.system),
+        instructions: textProtocolFallback
+          ? withTextProtocolToolFallback(input.system, input.tools)
+          : withVisibleAnswerGuard(input.system),
         messages: toModelMessages(input.messages),
-        ...(input.tools.length > 0 ? { tools } : {}),
+        ...(!textProtocolFallback && input.tools.length > 0 ? { tools } : {}),
         ...skillEffortOptions(input.effort),
         ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
         ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
@@ -74,6 +76,14 @@ export class AiSdkClient implements LlmClient {
             finishReason: normalizeFinishReason(finishReason),
           }),
       });
+    try {
+      let result: Awaited<ReturnType<typeof run>>;
+      try {
+        result = await run();
+      } catch (error) {
+        if (!isMissingToolParserError(error) || input.tools.length === 0) throw error;
+        result = await run(true);
+      }
 
       const toolCalls: ToolCall[] = result.toolCalls.map((c) => ({
         id: c.toolCallId,
@@ -118,12 +128,14 @@ export class AiSdkClient implements LlmClient {
   async stream(input: LlmCallInput, handlers: LlmStreamHandlers): Promise<LlmResponse> {
     const lifecycle = createLlmLifecycleEmitter(input);
     const tools = this.buildTools(input);
-    try {
-      const result = streamText({
+    const run = (textProtocolFallback = false) =>
+      streamText({
         model: this.resolveModel(input.model),
-        instructions: withVisibleAnswerGuard(input.system),
+        instructions: textProtocolFallback
+          ? withTextProtocolToolFallback(input.system, input.tools)
+          : withVisibleAnswerGuard(input.system),
         messages: toModelMessages(input.messages),
-        ...(input.tools.length > 0 ? { tools } : {}),
+        ...(!textProtocolFallback && input.tools.length > 0 ? { tools } : {}),
         ...skillEffortOptions(input.effort),
         ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
         ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
@@ -151,7 +163,7 @@ export class AiSdkClient implements LlmClient {
             finishReason: "error",
           }),
       });
-
+    const consume = async (result: ReturnType<typeof run>): Promise<LlmResponse> => {
       let streamedText = "";
       const toolCalls: ToolCall[] = [];
       const inlineReasoningFilter = createInlineReasoningDeltaFilter(
@@ -233,6 +245,14 @@ export class AiSdkClient implements LlmClient {
         usage: response.usage,
       });
       return response;
+    };
+    try {
+      try {
+        return await consume(run());
+      } catch (error) {
+        if (!isMissingToolParserError(error) || input.tools.length === 0) throw error;
+        return await consume(run(true));
+      }
     } catch (error) {
       lifecycle.emitError(error);
       throw error;
@@ -506,6 +526,28 @@ export function withVisibleAnswerGuard(system: string): string {
   return system.includes(VISIBLE_ANSWER_SYSTEM_GUARD)
     ? system
     : `${system}\n\n${VISIBLE_ANSWER_SYSTEM_GUARD}`;
+}
+
+const TEXT_PROTOCOL_TOOL_FALLBACK = `
+
+Text-only tool protocol: the provider could not accept native tool schemas. Execute the requested tool calls by emitting DSML and no prose around them. Use exactly this shape:
+<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="TOOL_NAME"><｜｜DSML｜｜parameter name="STRING_PARAMETER" string="true">VALUE</｜｜DSML｜｜parameter><｜｜DSML｜｜parameter name="OBJECT_OR_ARRAY_PARAMETER" string="false">VALID_JSON</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>
+Use one parameter element per parameter. Use string="true" for strings and string="false" for objects, arrays, booleans, and numbers. Use the exact tool name and parameter names from the available-tool schemas. Do not use Markdown fences or write a natural-language substitute for a tool call.`;
+
+function withTextProtocolToolFallback(system: string, tools: LlmCallInput["tools"]): string {
+  const schemas = tools
+    .map((tool) => `${tool.name}: ${JSON.stringify(tool.parameters)}`)
+    .join("\n");
+  return withVisibleAnswerGuard(
+    `${system}${TEXT_PROTOCOL_TOOL_FALLBACK}\n\nAvailable tool schemas:\n${schemas}`,
+  );
+}
+
+function isMissingToolParserError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /tool_choice=.*requires (?:--enable-auto-tool-choice|--tool-call-parser)|--tool-call-parser/i.test(
+    message,
+  );
 }
 
 export function normalizeTextProtocolToolCalls(

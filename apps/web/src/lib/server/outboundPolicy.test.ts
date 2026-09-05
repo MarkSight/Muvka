@@ -3,6 +3,7 @@ import {
   type OutboundPolicyError,
   assertSafeOutboundUrl,
   fetchWithOutboundPolicy,
+  providerPolicyFetch,
   resolveSafeOutboundTarget,
 } from "./outboundPolicy";
 
@@ -59,5 +60,26 @@ describe("outbound URL policy", () => {
         { address: "127.0.0.1", family: 4 },
       ]),
     ).rejects.toMatchObject({ code: "url_forbidden" });
+  });
+
+  it("honors the caller deadline for provider model requests", async () => {
+    const caller = new AbortController();
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response("ok"));
+    vi.stubGlobal("fetch", fetchImpl);
+
+    try {
+      await expect(
+        providerPolicyFetch("http://127.0.0.1:8000/v1/chat/completions", {
+          signal: caller.signal,
+        }),
+      ).resolves.toMatchObject({ status: 200 });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(String(fetchImpl.mock.calls[0]?.[0])).toBe(
+        "http://127.0.0.1:8000/v1/chat/completions",
+      );
+      expect((fetchImpl.mock.calls[0]?.[1] as RequestInit | undefined)?.signal).toBe(caller.signal);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

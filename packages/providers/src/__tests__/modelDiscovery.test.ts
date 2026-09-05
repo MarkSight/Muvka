@@ -1,8 +1,4 @@
-import {
-  type ProviderConfig,
-  type ProviderDef,
-  TEXT_GENERATION_TOKEN_LIMIT,
-} from "@markartland/shared";
+import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import { discoverProviderModels } from "../modelDiscovery.js";
@@ -49,7 +45,7 @@ const config: ProviderConfig = {
 };
 
 describe("discoverProviderModels", () => {
-  it("keeps the legacy local-model declaration byte-for-byte and adds a vision model", () => {
+  it("keeps the local-model capability within the local server limit and adds a vision model", () => {
     const lmstudio = BUILTIN_PROVIDERS.find((provider) => provider.id === "lmstudio");
     const local = lmstudio?.models.find((model) => model.modelName === "local-model");
     expect(JSON.stringify(local)).toBe(
@@ -58,8 +54,8 @@ describe("discoverProviderModels", () => {
         name: "Loaded local model",
         modelName: "local-model",
         supportsThinking: false,
-        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
-        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
+        contextWindow: 128 * 1024,
+        maxOutputTokens: 128 * 1024,
         supportsPromptCache: false,
       }),
     );
@@ -69,21 +65,24 @@ describe("discoverProviderModels", () => {
         name: "Qwen3.6 27B (vision)",
         modelName: "qwen3.6-27b",
         supportsVision: true,
-        contextWindow: 262144,
+        contextWindow: 128 * 1024,
         supportsPromptCache: false,
       }),
     );
   });
 
-  it("regression: 内置文本模型不会把生成对象截断在 256k 以下（20260622-生成对象32k异常截断.md）", () => {
+  it("keeps each built-in text model within its declared generation capability", () => {
     const textModels = BUILTIN_PROVIDERS.flatMap((provider) =>
-      provider.models.filter((model) => model.kind === "text"),
+      provider.models
+        .filter((model) => model.kind === "text")
+        .map((model) => ({ providerId: provider.id, model })),
     );
 
     expect(textModels.length).toBeGreaterThan(0);
-    for (const model of textModels) {
-      expect(model.contextWindow).toBe(TEXT_GENERATION_TOKEN_LIMIT);
-      expect(model.maxOutputTokens).toBe(TEXT_GENERATION_TOKEN_LIMIT);
+    for (const { providerId, model } of textModels) {
+      const expected = providerId === "lmstudio" ? 128 * 1024 : 256 * 1024;
+      expect(model.contextWindow).toBe(expected);
+      expect(model.maxOutputTokens).toBe(expected);
     }
   });
 
