@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { requestPromoBatchStop } from "@/lib/server/dataObjects/promoBatchCommands";
 import { requireProject } from "@/lib/server/guard";
+import { replayPromoBatchHandoffs } from "@/lib/server/promoBatchOrchestrator";
 import { promoBatchRuns } from "@markartland/db";
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -55,7 +56,10 @@ export async function postPromoBatchAction(action: PromoBatchAction, _req: Reque
 
   const current = findBatch(db, projectId, batchId);
   if (!current) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  if (current.state === "completed" || current.state === "completed_with_failures") {
+  if (
+    current.state === "completed" ||
+    (current.state === "completed_with_failures" && action !== "retry-failed")
+  ) {
     return NextResponse.json({ batch: current, reused: true });
   }
 
@@ -73,6 +77,14 @@ export async function postPromoBatchAction(action: PromoBatchAction, _req: Reque
     });
   }
 
+  const terminalFailure = current.state === "completed_with_failures";
+  if (terminalFailure) {
+    db.update(promoBatchRuns)
+      .set({ stopRequested: false, state: "pending", updatedAt: Date.now() })
+      .where(and(eq(promoBatchRuns.projectId, projectId), eq(promoBatchRuns.id, batchId)))
+      .run();
+  }
+
   const failed = taskCenter
     .list(projectId, ["failed"])
     .filter((task) => task.payload?.batchId === batchId);
@@ -80,9 +92,21 @@ export async function postPromoBatchAction(action: PromoBatchAction, _req: Reque
   for (const task of failed) {
     if (taskCenter.retry(task.id)) retriedTaskIds.push(task.id);
   }
-  if (retriedTaskIds.length > 0) {
+  const replayedTaskIds = terminalFailure
+    ? replayPromoBatchHandoffs(db, taskCenter, projectId, batchId)
+    : [];
+  const needsRun = retriedTaskIds.length > 0 || replayedTaskIds.length > 0;
+  const latest = findBatch(db, projectId, batchId);
+  if (needsRun) {
+    if (latest?.state !== "completed_with_failures" && !terminalFailure) {
+      db.update(promoBatchRuns)
+        .set({ stopRequested: false, state: "pending", updatedAt: Date.now() })
+        .where(and(eq(promoBatchRuns.projectId, projectId), eq(promoBatchRuns.id, batchId)))
+        .run();
+    }
+  } else if (terminalFailure) {
     db.update(promoBatchRuns)
-      .set({ stopRequested: false, state: "pending", updatedAt: Date.now() })
+      .set({ stopRequested: false, state: "completed_with_failures", updatedAt: Date.now() })
       .where(and(eq(promoBatchRuns.projectId, projectId), eq(promoBatchRuns.id, batchId)))
       .run();
   }
@@ -90,6 +114,7 @@ export async function postPromoBatchAction(action: PromoBatchAction, _req: Reque
   return NextResponse.json({
     batch,
     retriedTaskIds,
-    reused: retriedTaskIds.length === 0,
+    replayedTaskIds,
+    reused: !needsRun,
   });
 }

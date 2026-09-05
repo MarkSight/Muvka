@@ -4,6 +4,7 @@ type FakeBatchTask = { id: string; payload?: { batchId?: string } };
 
 const mocks = vi.hoisted(() => ({
   requestPromoBatchStop: vi.fn(),
+  replayPromoBatchHandoffs: vi.fn(() => [] as string[]),
   requireProject: vi.fn(async () => ({ id: "p" })),
   serverContext: vi.fn(),
   batchRow: {
@@ -29,6 +30,9 @@ vi.mock("@/lib/server/context", () => ({ serverContext: mocks.serverContext }));
 vi.mock("@/lib/server/dataObjects/promoBatchCommands", () => ({
   requestPromoBatchStop: mocks.requestPromoBatchStop,
 }));
+vi.mock("@/lib/server/promoBatchOrchestrator", () => ({
+  replayPromoBatchHandoffs: mocks.replayPromoBatchHandoffs,
+}));
 
 import { POST as resume } from "./resume/route";
 import { POST as retryFailed } from "./retry-failed/route";
@@ -52,6 +56,7 @@ describe("promo batch actions", () => {
       value: { id: "batch_1", projectId: "p", state: "stopping", stopRequested: true },
       reused: false,
     });
+    mocks.replayPromoBatchHandoffs.mockReturnValue([]);
     const db = {
       select: () => ({
         from: () => ({ where: () => ({ get: () => ({ ...mocks.batchRow }) }) }),
@@ -121,6 +126,22 @@ describe("promo batch actions", () => {
     expect(await first.json()).toMatchObject({ batch: { id: "batch_1" } });
     expect(await second.json()).toMatchObject({ batch: { id: "batch_1" } });
     expect(mocks.taskCenter.retry).toHaveBeenCalledTimes(1);
+    expect(mocks.updateCalls).toBe(1);
+  });
+
+  it("replays successful phase-2 handoffs for a completed batch with failures", async () => {
+    Object.assign(mocks.batchRow, { state: "completed_with_failures" });
+    mocks.replayPromoBatchHandoffs.mockReturnValue(["task_keyframe"]);
+
+    const response = await retryFailed(request(), params);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      batch: { id: "batch_1" },
+      replayedTaskIds: ["task_keyframe"],
+      reused: false,
+    });
+    expect(mocks.replayPromoBatchHandoffs).toHaveBeenCalledTimes(1);
     expect(mocks.updateCalls).toBe(1);
   });
 });

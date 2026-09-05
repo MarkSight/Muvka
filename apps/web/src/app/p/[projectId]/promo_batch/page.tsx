@@ -990,9 +990,9 @@ function PromoBatchPage() {
             {(batches.data?.batches ?? []).length > 0 ? (
               <ul className="divide-y divide-edge">
                 {batches.data?.batches?.map((batch) => {
-                  const hasRetryableFailure = taskRows.some((task) =>
-                    isRetryablePromoTaskForBatch(task, batch.id),
-                  );
+                  const hasRetryableFailure =
+                    batch.state === "completed_with_failures" ||
+                    taskRows.some((task) => isRetryablePromoTaskForBatch(task, batch.id));
                   const canStop = batch.state === "pending" || batch.state === "running";
                   const canResume = batch.state === "stopping" || batch.state === "stopped";
                   return (

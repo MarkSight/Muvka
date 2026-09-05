@@ -550,7 +550,35 @@ function queueDeliveryGateStage(
     maxRetries: 0,
   });
 }
-
+/** Re-run successful phase-2 handoffs after a terminal pipeline failure. */
+export function replayPromoBatchHandoffs(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  projectId: string,
+  batchId: string,
+): string[] {
+  const replayableStages = new Set<PipelineStage>([
+    "keyframe",
+    "track_prompt",
+    "video",
+    "composite",
+  ]);
+  const replayable = taskCenter
+    .list(projectId, ["succeeded"])
+    .filter((task) => {
+      const metadata = pipelineMetadata(task);
+      return (
+        metadata?.batchId === batchId &&
+        metadata.phase === "phase2" &&
+        replayableStages.has(metadata.stage)
+      );
+    })
+    .sort((left, right) => left.createdAt - right.createdAt);
+  for (const task of replayable) {
+    observePromoBatchTaskChange(db, taskCenter, { type: "updated", task });
+  }
+  return replayable.map((task) => task.id);
+}
 export function observePromoBatchTaskChange(
   db: MarkArtLandDb,
   taskCenter: TaskCenter,
