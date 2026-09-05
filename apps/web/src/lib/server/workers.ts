@@ -172,6 +172,7 @@ import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
 } from "./providerConfigResolution";
+import { shouldReleaseSchedulingSlotAfterProviderSubmission } from "./schedulerPolicy";
 import { hydrateProviderConfig } from "./secrets";
 import { skillSource } from "./skills";
 import { discardStoredFile, storageRoot, storeBytes, storeRemoteAsset } from "./storage";
@@ -2571,7 +2572,19 @@ async function runImageGeneration(
   target.setState("generating");
   try {
     const resolved = resolveJobProvider(db, task.projectId, "image", task.model);
-    const resultUrl = await dispatchJob(db, resolved, "image", intent, signal, onProviderSubmitted);
+    const releaseSchedulingSlot = shouldReleaseSchedulingSlotAfterProviderSubmission(
+      resolved.def.id,
+    )
+      ? onProviderSubmitted
+      : undefined;
+    const resultUrl = await dispatchJob(
+      db,
+      resolved,
+      "image",
+      intent,
+      signal,
+      releaseSchedulingSlot,
+    );
     target.finish(resultUrl);
     recordMediaCandidate(db, {
       projectId: task.projectId,
@@ -2967,7 +2980,9 @@ async function runVideoGeneration(
           remoteJobId,
           inputFingerprint,
         });
-        onProviderSubmitted?.(remoteJobId);
+        if (shouldReleaseSchedulingSlotAfterProviderSubmission(resolved.def.id)) {
+          onProviderSubmitted?.(remoteJobId);
+        }
       });
       completeVideoCandidate(db, candidateId, { filePath: resultUrl, remoteSubmitted });
       selectedCandidateId = candidateId;

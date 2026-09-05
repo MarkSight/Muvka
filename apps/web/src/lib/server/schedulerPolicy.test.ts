@@ -12,7 +12,12 @@ import {
 import type { TaskRow } from "@markartland/tasks";
 import { describe, expect, it, vi } from "vitest";
 import { probeLocalDependencies } from "./connectionStatus";
-import { buildPoolPolicy, getLocalEndpointLease, localEndpointLease } from "./schedulerPolicy";
+import {
+  buildPoolPolicy,
+  getLocalEndpointLease,
+  localEndpointLease,
+  shouldReleaseSchedulingSlotAfterProviderSubmission,
+} from "./schedulerPolicy";
 
 function makeDb() {
   const db = createDb(":memory:");
@@ -247,6 +252,13 @@ describe("buildPoolPolicy", () => {
     expect(policy.serialKey?.(mediaTask("video_generation", "video_track", "trk_1"))).toBe(
       "media:video:prj_1:video_track:trk_1",
     );
+  });
+});
+
+describe("provider submission scheduling slots", () => {
+  it("keeps local ComfyUI capacity occupied until the GPU job finishes", () => {
+    expect(shouldReleaseSchedulingSlotAfterProviderSubmission("comfyui")).toBe(false);
+    expect(shouldReleaseSchedulingSlotAfterProviderSubmission("generic-video")).toBe(true);
   });
 });
 

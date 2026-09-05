@@ -858,6 +858,13 @@ describe("MiniMax H3 — injecting into an omni-reference graph", () => {
     expect(submitted["10"]?.inputs.noise_seed).toBe(7);
   });
 
+  it("applies a deployment-selected lower-memory loader dtype over the workflow default", () => {
+    const submitted = applyWorkflowInputs(h3Ref2VGraph, mapping, {
+      h3WeightDType: "fp8_e4m3fn",
+    });
+    expect(submitted["1"]?.inputs.weight_dtype).toBe("fp8_e4m3fn");
+  });
+
   it("fills wired slots in place and grafts a loader for the rest", () => {
     const submitted = applyWorkflowInputs(h3Ref2VGraph, mapping, {
       linkValues: {

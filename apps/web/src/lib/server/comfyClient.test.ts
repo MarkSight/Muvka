@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ComfyGraph } from "@markartland/providers";
 import { GenerationIntentSchema } from "@markartland/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runComfyJob } from "./comfyClient";
+import { comfyExecutionFailure, h3PixelCeiling, h3WeightDType, runComfyJob } from "./comfyClient";
 
 const videoGraph: ComfyGraph = {
   "10": {
@@ -23,6 +23,43 @@ const videoGraph: ComfyGraph = {
     _meta: { title: "Save Video" },
   },
 };
+
+describe("H3 pixel ceiling", () => {
+  it("uses a deployment cap only for H3 and never exceeds the detected workflow ceiling", () => {
+    expect(h3PixelCeiling("fl2va", 1_032_192, "344064")).toBe(344_064);
+    expect(h3PixelCeiling("fl2va", 1_032_192, "not-a-number")).toBe(1_032_192);
+    expect(h3PixelCeiling(undefined, 1_032_192, "344064")).toBe(1_032_192);
+  });
+});
+
+describe("H3 loader dtype", () => {
+  it("accepts only supported deployment values", () => {
+    expect(h3WeightDType("fp8_e4m3fn")).toBe("fp8_e4m3fn");
+    expect(h3WeightDType("not-a-dtype")).toBeUndefined();
+  });
+});
+
+describe("Comfy execution errors", () => {
+  it("preserves the remote node and concise exception message", () => {
+    expect(
+      comfyExecutionFailure({
+        status: {
+          status_str: "error",
+          messages: [
+            [
+              "execution_error",
+              {
+                node_id: "131",
+                node_type: "MiniMaxH3ImageToVideo",
+                exception_message: "out of memory",
+              },
+            ],
+          ],
+        },
+      }),
+    ).toBe("ComfyUI generation failed at MiniMaxH3ImageToVideo (131): out of memory");
+  });
+});
 
 describe("runComfyJob", () => {
   const originalDataDir = process.env.MARKARTLAND_DATA_DIR;

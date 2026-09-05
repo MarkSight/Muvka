@@ -189,6 +189,16 @@ export function localEndpointKindForProvider(providerId: string): LocalEndpointK
   return null;
 }
 
+/**
+ * Local ComfyUI keeps the GPU job active after /prompt accepts it. Releasing
+ * the task-center provider slot at that point would let another workflow
+ * enter the same GPU and cause concurrent H3 jobs to exhaust VRAM. Remote
+ * asynchronous providers can still release their slot while they are polled.
+ */
+export function shouldReleaseSchedulingSlotAfterProviderSubmission(providerId: string): boolean {
+  return providerId !== "comfyui";
+}
+
 export async function runWithLocalEndpointLease<T>(
   providerId: string,
   operation: () => Promise<T> | T,

@@ -953,6 +953,8 @@ export function setByPath(graph: ComfyGraph, path: string, value: unknown): void
   if (last !== undefined) cursor[last] = value;
 }
 
+export type H3WeightDType = "default" | "fp8_e4m3fn" | "fp8_e4m3fn_fast" | "fp8_e5m2";
+
 export interface ComfyInjectValues {
   prompt?: string;
   /** suppression prompt for the workflow's negative CLIP node, when present */
@@ -969,6 +971,8 @@ export interface ComfyInjectValues {
   linkValues?: Record<string, string[]>;
   /** clip length in seconds; goes to the 秒数 node and (as frames) the length node */
   durationSec?: number;
+  /** deployment-selected H3 loader precision; default preserves the workflow value */
+  h3WeightDType?: H3WeightDType;
   /** output pixel size, computed from the project ratio + resolution */
   width?: number;
   height?: number;
@@ -985,7 +989,11 @@ function isMissingWorkflowInput(value: unknown): boolean {
  * defaults before queueing; user-supplied prompts, frames, dimensions and
  * duration remain owned by the normal injection path.
  */
-function fillH3WidgetDefaults(graph: ComfyGraph, mapping: ComfyWorkflowMapping): void {
+function fillH3WidgetDefaults(
+  graph: ComfyGraph,
+  mapping: ComfyWorkflowMapping,
+  h3WeightDType?: H3WeightDType,
+): void {
   if (!mapping.h3Task) return;
 
   for (const node of Object.values(graph)) {
@@ -994,8 +1002,15 @@ function fillH3WidgetDefaults(graph: ComfyGraph, mapping: ComfyWorkflowMapping):
       const clipName = typeof inputs.clip_name === "string" ? inputs.clip_name : "";
       inputs.type = /minimax_h3/i.test(clipName) ? "minimax" : "stable_diffusion";
     }
-    if (node.class_type === "UNETLoader" && isMissingWorkflowInput(inputs.weight_dtype)) {
-      inputs.weight_dtype = "default";
+    if (node.class_type === "UNETLoader") {
+      if (
+        h3WeightDType &&
+        (isMissingWorkflowInput(inputs.weight_dtype) || inputs.weight_dtype === "default")
+      ) {
+        inputs.weight_dtype = h3WeightDType;
+      } else if (isMissingWorkflowInput(inputs.weight_dtype)) {
+        inputs.weight_dtype = "default";
+      }
     }
     if (node.class_type === "KSamplerSelect" && isMissingWorkflowInput(inputs.sampler_name)) {
       inputs.sampler_name = "res_multistep";
@@ -1050,7 +1065,7 @@ export function applyWorkflowInputs(
   values: ComfyInjectValues,
 ): ComfyGraph {
   const clone = structuredClone(graph);
-  fillH3WidgetDefaults(clone, mapping);
+  fillH3WidgetDefaults(clone, mapping, values.h3WeightDType);
   if (values.prompt && mapping.promptPath) setByPath(clone, mapping.promptPath, values.prompt);
   if (values.negativePrompt && mapping.negativePromptPath) {
     setByPath(clone, mapping.negativePromptPath, values.negativePrompt);

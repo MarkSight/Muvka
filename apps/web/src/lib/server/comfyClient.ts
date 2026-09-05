@@ -4,6 +4,7 @@ import { materializeForProvider } from "@markartland/db";
 import {
   type ComfyGraph,
   type ComfyOutputRef,
+  type H3WeightDType,
   analyzeComfyWorkflow,
   applyWorkflowInputs,
   comfyViewUrl,
@@ -33,6 +34,41 @@ const POLL_TIMEOUT_MS = 10 * 60_000;
  * this long is treated as a stuck connection and aborted — so a dead keep-alive
  * socket can never hang the (concurrency-1) ComfyUI pool forever. */
 const REQUEST_TIMEOUT_MS = Number(process.env.MARKARTLAND_COMFY_REQUEST_TIMEOUT_MS ?? 30_000);
+const H3_PIXEL_LIMIT_ENV = "MARKARTLAND_H3_MAX_PIXELS";
+const H3_WEIGHT_DTYPE_ENV = "MARKARTLAND_H3_WEIGHT_DTYPE";
+const H3_WEIGHT_DTYPES: ReadonlySet<H3WeightDType> = new Set([
+  "default",
+  "fp8_e4m3fn",
+  "fp8_e4m3fn_fast",
+  "fp8_e5m2",
+]);
+
+/**
+ * Allow a server with a model already occupying most VRAM to select a smaller
+ * H3 latent without weakening the workflow's own trained-area ceiling. The
+ * default remains the detected workflow limit; the deployment can opt into a
+ * lower cap through MARKARTLAND_H3_MAX_PIXELS.
+ */
+export function h3PixelCeiling(
+  task: "fl2va" | "ref2va" | undefined,
+  detectedMaxPixels: number | undefined,
+  configuredValue = process.env[H3_PIXEL_LIMIT_ENV],
+): number | undefined {
+  if (!task || detectedMaxPixels === undefined) return detectedMaxPixels;
+  const configured = Number(configuredValue);
+  if (!Number.isFinite(configured) || configured <= 0) return detectedMaxPixels;
+  return Math.min(detectedMaxPixels, Math.floor(configured));
+}
+
+/** Accept only ComfyUI's known H3 loader dtypes; invalid deployment values keep the workflow default. */
+export function h3WeightDType(
+  configuredValue = process.env[H3_WEIGHT_DTYPE_ENV],
+): H3WeightDType | undefined {
+  if (!configuredValue || !H3_WEIGHT_DTYPES.has(configuredValue as H3WeightDType)) {
+    return undefined;
+  }
+  return configuredValue as H3WeightDType;
+}
 /** Transient connection failures (stale keep-alive socket, brief network blip)
  * are retried before the job is failed, so a healthy server is never reported
  * as "offline" over one flaky packet. */
@@ -224,6 +260,33 @@ async function queuePrompt(
   return data.prompt_id;
 }
 
+type ComfyHistoryEntry = {
+  status?: {
+    status_str?: string;
+    messages?: unknown[];
+  };
+};
+
+export function comfyExecutionFailure(entry: ComfyHistoryEntry): string {
+  const executionError = [...(entry.status?.messages ?? [])]
+    .reverse()
+    .find(
+      (message): message is [string, Record<string, unknown>] =>
+        Array.isArray(message) &&
+        message[0] === "execution_error" &&
+        typeof message[1] === "object",
+    )?.[1];
+  const nodeType =
+    typeof executionError?.node_type === "string" ? executionError.node_type : undefined;
+  const nodeId = typeof executionError?.node_id === "string" ? executionError.node_id : undefined;
+  const exceptionMessage =
+    typeof executionError?.exception_message === "string"
+      ? executionError.exception_message.trim()
+      : undefined;
+  const node = nodeType ? ` at ${nodeType}${nodeId ? ` (${nodeId})` : ""}` : "";
+  return `ComfyUI generation failed${node}${exceptionMessage ? `: ${exceptionMessage}` : ""}`;
+}
+
 async function pollHistory(
   baseUrl: string,
   promptId: string,
@@ -254,9 +317,9 @@ async function pollHistory(
     }
     if (!res.ok) continue;
     const history = (await res.json()) as Record<string, unknown>;
-    const entry = history[promptId] as { status?: { status_str?: string } } | undefined;
+    const entry = history[promptId] as ComfyHistoryEntry | undefined;
     if (!entry) continue;
-    if (entry.status?.status_str === "error") throw new Error("ComfyUI generation failed");
+    if (entry.status?.status_str === "error") throw new Error(comfyExecutionFailure(entry));
     const ref = extractComfyOutput(history, promptId, outputNodeId);
     if (ref) return ref;
   }
@@ -405,9 +468,14 @@ async function runComfyJobInternal(
   // ratio + resolution, so output matches the rest of the project.
   const { width, height } = calculateVideoDimensions(intent.aspect, intent.resolution);
 
-  const submitGraph = applyWorkflowInputs(graph, mapping, {
+  const submitMapping =
+    mapping.h3Task === undefined
+      ? mapping
+      : { ...mapping, maxPixels: h3PixelCeiling(mapping.h3Task, mapping.maxPixels) };
+  const submitGraph = applyWorkflowInputs(graph, submitMapping, {
     prompt: String(projection.payload.prompt ?? ""),
     negativePrompt: String(projection.payload.negative ?? ""),
+    h3WeightDType: mapping.h3Task ? h3WeightDType() : undefined,
     imageNames,
     audioNames,
     ...(Object.keys(linkValues).length > 0 ? { linkValues } : {}),
@@ -467,10 +535,10 @@ async function pollComfyJobResultInternal(
   }
   if (!res.ok) return { state: "running" };
   const history = (await res.json()) as Record<string, unknown>;
-  const entry = history[promptId] as { status?: { status_str?: string } } | undefined;
+  const entry = history[promptId] as ComfyHistoryEntry | undefined;
   if (!entry) return { state: "running" };
   if (entry.status?.status_str === "error") {
-    return { state: "failed", error: "ComfyUI generation failed" };
+    return { state: "failed", error: comfyExecutionFailure(entry) };
   }
   const ref = extractComfyOutput(history, promptId, mapping.outputNodeId);
   if (!ref) return { state: "running" };
