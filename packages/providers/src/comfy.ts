@@ -1022,6 +1022,9 @@ function fillH3WidgetDefaults(
     if (node.class_type === "CreateVideo" && isMissingWorkflowInput(inputs.fps)) {
       inputs.fps = mapping.fps ?? 24;
     }
+    if (node.class_type === "SaveVideo" && isMissingWorkflowInput(inputs.format)) {
+      inputs.format = "auto";
+    }
   }
 
   const primitiveClasses = new Set(["PrimitiveBoolean", "PrimitiveFloat", "PrimitiveInt"]);

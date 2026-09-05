@@ -2863,12 +2863,18 @@ async function runVideoGeneration(
   if (!track.prompt.trim())
     throw new Error("Track has no video prompt — generate the prompt first");
 
-  transitionTrackGeneration(
-    db,
-    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-    trackId,
-    "start",
-  );
+  const transitionContext = {
+    projectId: task.projectId,
+    actor: "worker" as const,
+    source: "task" as const,
+    operationId: newId("op"),
+  };
+  if (track.state === "failed") {
+    const retry = transitionTrackGeneration(db, transitionContext, trackId, "retry");
+    if (!retry.ok) throw new Error(`video_track_retry_transition_failed:${retry.code}`);
+  }
+  const start = transitionTrackGeneration(db, transitionContext, trackId, "start");
+  if (!start.ok) throw new Error(`video_track_start_transition_failed:${start.code}`);
   let candidateId: string | null = null;
   try {
     const resolved = resolveJobProvider(db, task.projectId, "video", task.model ?? track.model);

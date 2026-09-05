@@ -64,4 +64,16 @@ describe("ResumeRecapBanner", () => {
     expect(resolveTaskHref("p/1", { kind: "unknown", id: "x" })).toBe("/p/p%2F1/tasks");
     expect(resolveTaskHref("p/1", null)).toBe("/p/p%2F1/tasks");
   });
+
+  it("deep-links video results to their episode and track", () => {
+    expect(
+      resolveTaskHref(
+        "p/1",
+        { kind: "video_track", id: "track-3" },
+        {
+          scriptEpisodeId: "episode-3",
+        },
+      ),
+    ).toBe("/p/p%2F1/production?scriptEpisodeId=episode-3&focus=videoTrack%3Atrack-3");
+  });
 });

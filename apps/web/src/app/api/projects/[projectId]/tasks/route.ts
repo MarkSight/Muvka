@@ -4,6 +4,8 @@ import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { withDisplayTaskModels } from "@/lib/server/taskPresentation";
 import { retryFailedBatch } from "@/lib/server/taskRetry";
 import { resolveTaskThumbnails } from "@/lib/server/taskThumbnail";
+import { videoTracks } from "@markartland/db";
+import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 const RETRY_BATCH_MAX_IDS = 50;
@@ -19,8 +21,31 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
     .slice(0, 200);
   const decorated = withDisplayTaskModels(db, projectId, rows);
   const thumbnails = resolveTaskThumbnails(db, rows);
+  const trackIds = rows
+    .map((task) => (task.relatedObject?.kind === "video_track" ? task.relatedObject.id : null))
+    .filter((id): id is string => id !== null);
+  const trackEpisodeIds = new Map(
+    trackIds.length > 0
+      ? db
+          .select({ id: videoTracks.id, scriptEpisodeId: videoTracks.scriptEpisodeId })
+          .from(videoTracks)
+          .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.id, trackIds)))
+          .all()
+          .map((track) => [track.id, track.scriptEpisodeId] as const)
+      : [],
+  );
   return NextResponse.json({
-    tasks: decorated.map((task) => ({ ...task, thumbnailPath: thumbnails.get(task.id) ?? null })),
+    tasks: decorated.map((task) => {
+      const fallbackEpisodeId =
+        task.relatedObject?.kind === "video_track"
+          ? (trackEpisodeIds.get(task.relatedObject.id) ?? null)
+          : null;
+      const payload =
+        fallbackEpisodeId && typeof task.payload.scriptEpisodeId !== "string"
+          ? { ...task.payload, scriptEpisodeId: fallbackEpisodeId }
+          : task.payload;
+      return { ...task, payload, thumbnailPath: thumbnails.get(task.id) ?? null };
+    }),
   });
 }
 

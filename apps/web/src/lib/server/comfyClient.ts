@@ -164,6 +164,30 @@ async function comfyFetch(
   throw new ComfyConnectionError(baseUrl, lastErr);
 }
 
+/**
+ * Release H3's loaded weights after one job. H3 is serialized at the caller,
+ * but its large model allocation can otherwise remain resident between jobs
+ * until the next sampler allocation fails. Cleanup is best-effort: a cleanup
+ * failure must never hide the generation result or its original error.
+ */
+async function releaseH3Memory(baseUrl: string): Promise<void> {
+  try {
+    const res = await comfyFetch(
+      baseUrl,
+      `${trimBase(baseUrl)}/free`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ unload_models: true, free_memory: true }),
+      },
+      undefined,
+    );
+    if (!res.ok) console.warn(`[comfy] H3 memory cleanup returned HTTP ${res.status}`);
+  } catch (error) {
+    console.warn("[comfy] H3 memory cleanup failed", error);
+  }
+}
+
 async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name: string }> {
   if (/^https?:\/\//i.test(pathOrUrl)) {
     // A reference image fetched over the network MUST be time-bounded — a
@@ -491,8 +515,12 @@ async function runComfyJobInternal(
   const clientId = crypto.randomUUID();
   const promptId = await queuePrompt(baseUrl, submitGraph, clientId, signal);
   onSubmitted?.(promptId);
-  const ref = await pollHistory(baseUrl, promptId, mapping.outputNodeId, signal);
-  return comfyViewUrl(baseUrl, ref);
+  try {
+    const ref = await pollHistory(baseUrl, promptId, mapping.outputNodeId, signal);
+    return comfyViewUrl(baseUrl, ref);
+  } finally {
+    if (mapping.h3Task) await releaseH3Memory(baseUrl);
+  }
 }
 
 export async function pollComfyJobResult(

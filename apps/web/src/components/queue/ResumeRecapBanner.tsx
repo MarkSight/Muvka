@@ -23,7 +23,22 @@ function interpolate(template: string, values: Record<string, number>): string {
 }
 
 /** Maps only known project object kinds to existing project pages. */
-export function resolveTaskHref(projectId: string, relatedObject: RelatedObject): string {
+export function resolveTaskHref(
+  projectId: string,
+  relatedObject: RelatedObject,
+  payload?: Record<string, unknown>,
+): string {
+  if (relatedObject?.kind === "video_track") {
+    const scriptEpisodeId =
+      typeof payload?.scriptEpisodeId === "string" ? payload.scriptEpisodeId : null;
+    if (scriptEpisodeId) {
+      const query = new URLSearchParams({
+        scriptEpisodeId,
+        focus: `videoTrack:${relatedObject.id}`,
+      });
+      return `/p/${encodeURIComponent(projectId)}/production?${query.toString()}`;
+    }
+  }
   const destination: TaskDestination =
     (relatedObject && TASK_DESTINATION_BY_KIND[relatedObject.kind]) ?? "tasks";
   return `/p/${encodeURIComponent(projectId)}/${destination}`;
@@ -91,7 +106,7 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
         {visibleItems.map((task) => (
           <li key={task.id}>
             <Link
-              href={resolveTaskHref(projectId, task.relatedObject)}
+              href={resolveTaskHref(projectId, task.relatedObject, task.payload)}
               className="flex items-center gap-2 rounded-md px-2 py-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
             >
               <span className="min-w-0 flex-1">

@@ -24,6 +24,22 @@ const videoGraph: ComfyGraph = {
   },
 };
 
+const h3VideoGraph: ComfyGraph = {
+  "92": { class_type: "SaveVideo", inputs: { video: ["130", 0] } },
+  "130": { class_type: "CreateVideo", inputs: { images: ["122", 0], audio: ["121", 0] } },
+  "131": {
+    class_type: "MiniMaxH3ImageToVideo",
+    inputs: {
+      prompt: "old prompt",
+      width: 1280,
+      height: 736,
+      length: 124,
+      clip: ["128", 0],
+      vae: ["119", 0],
+    },
+  },
+};
+
 describe("H3 pixel ceiling", () => {
   it("uses a deployment cap only for H3 and never exceeds the detected workflow ceiling", () => {
     expect(h3PixelCeiling("fl2va", 1_032_192, "344064")).toBe(344_064);
@@ -306,6 +322,57 @@ describe("runComfyJob", () => {
     }
 
     expect(events).toEqual(["upload", "prompt", "submitted:prompt-1", "history"]);
+  });
+
+  it("releases H3 model memory after a successful job", async () => {
+    const events: string[] = [];
+    let cleanupBody: string | undefined;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/prompt")) {
+          events.push("prompt");
+          return Response.json({ prompt_id: "prompt-1" });
+        }
+        if (url.endsWith("/history/prompt-1")) {
+          events.push("history");
+          return Response.json({
+            "prompt-1": {
+              status: { status_str: "success" },
+              outputs: {
+                "92": { videos: [{ filename: "h3.mp4", subfolder: "", type: "output" }] },
+              },
+            },
+          });
+        }
+        if (url.endsWith("/free")) {
+          events.push("free");
+          cleanupBody = String(init?.body);
+          return Response.json({});
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    await expect(
+      runComfyJob(
+        "http://workflow.test",
+        JSON.stringify(h3VideoGraph),
+        GenerationIntentSchema.parse({
+          modality: "video",
+          content: { text: "move" },
+          durationSec: 5,
+        }),
+      ),
+    ).resolves.toContain("h3.mp4");
+
+    expect(events).toEqual(["prompt", "history", "free"]);
+    expect(JSON.parse(cleanupBody ?? "{}")).toEqual({
+      unload_models: true,
+      free_memory: true,
+    });
   });
 
   // ── Robustness: a healthy ComfyUI must never look "offline" over a flaky

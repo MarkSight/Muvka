@@ -27,6 +27,8 @@ export interface TaskRow {
   failureReason: string | null;
   retryCount: number;
   createdAt: number;
+  /** Provider/task metadata used by result navigation (for example episode id). */
+  payload?: Record<string, unknown>;
 }
 
 export interface TaskQueueSnapshot {

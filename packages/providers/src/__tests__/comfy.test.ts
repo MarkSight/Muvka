@@ -934,6 +934,14 @@ describe("MiniMax H3 — injecting into an omni-reference graph", () => {
     expect(submitted["16"]?.inputs.denoise).toBe(1);
     expect(submitted["17"]?.inputs.value).toBe(6);
     expect(submitted["12"]?.inputs.fps).toBe(24);
+    expect(submitted["13"]?.inputs.format).toBe("auto");
+  });
+
+  it("regression: legacy H3 API graph fills SaveVideo.format before queueing（2026-09-05-游戏宣传SaveVideo格式缺失.md）", () => {
+    const mapping = analyzeComfyWorkflow(h3Fl2VGraph);
+    const submitted = applyWorkflowInputs(h3Fl2VGraph, mapping, { durationSec: 5 });
+    expect(h3Fl2VGraph["13"]?.inputs).not.toHaveProperty("format");
+    expect(submitted["13"]?.inputs.format).toBe("auto");
   });
 });
 
