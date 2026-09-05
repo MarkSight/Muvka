@@ -166,7 +166,7 @@ export function enqueueClipPlanGeneration(
     description: `追加生成 ${input.count} 条片段配方`,
     payload: {
       target: "clip_plan",
-      skill: "promo-clip-script",
+      skill: "promo-clip-plan",
       task: [
         `追加生成 ${input.count} 条片段配方，不得删除或覆盖已有配方。`,
         `已有配方标题：${existingRows.map((row) => row.title).join("、") || "无"}。`,
@@ -307,7 +307,7 @@ function resolveCreativeDocumentTarget(
     return {
       target: input.target,
       relatedObject: { kind: "clip_plan", id: `${projectId}:clip_plan` },
-      skill: "promo-clip-script",
+      skill: "promo-clip-plan",
       task: "追加生成片段配方，只能向 clip_plan 工作区追加 ClipBrief rows，不得覆盖已有行。",
       description: "追加生成片段配方",
     };

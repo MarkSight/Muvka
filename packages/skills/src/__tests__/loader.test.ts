@@ -319,6 +319,8 @@ describe("FileSkillSource", () => {
     expect(names).toContain("story-skeleton");
     expect(names).toContain("promo-clip-script");
     expect(source.find("promo-clip-script")?.disableModelInvocation).toBe(true);
+    expect(names).toContain("promo-clip-plan");
+    expect(source.find("promo-clip-plan")?.disableModelInvocation).toBe(true);
     expect(names).toContain("promo-world-bible");
     expect(names).toContain("promo-narrative-strategy");
     expect(source.find("promo-world-bible")?.disableModelInvocation).toBe(true);
@@ -361,8 +363,8 @@ describe("FileSkillSource", () => {
     // 当前已跟踪库总数；新增或删除库内容时应同时更新此契约和脚本契约。
     // 模型索引仍是 43：导入组与场景工作流组全部索引隔离（后者靠
     // disable-model-invocation），冻结提示词与前缀缓存逐字节不变。
-    expect(names).toHaveLength(216);
-    expect(new Set(names).size).toBe(216);
+    expect(names).toHaveLength(217);
+    expect(new Set(names).size).toBe(217);
     const modelIndexBeforePromoSkills = 43;
     expect(source.index()).toHaveLength(modelIndexBeforePromoSkills);
     expect(source.index().length).toBe(modelIndexBeforePromoSkills);

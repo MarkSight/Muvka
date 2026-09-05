@@ -20,6 +20,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import {
   CreativeDocumentTaskError,
+  enqueueClipPlanGeneration,
   enqueueCreativeDocumentGeneration,
   runCreativeDocumentGeneration,
 } from "./creativeDocumentTasks";
@@ -116,6 +117,14 @@ function insertEpisode(
 }
 
 describe("creative document task contract", () => {
+  it("routes clip plan generation to the clip-plan skill", () => {
+    const db = makeDb();
+    insertWorkspace(db, "skeleton", "skeleton");
+    const result = enqueueClipPlanGeneration(db, new TaskCenter(db), "prj_1", { count: 1 });
+
+    expect(result.task.payload).toMatchObject({ target: "clip_plan", skill: "promo-clip-plan" });
+  });
+
   it("regression: 空故事骨架一键生成进入任务中心且重复点击复用活动任务（20260623-空缺创作文档一键生成.md）", () => {
     const db = makeDb();
     insertWorkspace(db, "skeleton", "");
