@@ -285,6 +285,7 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
       chat_template_kwargs: { enable_thinking: false },
     },
   } satisfies NonNullable<LlmCallInput["providerOptions"]>;
+  const useNativeTools = qwenNativeToolsEnabled();
 
   // Passing the full context limit as max_tokens leaves no room for the
   // prompt. Omit the field for oversized caller budgets so vLLM computes the
@@ -296,7 +297,7 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
 
   return {
     instructions:
-      input.tools.length > 0
+      input.tools.length > 0 && !useNativeTools
         ? `${instructions}\n\n${QWEN_TEXT_TOOL_PROTOCOL}\nAvailable tools:\n${input.tools
             .map((toolDefinition) =>
               JSON.stringify({
@@ -307,7 +308,7 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
             )
             .join("\n")}`
         : instructions,
-    ...(input.tools.length > 0 ? { toolChoice: "none" as const } : {}),
+    ...(input.tools.length > 0 && !useNativeTools ? { toolChoice: "none" as const } : {}),
     providerOptions,
     ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
   };
@@ -315,6 +316,10 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
 
 function isQwenModel(model?: string): boolean {
   return typeof model === "string" && /qwen/i.test(model);
+}
+
+function qwenNativeToolsEnabled(): boolean {
+  return typeof process !== "undefined" && process.env.MARKARTLAND_QWEN_NATIVE_TOOLS === "true";
 }
 
 type LlmLifecycleDraft = Partial<LlmLifecycleEvent> & Pick<LlmLifecycleEvent, "kind" | "status">;

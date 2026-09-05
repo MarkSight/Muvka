@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { NoSuchToolError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AiSdkClient,
   createInlineReasoningDeltaFilter,
@@ -81,6 +81,18 @@ describe("Qwen OpenAI-compatible compatibility", () => {
     expect(options).toEqual({
       instructions: expect.stringContaining("Visible output contract"),
     });
+  });
+
+  it("allows native Qwen tool choice when the runtime advertises parser support", () => {
+    vi.stubEnv("MARKARTLAND_QWEN_NATIVE_TOOLS", "true");
+    try {
+      const options = qwenCompatibilityOptions(baseLifecycleInput({ model: "Qwen3.8-27B-FP8" }));
+
+      expect(options.toolChoice).toBeUndefined();
+      expect(options.instructions).not.toContain("Qwen compatibility contract");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
