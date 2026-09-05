@@ -8,8 +8,6 @@ import {
 } from "@/lib/server/exportFilename";
 import {
   DEFAULT_VIDEO_RATIO,
-  PROJECT_ART_STYLE_OPTIONS,
-  PROJECT_GENRE_OPTIONS,
   RESOLUTION_OPTIONS,
   VIDEO_RATIO_OPTIONS,
   calculateVideoDimensions,
@@ -18,10 +16,12 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
+  Brain,
   FolderCog,
   HardDrive,
   KeyRound,
   Layers,
+  Palette,
   Plug,
   Route,
   Server,
@@ -29,7 +29,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { MemorySection } from "./MemorySection";
 import { ModelPicker } from "./ModelPicker";
+import { PersonaSection } from "./PersonaSection";
 import { ScenariosSection } from "./ScenariosSection";
 import { SkillRoutesSection } from "./SkillRoutesSection";
 import { UsageSection } from "./UsageSection";
@@ -44,6 +46,8 @@ import { providerInputAttributes } from "./providerInputState";
 
 type Section =
   | "project"
+  | "persona"
+  | "memory"
   | "myConnections"
   | "connections"
   | "services"
@@ -92,6 +96,8 @@ export function SettingsModal({
 
   const sections: { id: Section; label: string; icon: typeof FolderCog }[] = [
     ...(projectId ? [{ id: "project" as const, label: t.projectSettings, icon: FolderCog }] : []),
+    ...(projectId ? [{ id: "persona" as const, label: t.personaSection, icon: Palette }] : []),
+    ...(projectId ? [{ id: "memory" as const, label: t.memorySection, icon: Brain }] : []),
     { id: "myConnections", label: t.myConnections, icon: KeyRound },
     ...(isAdmin
       ? [
@@ -149,6 +155,8 @@ export function SettingsModal({
             <X size={16} />
           </button>
           {activeSection === "project" && projectId && <ProjectSection projectId={projectId} />}
+          {activeSection === "persona" && projectId && <PersonaSection projectId={projectId} />}
+          {activeSection === "memory" && projectId && <MemorySection projectId={projectId} />}
           {activeSection === "myConnections" && <MyConnectionsSection />}
           {activeSection === "connections" && isAdmin && <ConnectionsSection />}
           {activeSection === "services" && isAdmin && <ServicesSection />}
@@ -239,24 +247,6 @@ function ProjectSection({ projectId }: { projectId: string }) {
             value={form.intro ?? ""}
             onChange={(e) => set("intro", e.target.value)}
           />
-        </Field>
-        <Field label={t.genre}>
-          <select className="input disabled:opacity-60" disabled value={form.genre ?? ""}>
-            {PROJECT_GENRE_OPTIONS.map((option) => (
-              <option key={option} value={option}>
-                {t[`genre_${option}` as keyof typeof t]}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label={t.artStyle}>
-          <select className="input disabled:opacity-60" disabled value={form.artStyle ?? ""}>
-            {PROJECT_ART_STYLE_OPTIONS.map((option) => (
-              <option key={option} value={option}>
-                {t[`artStyle_${option}` as keyof typeof t]}
-              </option>
-            ))}
-          </select>
         </Field>
         <Field label={t.episodeCount}>
           <div className="flex gap-2">

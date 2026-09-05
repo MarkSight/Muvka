@@ -3,12 +3,6 @@
 import { MarkdownView } from "@/components/MarkdownView";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { AgentProposalDiffCard } from "@/components/agent/AgentProposalDiffCard";
-import {
-  ContextRecallControls,
-  type ContextRecallControlsLabels,
-  type RecallCounts,
-} from "@/components/agent/ContextRecallControls";
-import { DecisionLog, type DecisionLogLabels } from "@/components/agent/DecisionLog";
 import type { GenerationContextView } from "@/components/generationContextPanel";
 import { GenerationContextPanel } from "@/components/generationContextPanelUI";
 import {
@@ -331,7 +325,6 @@ function ChatSession({
   const [turn, setTurn] = useState<AgentTurn | null>(initialTurn);
   const localTurnStartedRevisionRef = useRef<number | null>(null);
   const [submissionError, setSubmissionError] = useState<Error | null>(null);
-  const [recall, setRecall] = useState<RecallCounts | undefined>(undefined);
   // A3: recent data-sync events with tool name, so StepsBlock can show "Updated:
   // X" chips next to the tool that triggered the change. Transient — cleared
   // after a short TTL so historical tool rounds don't accumulate stale chips.
@@ -461,32 +454,6 @@ function ChatSession({
             ...prev,
             [payload.toolCallId as string]: payload.durationMs as number,
           }));
-        }
-      } else if (dataPart.type === "data-agent_recall") {
-        const payload = dataPart.data as {
-          status?: unknown;
-          truncatedCount?: unknown;
-          unavailableCount?: unknown;
-        };
-        if (payload.status === "failed") {
-          // Recall observations belong to one turn only. A failed recall must
-          // not leave the previous turn's counts visible as current context.
-          setRecall(undefined);
-          return;
-        }
-        if (
-          payload.status === "ready" &&
-          typeof payload.truncatedCount === "number" &&
-          Number.isInteger(payload.truncatedCount) &&
-          payload.truncatedCount >= 0 &&
-          typeof payload.unavailableCount === "number" &&
-          Number.isInteger(payload.unavailableCount) &&
-          payload.unavailableCount >= 0
-        ) {
-          setRecall({
-            truncatedCount: payload.truncatedCount,
-            unavailableCount: payload.unavailableCount,
-          });
         }
       }
     },
@@ -755,64 +722,11 @@ function ChatSession({
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: pinsKey }),
   });
-  // Disabled pins remain durable and are shown by ContextRecallControls, but
-  // only enabled pins represent transcript messages currently in recall.
+  // Pins remain durable even when disabled; only enabled pins represent
+  // transcript messages currently in recall (managed from Settings → Memory).
   const pinnedMessageIds = new Set(
     pins.data?.pins.items.filter((pin) => pin.enabled).map((pin) => pin.messageId) ?? [],
   );
-  const contextRecallLabels: ContextRecallControlsLabels = {
-    projectMemory: t.agentMemoryProjectMemory,
-    archivedConversation: t.agentMemoryArchivedConversation,
-    searchArchive: t.agentMemorySearchArchive,
-    searchArchivePlaceholder: t.agentMemorySearchArchivePlaceholder,
-    archiveResults: t.agentMemoryArchiveResults,
-    readArchive: t.agentMemoryReadArchive,
-    archiveUnavailable: t.agentMemoryArchiveUnavailable,
-    archiveMetadataUnavailable: t.agentMemoryArchiveMetadataUnavailable,
-    archiveFileUnavailable: t.agentMemoryArchiveFileUnavailable,
-    archiveLegacyUnavailable: t.agentMemoryArchiveLegacyUnavailable,
-    archiveSessionUnavailable: t.agentMemoryArchiveSessionUnavailable,
-    pinnedMessages: t.agentMemoryPinnedMessages,
-    unpinMessage: t.agentMemoryUnpinMessage,
-    pinUnavailable: t.agentMemoryPinUnavailable,
-    deletePin: t.agentMemoryDeletePin,
-    deletePinConfirm: t.agentMemoryDeletePinConfirm,
-    recallContext: t.agentMemoryRecallContext,
-    recallTruncated: t.agentMemoryRecallTruncated,
-    recallUnavailable: t.agentMemoryRecallUnavailable,
-    recallTruncatedCount: t.agentMemoryRecallTruncatedCount,
-    recallUnavailableCount: t.agentMemoryRecallUnavailableCount,
-    loading: t.loading,
-    empty: t.empty,
-    error: t.toolError,
-    permissionDenied: t.agentMemoryDecisionPermissionDenied,
-    previousPage: t.agentMemoryPreviousPage,
-    nextPage: t.agentMemoryNextPage,
-    updatePin: t.agentMemoryPinMessage,
-  };
-  const decisionLogLabels: DecisionLogLabels = {
-    title: t.agentMemoryDecisionLog,
-    provisional: t.agentMemoryDecisionProvisional,
-    confirmed: t.agentMemoryDecisionConfirmed,
-    rejected: t.agentMemoryDecisionRejected,
-    source: t.agentMemoryDecisionSource,
-    decisionKey: t.agentMemoryDecisionKey,
-    fingerprint: t.agentMemoryDecisionFingerprint,
-    edit: t.agentMemoryDecisionEdit,
-    save: t.agentMemoryDecisionSave,
-    confirm: t.agentMemoryDecisionConfirm,
-    reject: t.agentMemoryDecisionReject,
-    merge: t.agentMemoryDecisionMerge,
-    keepBoth: t.agentMemoryDecisionKeepBoth,
-    conflict: t.agentMemoryDecisionConflict,
-    empty: t.agentMemoryDecisionEmpty,
-    error: t.agentMemoryDecisionError,
-    permissionDenied: t.agentMemoryDecisionPermissionDenied,
-    sourceSession: t.agentMemoryDecisionSourceSession,
-    sourceTurn: t.agentMemoryDecisionSourceTurn,
-    loading: t.loading,
-    cancel: t.cancel,
-  };
 
   return (
     <>
@@ -881,21 +795,6 @@ function ChatSession({
               onDismiss={() => setPendingQuestion(null)}
             />
           )}
-          <div className="space-y-5 pt-3">
-            <DecisionLog projectId={projectId} labels={decisionLogLabels} />
-            {sessionId ? (
-              <ContextRecallControls
-                projectId={projectId}
-                sessionId={sessionId}
-                labels={contextRecallLabels}
-                recall={recall}
-              />
-            ) : (
-              <div className="panel p-3 text-sm text-amber-200">
-                {t.agentMemoryArchiveSessionUnavailable}
-              </div>
-            )}
-          </div>
         </div>
         {showScrollToBottom && (
           <div className="absolute bottom-2 left-1/2 -translate-x-1/2">

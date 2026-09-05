@@ -3237,6 +3237,168 @@ describe("AgentSession", () => {
     expect(session.visibleHistory()).toEqual([{ id: "history-1", role: "user", content: "hello" }]);
   });
 
+  it("keeps a slow but actively streaming call alive past the idle window", async () => {
+    vi.useFakeTimers();
+    try {
+      class SlowStreamingLlm implements LlmClient {
+        async call(): Promise<LlmResponse> {
+          throw new Error("expected the session to stream, not call");
+        }
+        stream(
+          _input: LlmCallInput,
+          handlers: { onTextDelta?: (text: string) => void },
+        ): Promise<LlmResponse> {
+          return new Promise((resolve) => {
+            // Three deltas 20s apart — each inside the 30s idle window, but
+            // the run as a whole (60s) would exceed a naive fixed timeout
+            // shorter than that.
+            let tick = 0;
+            const next = () => {
+              tick += 1;
+              handlers.onTextDelta?.(`chunk${tick} `);
+              if (tick < 3) {
+                setTimeout(next, 20_000);
+              } else {
+                resolve({ text: "chunk1 chunk2 chunk3 ", toolCalls: [], usage: noUsage });
+              }
+            };
+            setTimeout(next, 20_000);
+          });
+        }
+      }
+      const session = new AgentSession({
+        sessionId: "s1",
+        projectId: "p1",
+        prompt: makePrompt(),
+        llm: new SlowStreamingLlm(),
+        tools: makeRegistry(),
+        skills: fakeSkills([]),
+        state: fakeState(),
+      });
+
+      const turn = session.send("hello");
+      await vi.advanceTimersByTimeAsync(20_000 * 3 + 1_000);
+      await expect(turn).resolves.toBe("chunk1 chunk2 chunk3 ");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("times out a stream that goes idle mid-generation", async () => {
+    vi.useFakeTimers();
+    try {
+      class StallingLlm implements LlmClient {
+        async call(): Promise<LlmResponse> {
+          throw new Error("expected the session to stream, not call");
+        }
+        stream(
+          _input: LlmCallInput,
+          handlers: { onTextDelta?: (text: string) => void },
+        ): Promise<LlmResponse> {
+          return new Promise(() => {
+            // One delta, then permanent silence — simulates a provider that
+            // starts responding and then stalls without ever resolving.
+            setTimeout(() => handlers.onTextDelta?.("partial "), 1_000);
+          });
+        }
+      }
+      const session = new AgentSession({
+        sessionId: "s1",
+        projectId: "p1",
+        prompt: makePrompt(),
+        llm: new StallingLlm(),
+        tools: makeRegistry(),
+        skills: fakeSkills([]),
+        state: fakeState(),
+      });
+
+      const turn = session.send("hello");
+      const assertion = expect(turn).rejects.toThrow(/idle/i);
+      await vi.advanceTimersByTimeAsync(1_000 + 30_000 + 1_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("streams isolated-skill subagent calls so a slow-but-alive run isn't killed by idle timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const skill: Skill = {
+        name: "story-skeleton",
+        description: "Build story skeleton",
+        execution: "subagent",
+        instructions: "SUBAGENT PROMPT",
+        enabled: true,
+        version: 1,
+      };
+      class SlowStreamingSubagentLlm implements LlmClient {
+        streamCalls = 0;
+        async call(): Promise<LlmResponse> {
+          throw new Error("expected the session to stream, not call");
+        }
+        stream(
+          _input: LlmCallInput,
+          handlers: { onTextDelta?: (text: string) => void },
+        ): Promise<LlmResponse> {
+          this.streamCalls++;
+          if (this.streamCalls === 1) {
+            // Main turn deciding to invoke the skill — resolves immediately.
+            return Promise.resolve({
+              text: "",
+              toolCalls: [
+                {
+                  id: "c1",
+                  name: "invoke_skill",
+                  arguments: { skill_name: "story-skeleton", task: "go" },
+                },
+              ],
+              usage: noUsage,
+            });
+          }
+          if (this.streamCalls === 2) {
+            // The isolated-skill subagent's own slow generation: three
+            // deltas 20s apart.
+            return new Promise((resolve) => {
+              let tick = 0;
+              const next = () => {
+                tick += 1;
+                handlers.onTextDelta?.(`chunk${tick} `);
+                if (tick < 3) {
+                  setTimeout(next, 20_000);
+                } else {
+                  resolve({ text: "done", toolCalls: [], usage: noUsage });
+                }
+              };
+              setTimeout(next, 20_000);
+            });
+          }
+          // Third stream call: the main turn's closing reply after the tool
+          // result is fed back — resolves immediately, no tool calls.
+          return Promise.resolve({ text: "已完成", toolCalls: [], usage: noUsage });
+        }
+      }
+      const llm = new SlowStreamingSubagentLlm();
+      const session = new AgentSession({
+        sessionId: "s1",
+        projectId: "p1",
+        prompt: makePrompt(),
+        llm,
+        tools: makeRegistry(),
+        skills: fakeSkills([skill]),
+        state: fakeState(),
+      });
+
+      const turn = session.send("run the skill");
+      await vi.advanceTimersByTimeAsync(20_000 * 3 + 1_000);
+      await turn;
+
+      expect(llm.streamCalls).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("times out a hung subagent provider call and rolls back the turn", async () => {
     const skill: Skill = {
       name: "story-skeleton",

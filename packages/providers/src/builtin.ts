@@ -1,5 +1,7 @@
 import { type ProviderDef, TEXT_GENERATION_TOKEN_LIMIT } from "@markartland/shared";
 
+const LOCAL_TEXT_MODEL_TOKEN_LIMIT = 128 * 1024;
+
 const apiKeyInput = {
   key: "apiKey",
   label: "API Key",
@@ -209,8 +211,8 @@ export const BUILTIN_PROVIDERS = [
         // are the host-side fallback capability for dynamically loaded models.
         // Keep enough output room for long storyboard/tool payloads; the
         // execution layer still applies purpose and total-call budgets.
-        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
-        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
+        contextWindow: LOCAL_TEXT_MODEL_TOKEN_LIMIT,
+        maxOutputTokens: LOCAL_TEXT_MODEL_TOKEN_LIMIT,
         supportsPromptCache: false,
       },
       {
@@ -219,8 +221,8 @@ export const BUILTIN_PROVIDERS = [
         modelName: "qwen3.6-27b",
         supportsThinking: false,
         supportsVision: true,
-        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
-        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
+        contextWindow: LOCAL_TEXT_MODEL_TOKEN_LIMIT,
+        maxOutputTokens: LOCAL_TEXT_MODEL_TOKEN_LIMIT,
         supportsPromptCache: false,
       },
     ],
@@ -270,6 +272,24 @@ export const BUILTIN_PROVIDERS = [
         durations: [5, 10, 15],
         frameStep: 8,
         dimensionMultiple: 32,
+      },
+      {
+        // Local MiniMax H3 full-reference (Ref2VA) workflow. Runs on the
+        // dedicated ref2va ComfyUI instance (separate GPU/process from the
+        // fl2va instance the other comfyui-video* entries above target), so
+        // it overrides only baseUrl and inherits the provider's /prompt and
+        // /history/{id} endpoints. Durations/resolutions match the official
+        // H3 API contract (v2/video_generation): 4-15 integer seconds,
+        // 768P|2K (no 1080P on H3 — that belongs to H3-Max).
+        kind: "video",
+        name: "ComfyUI MiniMax H3 (reference)",
+        modelName: "comfyui-minimax-h3-ref2va",
+        promptFormat: "minimax_h3_reference",
+        maxReferenceImages: 9,
+        supportsAudio: true,
+        durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        resolutions: ["768P", "2K"],
+        endpoints: { baseUrl: "http://127.0.0.1:8189" },
       },
     ],
   },

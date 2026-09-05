@@ -49,13 +49,17 @@ export class AiSdkClient implements LlmClient {
     const lifecycle = createLlmLifecycleEmitter(input);
     const tools = this.buildTools(input);
     const requestOptions = qwenCompatibilityOptions(input);
-    try {
-      const result = await generateText({
+    const run = (textProtocolFallback = false) =>
+      generateText({
         model: this.resolveModel(input.model),
-        instructions: requestOptions.instructions,
+        instructions: textProtocolFallback
+          ? withTextProtocolToolFallback(input.system, input.tools)
+          : requestOptions.instructions,
         messages: toModelMessages(input.messages),
         ...(input.tools.length > 0 ? { tools } : {}),
-        ...(requestOptions.toolChoice ? { toolChoice: requestOptions.toolChoice } : {}),
+        ...(textProtocolFallback || requestOptions.toolChoice
+          ? { toolChoice: "none" as const }
+          : {}),
         ...skillEffortOptions(input.effort),
         ...(requestOptions.providerOptions
           ? { providerOptions: requestOptions.providerOptions }
@@ -80,6 +84,14 @@ export class AiSdkClient implements LlmClient {
             finishReason: normalizeFinishReason(finishReason),
           }),
       });
+    try {
+      let result: Awaited<ReturnType<typeof run>>;
+      try {
+        result = await run();
+      } catch (error) {
+        if (!isMissingToolParserError(error) || input.tools.length === 0) throw error;
+        result = await run(true);
+      }
 
       const toolCalls: ToolCall[] = result.toolCalls.map((c) => ({
         id: c.toolCallId,
@@ -125,13 +137,17 @@ export class AiSdkClient implements LlmClient {
     const lifecycle = createLlmLifecycleEmitter(input);
     const tools = this.buildTools(input);
     const requestOptions = qwenCompatibilityOptions(input);
-    try {
-      const result = streamText({
+    const run = (textProtocolFallback = false) =>
+      streamText({
         model: this.resolveModel(input.model),
-        instructions: requestOptions.instructions,
+        instructions: textProtocolFallback
+          ? withTextProtocolToolFallback(input.system, input.tools)
+          : requestOptions.instructions,
         messages: toModelMessages(input.messages),
         ...(input.tools.length > 0 ? { tools } : {}),
-        ...(requestOptions.toolChoice ? { toolChoice: requestOptions.toolChoice } : {}),
+        ...(textProtocolFallback || requestOptions.toolChoice
+          ? { toolChoice: "none" as const }
+          : {}),
         ...skillEffortOptions(input.effort),
         ...(requestOptions.providerOptions
           ? { providerOptions: requestOptions.providerOptions }
@@ -163,7 +179,7 @@ export class AiSdkClient implements LlmClient {
             finishReason: "error",
           }),
       });
-
+    const consume = async (result: ReturnType<typeof run>): Promise<LlmResponse> => {
       let streamedText = "";
       const toolCalls: ToolCall[] = [];
       const inlineReasoningFilter = createInlineReasoningDeltaFilter(
@@ -245,6 +261,14 @@ export class AiSdkClient implements LlmClient {
         usage: response.usage,
       });
       return response;
+    };
+    try {
+      try {
+        return await consume(run());
+      } catch (error) {
+        if (!isMissingToolParserError(error) || input.tools.length === 0) throw error;
+        return await consume(run(true));
+      }
     } catch (error) {
       lifecycle.emitError(error);
       throw error;
@@ -258,9 +282,10 @@ const VISIBLE_ANSWER_SYSTEM_GUARD =
   "Visible output contract: never include hidden reasoning, chain-of-thought, draft notes, self-checks, or <think>...</think> blocks in the visible answer. Return only the final requested content.";
 const QWEN_TEXT_TOOL_PROTOCOL =
   'Qwen compatibility contract: this endpoint does not support native automatic tool choice. When a tool is needed, emit only the textual DSML tool protocol below; do not emit a native tool-call wrapper, Markdown, or explanatory text. Use the exact tool name and JSON-compatible parameter values. For string values set string="true"; for objects, arrays, numbers, booleans, and null set string="false". A no-argument tool uses an empty invoke element. Format: <｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="tool_name"><｜｜DSML｜｜parameter name="field" string="false">JSON_VALUE</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>. If no tool is needed, answer normally while following the requested output schema.';
-// The running local Qwen service advertises max_model_len=131072. Keep the
-// caller's larger budget intent, but never send a request the service rejects.
-const QWEN_MAX_OUTPUT_TOKENS = 131072;
+// Must track the running local Qwen service's actual --max-model-len
+// (currently 262144 / 256k). Keep the caller's larger budget intent, but
+// never send a request the service rejects.
+const QWEN_MAX_OUTPUT_TOKENS = 262144;
 let lifecycleCallCounter = 0;
 
 export function qwenCompatibilityOptions(input: LlmCallInput): {
@@ -583,6 +608,28 @@ export function withVisibleAnswerGuard(system: string): string {
   return system.includes(VISIBLE_ANSWER_SYSTEM_GUARD)
     ? system
     : `${system}\n\n${VISIBLE_ANSWER_SYSTEM_GUARD}`;
+}
+
+const TEXT_PROTOCOL_TOOL_FALLBACK = `
+
+Text-only tool protocol: the provider could not accept native tool schemas. Execute the requested tool calls by emitting DSML and no prose around them. Use exactly this shape:
+<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="TOOL_NAME"><｜｜DSML｜｜parameter name="STRING_PARAMETER" string="true">VALUE</｜｜DSML｜｜parameter><｜｜DSML｜｜parameter name="OBJECT_OR_ARRAY_PARAMETER" string="false">VALID_JSON</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>
+Use one parameter element per parameter. Use string="true" for strings and string="false" for objects, arrays, booleans, and numbers. Use the exact tool name and parameter names from the available-tool schemas. Do not use Markdown fences or write a natural-language substitute for a tool call.`;
+
+function withTextProtocolToolFallback(system: string, tools: LlmCallInput["tools"]): string {
+  const schemas = tools
+    .map((tool) => `${tool.name}: ${JSON.stringify(tool.parameters)}`)
+    .join("\n");
+  return withVisibleAnswerGuard(
+    `${system}${TEXT_PROTOCOL_TOOL_FALLBACK}\n\nAvailable tool schemas:\n${schemas}`,
+  );
+}
+
+function isMissingToolParserError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /tool_choice=.*requires (?:--enable-auto-tool-choice|--tool-call-parser)|--tool-call-parser/i.test(
+    message,
+  );
 }
 
 export function normalizeTextProtocolToolCalls(

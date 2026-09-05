@@ -1112,21 +1112,23 @@ describe("Agent memory 集中行为契约", () => {
     ]);
   });
 
-  it("AgentConversation/page 入口使用稳定 message.id，三语字典含分页键且 key parity", () => {
+  it("AgentConversation 入口使用稳定 message.id 且保持纯对话框，Settings→Memory 承载 DecisionLog/ContextRecallControls，三语字典含分页键且 key parity", () => {
     const conversation = readFileSync(join(__dirname, "AgentConversation.tsx"), "utf8");
-    const page = readFileSync(
-      join(__dirname, "..", "..", "app", "p", "[projectId]", "agent", "page.tsx"),
+    const memorySection = readFileSync(
+      join(__dirname, "..", "settings", "MemorySection.tsx"),
       "utf8",
     );
     expect(conversation).toContain("messageId: message.id");
     expect(conversation).toContain(
       'action: pinnedMessageIds.has(message.id) ? "pin_unpin" : "pin_create"',
     );
-    expect(conversation).toContain("<DecisionLog");
-    expect(conversation).toContain("<ContextRecallControls");
-    expect(page).toContain("revealMemorySurface(t.agentMemoryDecisionLog)");
-    expect(page).toContain("revealMemorySurface(t.agentMemoryPinnedMessages)");
-    expect(page).toContain("revealMemorySurface(t.agentMemoryArchivedConversation, true)");
+    // The two agent entry points (full-page console + docked panel) share this
+    // component and must stay pure conversation surfaces — decision log and
+    // context recall browsing/editing live only in Settings → Memory now.
+    expect(conversation).not.toContain("<DecisionLog");
+    expect(conversation).not.toContain("<ContextRecallControls");
+    expect(memorySection).toContain("<DecisionLog");
+    expect(memorySection).toContain("<ContextRecallControls");
 
     const keys = Object.keys(DICTIONARIES.en).sort();
     expect(Object.keys(DICTIONARIES.zh).sort()).toEqual(keys);
