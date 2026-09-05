@@ -1017,6 +1017,33 @@ describe("regression: 单发提示词违约整任务硬失败，无修复轮（2
     return db;
   }
 
+  it("无引用映射的分镜明确禁止模型输出 @图N", () => {
+    const db = makeDb();
+    insertEpisode(db);
+    db.insert(storyboards)
+      .values({
+        id: "sb_no_refs",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        sceneNo: 1,
+        order: 0,
+        visualPrompt: "原提示词",
+        videoDesc: { visual: "办公室桌面", characterAction: "镜头推进" },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+
+    const resolved = resolveObjectPrompt(db, "prj_1", {
+      kind: "storyboard",
+      id: "sb_no_refs",
+    });
+
+    expect(resolved.source).toContain(
+      "当前分镜没有引用映射；禁止输出任何 @图N 标记，也不要虚构或猜测引用对象。",
+    );
+  });
+
   it("首次输出泄漏对白正文时，用违规反馈做一次修复轮并保存修复结果", async () => {
     // 原始失败：单发调用 + maxRetries:0，弱模型把对白写进画面提示词即整任务失败
     //（用户可见为"生成提示词失败"，或成批分镜提示词丢弃）。修复后必须把违规

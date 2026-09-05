@@ -1247,9 +1247,6 @@ export function resolveObjectPrompt(
       ["constrain"],
       "分镜风格技法",
     );
-    add("target_profile", "model:image", "required", profile, ["format"], "图片模型提示词能力");
-    currentPrompt = row.visualPrompt;
-    system = promptSystem(`${general.instructions}\n\n${styleSection}`, profile);
     const refsText = referenceMap
       .map((ref) => {
         const extra = ref.aliases.filter((alias) => alias !== ref.name);
@@ -1258,7 +1255,19 @@ export function resolveObjectPrompt(
           : `${ref.token}=${ref.name}`;
       })
       .join("；");
-    source = `只生成当前分镜的图片提示词，不得加入父剧本或其他镜头中当前行没有的事件。不得输出对白、字幕、水印、音乐或解释。关联对象必须在引用前缀和正文使用相同的 @图N 标记，正文不得用名称替代标记；脚本里出现引用映射中的角色名（含其基础身份名）时，一律改用对应 @图N。\n引用映射：${refsText || "无"}\n当前分镜：${stableJson(storyboardFacts(row, desc))}\n同场连续性：${stableJson(siblings)}\n父剧本仅用于一致性校验：${stableJson({ content: episode.content, structured: episode.structured })}${blockingPromptText ? `\n空间走位（确定性输入，直接采用不得重新解释）：${blockingPromptText}` : ""}`;
+    add("target_profile", "model:image", "required", profile, ["format"], "图片模型提示词能力");
+    currentPrompt = row.visualPrompt;
+    const referenceSystemRule = refsText
+      ? "引用标记规则：只使用下方引用映射中实际存在的 @图N；不得新增、改写或猜测引用编号。"
+      : "引用标记规则：当前没有引用映射，输出中绝对禁止出现任何 @图N 标记；不得虚构引用对象。";
+    system = promptSystem(
+      `${general.instructions}\n\n${styleSection}\n\n${referenceSystemRule}`,
+      profile,
+    );
+    const referenceRule = refsText
+      ? "关联对象必须在引用前缀和正文使用相同的 @图N 标记，正文不得用名称替代标记；脚本里出现引用映射中的角色名（含其基础身份名）时，一律改用对应 @图N。"
+      : "当前分镜没有引用映射；禁止输出任何 @图N 标记，也不要虚构或猜测引用对象。";
+    source = `只生成当前分镜的图片提示词，不得加入父剧本或其他镜头中当前行没有的事件。不得输出对白、字幕、水印、音乐或解释。${referenceRule}\n引用映射：${refsText || "无"}\n当前分镜：${stableJson(storyboardFacts(row, desc))}\n同场连续性：${stableJson(siblings)}\n父剧本仅用于一致性校验：${stableJson({ content: episode.content, structured: episode.structured })}${blockingPromptText ? `\n空间走位（确定性输入，直接采用不得重新解释）：${blockingPromptText}` : ""}`;
   } else if (target.kind === "image_flow") {
     const row = db
       .select()
