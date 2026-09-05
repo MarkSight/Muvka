@@ -59,7 +59,8 @@ export async function fetchWithOutboundPolicy(
     purpose: OutboundPurpose;
     init?: RequestInit;
     signal?: AbortSignal;
-    timeoutMs?: number;
+    /** Pass null when the caller's signal already owns the request deadline. */
+    timeoutMs?: number | null;
     maxRedirects?: number;
     fetchImpl?: typeof fetch;
     lookupFn?: LookupFn;
@@ -68,8 +69,14 @@ export async function fetchWithOutboundPolicy(
 ): Promise<Response> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const maxRedirects = options.maxRedirects ?? 3;
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? 30_000);
-  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const timeout =
+    options.timeoutMs === null ? null : AbortSignal.timeout(options.timeoutMs ?? 30_000);
+  const callerSignal = options.signal ?? options.init?.signal;
+  const signal = callerSignal
+    ? timeout
+      ? AbortSignal.any([callerSignal, timeout])
+      : callerSignal
+    : timeout;
   let current = raw;
 
   for (let redirect = 0; redirect <= maxRedirects; redirect++) {
@@ -97,7 +104,13 @@ export async function fetchWithOutboundPolicy(
 
 export const providerPolicyFetch: typeof fetch = async (input, init) => {
   const url = input instanceof Request ? input.url : String(input);
-  return fetchWithOutboundPolicy(url, { purpose: "provider", init });
+  return fetchWithOutboundPolicy(url, {
+    purpose: "provider",
+    init,
+    // AI SDK model calls pass the LLM execution deadline through init.signal.
+    // Do not replace that 300s policy with outbound policy's 30s default.
+    ...(init?.signal ? { timeoutMs: null } : {}),
+  });
 };
 
 async function fetchPinnedAddress(
