@@ -59,6 +59,19 @@ export async function checkConnection(
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
       return ping(`${baseUrl}/system_stats`);
     }
+    case "generic_tts": {
+      // Self-hosted TTS servers (vLLM-Omni and similar) speak the same
+      // OpenAI-compatible surface as text models, so /v1/models is a real,
+      // audio-free reachability probe rather than the "configured" guess
+      // below — this is what the deployed Qwen3-TTS builtin actually is.
+      // Unlike openai_compatible, this transport's baseUrl input excludes
+      // /v1 (endpoints.submitPath carries it: "/v1/audio/speech").
+      if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
+      const headers = config.inputValues.apiKey
+        ? { Authorization: `Bearer ${config.inputValues.apiKey}` }
+        : undefined;
+      return ping(`${baseUrl}/v1/models`, headers);
+    }
     case "anthropic":
       return config.inputValues.apiKey
         ? { ...base, state: "unknown", detail: "key configured" }
