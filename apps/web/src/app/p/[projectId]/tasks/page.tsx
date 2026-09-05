@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { useSelection } from "@/lib/client/selection";
+import { taskDescription } from "@/lib/client/taskDescription";
 import {
   formatTaskStreamItem,
   isTaskUnfinished,
@@ -123,7 +124,7 @@ export default function TasksPage() {
                     {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
                   </td>
                   <td className="px-3 py-2 text-zinc-200">
-                    {task.description}
+                    {taskDescription(t, task)}
                     {task.failureReason && (
                       <span className="block text-red-400">{task.failureReason}</span>
                     )}

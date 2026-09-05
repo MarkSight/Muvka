@@ -335,7 +335,10 @@ function queueStoryboardStage(
       relatedObject: { kind: "storyboard", id: storyboard.id },
       model,
       description: `Generate clip ${metadata.clipId} first frame`,
-      payload: { ...imageMetadata },
+      payload: {
+        desc: { key: "promo_first_frame", params: { clip: metadata.clipId } },
+        ...imageMetadata,
+      },
       maxRetries: 0,
     });
     if (!result.reused) {
@@ -399,7 +402,11 @@ function queueVideoStage(
     relatedObject: { kind: "video_track", id: trackId },
     model,
     description: `Generate clip ${metadata.clipId} video`,
-    payload: { ...videoMetadata, ...binding },
+    payload: {
+      desc: { key: "promo_video", params: { clip: metadata.clipId } },
+      ...videoMetadata,
+      ...binding,
+    },
     maxRetries: 0,
   });
   if (!result.reused) {
@@ -479,6 +486,7 @@ function queueCompositeStage(
     relatedObject: { kind: "video_track", id: trackId },
     description: `Composite deliverable video for clip ${metadata.clipId}`,
     payload: {
+      desc: { key: "promo_composite", params: { clip: metadata.clipId } },
       ...compositeMetadata,
       segments: [{ path: materializeForProvider(source.filePath), kind: "cg" }],
       overlays: [],
@@ -534,6 +542,7 @@ function queueDeliveryGateStage(
     relatedObject: { kind: "video_track", id: trackId },
     description: `Check delivery quality for clip ${metadata.clipId}`,
     payload: {
+      desc: { key: "promo_gate", params: { clip: metadata.clipId } },
       ...gateMetadata,
       candidateId,
       promoPurpose:

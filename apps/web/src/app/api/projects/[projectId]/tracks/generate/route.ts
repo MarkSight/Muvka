@@ -110,7 +110,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       relatedObject: { kind: "video_track", id: row.id },
       model: parsed.data.model ?? row.model ?? defaultModel,
       description: `Generate video for track #${row.order + 1}`,
-      payload: workflowBinding,
+      payload: {
+        desc: { key: "track_video", params: { order: row.order + 1 } },
+        ...workflowBinding,
+      },
     });
     if (!result.reused) {
       transitionTrackGeneration(

@@ -48,6 +48,9 @@ export function enqueueStoryBibleGenerationResult(
     relatedObject: { kind: "novel", id: novel.id },
     model: defaultModelRefForKind(db, projectId, "text"),
     description: `Generate story bible: ${novel.title}`,
+    payload: {
+      desc: { key: "story_bible", params: { title: novel.title } },
+    },
   });
   if (!result.reused) markStoryBibleQueued(db, projectId, novel.id);
   return result;
@@ -75,7 +78,14 @@ export function enqueueChapterOutlineGenerationResult(
     relatedObject: { kind: "novel", id: novel.id },
     model: defaultModelRefForKind(db, projectId, "text"),
     description: `${novel.append ? "Extend" : "Generate"} chapter outline: ${novel.title}`,
-    payload: { append: novel.append, count: novel.count },
+    payload: {
+      append: novel.append,
+      count: novel.count,
+      desc: {
+        key: novel.append ? "chapter_outline_extend" : "chapter_outline",
+        params: { title: novel.title },
+      },
+    },
     maxRetries: 0,
   });
 }
@@ -103,6 +113,10 @@ export function enqueueChapterWritingResult(
     model: defaultModelRefForKind(db, projectId, "text"),
     description: `Write chapter ${chapter.index + 1}: ${chapter.title}`,
     payload: {
+      desc: {
+        key: "chapter_writing",
+        params: { index: chapter.index + 1, title: chapter.title },
+      },
       chain: chapter.chain,
       ...(chapter.novelId ? { novelId: chapter.novelId } : {}),
       ...(chapter.instruction ? { instruction: chapter.instruction } : {}),

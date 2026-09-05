@@ -498,6 +498,7 @@ export function enqueueObjectPromptGeneration(
     description: `Generate ${input.target.kind} prompt`,
     maxRetries: 0,
     payload: {
+      desc: { key: `prompt_${input.target.kind}` },
       ...metadata,
       mode: input.mode,
       expectedPromptFingerprint: expected,

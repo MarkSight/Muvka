@@ -2,6 +2,7 @@
 
 import { StateChip } from "@/components/StateChip";
 import { computeRecap, readLastSeenAt, writeLastSeenAt } from "@/lib/client/queueResumeRecap";
+import { taskDescription } from "@/lib/client/taskDescription";
 import { useTaskQueue } from "@/lib/client/taskQueueStore";
 import { useI18n } from "@/lib/i18n/provider";
 import Link from "next/link";
@@ -111,7 +112,7 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
             >
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-medium text-zinc-200">
-                  {task.description ||
+                  {taskDescription(t, task) ||
                     (t as Record<string, string>)[`taskType_${task.type}`] ||
                     task.type}
                 </span>

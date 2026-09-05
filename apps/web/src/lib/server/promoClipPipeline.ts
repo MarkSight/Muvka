@@ -293,6 +293,7 @@ export function createPromoClipTask(
     model: input.model ?? null,
     description: input.description ?? `Game promo clip ${input.clipId} · ${input.stage}`,
     payload: {
+      desc: { key: `promo_stage_${input.stage}`, params: { clip: input.clipId } },
       pipeline: "game_promo_clip",
       clipId: input.clipId,
       stage: input.stage,

@@ -4,6 +4,7 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { api } from "@/lib/api";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
+import { taskDescription } from "@/lib/client/taskDescription";
 import { isTaskUnfinished } from "@/lib/client/taskStreamPreview";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
@@ -1267,7 +1268,7 @@ function PromoProjectTasks({
                     {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
                   </td>
                   <td className="px-3 py-2 text-zinc-200">
-                    {task.description}
+                    {taskDescription(t, task)}
                     {task.failureReason && (
                       <span className="block text-red-400">{task.failureReason}</span>
                     )}

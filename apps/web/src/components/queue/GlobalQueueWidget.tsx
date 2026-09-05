@@ -10,6 +10,7 @@ import {
 import { api } from "@/lib/api";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { useSelection } from "@/lib/client/selection";
+import { taskDescription } from "@/lib/client/taskDescription";
 import { type TaskQueueFilter, useTaskQueue } from "@/lib/client/taskQueueStore";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -235,7 +236,7 @@ export function GlobalQueueWidget({ projectId }: GlobalQueueWidgetProps) {
                         type="checkbox"
                         checked={selected.has(task.id)}
                         onChange={() => toggle(task.id)}
-                        aria-label={`${t.queueRetry}: ${task.description || task.type}`}
+                        aria-label={`${t.queueRetry}: ${taskDescription(t, task) || task.type}`}
                       />
                       {t.queueRetry}
                     </label>

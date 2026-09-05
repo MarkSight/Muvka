@@ -1606,7 +1606,14 @@ async function runChapterWriting(
           relatedObject: { kind: "chapter", id: nextChapter.id },
           model: defaultModelRefForKind(db, task.projectId, "text"),
           description: `Write chapter ${nextChapter.index + 1}: ${nextChapter.title}`,
-          payload: { chain: true, novelId: chapter.novelId },
+          payload: {
+            desc: {
+              key: "chapter_writing",
+              params: { index: nextChapter.index + 1, title: nextChapter.title },
+            },
+            chain: true,
+            novelId: chapter.novelId,
+          },
         });
       }
     }

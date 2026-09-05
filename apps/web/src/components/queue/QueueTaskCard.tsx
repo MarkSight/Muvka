@@ -2,6 +2,7 @@
 
 import { StateChip } from "@/components/StateChip";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
+import { taskDescription } from "@/lib/client/taskDescription";
 import type { TaskRow } from "@/lib/client/taskQueueStore";
 import { taskStreamKey } from "@/lib/client/taskStreamKey";
 import { useI18n } from "@/lib/i18n/provider";
@@ -124,7 +125,7 @@ export function QueueTaskCard({
           <img
             src={task.thumbnailPath ?? undefined}
             alt={
-              task.description ||
+              taskDescription(t, task) ||
               (t as Record<string, string>)[`taskType_${task.type}`] ||
               task.type
             }
@@ -143,7 +144,7 @@ export function QueueTaskCard({
           </span>
           <StateChip state={task.state} error={task.failureReason} showSpinner />
         </div>
-        <p className="line-clamp-2 text-sm text-zinc-200">{task.description}</p>
+        <p className="line-clamp-2 text-sm text-zinc-200">{taskDescription(t, task)}</p>
         {task.failureReason && (
           <p className="line-clamp-2 text-xs text-red-400">{task.failureReason}</p>
         )}

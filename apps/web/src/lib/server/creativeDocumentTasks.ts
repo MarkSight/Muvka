@@ -78,6 +78,15 @@ export class CreativeDocumentTaskError extends Error {
   }
 }
 
+/**
+ * Locale-neutral description handle resolved by the client dictionary
+ * (`taskDesc_${key}`); the plain `description` stays the English baseline.
+ */
+interface TaskDescriptionSpec {
+  key: string;
+  params?: Record<string, string | number>;
+}
+
 interface ResolvedCreativeDocumentTarget {
   target: CreativeDocumentTarget;
   episodeId?: string;
@@ -86,6 +95,37 @@ interface ResolvedCreativeDocumentTarget {
   skill: string;
   task: string;
   description: string;
+  desc?: TaskDescriptionSpec;
+}
+
+/** Old rows predate payload.desc: rebuild it from the target when params survive. */
+function legacyDescForTarget(
+  target: CreativeDocumentTarget,
+  episodeNumber: number | undefined,
+  payload: Record<string, unknown>,
+): TaskDescriptionSpec | undefined {
+  switch (target) {
+    case "clip_plan":
+      return typeof payload.count === "number"
+        ? { key: "clip_plan_append", params: { count: payload.count } }
+        : undefined;
+    case "shooting_plan":
+    case "storyboard_table":
+    case "derived_assets":
+    case "episode_script": {
+      const key =
+        target === "shooting_plan"
+          ? "director_plan"
+          : target === "storyboard_table"
+            ? "storyboard"
+            : target;
+      return typeof episodeNumber === "number"
+        ? { key, params: { episode: episodeNumber } }
+        : undefined;
+    }
+    default:
+      return { key: target };
+  }
 }
 
 export function enqueueCreativeDocumentGeneration(
@@ -128,6 +168,7 @@ export function enqueueCreativeDocumentGeneration(
     model: defaultModelRefForKind(db, projectId, "text"),
     description: resolved.description,
     payload: {
+      ...(resolved.desc ? { desc: resolved.desc } : {}),
       target: resolved.target,
       skill: resolved.skill,
       task: resolved.task,
@@ -184,6 +225,7 @@ export function enqueueClipPlanGeneration(
     model: defaultModelRefForKind(db, projectId, "text"),
     description: `Append ${input.count} clip plan entries`,
     payload: {
+      desc: { key: "clip_plan_append", params: { count: input.count } },
       target: "clip_plan",
       skill: "promo-clip-plan",
       task: [
@@ -315,6 +357,7 @@ function resolveCreativeDocumentTarget(
       skill: workflowSkillFor(db, projectId, "skeleton"),
       task: "生成当前项目的故事骨架。目标工作区为空，只执行首次生成并保存。",
       description: "Generate story skeleton",
+      desc: { key: "skeleton" },
     };
   }
   if (input.target === "strategy") {
@@ -324,6 +367,7 @@ function resolveCreativeDocumentTarget(
       skill: workflowSkillFor(db, projectId, "strategy"),
       task: "生成当前项目的改编策略。目标工作区为空，只执行首次生成并保存。",
       description: "Generate adaptation strategy",
+      desc: { key: "strategy" },
     };
   }
   if (input.target === "clip_plan") {
@@ -333,6 +377,7 @@ function resolveCreativeDocumentTarget(
       skill: "promo-clip-plan",
       task: "追加生成片段配方，只能向 clip_plan 工作区追加 ClipBrief rows，不得覆盖已有行。最多读取项目状态三次，随后立即写入 rows。",
       description: "Append clip plan entries",
+      desc: { key: "clip_plan_append" },
     };
   }
   if (input.target === "episode_script") {
@@ -362,6 +407,7 @@ function resolveCreativeDocumentTarget(
       skill: workflowSkillFor(db, projectId, "episode_script"),
       task: `生成并保存 EP${episodeNumber} 分集剧本。只生成这一集，不修改已有剧本。`,
       description: `Generate EP${episodeNumber} episode script`,
+      desc: { key: "episode_script", params: { episode: episodeNumber } },
     };
   }
 
@@ -383,6 +429,7 @@ function resolveCreativeDocumentTarget(
       skill: workflowSkillFor(db, projectId, "shooting_plan"),
       task: `为 EP${episode.episode} 生成并保存导演计划。只处理 scriptEpisodeId=${episode.id}。`,
       description: `Generate EP${episode.episode} director plan`,
+      desc: { key: "director_plan", params: { episode: episode.episode } },
     };
   }
   if (input.target === "derived_assets") {
@@ -400,6 +447,7 @@ function resolveCreativeDocumentTarget(
         `若预划清单为空或明确声明无需衍生，不要写入任何内容，直接返回"${DERIVED_ASSETS_NONE_DECLARATION}"。`,
       ].join(""),
       description: `Analyze EP${episode.episode} derived assets`,
+      desc: { key: "derived_assets", params: { episode: episode.episode } },
     };
   }
   return {
@@ -410,11 +458,29 @@ function resolveCreativeDocumentTarget(
     skill: workflowSkillFor(db, projectId, "storyboard_table"),
     task: `为 EP${episode.episode} 生成并保存完整分镜表。只处理 scriptEpisodeId=${episode.id}。`,
     description: `Generate EP${episode.episode} storyboard`,
+    desc: { key: "storyboard", params: { episode: episode.episode } },
   };
 }
 
 function resolvedTargetFromTask(task: TaskRow): ResolvedCreativeDocumentTarget {
   const target = CreativeDocumentTarget.safeParse(task.payload?.target);
+  // Retry/resume paths rebuild the resolved target from the persisted row; the
+  // stored desc handle rides in the payload exactly as it was created.
+  const desc = (() => {
+    const raw = task.payload?.desc;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const spec = raw as { key?: unknown; params?: unknown };
+      if (typeof spec.key === "string") {
+        return {
+          key: spec.key,
+          ...(spec.params && typeof spec.params === "object"
+            ? { params: spec.params as Record<string, string | number> }
+            : {}),
+        };
+      }
+    }
+    return undefined;
+  })();
   const skill = typeof task.payload?.skill === "string" ? task.payload.skill : "";
   const taskText = typeof task.payload?.task === "string" ? task.payload.task : "";
   const episodeId =
@@ -432,6 +498,13 @@ function resolvedTargetFromTask(task: TaskRow): ResolvedCreativeDocumentTarget {
     skill,
     task: taskText,
     description: task.description,
+    desc:
+      desc ??
+      legacyDescForTarget(
+        target.data,
+        episodeNumber,
+        task.payload && typeof task.payload === "object" ? task.payload : {},
+      ),
   };
 }
 
