@@ -278,14 +278,15 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
     };
   }
 
+  const useNativeTools = qwenNativeToolsEnabled();
   const providerOptions = {
     ...(input.providerOptions ?? {}),
     openaiCompatible: {
       ...(input.providerOptions?.openaiCompatible ?? {}),
       chat_template_kwargs: { enable_thinking: false },
+      ...(useNativeTools ? { parallel_tool_calls: false } : {}),
     },
   } satisfies NonNullable<LlmCallInput["providerOptions"]>;
-  const useNativeTools = qwenNativeToolsEnabled();
 
   // Passing the full context limit as max_tokens leaves no room for the
   // prompt. Omit the field for oversized caller budgets so vLLM computes the

@@ -90,6 +90,9 @@ describe("Qwen OpenAI-compatible compatibility", () => {
 
       expect(options.toolChoice).toBeUndefined();
       expect(options.instructions).not.toContain("Qwen compatibility contract");
+      expect(options.providerOptions?.openaiCompatible).toMatchObject({
+        parallel_tool_calls: false,
+      });
     } finally {
       vi.unstubAllEnvs();
     }
