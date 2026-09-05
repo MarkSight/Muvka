@@ -68,3 +68,36 @@ export const STRATEGY_EMBEDDED_NOTE =
 export function strategyFallback(skeletonExists: boolean): { value: null; note: string } | null {
   return skeletonExists ? { value: null, note: STRATEGY_EMBEDDED_NOTE } : null;
 }
+
+/**
+ * `read_project_state kind=tasks` used to return a project's ENTIRE task
+ * history, unfiltered — every generation ever run, each row carrying its own
+ * `payload` blob. That's unbounded: it grows for the life of the project and
+ * never shrinks. On a real project with 66 accumulated tasks this produced a
+ * single ~207KB tool result, and because the agent re-read it twice in the
+ * same turn (polling for progress) that one tool result pair alone made up
+ * ~415KB of a ~429KB, 181K-prompt-token model call — the dominant cost by
+ * far, not the system prompt or any skill's injected instructions.
+ *
+ * The agent needs complete visibility into anything still in flight
+ * (pending/running), but only recent history for anything already finished —
+ * older terminal rows are unopenable by the agent's next action either way.
+ * Trim to that instead of dumping the project's entire lifetime.
+ */
+export interface TaskRowForContextCap {
+  state: string;
+  createdAt: number;
+}
+
+/** How many most-recent finished (non-active) tasks stay visible past the active set. */
+export const TASK_CONTEXT_RECENT_TERMINAL_CAP = 20;
+
+export function capTaskRowsForAgentContext<T extends TaskRowForContextCap>(rows: T[]): T[] {
+  const isActive = (row: T) => row.state === "pending" || row.state === "running";
+  const active = rows.filter(isActive);
+  const recentTerminal = rows
+    .filter((row) => !isActive(row))
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, TASK_CONTEXT_RECENT_TERMINAL_CAP);
+  return [...active, ...recentTerminal].sort((a, b) => a.createdAt - b.createdAt);
+}

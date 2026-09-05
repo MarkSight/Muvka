@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   type EpisodeSummaryInput,
   STRATEGY_EMBEDDED_NOTE,
+  TASK_CONTEXT_RECENT_TERMINAL_CAP,
+  type TaskRowForContextCap,
+  capTaskRowsForAgentContext,
   strategyFallback,
   summarizeEpisodeRows,
 } from "./projectStateContract.js";
@@ -43,6 +46,54 @@ describe("summarizeEpisodeRows", () => {
   it("never leaks the raw content blob into the summary", () => {
     const [s] = summarizeEpisodeRows([row({ content: "huge body" })]);
     expect(s).not.toHaveProperty("content");
+  });
+});
+
+describe("capTaskRowsForAgentContext", () => {
+  function task(over: Partial<TaskRowForContextCap> & { id: string }): TaskRowForContextCap & {
+    id: string;
+  } {
+    return { state: "succeeded", createdAt: 0, ...over };
+  }
+
+  it("keeps every row when total is within the cap (no behavior change for normal projects)", () => {
+    const rows = [
+      task({ id: "a", state: "succeeded", createdAt: 1 }),
+      task({ id: "b", state: "pending", createdAt: 2 }),
+      task({ id: "c", state: "failed", createdAt: 3 }),
+    ];
+    expect(capTaskRowsForAgentContext(rows)).toEqual(rows);
+  });
+
+  it("always keeps every pending/running task regardless of age", () => {
+    const oldActive = task({ id: "old-active", state: "running", createdAt: 0 });
+    const manyOldTerminal = Array.from({ length: TASK_CONTEXT_RECENT_TERMINAL_CAP + 10 }, (_, i) =>
+      task({ id: `terminal-${i}`, state: "succeeded", createdAt: 1000 + i }),
+    );
+    const result = capTaskRowsForAgentContext([oldActive, ...manyOldTerminal]);
+    expect(result.some((r) => r.id === "old-active")).toBe(true);
+  });
+
+  it("drops terminal tasks beyond the recent cap, keeping the most recently created ones", () => {
+    const manyOldTerminal = Array.from({ length: TASK_CONTEXT_RECENT_TERMINAL_CAP + 10 }, (_, i) =>
+      task({ id: `terminal-${i}`, state: "succeeded", createdAt: i }),
+    );
+    const result = capTaskRowsForAgentContext(manyOldTerminal);
+    expect(result).toHaveLength(TASK_CONTEXT_RECENT_TERMINAL_CAP);
+    // the oldest ones (lowest createdAt) are the ones dropped
+    expect(result.some((r) => r.id === "terminal-0")).toBe(false);
+    expect(result.some((r) => r.id === `terminal-${TASK_CONTEXT_RECENT_TERMINAL_CAP + 9}`)).toBe(
+      true,
+    );
+  });
+
+  it("returns rows sorted by createdAt ascending", () => {
+    const rows = [
+      task({ id: "c", state: "pending", createdAt: 3 }),
+      task({ id: "a", state: "succeeded", createdAt: 1 }),
+      task({ id: "b", state: "running", createdAt: 2 }),
+    ];
+    expect(capTaskRowsForAgentContext(rows).map((r) => r.id)).toEqual(["a", "b", "c"]);
   });
 });
 

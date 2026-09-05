@@ -157,7 +157,11 @@ import {
   upsertChapterEventsInStoryOrder,
 } from "./novelOrdering";
 import { enqueueChapterWritingResult } from "./novelTasks";
-import { strategyFallback, summarizeEpisodeRows } from "./projectStateContract";
+import {
+  capTaskRowsForAgentContext,
+  strategyFallback,
+  summarizeEpisodeRows,
+} from "./projectStateContract";
 import { appendClipPlanRows, parseClipPlanRows } from "./promoClipPlan";
 import { autoEnqueueObjectPrompt, enqueueObjectPromptGeneration } from "./promptGeneration";
 import { buildProjectAgentTurnContext } from "./promptInjectionPolicy";
@@ -738,7 +742,10 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             .where(eq(creativeMemory.projectId, projectId))
             .all();
         case "tasks":
-          return taskCenter.list(projectId);
+          // Full unfiltered history would grow for the project's entire life
+          // (see capTaskRowsForAgentContext) — cap it to what the agent can
+          // still act on: everything in flight + recent finished history.
+          return capTaskRowsForAgentContext(taskCenter.list(projectId));
         default:
           return { error: `Unknown state kind: ${kind}` };
       }
