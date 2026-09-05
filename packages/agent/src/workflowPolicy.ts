@@ -414,7 +414,7 @@ export function assertSkillInvocable(route: WorkflowRoute, skill: Skill): SkillI
 
   const metadata = explicitSkillWorkflowMetadata(skill);
   if (!metadata) return { ok: true, metadata: inferSkillWorkflowMetadata(skill) };
-  if (!stageAllowed(metadata, route.stage)) {
+  if (!stageAllowed(metadata, route.stage, route.surface)) {
     return skillError(skill, "wrong_stage");
   }
   const roles = metadata.roles ?? (metadata.role ? [metadata.role] : undefined);
@@ -554,10 +554,16 @@ function roleNeedsTextModel(text: string): boolean {
   return /生成|写|规划|审校|检查|改编|提取/.test(text);
 }
 
-function stageAllowed(metadata: SkillWorkflowMetadata, stage: WorkflowStageId): boolean {
+function stageAllowed(
+  metadata: SkillWorkflowMetadata,
+  stage: WorkflowStageId,
+  surface?: WorkflowSurface,
+): boolean {
   const stages = metadata.stages ?? (metadata.stage ? [metadata.stage] : undefined);
   if (!stages?.length) return true;
-  return stages.includes("all") || stages.includes(stage);
+  if (stages.includes("all") || stages.includes(stage)) return true;
+  // Scenario nodes keep their own IDs while shared skills still declare the stable legacy surface.
+  return stage.startsWith("scn:") && surface !== undefined && SURFACE_STAGE[surface] === stages[0];
 }
 
 function explicitSkillWorkflowMetadata(skill: Skill): SkillWorkflowMetadata | undefined {
@@ -575,7 +581,7 @@ function skillVisibleForRoute(route: WorkflowRoute, skill: Skill): boolean {
     return false;
   }
   const metadata = explicitSkillWorkflowMetadata(skill) ?? inferSkillWorkflowMetadata(skill);
-  if (!stageAllowed(metadata, route.stage)) return false;
+  if (!stageAllowed(metadata, route.stage, route.surface)) return false;
   const roles = metadata.roles ?? (metadata.role ? [metadata.role] : undefined);
   if (roles?.length && !roles.includes(route.role)) return false;
   return true;

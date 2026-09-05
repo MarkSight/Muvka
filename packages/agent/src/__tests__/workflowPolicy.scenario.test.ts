@@ -1,6 +1,6 @@
 import type { ScenarioWorkflowModel } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
-import { resolveWorkflowIntent } from "../workflowPolicy.js";
+import { assertSkillInvocable, resolveWorkflowIntent } from "../workflowPolicy.js";
 
 /**
  * Video course scenario model for testing scenario-aware routing.
@@ -115,6 +115,31 @@ const AD_SERIES_MODEL: ScenarioWorkflowModel = {
 };
 
 describe("resolveWorkflowIntent with scenarioModel", () => {
+  it("allows a shared production skill at a production scenario node", () => {
+    const route = {
+      stage: "scn:production_plan",
+      surface: "production",
+      role: "executor",
+      allowedTaskTypes: ["creative_document_generation"],
+      missingPrerequisites: [],
+      completionContract: "state_write",
+      taskCreatableByAgent: false,
+      evidence: [],
+    } as Parameters<typeof assertSkillInvocable>[0];
+    const skill = {
+      name: "director-plan",
+      description: "Plan production",
+      execution: "inject",
+      instructions: "Plan production.",
+      markartland: { stage: "production", role: "executor", skillKind: "executor" },
+      allowedTools: ["write_project_state"],
+      enabled: true,
+      version: 1,
+    } as Parameters<typeof assertSkillInvocable>[1];
+
+    expect(assertSkillInvocable(route, skill)).toMatchObject({ ok: true });
+  });
+
   describe("task type routing via capabilityBindings", () => {
     it("routes creative_document_generation to lesson_plan node in video_course", () => {
       const route = resolveWorkflowIntent({
