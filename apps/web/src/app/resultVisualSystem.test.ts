@@ -130,7 +130,9 @@ describe("script and production generated results", () => {
 
 describe("asset and canvas generated results", () => {
   it("marks asset cards and enlarged previews by semantic role", () => {
-    expect(assetsPage).toContain("panel result-surface result-structured flex items-stretch");
+    expect(assetsPage).toContain(
+      "panel result-surface result-structured flex min-w-0 items-stretch",
+    );
     expect(assetCardProcessing).toContain('className="result-content text-xs"');
     expect(assetsPage).toContain("panel result-surface result-structured relative z-10");
   });

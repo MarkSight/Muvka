@@ -1017,10 +1017,10 @@ function AssetCard({
     : 0;
 
   return (
-    <div className="panel result-surface result-structured flex items-stretch gap-3 p-3">
+    <div className="panel result-surface result-structured flex min-w-0 items-stretch gap-3 overflow-hidden p-3">
       {media.kind !== "audio" && (
         <div
-          className="asset-preview-rail min-h-16 max-w-[42%] shrink-0 self-stretch"
+          className="asset-preview-rail min-h-16 max-w-[42%] shrink-0 self-stretch overflow-hidden"
           style={assetPreviewFrameStyle()}
         >
           <MediaPreview
