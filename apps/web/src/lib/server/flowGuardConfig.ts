@@ -81,6 +81,7 @@ export const flowGuardRules: FlowGuardRule[] = [
 ];
 
 export type ProjectFlowGuardOptions = {
+  projectType?: string | null;
   genre?: string | null;
   artStyle?: string | null;
 };
@@ -92,6 +93,7 @@ export function createProjectFlowGuard(db: MarkArtLandDb, options: ProjectFlowGu
 }
 
 export interface FlowGuardSkillCandidates {
+  projectType?: string | null;
   genreSkills: string[];
   styleSkills: string[];
 }
@@ -115,7 +117,7 @@ export function resolveFlowGuardSkillCandidates(
     const styleRoute = safeRoute(db, "style_pack", { artStyle: options.artStyle });
     if (styleRoute) styleSkills.push(styleRoute);
   }
-  return { genreSkills, styleSkills };
+  return { projectType: options.projectType, genreSkills, styleSkills };
 }
 
 function safeRoute(
@@ -134,12 +136,18 @@ function safeRoute(
 }
 
 export function buildFlowGuardRules(candidates: FlowGuardSkillCandidates): FlowGuardRule[] {
-  const { genreSkills, styleSkills } = candidates;
+  const { projectType, genreSkills, styleSkills } = candidates;
   return flowGuardRules.map((rule) => {
     if (rule.id === "agent.story_skeleton" && genreSkills.length > 0) {
+      const skillName = projectType === "ad_series" ? "ad-campaign-blueprint" : "story-skeleton";
       return {
         ...rule,
-        requireSkillGroups: [["story-skeleton"], genreSkills],
+        requireAnySkill: [skillName],
+        requireSkillGroups: [[skillName], genreSkills],
+        instruction:
+          projectType === "ad_series"
+            ? `This task must call invoke_skill with skill_name="${skillName}" before saving or summarizing the campaign blueprint.`
+            : rule.instruction,
       };
     }
     if (rule.id === "agent.director_plan" && styleSkills.length > 0) {

@@ -90,6 +90,19 @@ describe("FlowGuard prompt prerequisite config", () => {
     expect(director?.rejectSkillPatterns?.[0]?.allowed).toContain("style-realpeople-modern-city");
   });
 
+  it("routes ad-series skeleton work through the campaign blueprint skill", () => {
+    const rules = buildFlowGuardRules({
+      projectType: "ad_series",
+      genreSkills: ["genre-comedy-humor"],
+      styleSkills: [],
+    });
+    const skeleton = rules.find((rule) => rule.id === "agent.story_skeleton");
+
+    expect(skeleton?.requireAnySkill).toEqual(["ad-campaign-blueprint"]);
+    expect(skeleton?.requireSkillGroups).toContainEqual(["ad-campaign-blueprint"]);
+    expect(skeleton?.instruction).toContain('skill_name="ad-campaign-blueprint"');
+  });
+
   it("passes a character asset prompt only when style skill, character section, and image profile are present", () => {
     const db = makeDb();
     const resolved = resolveObjectPrompt(db, "prj_1", { kind: "asset", id: "ast_character" });

@@ -2364,6 +2364,7 @@ function createProjectAgentSession(
     keepRecent: agentSettings.keepRecent,
     maxToolRounds: agentSettings.maxToolRounds,
     flowGuard: createProjectFlowGuard(db, {
+      projectType: projectRow?.projectType,
       genre: projectRow?.genre,
       artStyle: projectRow?.artStyle,
     }),
