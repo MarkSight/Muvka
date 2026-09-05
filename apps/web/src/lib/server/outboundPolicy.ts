@@ -95,9 +95,26 @@ export async function fetchWithOutboundPolicy(
   throw new OutboundPolicyError("redirect_limit");
 }
 
+export function providerRequestTimeoutMs(raw: string): number | undefined {
+  const parsed = new URL(raw);
+  const localProvider =
+    parsed.hostname === "127.0.0.1" ||
+    parsed.hostname === "localhost" ||
+    parsed.hostname === "[::1]";
+  const timeoutMs = localProvider
+    ? Number(process.env.MARKARTLAND_LOCAL_PROVIDER_TIMEOUT_MS ?? 300_000)
+    : undefined;
+  return timeoutMs && Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : undefined;
+}
+
 export const providerPolicyFetch: typeof fetch = async (input, init) => {
   const url = input instanceof Request ? input.url : String(input);
-  return fetchWithOutboundPolicy(url, { purpose: "provider", init });
+  const timeoutMs = providerRequestTimeoutMs(url);
+  return fetchWithOutboundPolicy(url, {
+    purpose: "provider",
+    init,
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+  });
 };
 
 async function fetchPinnedAddress(

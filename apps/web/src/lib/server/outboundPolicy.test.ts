@@ -3,6 +3,7 @@ import {
   type OutboundPolicyError,
   assertSafeOutboundUrl,
   fetchWithOutboundPolicy,
+  providerRequestTimeoutMs,
   resolveSafeOutboundTarget,
 } from "./outboundPolicy";
 
@@ -59,5 +60,12 @@ describe("outbound URL policy", () => {
         { address: "127.0.0.1", family: 4 },
       ]),
     ).rejects.toMatchObject({ code: "url_forbidden" });
+  });
+
+  it("gives local provider calls the long-running model request window", async () => {
+    expect(providerRequestTimeoutMs("http://127.0.0.1:8000/v1/chat/completions")).toBe(300_000);
+    expect(
+      providerRequestTimeoutMs("https://api.example.test/v1/chat/completions"),
+    ).toBeUndefined();
   });
 });
