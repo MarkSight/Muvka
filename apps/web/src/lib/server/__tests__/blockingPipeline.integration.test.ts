@@ -104,11 +104,10 @@ const populatedBlocking = {
 };
 
 /**
- * D-019 baseline lock. This is the exact pre-feature `source` template for
- * the storyboard branch of `resolveObjectPrompt` — captured verbatim from the
- * `promptGeneration.ts` edit that introduced blocking (the line replaced by
- * this task's implementation), not reverse-engineered from today's output.
- * A `blocking = {}` row must still produce exactly this shape.
+ * D-019 baseline lock. This is the exact no-reference `source` template for
+ * the storyboard branch of `resolveObjectPrompt`. The no-reference guard is
+ * part of the current prompt contract, so a `blocking = {}` row must still
+ * produce exactly this shape while remaining free of a blocking node.
  */
 function preBlockingFeatureSource(args: {
   refsText: string;
@@ -116,7 +115,11 @@ function preBlockingFeatureSource(args: {
   siblingsJson: string;
   episodeJson: string;
 }): string {
-  return `只生成当前分镜的图片提示词，不得加入父剧本或其他镜头中当前行没有的事件。不得输出对白、字幕、水印、音乐或解释。关联对象必须在引用前缀和正文使用相同的 @图N 标记，正文不得用名称替代标记；脚本里出现引用映射中的角色名（含其基础身份名）时，一律改用对应 @图N。\n引用映射：${args.refsText}\n当前分镜：${args.storyboardFactsJson}\n同场连续性：${args.siblingsJson}\n父剧本仅用于一致性校验：${args.episodeJson}`;
+  const referenceRule =
+    args.refsText === "无"
+      ? "当前分镜没有引用映射；禁止输出任何 @图N 标记，也不要虚构或猜测引用对象。"
+      : "关联对象必须在引用前缀和正文使用相同的 @图N 标记，正文不得用名称替代标记；脚本里出现引用映射中的角色名（含其基础身份名）时，一律改用对应 @图N。";
+  return `只生成当前分镜的图片提示词，不得加入父剧本或其他镜头中当前行没有的事件。不得输出对白、字幕、水印、音乐或解释。${referenceRule}\n引用映射：${args.refsText}\n当前分镜：${args.storyboardFactsJson}\n同场连续性：${args.siblingsJson}\n父剧本仅用于一致性校验：${args.episodeJson}`;
 }
 
 describe("blocking pipeline integration (E03-F01-001, no mocked boundary between projection and dependency closure)", () => {
