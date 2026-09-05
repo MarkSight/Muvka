@@ -283,7 +283,11 @@ export class AgentSession {
     this.keepRecent = opts.keepRecent ?? 8;
     this.archiveChunk = opts.archiveChunk;
     this.maxToolRounds = opts.maxToolRounds ?? 24;
-    this.llmTimeoutMs = opts.llmTimeoutMs ?? 300_000;
+    // A hard ceiling, not the primary guard — see createTurnTimeout's idle
+    // window for the timeout that actually fires under normal slow-provider
+    // conditions. Kept generous so it only catches truly pathological calls
+    // (e.g. a stream stuck emitting deltas forever).
+    this.llmTimeoutMs = opts.llmTimeoutMs ?? 1_800_000;
     this.flowGuard = opts.flowGuard;
     this.scenarioModel = opts.scenarioModel;
     this.onEvent = opts.onEvent;
@@ -890,12 +894,14 @@ export class AgentSession {
         emitDeltas && this.llm.stream
           ? this.llm.stream(input, {
               onTextDelta: (text) => {
+                timeout.kick();
                 if (active) {
                   onTextDelta?.(text);
                   this.emit({ type: "assistant_delta", text });
                 }
               },
               onReasoningDelta: (text) => {
+                timeout.kick();
                 if (active) this.emit({ type: "reasoning_delta", text });
               },
             })
@@ -1028,15 +1034,22 @@ export class AgentSession {
         scope: "isolated-skill",
         call: async (input) => {
           assertBudget(policy, budget);
-          const response = await Promise.race([
-            this.llm.call({
-              ...input,
-              activeSkill,
-              abortSignal: timeout.signal,
-              purpose: "isolated_skill",
-            }),
-            timeout.promise,
-          ]);
+          const callInput = {
+            ...input,
+            activeSkill,
+            abortSignal: timeout.signal,
+            purpose: "isolated_skill" as const,
+          };
+          // Isolated skills don't surface deltas to the visible transcript,
+          // but streaming still proves the request is alive — without it, a
+          // slow-but-healthy generation only has the hard ceiling to rely on.
+          const providerCall = this.llm.stream
+            ? this.llm.stream(callInput, {
+                onTextDelta: () => timeout.kick(),
+                onReasoningDelta: () => timeout.kick(),
+              })
+            : this.llm.call(callInput);
+          const response = await Promise.race([providerCall, timeout.promise]);
           budget.calls += 1;
           budget.outputTokens += response.usage.completionTokens;
           if (budget.outputTokens > policy.maxTotalOutputTokens) {
@@ -1409,40 +1422,69 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
+/** Idle window before a streaming call with no new output is considered stuck. */
+const LLM_IDLE_TIMEOUT_MS = 30_000;
+
+/**
+ * `ms` is a hard ceiling that always applies, regardless of activity — it
+ * exists to bound truly pathological calls (a stream stuck emitting deltas
+ * forever, or a non-streaming provider that hangs). The real timeout under
+ * normal conditions is the idle window: call `kick()` on every streamed
+ * delta to prove the request is still making progress, and as long as output
+ * keeps arriving within `LLM_IDLE_TIMEOUT_MS` of the last one, only the hard
+ * ceiling can still fire. A caller that never streams (never calls `kick`)
+ * relies solely on the hard ceiling, matching the previous fixed-timeout
+ * behavior.
+ */
 function createTurnTimeout(ms: number, upstream?: AbortSignal) {
   const controller = new AbortController();
 
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let hardTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let onAbort: (() => void) | null = null;
+  let settled = false;
+  let rejectFn: ((reason?: unknown) => void) | null = null;
+
+  const abort = (reason?: unknown) => {
+    if (settled) return;
+    settled = true;
+    if (hardTimer) clearTimeout(hardTimer);
+    if (idleTimer) clearTimeout(idleTimer);
+    controller.abort(reason);
+    rejectFn?.(
+      reason instanceof Error
+        ? reason
+        : new DOMException("The agent turn was aborted", "AbortError"),
+    );
+  };
+
   const promise = new Promise<never>((_, reject) => {
-    const abort = (reason?: unknown) => {
-      controller.abort(reason);
-      reject(
-        reason instanceof Error
-          ? reason
-          : new DOMException("The agent turn was aborted", "AbortError"),
-      );
-    };
+    rejectFn = reject;
+  });
 
-    if (upstream?.aborted) {
-      abort(upstream.reason);
-      return;
-    }
-
+  if (upstream?.aborted) {
+    abort(upstream.reason);
+  } else {
     onAbort = () => abort(upstream?.reason);
     upstream?.addEventListener("abort", onAbort, { once: true });
-    timer = setTimeout(() => {
-      const error = new Error(`LLM request timed out after ${ms}ms`);
-      controller.abort(error);
-      reject(error);
+    hardTimer = setTimeout(() => {
+      abort(new Error(`LLM request timed out after ${ms}ms`));
     }, ms);
-  });
+  }
 
   return {
     signal: controller.signal,
     promise,
+    kick() {
+      if (settled) return;
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        abort(new Error(`LLM stream idle for ${LLM_IDLE_TIMEOUT_MS}ms with no output activity`));
+      }, LLM_IDLE_TIMEOUT_MS);
+    },
     dispose() {
-      if (timer) clearTimeout(timer);
+      if (hardTimer) clearTimeout(hardTimer);
+      if (idleTimer) clearTimeout(idleTimer);
       if (onAbort) upstream?.removeEventListener("abort", onAbort);
     },
   };
