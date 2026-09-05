@@ -975,6 +975,71 @@ export interface ComfyInjectValues {
   seed?: number;
 }
 
+function isMissingWorkflowInput(value: unknown): boolean {
+  return value === undefined || value === null || value === "";
+}
+
+/**
+ * H3 API exports from some ComfyUI versions omit widget values that are
+ * required by the server-side node schema. Restore only deterministic H3
+ * defaults before queueing; user-supplied prompts, frames, dimensions and
+ * duration remain owned by the normal injection path.
+ */
+function fillH3WidgetDefaults(graph: ComfyGraph, mapping: ComfyWorkflowMapping): void {
+  if (!mapping.h3Task) return;
+
+  for (const node of Object.values(graph)) {
+    const inputs = node.inputs;
+    if (node.class_type === "CLIPLoader" && isMissingWorkflowInput(inputs.type)) {
+      const clipName = typeof inputs.clip_name === "string" ? inputs.clip_name : "";
+      inputs.type = /minimax_h3/i.test(clipName) ? "minimax" : "stable_diffusion";
+    }
+    if (node.class_type === "UNETLoader" && isMissingWorkflowInput(inputs.weight_dtype)) {
+      inputs.weight_dtype = "default";
+    }
+    if (node.class_type === "KSamplerSelect" && isMissingWorkflowInput(inputs.sampler_name)) {
+      inputs.sampler_name = "res_multistep";
+    }
+    if (node.class_type === "BasicScheduler") {
+      if (isMissingWorkflowInput(inputs.scheduler)) inputs.scheduler = "simple";
+      if (isMissingWorkflowInput(inputs.denoise)) inputs.denoise = 1;
+    }
+    if (node.class_type === "CreateVideo" && isMissingWorkflowInput(inputs.fps)) {
+      inputs.fps = mapping.fps ?? 24;
+    }
+  }
+
+  const primitiveClasses = new Set(["PrimitiveBoolean", "PrimitiveFloat", "PrimitiveInt"]);
+  for (const node of Object.values(graph)) {
+    if (node.class_type !== "ComfySwitchNode") continue;
+    const branchIds = ["on_false", "on_true"]
+      .map((key) => linkTarget(node.inputs[key]))
+      .filter((id): id is string => Boolean(id));
+    const sourceValue = branchIds
+      .map((id) => graph[id]?.inputs.value)
+      .find((value) => !isMissingWorkflowInput(value));
+    if (sourceValue === undefined) continue;
+    for (const id of branchIds) {
+      const branch = graph[id];
+      if (
+        branch &&
+        primitiveClasses.has(branch.class_type) &&
+        isMissingWorkflowInput(branch.inputs.value)
+      ) {
+        branch.inputs.value = sourceValue;
+      }
+    }
+  }
+
+  for (const node of Object.values(graph)) {
+    if (!primitiveClasses.has(node.class_type) || !isMissingWorkflowInput(node.inputs.value)) {
+      continue;
+    }
+    node.inputs.value =
+      node.class_type === "PrimitiveBoolean" ? false : node.class_type === "PrimitiveFloat" ? 1 : 1;
+  }
+}
+
 /**
  * Produce a submit-ready graph clone with the engine's values injected at the
  * detected points. Images must already be uploaded (names, not paths).
@@ -985,6 +1050,7 @@ export function applyWorkflowInputs(
   values: ComfyInjectValues,
 ): ComfyGraph {
   const clone = structuredClone(graph);
+  fillH3WidgetDefaults(clone, mapping);
   if (values.prompt && mapping.promptPath) setByPath(clone, mapping.promptPath, values.prompt);
   if (values.negativePrompt && mapping.negativePromptPath) {
     setByPath(clone, mapping.negativePromptPath, values.negativePrompt);

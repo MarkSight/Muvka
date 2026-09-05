@@ -890,6 +890,44 @@ describe("MiniMax H3 — injecting into an omni-reference graph", () => {
     expect(submitted["8"]).toBeUndefined();
     expect(submitted["7"]).toBeUndefined();
   });
+
+  it("repairs omitted H3 widget defaults before queueing", () => {
+    const sparse = structuredClone(h3Fl2VGraph);
+    const clip = sparse["1"];
+    if (!clip) throw new Error("fixture_clip_missing");
+    delete clip.inputs.type;
+    sparse["14"] = {
+      class_type: "UNETLoader",
+      inputs: { unet_name: "minimax_h3_fl2va_pruned_int8_convrot.safetensors" },
+    };
+    sparse["15"] = { class_type: "KSamplerSelect", inputs: {} };
+    sparse["16"] = {
+      class_type: "BasicScheduler",
+      inputs: { model: ["14", 0], steps: ["20", 0] },
+    };
+    sparse["17"] = { class_type: "PrimitiveInt", inputs: {} };
+    sparse["18"] = { class_type: "PrimitiveInt", inputs: { value: 6 } };
+    sparse["19"] = { class_type: "PrimitiveBoolean", inputs: { value: false } };
+    sparse["20"] = {
+      class_type: "ComfySwitchNode",
+      inputs: { on_false: ["17", 0], on_true: ["18", 0], switch: ["19", 0] },
+    };
+    sparse["8"]!.inputs.model = ["14", 0];
+    sparse["9"]!.inputs.sampler = ["15", 0];
+    sparse["9"]!.inputs.sigmas = ["16", 0];
+    sparse["12"]!.inputs = { images: ["10", 0], audio: ["11", 0] };
+
+    const submitted = applyWorkflowInputs(sparse, analyzeComfyWorkflow(sparse), {
+      durationSec: 5,
+    });
+    expect(submitted["1"]?.inputs.type).toBe("minimax");
+    expect(submitted["14"]?.inputs.weight_dtype).toBe("default");
+    expect(submitted["15"]?.inputs.sampler_name).toBe("res_multistep");
+    expect(submitted["16"]?.inputs.scheduler).toBe("simple");
+    expect(submitted["16"]?.inputs.denoise).toBe(1);
+    expect(submitted["17"]?.inputs.value).toBe(6);
+    expect(submitted["12"]?.inputs.fps).toBe(24);
+  });
 });
 
 describe('regression: MiniMax H3 kind classification follows the actual output node（2026-09-05；analyzeComfyWorkflow forced kind:"video" for ANY graph containing an H3 conditioning node, regardless of what it actually output — mislabeling a still-frame workflow that terminates in SaveImage instead of SaveVideo/CreateVideo）', () => {
