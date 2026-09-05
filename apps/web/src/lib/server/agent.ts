@@ -194,7 +194,7 @@ const sessions = agentSessionGlobal.__malAgentSessions;
 /**
  * Remote clip-script subagents may need more tool turns to inspect the
  * project state and commit one structured result. Keep this floor local to
- * the background clip-script path; other Agent sessions retain the operator's
+ * background clip-plan path; other Agent sessions retain the operator's
  * configured limit.
  */
 const BACKGROUND_PROMO_CLIP_MAX_TOOL_ROUNDS = 48;
@@ -2476,7 +2476,7 @@ export async function runBackgroundAgentSkill(input: {
 }): Promise<string> {
   const { db } = serverContext();
   const maxToolRoundsFloor =
-    input.skill === "promo-clip-script" ? BACKGROUND_PROMO_CLIP_MAX_TOOL_ROUNDS : undefined;
+    input.skill === "promo-clip-plan" ? BACKGROUND_PROMO_CLIP_MAX_TOOL_ROUNDS : undefined;
   const { session } = createProjectAgentSession(
     input.projectId,
     `background-${input.taskId}`,

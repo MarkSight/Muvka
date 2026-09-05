@@ -25,11 +25,11 @@ Use only the canonical runtime calls below. The runtime injects their current JS
 
 ## Execution contract
 
-1. Read the project brief or world bible, the promotion strategy, and the existing `clip_plan` workspace before drafting.
-2. Produce exactly the requested number of independent clip recipes. Keep existing rows unchanged and do not invent references to unavailable assets.
-3. Write the recipes once with:
+1. Read the project brief or world bible, the promotion strategy, and the existing `clip_plan` workspace, using at most one read per state kind.
+2. Produce exactly the requested number of independent clip recipes. Keep existing rows unchanged and do not invent references to unavailable assets. If a state read is empty or unavailable, use the task brief and a minimal valid row; do not read it again.
+3. Write the recipes immediately, once, with:
    `write_project_state({ kind: "script_workspace", action: "upsert", data: { kind: "clip_plan", content, structured: { rows } } })`.
-4. Stop after a successful write. Do not write `script_episode`, `script_episodes`, or any production workspace for this task.
+4. Stop after a successful write. Do not make another read call, do not emit a prose-only answer, and do not write `script_episode`, `script_episodes`, or any production workspace for this task.
 
 ## ClipBrief row contract
 

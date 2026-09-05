@@ -172,6 +172,7 @@ export function enqueueClipPlanGeneration(
         `已有配方标题：${existingRows.map((row) => row.title).join("、") || "无"}。`,
         input.hint ? `用户补充要求：${input.hint}` : "",
         "将结果作为 ClipBrief JSON rows 写入 clip_plan 工作区；重复标题先重试一次，仍重复则加序号改名。",
+        "最多读取项目状态三次；读取后立即调用一次 write_project_state 写入 rows，不要继续循环读取或只输出说明。",
       ]
         .filter(Boolean)
         .join("\n"),
@@ -308,7 +309,7 @@ function resolveCreativeDocumentTarget(
       target: input.target,
       relatedObject: { kind: "clip_plan", id: `${projectId}:clip_plan` },
       skill: "promo-clip-plan",
-      task: "追加生成片段配方，只能向 clip_plan 工作区追加 ClipBrief rows，不得覆盖已有行。",
+      task: "追加生成片段配方，只能向 clip_plan 工作区追加 ClipBrief rows，不得覆盖已有行。最多读取项目状态三次，随后立即写入 rows。",
       description: "追加生成片段配方",
     };
   }
