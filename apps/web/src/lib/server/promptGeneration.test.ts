@@ -1370,6 +1370,28 @@ describe("regression: 视频轨道提示词入队无关键帧预检，成批死�
     expect(resolved.manifest.nodes.some((node) => node.id.startsWith("promo_"))).toBe(false);
   });
 
+  it("动态 ComfyUI 工作流引用按规范模型能力解析提示词方言", () => {
+    const db = makeTrackFixture({
+      model: "comfyui::comfyui-video:cwf_72aa70d78cb04e1b8ebc",
+      firstImagePath: "objects/sb_1.png",
+    });
+    db.insert(providerConfigs)
+      .values({
+        id: "pc_comfyui",
+        providerId: "comfyui",
+        enabled: true,
+        inputValues: { baseUrl: "http://127.0.0.1:8188" },
+        enabledModels: ["comfyui-video:cwf_72aa70d78cb04e1b8ebc"],
+      })
+      .run();
+
+    const resolved = resolveObjectPrompt(db, "prj_1", {
+      kind: "video_track",
+      id: "trk_1",
+    });
+    expect(resolved.manifest.nodes.map((node) => node.id)).toContain("target_profile");
+  });
+
   it("first_frame 模型缺首帧图片时入队被拒绝，不创建注定失败的任务", () => {
     const db = makeTrackFixture({ model: "generic-video::first-frame-default" });
     const center = new TaskCenter(db);

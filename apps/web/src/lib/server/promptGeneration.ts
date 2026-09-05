@@ -1667,7 +1667,14 @@ function resolveModel<K extends "image" | "video">(
       "prompt_target_profile_missing",
       `没有可用的${kind === "image" ? "图片" : "视频"}模型。`,
     );
-  const [providerHint, modelName] = ref.includes("::") ? ref.split("::", 2) : [null, ref];
+  const [providerHint, rawModelName] = ref.includes("::") ? ref.split("::", 2) : [null, ref];
+  // ComfyUI model bindings may include a registered workflow file id
+  // (for example, comfyui-video:cwf_...). The worker resolves that id
+  // separately; prompt authoring needs the canonical builtin capability so it
+  // can select the correct dialect and keyframe contract.
+  const dynamicWorkflow = rawModelName.match(/^(comfyui-(image|video)):.+$/u);
+  const modelName =
+    providerHint === "comfyui" && dynamicWorkflow ? dynamicWorkflow[1] : rawModelName;
   const ownerId = resolveOwnerIdForProject(db, projectId);
   const enabled = new Set(
     enabledProviderConfigsForOwner(db, ownerId).map((entry) => entry.config.providerId),
