@@ -467,6 +467,7 @@ export function enqueueObjectPromptGeneration(
   taskCenter: TaskCenter,
   projectId: string,
   raw: unknown,
+  metadata: Record<string, unknown> = {},
 ) {
   const input = GenerateObjectPromptInputSchema.parse(raw);
   const resolved = resolveObjectPrompt(db, projectId, input.target, input.authoringModel);
@@ -497,6 +498,7 @@ export function enqueueObjectPromptGeneration(
     description: `Generate ${input.target.kind} prompt`,
     maxRetries: 0,
     payload: {
+      ...metadata,
       mode: input.mode,
       expectedPromptFingerprint: expected,
       dependencyFingerprint: resolved.manifest.fingerprint,

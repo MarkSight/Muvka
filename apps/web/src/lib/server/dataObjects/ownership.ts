@@ -283,7 +283,15 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     queryOwner: "packages/tasks/src/center.ts",
     adapters: ["apps/web/src/app/api/projects/[projectId]/tasks"],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [
+      purgeException,
+      {
+        kind: "maintenance",
+        path: "apps/web/src/lib/server/promoBatchOrchestrator.ts",
+        reason:
+          "Promo batch orchestration annotates the completed recipe task with durable lineage before dispatching the next stage.",
+      },
+    ],
     temporaryDirectWriters: [],
   },
   {

@@ -7,6 +7,7 @@ import { repairInvalidDefaultModelBindings } from "./defaultModels";
 import { purgeExpiredLoginAttempts } from "./loginRateLimit";
 import { measured } from "./perf";
 import { publishProjectChanges } from "./projectChangeEvents";
+import { observePromoBatchTaskChange } from "./promoBatchOrchestrator";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
 import { migrateProviderSecrets } from "./secrets";
 import { applyTaskCancellationEffects } from "./taskCancellationEffects";
@@ -57,6 +58,7 @@ export function serverContext(): ServerContext {
     maxConcurrency: 16,
     policy: buildPoolPolicy(db),
     onTaskChange: (event) => {
+      observePromoBatchTaskChange(db, taskCenter, event);
       applyTaskCancellationEffects(db, event.task);
       applyTaskFailureEffects(db, event.task);
       publishProjectChanges({

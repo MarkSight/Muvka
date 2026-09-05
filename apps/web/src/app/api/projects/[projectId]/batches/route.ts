@@ -208,6 +208,7 @@ export async function POST(req: Request, ctx: Params) {
   const batchParams = {
     ...inputValue.params,
     mode: inputValue.mode,
+    ...(inputValue.generateCount === undefined ? {} : { count: inputValue.generateCount }),
     ...(inputValue.episodeIds ? { episodeIds: inputValue.episodeIds } : {}),
     ...(inputValue.generateCount === undefined ? {} : { generateCount: inputValue.generateCount }),
     ...(frozenRecipe ? { recipe: frozenRecipe } : {}),
@@ -225,7 +226,10 @@ export async function POST(req: Request, ctx: Params) {
     if (generateCount === undefined) {
       return NextResponse.json({ error: "invalid_input" }, { status: 400 });
     }
-    enqueueClipPlanGeneration(db, taskCenter, projectId, { count: generateCount });
+    enqueueClipPlanGeneration(db, taskCenter, projectId, {
+      count: generateCount,
+      batchId: created.value.id,
+    });
   }
 
   return NextResponse.json({ batchId: created.value.id }, { status: 201 });
