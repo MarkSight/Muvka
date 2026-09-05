@@ -382,6 +382,8 @@ export class AgentSession {
       turnId?: string;
       /** Continue the paused turn after its exact approved tool call completed. */
       resumeAfterApproval?: boolean;
+      /** Allow the host task runner to activate a host-routed skill. */
+      hostRoutedSkill?: boolean;
     } = {},
   ): Promise<string> {
     const resumeAfterApproval = opts.resumeAfterApproval === true;
@@ -441,7 +443,9 @@ export class AgentSession {
     let activeAssistantText = "";
     let pausedForApproval = false;
     try {
-      if (!resumeAfterApproval) await this.activateUserInvokedSkill(userText);
+      if (!resumeAfterApproval) {
+        await this.activateUserInvokedSkill(userText, opts.hostRoutedSkill === true);
+      }
       lastValidLength = this.messages.length;
 
       let finalText = "";
@@ -950,7 +954,7 @@ export class AgentSession {
     this.pendingInjections = [];
   }
 
-  private async activateUserInvokedSkill(userText: string): Promise<void> {
+  private async activateUserInvokedSkill(userText: string, hostRoutedSkill = false): Promise<void> {
     const request = parseUserSkillInvocation(userText);
     if (!request) return;
 
@@ -959,7 +963,7 @@ export class AgentSession {
 
     if (this.turnWorkflowRoute) {
       const policy = assertSkillInvocable(this.turnWorkflowRoute, skill);
-      if (!policy.ok) {
+      if (!policy.ok && !(hostRoutedSkill && policy.error.code === "model_invocation_disabled")) {
         this.messages.push({
           role: "user",
           content: `Explicit skill invocation rejected by workflow policy: ${JSON.stringify(policy.error)}`,

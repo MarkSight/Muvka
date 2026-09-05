@@ -2245,6 +2245,42 @@ describe("AgentSession", () => {
     expect(events).toContainEqual({ type: "skill_started", skillName: "direct-skill" });
   });
 
+  it("allows the host task runner to activate a host-routed skill", async () => {
+    const skill: Skill = {
+      name: "host-routed-skill",
+      description: "Run from a deterministic host task",
+      execution: "subagent",
+      instructions: "HOST ROUTED INSTRUCTIONS",
+      markartland: { stage: "script", roles: ["executor"], skillKind: "executor" },
+      allowedTools: ["write_project_state"],
+      disableModelInvocation: true,
+      enabled: true,
+      version: 1,
+    };
+    const llm = new FakeLlm([
+      { text: "host subagent done", toolCalls: [], usage: noUsage },
+      { text: "host task done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+    });
+
+    await expect(
+      session.send("/host-routed-skill build this", { hostRoutedSkill: true }),
+    ).resolves.toBe("host task done");
+    expect(
+      llm.calls[1]?.messages.some((m) =>
+        agentMessageText(m.content).includes("host subagent done"),
+      ),
+    ).toBe(true);
+  });
+
   it("does not directly invoke skills that opt out of user invocation", async () => {
     const skill: Skill = {
       name: "private-skill",

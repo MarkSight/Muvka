@@ -2464,6 +2464,7 @@ export async function runBackgroundAgentSkill(input: {
   );
   return session.send(`/${input.skill} ${input.task}`, {
     signal: input.signal,
+    hostRoutedSkill: true,
     context: buildProjectAgentTurnContext(db, input.projectId, {
       stage: input.episodeId ? "production" : "script",
       activeTab: input.skill,
