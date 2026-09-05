@@ -82,6 +82,8 @@ export interface SessionOptions {
   maxToolRounds?: number;
   /** Upper bound for one provider request so a hung local model cannot hold the session forever. */
   llmTimeoutMs?: number;
+  /** Idle window for a streaming provider request before it is considered stuck. */
+  llmIdleTimeoutMs?: number;
   /** Optional configurable pre-send guard that can rewrite or block malformed task routing. */
   flowGuard?: FlowGuardHook;
   onEvent?: (event: SessionEvent) => void;
@@ -235,6 +237,7 @@ export class AgentSession {
   private readonly archiveChunk?: (markdown: string) => Promise<string>;
   private readonly maxToolRounds: number;
   private readonly llmTimeoutMs: number;
+  private readonly llmIdleTimeoutMs: number;
   private readonly approval?: ToolContext["approval"];
   private currentTurnId: string | null = null;
   private readonly flowGuard?: FlowGuardHook;
@@ -288,6 +291,7 @@ export class AgentSession {
     // conditions. Kept generous so it only catches truly pathological calls
     // (e.g. a stream stuck emitting deltas forever).
     this.llmTimeoutMs = opts.llmTimeoutMs ?? 1_800_000;
+    this.llmIdleTimeoutMs = opts.llmIdleTimeoutMs ?? DEFAULT_LLM_IDLE_TIMEOUT_MS;
     this.flowGuard = opts.flowGuard;
     this.scenarioModel = opts.scenarioModel;
     this.onEvent = opts.onEvent;
@@ -867,7 +871,7 @@ export class AgentSession {
   ) {
     const nonSystem = this.messages.filter((m) => m.role !== "system");
     const messages = this.turnContext ? [this.turnContext, ...nonSystem] : nonSystem;
-    const timeout = createTurnTimeout(this.llmTimeoutMs, signal);
+    const timeout = createTurnTimeout(this.llmTimeoutMs, signal, this.llmIdleTimeoutMs);
     const policy = DEFAULT_LLM_POLICIES[purpose];
     if (purpose === "agent_turn" && this.turnBudget) {
       // The call-count budget must never undercut the round cap — each round is
@@ -1012,7 +1016,7 @@ export class AgentSession {
     invocationStack: string[] = [],
     activeSkill?: Skill,
   ): Promise<string> {
-    const timeout = createTurnTimeout(this.llmTimeoutMs, this.turnSignal);
+    const timeout = createTurnTimeout(this.llmTimeoutMs, this.turnSignal, this.llmIdleTimeoutMs);
     const budget: LlmExecutionBudget = { calls: 0, repairCalls: 0, outputTokens: 0 };
     // Align the call-count ceiling with the round cap (+ headroom for the final
     // no-tools call). A static maxCalls (8) smaller than maxToolRounds (24) made
@@ -1430,7 +1434,7 @@ function throwIfAborted(signal?: AbortSignal): void {
 }
 
 /** Idle window before a streaming call with no new output is considered stuck. */
-const LLM_IDLE_TIMEOUT_MS = 30_000;
+const DEFAULT_LLM_IDLE_TIMEOUT_MS = 30_000;
 
 /**
  * `ms` is a hard ceiling that always applies, regardless of activity — it
@@ -1438,12 +1442,16 @@ const LLM_IDLE_TIMEOUT_MS = 30_000;
  * forever, or a non-streaming provider that hangs). The real timeout under
  * normal conditions is the idle window: call `kick()` on every streamed
  * delta to prove the request is still making progress, and as long as output
- * keeps arriving within `LLM_IDLE_TIMEOUT_MS` of the last one, only the hard
+ * keeps arriving within the configured idle window of the last one, only the hard
  * ceiling can still fire. A caller that never streams (never calls `kick`)
  * relies solely on the hard ceiling, matching the previous fixed-timeout
  * behavior.
  */
-function createTurnTimeout(ms: number, upstream?: AbortSignal) {
+function createTurnTimeout(
+  ms: number,
+  upstream?: AbortSignal,
+  idleTimeoutMs = DEFAULT_LLM_IDLE_TIMEOUT_MS,
+) {
   const controller = new AbortController();
 
   let hardTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1486,8 +1494,8 @@ function createTurnTimeout(ms: number, upstream?: AbortSignal) {
       if (settled) return;
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
-        abort(new Error(`LLM stream idle for ${LLM_IDLE_TIMEOUT_MS}ms with no output activity`));
-      }, LLM_IDLE_TIMEOUT_MS);
+        abort(new Error(`LLM stream idle for ${idleTimeoutMs}ms with no output activity`));
+      }, idleTimeoutMs);
     },
     dispose() {
       if (hardTimer) clearTimeout(hardTimer);

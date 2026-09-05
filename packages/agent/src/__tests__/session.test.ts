@@ -3284,6 +3284,51 @@ describe("AgentSession", () => {
     }
   });
 
+  it("uses the configured idle window for slow remote streaming calls", async () => {
+    vi.useFakeTimers();
+    try {
+      class SlowRemoteLlm implements LlmClient {
+        async call(): Promise<LlmResponse> {
+          throw new Error("expected the session to stream, not call");
+        }
+        stream(
+          _input: LlmCallInput,
+          handlers: { onTextDelta?: (text: string) => void },
+        ): Promise<LlmResponse> {
+          return new Promise((resolve) => {
+            let tick = 0;
+            const next = () => {
+              tick += 1;
+              handlers.onTextDelta?.(`chunk${tick} `);
+              if (tick < 2) {
+                setTimeout(next, 40_000);
+              } else {
+                resolve({ text: "chunk1 chunk2 ", toolCalls: [], usage: noUsage });
+              }
+            };
+            setTimeout(next, 40_000);
+          });
+        }
+      }
+      const session = new AgentSession({
+        sessionId: "s1",
+        projectId: "p1",
+        prompt: makePrompt(),
+        llm: new SlowRemoteLlm(),
+        tools: makeRegistry(),
+        skills: fakeSkills([]),
+        state: fakeState(),
+        llmIdleTimeoutMs: 60_000,
+      });
+
+      const turn = session.send("hello");
+      await vi.advanceTimersByTimeAsync(40_000 * 2 + 1_000);
+      await expect(turn).resolves.toBe("chunk1 chunk2 ");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("times out a stream that goes idle mid-generation", async () => {
     vi.useFakeTimers();
     try {

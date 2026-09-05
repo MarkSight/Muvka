@@ -2370,6 +2370,9 @@ function createProjectAgentSession(
     compressionThreshold: agentSettings.compressionThreshold,
     keepRecent: agentSettings.keepRecent,
     maxToolRounds: agentSettings.maxToolRounds,
+    // Some remote providers pause between streamed reasoning chunks. Keep the
+    // hard request ceiling while allowing a longer activity gap for this app.
+    llmIdleTimeoutMs: 120_000,
     flowGuard: createProjectFlowGuard(db, {
       projectType: projectRow?.projectType,
       genre: projectRow?.genre,
