@@ -892,6 +892,30 @@ describe("MiniMax H3 — injecting into an omni-reference graph", () => {
   });
 });
 
+describe('regression: MiniMax H3 kind classification follows the actual output node（2026-09-05；analyzeComfyWorkflow forced kind:"video" for ANY graph containing an H3 conditioning node, regardless of what it actually output — mislabeling a still-frame workflow that terminates in SaveImage instead of SaveVideo/CreateVideo）', () => {
+  it("classifies a first-frame-only H3 graph (SaveImage, no video output) as image", () => {
+    const firstFrameOnly: ComfyGraph = structuredClone(h3Fl2VGraph);
+    delete firstFrameOnly["11"];
+    delete firstFrameOnly["12"];
+    delete firstFrameOnly["13"];
+    firstFrameOnly["14"] = {
+      class_type: "SaveImage",
+      inputs: { images: ["10", 0], filename_prefix: "H3-frame" },
+    };
+    const mapping = analyzeComfyWorkflow(firstFrameOnly);
+    expect(mapping.kind).toBe("image");
+    expect(mapping.outputNodeId).toBe("14");
+  });
+
+  it("still classifies the standard fl2va graph (ends in SaveVideo) as video", () => {
+    expect(analyzeComfyWorkflow(h3Fl2VGraph).kind).toBe("video");
+  });
+
+  it("still classifies the standard ref2va graph (ends in SaveVideo) as video", () => {
+    expect(analyzeComfyWorkflow(h3Ref2VGraph).kind).toBe("video");
+  });
+});
+
 describe("MiniMax H3 — keyframe (fl2va) graphs", () => {
   const mapping = analyzeComfyWorkflow(h3Fl2VGraph);
 
