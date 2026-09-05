@@ -212,8 +212,8 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
             <ConnectionDots projectId={params.projectId} />
           </aside>
           <main className="min-w-0 flex-1 overflow-y-auto p-6">
-            <ResumeRecapBanner projectId={params.projectId} />
             <ContinueBanner projectId={params.projectId} entryStageId={scenario.entryStageId} />
+            <ResumeRecapBanner projectId={params.projectId} />
             {todoOpen && (
               <WorkflowTodoPanel projectId={params.projectId} onClose={() => setTodoOpen(false)} />
             )}

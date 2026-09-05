@@ -211,6 +211,28 @@ describe("workflow guide server contracts", () => {
     });
   });
 
+  it("labels todo samples with readable names instead of raw ids", () => {
+    const db = fixture();
+    const result = computeWorkflowTodo(db, PROJECT_ID);
+    const byKind = (kind: string) => result.kinds.find((item) => item.kind === kind)!;
+
+    expect(byKind("chapter_events_missing").sample[0]).toMatchObject({
+      id: "chapter-1",
+      label: "#2 Need chapter 1",
+    });
+    expect(byKind("script_episode_storyboards_missing").sample[0]).toMatchObject({
+      label: "EP3 · Need episode 2",
+    });
+    expect(byKind("storyboard_image_missing").sample[0]).toMatchObject({
+      id: "storyboard-missing-image",
+      label: "EP1 · 0-1",
+    });
+    expect(byKind("video_track_candidate_missing").sample[0]).toMatchObject({
+      id: "track-missing",
+      label: "#1",
+    });
+  });
+
   it("searches existing project columns, groups by kind, and caps each group at twenty", () => {
     const db = fixture();
     expect(searchWorkflowObjects(db, PROJECT_ID, "N")).toEqual([]);

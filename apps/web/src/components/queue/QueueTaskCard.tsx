@@ -1,7 +1,9 @@
 "use client";
 
 import { StateChip } from "@/components/StateChip";
+import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import type { TaskRow } from "@/lib/client/taskQueueStore";
+import { taskStreamKey } from "@/lib/client/taskStreamKey";
 import { useI18n } from "@/lib/i18n/provider";
 import type { TaskType } from "@markartland/shared";
 import {
@@ -14,7 +16,7 @@ import {
   Sparkles,
   Video,
 } from "lucide-react";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 export type QueueTask = TaskRow & {
   thumbnailPath?: string | null;
@@ -97,6 +99,7 @@ export function QueueTaskCard({
   const { t } = useI18n();
   const [now, setNow] = useState(() => Date.now());
   const [failedThumbnailPath, setFailedThumbnailPath] = useState<string | null>(null);
+  const stream = useGenerationStream(taskStreamKey(task));
 
   useEffect(() => {
     if (task.startTime === null || task.endTime !== null) return;
@@ -138,6 +141,9 @@ export function QueueTaskCard({
         {task.failureReason && (
           <p className="line-clamp-2 text-xs text-red-400">{task.failureReason}</p>
         )}
+        {stream && isStreaming(stream) && stream.text.length > 0 && (
+          <StreamingTail text={stream.text} />
+        )}
         {duration !== null && <p className="text-xs text-zinc-500">{duration}</p>}
       </div>
 
@@ -176,5 +182,29 @@ export function QueueTaskCard({
         )}
       </div>
     </article>
+  );
+}
+
+/**
+ * Read-only tail of a task's live generation stream: fixed to 3 lines and
+ * auto-scrolled to the bottom so it always shows the most recent output,
+ * without growing the card's width or height as more text arrives.
+ */
+function StreamingTail({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: text intentionally triggers the re-scroll without being read.
+  useEffect(() => {
+    const el = ref.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [text]);
+
+  return (
+    <div
+      ref={ref}
+      className="h-[3.6em] overflow-y-auto whitespace-pre-wrap break-words rounded border border-edge bg-panel/60 px-2 py-1 font-mono text-[11px] leading-[1.2em] text-zinc-400"
+    >
+      {text}
+    </div>
   );
 }

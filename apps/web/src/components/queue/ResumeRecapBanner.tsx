@@ -33,6 +33,7 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const { tasks } = useTaskQueue(projectId);
   const [seen, setSeen] = useState<{ projectId: string; lastSeenAt: number | null } | null>(null);
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     const stored = readLastSeenAt(projectId);
@@ -57,7 +58,14 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
     const now = Date.now();
     writeLastSeenAt(projectId, now);
     setSeen({ projectId, lastSeenAt: now });
+    setExpanded(false);
   };
+
+  // Collapsed by default when there is more than one item, so the banner
+  // shows just the most recent completion instead of pushing content down.
+  const hasMultiple = recap.items.length > 1;
+  const visibleItems = expanded || !hasMultiple ? recap.items : recap.items.slice(0, 1);
+  const hiddenCount = recap.items.length - visibleItems.length;
 
   return (
     <aside
@@ -80,7 +88,7 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
       </div>
 
       <ul className="mt-2 space-y-1.5">
-        {recap.items.map((task) => (
+        {visibleItems.map((task) => (
           <li key={task.id}>
             <Link
               href={resolveTaskHref(projectId, task.relatedObject)}
@@ -101,7 +109,19 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
         ))}
       </ul>
 
-      {recap.overflow > 0 && (
+      {hasMultiple && (
+        <button
+          type="button"
+          className="mt-1.5 text-xs text-accent hover:underline"
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded
+            ? t.resumeRecapCollapse
+            : interpolate(t.resumeRecapExpand, { count: hiddenCount })}
+        </button>
+      )}
+
+      {expanded && recap.overflow > 0 && (
         <p className="mt-2 text-xs text-zinc-400">
           {interpolate(t.resumeRecapOverflow, { count: recap.overflow })}
         </p>

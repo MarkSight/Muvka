@@ -89,7 +89,7 @@ export function WorkflowTodoPanel({
                       router.push(sample.route.replace("/p/:projectId/", `/p/${projectId}/`))
                     }
                   >
-                    <span className="truncate">{sample.id}</span>
+                    <span className="truncate">{sample.label ?? sample.id}</span>
                     <ArrowRight className="h-3 w-3 shrink-0" />
                   </button>
                 ))}

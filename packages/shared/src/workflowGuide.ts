@@ -78,6 +78,8 @@ export const WORKFLOW_TODO_SAMPLE_LIMIT = 20 as const;
 export const WorkflowTodoSampleSchema = z.object({
   id: WorkflowObjectIdSchema,
   route: z.string().trim().min(1).max(500),
+  /** Human-readable label (e.g. "EP3", "#2 Chapter title"); falls back to `id` when absent. */
+  label: z.string().trim().min(1).max(200).optional(),
 });
 export type WorkflowTodoSample = z.infer<typeof WorkflowTodoSampleSchema>;
 

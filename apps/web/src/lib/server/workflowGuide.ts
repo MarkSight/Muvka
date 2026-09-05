@@ -78,8 +78,21 @@ function routeFor(stageId: string, objectId: string, objectKind: string): string
   return `/p/:projectId/${stageId}?${params.toString()}`;
 }
 
-function sample(id: string, stageId: string, objectKind: string): { id: string; route: string } {
-  return { id, route: routeFor(stageId, id, objectKind) };
+function sample(
+  id: string,
+  stageId: string,
+  objectKind: string,
+  label?: string,
+): { id: string; route: string; label?: string } {
+  return { id, route: routeFor(stageId, id, objectKind), ...(label ? { label } : {}) };
+}
+
+function chapterLabel(row: { index: number; title: string }): string {
+  return row.title ? `#${row.index + 1} ${row.title}` : `#${row.index + 1}`;
+}
+
+function episodeLabel(row: { episode: number; name: string }): string {
+  return row.name ? `EP${row.episode} · ${row.name}` : `EP${row.episode}`;
 }
 
 function todoItem(
@@ -103,7 +116,7 @@ export function computeWorkflowTodo(
   trackModeByEpisode: Record<string, WorkflowTrackMode> = {},
 ): WorkflowTodoResult {
   const projectChapters = db
-    .select({ id: chapters.id })
+    .select({ id: chapters.id, index: chapters.index, title: chapters.title })
     .from(chapters)
     .where(eq(chapters.projectId, projectId))
     .all();
@@ -115,19 +128,23 @@ export function computeWorkflowTodo(
   const eventChapterIds = new Set(events.map((row) => row.chapterId));
   const missingEvents = projectChapters
     .filter((row) => !eventChapterIds.has(row.id))
-    .map((row) => sample(row.id, "novel", "chapter"));
+    .map((row) => sample(row.id, "novel", "chapter", chapterLabel(row)));
 
   const episodes = db
-    .select({ id: scriptEpisodes.id })
+    .select({ id: scriptEpisodes.id, episode: scriptEpisodes.episode, name: scriptEpisodes.name })
     .from(scriptEpisodes)
     .where(eq(scriptEpisodes.projectId, projectId))
     .all();
+  const episodeById = new Map(episodes.map((row) => [row.id, row]));
   const storyboardRows = db
     .select({
       id: storyboards.id,
       scriptEpisodeId: storyboards.scriptEpisodeId,
       imagePath: storyboards.imagePath,
       generationState: storyboards.generationState,
+      episode: storyboards.episode,
+      sceneNo: storyboards.sceneNo,
+      order: storyboards.order,
     })
     .from(storyboards)
     .where(eq(storyboards.projectId, projectId))
@@ -137,7 +154,7 @@ export function computeWorkflowTodo(
   );
   const missingStoryboards = episodes
     .filter((row) => !storyboardEpisodeIds.has(row.id))
-    .map((row) => sample(row.id, "script", "script_episode"));
+    .map((row) => sample(row.id, "script", "script_episode", episodeLabel(row)));
   const fastEpisodeIds = new Set(
     episodes.filter((row) => trackModeByEpisode[row.id] === "fast").map((row) => row.id),
   );
@@ -148,26 +165,46 @@ export function computeWorkflowTodo(
 
   const missingImages = storyboardRows
     .filter((row) => !row.imagePath && row.generationState !== "processing")
-    .map((row) => sample(row.id, "production", "storyboard"));
+    .map((row) =>
+      sample(
+        row.id,
+        "production",
+        "storyboard",
+        `EP${row.episode} · ${row.sceneNo}-${row.order + 1}`,
+      ),
+    );
   const failedStoryboards = storyboardRows
     .filter((row) => row.generationState === "failed")
-    .map((row) => sample(row.id, "production", "storyboard"));
+    .map((row) =>
+      sample(
+        row.id,
+        "production",
+        "storyboard",
+        `EP${row.episode} · ${row.sceneNo}-${row.order + 1}`,
+      ),
+    );
 
   const tracks = db
     .select({
       id: videoTracks.id,
       selectedCandidateId: videoTracks.selectedCandidateId,
       state: videoTracks.state,
+      scriptEpisodeId: videoTracks.scriptEpisodeId,
+      order: videoTracks.order,
     })
     .from(videoTracks)
     .where(eq(videoTracks.projectId, projectId))
     .all();
+  const trackLabel = (row: { scriptEpisodeId: string | null; order: number }): string => {
+    const episode = row.scriptEpisodeId ? episodeById.get(row.scriptEpisodeId) : undefined;
+    return episode ? `EP${episode.episode} · #${row.order + 1}` : `#${row.order + 1}`;
+  };
   const missingCandidates = tracks
     .filter((row) => !row.selectedCandidateId)
-    .map((row) => sample(row.id, "production", "video_track"));
+    .map((row) => sample(row.id, "production", "video_track", trackLabel(row)));
   const failedTracks = tracks
     .filter((row) => row.state === "failed")
-    .map((row) => sample(row.id, "production", "video_track"));
+    .map((row) => sample(row.id, "production", "video_track", trackLabel(row)));
 
   const kinds: WorkflowTodoItem[] = [
     todoItem("chapter_events_missing", missingEvents),
@@ -184,7 +221,7 @@ export function computeWorkflowTodo(
     todoItem(
       "script_episodes_missing",
       projectChapters.length > 0 && episodes.length === 0
-        ? projectChapters.map((row) => sample(row.id, "script", "chapter"))
+        ? projectChapters.map((row) => sample(row.id, "script", "chapter", chapterLabel(row)))
         : [],
     ),
   ];

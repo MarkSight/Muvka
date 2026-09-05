@@ -1341,6 +1341,41 @@ function EventsSheet({
   const [message, setMessage] = useState<string | null>(null);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [editedCoreEvent, setEditedCoreEvent] = useState("");
+  // Tracks opt-outs rather than opt-ins so newly extracted pending events
+  // default to selected without needing to sync ids into state on load.
+  const [deselectedIds, setDeselectedIds] = useState<Set<string>>(new Set());
+  const [confirmingAll, setConfirmingAll] = useState(false);
+
+  const pendingIds = events
+    .filter((event) => event.confirmState === "pending")
+    .map((event) => event.id);
+  const selectedPendingIds = pendingIds.filter((id) => !deselectedIds.has(id));
+  const allPendingSelected =
+    pendingIds.length > 0 && selectedPendingIds.length === pendingIds.length;
+
+  function toggleEventSelected(eventId: string) {
+    setDeselectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(eventId)) next.delete(eventId);
+      else next.add(eventId);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    setDeselectedIds(allPendingSelected ? new Set(pendingIds) : new Set());
+  }
+
+  async function confirmSelectedEvents() {
+    if (selectedPendingIds.length === 0) return;
+    setConfirmingAll(true);
+    try {
+      await Promise.all(selectedPendingIds.map((eventId) => updateEvent(eventId, "confirm")));
+      setDeselectedIds(new Set());
+    } finally {
+      setConfirmingAll(false);
+    }
+  }
 
   async function updateEvent(
     eventId: string,
@@ -1396,16 +1431,37 @@ function EventsSheet({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-end">
-        <button type="button" className="btn" onClick={() => void sendConfirmedEventsToScript()}>
-          {t.sendToScript}
-        </button>
+      <div className="flex items-center justify-between gap-3">
+        {pendingIds.length > 0 ? (
+          <label className="flex items-center gap-2 text-xs text-zinc-400">
+            <input type="checkbox" checked={allPendingSelected} onChange={toggleSelectAll} />
+            <span>
+              {t.eventSelectAll} ({selectedPendingIds.length}/{pendingIds.length})
+            </span>
+          </label>
+        ) : (
+          <span />
+        )}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={selectedPendingIds.length === 0 || confirmingAll}
+            onClick={() => void confirmSelectedEvents()}
+          >
+            {t.eventConfirmAll} ({selectedPendingIds.length})
+          </button>
+          <button type="button" className="btn" onClick={() => void sendConfirmedEventsToScript()}>
+            {t.sendToScript}
+          </button>
+        </div>
       </div>
       {message && <output className="text-xs text-zinc-500">{message}</output>}
       <div className="panel result-surface result-structured overflow-x-auto">
         <table className="compact-table w-full text-left text-xs">
           <thead className="text-zinc-500">
             <tr>
+              <th className="px-3 py-2 font-medium" aria-label={t.eventSelectAll} />
               {[
                 t.chapters,
                 t.events,
@@ -1427,6 +1483,16 @@ function EventsSheet({
           <tbody className="divide-y divide-edge">
             {events.map((event) => (
               <tr key={event.id}>
+                <td className="px-3 py-2">
+                  {event.confirmState === "pending" && (
+                    <input
+                      type="checkbox"
+                      checked={!deselectedIds.has(event.id)}
+                      onChange={() => toggleEventSelected(event.id)}
+                      aria-label={`${t.eventConfirm}: ${event.coreEvent}`}
+                    />
+                  )}
+                </td>
                 <td className="px-3 py-2">
                   {event.chapterIndex !== undefined ? `#${event.chapterIndex + 1} ` : ""}
                   {event.chapterTitle}
@@ -1528,7 +1594,7 @@ function EventsSheet({
             ))}
             {events.length === 0 && (
               <tr>
-                <td colSpan={10} className="px-3 py-6 text-center text-zinc-500">
+                <td colSpan={11} className="px-3 py-6 text-center text-zinc-500">
                   {t.empty}
                 </td>
               </tr>

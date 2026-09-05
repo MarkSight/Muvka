@@ -192,16 +192,5 @@ if (!globalRef.__markartlandGenerationStream) {
 }
 export const generationStream: GenerationStreamRegistry = globalRef.__markartlandGenerationStream;
 
-/** Canonical stream-key builders so producers and consumers never drift. */
-export const generationStreamKey = {
-  chapter: (id: string) => `chapter:${id}`,
-  bible: (novelId: string) => `bible:${novelId}`,
-  outline: (novelId: string) => `outline:${novelId}`,
-  events: (chapterId: string) => `events:${chapterId}`,
-  assets: (projectId: string) => `assets:${projectId}`,
-  skeleton: (projectId: string) => `skeleton:${projectId}`,
-  strategy: (projectId: string) => `strategy:${projectId}`,
-  episodeScript: (ref: string) => `episode_script:${ref}`,
-  shootingPlan: (ref: string) => `shooting_plan:${ref}`,
-  storyboard: (ref: string) => `storyboard:${ref}`,
-} as const;
+/** Re-exported for existing importers; canonical definition lives client-side too (see module doc). */
+export { generationStreamKey } from "@/lib/generationStreamKey";
