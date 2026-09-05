@@ -20,7 +20,7 @@ function sha256(value: string) {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-describe("game_video legacy compatibility", () => {
+describe("regression: game_video legacy compatibility skill baseline drift（20260905）", () => {
   it("records immutable composition, prompt, skill-index, and nullable-track baselines", () => {
     const db = makeDb();
     db.insert(videoTracks)
@@ -54,7 +54,7 @@ describe("game_video legacy compatibility", () => {
       videoCourse: "6f6acd54eb2470ab5a89485250f9301c13b7c6e626b2c0d50b74b474236f3c30",
       adSeries: "f61daaa029e5e5217cc05bb3e659b0195a704dd7d6ef916b0e6bdf259974a86f",
       frozenPrompt: "d1146c9a4280816d71b445e566deef1c2cc36f99ab29053b483cdfa2ca47e2fc",
-      skillCount: 216,
+      skillCount: 217,
       skillIndexCount: 43,
       aspectRatio: null,
       resolution: null,

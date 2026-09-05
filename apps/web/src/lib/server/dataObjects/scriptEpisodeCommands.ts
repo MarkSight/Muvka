@@ -104,6 +104,7 @@ export function commitClipPlanRow(
   db: MarkArtLandDb,
   projectId: string,
   rowId: string,
+  batchId?: string,
 ): ClipPlanCommitResult {
   const workspace = db
     .select()
@@ -173,7 +174,12 @@ export function commitClipPlanRow(
   const episodeNumber =
     episodes.length === 0 ? 1 : Math.max(...episodes.map((episode) => episode.episode)) + 1;
   const episodeId = newId("sep");
-  const committedRow = { ...row, status: "committed" as const, scriptEpisodeId: episodeId };
+  const committedRow = {
+    ...row,
+    status: "committed" as const,
+    scriptEpisodeId: episodeId,
+    ...(batchId?.trim() ? { batchId: batchId.trim() } : {}),
+  };
   const nextRows = rows.map((candidate, index) => (index === rowIndex ? committedRow : candidate));
   const timestamp = now();
 
@@ -193,6 +199,32 @@ export function commitClipPlanRow(
         updatedAt: timestamp,
       })
       .run();
+    for (const assetId of baseIds) {
+      tx.insert(scriptEpisodeAssets)
+        .values({
+          id: newId("sea"),
+          projectId,
+          scriptEpisodeId: episodeId,
+          assetId,
+          assetKind: "asset",
+          createdAt: timestamp,
+        })
+        .onConflictDoNothing()
+        .run();
+    }
+    for (const assetId of derivedIds) {
+      tx.insert(scriptEpisodeAssets)
+        .values({
+          id: newId("sea"),
+          projectId,
+          scriptEpisodeId: episodeId,
+          assetId,
+          assetKind: "derived_asset",
+          createdAt: timestamp,
+        })
+        .onConflictDoNothing()
+        .run();
+    }
     tx.update(scriptWorkspaces)
       .set({
         structured: { ...workspace.structured, rows: nextRows },

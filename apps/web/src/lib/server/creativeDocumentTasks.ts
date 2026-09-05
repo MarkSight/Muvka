@@ -40,11 +40,25 @@ export type CreativeDocumentTarget = z.infer<typeof CreativeDocumentTarget>;
 export interface EnqueueCreativeDocumentInput {
   target: CreativeDocumentTarget;
   episodeId?: string;
+  metadata?: CreativeDocumentTaskMetadata;
+}
+
+export interface CreativeDocumentTaskMetadata {
+  pipeline?: "game_promo_clip";
+  batchId?: string;
+  clipId?: string;
+  scriptEpisodeId?: string;
+  storyboardId?: string;
+  trackId?: string;
+  phase?: "phase1" | "phase2";
+  phaseStage?: string;
+  stage?: string;
 }
 
 export interface ClipPlanGenerationInput {
   count: number;
   hint?: string;
+  batchId?: string;
 }
 
 /**
@@ -93,7 +107,11 @@ export function enqueueCreativeDocumentGeneration(
             (task) =>
               task.type === "creative_document_generation" &&
               task.payload?.target === "episode_script" &&
-              task.payload?.episodeNumber === resolved.episodeNumber,
+              (resolved.episodeId
+                ? task.payload?.episodeId === resolved.episodeId ||
+                  (!task.payload?.episodeId &&
+                    task.payload?.episodeNumber === resolved.episodeNumber)
+                : task.payload?.episodeNumber === resolved.episodeNumber),
           )
       : undefined;
   if (activeEpisodeTask) return { task: activeEpisodeTask, reused: true };
@@ -116,6 +134,7 @@ export function enqueueCreativeDocumentGeneration(
       ...workflowBinding,
       ...(resolved.episodeId ? { episodeId: resolved.episodeId } : {}),
       ...(resolved.episodeNumber ? { episodeNumber: resolved.episodeNumber } : {}),
+      ...(input.metadata ?? {}),
     },
     maxRetries: 0,
   });
@@ -180,6 +199,7 @@ export function enqueueClipPlanGeneration(
       hint: input.hint ?? "",
       existingRowIds: existingRows.map((row) => row.id),
       existingRowCount: existingRows.length,
+      ...(input.batchId ? { batchId: input.batchId } : {}),
       ...workflowBinding,
     },
     maxRetries: 0,
@@ -320,7 +340,13 @@ function resolveCreativeDocumentTarget(
       .where(eq(scriptEpisodes.projectId, projectId))
       .orderBy(asc(scriptEpisodes.episode), asc(scriptEpisodes.createdAt))
       .all();
-    const empty = episodes.find((episode) => episode.content.trim().length === 0);
+    const requested = input.episodeId
+      ? episodes.find((episode) => episode.id === input.episodeId)
+      : undefined;
+    if (input.episodeId && !requested) {
+      throw new CreativeDocumentTaskError("episode_not_found", 404);
+    }
+    const empty = requested ?? episodes.find((episode) => episode.content.trim().length === 0);
     const episodeNumber =
       empty?.episode ?? nextAvailableEpisode(episodes.map((episode) => episode.episode));
     return {

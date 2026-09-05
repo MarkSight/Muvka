@@ -351,7 +351,7 @@ function phaseLatestTasks(taskRows: readonly TaskRow[]): Map<string, TaskRow> {
     const payload = taskPayloadRecord(task);
     if (payload.pipeline !== "game_promo_clip") continue;
     const phase = payload.phase;
-    const stage = payload.stage;
+    const stage = payload.phaseStage ?? payload.stage;
     const clipId = typeof payload.clipId === "string" ? payload.clipId.trim() : "";
     if ((phase !== "phase1" && phase !== "phase2") || typeof stage !== "string" || !clipId) {
       continue;

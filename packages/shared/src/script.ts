@@ -172,6 +172,7 @@ export const ClipBriefSchema = z
     gameplayProofAtSec: z.number().finite().nonnegative().optional(),
     gameplayProofProvenance: z.enum(["imported", "synthesized"]).optional(),
     gameplayProofExemptionReason: z.string().trim().min(1).optional(),
+    batchId: z.string().min(1).optional(),
   })
   .strict()
   .superRefine((brief, ctx) => {

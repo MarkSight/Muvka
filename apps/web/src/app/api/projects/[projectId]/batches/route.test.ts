@@ -185,7 +185,7 @@ describe("batch creation validation route", () => {
       expect.anything(),
       expect.anything(),
       "p",
-      { count: 3 },
+      { count: 3, batchId: "batch_1" },
     );
   });
 
