@@ -119,11 +119,11 @@ export function AssetDerivedRows({
 
   return (
     <div className="border-t border-edge pt-2">
-      <div className="mb-2 flex items-center gap-2">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.derived}</span>
         <span className="text-[11px] text-zinc-600">{derived.length}</span>
         {templateStates && (
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex flex-wrap items-center gap-1">
             {templateStates.map((entry) => {
               const reason = entry.reasonKey
                 ? (t as Record<string, string>)[entry.reasonKey]
