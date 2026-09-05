@@ -466,6 +466,8 @@ const en = {
   scenario_game_promo_desc: "World bible → promotion strategy → clips → delivery",
   scenariosSection: "Scenarios",
   skillRoutesSection: "Skill routing",
+  memorySection: "Memory",
+  personaSection: "Persona & Style",
   skillRoutesIntro:
     "The skill routing matrix decides which skill each generation slot uses. Rows are looked up most-specific first along the declared ladder; higher priority wins on identical conditions; ambiguous saves are rejected. Every resolution is recorded in the audit trail.",
   skillRouteNew: "Add rule",
@@ -1688,6 +1690,8 @@ const zh: Dict = {
   scenario_game_promo_desc: "世界观母带 → 宣发策略 → 片段 → 交付",
   scenariosSection: "场景配置",
   skillRoutesSection: "技能路由",
+  memorySection: "记忆",
+  personaSection: "设定与风格",
   skillRoutesIntro:
     "技能路由矩阵决定每个生成位使用哪个技能。按声明的访问顺序从最特殊到最一般逐级查找；条件完全相同时优先级高者生效；同键同优先级的保存会被拒绝。每次解析都会写入审计决策记录。",
   skillRouteNew: "新增规则",
@@ -2901,6 +2905,8 @@ const ja: Dict = {
   scenario_game_promo_desc: "世界観マスター → プロモーション戦略 → クリップ → 納品",
   scenariosSection: "シナリオ設定",
   skillRoutesSection: "スキルルーティング",
+  memorySection: "記憶",
+  personaSection: "設定とスタイル",
   skillRoutesIntro:
     "スキルルーティングマトリクスは各生成スロットが使うスキルを決定します。宣言された探索順に最も特殊な条件から検索し、同一条件では優先度の高い行が有効。同キー同優先度の保存は拒否されます。全ての解決は監査ログに記録されます。",
   skillRouteNew: "ルール追加",
