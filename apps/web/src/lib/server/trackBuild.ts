@@ -119,3 +119,19 @@ export function buildEpisodeTracks(
 
   return trackIds;
 }
+
+export function hasEpisodeTracks(
+  db: MarkArtLandDb,
+  projectId: string,
+  scriptEpisodeId: string,
+): boolean {
+  return (
+    db
+      .select({ id: videoTracks.id })
+      .from(videoTracks)
+      .where(
+        and(eq(videoTracks.projectId, projectId), eq(videoTracks.scriptEpisodeId, scriptEpisodeId)),
+      )
+      .get() !== undefined
+  );
+}

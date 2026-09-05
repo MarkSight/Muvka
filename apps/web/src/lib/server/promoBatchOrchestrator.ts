@@ -29,7 +29,7 @@ import { parseClipPlanRows } from "./promoClipPlan";
 import { enqueueObjectPromptGeneration } from "./promptGeneration";
 import { storageRoot } from "./storage";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "./taskCreationPolicy";
-import { buildEpisodeTracks } from "./trackBuild";
+import { buildEpisodeTracks, hasEpisodeTracks } from "./trackBuild";
 import { DELIVERY_GATE_CHECK_IDS } from "./workers";
 
 type PipelineStage =
@@ -284,8 +284,10 @@ function queueStoryboardStage(
   task: TaskRow,
   metadata: PipelineMetadata,
 ): void {
-  const trackIds = buildEpisodeTracks(db, task.projectId, metadata.scriptEpisodeId);
-  if (trackIds.length === 0) throw new Error("promo_storyboard_tracks_missing");
+  buildEpisodeTracks(db, task.projectId, metadata.scriptEpisodeId);
+  if (!hasEpisodeTracks(db, task.projectId, metadata.scriptEpisodeId)) {
+    throw new Error("promo_storyboard_tracks_missing");
+  }
   const rows = db
     .select()
     .from(storyboards)

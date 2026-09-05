@@ -11,7 +11,7 @@ import {
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { writeEpisodeStoryboardRows } from "./storyboardWrite";
-import { buildEpisodeTracks } from "./trackBuild";
+import { buildEpisodeTracks, hasEpisodeTracks } from "./trackBuild";
 
 function makeDb() {
   const db = createDb(":memory:");
@@ -71,6 +71,7 @@ describe("buildEpisodeTracks", () => {
     expect(trackCount(db)).toBe(2);
     // Re-running (as the tracks GET does on every read) is a no-op.
     expect(buildEpisodeTracks(db, "prj_1", EP.id)).toEqual([]);
+    expect(hasEpisodeTracks(db, "prj_1", EP.id)).toBe(true);
     expect(trackCount(db)).toBe(2);
   });
 
