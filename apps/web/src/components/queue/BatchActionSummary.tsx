@@ -81,13 +81,24 @@ export function formatBatchConfirmMessage(
   return [`${labels.count}: ${input.count}`, `${labels.cost}: ${cost}`, waitLine].join("\n");
 }
 
-export function useBatchActionSummary(projectId: string, taskType: TaskType, count: number) {
+export function useBatchActionSummary(
+  projectId: string,
+  /** Single-type batches get a cost/duration quote for that type. `null` means
+   * the selection mixes task types (or is unknown) — a type-specific quote
+   * would misdescribe the batch, so only the count is reported. */
+  taskType: TaskType | null,
+  count: number,
+) {
   const { t } = useI18n();
   const [costQuote, setCostQuote] = useState<BatchCostQuote>({ state: "unavailable" });
   const [duration, setDuration] = useState<TaskDurationEstimate>({ source: "insufficient_data" });
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    if (taskType === null) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     void Promise.all([
@@ -110,25 +121,22 @@ export function useBatchActionSummary(projectId: string, taskType: TaskType, cou
     };
   }, [count, projectId, taskType]);
 
-  const message = useMemo(
-    () =>
-      formatBatchConfirmMessage(
-        { count, costQuote, duration },
-        {
-          count: t.batchConfirmCount,
-          cost: t.batchConfirmCost,
-          estimatedWait: t.batchConfirmEstimatedWait,
-          quoted: t.batchCostQuoted,
-          quotedPartial: t.batchCostQuotedPartial,
-          unavailable: t.batchCostUnavailable,
-          error: t.batchCostError,
-          projectWait: t.batchWaitProject,
-          globalWait: t.batchWaitGlobal,
-          insufficientData: t.batchWaitInsufficientData,
-        },
-      ),
-    [costQuote, count, duration, t],
-  );
+  const message = useMemo(() => {
+    const labels: BatchConfirmLabels = {
+      count: t.batchConfirmCount,
+      cost: t.batchConfirmCost,
+      estimatedWait: t.batchConfirmEstimatedWait,
+      quoted: t.batchCostQuoted,
+      quotedPartial: t.batchCostQuotedPartial,
+      unavailable: t.batchCostUnavailable,
+      error: t.batchCostError,
+      projectWait: t.batchWaitProject,
+      globalWait: t.batchWaitGlobal,
+      insufficientData: t.batchWaitInsufficientData,
+    };
+    if (taskType === null) return `${labels.count}: ${count}`;
+    return formatBatchConfirmMessage({ count, costQuote, duration }, labels);
+  }, [costQuote, count, duration, t, taskType]);
 
   return { costQuote, duration, loading, message };
 }

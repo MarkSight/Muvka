@@ -7,7 +7,6 @@ import { BlockingEditor } from "@/components/BlockingEditor";
 import { type CameraPreset, CameraPresetControl } from "@/components/CameraPresetControl";
 import { CandidateBackfillPicker } from "@/components/CandidateBackfillPicker";
 import { useConfirm } from "@/components/ConfirmDialog";
-import { ContinueFromEndEntry } from "@/components/ContinueFromEndEntry";
 import { ContinuityPanel } from "@/components/ContinuityPanel";
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
@@ -26,9 +25,6 @@ import {
 import { MotionRegionBrush } from "@/components/MotionRegionBrush";
 import { PromptBasisPreviewPanel } from "@/components/PromptBasisPreview";
 import { PromptEnhancePanel } from "@/components/PromptEnhancePanel";
-import { RoughCutPreviewPanel } from "@/components/RoughCutPreviewPanel";
-import { SafeZoneOverlay } from "@/components/SafeZoneOverlay";
-import { ShotAudioPanel } from "@/components/ShotAudioPanel";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
@@ -76,7 +72,7 @@ import type { PromptDependencyManifest } from "@markartland/shared";
 import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Loader2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Loader2, X } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
 import {
@@ -298,13 +294,12 @@ function ProductionPageBody() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
-      <div className="flex items-center gap-3 overflow-x-auto">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="shrink-0 whitespace-nowrap text-lg font-semibold text-white">
           {t.production}
         </h1>
         {rows.length > 0 && (
           <EpisodeSelect
-            className="input w-[32rem] min-w-72 max-w-full shrink"
             value={episodeId ?? ""}
             onChange={(nextEpisodeId) => {
               setEpisodeId(nextEpisodeId);
@@ -1736,7 +1731,9 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   );
   const { selected, toggle, replaceAll, clear } = useSelection(tracks.map((tr) => tr.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
-  const [safeZoneEnabled, setSafeZoneEnabled] = useState(false);
+  // Per-track lipsync audio pick. Lives here (not inside LipsyncEntry) so a
+  // selection survives the advanced-config section collapsing and reopening.
+  const [lipsyncAudioByTrack, setLipsyncAudioByTrack] = useState<Record<string, string>>({});
   const [keyframeDrafts, setKeyframeDrafts] = useState<Record<string, KeyframeValue[]>>({});
   const candidatesByTrack = new Map<string, Candidate[]>();
   for (const c of data.data?.candidates ?? []) {
@@ -2004,7 +2001,16 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                   catalog={assetCatalog}
                   t={t}
                 />
-                <div className="grid gap-3 border-t border-edge pt-3 lg:grid-cols-2">
+                <CollapsibleConfigSection
+                  label={t.trackAdvancedConfig}
+                  configuredCount={trackAdvancedConfiguredCount({
+                    cameraMovement: track.storyboardVideoDesc?.cameraMovement,
+                    motionRegions: track.storyboardVideoDesc?.motionRegions,
+                    keyframes: persistedKeyframes,
+                    lipsyncAudio: lipsyncAudioByTrack[track.id] ?? null,
+                    blocking: track.storyboardBlocking,
+                  })}
+                >
                   <CameraPresetControl
                     movement={track.storyboardVideoDesc?.cameraMovement ?? "static"}
                     intensity={track.storyboardVideoDesc?.cameraIntensity ?? "medium"}
@@ -2047,9 +2053,14 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     audioAssets={(assetsQ.data?.assets ?? [])
                       .filter((asset) => asset.type === "audio")
                       .map((asset) => ({ id: asset.id, name: asset.name }))}
-                    audioAssetId={null}
+                    audioAssetId={lipsyncAudioByTrack[track.id] ?? null}
                     selectedCandidateId={track.selectedCandidateId}
-                    onAudioChange={() => undefined}
+                    onAudioChange={(audioAssetId) =>
+                      setLipsyncAudioByTrack((current) => ({
+                        ...current,
+                        [track.id]: audioAssetId,
+                      }))
+                    }
                     onSubmit={(audioAssetId, expectedSelectedCandidateId) =>
                       lipsync.mutate({
                         trackId: track.id,
@@ -2058,29 +2069,6 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                       })
                     }
                     pending={lipsync.isPending}
-                  />
-                  <ShotAudioPanel
-                    characterBindings={[]}
-                    bgm={null}
-                    sfx={[]}
-                    onCharacterVoiceChange={() => undefined}
-                    onBgmChange={() => undefined}
-                    onSfxChange={() => undefined}
-                    ttsProviderAvailable={false}
-                  />
-                  <ContinueFromEndEntry
-                    continuityAvailable={false}
-                    lastFrameRef={track.lastFrameImagePath ?? null}
-                    unavailableReason={t.notConfigured}
-                    onContinue={() => undefined}
-                  />
-                  <RoughCutPreviewPanel status="unavailable" />
-                  <SafeZoneOverlay
-                    enabled={safeZoneEnabled}
-                    onToggle={setSafeZoneEnabled}
-                    sourceAspect={ratio}
-                    targetAspect={ratio}
-                    reframeEntryHref={`/p/${projectId}/production`}
                   />
                   <div className="space-y-2 lg:col-span-2">
                     {"version" in (track.storyboardBlocking ?? {}) &&
@@ -2103,7 +2091,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                       }
                     />
                   </div>
-                </div>
+                </CollapsibleConfigSection>
                 {track.failureReason && (
                   <p className="text-xs text-red-400">{track.failureReason}</p>
                 )}
@@ -2180,6 +2168,55 @@ function reviewAnnotationLabels(t: Dict) {
     saveFailed: t.reviewAnnotationsSaveFailed,
     statusFailed: t.reviewAnnotationsStatusFailed,
   };
+}
+
+/**
+ * Collapsed-by-default home for a track's directing config. The operation row
+ * (prompt / generate / candidate strip) stays the card's primary surface;
+ * config editors live one click away instead of permanently on screen.
+ */
+function CollapsibleConfigSection({
+  label,
+  configuredCount,
+  children,
+}: {
+  label: string;
+  configuredCount: number;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="border-t border-edge pt-2" data-testid="track-advanced-config">
+      <button
+        type="button"
+        className="btn-ghost text-xs"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {label}
+        {configuredCount > 0 ? ` (${configuredCount})` : ""}
+      </button>
+      {open && <div className="mt-2 grid gap-3 lg:grid-cols-2">{children}</div>}
+    </div>
+  );
+}
+
+/** How many of the advanced config editors hold a non-default value. */
+function trackAdvancedConfiguredCount(input: {
+  cameraMovement?: CameraPreset;
+  motionRegions?: unknown[];
+  keyframes: unknown[];
+  lipsyncAudio: string | null;
+  blocking?: object;
+}): number {
+  let count = 0;
+  if (input.cameraMovement && input.cameraMovement !== "static") count += 1;
+  if (input.motionRegions && input.motionRegions.length > 0) count += 1;
+  if (input.keyframes.length > 0) count += 1;
+  if (input.lipsyncAudio) count += 1;
+  if (input.blocking && "version" in input.blocking) count += 1;
+  return count;
 }
 
 function VideoTrackBatchToolbar({

@@ -37,7 +37,10 @@ export function TrackModeSelector({
   };
 
   return (
-    <div className="space-y-1">
+    <div
+      className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap"
+      data-testid="track-mode-selector"
+    >
       <span className="text-[11px] uppercase tracking-wider text-zinc-500">
         {t.workflowGuideTrackModeTitle}
       </span>
@@ -45,7 +48,7 @@ export function TrackModeSelector({
         {(["full", "fast"] as const).map((mode) => (
           <label
             key={mode}
-            className={`flex cursor-pointer items-center gap-1 rounded border px-2 py-1 text-xs ${current === mode ? "border-accent bg-accent/15 text-white" : "border-edge text-zinc-500 hover:text-zinc-300"}`}
+            className={`flex cursor-pointer items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-xs ${current === mode ? "border-accent bg-accent/15 text-white" : "border-edge text-zinc-500 hover:text-zinc-300"}`}
           >
             <input
               type="radio"

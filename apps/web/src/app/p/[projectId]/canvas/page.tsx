@@ -91,11 +91,10 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex h-[calc(100vh-3rem)] flex-col gap-3">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="shrink-0 text-lg font-semibold text-white">{t.canvas}</h1>
         {rows.length > 0 && (
           <EpisodeSelect
-            className="input w-[32rem] min-w-72 max-w-full"
             value={episodeId ?? ""}
             onChange={setEpisodeId}
             ariaLabel={t.selectEpisode}

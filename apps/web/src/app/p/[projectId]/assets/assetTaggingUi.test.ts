@@ -132,6 +132,16 @@ describe("AssetTagPanel (D-017/D-018)", () => {
     expect(html).toContain(en.addTag);
   });
 
+  it("edit mode renders tag labels as plain text, never as toggle buttons", () => {
+    // 2026-09-05 治理:edit 模式曾把标签名渲染成 onToggle 按钮,而调用方
+    // 只能传 no-op——看似可点实则无响应。锁死:edit 模式 HTML 不得出现
+    // aria-pressed 切换按钮;filter 模式必须保留。
+    const edit = render("edit");
+    expect(edit).not.toContain("aria-pressed");
+    const filter = render("filter", { selected: ["hero"], onToggle: () => {} });
+    expect(filter).toContain("aria-pressed");
+  });
+
   it("edit mode with no tags shows the empty hint plus add input", () => {
     const html = render("edit", { tags: [] });
     expect(html).toContain(en.noTags);

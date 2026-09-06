@@ -28,7 +28,10 @@ export function AssetTagPanel({
   /** Filter mode: the selected filter tags (intersection). Edit mode: pass [].
    * When omitted, no chip is highlighted. */
   selected?: Iterable<string>;
-  onToggle: (tag: string) => void;
+  /** Filter mode only: toggling a chip narrows the grid. Edit-mode chips are
+   * plain labels (remove via the X) — a toggle handler there would render a
+   * button that does nothing. */
+  onToggle?: (tag: string) => void;
   onAdd?: (tag: string) => void;
   onRemove?: (tag: string) => void;
   onClear?: () => void;
@@ -84,9 +87,13 @@ export function AssetTagPanel({
               active ? "border-accent bg-accent/15 text-accent" : "border-edge text-zinc-300"
             }`}
           >
-            <button type="button" onClick={() => onToggle(tag)} aria-pressed={active}>
-              {tag}
-            </button>
+            {mode === "filter" ? (
+              <button type="button" onClick={() => onToggle?.(tag)} aria-pressed={active}>
+                {tag}
+              </button>
+            ) : (
+              <span>{tag}</span>
+            )}
             {mode === "edit" && onRemove && (
               <button
                 type="button"

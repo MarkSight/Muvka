@@ -1072,7 +1072,6 @@ function AssetCard({
         <AssetTagPanel
           mode="edit"
           tags={asset.tags ?? []}
-          onToggle={() => {}}
           onAdd={(tag) => onUpdateTags([...(asset.tags ?? []), tag])}
           onRemove={(tag) => onUpdateTags((asset.tags ?? []).filter((x) => x !== tag))}
         />
@@ -1113,7 +1112,6 @@ function AssetCard({
             <AssetTagPanel
               mode="edit"
               tags={d.tags ?? []}
-              onToggle={() => {}}
               onAdd={(tag) => onUpdateDerivedTags(d.id, [...(d.tags ?? []), tag])}
               onRemove={(tag) =>
                 onUpdateDerivedTags(

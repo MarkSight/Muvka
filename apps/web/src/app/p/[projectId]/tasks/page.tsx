@@ -75,6 +75,10 @@ export default function TasksPage() {
     () => tasks.data?.tasks.filter((task) => task.state === "failed") ?? [],
     [tasks.data?.tasks],
   );
+  // Failed-task selection lives here (not inside FailedBatchActions) so the
+  // checkboxes can sit on the table rows they actually select — the batch bar
+  // only shows the select-all + retry action.
+  const failedSelection = useSelection(failedTasks.map((task) => task.id));
 
   return (
     <div className="space-y-4">
@@ -97,10 +101,11 @@ export default function TasksPage() {
         )}
       </div>
       <div className="panel overflow-x-auto">
-        <FailedBatchActions projectId={projectId} tasks={failedTasks} />
-        <table className="w-full min-w-[760px] text-left text-xs">
+        <FailedBatchActions projectId={projectId} tasks={failedTasks} selection={failedSelection} />
+        <table className="w-full min-w-[800px] text-left text-xs">
           <thead className="text-zinc-500">
             <tr>
+              <th className="w-8 px-3 py-2" />
               <th className="px-3 py-2 font-medium">{t.taskType}</th>
               <th className="px-3 py-2 font-medium">{t.taskDescription}</th>
               <th className="w-40 whitespace-nowrap px-3 py-2 font-medium">{t.taskModel}</th>
@@ -112,7 +117,7 @@ export default function TasksPage() {
           <tbody className="divide-y divide-edge">
             {tasks.isLoading && (
               <tr>
-                <td colSpan={6} className="p-0">
+                <td colSpan={7} className="p-0">
                   <LoadingPanel label={t.loading} className="min-h-32 border-0" />
                 </td>
               </tr>
@@ -120,6 +125,16 @@ export default function TasksPage() {
             {tasks.data?.tasks.map((task) => (
               <Fragment key={task.id}>
                 <tr>
+                  <td className="px-3 py-2">
+                    {task.state === "failed" && (
+                      <input
+                        type="checkbox"
+                        aria-label={`${t.queueRetry}: ${taskDescription(t, task) || task.type}`}
+                        checked={failedSelection.selected.has(task.id)}
+                        onChange={() => failedSelection.toggle(task.id)}
+                      />
+                    )}
+                  </td>
                   <td className="px-3 py-2 font-mono text-zinc-400">
                     {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
                   </td>
@@ -198,16 +213,30 @@ export default function TasksPage() {
   );
 }
 
-function FailedBatchActions({ projectId, tasks }: { projectId: string; tasks: TaskRow[] }) {
+function FailedBatchActions({
+  projectId,
+  tasks,
+  selection,
+}: {
+  projectId: string;
+  tasks: TaskRow[];
+  selection: ReturnType<typeof useSelection>;
+}) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
-  const selection = useSelection(tasks.map((task) => task.id));
-  const taskType = (tasks[0]?.type ?? "export") as TaskType;
-  const summary = useBatchActionSummary(projectId, taskType, selection.selected.size);
+  // A cost/duration quote is type-specific — derive it from the SELECTED tasks
+  // (not from the first failed row), and report count only when the selection
+  // mixes types, so the confirm message never misdescribes the batch.
+  const selectedTasks = tasks.filter((task) => selection.selected.has(task.id));
+  const selectedTypes = new Set(selectedTasks.map((task) => task.type));
+  const firstSelectedType = selectedTasks[0]?.type;
+  const selectedTaskType: TaskType | null =
+    selectedTasks.length > 0 && selectedTypes.size === 1 && firstSelectedType
+      ? (firstSelectedType as TaskType)
+      : null;
+  const summary = useBatchActionSummary(projectId, selectedTaskType, selection.selected.size);
   const { confirm, dialog } = useConfirm();
-  const selectedIds = tasks
-    .filter((task) => selection.selected.has(task.id))
-    .map((task) => task.id);
+  const selectedIds = selectedTasks.map((task) => task.id);
   const [busy, setBusy] = useState(false);
 
   if (tasks.length === 0) return null;
@@ -237,9 +266,10 @@ function FailedBatchActions({ projectId, tasks }: { projectId: string; tasks: Ta
       <label className="inline-flex items-center gap-2 text-zinc-300">
         <input
           type="checkbox"
-          checked={selection.selected.size === tasks.length}
+          aria-label={t.selectAllRows}
+          checked={selectedIds.length === tasks.length}
           onChange={() =>
-            selection.selected.size === tasks.length
+            selectedIds.length === tasks.length
               ? selection.clear()
               : selection.replaceAll(tasks.map((task) => task.id))
           }
@@ -255,16 +285,6 @@ function FailedBatchActions({ projectId, tasks }: { projectId: string; tasks: Ta
         {t.queueRetrySelected}
       </button>
       <span className="text-zinc-500">{summary.loading ? t.loading : ""}</span>
-      {tasks.map((task) => (
-        <label key={task.id} className="inline-flex items-center gap-1 text-zinc-500">
-          <input
-            type="checkbox"
-            checked={selection.selected.has(task.id)}
-            onChange={() => selection.toggle(task.id)}
-          />
-          {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
-        </label>
-      ))}
       {dialog}
     </div>
   );

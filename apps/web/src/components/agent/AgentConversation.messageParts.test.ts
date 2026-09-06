@@ -355,25 +355,26 @@ describe("AgentConversation approval reason (C2)", () => {
   });
 });
 
-describe("AgentConversation terminal approval collapse (C3)", () => {
-  it("folds terminal approval cards into a chip with expand toggle", () => {
+describe("AgentConversation terminal approval rendering (C3, 2026-09-05 治理)", () => {
+  it("renders terminal approval details inline without fold/expand toggles", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
       "utf8",
     );
 
+    // 消息不折叠:终态审批卡直接展示详情,不再有展开/收起开关。
     expect(source).toContain("approvalTerminalLabel");
-    expect(source).toContain("approvalExpandDetails");
-    expect(source).toContain("approvalCollapseDetails");
-    expect(source).toContain('data-approval-toggle="expand"');
     expect(source).toContain("isTerminal");
+    expect(source).toContain("data-approval-status-chip");
+    expect(source).not.toContain('data-approval-toggle="expand"');
+    expect(source).not.toContain("approvalExpandDetails");
+    expect(source).not.toContain("approvalCollapseDetails");
+    expect(source).not.toContain("setExpanded");
   });
 
-  it("keeps terminal approval collapse copy available in English Chinese and Japanese", () => {
+  it("keeps terminal approval copy available in English Chinese and Japanese", () => {
     for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
       expect(dict.approvalTerminalLabel).toBeTruthy();
-      expect(dict.approvalExpandDetails).toBeTruthy();
-      expect(dict.approvalCollapseDetails).toBeTruthy();
     }
   });
 });

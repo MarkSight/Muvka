@@ -49,7 +49,6 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const { tasks } = useTaskQueue(projectId);
   const [seen, setSeen] = useState<{ projectId: string; lastSeenAt: number | null } | null>(null);
-  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     const stored = readLastSeenAt(projectId);
@@ -74,15 +73,10 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
     const now = Date.now();
     writeLastSeenAt(projectId, now);
     setSeen({ projectId, lastSeenAt: now });
-    setExpanded(false);
   };
 
-  // Collapsed by default when there is more than one item, so the banner
-  // shows just the most recent completion instead of pushing content down.
-  const hasMultiple = recap.items.length > 1;
-  const visibleItems = expanded || !hasMultiple ? recap.items : recap.items.slice(0, 1);
-  const hiddenCount = recap.items.length - visibleItems.length;
-
+  // All recap items render directly — messages never fold behind expand
+  // toggles; computeRecap already caps the list.
   return (
     <aside
       aria-label={t.queueTitle}
@@ -94,7 +88,7 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
         </p>
         <button
           type="button"
-          className="-m-1 shrink-0 rounded p-1 text-lg leading-none text-zinc-400 hover:bg-white/10 hover:text-white"
+          className="-m-1 shrink-0 rounded p-1 text-lg leading-none text-zinc-400 hover:bg-accent/20 hover:text-white"
           aria-label={t.resumeRecapDismiss}
           title={t.resumeRecapDismiss}
           onClick={dismiss}
@@ -104,11 +98,11 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
       </div>
 
       <ul className="mt-2 space-y-1.5">
-        {visibleItems.map((task) => (
+        {recap.items.map((task) => (
           <li key={task.id}>
             <Link
               href={resolveTaskHref(projectId, task.relatedObject, task.payload)}
-              className="flex items-center gap-2 rounded-md px-2 py-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
+              className="flex items-center gap-2 rounded-md px-2 py-1.5 text-zinc-300 hover:bg-accent/20 hover:text-white"
             >
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-medium text-zinc-200">
@@ -127,19 +121,7 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
         ))}
       </ul>
 
-      {hasMultiple && (
-        <button
-          type="button"
-          className="mt-1.5 text-xs text-accent hover:underline"
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded
-            ? t.resumeRecapCollapse
-            : interpolate(t.resumeRecapExpand, { count: hiddenCount })}
-        </button>
-      )}
-
-      {expanded && recap.overflow > 0 && (
+      {recap.overflow > 0 && (
         <p className="mt-2 text-xs text-zinc-400">
           {interpolate(t.resumeRecapOverflow, { count: recap.overflow })}
         </p>

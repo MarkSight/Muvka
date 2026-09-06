@@ -60,7 +60,12 @@ export function GlobalQueueWidget({ projectId }: GlobalQueueWidgetProps) {
   const visibleTasks = queue.byFilter(filter).slice(0, visibleCount) as QueueTask[];
   const hasMore = visibleCount < queue.byFilter(filter).length;
   const selectedTasks = failedTasks.filter((task) => selected.has(task.id));
-  const selectedTaskType = selectedTasks[0]?.type;
+  // A cost/duration quote is type-specific: only report one when the selection
+  // is a single type, otherwise the confirm message would describe the batch
+  // with the first task's type regardless of what is actually selected.
+  const selectedTypes = new Set(selectedTasks.map((task) => task.type));
+  const selectedTaskType: QueueTask["type"] | null =
+    selectedTasks.length > 0 && selectedTypes.size === 1 ? (selectedTasks[0]?.type ?? null) : null;
   const allFailedSelected = failedTasks.length > 0 && selected.size === failedTasks.length;
 
   const cancelTask = useMutation({
@@ -286,7 +291,7 @@ function BatchRetryButton({
   onConfirm,
 }: {
   projectId: string;
-  taskType: QueueTask["type"];
+  taskType: QueueTask["type"] | null;
   count: number;
   disabled: boolean;
   onConfirm: (message: string) => Promise<void>;

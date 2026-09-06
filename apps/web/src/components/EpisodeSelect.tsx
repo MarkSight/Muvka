@@ -11,6 +11,13 @@ export function episodeOptionLabel(episode: EpisodeSelectOption): string {
   return name || `EP${String(episode.episode).padStart(2, "0")}`;
 }
 
+/**
+ * Width owner for the episode selector: adaptive by default (fills the header
+ * row's spare space, capped so it never squeezes sibling controls into
+ * wrapping). Callers pass extra classes only — never their own width.
+ */
+const EPISODE_SELECT_LAYOUT = "input min-w-56 max-w-96 flex-1";
+
 export function EpisodeSelect({
   episodes,
   value,
@@ -26,7 +33,7 @@ export function EpisodeSelect({
 }) {
   return (
     <select
-      className={className}
+      className={`${EPISODE_SELECT_LAYOUT}${className ? ` ${className}` : ""}`}
       value={value}
       onChange={(event) => onChange(event.target.value)}
       aria-label={ariaLabel}

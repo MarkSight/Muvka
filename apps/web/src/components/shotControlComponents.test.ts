@@ -87,4 +87,12 @@ describe("shot control components", () => {
     expect(text).toContain("pointer-events-none");
     expect(text).not.toContain("fetch(");
   });
+
+  it("labels blocking shot sizes through the dictionary, not raw enums（2026-09-05 治理）", () => {
+    // 修复前:走位编排的景别下拉直接渲染原始枚举(extreme_wide 等),与同卡
+    // 分镜表的本地化标签不一致。锁定:选项文案必须走 shotSize_* 字典键。
+    const text = source("BlockingEditor.tsx");
+    expect(text).toContain("t[`shotSize_${size}` as keyof typeof t] ?? size");
+    expect(text).not.toContain(">{size}</");
+  });
 });

@@ -243,7 +243,7 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
           >
             {SHOT_SIZES.map((size) => (
               <option key={size} value={size}>
-                {size}
+                {t[`shotSize_${size}` as keyof typeof t] ?? size}
               </option>
             ))}
           </select>

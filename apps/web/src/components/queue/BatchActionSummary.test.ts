@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { TaskDurationEstimate } from "@/lib/server/taskDurationEstimate";
 import { describe, expect, it } from "vitest";
 import { formatBatchConfirmMessage } from "./BatchActionSummary";
@@ -97,5 +99,19 @@ describe("BatchActionSummary", () => {
     expect(message).toContain("数量: 2");
     expect(message).toContain("成本: 暂不可用");
     expect(message).toContain("等待: 数据不足");
+  });
+});
+
+describe("useBatchActionSummary mixed-type guard（2026-09-05 治理）", () => {
+  it("skips type-specific quoting when the selection has no single type", () => {
+    // 修复前:两个调用点都以第一个任务/失败行的类型整批报价,混合类型选择时
+    // 成本与时长摘要会误述整批。锁定:hook 接受 TaskType|null,null 时仅报数量。
+    const source = readFileSync(
+      fileURLToPath(new URL("./BatchActionSummary.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(source).toContain("taskType: TaskType | null");
+    expect(source).toContain("if (taskType === null)");
+    expect(source).toContain("return `${labels.count}: ${count}`");
   });
 });

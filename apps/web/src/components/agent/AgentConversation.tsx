@@ -20,16 +20,7 @@ import { useChat } from "@ai-sdk/react";
 import type { ProjectChange } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DefaultChatTransport, type UIMessage } from "ai";
-import {
-  AtSign,
-  ChevronDown,
-  ChevronRight,
-  Loader2,
-  Paperclip,
-  Square,
-  Wrench,
-  X,
-} from "lucide-react";
+import { AtSign, Loader2, Paperclip, Square, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModelPicker } from "../settings/ModelPicker";
 import {
@@ -1099,39 +1090,26 @@ function TranscriptPinButton({
 }
 
 /**
- * Expandable reasoning. Open while the model is still thinking (live), then
- * auto-collapses into a one-line summary once the section completes.
+ * Reasoning stream, rendered inline. Messages never fold behind expand
+ * toggles; the height cap is a viewport (scrollable, visible without any
+ * interaction) so one long reasoning can't flood the transcript.
  */
 function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
   const { t } = useI18n();
-  const [userOpen, setUserOpen] = useState<boolean | null>(null);
-  const open = userOpen ?? live;
   return (
     <div className="rounded-md border border-edge bg-surface/40">
-      <button
-        type="button"
-        className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs text-zinc-400 hover:text-zinc-200"
-        onClick={() => setUserOpen((prev) => !(prev ?? live))}
-      >
-        {live ? (
-          <Loader2 size={12} className="animate-spin text-accent" />
-        ) : open ? (
-          <ChevronDown size={12} />
-        ) : (
-          <ChevronRight size={12} />
-        )}
+      <div className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-zinc-400">
+        {live && <Loader2 size={12} className="animate-spin text-accent" />}
         {t.reasoning}
-      </button>
-      {open && (
-        <div className="max-h-48 overflow-y-auto whitespace-pre-wrap border-t border-edge px-2 py-1.5 text-xs italic text-zinc-500">
-          {text}
-        </div>
-      )}
+      </div>
+      <div className="max-h-48 overflow-y-auto whitespace-pre-wrap border-t border-edge px-2 py-1.5 text-xs italic text-zinc-500">
+        {text}
+      </div>
     </div>
   );
 }
 
-/** Folded intermediate execution steps (tool rounds). */
+/** Tool rounds, rendered inline — messages never fold behind expand toggles. */
 function StepsBlock({
   parts,
   live,
@@ -1148,7 +1126,6 @@ function StepsBlock({
   onProposal?: (proposal: AgentTextProposal) => void;
 }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
   const invocations = parts.filter(
     (p): p is Extract<UIPart, { type: "dynamic-tool" }> => p.type === "dynamic-tool",
   );
@@ -1167,19 +1144,12 @@ function StepsBlock({
   );
   return (
     <div className="rounded-md border border-edge bg-surface/40">
-      <button
-        type="button"
-        className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs text-zinc-400 hover:text-zinc-200"
-        onClick={() => setOpen(!open)}
-      >
+      <div className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-zinc-400">
         {running && live ? (
           <Loader2 size={12} className="animate-spin text-accent" />
-        ) : open ? (
-          <ChevronDown size={12} />
         ) : (
-          <ChevronRight size={12} />
+          <Wrench size={11} />
         )}
-        <Wrench size={11} />
         {t.steps} ({invocations.length})
         {relevantSyncs.length > 0 && (
           <span
@@ -1190,115 +1160,113 @@ function StepsBlock({
             {t.updatedByTool}: {relevantSyncs.length}
           </span>
         )}
-      </button>
-      {open && (
-        <div className="space-y-1 border-t border-edge px-2 py-1.5">
-          {invocations.map((inv) => {
-            const syncForTool = relevantSyncs.find((sync) => sync.toolName === inv.toolName);
-            const errorCode = toolErrorCodes[inv.toolCallId];
-            const durationMs = toolTimings[inv.toolCallId];
-            const errorColorClass = errorCode
-              ? errorCode === "unknown_tool"
-                ? "border-amber-500/40 text-amber-300"
-                : errorCode === "invalid_tool_context"
-                  ? "border-red-500/50 text-red-300"
-                  : "border-orange-500/40 text-orange-300"
-              : "border-red-500/40 text-red-300";
-            const errorMarkerClass = errorCode
-              ? errorCode === "unknown_tool"
-                ? "text-amber-400"
-                : errorCode === "invalid_tool_context"
-                  ? "text-red-400"
-                  : "text-orange-400"
-              : "text-red-400";
-            const proposal = isTextProposalInvocation(inv.toolName, inv.input)
-              ? textProposalFromOutput(inv.output)
-              : null;
-            return (
-              <div key={inv.toolCallId} className="text-xs" data-tool-call-id={inv.toolCallId}>
-                <div className="flex items-center gap-1.5 text-zinc-300">
-                  {inv.state !== "output-available" && inv.state !== "output-error" && (
-                    <Loader2 size={10} className="animate-spin text-accent" />
-                  )}
-                  {inv.state === "output-error" && (
-                    <span
-                      className={errorMarkerClass}
-                      data-tool-error-marker={errorCode ?? "unknown"}
-                    >
-                      ✕
-                    </span>
-                  )}
-                  <span className="font-mono">{inv.toolName}</span>
-                  <span className="text-[10px] text-zinc-500">{inv.state}</span>
-                  {typeof durationMs === "number" && (
-                    <span
-                      className="inline-flex items-center gap-0.5 rounded bg-zinc-500/15 px-1 py-0.5 text-[9px] text-zinc-400"
-                      data-tool-duration={durationMs}
-                      data-tool-timing-chip
-                    >
-                      {formatDurationMs(durationMs)}
-                    </span>
-                  )}
-                  {errorCode && (
-                    <span
-                      className={`inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[9px] ${errorColorClass}`}
-                      data-tool-error-code={errorCode}
-                      data-tool-error-code-chip
-                      title={errorCode}
-                    >
-                      {errorCodeChipLabel(errorCode)}
-                    </span>
-                  )}
-                  {syncForTool && (
-                    <span
-                      className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] text-emerald-300"
-                      data-sync-chip-tool={inv.toolName}
-                      title={syncForTool.changes
-                        .map(
-                          (change) =>
-                            `${change.domain}${change.objectId ? `:${change.objectId}` : ""}`,
-                        )
-                        .join(", ")}
-                    >
-                      {t.updatedByTool}
-                    </span>
-                  )}
-                </div>
-                <div className="truncate font-mono text-[10px] text-zinc-600">
-                  {JSON.stringify(inv.input)}
-                </div>
-                {inv.state === "output-available" && inv.output != null && (
-                  <div className="mt-0.5 border-l border-edge pl-1.5 font-mono text-[10px] text-zinc-400">
-                    <span className="text-zinc-500">{t.toolOutput}: </span>
-                    {truncateForUi(inv.output)}
-                  </div>
+      </div>
+      <div className="space-y-1 border-t border-edge px-2 py-1.5">
+        {invocations.map((inv) => {
+          const syncForTool = relevantSyncs.find((sync) => sync.toolName === inv.toolName);
+          const errorCode = toolErrorCodes[inv.toolCallId];
+          const durationMs = toolTimings[inv.toolCallId];
+          const errorColorClass = errorCode
+            ? errorCode === "unknown_tool"
+              ? "border-amber-500/40 text-amber-300"
+              : errorCode === "invalid_tool_context"
+                ? "border-red-500/50 text-red-300"
+                : "border-orange-500/40 text-orange-300"
+            : "border-red-500/40 text-red-300";
+          const errorMarkerClass = errorCode
+            ? errorCode === "unknown_tool"
+              ? "text-amber-400"
+              : errorCode === "invalid_tool_context"
+                ? "text-red-400"
+                : "text-orange-400"
+            : "text-red-400";
+          const proposal = isTextProposalInvocation(inv.toolName, inv.input)
+            ? textProposalFromOutput(inv.output)
+            : null;
+          return (
+            <div key={inv.toolCallId} className="text-xs" data-tool-call-id={inv.toolCallId}>
+              <div className="flex items-center gap-1.5 text-zinc-300">
+                {inv.state !== "output-available" && inv.state !== "output-error" && (
+                  <Loader2 size={10} className="animate-spin text-accent" />
                 )}
                 {inv.state === "output-error" && (
-                  <div
-                    className={`mt-0.5 border-l pl-1.5 font-mono text-[10px] ${errorColorClass}`}
-                    data-tool-error
-                    data-tool-error-code={errorCode ?? "unknown"}
+                  <span
+                    className={errorMarkerClass}
+                    data-tool-error-marker={errorCode ?? "unknown"}
                   >
-                    <span className={errorMarkerClass}>{t.toolError}: </span>
-                    {inv.state === "output-error" &&
-                    (inv as { errorText?: unknown }).errorText != null
-                      ? truncateForUi((inv as { errorText: unknown }).errorText)
-                      : t.invalidToolCall}
-                  </div>
+                    ✕
+                  </span>
                 )}
-                {proposal && onProposal && (
-                  <AgentProposalDiffCard
-                    before={proposal.before}
-                    after={proposal.after}
-                    onAccept={() => onProposal(proposal)}
-                    onReject={() => undefined}
-                  />
+                <span className="font-mono">{inv.toolName}</span>
+                <span className="text-[10px] text-zinc-500">{inv.state}</span>
+                {typeof durationMs === "number" && (
+                  <span
+                    className="inline-flex items-center gap-0.5 rounded bg-zinc-500/15 px-1 py-0.5 text-[9px] text-zinc-400"
+                    data-tool-duration={durationMs}
+                    data-tool-timing-chip
+                  >
+                    {formatDurationMs(durationMs)}
+                  </span>
+                )}
+                {errorCode && (
+                  <span
+                    className={`inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[9px] ${errorColorClass}`}
+                    data-tool-error-code={errorCode}
+                    data-tool-error-code-chip
+                    title={errorCode}
+                  >
+                    {errorCodeChipLabel(errorCode)}
+                  </span>
+                )}
+                {syncForTool && (
+                  <span
+                    className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] text-emerald-300"
+                    data-sync-chip-tool={inv.toolName}
+                    title={syncForTool.changes
+                      .map(
+                        (change) =>
+                          `${change.domain}${change.objectId ? `:${change.objectId}` : ""}`,
+                      )
+                      .join(", ")}
+                  >
+                    {t.updatedByTool}
+                  </span>
                 )}
               </div>
-            );
-          })}
-        </div>
-      )}
+              <div className="truncate font-mono text-[10px] text-zinc-600">
+                {JSON.stringify(inv.input)}
+              </div>
+              {inv.state === "output-available" && inv.output != null && (
+                <div className="mt-0.5 border-l border-edge pl-1.5 font-mono text-[10px] text-zinc-400">
+                  <span className="text-zinc-500">{t.toolOutput}: </span>
+                  {truncateForUi(inv.output)}
+                </div>
+              )}
+              {inv.state === "output-error" && (
+                <div
+                  className={`mt-0.5 border-l pl-1.5 font-mono text-[10px] ${errorColorClass}`}
+                  data-tool-error
+                  data-tool-error-code={errorCode ?? "unknown"}
+                >
+                  <span className={errorMarkerClass}>{t.toolError}: </span>
+                  {inv.state === "output-error" &&
+                  (inv as { errorText?: unknown }).errorText != null
+                    ? truncateForUi((inv as { errorText: unknown }).errorText)
+                    : t.invalidToolCall}
+                </div>
+              )}
+              {proposal && onProposal && (
+                <AgentProposalDiffCard
+                  before={proposal.before}
+                  after={proposal.after}
+                  onAccept={() => onProposal(proposal)}
+                  onReject={() => undefined}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -1357,7 +1325,6 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
   const requested = status === "requested";
   const isTerminal = status !== "requested";
   const statusLabel = approvalStatusLabel(t, status);
-  const [expanded, setExpanded] = useState(!isTerminal);
   const remaining = useApprovalCountdown(requested ? data.expiresAt : undefined);
   const [submitting, setSubmitting] = useState(false);
   const decide = async (decision: "approved" | "denied") => {
@@ -1374,13 +1341,12 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
     }
   };
 
+  // Terminal cards render their status inline — messages never fold behind
+  // expand toggles.
   const terminalChip = isTerminal ? (
-    <button
-      type="button"
-      onClick={() => setExpanded((prev) => !prev)}
-      className="inline-flex items-center gap-1.5 rounded border border-edge bg-surface/60 px-1.5 py-0.5 text-[11px] text-zinc-300 hover:bg-surface"
-      data-approval-toggle="expand"
-      aria-expanded={expanded}
+    <span
+      className="inline-flex items-center gap-1.5 rounded border border-edge bg-surface/60 px-1.5 py-0.5 text-[11px] text-zinc-300"
+      data-approval-status-chip
     >
       {status === "approved" && <span className="text-emerald-400">✓</span>}
       {status === "denied" && <span className="text-red-400">✗</span>}
@@ -1388,10 +1354,7 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
         <span className="text-zinc-500">⌛</span>
       )}
       <span className="font-mono">{data.toolName}</span>
-      <span className="text-zinc-500">
-        {expanded ? t.approvalCollapseDetails : t.approvalExpandDetails}
-      </span>
-    </button>
+    </span>
   ) : null;
 
   return (
@@ -1456,7 +1419,7 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
           </div>
         </>
       )}
-      {isTerminal && expanded && (
+      {isTerminal && (
         <div className="mt-1.5 space-y-1 border-t border-edge pt-1.5 text-xs text-zinc-400">
           <p>
             {t.approvalToolLabel}: <span className="font-mono">{data.toolCallId}</span>

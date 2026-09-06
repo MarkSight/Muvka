@@ -30,6 +30,8 @@ apps/desktop/
 
 # Local data
 .markartland/
+outputs/
+
 .pptx-workspace/
 .tmp/
 *.sqlite
