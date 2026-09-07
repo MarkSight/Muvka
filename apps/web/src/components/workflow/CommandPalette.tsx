@@ -34,12 +34,17 @@ export function CommandPalette({
   const router = useRouter();
   const text = (key: string, fallback: string) => (t as Record<string, string>)[key] ?? fallback;
   const [query, setQuery] = useState("");
-  const [response, setResponse] = useState<WorkflowSearchResult[] | null>(null);
+  const [response, setResponse] = useState<{
+    projectId: string;
+    query: string;
+    groups: WorkflowSearchResult[];
+  } | null>(null);
   const [failed, setFailed] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const groups = response ?? [];
+  const groups =
+    response?.projectId === projectId && response.query === query.trim() ? response.groups : [];
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   const displayItems = query.trim().length < MIN_QUERY_LENGTH ? recentItems : items;
 
@@ -63,13 +68,15 @@ export function CommandPalette({
       return;
     }
     let cancelled = false;
+    setFailed(false);
+    setSelectedIndex(0);
     const timer = window.setTimeout(() => {
       void api<WorkflowSearchResult[]>(
         `/api/projects/${encodeURIComponent(projectId)}/workflow/search?q=${encodeURIComponent(normalized)}`,
       )
         .then((next) => {
           if (cancelled) return;
-          setResponse(next);
+          setResponse({ projectId, query: normalized, groups: next });
           setFailed(false);
           setSelectedIndex(0);
         })
@@ -89,6 +96,7 @@ export function CommandPalette({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onOpenChange(false);

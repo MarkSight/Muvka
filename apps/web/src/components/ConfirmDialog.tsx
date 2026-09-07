@@ -1,7 +1,7 @@
 "use client";
 
 import { useI18n } from "@/lib/i18n/provider";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface ConfirmOptions {
   title?: string;
@@ -19,17 +19,31 @@ export interface ConfirmOptions {
  * first-time runs so a fresh generation never prompts.
  */
 export function useConfirm() {
+  const resolver = useRef<((ok: boolean) => void) | null>(null);
   const [pending, setPending] = useState<{
     options: ConfirmOptions;
     resolve: (ok: boolean) => void;
   } | null>(null);
-  const confirm = (input: string | ConfirmOptions) =>
-    new Promise<boolean>((resolve) =>
-      setPending({ options: typeof input === "string" ? { message: input } : input, resolve }),
-    );
+  useEffect(
+    () => () => {
+      const resolve = resolver.current;
+      resolver.current = null;
+      resolve?.(false);
+    },
+    [],
+  );
+  const confirm = useCallback((input: string | ConfirmOptions) => {
+    if (resolver.current) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      resolver.current = resolve;
+      setPending({ options: typeof input === "string" ? { message: input } : input, resolve });
+    });
+  }, []);
   const settle = (ok: boolean) => {
-    pending?.resolve(ok);
+    const resolve = resolver.current;
+    resolver.current = null;
     setPending(null);
+    resolve?.(ok);
   };
   const dialog = pending ? (
     <ConfirmDialog
@@ -67,6 +81,7 @@ export function ConfirmDialog({
         type="button"
         className="absolute inset-0 h-full w-full bg-black/70"
         onClick={onCancel}
+        disabled={pending}
         aria-label={t.cancel}
       />
       <div className="panel relative z-10 w-full max-w-sm space-y-4 p-4">

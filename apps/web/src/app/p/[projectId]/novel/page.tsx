@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useConfirm } from "@/components/ConfirmDialog";
 import { OutlineSidebar } from "@/components/OutlineSidebar";
@@ -795,7 +795,7 @@ function ChaptersSheet({
   onChanged: () => void;
 }) {
   const { t } = useI18n();
-  const { confirm } = useConfirm();
+  const { confirm, dialog } = useConfirm();
   const { setAnchor } = useWorkflowAnchor(projectId);
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string[]>([]);
@@ -1184,6 +1184,7 @@ function ChaptersSheet({
           })}
         </div>
       </div>
+      {dialog}
     </div>
   );
 }
