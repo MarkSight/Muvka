@@ -131,13 +131,20 @@ export async function runAsyncJobTransport(
     const receipt = await transport.submit(payload);
     jobId = receipt.jobId;
   } catch (error) {
-    if (error instanceof AsyncJobRejectedError || /^Submit failed \(4\d\d\)/i.test(error instanceof Error ? error.message : String(error))) {
+    if (
+      error instanceof AsyncJobRejectedError ||
+      /^Submit failed \(4\d\d\)/i.test(error instanceof Error ? error.message : String(error))
+    ) {
       throw error;
     }
     throw new AsyncJobSubmissionUnknownError(submittedAtMs, options.requestKey, error);
   }
   if (typeof jobId !== "string" || jobId.length === 0) {
-    throw new AsyncJobSubmissionUnknownError(submittedAtMs, options.requestKey, new Error("Submit response missing job id"));
+    throw new AsyncJobSubmissionUnknownError(
+      submittedAtMs,
+      options.requestKey,
+      new Error("Submit response missing job id"),
+    );
   }
   try {
     options.onSubmitted?.(jobId);
@@ -208,7 +215,10 @@ export function createAsyncJobTransport(
         body: JSON.stringify(payload),
       });
       if (!res.ok)
-        throw new AsyncJobRejectedError(`Submit failed (${res.status}): ${await res.text()}`, res.status);
+        throw new AsyncJobRejectedError(
+          `Submit failed (${res.status}): ${await res.text()}`,
+          res.status,
+        );
       const data = (await res.json()) as Record<string, unknown>;
       const jobId = (data.id ?? data.task_id ?? data.jobId) as string | undefined;
       if (typeof jobId !== "string" || jobId.length === 0)

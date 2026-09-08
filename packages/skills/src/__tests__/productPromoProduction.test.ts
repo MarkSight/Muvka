@@ -49,7 +49,8 @@ function validateFactTraceability(plan: Plan): {
 
   for (const fact of plan.facts) {
     const value = String(fact.value);
-    const isObjective = OBJECTIVE_CLAIM_PATTERN.test(value) || OBJECTIVE_CLAIM_PATTERN.test(fact.name);
+    const isObjective =
+      OBJECTIVE_CLAIM_PATTERN.test(value) || OBJECTIVE_CLAIM_PATTERN.test(fact.name);
 
     // Verified facts with source are always safe.
     if (fact.status === "verified" && fact.source.trim()) {

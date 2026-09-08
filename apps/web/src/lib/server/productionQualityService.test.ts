@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CreativePlan, GenerationSnapshot } from "@markartland/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  evaluateMediaTechnicalProbe,
   assessMediaQuality,
   clearDeliveryMediaProbeCache,
+  evaluateMediaTechnicalProbe,
 } from "./productionQualityService";
 import type { GenerationCandidate } from "./productionQualityService";
 
@@ -101,20 +101,73 @@ function writeMinimalValidMedia(kind: "video" | "image" | "audio", filename: str
   if (kind === "image") {
     // Minimal valid PNG (1x1 pixel)
     const pngBuffer = Buffer.from([
-      0x89, 0x50, 0x4E, 0x47, // PNG signature
-      0x0D, 0x0A, 0x1A, 0x0A,
-      0x00, 0x00, 0x00, 0x0D, // IHDR chunk
-      0x49, 0x48, 0x44, 0x52,
-      0x00, 0x00, 0x00, 0x01, // width=1
-      0x00, 0x00, 0x00, 0x01, // height=1
-      0x08, 0x02, 0x00, 0x00, 0x00,
-      0x90, 0x77, 0x53, 0xDE,
-      0x00, 0x00, 0x00, 0x0C, // IDAT chunk
-      0x49, 0x44, 0x41, 0x54,
-      0x08, 0xD7, 0x63, 0x60, 0x60, 0x00, 0x00, 0x00, 0x04, 0x00, 0x01, 0x27, 0x34, 0x27,
-      0x00, 0x00, 0x00, 0x00, // IEND chunk
-      0x49, 0x45, 0x4E, 0x44,
-      0xAE, 0x42, 0x60, 0x82,
+      0x89,
+      0x50,
+      0x4e,
+      0x47, // PNG signature
+      0x0d,
+      0x0a,
+      0x1a,
+      0x0a,
+      0x00,
+      0x00,
+      0x00,
+      0x0d, // IHDR chunk
+      0x49,
+      0x48,
+      0x44,
+      0x52,
+      0x00,
+      0x00,
+      0x00,
+      0x01, // width=1
+      0x00,
+      0x00,
+      0x00,
+      0x01, // height=1
+      0x08,
+      0x02,
+      0x00,
+      0x00,
+      0x00,
+      0x90,
+      0x77,
+      0x53,
+      0xde,
+      0x00,
+      0x00,
+      0x00,
+      0x0c, // IDAT chunk
+      0x49,
+      0x44,
+      0x41,
+      0x54,
+      0x08,
+      0xd7,
+      0x63,
+      0x60,
+      0x60,
+      0x00,
+      0x00,
+      0x00,
+      0x04,
+      0x00,
+      0x01,
+      0x27,
+      0x34,
+      0x27,
+      0x00,
+      0x00,
+      0x00,
+      0x00, // IEND chunk
+      0x49,
+      0x45,
+      0x4e,
+      0x44,
+      0xae,
+      0x42,
+      0x60,
+      0x82,
     ]);
     writeFileSync(filePath, pngBuffer);
   } else if (kind === "audio") {
@@ -141,11 +194,26 @@ function writeMinimalValidMedia(kind: "video" | "image" | "audio", filename: str
   } else {
     // Minimal MP4-like (just a stub that ffprobe will likely reject, but file exists)
     const mp4Buffer = Buffer.from([
-      0x00, 0x00, 0x00, 0x14, // ftyp box size
-      0x66, 0x74, 0x79, 0x70, // "ftyp"
-      0x69, 0x73, 0x6F, 0x6D, // "isom"
-      0x00, 0x00, 0x00, 0x01, // minor version
-      0x69, 0x73, 0x6F, 0x6D, // "isom"
+      0x00,
+      0x00,
+      0x00,
+      0x14, // ftyp box size
+      0x66,
+      0x74,
+      0x79,
+      0x70, // "ftyp"
+      0x69,
+      0x73,
+      0x6f,
+      0x6d, // "isom"
+      0x00,
+      0x00,
+      0x00,
+      0x01, // minor version
+      0x69,
+      0x73,
+      0x6f,
+      0x6d, // "isom"
     ]);
     writeFileSync(filePath, mp4Buffer);
   }
@@ -165,10 +233,7 @@ function writeEmptyFile(filename: string): string {
 
 describe("evaluateMediaTechnicalProbe", () => {
   it("should return exists=false for a missing file", async () => {
-    const result = await evaluateMediaTechnicalProbe(
-      join(tmpDir, "nonexistent.mp4"),
-      "video",
-    );
+    const result = await evaluateMediaTechnicalProbe(join(tmpDir, "nonexistent.mp4"), "video");
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.exists).toBe(false);
@@ -241,7 +306,9 @@ describe("assessMediaQuality", () => {
 
   it("should return technical fail for missing media file", async () => {
     const snapshot = makeSnapshot();
-    const candidate = makeCandidate({ location: { kind: "local_path", value: join(tmpDir, "missing.mp4") } });
+    const candidate = makeCandidate({
+      location: { kind: "local_path", value: join(tmpDir, "missing.mp4") },
+    });
     const plan = makePlan();
     const result = await assessMediaQuality(snapshot, candidate, plan);
     expect(result.ok).toBe(true);
@@ -317,9 +384,7 @@ describe("assessMediaQuality", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       // The duration check should be present
-      const durationEvidence = result.value.find(
-        (e) => e.checker.checkerId === "duration_check",
-      );
+      const durationEvidence = result.value.find((e) => e.checker.checkerId === "duration_check");
       expect(durationEvidence).toBeDefined();
     }
   });

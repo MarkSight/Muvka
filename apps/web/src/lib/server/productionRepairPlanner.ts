@@ -4,8 +4,8 @@ import type {
   CreativePlan,
   ProductionResult,
   QualityEvidence,
-  RepairProposal,
   RepairChangeTarget,
+  RepairProposal,
 } from "@markartland/shared";
 import { productionError, productionOk } from "@markartland/shared";
 
@@ -22,14 +22,14 @@ import { productionError, productionOk } from "@markartland/shared";
 // ---------------------------------------------------------------------------
 
 type DefectClass =
-  | "compilation"       // Plan/shot compilation issue
-  | "material"          // Material download, reference, or manifest issue
-  | "action_split"      // Generation mode / shot splitting issue
-  | "edit"              // Edit/extend boundary issue
-  | "audio"             // Audio track mismatch or missing
-  | "composite"         // Overlay / layer composition issue
-  | "regeneration"      // Full regeneration needed
-  | "unchanged";        // No defect
+  | "compilation" // Plan/shot compilation issue
+  | "material" // Material download, reference, or manifest issue
+  | "action_split" // Generation mode / shot splitting issue
+  | "edit" // Edit/extend boundary issue
+  | "audio" // Audio track mismatch or missing
+  | "composite" // Overlay / layer composition issue
+  | "regeneration" // Full regeneration needed
+  | "unchanged"; // No defect
 
 interface ClassifiedDefect {
   defectClass: DefectClass;
@@ -57,10 +57,7 @@ function makeProposalId(): string {
 /**
  * Categorise a single piece of evidence into a defect class.
  */
-function classifyEvidence(
-  evidence: QualityEvidence,
-  plan: CreativePlan,
-): ClassifiedDefect | null {
+function classifyEvidence(evidence: QualityEvidence, plan: CreativePlan): ClassifiedDefect | null {
   const { verdict, kind, reason, referenceHashes } = evidence;
 
   // Only fail or uncertain verdicts trigger repair proposals
@@ -292,7 +289,7 @@ export function proposeRepair(
   evidence: QualityEvidence[],
   plan: CreativePlan,
   budgetView: BudgetView,
-  attempt: number = 1,
+  attempt = 1,
 ): ProductionResult<RepairProposal> {
   if (!evidence.length) {
     return productionError("invalid_input", "at_least_one_evidence_required", {
@@ -418,7 +415,9 @@ export function proposeRepair(
   const needsAnchorFix = defects.some((d) => d.target === "anchor");
   const needsMaterialFix = defects.some((d) => d.defectClass === "material");
   const needsAudioFix = defects.some((d) => d.defectClass === "audio");
-  const needsTimelineFix = defects.some((d) => d.defectClass === "edit" || d.defectClass === "composite");
+  const needsTimelineFix = defects.some(
+    (d) => d.defectClass === "edit" || d.defectClass === "composite",
+  );
 
   // Build proposed changes
   const proposedChanges: RepairProposal["proposedChanges"] = [];

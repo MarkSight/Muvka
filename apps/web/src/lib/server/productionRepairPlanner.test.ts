@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
 import type { BudgetView, CreativePlan, QualityEvidence } from "@markartland/shared";
+import { describe, expect, it } from "vitest";
 import { proposeRepair } from "./productionRepairPlanner";
 
 // ---------------------------------------------------------------------------
@@ -96,22 +96,14 @@ describe("proposeRepair", () => {
   it("should reject missing plan", () => {
     const evidence = [makeEvidence()];
     const budget = makeBudgetView();
-    const result = proposeRepair(
-      evidence,
-      null as unknown as CreativePlan,
-      budget,
-    );
+    const result = proposeRepair(evidence, null as unknown as CreativePlan, budget);
     expect(result.ok).toBe(false);
   });
 
   it("should reject missing budget view", () => {
     const evidence = [makeEvidence()];
     const plan = makePlan();
-    const result = proposeRepair(
-      evidence,
-      plan,
-      null as unknown as BudgetView,
-    );
+    const result = proposeRepair(evidence, plan, null as unknown as BudgetView);
     expect(result.ok).toBe(false);
   });
 
@@ -124,9 +116,7 @@ describe("proposeRepair", () => {
   });
 
   it("should reject evidence that all pass", () => {
-    const evidence = [
-      makeEvidence({ verdict: "pass", reason: "all_good" }),
-    ];
+    const evidence = [makeEvidence({ verdict: "pass", reason: "all_good" })];
     const plan = makePlan();
     const budget = makeBudgetView();
     const result = proposeRepair(evidence, plan, budget);
@@ -160,7 +150,9 @@ describe("proposeRepair", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.regeneration.needed).toBe(false);
-      expect(result.value.proposedChanges.some((c) => c.target === "timeline" && c.field === "overlays")).toBe(true);
+      expect(
+        result.value.proposedChanges.some((c) => c.target === "timeline" && c.field === "overlays"),
+      ).toBe(true);
       // Budget should be within authorization for CTA-only change
       expect(result.value.budget.status).toBe("within_authorization");
     }
@@ -309,9 +301,7 @@ describe("proposeRepair", () => {
   });
 
   it("should escalate with attempt count", () => {
-    const evidence = [
-      makeEvidence({ verdict: "fail", reason: "media_file_not_found" }),
-    ];
+    const evidence = [makeEvidence({ verdict: "fail", reason: "media_file_not_found" })];
     const plan = makePlan();
     const budget = makeBudgetView();
     const result = proposeRepair(evidence, plan, budget, 2);
@@ -322,9 +312,7 @@ describe("proposeRepair", () => {
   });
 
   it("should produce a valid RepairProposal shape", () => {
-    const evidence = [
-      makeEvidence({ verdict: "fail", reason: "duration_too_short" }),
-    ];
+    const evidence = [makeEvidence({ verdict: "fail", reason: "duration_too_short" })];
     const plan = makePlan();
     const budget = makeBudgetView();
     const result = proposeRepair(evidence, plan, budget);

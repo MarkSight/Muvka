@@ -2,19 +2,19 @@
  * E-06 — Tests for production operation routing & execution.
  */
 
-import { describe, expect, it } from "vitest";
 import {
   type OperationRecord,
+  type ProductionServiceKey,
   type ProductionServices,
   createProductionServices,
-  type ProductionServiceKey,
 } from "@markartland/shared";
+import { describe, expect, it } from "vitest";
 import {
-  executeProductionOperation,
-  parseOperationTypeFromKey,
-  parseOperationKey,
-  isProductionOperation,
   type OperationResult,
+  executeProductionOperation,
+  isProductionOperation,
+  parseOperationKey,
+  parseOperationTypeFromKey,
 } from "./productionOperations";
 
 // ---------------------------------------------------------------------------
@@ -69,11 +69,17 @@ function createSpyServices(): ProductionServices & { calls: Record<string, unkno
   };
   return {
     ...createProductionServices({
-      planSkillRunner: makeSpy("planSkillRunner") as unknown as ProductionServices["planSkillRunner"],
+      planSkillRunner: makeSpy(
+        "planSkillRunner",
+      ) as unknown as ProductionServices["planSkillRunner"],
       commitPlan: makeSpy("commitPlan") as unknown as ProductionServices["commitPlan"],
-      prepareMaterials: makeSpy("prepareMaterials") as unknown as ProductionServices["prepareMaterials"],
+      prepareMaterials: makeSpy(
+        "prepareMaterials",
+      ) as unknown as ProductionServices["prepareMaterials"],
       compileRequest: makeSpy("compileRequest") as unknown as ProductionServices["compileRequest"],
-      submitGeneration: makeSpy("submitGeneration") as unknown as ProductionServices["submitGeneration"],
+      submitGeneration: makeSpy(
+        "submitGeneration",
+      ) as unknown as ProductionServices["submitGeneration"],
       assessQuality: makeSpy("assessQuality") as unknown as ProductionServices["assessQuality"],
       planRepair: makeSpy("planRepair") as unknown as ProductionServices["planRepair"],
       renderTimeline: makeSpy("renderTimeline") as unknown as ProductionServices["renderTimeline"],
@@ -83,7 +89,7 @@ function createSpyServices(): ProductionServices & { calls: Record<string, unkno
 }
 
 function unwrapResult<T>(result: { ok: true; value: T } | { ok: false }): T {
-  if (!result.ok) throw new Error(`Expected ok result, got error`);
+  if (!result.ok) throw new Error("Expected ok result, got error");
   return result.value;
 }
 
@@ -93,7 +99,9 @@ function unwrapResult<T>(result: { ok: true; value: T } | { ok: false }): T {
 
 describe("parseOperationTypeFromKey", () => {
   it("extracts the operation type from a valid 5-part key", () => {
-    expect(parseOperationTypeFromKey("run_1::1::prepareMaterials::target_1::hash_abc")).toBe("prepareMaterials");
+    expect(parseOperationTypeFromKey("run_1::1::prepareMaterials::target_1::hash_abc")).toBe(
+      "prepareMaterials",
+    );
   });
 
   it("returns null for a key with fewer than 3 parts", () => {
@@ -165,10 +173,10 @@ describe("executeProductionOperation", () => {
         const result = await executeProductionOperation(operation, services);
         expect(result.ok).toBe(true);
 
-// Verify the correct service was called
-      const callsForPort = services.calls[opType];
-      expect(callsForPort).toBeDefined();
-      expect(callsForPort!).toHaveLength(1);
+        // Verify the correct service was called
+        const callsForPort = services.calls[opType];
+        expect(callsForPort).toBeDefined();
+        expect(callsForPort!).toHaveLength(1);
 
         const output = unwrapResult(result);
         expect(output.outputs).toBeDefined();
@@ -238,10 +246,12 @@ describe("executeProductionOperation", () => {
       expect(result.ok).toBe(true);
 
       // Verify the service was called with the snapshot-derived input
-      const callInput = services.calls.planSkillRunner?.[0] as {
-        kind?: string;
-        slice?: { goal?: string; shotIds?: string[] };
-      } | undefined;
+      const callInput = services.calls.planSkillRunner?.[0] as
+        | {
+            kind?: string;
+            slice?: { goal?: string; shotIds?: string[] };
+          }
+        | undefined;
       expect(callInput).toBeDefined();
       expect(callInput?.kind).toBe("plan");
     });

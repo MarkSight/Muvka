@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type LoadedSkill, builtinLibraryDir, FileSkillSource } from "../index.js";
+import { FileSkillSource, type LoadedSkill, builtinLibraryDir } from "../index.js";
 
 describe("comic production skill semantics (J-02)", () => {
   // The source library is the canonical fixture.  The loader accepts the
@@ -119,11 +119,7 @@ describe("comic production skill semantics (J-02)", () => {
     // This test verifies that the skill files don't introduce path-specific
     // structural differences that would break the common validation.
 
-    const originalSkills = [
-      "script-content",
-      "story-skeleton",
-      "adaptation-strategy",
-    ];
+    const originalSkills = ["script-content", "story-skeleton", "adaptation-strategy"];
 
     for (const skillName of originalSkills) {
       it(`${skillName} is available and produces plan-compatible output`, () => {

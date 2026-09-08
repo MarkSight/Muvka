@@ -17,13 +17,13 @@ import {
   videoTrackStoryboards,
   videoTracks,
 } from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
 import {
   type CapabilityProfile,
   type MaterialManifest,
   type PlanSlice,
   computeSnapshotCanonicalHash,
 } from "@markartland/shared";
+import { TaskCenter } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1833,7 +1833,8 @@ describe("C-05 生产编译路径 (compileProductionPrompt)", () => {
   it("legacy 旧路径 resolveObjectPrompt 不受 production 编译影响", () => {
     // The legacy resolveObjectPrompt path should continue to work unchanged.
     const legacyDb = makeDb();
-    legacyDb.insert(assets)
+    legacyDb
+      .insert(assets)
       .values({
         id: "ast_legacy",
         projectId: "prj_1",

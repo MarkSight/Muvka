@@ -22,6 +22,7 @@ import {
   transitionTrackGeneration,
 } from "./dataObjects/generationStateTransitions";
 import { finalizePromoBatchRun } from "./dataObjects/promoBatchCommands";
+import { isProductionRunBatch } from "./dataObjects/promoBatchCommands";
 import { commitClipPlanRow } from "./dataObjects/scriptEpisodeCommands";
 import { defaultModelRefForKind } from "./defaultModels";
 import { selectMediaCandidate } from "./mediaCandidates";
@@ -30,7 +31,6 @@ import { enqueueObjectPromptGeneration } from "./promptGeneration";
 import { storageRoot } from "./storage";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "./taskCreationPolicy";
 import { buildEpisodeTracks, hasEpisodeTracks } from "./trackBuild";
-import { isProductionRunBatch } from "./dataObjects/promoBatchCommands";
 import { DELIVERY_GATE_CHECK_IDS } from "./workers";
 
 type PipelineStage =

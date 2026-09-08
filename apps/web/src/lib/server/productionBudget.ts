@@ -1,14 +1,10 @@
+import { type MarkArtLandDb, productionBudgetEvents, productionRuns } from "@markartland/db";
 import {
-  type MarkArtLandDb,
-  productionBudgetEvents,
-  productionRuns,
-} from "@markartland/db";
-import {
-  applyBudgetEvents,
-  checkBudgetHardCap,
   type BudgetAmount,
   type BudgetEvent,
   type BudgetView,
+  applyBudgetEvents,
+  checkBudgetHardCap,
 } from "@markartland/shared";
 import { now } from "@markartland/shared";
 import { and, eq, sql } from "drizzle-orm";
@@ -98,7 +94,8 @@ function eventToContract(row: typeof productionBudgetEvents.$inferSelect): Budge
 
 function ownedRun(db: MarkArtLandDb, context: OperationContext, runId: string) {
   const projectId = context.projectId?.trim();
-  if (!projectId) return { error: domainFailure("invalid_input", "projectId is required") } as const;
+  if (!projectId)
+    return { error: domainFailure("invalid_input", "projectId is required") } as const;
   const run = db
     .select()
     .from(productionRuns)
@@ -176,7 +173,11 @@ function validateBase(
   if (input.currency.trim().length < 3 || input.currency.trim().length > 8) {
     return domainFailure("invalid_input", "currency must be a 3–8 character code");
   }
-  if (input.attempt !== undefined && input.attempt !== null && (!Number.isInteger(input.attempt) || input.attempt < 1)) {
+  if (
+    input.attempt !== undefined &&
+    input.attempt !== null &&
+    (!Number.isInteger(input.attempt) || input.attempt < 1)
+  ) {
     return domainFailure("invalid_input", "attempt must be a positive integer");
   }
   if (type !== "authorization" && !validText(input.operationKey)) {
@@ -203,7 +204,7 @@ function appendBudgetEvent(
   input: BudgetCommandBase,
 ): DomainResult<BudgetCommandResult> {
   const runCheck = ownedRun(db, context, input.runId);
-  if ("error" in runCheck) return runCheck.error!;
+  if (runCheck.error !== undefined) return runCheck.error;
   const valid = validateBase(input, type);
   if (!valid.ok) return valid;
 
@@ -223,10 +224,14 @@ function appendBudgetEvent(
     if (existing) {
       if (!bodyMatches(existing, { ...input, type })) {
         return {
-          failure: domainFailure("version_conflict", "eventKey already identifies different budget facts", {
-            retryable: false,
-            details: { eventKey: input.eventKey },
-          }),
+          failure: domainFailure(
+            "version_conflict",
+            "eventKey already identifies different budget facts",
+            {
+              retryable: false,
+              details: { eventKey: input.eventKey },
+            },
+          ),
         };
       }
       return { event: eventToContract(existing), reused: true };
@@ -252,10 +257,14 @@ function appendBudgetEvent(
     );
     if (type === "reservation" && !hasPersistentAuthorization) {
       return {
-        failure: domainFailure("invalid_transition", "reservation requires a persisted budget authorization", {
-          retryable: false,
-          details: { reason: "authorization_required" },
-        }),
+        failure: domainFailure(
+          "invalid_transition",
+          "reservation requires a persisted budget authorization",
+          {
+            retryable: false,
+            details: { reason: "authorization_required" },
+          },
+        ),
       };
     }
     // A caller may request a narrower cap, but can never enlarge the persisted
@@ -269,10 +278,14 @@ function appendBudgetEvent(
       input.hardCapMinor > persistedCap
     ) {
       return {
-        failure: domainFailure("invalid_transition", "requested hard cap exceeds persisted authorization", {
-          retryable: false,
-          details: { hardCapMinor: input.hardCapMinor, authorizationMinor: persistedCap },
-        }),
+        failure: domainFailure(
+          "invalid_transition",
+          "requested hard cap exceeds persisted authorization",
+          {
+            retryable: false,
+            details: { hardCapMinor: input.hardCapMinor, authorizationMinor: persistedCap },
+          },
+        ),
       };
     }
     const effectiveHardCap = input.hardCapMinor ?? persistedCap;
@@ -287,19 +300,33 @@ function appendBudgetEvent(
         };
       }
     }
-    if (type === "reservation" && prospective.authorizationMinor !== null && !prospective.hasUnknownAmount) {
+    if (
+      type === "reservation" &&
+      prospective.authorizationMinor !== null &&
+      !prospective.hasUnknownAmount
+    ) {
       const committedAmount = prospective.reservedMinor + prospective.actualMinor;
       if (committedAmount > prospective.authorizationMinor) {
         return {
-          failure: domainFailure("invalid_transition", "reservation exceeds the authorized budget", {
-            retryable: false,
-            details: { committed: committedAmount, authorizationMinor: prospective.authorizationMinor },
-          }),
+          failure: domainFailure(
+            "invalid_transition",
+            "reservation exceeds the authorized budget",
+            {
+              retryable: false,
+              details: {
+                committed: committedAmount,
+                authorizationMinor: prospective.authorizationMinor,
+              },
+            },
+          ),
         };
       }
     }
 
-    const inserted = appendProductionBudgetEvent(txDb, { projectId: runCheck.run.projectId, event: nextEvent });
+    const inserted = appendProductionBudgetEvent(txDb, {
+      projectId: runCheck.run.projectId,
+      event: nextEvent,
+    });
     const stored = txDb
       .select()
       .from(productionBudgetEvents)
@@ -309,7 +336,12 @@ function appendBudgetEvent(
       return { failure: domainFailure("operation_failed", "budget voucher was not persisted") };
     }
     if (!bodyMatches(stored, nextEvent)) {
-      return { failure: domainFailure("version_conflict", "eventKey was concurrently assigned different budget facts") };
+      return {
+        failure: domainFailure(
+          "version_conflict",
+          "eventKey was concurrently assigned different budget facts",
+        ),
+      };
     }
     return { event: eventToContract(stored), reused: !inserted };
   });
@@ -356,20 +388,32 @@ export function reverseBudget(
   input: ReverseBudgetInput,
 ): DomainResult<BudgetCommandResult> {
   const runCheck = ownedRun(db, context, input.runId);
-  if ("error" in runCheck) return runCheck.error!;
+  if (runCheck.error !== undefined) return runCheck.error;
   if (!validText(input.eventKey) || !validText(input.reversalOf)) {
     return domainFailure("invalid_input", "eventKey and reversalOf are required");
   }
   const original = db
     .select()
     .from(productionBudgetEvents)
-    .where(and(eq(productionBudgetEvents.runId, input.runId), eq(productionBudgetEvents.eventKey, input.reversalOf)))
+    .where(
+      and(
+        eq(productionBudgetEvents.runId, input.runId),
+        eq(productionBudgetEvents.eventKey, input.reversalOf),
+      ),
+    )
     .get();
   if (!original) return domainFailure("not_found", "budget voucher to reverse was not found");
-  const existing = db.select().from(productionBudgetEvents).where(eq(productionBudgetEvents.eventKey, input.eventKey)).get();
+  const existing = db
+    .select()
+    .from(productionBudgetEvents)
+    .where(eq(productionBudgetEvents.eventKey, input.eventKey))
+    .get();
   if (existing) {
     if (existing.reversalOf !== input.reversalOf || existing.type !== "correction") {
-      return domainFailure("version_conflict", "correction eventKey already identifies different facts");
+      return domainFailure(
+        "version_conflict",
+        "correction eventKey already identifies different facts",
+      );
     }
     return budgetResult(db, input.runId, eventToContract(existing), true);
   }
@@ -402,11 +446,12 @@ export function availableBudget(
   runId: string,
 ): DomainResult<{ view: BudgetView; availableMinor: number | null }> {
   const runCheck = ownedRun(db, context, runId);
-  if ("error" in runCheck) return runCheck.error!;
+  if (runCheck.error !== undefined) return runCheck.error;
   const view = applyBudgetEvents(readEvents(db, runId));
-  const availableMinor = view.hasUnknownAmount || view.authorizationMinor === null
-    ? null
-    : Math.max(0, view.authorizationMinor - view.reservedMinor - view.actualMinor);
+  const availableMinor =
+    view.hasUnknownAmount || view.authorizationMinor === null
+      ? null
+      : Math.max(0, view.authorizationMinor - view.reservedMinor - view.actualMinor);
   return domainSuccess({ view, availableMinor });
 }
 

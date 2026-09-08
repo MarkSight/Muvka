@@ -1,18 +1,18 @@
 import { join } from "node:path";
 import {
   createDb,
-  productionRuns,
+  productionBudgetEvents,
   productionEvents,
   productionOperations,
-  productionBudgetEvents,
+  productionRuns,
   projects,
-  users,
   runMigrations,
+  users,
 } from "@markartland/db";
 import { TaskCenter } from "@markartland/tasks";
 import { describe, expect, it } from "vitest";
-import { moveProjectToTrash, purgeProject, restoreProject } from "./projectDeletion";
 import { readRunView } from "./productionRunReadModel";
+import { moveProjectToTrash, purgeProject, restoreProject } from "./projectDeletion";
 
 function fixture() {
   const db = createDb(":memory:");

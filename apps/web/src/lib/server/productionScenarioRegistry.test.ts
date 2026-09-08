@@ -1,23 +1,23 @@
-import { describe, expect, it, beforeEach } from "vitest";
 import type { CreativePlan, SourceCatalog } from "@markartland/shared";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  adSeriesPlan,
+  comicDramaPlan,
+  gamePromoPlan,
+} from "../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures.js";
 import {
   clearRegistry,
   getAllModules,
   getScenarioModule,
+  planRequirementsWithRegistry,
   productionErrorLike,
+  qualityRequirementsWithRegistry,
   registerScenarioModule,
   validatePlanWithRegistry,
-  planRequirementsWithRegistry,
-  qualityRequirementsWithRegistry,
 } from "./productionScenarioRegistry.js";
 import { comicDramaModule } from "./productionScenarios/comicDrama.js";
 import { gamePromoModule } from "./productionScenarios/gamePromo.js";
 import { productPromoModule } from "./productionScenarios/productPromo.js";
-import {
-  comicDramaPlan,
-  gamePromoPlan,
-  adSeriesPlan,
-} from "../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures.js";
 
 /**
  * D-04 — Scenario module registry tests.
@@ -192,7 +192,15 @@ describe("real module validation via registry", () => {
       const plan = { scenario: "unknown" } as unknown as CreativePlan;
       const capabilities = {
         imageModelAvailable: true,
-        videoModes: [] as readonly ("text" | "first" | "last" | "first_last" | "reference" | "edit" | "extend")[],
+        videoModes: [] as readonly (
+          | "text"
+          | "first"
+          | "last"
+          | "first_last"
+          | "reference"
+          | "edit"
+          | "extend"
+        )[],
       };
       const result = planRequirementsWithRegistry(plan, capabilities);
       expect(result).toMatchObject({

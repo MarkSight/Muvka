@@ -60,6 +60,7 @@ import {
   resolveStoryboardAssetRefs,
 } from "@markartland/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
+import { z } from "zod";
 import { readAgentArchiveChunk, searchAgentArchive } from "./agentArchive";
 import { type EpisodeCaptureRef, inferEpisodeCaptureRef } from "./agentCapture";
 import {
@@ -130,6 +131,7 @@ import {
   upsertStoryBible,
   upsertWorldbuilding,
 } from "./dataObjects/narrativeCommands";
+import { controlRun, startProductionRun } from "./dataObjects/productionRunCommands";
 import { deleteScriptEpisodes } from "./dataObjects/scriptEpisodeCommands";
 import {
   deleteStoryboards,
@@ -158,6 +160,7 @@ import {
   upsertChapterEventsInStoryOrder,
 } from "./novelOrdering";
 import { enqueueChapterWritingResult } from "./novelTasks";
+import { requestProductionDecision, resolveProductionDecision } from "./productionDecisions";
 import {
   capTaskRowsForAgentContext,
   strategyFallback,
@@ -175,15 +178,6 @@ import {
   writeEpisodeStoryboardRows,
 } from "./storyboardWrite";
 import { resolveProjectTaskBinding } from "./taskCreationPolicy";
-import { z } from "zod";
-import {
-  startProductionRun,
-  controlRun,
-} from "./dataObjects/productionRunCommands";
-import {
-  requestProductionDecision,
-  resolveProductionDecision,
-} from "./productionDecisions";
 
 type LiveAgentSession = { session: AgentSession; idle: IdleManager };
 
@@ -2182,13 +2176,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
         projectId,
         type,
         relatedObject,
-        model: defaultModelRefForTaskType(
-          db,
-          projectId,
-          type,
-          explicitModel,
-          relatedObject?.kind,
-        ),
+        model: defaultModelRefForTaskType(db, projectId, type, explicitModel, relatedObject?.kind),
         description: String(input.description ?? ""),
         payload: { ...payload, ...workflowBinding },
       });

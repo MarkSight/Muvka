@@ -778,12 +778,16 @@ describe("MiniMax H3 — frame grid and pixel ceiling", () => {
   });
 
   it("never emits NaN for malformed duration or frame-grid inputs", () => {
-    expect(Number.isFinite(framesForGrid(Number.NaN, Number.POSITIVE_INFINITY, {
-      step: 0,
-      offset: Number.NaN,
-      min: 0,
-      max: -1,
-    }))).toBe(true);
+    expect(
+      Number.isFinite(
+        framesForGrid(Number.NaN, Number.POSITIVE_INFINITY, {
+          step: 0,
+          offset: Number.NaN,
+          min: 0,
+          max: -1,
+        }),
+      ),
+    ).toBe(true);
   });
 
   it("snaps to a 32px grid and shrinks to fit H3's trained pixel area", () => {
@@ -850,11 +854,15 @@ describe("MiniMax H3 — detecting an omni-reference (ref2va) graph", () => {
     multimodal["19"] = { class_type: "VHS_LoadVideoPath", inputs: { video: "demo.mp4" } };
     multimodal["20"] = { class_type: "LoadAudio", inputs: { audio: "demo.wav" } };
     const multimodalMapping = analyzeComfyWorkflow(multimodal);
-    expect(multimodalMapping.linkSlots?.find((slot) => slot.role === "motion_video")?.loader).toEqual({
+    expect(
+      multimodalMapping.linkSlots?.find((slot) => slot.role === "motion_video")?.loader,
+    ).toEqual({
       nodeId: "19",
       widgetKey: "video",
     });
-    expect(multimodalMapping.linkSlots?.find((slot) => slot.role === "audio_follow")?.loader).toEqual({
+    expect(
+      multimodalMapping.linkSlots?.find((slot) => slot.role === "audio_follow")?.loader,
+    ).toEqual({
       nodeId: "20",
       widgetKey: "audio",
     });

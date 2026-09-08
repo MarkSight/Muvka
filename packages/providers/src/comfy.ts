@@ -1,8 +1,8 @@
 import {
-  defaultStableHash,
   type GenerationMode,
   type InputContract,
   InputContractSchema,
+  defaultStableHash,
 } from "@markartland/shared";
 
 /**
@@ -204,10 +204,13 @@ const OUTPUT_PRIORITY = ["SaveVideo", "CreateVideo", "VHS_VideoCombine", "SaveIm
 
 function outputNodeHasInput(node: ComfyNode): boolean {
   const keys = ["video", "videos", "image", "images", "audio", "gifs"];
-  if (keys.some((key) => {
-    const value = node.inputs[key];
-    return Array.isArray(value) && typeof value[0] === "string";
-  })) return true;
+  if (
+    keys.some((key) => {
+      const value = node.inputs[key];
+      return Array.isArray(value) && typeof value[0] === "string";
+    })
+  )
+    return true;
   // Some legacy SaveImage exports omit the output edge in API JSON but keep a
   // filename prefix. Preserve that compatibility while still rejecting a
   // completely missing output node and every video output without a media edge.
@@ -276,14 +279,16 @@ const LEGACY_FRAME_GRID: ComfyFrameGrid = {
  * request becomes the shortest trained clip rather than an untested extrapolation.
  */
 export function framesForGrid(seconds: number, fps: number, grid?: ComfyFrameGrid): number {
-  const validGrid = grid &&
-    Number.isInteger(grid.step) && grid.step > 0 &&
-    Number.isInteger(grid.offset) && Number.isInteger(grid.min) && Number.isInteger(grid.max) &&
-    grid.min >= 1 && grid.max >= grid.min;
-  const g =
-    validGrid
-      ? { ...LEGACY_FRAME_GRID, ...grid }
-      : LEGACY_FRAME_GRID;
+  const validGrid =
+    grid &&
+    Number.isInteger(grid.step) &&
+    grid.step > 0 &&
+    Number.isInteger(grid.offset) &&
+    Number.isInteger(grid.min) &&
+    Number.isInteger(grid.max) &&
+    grid.min >= 1 &&
+    grid.max >= grid.min;
+  const g = validGrid ? { ...LEGACY_FRAME_GRID, ...grid } : LEGACY_FRAME_GRID;
   const safeSeconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
   const safeFps = Number.isFinite(fps) && fps > 0 ? fps : DEFAULT_FPS;
   const raw = Math.round(safeSeconds * safeFps);
@@ -583,38 +588,48 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     : audioPaths;
 
   const imageSlots = detectFrameImageSlots(graph, genericImagePaths);
-function buildSupportedModes(h3: H3Detection | undefined, imageSlots: ComfyImageSlot[] | undefined, genericImagePaths: string[]): GenerationMode[] {
-	  if (h3) {
-	    if (h3.task === "fl2va") {
-	      const modes: GenerationMode[] = ["text"];
-	      if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "first_frame")) modes.push("first");
-	      if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "last_frame")) modes.push("last");
-	      if (
-	        h3.slots.some((slot: ComfyLinkSlot) => slot.role === "first_frame") &&
-	        h3.slots.some((slot: ComfyLinkSlot) => slot.role === "last_frame")
-	      ) {
-	        modes.push("first_last");
-	      }
-	      return modes;
-	    }
-	    const modes: GenerationMode[] = ["text"];
-	    if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "identity_ref")) modes.push("reference");
-	    if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "motion_video")) {
-	      modes.push("edit");
-	      modes.push("extend");
-	    }
-	    return modes;
-	  }
-	  if (imageSlots?.some((slot: ComfyImageSlot) => slot.role === "first_frame" || slot.role === "last_frame")) {
-	    return ["text", "first", "last", "first_last"];
-	  }
-	  if (genericImagePaths.length > 0) {
-	    return ["text", "reference"];
-	  }
-	  return ["text"];
-	}
+  function buildSupportedModes(
+    h3: H3Detection | undefined,
+    imageSlots: ComfyImageSlot[] | undefined,
+    genericImagePaths: string[],
+  ): GenerationMode[] {
+    if (h3) {
+      if (h3.task === "fl2va") {
+        const modes: GenerationMode[] = ["text"];
+        if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "first_frame"))
+          modes.push("first");
+        if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "last_frame")) modes.push("last");
+        if (
+          h3.slots.some((slot: ComfyLinkSlot) => slot.role === "first_frame") &&
+          h3.slots.some((slot: ComfyLinkSlot) => slot.role === "last_frame")
+        ) {
+          modes.push("first_last");
+        }
+        return modes;
+      }
+      const modes: GenerationMode[] = ["text"];
+      if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "identity_ref"))
+        modes.push("reference");
+      if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "motion_video")) {
+        modes.push("edit");
+        modes.push("extend");
+      }
+      return modes;
+    }
+    if (
+      imageSlots?.some(
+        (slot: ComfyImageSlot) => slot.role === "first_frame" || slot.role === "last_frame",
+      )
+    ) {
+      return ["text", "first", "last", "first_last"];
+    }
+    if (genericImagePaths.length > 0) {
+      return ["text", "reference"];
+    }
+    return ["text"];
+  }
 
-const supportedModes = buildSupportedModes(h3, imageSlots, genericImagePaths);
+  const supportedModes = buildSupportedModes(h3, imageSlots, genericImagePaths);
   const mapping: Omit<ComfyWorkflowMapping, "workflowHash" | "mappingHash"> = {
     kind: sawVideoOutput ? "video" : "image",
     imagePaths: genericImagePaths,

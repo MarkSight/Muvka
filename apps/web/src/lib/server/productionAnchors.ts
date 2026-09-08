@@ -191,10 +191,12 @@ export function computeAnchorInvalidation(
     .map((group) => group.id);
 
   // Shots that belong to affected groups
-  const shotIdsInGroups = new Set(affectedGroupIds.flatMap((groupId) => {
-    const group = plan.groups.find((g) => g.id === groupId);
-    return group ? group.shotIds : [];
-  }));
+  const shotIdsInGroups = new Set(
+    affectedGroupIds.flatMap((groupId) => {
+      const group = plan.groups.find((g) => g.id === groupId);
+      return group ? group.shotIds : [];
+    }),
+  );
 
   // Also shots that directly reference the anchor via their scene's anchor
   // or any other anchor reference embedded in the shot
@@ -232,7 +234,10 @@ export function validateAnchorsForRun(
 
     if (!resolution.valid) {
       errors.push({
-        code: resolution.lastApprovedRevision !== undefined ? "stale_revision" : "reference_unavailable",
+        code:
+          resolution.lastApprovedRevision !== undefined
+            ? "stale_revision"
+            : "reference_unavailable",
         message:
           resolution.lastApprovedRevision !== undefined
             ? `anchor "${anchor.id}" (asset "${anchor.assetId}") references revision ${anchor.revision} but last approved revision is ${resolution.lastApprovedRevision}`

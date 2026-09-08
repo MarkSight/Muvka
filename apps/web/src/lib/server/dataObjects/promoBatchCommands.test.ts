@@ -641,7 +641,11 @@ describe("promo batch commands", () => {
         productionRunId: "run_prod_1",
       });
       expect(result).toMatchObject({ ok: true });
-      const saved = db.select().from(promoBatchRuns).where(eq(promoBatchRuns.id, "batch_prod_ok")).get();
+      const saved = db
+        .select()
+        .from(promoBatchRuns)
+        .where(eq(promoBatchRuns.id, "batch_prod_ok"))
+        .get();
       expect(saved).toBeTruthy();
       expect(saved?.params).toMatchObject({
         pipelineVersion: "2.0",
@@ -658,7 +662,11 @@ describe("promo batch commands", () => {
         params: { mode: "generate", count: 3 },
       });
       expect(result).toMatchObject({ ok: true });
-      const saved = db.select().from(promoBatchRuns).where(eq(promoBatchRuns.id, "batch_legacy")).get();
+      const saved = db
+        .select()
+        .from(promoBatchRuns)
+        .where(eq(promoBatchRuns.id, "batch_legacy"))
+        .get();
       expect(saved).toBeTruthy();
       expect(isProductionRunBatch(saved!)).toBe(false);
       expect(isLegacyBatch(saved!)).toBe(true);
@@ -671,7 +679,11 @@ describe("promo batch commands", () => {
         params: {},
         productionRunId: "run_check",
       });
-      const saved = db.select().from(promoBatchRuns).where(eq(promoBatchRuns.id, "batch_check_prod")).get();
+      const saved = db
+        .select()
+        .from(promoBatchRuns)
+        .where(eq(promoBatchRuns.id, "batch_check_prod"))
+        .get();
       expect(saved).toBeTruthy();
       expect(isProductionRunBatch(saved!)).toBe(true);
       expect(isLegacyBatch(saved!)).toBe(false);
@@ -693,7 +705,11 @@ describe("promo batch commands", () => {
           updatedAt: 1,
         })
         .run();
-      const saved = db.select().from(promoBatchRuns).where(eq(promoBatchRuns.id, "batch_partial")).get();
+      const saved = db
+        .select()
+        .from(promoBatchRuns)
+        .where(eq(promoBatchRuns.id, "batch_partial"))
+        .get();
       expect(saved).toBeTruthy();
       expect(isProductionRunBatch(saved!)).toBe(false);
       expect(isLegacyBatch(saved!)).toBe(true);

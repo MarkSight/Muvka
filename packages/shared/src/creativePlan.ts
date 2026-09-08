@@ -437,8 +437,7 @@ export const GenerationGroupSchema = z
     message: "generation_group_duration_out_of_range",
   })
   .refine(
-    ({ mode, sourceMedia }) =>
-      (mode !== "edit" && mode !== "extend") || sourceMedia !== undefined,
+    ({ mode, sourceMedia }) => (mode !== "edit" && mode !== "extend") || sourceMedia !== undefined,
     { message: "edit_extend_requires_source_media" },
   );
 export type GenerationGroup = z.infer<typeof GenerationGroupSchema>;

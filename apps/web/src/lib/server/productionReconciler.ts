@@ -5,7 +5,7 @@ import {
   productionRuns,
 } from "@markartland/db";
 import { type OperationKey, operationKeyString } from "@markartland/shared";
-import { type TaskChangeEvent, type TaskCenter } from "@markartland/tasks";
+import type { TaskCenter, TaskChangeEvent } from "@markartland/tasks";
 import { and, eq, isNull } from "drizzle-orm";
 import {
   type DomainResult,
@@ -14,7 +14,6 @@ import {
   domainSuccess,
 } from "./dataObjects/contracts";
 import { readCreativePlan } from "./dataObjects/creativePlanCommands";
-import { readRunView } from "./productionRunReadModel";
 import {
   type RegisterOperationInput,
   groupOperationKey,
@@ -22,6 +21,7 @@ import {
   registerOperation,
   transitionOperation,
 } from "./dataObjects/productionRunCommands";
+import { readRunView } from "./productionRunReadModel";
 
 /**
  * E-01 — the single reconcile core (contracts.md RUN reconcile).

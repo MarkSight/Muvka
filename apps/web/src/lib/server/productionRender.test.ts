@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CreativePlan, RationalFps } from "@markartland/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { preflightRender, renderDelivery } from "./productionRender";
 import type { PlannedTimeline, PlannedTimelineItem } from "./productionTimeline";
 
@@ -23,9 +23,7 @@ afterEach(() => {
 
 const testFps: RationalFps = { num: 24000, den: 1001 };
 
-function makeTimelineItem(
-  overrides?: Partial<PlannedTimelineItem>,
-): PlannedTimelineItem {
+function makeTimelineItem(overrides?: Partial<PlannedTimelineItem>): PlannedTimelineItem {
   return {
     shotId: "shot_1",
     groupId: "group_1",
@@ -88,11 +86,26 @@ function writeMinimalVideo(filename: string): string {
   const filePath = join(tmpDir, filename);
   // Minimal valid-ish MP4 header
   const mp4Buffer = Buffer.from([
-    0x00, 0x00, 0x00, 0x14, // ftyp box size
-    0x66, 0x74, 0x79, 0x70, // "ftyp"
-    0x69, 0x73, 0x6F, 0x6D, // "isom"
-    0x00, 0x00, 0x00, 0x01,
-    0x69, 0x73, 0x6F, 0x6D, // "isom"
+    0x00,
+    0x00,
+    0x00,
+    0x14, // ftyp box size
+    0x66,
+    0x74,
+    0x79,
+    0x70, // "ftyp"
+    0x69,
+    0x73,
+    0x6f,
+    0x6d, // "isom"
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x69,
+    0x73,
+    0x6f,
+    0x6d, // "isom"
   ]);
   writeFileSync(filePath, mp4Buffer);
   return filePath;
@@ -224,21 +237,13 @@ describe("preflightRender", () => {
 describe("renderDelivery", () => {
   it("should reject null timeline", async () => {
     const plan = makePlan();
-    const result = await renderDelivery(
-      null as unknown as PlannedTimeline,
-      {},
-      plan,
-    );
+    const result = await renderDelivery(null as unknown as PlannedTimeline, {}, plan);
     expect(result.ok).toBe(false);
   });
 
   it("should reject null plan", async () => {
     const timeline = makeTimeline();
-    const result = await renderDelivery(
-      timeline,
-      {},
-      null as unknown as CreativePlan,
-    );
+    const result = await renderDelivery(timeline, {}, null as unknown as CreativePlan);
     expect(result.ok).toBe(false);
   });
 

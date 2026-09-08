@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type MarkArtLandDb, productionEvents, productionRuns } from "@markartland/db";
 import {
   type DecisionAnswer,
@@ -6,7 +7,6 @@ import {
   RunDecisionSchema,
   applyDecisionAnswer,
 } from "@markartland/shared";
-import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import {
   type DomainResult,
@@ -55,7 +55,8 @@ function contextActorId(context: OperationContext, explicit?: string): string | 
 
 function ownedRun(db: MarkArtLandDb, context: OperationContext, runId: string) {
   const projectId = context.projectId?.trim();
-  if (!projectId) return { error: domainFailure("invalid_input", "projectId is required") } as const;
+  if (!projectId)
+    return { error: domainFailure("invalid_input", "projectId is required") } as const;
   const run = db
     .select()
     .from(productionRuns)
@@ -126,7 +127,10 @@ function validateRequest(input: RequestProductionDecisionInput): DomainResult<Ru
     !input.snapshotHash.trim() ||
     !input.requestId.trim()
   ) {
-    return domainFailure("invalid_input", "runId, decisionId, question, snapshotHash and requestId are required");
+    return domainFailure(
+      "invalid_input",
+      "runId, decisionId, question, snapshotHash and requestId are required",
+    );
   }
   const decision = RunDecisionSchema.safeParse({
     decisionId: input.decisionId,
@@ -151,25 +155,40 @@ export function requestProductionDecision(
   input: RequestProductionDecisionInput,
 ): DomainResult<ProductionDecisionResult> {
   const runCheck = ownedRun(db, context, input.runId);
-  if ("error" in runCheck) return runCheck.error!;
+  if (runCheck.error !== undefined) return runCheck.error;
   const parsed = validateRequest(input);
   if (!parsed.ok) return parsed;
   const priorRequest = db
     .select()
     .from(productionEvents)
-    .where(and(eq(productionEvents.runId, input.runId), eq(productionEvents.requestId, input.requestId)))
+    .where(
+      and(eq(productionEvents.runId, input.runId), eq(productionEvents.requestId, input.requestId)),
+    )
     .get();
   const bodyHash = requestedDecisionHash(input);
   if (priorRequest) {
     if (priorRequest.requestHash !== bodyHash) {
-      return domainFailure("version_conflict", "same requestId was used for different decision content", {
-        retryable: false,
-      });
+      return domainFailure(
+        "version_conflict",
+        "same requestId was used for different decision content",
+        {
+          retryable: false,
+        },
+      );
     }
     const existing = decisionFromEvents(db, input.runId, input.decisionId);
-    if (!existing) return domainFailure("operation_failed", "decision event could not be projected");
+    if (!existing)
+      return domainFailure("operation_failed", "decision event could not be projected");
     return domainSuccess(
-      { decision: existing.decision, event: { seq: existing.event.seq, type: existing.event.type, requestId: existing.event.requestId }, reused: true },
+      {
+        decision: existing.decision,
+        event: {
+          seq: existing.event.seq,
+          type: existing.event.type,
+          requestId: existing.event.requestId,
+        },
+        reused: true,
+      },
       [],
       { reused: true },
     );
@@ -180,9 +199,21 @@ export function requestProductionDecision(
       existingDecision.decision.kind === input.kind &&
       existingDecision.decision.question === input.question.trim() &&
       existingDecision.decision.snapshotHash === input.snapshotHash;
-    if (!same) return domainFailure("version_conflict", "decisionId already identifies different decision content");
+    if (!same)
+      return domainFailure(
+        "version_conflict",
+        "decisionId already identifies different decision content",
+      );
     return domainSuccess(
-      { decision: existingDecision.decision, event: { seq: existingDecision.event.seq, type: existingDecision.event.type, requestId: existingDecision.event.requestId }, reused: true },
+      {
+        decision: existingDecision.decision,
+        event: {
+          seq: existingDecision.event.seq,
+          type: existingDecision.event.type,
+          requestId: existingDecision.event.requestId,
+        },
+        reused: true,
+      },
       [],
       { reused: true },
     );
@@ -210,12 +241,16 @@ export function readProductionDecision(
   decisionId: string,
 ): DomainResult<ProductionDecisionResult> {
   const runCheck = ownedRun(db, context, runId);
-  if ("error" in runCheck) return runCheck.error!;
+  if (runCheck.error !== undefined) return runCheck.error;
   const projected = decisionFromEvents(db, runId, decisionId);
   if (!projected) return domainFailure("not_found", "production decision not found or is corrupt");
   return domainSuccess({
     decision: projected.decision,
-    event: { seq: projected.event.seq, type: projected.event.type, requestId: projected.event.requestId },
+    event: {
+      seq: projected.event.seq,
+      type: projected.event.type,
+      requestId: projected.event.requestId,
+    },
   });
 }
 
@@ -227,29 +262,58 @@ export function resolveRunDecision(
   authenticatedActorId?: string,
 ): DomainResult<ProductionDecisionResult> {
   const runCheck = ownedRun(db, context, input.runId);
-  if ("error" in runCheck) return runCheck.error!;
+  if (runCheck.error !== undefined) return runCheck.error;
   if (context.actor !== "user") {
-    return domainFailure("invalid_transition", "only an authenticated user can resolve a production decision");
+    return domainFailure(
+      "invalid_transition",
+      "only an authenticated user can resolve a production decision",
+    );
   }
   const actorId = contextActorId(context, authenticatedActorId);
   if (!actorId) {
-    return domainFailure("invalid_transition", "authenticated user identity is required to resolve a decision");
+    return domainFailure(
+      "invalid_transition",
+      "authenticated user identity is required to resolve a decision",
+    );
   }
   if (input.answer.answeredBy !== actorId) {
-    return domainFailure("invalid_transition", "decision answer identity does not match the authenticated user");
+    return domainFailure(
+      "invalid_transition",
+      "decision answer identity does not match the authenticated user",
+    );
   }
   const requestId = `${context.operationId}:decision:${input.decisionId}`;
-  const requestHash = eventHash({ decisionId: input.decisionId, answer: input.answer, displayedSnapshotHash: input.displayedSnapshotHash });
+  const requestHash = eventHash({
+    decisionId: input.decisionId,
+    answer: input.answer,
+    displayedSnapshotHash: input.displayedSnapshotHash,
+  });
   const existingEvent = db
     .select()
     .from(productionEvents)
     .where(and(eq(productionEvents.runId, input.runId), eq(productionEvents.requestId, requestId)))
     .get();
   if (existingEvent) {
-    if (existingEvent.requestHash !== requestHash) return domainFailure("version_conflict", "decision resolution request was reused with different content");
+    if (existingEvent.requestHash !== requestHash)
+      return domainFailure(
+        "version_conflict",
+        "decision resolution request was reused with different content",
+      );
     const projected = decisionFromEvents(db, input.runId, input.decisionId);
     return projected
-      ? domainSuccess({ decision: projected.decision, event: { seq: projected.event.seq, type: projected.event.type, requestId: projected.event.requestId }, reused: true }, [], { reused: true })
+      ? domainSuccess(
+          {
+            decision: projected.decision,
+            event: {
+              seq: projected.event.seq,
+              type: projected.event.type,
+              requestId: projected.event.requestId,
+            },
+            reused: true,
+          },
+          [],
+          { reused: true },
+        )
       : domainFailure("operation_failed", "decision resolution could not be projected");
   }
   const current = decisionFromEvents(db, input.runId, input.decisionId);
@@ -260,10 +324,14 @@ export function resolveRunDecision(
     displayedSnapshotHash: input.displayedSnapshotHash,
   });
   if (!applied.ok) {
-    return domainFailure(applied.code === "stale_revision" ? "version_conflict" : "invalid_input", applied.message, {
-      retryable: false,
-      details: applied.details,
-    });
+    return domainFailure(
+      applied.code === "stale_revision" ? "version_conflict" : "invalid_input",
+      applied.message,
+      {
+        retryable: false,
+        details: applied.details,
+      },
+    );
   }
   const event = appendRunEvent(db, {
     runId: input.runId,

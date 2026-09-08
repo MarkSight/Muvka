@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  type ProductChangeImpact,
   analyseProductChangeImpact,
   productPromoChangesModule,
-  type ProductChangeImpact,
 } from "./productPromoChanges";
 
 /**
@@ -136,7 +136,13 @@ function makeDemoPlan(overrides: Record<string, unknown> = {}): any {
       },
     ],
     deliverables: [
-      { id: "del_1", kind: "main" as const, shotIds: ["shot_cta_1", "shot_demo_1", "shot_demo_2"], groupIds: ["group_cta", "group_demo"], format: "mp4" as const },
+      {
+        id: "del_1",
+        kind: "main" as const,
+        shotIds: ["shot_cta_1", "shot_demo_1", "shot_demo_2"],
+        groupIds: ["group_cta", "group_demo"],
+        format: "mp4" as const,
+      },
     ],
     lines: [],
     ...overrides,
@@ -184,7 +190,11 @@ describe("analyseProductChangeImpact", () => {
 
   it("packaging fact change invalidates all product demo shots", () => {
     const plan = makeDemoPlan();
-    const result = analyseProductChangeImpact(plan, ["shot_demo_1", "shot_demo_2"], ["fact_packaging"]);
+    const result = analyseProductChangeImpact(
+      plan,
+      ["shot_demo_1", "shot_demo_2"],
+      ["fact_packaging"],
+    );
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -228,11 +238,7 @@ describe("analyseProductChangeImpact", () => {
       source: "",
     });
 
-    const result = analyseProductChangeImpact(
-      plan,
-      ["shot_demo_1"],
-      ["fact_unsourced_claim"],
-    );
+    const result = analyseProductChangeImpact(plan, ["shot_demo_1"], ["fact_unsourced_claim"]);
 
     expect(result.ok).toBe(false);
     if (result.ok) return;

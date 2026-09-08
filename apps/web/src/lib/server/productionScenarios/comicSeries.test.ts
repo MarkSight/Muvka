@@ -52,9 +52,7 @@ function seriesPlan(overrides?: Record<string, unknown>): CreativePlan {
           title: "车站重逢",
           summary: "姐妹十年后在车站相遇，互相试探。",
           characterIds: ["asset_char_mei"],
-          lines: [
-            { id: "line_1", speakerCharacterId: "asset_char_mei", text: "好久不见。" },
-          ],
+          lines: [{ id: "line_1", speakerCharacterId: "asset_char_mei", text: "好久不见。" }],
           location: "火车站站台",
         },
         {
@@ -62,9 +60,7 @@ function seriesPlan(overrides?: Record<string, unknown>): CreativePlan {
           title: "家中对峙",
           summary: "姐妹回家后摊牌。",
           characterIds: ["asset_char_mei"],
-          lines: [
-            { id: "line_2", speakerCharacterId: "asset_char_mei", text: "你到底是谁？" },
-          ],
+          lines: [{ id: "line_2", speakerCharacterId: "asset_char_mei", text: "你到底是谁？" }],
           location: "客厅",
         },
       ],

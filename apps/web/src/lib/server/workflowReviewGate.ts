@@ -1,10 +1,10 @@
 import type { MarkArtLandDb } from "@markartland/db";
+import type { QualityReadModel } from "./deliveryQualityReadModel";
 import {
   type ProjectWorkflowView,
   type WorkflowTaskRef,
   readProjectWorkflowView,
 } from "./projectWorkflowView";
-import type { QualityReadModel } from "./deliveryQualityReadModel";
 
 export interface WorkflowReviewGateStatus {
   id: string;
@@ -129,9 +129,7 @@ export function evaluateWorkflowReviewGates(
       } else {
         // Legacy path: review-note based checking
         satisfied = reviewNoteExists;
-        reason = reviewNoteExists
-          ? "review_note_succeeded"
-          : "review_missing";
+        reason = reviewNoteExists ? "review_note_succeeded" : "review_missing";
       }
 
       return {

@@ -409,26 +409,42 @@ describe("videoTrackInputFingerprint", () => {
 
   it("changes when referenceHashes differ", () => {
     const a = videoTrackInputFingerprint({
-      prompt: "hello", durationSec: 5, model: "m1",
+      prompt: "hello",
+      durationSec: 5,
+      model: "m1",
       referenceHashes: ["ref_a"],
     });
     const b = videoTrackInputFingerprint({
-      prompt: "hello", durationSec: 5, model: "m1",
+      prompt: "hello",
+      durationSec: 5,
+      model: "m1",
       referenceHashes: ["ref_b"],
     });
     expect(a).not.toBe(b);
   });
 
   it("changes when generateAudio differs", () => {
-    const a = videoTrackInputFingerprint({ prompt: "hello", durationSec: 5, model: "m1", generateAudio: false });
-    const b = videoTrackInputFingerprint({ prompt: "hello", durationSec: 5, model: "m1", generateAudio: true });
+    const a = videoTrackInputFingerprint({
+      prompt: "hello",
+      durationSec: 5,
+      model: "m1",
+      generateAudio: false,
+    });
+    const b = videoTrackInputFingerprint({
+      prompt: "hello",
+      durationSec: 5,
+      model: "m1",
+      generateAudio: true,
+    });
     expect(a).not.toBe(b);
   });
 
   it("ignores undefined referenceHashes and generateAudio for backwards compatibility", () => {
     const legacy = videoTrackInputFingerprint({ prompt: "hello", durationSec: 5, model: "m1" });
     const explicit = videoTrackInputFingerprint({
-      prompt: "hello", durationSec: 5, model: "m1",
+      prompt: "hello",
+      durationSec: 5,
+      model: "m1",
       referenceHashes: undefined,
       generateAudio: undefined,
     });
@@ -442,7 +458,9 @@ describe("snapshotInputFingerprint", () => {
   });
 
   it("returns null for undefined input", () => {
-    expect(snapshotInputFingerprint(undefined, { prompt: "x", durationSec: 1, model: "m" })).toBeNull();
+    expect(
+      snapshotInputFingerprint(undefined, { prompt: "x", durationSec: 1, model: "m" }),
+    ).toBeNull();
   });
 
   it("extracts fingerprint from valid snapshot JSON", () => {
@@ -455,7 +473,12 @@ describe("snapshotInputFingerprint", () => {
         profileRef: { profileId: "pr1", profileVersion: 1 },
         adapter: "a@1",
         prompt: { stage: "creative_instruction", final: "hello world" },
-        parameters: { targetDurationMs: 5000, providerDurationSec: 5, generateAudio: false, frameCount: null },
+        parameters: {
+          targetDurationMs: 5000,
+          providerDurationSec: 5,
+          generateAudio: false,
+          frameCount: null,
+        },
         references: [],
         canonicalHash: "ch1",
       }),
@@ -464,7 +487,11 @@ describe("snapshotInputFingerprint", () => {
     expect(fp).toBeTruthy();
     expect(typeof fp).toBe("string");
     // Should match a direct fingerprint with the snapshot's prompt
-    const direct = videoTrackInputFingerprint({ prompt: "hello world", durationSec: 5, model: "m1" });
+    const direct = videoTrackInputFingerprint({
+      prompt: "hello world",
+      durationSec: 5,
+      model: "m1",
+    });
     expect(fp).toBe(direct);
   });
 
@@ -478,7 +505,12 @@ describe("snapshotInputFingerprint", () => {
         profileRef: { profileId: "pr1", profileVersion: 1 },
         adapter: "a@1",
         prompt: { stage: "creative_instruction", final: "ref scene" },
-        parameters: { targetDurationMs: 3000, providerDurationSec: 3, generateAudio: true, frameCount: null },
+        parameters: {
+          targetDurationMs: 3000,
+          providerDurationSec: 3,
+          generateAudio: true,
+          frameCount: null,
+        },
         references: [
           { materialId: "mat_a", contentHash: "hash_a", semanticRole: "identity", order: 0 },
           { materialId: "mat_b", contentHash: "hash_b", semanticRole: "reference", order: 1 },
@@ -498,7 +530,9 @@ describe("snapshotInputFingerprint", () => {
   });
 
   it("returns null for malformed JSON", () => {
-    expect(snapshotInputFingerprint("not-json", { prompt: "x", durationSec: 1, model: "m" })).toBeNull();
+    expect(
+      snapshotInputFingerprint("not-json", { prompt: "x", durationSec: 1, model: "m" }),
+    ).toBeNull();
   });
 });
 
@@ -527,7 +561,12 @@ describe("markVideoRemoteSubmitted with generationSnapshotRef", () => {
       profileRef: { profileId: "pr1", profileVersion: 1 },
       adapter: "a@1",
       prompt: { stage: "creative_instruction", final: "hero runs" },
-      parameters: { targetDurationMs: 5000, providerDurationSec: 5, generateAudio: false, frameCount: null },
+      parameters: {
+        targetDurationMs: 5000,
+        providerDurationSec: 5,
+        generateAudio: false,
+        frameCount: null,
+      },
       references: [],
       canonicalHash: "ch_sub_1",
     });
@@ -538,7 +577,11 @@ describe("markVideoRemoteSubmitted with generationSnapshotRef", () => {
       providerId: "generic-video",
       model: "default",
       remoteJobId: "remote_job_sub_1",
-      inputFingerprint: videoTrackInputFingerprint({ prompt: "hero runs", durationSec: 5, model: "default" }),
+      inputFingerprint: videoTrackInputFingerprint({
+        prompt: "hero runs",
+        durationSec: 5,
+        model: "default",
+      }),
       generationSnapshotRef: snapshotJson,
     });
 

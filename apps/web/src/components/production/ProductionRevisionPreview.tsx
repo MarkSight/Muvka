@@ -43,7 +43,7 @@ function describeOp(op: PlanPatch["ops"][number]): string {
     case "remove_deliverables":
       return `移除 ${op.ids.length} 个交付物`;
     default:
-      return `未知操作`;
+      return "未知操作";
   }
 }
 
@@ -60,17 +60,16 @@ export function ProductionRevisionPreview({
     <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
       <h3 className="mb-2 text-lg font-semibold text-gray-900">变更预览</h3>
 
-      {patch.summary && (
-        <p className="mb-3 text-sm text-gray-600">{patch.summary}</p>
-      )}
+      {patch.summary && <p className="mb-3 text-sm text-gray-600">{patch.summary}</p>}
 
       <p className="mb-3 text-sm text-gray-500">
-        计划 <strong>{currentPlan.id ?? patch.planId}</strong> (修订版 {currentPlan.revision ?? patch.baseRevision})
-        — {descriptions.length} 项操作
+        计划 <strong>{currentPlan.id ?? patch.planId}</strong> (修订版{" "}
+        {currentPlan.revision ?? patch.baseRevision}) — {descriptions.length} 项操作
       </p>
 
       <ul className="mb-4 space-y-1">
         {descriptions.map((desc, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: ops have no unique id and this snapshot list never reorders.
           <li key={i} className="flex items-start gap-2 text-sm text-gray-700">
             <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" />
             {desc}
@@ -96,12 +95,14 @@ export function ProductionRevisionPreview({
 
       <div className="flex gap-3">
         <button
+          type="button"
           onClick={onApply}
           className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
         >
           应用变更
         </button>
         <button
+          type="button"
           onClick={onCancel}
           className="rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
         >

@@ -128,164 +128,154 @@ describe("promo batch runtime orchestration", () => {
     expect(next).toMatchObject({
       type: "creative_document_generation",
       relatedObject: { kind: "script_episode", id: episode?.id },
-payload: {
-	        target: "episode_script",
-	        pipeline: "game_promo_clip",
-	        batchId: "batch_1",
-	        clipId: "clip_1",
-	        scriptEpisodeId: episode?.id,
-	        stage: "script",
-	      },
-	    });
-	  });
+      payload: {
+        target: "episode_script",
+        pipeline: "game_promo_clip",
+        batchId: "batch_1",
+        clipId: "clip_1",
+        scriptEpisodeId: episode?.id,
+        stage: "script",
+      },
+    });
+  });
 
-	  it("routes legacy batch recipe through the existing orchestration path", () => {
-	    const db = makeDb();
-	    const taskCenter = new TaskCenter(db);
-	    const task = db.select().from(tasks).get();
-	    if (!task) throw new Error("recipe task fixture missing");
+  it("routes legacy batch recipe through the existing orchestration path", () => {
+    const db = makeDb();
+    const taskCenter = new TaskCenter(db);
+    const task = db.select().from(tasks).get();
+    if (!task) throw new Error("recipe task fixture missing");
 
-	    observePromoBatchTaskChange(db, taskCenter, { type: "updated", task });
+    observePromoBatchTaskChange(db, taskCenter, { type: "updated", task });
 
-	    // Legacy batch should still create an episode script task
-	    const episode = db.select().from(scriptEpisodes).get();
-	    expect(episode).toBeDefined();
-	    const next = db
-	      .select()
-	      .from(tasks)
-	      .all()
-	      .find((candidate) => candidate.id !== "tsk_recipe");
-	    expect(next).toMatchObject({
-	      type: "creative_document_generation",
-	      payload: {
-	        pipeline: "game_promo_clip",
-	        batchId: "batch_1",
-	        stage: "script",
-	      },
-	    });
-	  });
+    // Legacy batch should still create an episode script task
+    const episode = db.select().from(scriptEpisodes).get();
+    expect(episode).toBeDefined();
+    const next = db
+      .select()
+      .from(tasks)
+      .all()
+      .find((candidate) => candidate.id !== "tsk_recipe");
+    expect(next).toMatchObject({
+      type: "creative_document_generation",
+      payload: {
+        pipeline: "game_promo_clip",
+        batchId: "batch_1",
+        stage: "script",
+      },
+    });
+  });
 
-it("routes new-style batch through production run path without creating delivery gate task", () => {
-		    const db = makeDb();
-		    makeNewStyleBatch(db);
-		    const taskCenter = new TaskCenter(db);
-		    // Seed a media candidate so composite→delivery gate handoff finds it
-		    const candidateId = newId("cand");
-		    db.insert(mediaCandidates)
-		      .values({
-		        id: candidateId,
-		        projectId: "p",
-		        targetKind: "video_track",
-		        targetId: "track_1",
-		        mediaKind: "video_composite",
-		        filePath: "/tmp/composite.mp4",
-		        state: "succeeded",
-		        errorReason: null,
-		        prompt: null,
-		        model: null,
-		        selected: false,
-		        selectedAt: null,
-		        createdAt: 1,
-		      })
-		      .run();
-		    // Add a synthetic composite-succeeded task for the new batch
-		    db.insert(tasks)
-		      .values({
-		        id: "tsk_new_composite",
-		        projectId: "p",
-		        type: "video_composite",
-		        relatedObject: { kind: "video_track", id: "track_1" },
-		        model: null,
-		        description: "new batch composite",
-		        state: "succeeded",
-		        startTime: null,
-		        endTime: 100,
-		        failureReason: null,
-		        retryCount: 0,
-		        maxRetries: 2,
-		        payload: {
-		          pipeline: "game_promo_clip",
-		          batchId: "batch_new_1",
-		          clipId: "clip_1",
-		          scriptEpisodeId: "ep_1",
-		          stage: "composite",
-		          phase: "phase2",
-		          phaseStage: "composite",
-		          trackId: "track_1",
-		        },
-		        createdAt: 10,
-		      })
-		      .run();
+  it("routes new-style batch through production run path without creating delivery gate task", () => {
+    const db = makeDb();
+    makeNewStyleBatch(db);
+    const taskCenter = new TaskCenter(db);
+    // Seed a media candidate so composite→delivery gate handoff finds it
+    const candidateId = newId("cand");
+    db.insert(mediaCandidates)
+      .values({
+        id: candidateId,
+        projectId: "p",
+        targetKind: "video_track",
+        targetId: "track_1",
+        mediaKind: "video_composite",
+        filePath: "/tmp/composite.mp4",
+        state: "succeeded",
+        errorReason: null,
+        prompt: null,
+        model: null,
+        selected: false,
+        selectedAt: null,
+        createdAt: 1,
+      })
+      .run();
+    // Add a synthetic composite-succeeded task for the new batch
+    db.insert(tasks)
+      .values({
+        id: "tsk_new_composite",
+        projectId: "p",
+        type: "video_composite",
+        relatedObject: { kind: "video_track", id: "track_1" },
+        model: null,
+        description: "new batch composite",
+        state: "succeeded",
+        startTime: null,
+        endTime: 100,
+        failureReason: null,
+        retryCount: 0,
+        maxRetries: 2,
+        payload: {
+          pipeline: "game_promo_clip",
+          batchId: "batch_new_1",
+          clipId: "clip_1",
+          scriptEpisodeId: "ep_1",
+          stage: "composite",
+          phase: "phase2",
+          phaseStage: "composite",
+          trackId: "track_1",
+        },
+        createdAt: 10,
+      })
+      .run();
 
-		    // Trigger the composite→delivery gate handoff
-		    const compositeTask = db
-		      .select()
-		      .from(tasks)
-		      .where(eq(tasks.id, "tsk_new_composite"))
-		      .get();
-		    if (!compositeTask) throw new Error("composite task missing");
-		    observePromoBatchTaskChange(db, taskCenter, { type: "updated", task: compositeTask });
+    // Trigger the composite→delivery gate handoff
+    const compositeTask = db.select().from(tasks).where(eq(tasks.id, "tsk_new_composite")).get();
+    if (!compositeTask) throw new Error("composite task missing");
+    observePromoBatchTaskChange(db, taskCenter, { type: "updated", task: compositeTask });
 
-		    // For new-style batch, no delivery_gate_check task should be created
-		    const gateTasks = taskCenter
-		      .list("p")
-		      .filter((t) => t.type === "delivery_gate_check");
-		    expect(gateTasks).toHaveLength(0);
+    // For new-style batch, no delivery_gate_check task should be created
+    const gateTasks = taskCenter.list("p").filter((t) => t.type === "delivery_gate_check");
+    expect(gateTasks).toHaveLength(0);
 
-		    // Batch state should remain unchanged (not finalized by fake pass)
-		    const batch = db
-		      .select()
-		      .from(promoBatchRuns)
-		      .where(eq(promoBatchRuns.id, "batch_new_1"))
-		      .get();
-		    expect(batch?.state).toBe("pending");
-		  });
+    // Batch state should remain unchanged (not finalized by fake pass)
+    const batch = db
+      .select()
+      .from(promoBatchRuns)
+      .where(eq(promoBatchRuns.id, "batch_new_1"))
+      .get();
+    expect(batch?.state).toBe("pending");
+  });
 
-	  it("legacy batch creates delivery gate check task after composite succeeds", () => {
-	    const db = makeDb();
-	    const taskCenter = new TaskCenter(db);
-	    // Add a composite-succeeded task for the legacy batch
-	    db.insert(tasks)
-	      .values({
-	        id: "tsk_composite_legacy",
-	        projectId: "p",
-	        type: "video_composite",
-	        relatedObject: { kind: "video_track", id: "track_legacy" },
-	        model: null,
-	        description: "legacy composite",
-	        state: "succeeded",
-	        startTime: null,
-	        endTime: 100,
-	        failureReason: null,
-	        retryCount: 0,
-	        maxRetries: 2,
-	        payload: {
-	          pipeline: "game_promo_clip",
-	          batchId: "batch_1",
-	          clipId: "clip_1",
-	          scriptEpisodeId: "ep_1",
-	          stage: "composite",
-	          phase: "phase2",
-	          phaseStage: "composite",
-	          trackId: "track_legacy",
-	        },
-	        createdAt: 10,
-	      })
-	      .run();
+  it("legacy batch creates delivery gate check task after composite succeeds", () => {
+    const db = makeDb();
+    const taskCenter = new TaskCenter(db);
+    // Add a composite-succeeded task for the legacy batch
+    db.insert(tasks)
+      .values({
+        id: "tsk_composite_legacy",
+        projectId: "p",
+        type: "video_composite",
+        relatedObject: { kind: "video_track", id: "track_legacy" },
+        model: null,
+        description: "legacy composite",
+        state: "succeeded",
+        startTime: null,
+        endTime: 100,
+        failureReason: null,
+        retryCount: 0,
+        maxRetries: 2,
+        payload: {
+          pipeline: "game_promo_clip",
+          batchId: "batch_1",
+          clipId: "clip_1",
+          scriptEpisodeId: "ep_1",
+          stage: "composite",
+          phase: "phase2",
+          phaseStage: "composite",
+          trackId: "track_legacy",
+        },
+        createdAt: 10,
+      })
+      .run();
 
-	    // Trigger the composite→delivery gate handoff
-	    const compositeTask = db
-	      .select()
-	      .from(tasks)
-	      .where(eq(tasks.id, "tsk_composite_legacy"))
-	      .get();
-	    if (!compositeTask) throw new Error("composite task missing");
+    // Trigger the composite→delivery gate handoff
+    const compositeTask = db.select().from(tasks).where(eq(tasks.id, "tsk_composite_legacy")).get();
+    if (!compositeTask) throw new Error("composite task missing");
 
-	    // observePromoBatchTaskChange will try to queue delivery_gate, but it
-	    // will fail because there's no media candidate. We just verify no crash.
-	    // The legacy path should be reachable without throwing.
-	    expect(() => {
-	      observePromoBatchTaskChange(db, taskCenter, { type: "updated", task: compositeTask });
-	    }).not.toThrow();
-	  });
-	});
+    // observePromoBatchTaskChange will try to queue delivery_gate, but it
+    // will fail because there's no media candidate. We just verify no crash.
+    // The legacy path should be reachable without throwing.
+    expect(() => {
+      observePromoBatchTaskChange(db, taskCenter, { type: "updated", task: compositeTask });
+    }).not.toThrow();
+  });
+});

@@ -519,9 +519,7 @@ function traceWrite(
 }
 
 /** Check if a batch row was created for the new production-run pipeline (E-05). */
-export function isProductionRunBatch(
-  batch: typeof promoBatchRuns.$inferSelect,
-): boolean {
+export function isProductionRunBatch(batch: typeof promoBatchRuns.$inferSelect): boolean {
   const params = (batch.params ?? {}) as Record<string, unknown>;
   return typeof params.productionRunId === "string" && params.productionRunId.trim().length > 0;
 }
@@ -550,10 +548,7 @@ export function createPromoBatchRun(
   const pipelineVersion = input.pipelineVersion?.trim() || null;
   const productionRunId = input.productionRunId?.trim() || null;
   if (pipelineVersion && !productionRunId) {
-    return domainFailure(
-      "invalid_input",
-      "production batches must specify a productionRunId",
-    );
+    return domainFailure("invalid_input", "production batches must specify a productionRunId");
   }
 
   const continuity = admitPromoBatchContinuity(

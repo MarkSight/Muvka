@@ -280,7 +280,10 @@ describe("TaskCenter", () => {
       .where(eq(tasks.id, first.task.id))
       .run();
     const terminalReplay = secondCenter.createOrReuseByOperation(input);
-    expect(terminalReplay).toMatchObject({ reused: true, task: { id: first.task.id, state: "succeeded" } });
+    expect(terminalReplay).toMatchObject({
+      reused: true,
+      task: { id: first.task.id, state: "succeeded" },
+    });
 
     const nextAttempt = secondCenter.createOrReuseByOperation({
       ...input,

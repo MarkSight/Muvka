@@ -108,7 +108,7 @@ export function analyseProductChangeImpact(
           .map((shot) => shot.id);
         for (const shotId of demoShots) invalidatedShots.add(shotId);
       }
-} else {
+    } else {
       changeKinds.push("claim_fact");
     }
   }
@@ -120,9 +120,7 @@ export function analyseProductChangeImpact(
     if (!shot) return false;
     return ctaScenes.some((scene) => scene.id === shot.sceneId);
   });
-  const patchNonCtaShots = patchShots.filter(
-    (shotId) => !patchCtaShots.includes(shotId),
-  );
+  const patchNonCtaShots = patchShots.filter((shotId) => !patchCtaShots.includes(shotId));
 
   if (patchCtaShots.length > 0 && patchNonCtaShots.length === 0 && changedFactIds.length === 0) {
     changeKinds.push("cta_text");
@@ -153,9 +151,7 @@ export function analyseProductChangeImpact(
   // on a product anchor, it's a reveal that needs real capture.
   // This is a simplified detection; in production the patch would carry
   // explicit rotation deltas.
-  const productAnchors = plan.anchors.filter(
-    (anchor) => anchor.kind === "identity",
-  );
+  const productAnchors = plan.anchors.filter((anchor) => anchor.kind === "identity");
   if (productAnchors.length > 0) {
     // Check if any changed shot references a product anchor with rotation
     // that would reveal a previously invisible angle.
@@ -166,9 +162,11 @@ export function analyseProductChangeImpact(
       // in production the patch would carry explicit rotation deltas
       const cameraIntent = shotText(shot, "cameraIntent").toLowerCase();
       const action = shotText(shot, "action").toLowerCase();
-      const hasRotationReveal = cameraIntent.includes("rotation") ||
+      const hasRotationReveal =
+        cameraIntent.includes("rotation") ||
         cameraIntent.includes("reveal") ||
-        action.includes("背面") || action.includes("back") ||
+        action.includes("背面") ||
+        action.includes("back") ||
         action.includes("reveal");
       if (hasRotationReveal) {
         changeKinds.push("rotation_reveal");
@@ -198,7 +196,10 @@ export function analyseProductChangeImpact(
   if (changeKinds.includes("claim_fact")) {
     // Validate that claim facts are still properly sourced.
     for (const fact of changedFacts) {
-      if (fact.status === "inferred" || (fact.status === "provided_unverified" && !fact.source.trim())) {
+      if (
+        fact.status === "inferred" ||
+        (fact.status === "provided_unverified" && !fact.source.trim())
+      ) {
         return {
           ok: false,
           code: "reference_unavailable" as const,
@@ -249,7 +250,10 @@ function buildSummary(
     }
   }
   const changeDesc = parts.join(", ");
-  const shotDesc = invalidated.length > 0 ? ` — ${invalidated.length} shot(s) invalidated` : " — zero video regeneration";
+  const shotDesc =
+    invalidated.length > 0
+      ? ` — ${invalidated.length} shot(s) invalidated`
+      : " — zero video regeneration";
   const shootDesc = needsShoot ? ", new capture/shoot required (not AI-generable)" : "";
   return `Change: ${changeDesc}.${shotDesc}.${shootDesc}`;
 }
@@ -298,10 +302,7 @@ export const productPromoChangesModule: ScenarioProductionModule = {
           if (!fact) continue;
           // If a packaging fact is unverified but the shot references it as
           // verified visual, that's an error.
-          if (
-            FACT_CHANGE_PATTERN.test(String(fact.value)) &&
-            fact.status !== "verified"
-          ) {
+          if (FACT_CHANGE_PATTERN.test(String(fact.value)) && fact.status !== "verified") {
             errors.push({
               code: "reference_unavailable",
               message: `Packaging fact "${factId}" is ${fact.status} but shot ${shot.id} references it as visual; all related shots must be invalidated`,
@@ -315,7 +316,8 @@ export const productPromoChangesModule: ScenarioProductionModule = {
     // Aesthetic approval doesn't excuse hard facts.
     for (const fact of plan.facts) {
       const value = String(fact.value);
-      const isObjectiveClaim = /性能|价格|材质|容量|续航|保温|防水|规格|price|material|spec|waterproof/i.test(value);
+      const isObjectiveClaim =
+        /性能|价格|材质|容量|续航|保温|防水|规格|price|material|spec|waterproof/i.test(value);
       if (isObjectiveClaim && fact.status === "inferred") {
         errors.push({
           code: "reference_unavailable",
@@ -329,7 +331,8 @@ export const productPromoChangesModule: ScenarioProductionModule = {
     for (const shot of plan.shots) {
       const cameraIntent = shotText(shot, "cameraIntent").toLowerCase();
       const action = shotText(shot, "action").toLowerCase();
-      const revealsBack = cameraIntent.includes("rotation") &&
+      const revealsBack =
+        cameraIntent.includes("rotation") &&
         (action.includes("背面") || action.includes("reveal") || action.includes("back"));
       if (revealsBack) {
         errors.push({
@@ -390,9 +393,7 @@ export const productPromoChangesModule: ScenarioProductionModule = {
       }
 
       if (isBrand) {
-        notes.push(
-          "CTA/brand: overlay layer only, zero video regeneration for text changes",
-        );
+        notes.push("CTA/brand: overlay layer only, zero video regeneration for text changes");
       }
 
       // No unbounded re-generation cards: if a group has quality issues,

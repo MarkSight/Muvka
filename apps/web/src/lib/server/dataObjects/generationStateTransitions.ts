@@ -244,9 +244,7 @@ export function transitionTrackGeneration(
     ...(payload.generationSnapshotRef !== undefined
       ? { generationSnapshotRef: payload.generationSnapshotRef }
       : {}),
-    ...(payload.remoteJobId !== undefined
-      ? { remoteJobId: payload.remoteJobId }
-      : {}),
+    ...(payload.remoteJobId !== undefined ? { remoteJobId: payload.remoteJobId } : {}),
     updatedAt: now(),
   };
   const result = db

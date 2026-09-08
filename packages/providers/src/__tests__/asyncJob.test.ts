@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { AsyncJobTransport } from "../asyncJob.js";
 import {
   AsyncJobSubmissionUnknownError,
+  resumeAsyncJobTransport,
   runAsyncJobTransport,
   submitAsyncJobTransport,
-  resumeAsyncJobTransport,
 } from "../asyncJob.js";
 
 describe("runAsyncJobTransport", () => {
@@ -19,9 +19,9 @@ describe("runAsyncJobTransport", () => {
         return { state: "running" };
       },
     };
-    await expect(runAsyncJobTransport(transport, {}, { requestKey: "req-empty" })).rejects.toBeInstanceOf(
-      AsyncJobSubmissionUnknownError,
-    );
+    await expect(
+      runAsyncJobTransport(transport, {}, { requestKey: "req-empty" }),
+    ).rejects.toBeInstanceOf(AsyncJobSubmissionUnknownError);
     expect(polls).toBe(0);
   });
 
@@ -80,7 +80,9 @@ describe("runAsyncJobTransport", () => {
         return { state: "running" };
       },
     };
-    await expect(submitAsyncJobTransport(unknown, {}, { requestKey: "r-unknown" })).resolves.toEqual(
+    await expect(
+      submitAsyncJobTransport(unknown, {}, { requestKey: "r-unknown" }),
+    ).resolves.toEqual(
       expect.objectContaining({ state: "submission_unknown", requestKey: "r-unknown" }),
     );
   });
@@ -96,7 +98,9 @@ describe("runAsyncJobTransport", () => {
     };
     await expect(
       submitAsyncJobTransport(emptyReceipt, {}, { requestKey: "r-empty" }),
-    ).resolves.toEqual(expect.objectContaining({ state: "submission_unknown", requestKey: "r-empty" }));
+    ).resolves.toEqual(
+      expect.objectContaining({ state: "submission_unknown", requestKey: "r-empty" }),
+    );
 
     const gatewayFailure: AsyncJobTransport = {
       async submit() {
@@ -108,7 +112,9 @@ describe("runAsyncJobTransport", () => {
     };
     await expect(
       submitAsyncJobTransport(gatewayFailure, {}, { requestKey: "r-503" }),
-    ).resolves.toEqual(expect.objectContaining({ state: "submission_unknown", requestKey: "r-503" }));
+    ).resolves.toEqual(
+      expect.objectContaining({ state: "submission_unknown", requestKey: "r-503" }),
+    );
 
     const accepted = await submitAsyncJobTransport(
       {
@@ -120,7 +126,11 @@ describe("runAsyncJobTransport", () => {
         },
       },
       {},
-      { onSubmitted: () => { throw new Error("persistence observer failed"); } },
+      {
+        onSubmitted: () => {
+          throw new Error("persistence observer failed");
+        },
+      },
     );
     expect(accepted).toEqual({ state: "accepted", jobId: "job-observed" });
   });

@@ -12,13 +12,6 @@
  * the resolved skill is available.
  */
 
-import { describe, expect, it } from "vitest";
-import {
-  type PlanProposal,
-  type ProductionSkillContext,
-  resolveProductionSkill,
-  runSkill,
-} from "./productionSkillRunner";
 import {
   type PlanSlice,
   type ProductionServices,
@@ -27,6 +20,13 @@ import {
   productionError,
   productionOk,
 } from "@markartland/shared";
+import { describe, expect, it } from "vitest";
+import {
+  type PlanProposal,
+  type ProductionSkillContext,
+  resolveProductionSkill,
+  runSkill,
+} from "./productionSkillRunner";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -242,10 +242,7 @@ describe("runSkill", () => {
         }),
     });
 
-    const result = await runSkill(
-      makeSlice({ goal: "Build the shooting plan" }),
-      services,
-    );
+    const result = await runSkill(makeSlice({ goal: "Build the shooting plan" }), services);
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -260,10 +257,7 @@ describe("runSkill", () => {
       },
     });
 
-    const result = await runSkill(
-      makeSlice({ goal: "Build the shooting plan" }),
-      services,
-    );
+    const result = await runSkill(makeSlice({ goal: "Build the shooting plan" }), services);
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -280,14 +274,10 @@ describe("runSkill", () => {
 
   it("returns error when skill returns neither patch nor repair", async () => {
     const services = fakeServices({
-      planSkillRunner: async () =>
-        productionOk({} as { patch?: undefined; repair?: undefined }),
+      planSkillRunner: async () => productionOk({} as { patch?: undefined; repair?: undefined }),
     });
 
-    const result = await runSkill(
-      makeSlice({ goal: "Build the shooting plan" }),
-      services,
-    );
+    const result = await runSkill(makeSlice({ goal: "Build the shooting plan" }), services);
 
     expect(result.ok).toBe(false);
   });

@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  fetchRun,
-  fetchRuns,
-  createRun,
-  submitAction,
-  fetchDecisions,
-  resolveDecision,
-  fetchRunWithDecisions,
-  isRetryable,
-  retryDelay,
-  withRetry,
   type ClientResponse,
+  createRun,
+  fetchDecisions,
+  fetchRun,
+  fetchRunWithDecisions,
+  fetchRuns,
+  isRetryable,
+  resolveDecision,
+  retryDelay,
+  submitAction,
+  withRetry,
 } from "./productionRuns";
 
 /**
@@ -33,13 +33,14 @@ function mockFetch(response: {
   retryable?: boolean;
 }) {
   const status = response.status ?? (response.ok !== false ? 200 : 400);
-  const body = response.ok !== false
-    ? response.body ?? {}
-    : {
-        error: response.error ?? "test_error",
-        message: response.message ?? "test error",
-        retryable: response.retryable ?? false,
-      };
+  const body =
+    response.ok !== false
+      ? (response.body ?? {})
+      : {
+          error: response.error ?? "test_error",
+          message: response.message ?? "test error",
+          retryable: response.retryable ?? false,
+        };
 
   return vi.mocked(fetch).mockResolvedValueOnce(
     new Response(JSON.stringify(body), {
@@ -56,7 +57,9 @@ function mockNetworkError() {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(globalThis, "fetch").mockImplementation(() =>
-    Promise.resolve(new Response("{}", { status: 200, headers: { "content-type": "application/json" } })),
+    Promise.resolve(
+      new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
+    ),
   );
 });
 
@@ -336,7 +339,31 @@ describe("fetchRunWithDecisions", () => {
     mockFetch({
       ok: true,
       body: {
-        view: { runId: "run_1", projectId: "prj_1", scenario: "ad_series", status: "running", revision: 0, planRef: { planId: "plan_1", revision: 1 }, executionMode: "auto", expectedDeliverables: [], completedDeliverables: [], missingDeliverables: [], pendingDecisions: ["dec_1"], budgetView: { currency: null, reservedMinor: 0, actualMinor: 0, releasedMinor: 0, hasUnknownAmount: false, authorizationMinor: null }, blockedReason: null, eventsCursor: 0, createdAtMs: 1000, updatedAtMs: 1000 },
+        view: {
+          runId: "run_1",
+          projectId: "prj_1",
+          scenario: "ad_series",
+          status: "running",
+          revision: 0,
+          planRef: { planId: "plan_1", revision: 1 },
+          executionMode: "auto",
+          expectedDeliverables: [],
+          completedDeliverables: [],
+          missingDeliverables: [],
+          pendingDecisions: ["dec_1"],
+          budgetView: {
+            currency: null,
+            reservedMinor: 0,
+            actualMinor: 0,
+            releasedMinor: 0,
+            hasUnknownAmount: false,
+            authorizationMinor: null,
+          },
+          blockedReason: null,
+          eventsCursor: 0,
+          createdAtMs: 1000,
+          updatedAtMs: 1000,
+        },
         events: [],
       },
     });
@@ -344,7 +371,16 @@ describe("fetchRunWithDecisions", () => {
       ok: true,
       body: {
         decisions: [
-          { decisionId: "dec_1", runId: "run_1", kind: "direction", question: "Approve?", snapshotHash: "abc", status: "pending", answers: [], createdAtMs: 1000 },
+          {
+            decisionId: "dec_1",
+            runId: "run_1",
+            kind: "direction",
+            question: "Approve?",
+            snapshotHash: "abc",
+            status: "pending",
+            answers: [],
+            createdAtMs: 1000,
+          },
         ],
       },
     });
@@ -363,14 +399,24 @@ describe("fetchRunWithDecisions", () => {
 
 describe("isRetryable", () => {
   it("returns true for retryable errors", () => {
-    expect(isRetryable({ ok: false, error: "version_conflict", status: 409, retryable: true })).toBe(true);
-    expect(isRetryable({ ok: false, error: "network_error", status: 0, retryable: true })).toBe(true);
-    expect(isRetryable({ ok: false, error: "server_error", status: 503, retryable: true })).toBe(true);
+    expect(
+      isRetryable({ ok: false, error: "version_conflict", status: 409, retryable: true }),
+    ).toBe(true);
+    expect(isRetryable({ ok: false, error: "network_error", status: 0, retryable: true })).toBe(
+      true,
+    );
+    expect(isRetryable({ ok: false, error: "server_error", status: 503, retryable: true })).toBe(
+      true,
+    );
   });
 
   it("returns false for non-retryable errors", () => {
-    expect(isRetryable({ ok: false, error: "invalid_input", status: 400, retryable: false })).toBe(false);
-    expect(isRetryable({ ok: false, error: "unauthorized", status: 403, retryable: false })).toBe(false);
+    expect(isRetryable({ ok: false, error: "invalid_input", status: 400, retryable: false })).toBe(
+      false,
+    );
+    expect(isRetryable({ ok: false, error: "unauthorized", status: 403, retryable: false })).toBe(
+      false,
+    );
   });
 });
 
@@ -391,10 +437,12 @@ describe("retryDelay", () => {
 
 describe("withRetry", () => {
   it("returns first successful result", async () => {
-    const fn = vi.fn(async (): Promise<ClientResponse<string>> => ({
-      ok: true,
-      value: "success",
-    }));
+    const fn = vi.fn(
+      async (): Promise<ClientResponse<string>> => ({
+        ok: true,
+        value: "success",
+      }),
+    );
 
     const result = await withRetry(fn);
     expect(result.ok).toBe(true);

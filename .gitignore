@@ -34,6 +34,7 @@ outputs/
 
 .pptx-workspace/
 .tmp/
+tmp/
 *.sqlite
 *.sqlite-journal
 *.sqlite-shm

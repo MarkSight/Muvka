@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { CreativePlan } from "@markartland/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AudioPlan } from "./productionAudio";
 import { prepareAudio } from "./productionAudio";
-import type { CreativePlan } from "@markartland/shared";
 import { clearDeliveryMediaProbeCache } from "./productionQualityService";
 
 // ---------------------------------------------------------------------------
@@ -132,22 +132,14 @@ describe("prepareAudio", () => {
   it("should reject missing plan", async () => {
     const audioPlan = makeAudioPlan();
     const candidates = [makeCandidate()];
-    const result = await prepareAudio(
-      null as unknown as CreativePlan,
-      audioPlan,
-      candidates,
-    );
+    const result = await prepareAudio(null as unknown as CreativePlan, audioPlan, candidates);
     expect(result.ok).toBe(false);
   });
 
   it("should reject missing audio plan", async () => {
     const plan = makePlan();
     const candidates = [makeCandidate()];
-    const result = await prepareAudio(
-      plan,
-      null as unknown as AudioPlan,
-      candidates,
-    );
+    const result = await prepareAudio(plan, null as unknown as AudioPlan, candidates);
     expect(result.ok).toBe(false);
   });
 
@@ -161,9 +153,7 @@ describe("prepareAudio", () => {
   it("should use native audio from video candidates when available", async () => {
     const plan = makePlan();
     const audioPlan = makeAudioPlan({
-      lines: [
-        { lineId: "line_1", speakerId: "char_1", text: "Hello world", language: "en" },
-      ],
+      lines: [{ lineId: "line_1", speakerId: "char_1", text: "Hello world", language: "en" }],
     });
     const candidate = makeCandidate({ hasAudio: true });
     const result = await prepareAudio(plan, audioPlan, [candidate]);
@@ -180,9 +170,7 @@ describe("prepareAudio", () => {
     const wavPath = writeMinimalWav("tts_audio.wav");
     const plan = makePlan();
     const audioPlan = makeAudioPlan({
-      lines: [
-        { lineId: "line_1", speakerId: "char_1", text: "Hello world", language: "en" },
-      ],
+      lines: [{ lineId: "line_1", speakerId: "char_1", text: "Hello world", language: "en" }],
     });
     const videoCandidate = makeCandidate({ hasAudio: false });
     const audioCandidate = makeAudioCandidate({
@@ -191,8 +179,8 @@ describe("prepareAudio", () => {
     const result = await prepareAudio(plan, audioPlan, [videoCandidate, audioCandidate]);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      const ttsTracks = result.value.artifacts.audioTracks.filter(
-        (t) => t.trackId.startsWith("tts_"),
+      const ttsTracks = result.value.artifacts.audioTracks.filter((t) =>
+        t.trackId.startsWith("tts_"),
       );
       expect(ttsTracks.length).toBeGreaterThanOrEqual(1);
     }
@@ -201,9 +189,7 @@ describe("prepareAudio", () => {
   it("should report gap when neither native audio nor TTS is available", async () => {
     const plan = makePlan();
     const audioPlan = makeAudioPlan({
-      lines: [
-        { lineId: "line_1", speakerId: "char_1", text: "Hello world", language: "en" },
-      ],
+      lines: [{ lineId: "line_1", speakerId: "char_1", text: "Hello world", language: "en" }],
     });
     const videoCandidate = makeCandidate({ hasAudio: false });
     const result = await prepareAudio(plan, audioPlan, [videoCandidate]);
@@ -247,9 +233,7 @@ describe("prepareAudio", () => {
     const plan = makePlan();
     const audioPlan = makeAudioPlan({
       lines: [],
-      musicTracks: [
-        { trackId: "bgm_1", kind: "bgm", source: wavPath, durationMs: 3000 },
-      ],
+      musicTracks: [{ trackId: "bgm_1", kind: "bgm", source: wavPath, durationMs: 3000 }],
     });
     const candidate = makeCandidate({ hasAudio: true });
     const result = await prepareAudio(plan, audioPlan, [candidate]);
@@ -266,7 +250,12 @@ describe("prepareAudio", () => {
     const audioPlan = makeAudioPlan({
       lines: [],
       musicTracks: [
-        { trackId: "bgm_1", kind: "bgm", source: join(tmpDir, "nonexistent.mp3"), durationMs: 3000 },
+        {
+          trackId: "bgm_1",
+          kind: "bgm",
+          source: join(tmpDir, "nonexistent.mp3"),
+          durationMs: 3000,
+        },
       ],
     });
     const candidate = makeCandidate({ hasAudio: true });
@@ -282,9 +271,7 @@ describe("prepareAudio", () => {
     const plan = makePlan();
     const audioPlan = makeAudioPlan({
       lines: [],
-      musicTracks: [
-        { trackId: "bgm_1", kind: "bgm", durationMs: 3000 },
-      ],
+      musicTracks: [{ trackId: "bgm_1", kind: "bgm", durationMs: 3000 }],
     });
     const candidate = makeCandidate({ hasAudio: true });
     const result = await prepareAudio(plan, audioPlan, [candidate]);

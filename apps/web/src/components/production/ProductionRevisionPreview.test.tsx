@@ -32,8 +32,18 @@ vi.mock("@/lib/i18n/provider", () => ({
 const mockPatchWithOps = {
   ops: [
     { op: "replace" as const, path: "story.scenes.scene_demo.description", value: "Updated demo" },
-    { op: "replace" as const, path: "shots.shot_demo_1.description", value: "New packshot", shotId: "shot_demo_1" },
-    { op: "replace" as const, path: "groups.group_demo.mode", value: "video", groupId: "group_demo" },
+    {
+      op: "replace" as const,
+      path: "shots.shot_demo_1.description",
+      value: "New packshot",
+      shotId: "shot_demo_1",
+    },
+    {
+      op: "replace" as const,
+      path: "groups.group_demo.mode",
+      value: "video",
+      groupId: "group_demo",
+    },
   ],
 };
 

@@ -40,10 +40,7 @@ export interface QualityReadModel {
  *
  * A gate is required only when the plan has relevant anchors / deliverables.
  */
-function buildCommonGates(
-  plan: CreativePlan,
-  evidence: QualityEvidence[],
-): QualityGateEntry[] {
+function buildCommonGates(plan: CreativePlan, evidence: QualityEvidence[]): QualityGateEntry[] {
   const byKind = groupByKind(evidence);
 
   // Technical gate — always required for all deliveries
@@ -69,9 +66,7 @@ function buildCommonGates(
 
   // Audio gate — required when any deliverable specifies dialogue or narration
   const audioEvidence = byKind.get("audio") ?? [];
-  const needsAudio = plan.deliverables.some(
-    (d) => d.audio.dialogue || d.audio.narration,
-  );
+  const needsAudio = plan.deliverables.some((d) => d.audio.dialogue || d.audio.narration);
   const audioGate: QualityGateEntry = {
     gateId: "common_audio",
     kind: "audio",
@@ -104,8 +99,7 @@ function buildScenarioGates(
       kind: req.kind,
       required: req.required,
       evidence: gateEvidence,
-      passed:
-        !req.required || resolveQualityVerdict(gateEvidence) === "pass",
+      passed: !req.required || resolveQualityVerdict(gateEvidence) === "pass",
     };
   });
 }
@@ -113,9 +107,7 @@ function buildScenarioGates(
 /**
  * Group evidence by its kind for efficient look-up.
  */
-function groupByKind(
-  evidence: QualityEvidence[],
-): Map<QualityCheckKind, QualityEvidence[]> {
+function groupByKind(evidence: QualityEvidence[]): Map<QualityCheckKind, QualityEvidence[]> {
   const map = new Map<QualityCheckKind, QualityEvidence[]>();
   for (const e of evidence) {
     const bucket = map.get(e.kind) ?? [];

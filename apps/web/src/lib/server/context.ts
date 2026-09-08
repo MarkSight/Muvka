@@ -6,6 +6,11 @@ import { startBackgroundWarmup } from "./backgroundWarmup";
 import { repairInvalidDefaultModelBindings } from "./defaultModels";
 import { purgeExpiredLoginAttempts } from "./loginRateLimit";
 import { measured } from "./perf";
+import {
+  handleProductionTaskChange,
+  reconcileProductionRuns,
+  startProductionReconcileLoop,
+} from "./productionReconciler";
 import { publishProjectChanges } from "./projectChangeEvents";
 import { observePromoBatchTaskChange } from "./promoBatchOrchestrator";
 import { buildPoolPolicy, startHealthLoop } from "./schedulerPolicy";
@@ -16,11 +21,6 @@ import { taskProjectChanges } from "./taskProjectChanges";
 import { repairStaleTextGenerationStates } from "./textGenerationStateRecovery";
 import { startVideoRemoteRecoveryLoop } from "./videoRemoteRecovery";
 import { registerWorkers } from "./workers";
-import {
-  handleProductionTaskChange,
-  reconcileProductionRuns,
-  startProductionReconcileLoop,
-} from "./productionReconciler";
 
 /**
  * Server-side singleton: one db connection + one task center per process.

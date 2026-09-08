@@ -143,7 +143,10 @@ export function saveCreativePlan(
   const historicalProof = currentEnvelope?.requestHistory?.[input.requestId];
   if (historicalProof !== undefined) {
     if (!currentEnvelope) {
-      return domainFailure("operation_failed", "Workspace does not contain a valid creative plan envelope");
+      return domainFailure(
+        "operation_failed",
+        "Workspace does not contain a valid creative plan envelope",
+      );
     }
     if (historicalProof !== requestProof) {
       return domainFailure(

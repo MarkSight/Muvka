@@ -96,7 +96,11 @@ describe("vendor video body builders", () => {
       })),
     ]);
     expect(() =>
-      buildHailuoV2Body({ ...base, modelName: "MiniMax-H3", referenceImages: [...references, ...references.slice(0, 1)] }),
+      buildHailuoV2Body({
+        ...base,
+        modelName: "MiniMax-H3",
+        referenceImages: [...references, ...references.slice(0, 1)],
+      }),
     ).toThrow(/at most 9/);
   });
 
@@ -119,7 +123,10 @@ describe("vendor video body builders", () => {
   });
 
   it("counts explicit frame inputs toward Ark's image cap and infers reference mode", () => {
-    const images = Array.from({ length: 30 }, (_, index) => ({ url: `image-${index}`, role: "scene" }));
+    const images = Array.from({ length: 30 }, (_, index) => ({
+      url: `image-${index}`,
+      role: "scene",
+    }));
     expect(() =>
       buildSeedanceBody({
         ...base,
@@ -195,15 +202,19 @@ describe("vendor video body builders", () => {
   });
 
   it("rejects generic references for vendors whose API only has frame slots", () => {
-    expect(() => buildViduRequest({ ...base, referenceImages: [{ url: "ref", role: "identity" }] })).toThrow(
-      /generic references cannot be sent/,
-    );
+    expect(() =>
+      buildViduRequest({ ...base, referenceImages: [{ url: "ref", role: "identity" }] }),
+    ).toThrow(/generic references cannot be sent/);
     expect(() => buildWanBody({ ...base, referenceVideos: [{ url: "clip" }] })).toThrow(
       /generic references cannot be sent/,
     );
-    expect(() => buildHailuoBody({ ...base, modelName: "MiniMax-Hailuo-2.3", referenceImages: [{ url: "ref", role: "identity" }] })).toThrow(
-      /accepts only explicit first\/last frame/,
-    );
+    expect(() =>
+      buildHailuoBody({
+        ...base,
+        modelName: "MiniMax-Hailuo-2.3",
+        referenceImages: [{ url: "ref", role: "identity" }],
+      }),
+    ).toThrow(/accepts only explicit first\/last frame/);
   });
 
   it("Wan nests input/parameters and maps single vs first-last frame", () => {
@@ -303,7 +314,9 @@ describe("vendor video body builders", () => {
         }) as typeof fetch,
       },
     );
-    expect(result).toEqual(expect.objectContaining({ state: "submission_unknown", requestKey: "req-1" }));
+    expect(result).toEqual(
+      expect.objectContaining({ state: "submission_unknown", requestKey: "req-1" }),
+    );
   });
 
   it("keeps a missing receipt and HTTP 5xx recoverable, while retaining an accepted id", async () => {
@@ -322,34 +335,26 @@ describe("vendor video body builders", () => {
     };
     const params = { ...base, modelName: "doubao-seedance-2-5-260628", requestKey: "req-recover" };
 
-    const emptyReceipt = await submitVendorVideoJob(
-      "seedance_ark",
-      def,
-      config,
-      params,
-      { fetchImpl: (async () => Response.json({})) as typeof fetch },
+    const emptyReceipt = await submitVendorVideoJob("seedance_ark", def, config, params, {
+      fetchImpl: (async () => Response.json({})) as typeof fetch,
+    });
+    expect(emptyReceipt).toEqual(
+      expect.objectContaining({ state: "submission_unknown", requestKey: "req-recover" }),
     );
-    expect(emptyReceipt).toEqual(expect.objectContaining({ state: "submission_unknown", requestKey: "req-recover" }));
 
-    const gatewayFailure = await submitVendorVideoJob(
-      "seedance_ark",
-      def,
-      config,
-      params,
-      { fetchImpl: (async () => new Response("gateway timeout", { status: 503 })) as typeof fetch },
+    const gatewayFailure = await submitVendorVideoJob("seedance_ark", def, config, params, {
+      fetchImpl: (async () => new Response("gateway timeout", { status: 503 })) as typeof fetch,
+    });
+    expect(gatewayFailure).toEqual(
+      expect.objectContaining({ state: "submission_unknown", requestKey: "req-recover" }),
     );
-    expect(gatewayFailure).toEqual(expect.objectContaining({ state: "submission_unknown", requestKey: "req-recover" }));
 
-    const observerFailure = await submitVendorVideoJob(
-      "seedance_ark",
-      def,
-      config,
-      params,
-      {
-        fetchImpl: (async () => Response.json({ id: "ark-accepted" })) as typeof fetch,
-        onSubmitted: () => { throw new Error("persistence observer failed"); },
+    const observerFailure = await submitVendorVideoJob("seedance_ark", def, config, params, {
+      fetchImpl: (async () => Response.json({ id: "ark-accepted" })) as typeof fetch,
+      onSubmitted: () => {
+        throw new Error("persistence observer failed");
       },
-    );
+    });
     expect(observerFailure).toEqual({ state: "accepted", jobId: "ark-accepted" });
   });
 

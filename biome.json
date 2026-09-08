@@ -11,7 +11,8 @@
       "coverage",
       "release",
       "**/*.app",
-      "apps/desktop"
+      "apps/desktop",
+      "tmp"
     ]
   },
   "formatter": {
@@ -38,7 +39,7 @@
   },
   "overrides": [
     {
-      "include": ["**/*.test.ts"],
+      "include": ["**/*.test.ts", "**/*.test.tsx"],
       "linter": {
         "rules": {
           "performance": {

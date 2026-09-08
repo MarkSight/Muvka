@@ -40,10 +40,7 @@ const registry = new Map<string, ScenarioProductionModule>();
 
 const REGISTERED_SCENARIOS = new Set<string>();
 
-function mergeValidation(
-  left: PlanValidation,
-  right: PlanValidation,
-): PlanValidation {
+function mergeValidation(left: PlanValidation, right: PlanValidation): PlanValidation {
   return {
     valid: left.valid && right.valid,
     errors: [...left.errors, ...right.errors],
@@ -80,18 +77,19 @@ function composeScenarioModules(
           continue;
         }
         current.requiresTrustedMedia ||= extensionGroup.requiresTrustedMedia;
-        current.requiredAnchorIds = [...new Set([
-          ...current.requiredAnchorIds,
-          ...extensionGroup.requiredAnchorIds,
-        ])];
+        current.requiredAnchorIds = [
+          ...new Set([...current.requiredAnchorIds, ...extensionGroup.requiredAnchorIds]),
+        ];
         current.notes = [...new Set([...current.notes, ...extensionGroup.notes])];
       }
       return productionOk({
         groups: [...byGroup.values()],
-        capabilityNotes: [...new Set([
-          ...baseResult.value.capabilityNotes,
-          ...extensionResult.value.capabilityNotes,
-        ])],
+        capabilityNotes: [
+          ...new Set([
+            ...baseResult.value.capabilityNotes,
+            ...extensionResult.value.capabilityNotes,
+          ]),
+        ],
       });
     },
     qualityRequirements(plan) {
@@ -120,9 +118,7 @@ function composeScenarioModules(
  * one module. Returns ok(true) on success, or an error result if the scenario
  * is already registered or the module is invalid.
  */
-export function registerScenarioModule(
-  module: ScenarioProductionModule,
-): ProductionResult<true> {
+export function registerScenarioModule(module: ScenarioProductionModule): ProductionResult<true> {
   if (!module || !module.scenario) {
     return productionErrorLike("scenario module must have a non-empty scenario name");
   }
@@ -144,9 +140,7 @@ export function registerScenarioModule(
  * Get the module for a scenario. Returns undefined for unknown scenarios —
  * never a silent default.
  */
-export function getScenarioModule(
-  scenario: string,
-): ScenarioProductionModule | undefined {
+export function getScenarioModule(scenario: string): ScenarioProductionModule | undefined {
   return registry.get(scenario);
 }
 
@@ -227,7 +221,15 @@ export function planRequirementsWithRegistry(
   plan: CreativePlan,
   capabilities: {
     imageModelAvailable: boolean;
-    videoModes: readonly ("text" | "first" | "last" | "first_last" | "reference" | "edit" | "extend")[];
+    videoModes: readonly (
+      | "text"
+      | "first"
+      | "last"
+      | "first_last"
+      | "reference"
+      | "edit"
+      | "extend"
+    )[];
   },
 ): ProductionResult<ProductionRequirements> {
   const module = getScenarioModule(plan.scenario);

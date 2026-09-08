@@ -1,7 +1,7 @@
 "use client";
 
-import type { RunView } from "@markartland/shared";
 import { useI18n } from "@/lib/i18n/provider";
+import type { RunView } from "@markartland/shared";
 
 /**
  * I-01 — the aggregated decision card. The single place a normal user is

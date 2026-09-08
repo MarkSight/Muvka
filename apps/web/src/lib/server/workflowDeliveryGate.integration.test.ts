@@ -183,9 +183,7 @@ function gamePromoPlan(overrides?: Partial<CreativePlan>): CreativePlan {
     story: {
       primaryGoal: "Show gameplay",
       sellingPoint: "Amazing graphics",
-      scenes: [
-        { id: "scene_concept", kind: "concept", description: "Concept scene" },
-      ],
+      scenes: [{ id: "scene_concept", kind: "concept", description: "Concept scene" }],
       cta: { text: "Download now" },
     },
     facts: [],

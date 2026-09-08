@@ -1,8 +1,5 @@
 import { stat } from "node:fs/promises";
-import type {
-  CreativePlan,
-  ProductionResult,
-} from "@markartland/shared";
+import type { CreativePlan, ProductionResult } from "@markartland/shared";
 import { productionError, productionOk } from "@markartland/shared";
 import { evaluateMediaTechnicalProbe } from "./productionQualityService";
 import type { GenerationCandidate } from "./productionQualityService";

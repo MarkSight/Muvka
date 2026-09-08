@@ -1,20 +1,20 @@
-import { describe, expect, it } from "vitest";
 import {
-  PER_SHOT_PROMPT_VERSION,
-  decodePerShotPromptDocument,
-  encodePerShotPromptDocument,
-  pendingPromoShots,
-} from "./promoShotGeneration";
+  type OperationRecord,
+  type ProductionServices,
+  createProductionServices,
+} from "@markartland/shared";
+import { describe, expect, it } from "vitest";
 import {
   executeProductionOperation,
   isProductionOperation,
   parseOperationTypeFromKey,
 } from "./productionOperations";
 import {
-  type OperationRecord,
-  type ProductionServices,
-  createProductionServices,
-} from "@markartland/shared";
+  PER_SHOT_PROMPT_VERSION,
+  decodePerShotPromptDocument,
+  encodePerShotPromptDocument,
+  pendingPromoShots,
+} from "./promoShotGeneration";
 
 describe("per-shot promo prompt documents", () => {
   it("preserves the legacy single-shot prompt", () => {

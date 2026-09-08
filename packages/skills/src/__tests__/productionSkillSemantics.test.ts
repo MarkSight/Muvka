@@ -1,5 +1,5 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { resolve } from "path";
 import { FileSkillSource, builtinLibraryDir } from "../index.js";
 
 /**
@@ -23,10 +23,7 @@ describe("production skill semantics", () => {
       if (skill.disableModelInvocation) continue;
       expect(skill.name, `${skill.name} name`).toBeTruthy();
       expect(skill.description, `${skill.name} description`).toBeTruthy();
-      expect(
-        (skill.allowedTools ?? []).length,
-        `${skill.name} allowed-tools`,
-      ).toBeGreaterThan(0);
+      expect((skill.allowedTools ?? []).length, `${skill.name} allowed-tools`).toBeGreaterThan(0);
     }
   });
 
@@ -57,9 +54,10 @@ describe("production skill semantics", () => {
     for (const skill of [gameBlueprint, promoClipScript].filter(Boolean)) {
       const instructions = skill!.instructions;
       // Should mention gameplay proof / proven / trusted capture
-      const mentionsProof = /gameplay.{0,30}proof|proven|实机.{0,4}证据|trusted.{0,10}capture|玩法.{0,4}实录/i.test(
-        instructions,
-      );
+      const mentionsProof =
+        /gameplay.{0,30}proof|proven|实机.{0,4}证据|trusted.{0,10}capture|玩法.{0,4}实录/i.test(
+          instructions,
+        );
       expect(mentionsProof).toBe(true);
     }
   });

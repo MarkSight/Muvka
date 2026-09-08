@@ -55,10 +55,7 @@ export interface MaterialPreparationResult {
  * The prompt describes what to generate as a visual reference, not a
  * full film frame. It is intentionally concise and reference-oriented.
  */
-function buildMaterialPrompt(
-  material: MaterialRef,
-  plan: CreativePlan,
-): string {
+function buildMaterialPrompt(material: MaterialRef, plan: CreativePlan): string {
   const anchor = plan.anchors.find(
     (a) => a.id === material.subjectIds[0] || a.assetId === material.subjectIds[0],
   );
@@ -73,9 +70,7 @@ function buildMaterialPrompt(
     }
   }
 
-  const parts: string[] = [
-    `Generate ${material.semanticRole} reference material`,
-  ];
+  const parts: string[] = [`Generate ${material.semanticRole} reference material`];
 
   if (anchorParts.length > 0) {
     parts.push(`with constraints: ${anchorParts.join("; ")}`);
@@ -142,7 +137,7 @@ export function prepareMaterial(
   ) {
     return productionError(
       "invalid_input",
-        `operation is in state "${operation.state}"; material preparation requires registered, queued, or running state`,
+      `operation is in state "${operation.state}"; material preparation requires registered, queued, or running state`,
       {
         recoverable: false,
         details: {
@@ -196,7 +191,7 @@ export function prepareMaterial(
       semanticRole: material.semanticRole,
       prompt,
       anchorId: referencedSubject
-        ? anchorIdsByAssetId.get(referencedSubject) ?? referencedSubject
+        ? (anchorIdsByAssetId.get(referencedSubject) ?? referencedSubject)
         : undefined,
     };
   });
@@ -222,14 +217,10 @@ export function acceptGeneratedMaterial(
   plan: CreativePlan,
 ): ProductionResult<{ anchorId: string }> {
   if (!candidateId || candidateId.trim().length === 0) {
-    return productionError(
-      "invalid_input",
-      "candidateId must be non-empty",
-      {
-        recoverable: false,
-        details: { candidateId },
-      },
-    );
+    return productionError("invalid_input", "candidateId must be non-empty", {
+      recoverable: false,
+      details: { candidateId },
+    });
   }
 
   // Compute a deterministic anchor ID from the candidate

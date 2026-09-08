@@ -42,16 +42,12 @@ function episodesFromPlan(plan: CreativePlan): Record<number, typeof plan.delive
 
 /** Identity anchors that carry immutable parts across episodes. */
 function identityAnchorIds(plan: CreativePlan): string[] {
-  return plan.anchors
-    .filter((a) => a.kind === "identity")
-    .map((a) => a.id);
+  return plan.anchors.filter((a) => a.kind === "identity").map((a) => a.id);
 }
 
 /** Voice anchors — once approved, they do not need re-approval per episode. */
 function voiceAnchorIds(plan: CreativePlan): string[] {
-  return plan.anchors
-    .filter((a) => a.kind === "voice")
-    .map((a) => a.id);
+  return plan.anchors.filter((a) => a.kind === "voice").map((a) => a.id);
 }
 
 function validateEpisodeStructure(plan: CreativePlan): PlanValidation {
@@ -65,7 +61,9 @@ function validateEpisodeStructure(plan: CreativePlan): PlanValidation {
   }
 
   const episodes = episodesFromPlan(plan);
-  const episodeNumbers = Object.keys(episodes).map(Number).sort((a, b) => a - b);
+  const episodeNumbers = Object.keys(episodes)
+    .map(Number)
+    .sort((a, b) => a - b);
 
   if (episodeNumbers.length === 0) {
     // A series plan without episode deliverables is valid but may be
@@ -105,8 +103,9 @@ function validateEpisodeStructure(plan: CreativePlan): PlanValidation {
   const identityIds = new Set(identityAnchorIds(plan));
   if (identityIds.size > 0 && episodeNumbers.length > 1) {
     for (let i = 0; i < episodeNumbers.length - 1; i++) {
-      const currentEp = episodeNumbers[i]!;
-      const nextEp = episodeNumbers[i + 1]!;
+      const currentEp = episodeNumbers[i];
+      const nextEp = episodeNumbers[i + 1];
+      if (currentEp === undefined || nextEp === undefined) continue;
       const currentDlvs = episodes[currentEp];
       const nextDlvs = episodes[nextEp];
       if (!currentDlvs || !nextDlvs) continue;
@@ -118,9 +117,7 @@ function validateEpisodeStructure(plan: CreativePlan): PlanValidation {
       const currentGroups = plan.groups.filter((g) =>
         g.shotIds.some((sid) => currentShots.has(sid)),
       );
-      const nextGroups = plan.groups.filter((g) =>
-        g.shotIds.some((sid) => nextShots.has(sid)),
-      );
+      const nextGroups = plan.groups.filter((g) => g.shotIds.some((sid) => nextShots.has(sid)));
 
       const currentGroupAnchors = new Set(currentGroups.flatMap((g) => g.anchorIds));
       const nextGroupAnchors = new Set(nextGroups.flatMap((g) => g.anchorIds));
@@ -161,15 +158,18 @@ function validateEpisodeStructure(plan: CreativePlan): PlanValidation {
 function validateCrossEpisodeStates(plan: CreativePlan): PlanValidation {
   const errors: PlanValidationIssue[] = [];
   const episodes = episodesFromPlan(plan);
-  const episodeNumbers = Object.keys(episodes).map(Number).sort((a, b) => a - b);
+  const episodeNumbers = Object.keys(episodes)
+    .map(Number)
+    .sort((a, b) => a - b);
 
   if (episodeNumbers.length < 2) return validationErrors();
 
   // Shots with beforeState/afterState should maintain state continuity:
   // afterState of episode N's last shot should match beforeState of episode N+1's first shot.
   for (let i = 0; i < episodeNumbers.length - 1; i++) {
-    const currentEp = episodeNumbers[i]!;
-    const nextEp = episodeNumbers[i + 1]!;
+    const currentEp = episodeNumbers[i];
+    const nextEp = episodeNumbers[i + 1];
+    if (currentEp === undefined || nextEp === undefined) continue;
 
     const currentDlvs = episodes[currentEp];
     const nextDlvs = episodes[nextEp];
@@ -192,9 +192,7 @@ function validateCrossEpisodeStates(plan: CreativePlan): PlanValidation {
       .map((shotId) => shotsById.get(shotId))
       .filter((shot): shot is (typeof plan.shots)[number] => Boolean(shot));
 
-    const lastState = currentShots
-      .filter((s) => s.afterState)
-      .pop()?.afterState;
+    const lastState = currentShots.filter((s) => s.afterState).pop()?.afterState;
     const firstState = nextShots.find((s) => s.beforeState)?.beforeState;
 
     if (lastState && firstState && lastState !== firstState) {
@@ -251,13 +249,17 @@ export const comicSeriesModule: ScenarioProductionModule = {
     }
 
     const episodes = episodesFromPlan(plan);
-    const episodeNumbers = Object.keys(episodes).map(Number).sort((a, b) => a - b);
+    const episodeNumbers = Object.keys(episodes)
+      .map(Number)
+      .sort((a, b) => a - b);
     const identityIds = new Set(identityAnchorIds(plan));
     const voiceIds = new Set(voiceAnchorIds(plan));
 
     const notes: string[] = [];
     if (episodeNumbers.length === 0) {
-      notes.push("no episode deliverables found; plan may be a single-shot or non-series comic drama");
+      notes.push(
+        "no episode deliverables found; plan may be a single-shot or non-series comic drama",
+      );
     } else if (episodeNumbers.length === 1) {
       notes.push("single episode only; full season batch expansion not triggered");
     } else {
@@ -317,7 +319,9 @@ export const comicSeriesModule: ScenarioProductionModule = {
     }
 
     const episodes = episodesFromPlan(plan);
-    const episodeNumbers = Object.keys(episodes).map(Number).sort((a, b) => a - b);
+    const episodeNumbers = Object.keys(episodes)
+      .map(Number)
+      .sort((a, b) => a - b);
     const identityIds = identityAnchorIds(plan);
 
     // Collect shot ids per episode for episode-granular quality requirements.

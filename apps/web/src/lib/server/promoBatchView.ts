@@ -518,12 +518,8 @@ function evidenceTaskStatus(taskRows: readonly TaskRow[]): EvidenceTaskStatus {
   const payload = taskPayloadRecord(latest);
   const checksArray: unknown[] = Array.isArray(payload.checks) ? payload.checks : [];
   if (checksArray.length > 0) {
-    const uncertain = checksArray.some(
-      (check: unknown) => record(check)?.status === "uncertain",
-    );
-    const failed = checksArray.some(
-      (check: unknown) => record(check)?.status === "fail",
-    );
+    const uncertain = checksArray.some((check: unknown) => record(check)?.status === "uncertain");
+    const failed = checksArray.some((check: unknown) => record(check)?.status === "fail");
     if (failed) return "fail";
     if (uncertain) return "uncertain";
     return "pass";

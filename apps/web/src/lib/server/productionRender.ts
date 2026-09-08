@@ -1,17 +1,12 @@
+import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
-import { randomUUID } from "node:crypto";
-import type {
-  ArtifactRef,
-  CreativePlan,
-  ProductionResult,
-  RationalFps,
-} from "@markartland/shared";
+import type { ArtifactRef, CreativePlan, ProductionResult, RationalFps } from "@markartland/shared";
 import { productionError, productionOk } from "@markartland/shared";
 import { runFfmpeg } from "./ffmpeg";
 import type { PlannedTimeline, PlannedTimelineItem } from "./productionTimeline";
-import { createHash } from "node:crypto";
 
 /**
  * H-03 — Render delivery service.
@@ -74,10 +69,7 @@ function computeContentHash(filePath: string): Promise<string> {
   // In a real implementation, this would stream the file through a hash function.
   // For now, we produce a deterministic hash from file metadata.
   return Promise.resolve(
-    createHash("sha256")
-      .update(`render:${filePath}:${nowMs()}`)
-      .digest("hex")
-      .slice(0, 40),
+    createHash("sha256").update(`render:${filePath}:${nowMs()}`).digest("hex").slice(0, 40),
   );
 }
 
@@ -97,9 +89,7 @@ function buildFfmpegFilterGraph(timeline: PlannedTimeline): string[] {
     filters.push("[0:v:0]setpts=PTS-STARTPTS[vout]");
   } else {
     const concatInputs = timeline.items.map((_, i) => `[v${i}]`).join("");
-    filters.push(
-      ...timeline.items.map((_, i) => `[${i}:v:0]setpts=PTS-STARTPTS[v${i}]`),
-    );
+    filters.push(...timeline.items.map((_, i) => `[${i}:v:0]setpts=PTS-STARTPTS[v${i}]`));
     filters.push(`${concatInputs}concat=n=${itemCount}:v=1:a=0[vout]`);
   }
 
@@ -109,7 +99,9 @@ function buildFfmpegFilterGraph(timeline: PlannedTimeline): string[] {
     if (itemCount === 1) {
       filters.push("[0:a:0]aresample=async=1,asetpts=PTS-STARTPTS[aout]");
     } else {
-      const audioInputs = timeline.items.map((_, i) => `[${i}:a:0]aresample=async=1[a${i}]`).join(";");
+      const audioInputs = timeline.items
+        .map((_, i) => `[${i}:a:0]aresample=async=1[a${i}]`)
+        .join(";");
       const audioConcat = timeline.items.map((_, i) => `[a${i}]`).join("");
       filters.push(audioInputs);
       filters.push(`${audioConcat}concat=n=${itemCount}:v=0:a=1[aout]`);
@@ -159,7 +151,7 @@ function buildFfmpegArgs(
 
   if (seenPaths.size === 0) {
     // Subtitle-only or overlay-only timeline — no video inputs needed
-    args.push("-f", "lavfi", "-i", `color=c=black:s=1920x1080:d=5`);
+    args.push("-f", "lavfi", "-i", "color=c=black:s=1920x1080:d=5");
   }
 
   // Build filter graph
@@ -197,9 +189,7 @@ function buildFfmpegArgs(
  * Checks that all required codecs, tracks, and durations are consistent.
  * Never modifies state or creates a rendering operation.
  */
-export function preflightRender(
-  timeline: PlannedTimeline,
-): ProductionResult<RenderPreflight> {
+export function preflightRender(timeline: PlannedTimeline): ProductionResult<RenderPreflight> {
   if (!timeline) {
     return productionError("invalid_input", "timeline_required", { recoverable: false });
   }
@@ -268,9 +258,7 @@ export function preflightRender(
   }
 
   // Check for subtitle layers
-  const hasSubtitles = timeline.items.some((item) =>
-    item.requiredLayers.includes("subtitle"),
-  );
+  const hasSubtitles = timeline.items.some((item) => item.requiredLayers.includes("subtitle"));
   if (hasSubtitles) {
     requiredCodecs.add("aac"); // Subtitles typically accompany audio
   }
@@ -320,13 +308,7 @@ export async function renderDelivery(
   if (!preflight.ok) return preflight;
 
   // Determine output path
-  const outputDir = join(
-    process.cwd(),
-    "temp",
-    "renders",
-    plan.projectId,
-    timeline.deliverableId,
-  );
+  const outputDir = join(process.cwd(), "temp", "renders", plan.projectId, timeline.deliverableId);
   await mkdir(outputDir, { recursive: true });
 
   const container = chooseContainer("mp4");
@@ -353,11 +335,16 @@ export async function renderDelivery(
 
         await runFfmpeg([
           "-y",
-          "-i", existingVideoPath,
-          "-vf", subtitleFilter || "null",
-          "-c:v", "libx264",
-          "-c:a", "copy",
-          "-movflags", "+faststart",
+          "-i",
+          existingVideoPath,
+          "-vf",
+          subtitleFilter || "null",
+          "-c:v",
+          "libx264",
+          "-c:a",
+          "copy",
+          "-movflags",
+          "+faststart",
           outputPath,
         ]);
       } catch {

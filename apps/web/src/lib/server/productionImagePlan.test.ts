@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { generateImagePlan, type GenerateImagePlanInput } from "./productionImagePlan.js";
-import { comicDramaPlan, gamePromoPlan, adSeriesPlan } from "../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures.js";
+import {
+  adSeriesPlan,
+  comicDramaPlan,
+  gamePromoPlan,
+} from "../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures.js";
+import { type GenerateImagePlanInput, generateImagePlan } from "./productionImagePlan.js";
 
 /**
  * F-03 — Image plan generation tests.
@@ -17,7 +21,15 @@ function makeCapabilityProfile() {
     provider: "test_provider",
     service: "test_service",
     modelId: "test_model",
-    modes: ["text", "reference", "first", "edit"] as ("text" | "reference" | "first" | "edit" | "last" | "first_last" | "extend")[],
+    modes: ["text", "reference", "first", "edit"] as (
+      | "text"
+      | "reference"
+      | "first"
+      | "edit"
+      | "last"
+      | "first_last"
+      | "extend"
+    )[],
     promptStage: "creative_instruction" as const,
     constraints: {
       minDurationMs: 1000,
@@ -52,9 +64,7 @@ describe("productionImagePlan", () => {
   describe("generateImagePlan", () => {
     it("generates image plans for each group using capabilities and plan anchors", () => {
       const plan = comicDramaPlan();
-      const result = generateImagePlan(
-        generateInput(plan, { styleHints: ["realistic"] }),
-      );
+      const result = generateImagePlan(generateInput(plan, { styleHints: ["realistic"] }));
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.groups).toHaveLength(1);
@@ -67,9 +77,7 @@ describe("productionImagePlan", () => {
 
     it("detects 2D art style from style hints", () => {
       const plan = comicDramaPlan();
-      const result = generateImagePlan(
-        generateInput(plan, { styleHints: ["2d", "anime"] }),
-      );
+      const result = generateImagePlan(generateInput(plan, { styleHints: ["2d", "anime"] }));
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       const group = result.value.groups[0]!;
@@ -80,9 +88,7 @@ describe("productionImagePlan", () => {
 
     it("detects 3D art style from style hints", () => {
       const plan = comicDramaPlan();
-      const result = generateImagePlan(
-        generateInput(plan, { styleHints: ["3d", "cgi"] }),
-      );
+      const result = generateImagePlan(generateInput(plan, { styleHints: ["3d", "cgi"] }));
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.groups[0]!.artStyle).toBe("3d");
@@ -100,9 +106,7 @@ describe("productionImagePlan", () => {
 
     it("includes identity requirement when group has identity anchors and is not text mode", () => {
       const plan = comicDramaPlan();
-      const result = generateImagePlan(
-        generateInput(plan, { styleHints: ["realistic"] }),
-      );
+      const result = generateImagePlan(generateInput(plan, { styleHints: ["realistic"] }));
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       const grp = result.value.groups[0]!;
@@ -121,9 +125,7 @@ describe("productionImagePlan", () => {
           },
         ],
       });
-      const result = generateImagePlan(
-        generateInput(plan, { styleHints: ["realistic"] }),
-      );
+      const result = generateImagePlan(generateInput(plan, { styleHints: ["realistic"] }));
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.groups[0]!.requiresIdentity).toBe(false);
@@ -142,9 +144,7 @@ describe("productionImagePlan", () => {
   describe("cartoon style isolation", () => {
     it("does not inherit photorealistic materials when style is 2D cartoon", () => {
       const plan = comicDramaPlan();
-      const result = generateImagePlan(
-        generateInput(plan, { styleHints: ["cartoon", "2d"] }),
-      );
+      const result = generateImagePlan(generateInput(plan, { styleHints: ["cartoon", "2d"] }));
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       const group = result.value.groups[0]!;
@@ -156,9 +156,7 @@ describe("productionImagePlan", () => {
 
     it("keeps photorealistic materials when style is realistic", () => {
       const plan = comicDramaPlan();
-      const result = generateImagePlan(
-        generateInput(plan, { styleHints: ["photorealistic"] }),
-      );
+      const result = generateImagePlan(generateInput(plan, { styleHints: ["photorealistic"] }));
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       const group = result.value.groups[0]!;
@@ -171,9 +169,7 @@ describe("productionImagePlan", () => {
   describe("art style variations", () => {
     it("generates appropriate plan for 2D anime style", () => {
       const plan = comicDramaPlan();
-      const result = generateImagePlan(
-        generateInput(plan, { styleHints: ["2d", "anime"] }),
-      );
+      const result = generateImagePlan(generateInput(plan, { styleHints: ["2d", "anime"] }));
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       const group = result.value.groups[0]!;
@@ -183,9 +179,7 @@ describe("productionImagePlan", () => {
 
     it("generates appropriate plan for 3D CGI style", () => {
       const plan = gamePromoPlan();
-      const result = generateImagePlan(
-        generateInput(plan, { styleHints: ["3d", "cgi"] }),
-      );
+      const result = generateImagePlan(generateInput(plan, { styleHints: ["3d", "cgi"] }));
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.groups[0]!.artStyle).toBe("3d");
@@ -207,9 +201,7 @@ describe("productionImagePlan", () => {
   describe("aspect ratio and resolution", () => {
     it("derives aspect ratio from the main deliverable", () => {
       const plan = comicDramaPlan();
-      const result = generateImagePlan(
-        generateInput(plan, { styleHints: ["realistic"] }),
-      );
+      const result = generateImagePlan(generateInput(plan, { styleHints: ["realistic"] }));
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       const group = result.value.groups[0]!;

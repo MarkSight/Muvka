@@ -1,10 +1,7 @@
-import { describe, expect, it } from "vitest";
-import {
-  acceptGeneratedMaterial,
-  prepareMaterial,
-} from "./productionMaterialService.js";
 import type { CreativePlan, MaterialManifest, OperationRecord } from "@markartland/shared";
+import { describe, expect, it } from "vitest";
 import { comicDramaPlan } from "../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures.js";
+import { acceptGeneratedMaterial, prepareMaterial } from "./productionMaterialService.js";
 
 /**
  * F-04 — Production material service tests.

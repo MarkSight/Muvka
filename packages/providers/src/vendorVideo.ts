@@ -186,11 +186,7 @@ function notifySubmitted(r: Resolved, jobId: string): void {
   }
 }
 
-function uncertainSubmitError(
-  error: unknown,
-  submittedAtMs: number,
-  requestKey?: string,
-): never {
+function uncertainSubmitError(error: unknown, submittedAtMs: number, requestKey?: string): never {
   const message = error instanceof Error ? error.message : String(error);
   const status = Number(message.match(/^submit failed \((\d+)\)/i)?.[1]);
   if (status >= 400 && status < 500) throw error;
@@ -232,8 +228,10 @@ export function validateVendorVideoParams(
     );
   }
 
-  if ((transport === "vidu_video" || transport === "dashscope_video") &&
-      (imageRefs.length > 0 || videoRefs.length > 0 || audioRefs.length > 0)) {
+  if (
+    (transport === "vidu_video" || transport === "dashscope_video") &&
+    (imageRefs.length > 0 || videoRefs.length > 0 || audioRefs.length > 0)
+  ) {
     throw new VendorRequestError(
       "unsupported_reference_modality",
       `${transport} accepts only explicit first/last frame inputs; generic references cannot be sent`,
@@ -253,7 +251,10 @@ export function validateVendorVideoParams(
 
   if (transport === "minimax_video" && p.modelName === "MiniMax-H3") {
     if (imageRefs.length > 9) {
-      throw new VendorRequestError("reference_limit", "MiniMax H3 accepts at most 9 image references");
+      throw new VendorRequestError(
+        "reference_limit",
+        "MiniMax H3 accepts at most 9 image references",
+      );
     }
     if (videoRefs.length > 0 || audioRefs.length > 0) {
       throw new VendorRequestError(
@@ -285,13 +286,22 @@ export function validateVendorVideoParams(
       );
     }
     if (p.mode === "first" && p.lastFrame) {
-      throw new VendorRequestError("exclusive_reference_mode", "first mode cannot include a last frame");
+      throw new VendorRequestError(
+        "exclusive_reference_mode",
+        "first mode cannot include a last frame",
+      );
     }
     if (p.mode === "last" && p.firstFrame) {
-      throw new VendorRequestError("exclusive_reference_mode", "last mode cannot include a first frame");
+      throw new VendorRequestError(
+        "exclusive_reference_mode",
+        "last mode cannot include a first frame",
+      );
     }
     if (p.mode === "first_last" && (!p.firstFrame || !p.lastFrame)) {
-      throw new VendorRequestError("reference_unavailable", "first_last mode requires both frame inputs");
+      throw new VendorRequestError(
+        "reference_unavailable",
+        "first_last mode requires both frame inputs",
+      );
     }
     if ((p.mode === "edit" || p.mode === "extend") && videoRefs.length === 0) {
       throw new VendorRequestError(
@@ -374,7 +384,12 @@ async function runSeedance(r: Resolved, p: VideoJobParams): Promise<string> {
     return uncertainSubmitError(error, submittedAtMs, p.requestKey);
   }
   const id = str(created.id) ?? str(created.task_id);
-  if (!id) return uncertainSubmitError(new Error("Seedance: submit returned no task id"), submittedAtMs, p.requestKey);
+  if (!id)
+    return uncertainSubmitError(
+      new Error("Seedance: submit returned no task id"),
+      submittedAtMs,
+      p.requestKey,
+    );
   notifySubmitted(r, id);
   return pollUntil(r, async () => {
     const t = await getJson(r, `/contents/generations/tasks/${encodeURIComponent(id)}`, headers);
@@ -481,14 +496,24 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
   const submittedAtMs = Date.now();
   let created: Record<string, unknown>;
   try {
-    created = await postJson(r, h3 ? "/v2/video_generation" : "/v1/video_generation", buildHailuoBody(p), headers);
+    created = await postJson(
+      r,
+      h3 ? "/v2/video_generation" : "/v1/video_generation",
+      buildHailuoBody(p),
+      headers,
+    );
   } catch (error) {
     return uncertainSubmitError(error, submittedAtMs, p.requestKey);
   }
   if (Number(obj(created.base_resp).status_code) !== 0)
     throw new Error(`Hailuo: ${str(obj(created.base_resp).status_msg) ?? "submit failed"}`);
   const taskId = str(created.task_id);
-  if (!taskId) return uncertainSubmitError(new Error("Hailuo: submit returned no task id"), submittedAtMs, p.requestKey);
+  if (!taskId)
+    return uncertainSubmitError(
+      new Error("Hailuo: submit returned no task id"),
+      submittedAtMs,
+      p.requestKey,
+    );
   notifySubmitted(r, taskId);
   const fileId = await pollUntil(r, async () => {
     const t = await getJson(
@@ -548,7 +573,12 @@ async function runVidu(r: Resolved, p: VideoJobParams): Promise<string> {
     return uncertainSubmitError(error, submittedAtMs, p.requestKey);
   }
   const id = str(created.task_id);
-  if (!id) return uncertainSubmitError(new Error("Vidu: submit returned no task id"), submittedAtMs, p.requestKey);
+  if (!id)
+    return uncertainSubmitError(
+      new Error("Vidu: submit returned no task id"),
+      submittedAtMs,
+      p.requestKey,
+    );
   notifySubmitted(r, id);
   return pollUntil(r, async () => {
     const t = await getJson(r, `/tasks/${encodeURIComponent(id)}/creations`, headers);
@@ -602,7 +632,12 @@ async function runWan(r: Resolved, p: VideoJobParams): Promise<string> {
     return uncertainSubmitError(error, submittedAtMs, p.requestKey);
   }
   const id = str(obj(created.output).task_id);
-  if (!id) return uncertainSubmitError(new Error("Wan: submit returned no task id"), submittedAtMs, p.requestKey);
+  if (!id)
+    return uncertainSubmitError(
+      new Error("Wan: submit returned no task id"),
+      submittedAtMs,
+      p.requestKey,
+    );
   notifySubmitted(r, id);
   const headers = { Authorization: `Bearer ${r.apiKey}` };
   return pollUntil(r, async () => {
@@ -751,12 +786,9 @@ export async function submitVendorVideoJob(
     let created: Record<string, unknown>;
     let id: string | undefined;
     if (transport === "seedance_ark") {
-      created = await postJson(
-        resolved,
-        "/contents/generations/tasks",
-        buildSeedanceBody(params),
-        { Authorization: `Bearer ${resolved.apiKey}` },
-      );
+      created = await postJson(resolved, "/contents/generations/tasks", buildSeedanceBody(params), {
+        Authorization: `Bearer ${resolved.apiKey}`,
+      });
       id = str(created.id) ?? str(created.task_id);
     } else if (transport === "minimax_video") {
       const h3 = params.modelName === "MiniMax-H3";

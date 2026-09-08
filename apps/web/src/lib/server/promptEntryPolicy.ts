@@ -1,4 +1,4 @@
-import { type GenerationSnapshot } from "@markartland/shared";
+import type { GenerationSnapshot } from "@markartland/shared";
 
 /**
  * C-05 — Prompt entry policy: guards the boundary between manual prompt
@@ -63,7 +63,10 @@ export function isSnapshotAuthorized(snapshot: GenerationSnapshot): SnapshotAuth
  * never overwritten by an automated service retains its lock status.
  * Snapshot compilation must not overwrite a locked manual prompt.
  */
-export function hasManualLock(prompt: string | null | undefined, promptStatus?: string | null): boolean {
+export function hasManualLock(
+  prompt: string | null | undefined,
+  promptStatus?: string | null,
+): boolean {
   // A non-empty prompt with status "manual" or "locked" is locked.
   if (prompt && prompt.trim().length > 0) {
     if (promptStatus === "manual" || promptStatus === "locked") return true;

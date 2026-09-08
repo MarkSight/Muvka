@@ -1,20 +1,20 @@
 import {
-  CapabilityProfileSchema,
-  checkModeMaterialCompatibility,
   type CapabilityProfile,
-  computeSnapshotCanonicalHash,
-  defaultStableHash,
+  CapabilityProfileSchema,
   type GenerationMode,
+  type GenerationSnapshot,
   type MaterialManifest,
   type MaterialRef,
-  productionError,
-  productionOk,
+  type PlanSlice,
+  PlanSliceSchema,
   type ProductionResult,
   type PromptStage,
-  type PlanSlice,
-  type GenerationSnapshot,
   type SnapshotReference,
-  PlanSliceSchema,
+  checkModeMaterialCompatibility,
+  computeSnapshotCanonicalHash,
+  defaultStableHash,
+  productionError,
+  productionOk,
   validateMaterialManifest,
 } from "@markartland/shared";
 
@@ -95,7 +95,11 @@ function providerRole(material: MaterialRef): string {
 function orderedMaterials(manifest: MaterialManifest): MaterialWithIndex[] {
   return manifest.materials
     .map((material, index) => ({ material, index }))
-    .sort((a, b) => a.material.order - b.material.order || a.material.materialId.localeCompare(b.material.materialId));
+    .sort(
+      (a, b) =>
+        a.material.order - b.material.order ||
+        a.material.materialId.localeCompare(b.material.materialId),
+    );
 }
 
 function modeFromMaterials(materials: readonly MaterialRef[]): GenerationMode {
@@ -136,7 +140,9 @@ function h3ReferenceSections(planSlice: PlanSlice, selected: readonly MaterialRe
       })
     : "N/A - no reference images were supplied for this shot.";
   const subjectRefs = subjects.length
-    ? subjects.map((material, index) => `<Subject ${index + 1}> (${material.materialId})`).join(", ")
+    ? subjects
+        .map((material, index) => `<Subject ${index + 1}> (${material.materialId})`)
+        .join(", ")
     : "the scene";
   const retention = subjects.length
     ? subjects
@@ -162,14 +168,16 @@ function h3ReferenceSections(planSlice: PlanSlice, selected: readonly MaterialRe
 
 function creativeInstruction(planSlice: PlanSlice, selected: readonly MaterialRef[]): string {
   const bindings = selected.map((material, index) => {
-    const subjects = material.subjectIds.length > 0 ? ` subjects=${material.subjectIds.join(",")}` : "";
-    const label = material.modality === "image"
-      ? "Picture"
-      : material.modality === "video"
-        ? "Video"
-        : material.modality === "audio"
-          ? "Audio"
-          : "Text";
+    const subjects =
+      material.subjectIds.length > 0 ? ` subjects=${material.subjectIds.join(",")}` : "";
+    const label =
+      material.modality === "image"
+        ? "Picture"
+        : material.modality === "video"
+          ? "Video"
+          : material.modality === "audio"
+            ? "Audio"
+            : "Text";
     return `${label} ${index + 1}: ${material.materialId} (${material.semanticRole};${material.modality};${providerRole(material)})${subjects}`;
   });
   return [
@@ -261,17 +269,19 @@ function providerBody(
   };
 }
 
-function compileInput(
-  input: ProductionPromptCompilerInput,
-): ProductionResult<CompiledRequest> {
+function compileInput(input: ProductionPromptCompilerInput): ProductionResult<CompiledRequest> {
   const sliceParsed = PlanSliceSchema.safeParse(input.planSlice);
   const profileParsed = CapabilityProfileSchema.safeParse(input.profile);
   const manifestResult = validateMaterialManifest(input.manifest);
   if (!sliceParsed.success || !profileParsed.success || !manifestResult.ok) {
     return productionError("invalid_input", "production compile input failed contract validation", {
       details: {
-        planSlice: sliceParsed.success ? undefined : sliceParsed.error.issues.slice(0, 10).map((i) => i.message),
-        profile: profileParsed.success ? undefined : profileParsed.error.issues.slice(0, 10).map((i) => i.message),
+        planSlice: sliceParsed.success
+          ? undefined
+          : sliceParsed.error.issues.slice(0, 10).map((i) => i.message),
+        profile: profileParsed.success
+          ? undefined
+          : profileParsed.error.issues.slice(0, 10).map((i) => i.message),
         manifest: manifestResult.ok ? undefined : manifestResult.message,
       },
     });
@@ -282,9 +292,13 @@ function compileInput(
   const ordered = orderedMaterials(manifest);
   const mode = input.mode ?? modeFromMaterials(ordered.map(({ material }) => material));
   if (!profile.modes.includes(mode)) {
-    return productionError("invalid_input", `profile ${profile.profileId} does not support mode ${mode}`, {
-      details: { mode, profileId: profile.profileId },
-    });
+    return productionError(
+      "invalid_input",
+      `profile ${profile.profileId} does not support mode ${mode}`,
+      {
+        details: { mode, profileId: profile.profileId },
+      },
+    );
   }
   const materialModeResult = checkModeMaterialCompatibility(
     mode,
@@ -304,21 +318,34 @@ function compileInput(
   const candidates = ordered
     .map(({ material }) => material)
     .filter((material) => !(material.modality === "text" && material.semanticRole === "sfx"));
-  for (const material of [...candidates.filter((item) => item.required), ...candidates.filter((item) => !item.required)]) {
+  for (const material of [
+    ...candidates.filter((item) => item.required),
+    ...candidates.filter((item) => !item.required),
+  ]) {
     if (material.required && !material.contentHash) {
       missingRequired.push(material.materialId);
       continue;
     }
     if (!material.required && material.modality !== "text" && !material.contentHash) {
-      reductions.push({ materialId: material.materialId, reason: "optional reference has no content hash" });
+      reductions.push({
+        materialId: material.materialId,
+        reason: "optional reference has no content hash",
+      });
       continue;
     }
     if (material.modality !== "text") {
       const cap = maxForMaterial(profile, material);
       const current = counts[material.modality];
-      if (current >= cap || counts.image + counts.video + counts.audio >= profile.constraints.maxTotalReferences) {
+      if (
+        current >= cap ||
+        counts.image + counts.video + counts.audio >= profile.constraints.maxTotalReferences
+      ) {
         if (material.required) missingRequired.push(material.materialId);
-        else reductions.push({ materialId: material.materialId, reason: `optional ${material.modality} reference exceeds profile capacity` });
+        else
+          reductions.push({
+            materialId: material.materialId,
+            reason: `optional ${material.modality} reference exceeds profile capacity`,
+          });
         continue;
       }
       counts[material.modality] += 1;
@@ -327,9 +354,13 @@ function compileInput(
   }
   selected.sort((a, b) => a.order - b.order || a.materialId.localeCompare(b.materialId));
   if (missingRequired.length > 0) {
-    return productionError("reference_unavailable", "required material cannot be represented without loss", {
-      details: { materialIds: missingRequired, reductions },
-    });
+    return productionError(
+      "reference_unavailable",
+      "required material cannot be represented without loss",
+      {
+        details: { materialIds: missingRequired, reductions },
+      },
+    );
   }
   const selectedModeResult = checkModeMaterialCompatibility(mode, selected);
   if (!selectedModeResult.ok) {
@@ -337,7 +368,11 @@ function compileInput(
   }
 
   const targetDurationMs = input.targetDurationMs ?? profile.constraints.minDurationMs;
-  if (!Number.isInteger(targetDurationMs) || targetDurationMs < profile.constraints.minDurationMs || targetDurationMs > profile.constraints.maxDurationMs) {
+  if (
+    !Number.isInteger(targetDurationMs) ||
+    targetDurationMs < profile.constraints.minDurationMs ||
+    targetDurationMs > profile.constraints.maxDurationMs
+  ) {
     return productionError("out_of_range", "target duration is outside the selected profile", {
       details: {
         targetDurationMs,
@@ -346,30 +381,44 @@ function compileInput(
       },
     });
   }
-  const providerDurationSec = mode === "edit" || mode === "extend" ? -1 : Math.max(1, Math.round(targetDurationMs / 1000));
+  const providerDurationSec =
+    mode === "edit" || mode === "extend" ? -1 : Math.max(1, Math.round(targetDurationMs / 1000));
   const resolution = input.resolution ?? profile.constraints.resolutions[0] ?? null;
   if (resolution && !profile.constraints.resolutions.includes(resolution)) {
-    return productionError("out_of_range", `resolution ${resolution} is not supported by the profile`, {
-      details: { resolution, supported: profile.constraints.resolutions },
-    });
+    return productionError(
+      "out_of_range",
+      `resolution ${resolution} is not supported by the profile`,
+      {
+        details: { resolution, supported: profile.constraints.resolutions },
+      },
+    );
   }
   const aspectRatio = input.aspectRatio ?? profile.constraints.aspectRatios[0] ?? null;
   if (aspectRatio && !profile.constraints.aspectRatios.includes(aspectRatio)) {
-    return productionError("out_of_range", `aspect ratio ${aspectRatio} is not supported by the profile`, {
-      details: { aspectRatio, supported: profile.constraints.aspectRatios },
-    });
+    return productionError(
+      "out_of_range",
+      `aspect ratio ${aspectRatio} is not supported by the profile`,
+      {
+        details: { aspectRatio, supported: profile.constraints.aspectRatios },
+      },
+    );
   }
 
   const stage: PromptStage = profile.promptStage;
-  const prompt = stage === "h3_rewrite"
-    ? mode === "reference"
-      ? h3ReferenceSections(planSlice, selected)
-      : h3BaseSections(planSlice, selected)
-    : creativeInstruction(planSlice, selected);
+  const prompt =
+    stage === "h3_rewrite"
+      ? mode === "reference"
+        ? h3ReferenceSections(planSlice, selected)
+        : h3BaseSections(planSlice, selected)
+      : creativeInstruction(planSlice, selected);
   if (input.manualPrompt?.locked && input.manualPrompt.text !== prompt) {
-    return productionError("invalid_input", "locked manual prompt does not match the compiled request", {
-      details: { promptLock: "validation_failed" },
-    });
+    return productionError(
+      "invalid_input",
+      "locked manual prompt does not match the compiled request",
+      {
+        details: { promptLock: "validation_failed" },
+      },
+    );
   }
   const preservedConstraints = [
     "plan goal is preserved verbatim",
@@ -380,9 +429,13 @@ function compileInput(
       : "provider receives one creative instruction",
   ];
   if (input.negative && stage === "h3_rewrite") {
-    reductions.push({ field: "negative", reason: "selected H3 prompt stage has no negative-prompt input" });
+    reductions.push({
+      field: "negative",
+      reason: "selected H3 prompt stage has no negative-prompt input",
+    });
   }
-  const generateAudio = profile.constraints.audio === "always" ||
+  const generateAudio =
+    profile.constraints.audio === "always" ||
     (profile.constraints.audio === "optional" && input.generateAudio === true);
   const references: SnapshotReference[] = selected
     .filter((material) => material.modality !== "text")
@@ -398,17 +451,19 @@ function compileInput(
     revision: manifest.planRevision ?? 0,
   };
   const groupId = input.groupId ?? planSlice.groupIds[0] ?? "group-unbound";
-  const snapshotIdentity = defaultStableHash(JSON.stringify({
-    planRef,
-    groupId,
-    mode,
-    profileId: profile.profileId,
-    prompt,
-    references,
-    targetDurationMs,
-    resolution,
-    aspectRatio,
-  })).slice(0, 128);
+  const snapshotIdentity = defaultStableHash(
+    JSON.stringify({
+      planRef,
+      groupId,
+      mode,
+      profileId: profile.profileId,
+      prompt,
+      references,
+      targetDurationMs,
+      resolution,
+      aspectRatio,
+    }),
+  ).slice(0, 128);
   const snapshotBase: GenerationSnapshot = {
     snapshotId: snapshotIdentity,
     mode,
@@ -418,7 +473,11 @@ function compileInput(
     adapter: "productionPromptCompiler@1.0.0",
     ...(input.skillRef ? { skillRef: input.skillRef } : {}),
     ...(profile.workflow?.workflowHash ? { workflowHash: profile.workflow.workflowHash } : {}),
-    prompt: { stage, final: prompt, ...(input.negative && stage !== "h3_rewrite" ? { negative: input.negative } : {}) },
+    prompt: {
+      stage,
+      final: prompt,
+      ...(input.negative && stage !== "h3_rewrite" ? { negative: input.negative } : {}),
+    },
     parameters: {
       targetDurationMs,
       providerDurationSec,
@@ -495,7 +554,13 @@ export function compileProductionRequest(input: {
     return productionError(
       "invalid_input",
       "compileProductionRequest requires a bound PlanSlice; load the slice from planRef before compiling",
-      { details: { planId: input.planRef.planId, revision: input.planRef.revision, groupId: input.groupId } },
+      {
+        details: {
+          planId: input.planRef.planId,
+          revision: input.planRef.revision,
+          groupId: input.groupId,
+        },
+      },
     );
   }
   return compileGenerationRequest({

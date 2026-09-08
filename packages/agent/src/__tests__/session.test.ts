@@ -3787,13 +3787,7 @@ describe("AgentSession", () => {
     });
 
     expect(() =>
-      session.restoreWithRunId(
-        "run_1",
-        [
-          { role: "user", content: "Missing system prompt" },
-        ],
-        [],
-      ),
+      session.restoreWithRunId("run_1", [{ role: "user", content: "Missing system prompt" }], []),
     ).toThrow("Restored history must start with a system prompt");
   });
 

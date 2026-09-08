@@ -128,11 +128,17 @@ export default function CreatePage() {
             rows={4}
             maxLength={20000}
           />
-          <span className="create-brief-hint">提供故事类型、角色设定或关键情节。AI 将辅助你完善创作计划。</span>
+          <span className="create-brief-hint">
+            提供故事类型、角色设定或关键情节。AI 将辅助你完善创作计划。
+          </span>
         </fieldset>
 
         {/* Error */}
-        {error ? <p className="create-error" data-testid="create-error">{error}</p> : null}
+        {error ? (
+          <p className="create-error" data-testid="create-error">
+            {error}
+          </p>
+        ) : null}
 
         {/* Submit */}
         <button

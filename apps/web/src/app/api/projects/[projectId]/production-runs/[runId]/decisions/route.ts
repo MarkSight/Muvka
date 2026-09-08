@@ -1,7 +1,4 @@
-import { type MarkArtLandDb, productionEvents, productionRuns } from "@markartland/db";
-import { eq } from "drizzle-orm";
-import { NextResponse } from "next/server";
-import { z } from "zod";
+import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import {
   type DomainFailure,
@@ -9,14 +6,17 @@ import {
   createOperationContext,
 } from "@/lib/server/dataObjects/contracts";
 import { domainErrorStatus } from "@/lib/server/dataObjects/http";
+import { requireProject } from "@/lib/server/guard";
 import {
   readProductionDecision,
   requestProductionDecision,
   resolveRunDecision,
 } from "@/lib/server/productionDecisions";
-import { requireProject } from "@/lib/server/guard";
-import { currentUserId } from "@/lib/server/auth";
-import { readJsonBody, RequestBodyError } from "@/lib/server/requestSecurity";
+import { RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
+import { type MarkArtLandDb, productionEvents, productionRuns } from "@markartland/db";
+import { eq } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { z } from "zod";
 
 /**
  * I-03 — production run decisions resource.
@@ -92,11 +92,7 @@ export async function GET(_request: Request, context: Params) {
   const { db } = serverContext();
 
   // Verify the run exists and belongs to the project.
-  const run = db
-    .select()
-    .from(productionRuns)
-    .where(eq(productionRuns.id, runId))
-    .get();
+  const run = db.select().from(productionRuns).where(eq(productionRuns.id, runId)).get();
 
   if (!run || run.projectId !== projectId) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
@@ -130,7 +126,12 @@ export async function GET(_request: Request, context: Params) {
   const pendingDecisionIds = [...requested.keys()].filter((id) => !resolved.has(id));
   const decisions = pendingDecisionIds
     .map((id) => {
-      const projection = readProductionDecision(db, { projectId, actor: "user", source: "api", operationId: "read" }, runId, id);
+      const projection = readProductionDecision(
+        db,
+        { projectId, actor: "user", source: "api", operationId: "read" },
+        runId,
+        id,
+      );
       if (!projection.ok) return null;
       return projection.value.decision;
     })

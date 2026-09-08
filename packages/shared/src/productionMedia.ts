@@ -242,9 +242,7 @@ export function checkModeMaterialCompatibility(
     (m) => m.semanticRole === "motion_reference" && m.modality === "video",
   );
   const genericMediaRefs = materials.filter(
-    (m) =>
-      m.modality !== "text" &&
-      !FRAME_ROLES.has(m.semanticRole as never),
+    (m) => m.modality !== "text" && !FRAME_ROLES.has(m.semanticRole as never),
   );
 
   switch (mode) {
@@ -258,14 +256,24 @@ export function checkModeMaterialCompatibility(
     case "first":
       if (firstFrames.length !== 1 || lastFrames.length > 0 || genericMediaRefs.length > 0) {
         return productionError("invalid_input", "first mode needs exactly one first frame", {
-          details: { mode, firstFrames: firstFrames.length, lastFrames: lastFrames.length, genericMediaRefs: genericMediaRefs.length },
+          details: {
+            mode,
+            firstFrames: firstFrames.length,
+            lastFrames: lastFrames.length,
+            genericMediaRefs: genericMediaRefs.length,
+          },
         });
       }
       break;
     case "last":
       if (lastFrames.length !== 1 || firstFrames.length > 0 || genericMediaRefs.length > 0) {
         return productionError("invalid_input", "last mode needs exactly one last frame", {
-          details: { mode, firstFrames: firstFrames.length, lastFrames: lastFrames.length, genericMediaRefs: genericMediaRefs.length },
+          details: {
+            mode,
+            firstFrames: firstFrames.length,
+            lastFrames: lastFrames.length,
+            genericMediaRefs: genericMediaRefs.length,
+          },
         });
       }
       break;
@@ -274,7 +282,14 @@ export function checkModeMaterialCompatibility(
         return productionError(
           "invalid_input",
           "first_last mode needs exactly one first and one last frame",
-          { details: { mode, firstFrames: firstFrames.length, lastFrames: lastFrames.length, genericMediaRefs: genericMediaRefs.length } },
+          {
+            details: {
+              mode,
+              firstFrames: firstFrames.length,
+              lastFrames: lastFrames.length,
+              genericMediaRefs: genericMediaRefs.length,
+            },
+          },
         );
       }
       break;
@@ -285,9 +300,13 @@ export function checkModeMaterialCompatibility(
         });
       }
       if (!materials.some((m) => m.modality !== "text")) {
-        return productionError("invalid_input", "reference mode requires at least one media reference", {
-          details: { mode },
-        });
+        return productionError(
+          "invalid_input",
+          "reference mode requires at least one media reference",
+          {
+            details: { mode },
+          },
+        );
       }
       break;
     case "edit":

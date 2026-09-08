@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
 import {
   type GenerationSnapshot,
   computeSnapshotCanonicalHash,
   defaultStableHash,
 } from "@markartland/shared";
+import { describe, expect, it } from "vitest";
 import {
   PromptEntryPolicyError,
   allowSnapshotCompilation,
@@ -106,8 +106,8 @@ describe("单对象提示词入口 policy tripwire", () => {
     expect(service).toContain('target.kind === "derived_asset"');
     expect(service).toContain('target.kind === "storyboard"');
     expect(service).toContain('target.kind === "video_track"');
+  });
 });
-	});
 
 describe("C-05 promptEntryPolicy — snapshot authorization", () => {
   function makeValidSnapshot(): GenerationSnapshot {

@@ -98,7 +98,8 @@ function collectVariants(plan: CreativePlan): {
  *  corresponding variant scenes; this function checks scene existence. */
 function variantSceneExists(plan: CreativePlan, variantId: string): boolean {
   return plan.story.scenes.some(
-    (scene) => scene.id === variantId || (scene as Record<string, unknown>).variantMatch === variantId,
+    (scene) =>
+      scene.id === variantId || (scene as Record<string, unknown>).variantMatch === variantId,
   );
 }
 
@@ -112,7 +113,8 @@ function validateMainFilmExists(plan: CreativePlan): PlanValidation {
     return fail([
       {
         code: "reference_unavailable",
-        message: "variants require a main film deliverable to exist first; no main deliverable found",
+        message:
+          "variants require a main film deliverable to exist first; no main deliverable found",
         field: "deliverables",
       },
     ]);
@@ -180,7 +182,11 @@ export const gamePromoVariantsModule: ScenarioProductionModule = {
   scenario: "game_promo",
 
   validate(plan, _sources) {
-  for (const step of [validateKnownVariantNames(plan), validateMainFilmExists(plan), validateVariantCompleteness(plan)]) {
+    for (const step of [
+      validateKnownVariantNames(plan),
+      validateMainFilmExists(plan),
+      validateVariantCompleteness(plan),
+    ]) {
       if (!step.valid) return productionOk(step);
     }
     return productionOk({ valid: true, errors: [], warnings: [] });
@@ -205,9 +211,7 @@ export const gamePromoVariantsModule: ScenarioProductionModule = {
     }
 
     if (info.variants.length > 0) {
-      notes.push(
-        `${info.variants.length} variant(s) inherit facts and anchors from the main film`,
-      );
+      notes.push(`${info.variants.length} variant(s) inherit facts and anchors from the main film`);
     }
 
     // Inherit anchorIds from the main film's groups for variant groups.
@@ -239,9 +243,7 @@ export const gamePromoVariantsModule: ScenarioProductionModule = {
 
       const groupNotes: string[] = [];
       const isVariantGroup = plan.deliverables.some(
-        (d) =>
-          (d.kind === "variant") &&
-          d.requiredShotIds.some((sid) => group.shotIds.includes(sid)),
+        (d) => d.kind === "variant" && d.requiredShotIds.some((sid) => group.shotIds.includes(sid)),
       );
 
       if (isVariantGroup) {
@@ -361,8 +363,7 @@ export const gamePromoVariantsModule: ScenarioProductionModule = {
         kind: "fact",
         requirementId: "game_concept_labelled",
         required: conceptGroupIds.length > 0,
-        description:
-          "concept performance is not presented as gameplay anywhere in frame or copy",
+        description: "concept performance is not presented as gameplay anywhere in frame or copy",
         targetIds: conceptGroupIds,
       },
     ];

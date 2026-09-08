@@ -98,18 +98,18 @@ const ARK_BASELINE: ServiceBaseline = {
 /** Local H3 base is a DIFFERENT capability: own durations, own prompt stage,
  * resolutions come from the workflow probe — never inherited from the cloud. */
 const LOCAL_H3_BASELINE: ServiceBaseline = {
-	  minDurationMs: 4000,
-	  maxDurationMs: 15000,
-	  resolutions: ["768P"],
-	  maxImages: 9,
-	  maxVideos: 0,
-	  maxAudios: 0,
-	  maxTotalReferences: 9,
-	  audio: "optional",
-	  modes: ["text", "first", "last", "first_last", "reference", "edit", "extend"],
-	  promptStage: "h3_rewrite",
-	  aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
-	};
+  minDurationMs: 4000,
+  maxDurationMs: 15000,
+  resolutions: ["768P"],
+  maxImages: 9,
+  maxVideos: 0,
+  maxAudios: 0,
+  maxTotalReferences: 9,
+  audio: "optional",
+  modes: ["text", "first", "last", "first_last", "reference", "edit", "extend"],
+  promptStage: "h3_rewrite",
+  aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+};
 
 function baselineFor(service: ProductionServiceFamily, modelName: string): ServiceBaseline {
   if (service === "minimax_h3_v2") return CLOUD_H3_BASELINE;

@@ -354,11 +354,7 @@ export class AgentSession {
    * (create_run, submit_action, resolve_decision) can target the correct
    * run without the caller re-supplying it on every turn.
    */
-  restoreWithRunId(
-    runId: string,
-    messages: AgentMessage[],
-    chunks: ChunkRef[],
-  ): void {
+  restoreWithRunId(runId: string, messages: AgentMessage[], chunks: ChunkRef[]): void {
     if (messages[0]?.role !== "system") {
       throw new Error("Restored history must start with a system prompt");
     }

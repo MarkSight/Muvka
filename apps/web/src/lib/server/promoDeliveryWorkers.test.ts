@@ -1,19 +1,12 @@
+import { type OperationRecord, createProductionServices } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { buildCompositeFfmpegArgs } from "./ffmpeg";
-import {
-  DELIVERY_GATE_CHECK_IDS,
-  type DeliveryGateCheck,
-  evaluateDeliveryGate,
-} from "./workers";
 import {
   executeProductionOperation,
   isProductionOperation,
   parseOperationTypeFromKey,
 } from "./productionOperations";
-import {
-  type OperationRecord,
-  createProductionServices,
-} from "@markartland/shared";
+import { DELIVERY_GATE_CHECK_IDS, type DeliveryGateCheck, evaluateDeliveryGate } from "./workers";
 
 const passingChecks: DeliveryGateCheck[] = DELIVERY_GATE_CHECK_IDS.map((id) => ({
   id,

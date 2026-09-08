@@ -16,9 +16,9 @@ import {
   productionError,
   productionOk,
 } from "@markartland/shared";
+import type { ProductionServices } from "@markartland/shared";
 import { serverContext } from "./context";
-import { type ResolvedSkillRoute, resolveSkillRoute, SkillRouteError } from "./skillRouting";
-import { type ProductionServices } from "@markartland/shared";
+import { type ResolvedSkillRoute, SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
 
 // ---------------------------------------------------------------------------
@@ -60,9 +60,7 @@ export interface ProductionSkillContext {
  * the production goal. Scenario-specific routes (e.g. game_promo skeleton)
  * are preferred by the matrix's ladder resolution.
  */
-export function resolveProductionSkill(
-  context: ProductionSkillContext,
-): ResolvedSkillRoute | null {
+export function resolveProductionSkill(context: ProductionSkillContext): ResolvedSkillRoute | null {
   const { db } = serverContext();
   const skills = skillSource();
 
@@ -199,11 +197,15 @@ function inferTargetKind(goal: string): string | null {
   const lower = goal.toLowerCase();
 
   if (lower.includes("skeleton") || lower.includes("骨架")) return "skeleton";
-  if (lower.includes("strategy") || lower.includes("策略") || lower.includes("改编")) return "strategy";
-  if (lower.includes("episode") || lower.includes("剧本") || lower.includes("分集")) return "episode_script";
-  if (lower.includes("shooting") || lower.includes("拍摄") || lower.includes("导演")) return "shooting_plan";
+  if (lower.includes("strategy") || lower.includes("策略") || lower.includes("改编"))
+    return "strategy";
+  if (lower.includes("episode") || lower.includes("剧本") || lower.includes("分集"))
+    return "episode_script";
+  if (lower.includes("shooting") || lower.includes("拍摄") || lower.includes("导演"))
+    return "shooting_plan";
   if (lower.includes("storyboard") || lower.includes("分镜")) return "storyboard_table";
-  if (lower.includes("asset") || lower.includes("资产") || lower.includes("素材")) return "derived_assets";
+  if (lower.includes("asset") || lower.includes("资产") || lower.includes("素材"))
+    return "derived_assets";
 
   return null;
 }

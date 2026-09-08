@@ -230,9 +230,21 @@ describe("budget vouchers", () => {
 
   it("keeps late actuals isolated by operation attempt", () => {
     const view = applyBudgetEvents([
-      budgetEvent({ eventKey: "a1", type: "reservation", amount: 100, operationKey: "op", attempt: 1 }),
+      budgetEvent({
+        eventKey: "a1",
+        type: "reservation",
+        amount: 100,
+        operationKey: "op",
+        attempt: 1,
+      }),
       budgetEvent({ eventKey: "a2", type: "release", amount: 100, operationKey: "op", attempt: 1 }),
-      budgetEvent({ eventKey: "b1", type: "reservation", amount: 100, operationKey: "op", attempt: 2 }),
+      budgetEvent({
+        eventKey: "b1",
+        type: "reservation",
+        amount: 100,
+        operationKey: "op",
+        attempt: 2,
+      }),
       // A late callback for attempt 1 must not consume attempt 2's reservation.
       budgetEvent({ eventKey: "a3", type: "actual", amount: 100, operationKey: "op", attempt: 1 }),
     ]);
@@ -242,8 +254,20 @@ describe("budget vouchers", () => {
 
   it("does not let one attempt's actual consume another attempt's reservation", () => {
     const view = applyBudgetEvents([
-      budgetEvent({ eventKey: "r1", type: "reservation", amount: 100, operationKey: "op", attempt: 1 }),
-      budgetEvent({ eventKey: "r2", type: "reservation", amount: 50, operationKey: "op", attempt: 2 }),
+      budgetEvent({
+        eventKey: "r1",
+        type: "reservation",
+        amount: 100,
+        operationKey: "op",
+        attempt: 1,
+      }),
+      budgetEvent({
+        eventKey: "r2",
+        type: "reservation",
+        amount: 50,
+        operationKey: "op",
+        attempt: 2,
+      }),
       budgetEvent({ eventKey: "s1", type: "actual", amount: 100, operationKey: "op", attempt: 1 }),
     ]);
     expect(view.reservedMinor).toBe(50);
@@ -270,10 +294,29 @@ describe("budget vouchers", () => {
 
   it("reverses actual consumption back to the same reservation and folds duplicate vouchers once", () => {
     const view = applyBudgetEvents([
-      budgetEvent({ eventKey: "r1", type: "reservation", amount: 100, operationKey: "op", attempt: 1 }),
+      budgetEvent({
+        eventKey: "r1",
+        type: "reservation",
+        amount: 100,
+        operationKey: "op",
+        attempt: 1,
+      }),
       budgetEvent({ eventKey: "a1", type: "actual", amount: 100, operationKey: "op", attempt: 1 }),
-      budgetEvent({ eventKey: "a1-fix", type: "correction", amount: 100, operationKey: "op", attempt: 1, reversalOf: "a1" }),
-      budgetEvent({ eventKey: "r1", type: "reservation", amount: 100, operationKey: "op", attempt: 1 }),
+      budgetEvent({
+        eventKey: "a1-fix",
+        type: "correction",
+        amount: 100,
+        operationKey: "op",
+        attempt: 1,
+        reversalOf: "a1",
+      }),
+      budgetEvent({
+        eventKey: "r1",
+        type: "reservation",
+        amount: 100,
+        operationKey: "op",
+        attempt: 1,
+      }),
     ]);
     expect(view.reservedMinor).toBe(100);
     expect(view.actualMinor).toBe(0);
@@ -297,41 +340,105 @@ describe("budget vouchers", () => {
   });
 
   it("removes an unknown reservation only through its matching release or reversal", () => {
-    const reservation = budgetEvent({ eventKey: "u1", type: "reservation", amount: "unknown", operationKey: "op", attempt: 1 });
+    const reservation = budgetEvent({
+      eventKey: "u1",
+      type: "reservation",
+      amount: "unknown",
+      operationKey: "op",
+      attempt: 1,
+    });
     const released = applyBudgetEvents([
       reservation,
-      budgetEvent({ eventKey: "u2", type: "release", amount: "unknown", operationKey: "op", attempt: 1 }),
+      budgetEvent({
+        eventKey: "u2",
+        type: "release",
+        amount: "unknown",
+        operationKey: "op",
+        attempt: 1,
+      }),
     ]);
     expect(released.hasUnknownAmount).toBe(false);
 
     const reversed = applyBudgetEvents([
       reservation,
-      budgetEvent({ eventKey: "u3", type: "correction", amount: "unknown", operationKey: "op", attempt: 1, reversalOf: "u1" }),
+      budgetEvent({
+        eventKey: "u3",
+        type: "correction",
+        amount: "unknown",
+        operationKey: "op",
+        attempt: 1,
+        reversalOf: "u1",
+      }),
     ]);
     expect(reversed.hasUnknownAmount).toBe(false);
   });
 
   it("keeps multiple unknown reservations isolated by voucher and attempt", () => {
-    const first = budgetEvent({ eventKey: "u1", type: "reservation", amount: "unknown", operationKey: "op", attempt: 1 });
-    const second = budgetEvent({ eventKey: "u2", type: "reservation", amount: "unknown", operationKey: "op", attempt: 2 });
+    const first = budgetEvent({
+      eventKey: "u1",
+      type: "reservation",
+      amount: "unknown",
+      operationKey: "op",
+      attempt: 1,
+    });
+    const second = budgetEvent({
+      eventKey: "u2",
+      type: "reservation",
+      amount: "unknown",
+      operationKey: "op",
+      attempt: 2,
+    });
     const released = applyBudgetEvents([
       first,
       second,
-      budgetEvent({ eventKey: "u3", type: "release", amount: "unknown", operationKey: "op", attempt: 1 }),
+      budgetEvent({
+        eventKey: "u3",
+        type: "release",
+        amount: "unknown",
+        operationKey: "op",
+        attempt: 1,
+      }),
     ]);
     expect(released.hasUnknownAmount).toBe(true);
     const restored = applyBudgetEvents([
       first,
       second,
-      budgetEvent({ eventKey: "u3", type: "release", amount: "unknown", operationKey: "op", attempt: 1 }),
-      budgetEvent({ eventKey: "u3-fix", type: "correction", amount: "unknown", operationKey: "op", attempt: 1, reversalOf: "u3" }),
+      budgetEvent({
+        eventKey: "u3",
+        type: "release",
+        amount: "unknown",
+        operationKey: "op",
+        attempt: 1,
+      }),
+      budgetEvent({
+        eventKey: "u3-fix",
+        type: "correction",
+        amount: "unknown",
+        operationKey: "op",
+        attempt: 1,
+        reversalOf: "u3",
+      }),
     ]);
     expect(restored.hasUnknownAmount).toBe(true);
     const cleared = applyBudgetEvents([
       first,
       second,
-      budgetEvent({ eventKey: "u4", type: "correction", amount: "unknown", operationKey: "op", attempt: 1, reversalOf: "u1" }),
-      budgetEvent({ eventKey: "u5", type: "correction", amount: "unknown", operationKey: "op", attempt: 2, reversalOf: "u2" }),
+      budgetEvent({
+        eventKey: "u4",
+        type: "correction",
+        amount: "unknown",
+        operationKey: "op",
+        attempt: 1,
+        reversalOf: "u1",
+      }),
+      budgetEvent({
+        eventKey: "u5",
+        type: "correction",
+        amount: "unknown",
+        operationKey: "op",
+        attempt: 2,
+        reversalOf: "u2",
+      }),
     ]);
     expect(cleared.hasUnknownAmount).toBe(false);
   });

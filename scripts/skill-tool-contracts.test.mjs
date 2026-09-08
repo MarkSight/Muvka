@@ -96,7 +96,10 @@ test("every built-in skill declares only canonical runtime tools", async () => {
       );
     }
     const tools = parseAllowedTools(raw, path);
-    if (tools.length === 0 && !path.replace(/\\/g, "/").startsWith("packages/skills/library/scenario-policies/")) {
+    if (
+      tools.length === 0 &&
+      !path.replace(/\\/g, "/").startsWith("packages/skills/library/scenario-policies/")
+    ) {
       errors.push(`${path}: allowed-tools is empty`);
     }
     for (const tool of tools) {
@@ -112,7 +115,10 @@ test("every built-in skill declares only canonical runtime tools", async () => {
         errors.push(`${path}: ${name} examples must use one object argument`);
       }
     }
-    if (!raw.includes("## Runtime Tool Use") && !path.replace(/\\/g, "/").startsWith("packages/skills/library/scenario-policies/")) {
+    if (
+      !raw.includes("## Runtime Tool Use") &&
+      !path.replace(/\\/g, "/").startsWith("packages/skills/library/scenario-policies/")
+    ) {
       errors.push(`${path}: missing Runtime Tool Use section`);
     }
   }
@@ -244,7 +250,9 @@ test("scenario-policy production_policy skills pass contract validation", async 
     const tools = parseAllowedTools(raw, path);
     // Policy skills should have empty allowed-tools (they don't invoke tools directly)
     if (tools.length !== 0) {
-      errors.push(`${path}: policy skill should have empty allowed-tools, got [${tools.join(", ")}]`);
+      errors.push(
+        `${path}: policy skill should have empty allowed-tools, got [${tools.join(", ")}]`,
+      );
     }
 
     if (!raw.includes("## Rules")) {

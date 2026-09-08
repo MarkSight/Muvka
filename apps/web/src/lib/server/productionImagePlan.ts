@@ -3,8 +3,8 @@ import {
   type CapabilityProfile,
   type CreativePlan,
   type ProductionResult,
-  productionOk,
   productionError,
+  productionOk,
 } from "@markartland/shared";
 
 /**
@@ -85,10 +85,7 @@ export interface GenerateImagePlanInput {
  *    derive from there.
  * 3. Default to "realistic" when no signals exist.
  */
-function detectArtStyle(
-  anchors: AnchorRef[],
-  hints: string[],
-): ArtStyle {
+function detectArtStyle(anchors: AnchorRef[], hints: string[]): ArtStyle {
   const hintLower = hints.map((h) => h.toLowerCase());
 
   // Check hints for explicit style family
@@ -131,9 +128,7 @@ function isPhotorealistic(style: ArtStyle, hints: string[]): boolean {
 /**
  * Get the preferred aspect ratio and resolution from the plan's deliverables.
  */
-function getDeliverableSpec(
-  plan: CreativePlan,
-): { aspectRatio: string; resolution: string } {
+function getDeliverableSpec(plan: CreativePlan): { aspectRatio: string; resolution: string } {
   const main = plan.deliverables.find((d) => d.kind === "main");
   if (main) {
     const { widthPx, heightPx } = main.spec;

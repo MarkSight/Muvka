@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type LoadedSkill, builtinLibraryDir, FileSkillSource } from "../index.js";
+import { FileSkillSource, type LoadedSkill, builtinLibraryDir } from "../index.js";
 
 describe("game promo production skill semantics (K-02)", () => {
   // Validate the canonical source tree so keep/source-only marker semantics

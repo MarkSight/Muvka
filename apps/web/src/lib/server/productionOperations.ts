@@ -13,10 +13,10 @@
 
 import {
   type OperationRecord,
-  type ProductionResult,
-  type ProductionServices,
   PRODUCTION_SERVICE_KEYS,
+  type ProductionResult,
   type ProductionServiceKey,
+  type ProductionServices,
   productionError,
   productionOk,
 } from "@markartland/shared";
@@ -74,7 +74,9 @@ export function parseOperationKey(operationKey: string): OperationKeyParts | nul
 /**
  * Check whether a raw operation type string is a known ProductionServiceKey.
  */
-export function isProductionOperation(operationType: string): operationType is ProductionServiceKey {
+export function isProductionOperation(
+  operationType: string,
+): operationType is ProductionServiceKey {
   return (PRODUCTION_SERVICE_KEYS as readonly string[]).includes(operationType);
 }
 
@@ -94,7 +96,9 @@ async function handlePlanSkillRunner(
   _parts: OperationKeyParts,
   services: ProductionServices,
 ): Promise<ProductionResult<OperationResult>> {
-  const snapshot = (operation as Record<string, unknown>).snapshot as Record<string, unknown> | undefined;
+  const snapshot = (operation as Record<string, unknown>).snapshot as
+    | Record<string, unknown>
+    | undefined;
   const slice = (snapshot?.slice ?? {}) as {
     goal?: string;
     shotIds?: string[];
@@ -133,7 +137,9 @@ async function handleCommitPlan(
   _parts: OperationKeyParts,
   services: ProductionServices,
 ): Promise<ProductionResult<OperationResult>> {
-  const snapshot = (operation as Record<string, unknown>).snapshot as Record<string, unknown> | undefined;
+  const snapshot = (operation as Record<string, unknown>).snapshot as
+    | Record<string, unknown>
+    | undefined;
   const patch = (snapshot?.patch ?? {}) as Record<string, unknown>;
 
   const result = await services.commitPlan({
@@ -156,7 +162,9 @@ async function handlePrepareMaterials(
   _parts: OperationKeyParts,
   services: ProductionServices,
 ): Promise<ProductionResult<OperationResult>> {
-  const snapshot = (operation as Record<string, unknown>).snapshot as Record<string, unknown> | undefined;
+  const snapshot = (operation as Record<string, unknown>).snapshot as
+    | Record<string, unknown>
+    | undefined;
   const profile = (snapshot?.profile ?? null) as Record<string, unknown> | null;
 
   const result = await services.prepareMaterials({
@@ -186,7 +194,9 @@ async function handleCompileRequest(
   _parts: OperationKeyParts,
   services: ProductionServices,
 ): Promise<ProductionResult<OperationResult>> {
-  const snapshot = (operation as Record<string, unknown>).snapshot as Record<string, unknown> | undefined;
+  const snapshot = (operation as Record<string, unknown>).snapshot as
+    | Record<string, unknown>
+    | undefined;
   const manifest = (snapshot?.manifest ?? {}) as Record<string, unknown>;
   const profile = (snapshot?.profile ?? {}) as Record<string, unknown>;
 
@@ -211,7 +221,9 @@ async function handleSubmitGeneration(
   _parts: OperationKeyParts,
   services: ProductionServices,
 ): Promise<ProductionResult<OperationResult>> {
-  const snapshot = (operation as Record<string, unknown>).snapshot as Record<string, unknown> | undefined;
+  const snapshot = (operation as Record<string, unknown>).snapshot as
+    | Record<string, unknown>
+    | undefined;
   const generationSnapshot = (snapshot?.generationSnapshot ?? snapshot) as Record<string, unknown>;
 
   const result = await services.submitGeneration({
@@ -232,7 +244,9 @@ async function handleAssessQuality(
   _parts: OperationKeyParts,
   services: ProductionServices,
 ): Promise<ProductionResult<OperationResult>> {
-  const snapshot = (operation as Record<string, unknown>).snapshot as Record<string, unknown> | undefined;
+  const snapshot = (operation as Record<string, unknown>).snapshot as
+    | Record<string, unknown>
+    | undefined;
   const generationSnapshot = (snapshot?.generationSnapshot ?? snapshot) as Record<string, unknown>;
   const media = (snapshot?.media ?? {}) as Record<string, unknown>;
 
@@ -247,9 +261,7 @@ async function handleAssessQuality(
     outputs: {
       evidences,
     } as Record<string, unknown>,
-    nextOperations: evidences.some((e) => e.verdict !== "pass")
-      ? ["planRepair"]
-      : undefined,
+    nextOperations: evidences.some((e) => e.verdict !== "pass") ? ["planRepair"] : undefined,
   });
 }
 
@@ -258,7 +270,9 @@ async function handlePlanRepair(
   _parts: OperationKeyParts,
   services: ProductionServices,
 ): Promise<ProductionResult<OperationResult>> {
-  const snapshot = (operation as Record<string, unknown>).snapshot as Record<string, unknown> | undefined;
+  const snapshot = (operation as Record<string, unknown>).snapshot as
+    | Record<string, unknown>
+    | undefined;
   const generationSnapshot = (snapshot?.generationSnapshot ?? snapshot) as Record<string, unknown>;
   const evidences = (snapshot?.evidences ?? []) as Array<Record<string, unknown>>;
   const budgetView = (snapshot?.budgetView ?? {}) as Record<string, unknown>;
@@ -284,7 +298,9 @@ async function handleRenderTimeline(
   _parts: OperationKeyParts,
   services: ProductionServices,
 ): Promise<ProductionResult<OperationResult>> {
-  const snapshot = (operation as Record<string, unknown>).snapshot as Record<string, unknown> | undefined;
+  const snapshot = (operation as Record<string, unknown>).snapshot as
+    | Record<string, unknown>
+    | undefined;
   const timeline = (snapshot?.timeline ?? {}) as {
     timelineId?: string;
     revision?: number;

@@ -105,10 +105,7 @@ class ProductionApiError extends Error {
   }
 }
 
-async function apiFetch<T>(
-  url: string,
-  options: RequestInit = {},
-): Promise<ClientResponse<T>> {
+async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<ClientResponse<T>> {
   try {
     const response = await fetch(url, {
       headers: {
@@ -202,7 +199,9 @@ export async function submitAction(
   runId: string,
   action: "pause" | "resume" | "cancel",
   reason?: string,
-): Promise<ClientResponse<{ run: { id: string; status: string; revision: number; updatedAtMs: number } }>> {
+): Promise<
+  ClientResponse<{ run: { id: string; status: string; revision: number; updatedAtMs: number } }>
+> {
   const url = apiUrl(projectId, runId, "actions");
   return apiFetch(url, {
     method: "POST",
@@ -275,12 +274,14 @@ export async function fetchRunWithDecisions(
 
 /** Check if a client error is a transient failure that can be retried. */
 export function isRetryable(error: ClientError): boolean {
-  return error.retryable === true || error.status === 0 || error.status === 409 || error.status === 503;
+  return (
+    error.retryable === true || error.status === 0 || error.status === 409 || error.status === 503
+  );
 }
 
 /** Reconnection helper: wait before retrying. */
 export function retryDelay(attempt: number, baseMs = 1000, maxMs = 30000): number {
-  const delay = Math.min(baseMs * Math.pow(2, attempt), maxMs);
+  const delay = Math.min(baseMs * 2 ** attempt, maxMs);
   // Add jitter: +/- 20%
   const jitter = delay * 0.2 * (Math.random() * 2 - 1);
   // Jitter is applied after the exponential cap, so clamp again. Otherwise

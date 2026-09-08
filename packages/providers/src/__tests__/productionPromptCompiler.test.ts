@@ -1,11 +1,11 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
-  CapabilityProfileSchema,
   type CapabilityProfile,
+  CapabilityProfileSchema,
   type MaterialManifest,
   type PlanSlice,
 } from "@markartland/shared";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { compileGenerationRequest, compileProductionRequest } from "../productionPromptCompiler.js";
 
@@ -92,7 +92,12 @@ describe("production prompt compiler", () => {
       "rooftop",
       "lin-front",
     ]);
-    expect(first.value.body).toMatchObject({ model: "MiniMax-H3", duration: 8, resolution: "768P", ratio: "16:9" });
+    expect(first.value.body).toMatchObject({
+      model: "MiniMax-H3",
+      duration: 8,
+      resolution: "768P",
+      ratio: "16:9",
+    });
     expect(first.value.body).not.toHaveProperty("negative_prompt");
     expect(first.value.snapshot.canonicalHash).toMatch(/^stable_/);
   });
@@ -116,7 +121,14 @@ describe("production prompt compiler", () => {
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    for (const heading of ["subject_definitions:", "summary:", "retention_analysis:", "detailed_description:", "overall_soundscape:", "non_diegetic_music:"]) {
+    for (const heading of [
+      "subject_definitions:",
+      "summary:",
+      "retention_analysis:",
+      "detailed_description:",
+      "overall_soundscape:",
+      "non_diegetic_music:",
+    ]) {
       expect(result.value.prompt).toContain(heading);
     }
     expect(result.value.snapshot.prompt.stage).toBe("h3_rewrite");
@@ -158,17 +170,19 @@ describe("production prompt compiler", () => {
         image("required-1", 1, { required: true }),
         image("required-2", 2, { required: true }),
       ]),
-      profile: profile({ constraints: {
-        minDurationMs: 4000,
-        maxDurationMs: 15000,
-        maxImages: 1,
-        maxVideos: 0,
-        maxAudios: 0,
-        maxTotalReferences: 1,
-        audio: "optional",
-        resolutions: ["768P"],
-        aspectRatios: ["16:9"],
-      }}),
+      profile: profile({
+        constraints: {
+          minDurationMs: 4000,
+          maxDurationMs: 15000,
+          maxImages: 1,
+          maxVideos: 0,
+          maxAudios: 0,
+          maxTotalReferences: 1,
+          audio: "optional",
+          resolutions: ["768P"],
+          aspectRatios: ["16:9"],
+        },
+      }),
       targetDurationMs: 5000,
     });
     expect(result).toMatchObject({ ok: false, code: "reference_unavailable" });
@@ -185,22 +199,28 @@ describe("production prompt compiler", () => {
         image("optional-first", 1),
         image("required-later", 2, { required: true }),
       ]),
-      profile: profile({ constraints: {
-        minDurationMs: 4000,
-        maxDurationMs: 15000,
-        maxImages: 1,
-        maxVideos: 0,
-        maxAudios: 0,
-        maxTotalReferences: 1,
-        audio: "optional",
-        resolutions: ["768P"],
-        aspectRatios: ["16:9"],
-      }}),
+      profile: profile({
+        constraints: {
+          minDurationMs: 4000,
+          maxDurationMs: 15000,
+          maxImages: 1,
+          maxVideos: 0,
+          maxAudios: 0,
+          maxTotalReferences: 1,
+          audio: "optional",
+          resolutions: ["768P"],
+          aspectRatios: ["16:9"],
+        },
+      }),
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value.references.map((reference) => reference.materialId)).toEqual(["required-later"]);
-    expect(result.value.optionalReductions).toContainEqual(expect.objectContaining({ materialId: "optional-first" }));
+    expect(result.value.references.map((reference) => reference.materialId)).toEqual([
+      "required-later",
+    ]);
+    expect(result.value.optionalReductions).toContainEqual(
+      expect.objectContaining({ materialId: "optional-first" }),
+    );
   });
 
   it("keeps a native audio reference in manifest order when the Ark profile admits it", () => {

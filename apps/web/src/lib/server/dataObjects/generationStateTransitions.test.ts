@@ -1,14 +1,6 @@
 import { join } from "node:path";
-import {
-  assets,
-  createDb,
-  eq,
-  projects,
-  runMigrations,
-  users,
-  videoTracks,
-} from "@markartland/db";
-import { computeSnapshotCanonicalHash, type GenerationSnapshot } from "@markartland/shared";
+import { assets, createDb, eq, projects, runMigrations, users, videoTracks } from "@markartland/db";
+import { type GenerationSnapshot, computeSnapshotCanonicalHash } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import {
   freezeTrackGenerationSnapshot,
@@ -147,38 +139,22 @@ describe("video track generation transitions", () => {
     parsed.canonicalHash = computeSnapshotCanonicalHash(parsed);
     const refWithHash = JSON.stringify(parsed);
 
-    const result = transitionTrackGeneration(
-      db,
-      context,
-      "trk_1",
-      "start",
-      { generationSnapshotRef: refWithHash },
-    );
+    const result = transitionTrackGeneration(db, context, "trk_1", "start", {
+      generationSnapshotRef: refWithHash,
+    });
     expect(result.ok).toBe(true);
-    const track = db
-      .select()
-      .from(videoTracks)
-      .where(eq(videoTracks.id, "trk_1"))
-      .get();
+    const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
     expect(track?.generationSnapshotRef).toBe(refWithHash);
     expect(track?.state).toBe("generating");
   });
 
   it("saves remoteJobId immediately on submit", () => {
     const db = trackFixture();
-    const result = transitionTrackGeneration(
-      db,
-      context,
-      "trk_1",
-      "start",
-      { remoteJobId: "remote_job_123" },
-    );
+    const result = transitionTrackGeneration(db, context, "trk_1", "start", {
+      remoteJobId: "remote_job_123",
+    });
     expect(result.ok).toBe(true);
-    const track = db
-      .select()
-      .from(videoTracks)
-      .where(eq(videoTracks.id, "trk_1"))
-      .get();
+    const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
     expect(track?.remoteJobId).toBe("remote_job_123");
     expect(track?.state).toBe("generating");
   });
@@ -214,11 +190,7 @@ describe("video track generation transitions", () => {
       .where(eq(videoTracks.id, "trk_1"))
       .run();
     // Recovery reads the track — the generationSnapshotRef still holds "hero runs"
-    const track = db
-      .select()
-      .from(videoTracks)
-      .where(eq(videoTracks.id, "trk_1"))
-      .get();
+    const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
     const snapshotFromRef = JSON.parse(track?.generationSnapshotRef ?? "{}") as GenerationSnapshot;
     expect(snapshotFromRef.prompt.final).toBe("hero runs");
     expect(track?.prompt).toBe("villain walks slowly");
@@ -231,22 +203,14 @@ describe("video track generation transitions", () => {
     transitionTrackGeneration(db, context, "trk_1", "succeed", {
       selectedCandidateId: "cnd_best",
     });
-    let track = db
-      .select()
-      .from(videoTracks)
-      .where(eq(videoTracks.id, "trk_1"))
-      .get();
+    let track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
     expect(track?.state).toBe("succeeded");
     expect(track?.selectedCandidateId).toBe("cnd_best");
     // Queue and cancel a new generation
     transitionTrackGeneration(db, context, "trk_1", "queue");
     transitionTrackGeneration(db, context, "trk_1", "start");
     transitionTrackGeneration(db, context, "trk_1", "cancel");
-    track = db
-      .select()
-      .from(videoTracks)
-      .where(eq(videoTracks.id, "trk_1"))
-      .get();
+    track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
     // Track goes back to idle (was generating → idle), but selection is preserved
     expect(track?.state).toBe("idle");
     expect(track?.selectedCandidateId).toBe("cnd_best");
@@ -257,11 +221,7 @@ describe("video track generation transitions", () => {
     transitionTrackGeneration(db, context, "trk_1", "start");
     const result = transitionTrackGeneration(db, context, "trk_1", "cancel");
     expect(result.ok).toBe(true);
-    const track = db
-      .select()
-      .from(videoTracks)
-      .where(eq(videoTracks.id, "trk_1"))
-      .get();
+    const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
     expect(track?.state).toBe("idle");
     expect(track?.selectedCandidateId).toBeNull();
   });
@@ -271,11 +231,7 @@ describe("video track generation transitions", () => {
     transitionTrackGeneration(db, context, "trk_1", "start");
     const result = transitionTrackGeneration(db, context, "trk_1", "block");
     expect(result.ok).toBe(true);
-    const track = db
-      .select()
-      .from(videoTracks)
-      .where(eq(videoTracks.id, "trk_1"))
-      .get();
+    const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
     expect(track?.state).toBe("blocked");
   });
 
