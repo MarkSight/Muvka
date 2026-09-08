@@ -96,6 +96,67 @@ function seed(
     .run();
 }
 describe("regression: 节点开发结果审查（2026-09-07）", () => {
+  // 回归来源：docs/fixlog/2026-09-07-backlog-audit.md
+  it.each(["paused", "cancelled_attempt", "duplicate"])("运行回调保护：%s", (mode) => {
+    const db = fixture();
+    add(db, "a");
+    add(db, "b");
+    const context = {
+      projectId: "p1",
+      actor: "user" as const,
+      source: "api" as const,
+      operationId: "start",
+    };
+    const started = startWorkflowRun(db, context, {
+      projectId: "p1",
+      workflowRevisionId: "wf1",
+      workflowRevision: 2,
+      nodeIds: ["a", "b"],
+      edges: [
+        OperationEdgeSchema.parse({
+          id: "ab",
+          type: "depends_on",
+          sourceNodeId: "a",
+          targetNodeId: "b",
+        }),
+      ],
+      requestId: "protected-run",
+      actor: "user",
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const input = {
+      runId: started.value.runId,
+      completedNodeId: "a",
+      outcome: "succeeded",
+      expectedRunRevision: 0,
+      actor: "user",
+    };
+    if (mode === "paused") db.$client.exec("UPDATE production_runs SET status = 'paused'");
+    if (mode === "cancelled_attempt")
+      db.$client.exec("UPDATE production_operations SET state = 'cancelled'");
+    const result = advanceNodeRun(db, context, input);
+    if (mode === "cancelled_attempt") {
+      expect(result.ok).toBe(false);
+      expect(db.select().from(productionOperations).all()[0]!.state).toBe("cancelled");
+      expect(db.select().from(productionRuns).all()[0]!.revision).toBe(0);
+    } else if (mode === "paused") {
+      expect(result.ok).toBe(true);
+      expect(db.select().from(productionRuns).all()[0]!.status).toBe("paused");
+      expect(db.select().from(productionOperations).all()).toHaveLength(1);
+      expect(db.select().from(productionOperations).all()[0]!.state).toBe("succeeded");
+    } else {
+      expect(result.ok).toBe(true);
+      const before = db.select().from(productionRuns).all();
+      const replay = advanceNodeRun(db, context, {
+        ...input,
+        expectedRunRevision: before[0]!.revision,
+      });
+      expect(replay.ok).toBe(true);
+      expect(db.select().from(productionRuns).all()).toEqual(before);
+      if (replay.ok) expect(replay.value.newlyReadyNodes).toEqual([]);
+    }
+  });
   it("重复修改请求返回原结果且不同内容冲突", () => {
     const db = fixture();
     add(db, "n");

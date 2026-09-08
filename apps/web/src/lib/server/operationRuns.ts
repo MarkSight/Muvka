@@ -786,13 +786,26 @@ function advanceNodeRunInTransaction(
   if (!nodeIds.includes(cmd.completedNodeId) || !opTarget)
     return domainFailure("not_found", "workflow node attempt not found");
   if (
-    ["succeeded", "failed", "exhausted"].includes(opTarget.state) &&
+    ["succeeded", "failed", "exhausted", "cancelled"].includes(opTarget.state) &&
     opTarget.state !== cmd.outcome
   )
     return domainFailure(
       "invalid_transition",
       "attempt already completed with a different outcome",
     );
+  if (opTarget.state === cmd.outcome) {
+    const operationStates = loadNodeOperationStates(db, cmd.runId, nodeIds);
+    const states = evaluateDagReadiness(nodeIds, edges, operationStates);
+    return domainSuccess(
+      {
+        runState: buildRunState(run, nodeIds, edges, operationStates),
+        newlyReadyNodes: [],
+        workflowStatus: computeWorkflowStatus(states, findLeafNodes(nodeIds, edges)),
+      },
+      [],
+      { reused: true },
+    );
+  }
   if (opTarget) {
     const terminalStates = ["succeeded", "failed", "exhausted"];
     if (!terminalStates.includes(opTarget.state)) {
@@ -821,7 +834,7 @@ function advanceNodeRunInTransaction(
   for (const nodeId of nodeIds) {
     const state = computedStates.get(nodeId);
     const existingOp = operationStates.get(nodeId);
-    if (state === "ready" && !existingOp) {
+    if (run.status !== "paused" && state === "ready" && !existingOp) {
       newlyReadyNodes.push(nodeId);
     }
   }
@@ -837,13 +850,15 @@ function advanceNodeRunInTransaction(
 
   // Determine the next run status
   const nextStatus: RunStatus =
-    workflowStatus === "succeeded"
-      ? "completed"
-      : workflowStatus === "failed"
-        ? "blocked"
-        : workflowStatus === "cancelled"
-          ? "cancelled"
-          : "running";
+    run.status === "paused"
+      ? "paused"
+      : workflowStatus === "succeeded"
+        ? "completed"
+        : workflowStatus === "failed"
+          ? "blocked"
+          : workflowStatus === "cancelled"
+            ? "cancelled"
+            : "running";
 
   // CAS update the run status
   const updated = db

@@ -1,18 +1,39 @@
-import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRef } from "@markartland/shared";
-import { deliverArtifact, deriveVariant } from "./productionDelivery";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeliveryKind } from "./productionDelivery";
+
+// 编码器是外部边界；缓存与文件读写仍走真实实现。
+vi.mock("./ffmpeg", () => ({
+  runFfmpeg: vi.fn(async (args: string[]) => {
+    await writeFile(args[args.length - 1]!, "encoded test bytes");
+  }),
+}));
 
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
 
 let tmpDir: string;
+let storageDir: string;
+let deliverArtifact: typeof import("./productionDelivery").deliverArtifact;
+let deriveVariant: typeof import("./productionDelivery").deriveVariant;
+
+beforeAll(async () => {
+  storageDir = mkdtempSync(join(tmpdir(), "delivery-storage-test-"));
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(storageDir);
+  try {
+    ({ deliverArtifact, deriveVariant } = await import("./productionDelivery"));
+  } finally {
+    cwd.mockRestore();
+  }
+});
+
+afterAll(() => rmSync(storageDir, { recursive: true, force: true }));
 
 beforeEach(() => {
   tmpDir = mkdtempSync(join(tmpdir(), "delivery-test-"));
@@ -20,6 +41,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  rmSync(tmpDir, { recursive: true, force: true });
 });
 
 function makeArtifact(overrides?: Partial<ArtifactRef>): ArtifactRef {
@@ -29,7 +51,7 @@ function makeArtifact(overrides?: Partial<ArtifactRef>): ArtifactRef {
     candidateId: null,
     timelineId: null,
     planRevision: 1,
-    contentHash: "abc123def456",
+    contentHash: randomUUID(),
     location: { kind: "local_path", value: join(tmpDir, "source_video.mp4") },
     durationMs: 5000,
     widthPx: 1920,
@@ -54,10 +76,7 @@ function writeSourceFile(filename: string, content?: string): string {
 
 describe("deliverArtifact", () => {
   it("should reject null artifact", async () => {
-    const result = await deliverArtifact(
-      null as unknown as ArtifactRef,
-      "download",
-    );
+    const result = await deliverArtifact(null as unknown as ArtifactRef, "download");
     expect(result.ok).toBe(false);
   });
 
@@ -77,10 +96,7 @@ describe("deliverArtifact", () => {
 
   it("should reject invalid delivery kind", async () => {
     const artifact = makeArtifact();
-    const result = await deliverArtifact(
-      artifact,
-      "invalid" as DeliveryKind,
-    );
+    const result = await deliverArtifact(artifact, "invalid" as DeliveryKind);
     expect(result.ok).toBe(false);
   });
 
@@ -151,20 +167,57 @@ describe("deliverArtifact", () => {
 });
 
 describe("deriveVariant", () => {
+  it("regression: 编码失败残片不能被重试当成成功（2026-09-07）", async () => {
+    const { runFfmpeg } = await import("./ffmpeg");
+    vi.mocked(runFfmpeg).mockImplementationOnce(async (args: string[]) => {
+      await writeFile(args[args.length - 1]!, "partial bytes");
+      throw new Error("encoder interrupted");
+    });
+    const artifact = makeArtifact();
+    writeSourceFile("source_video.mp4");
+    expect((await deriveVariant(artifact, { format: "mp4" })).ok).toBe(false);
+    const retry = await deriveVariant(artifact, { format: "mp4" });
+    expect(retry.ok).toBe(true);
+    if (retry.ok)
+      expect(retry.value.contentHash).toBe(
+        createHash("sha256").update("encoded test bytes").digest("hex"),
+      );
+  });
+  it("regression: 大写格式使用正确容器（2026-09-07）", async () => {
+    const artifact = makeArtifact();
+    writeSourceFile("source_video.mp4");
+    const result = await deriveVariant(artifact, { format: "WEBM" });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.location.value.endsWith(".webm")).toBe(true);
+  });
+  // 回归来源：docs/fixlog/2026-09-07-backlog-audit.md
+  it("regression: 变体缓存命中保持字节哈希（2026-09-07）", async () => {
+    const artifact = makeArtifact();
+    writeSourceFile("source_video.mp4");
+    const first = await deriveVariant(artifact, { format: "mp4" });
+    const second = await deriveVariant(artifact, { format: "mp4" });
+    expect(first.ok && second.ok).toBe(true);
+    if (first.ok && second.ok) {
+      expect(second.value.contentHash).toBe(first.value.contentHash);
+      expect(second.value.contentHash).toBe(
+        createHash("sha256").update("encoded test bytes").digest("hex"),
+      );
+    }
+  });
+  it("regression: 混合语言转换不能静默忽略语言（2026-09-07）", async () => {
+    const artifact = makeArtifact();
+    writeSourceFile("source_video.mp4");
+    const result = await deriveVariant(artifact, { language: "ja", format: "mp4" });
+    expect(result.ok).toBe(false);
+  });
   it("should reject null artifact", async () => {
-    const result = await deriveVariant(
-      null as unknown as ArtifactRef,
-      { format: "mp4" },
-    );
+    const result = await deriveVariant(null as unknown as ArtifactRef, { format: "mp4" });
     expect(result.ok).toBe(false);
   });
 
   it("should reject null variant spec", async () => {
     const artifact = makeArtifact();
-    const result = await deriveVariant(
-      artifact,
-      null as unknown as { format?: string },
-    );
+    const result = await deriveVariant(artifact, null as unknown as { format?: string });
     expect(result.ok).toBe(false);
   });
 
@@ -218,11 +271,9 @@ describe("deriveVariant", () => {
     });
 
     const result = await deriveVariant(artifact, { language: "zh-CN" });
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      // Language-only changes reuse the same file
-      expect(result.value.contentHash).toBe(artifact.contentHash);
-    }
+    expect(result.ok).toBe(false);
+    if (!result.ok)
+      expect(result.message).toBe("language_variant_requires_subtitle_or_audio_track");
   });
 
   it("should handle format-only variant", async () => {

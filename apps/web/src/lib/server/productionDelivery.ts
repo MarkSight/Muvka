@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { copyFile, mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { extname, join } from "node:path";
 import type { ArtifactRef, ProductionResult } from "@markartland/shared";
 import { productionError, productionOk } from "@markartland/shared";
 
@@ -47,10 +47,6 @@ const MAX_TRIM_DURATION_MS = 15 * 60 * 1000;
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function nowMs(): number {
-  return Date.now();
-}
 
 async function computeFileHash(filePath: string): Promise<string> {
   // The delivery identity is the persisted bytes.  A path/mtime hash changes
@@ -119,7 +115,7 @@ export async function deliverArtifact(
   try {
     // Check if already delivered (content hash matches)
     const existingStat = await stat(destPath).catch(() => null);
-    if (existingStat && existingStat.isFile() && existingStat.size > 0) {
+    if (existingStat?.isFile() && existingStat.size > 0) {
       // Already delivered — reuse
       return productionOk({
         localPath: destPath,
@@ -174,18 +170,28 @@ export async function deliverArtifact(
  * - Reframe/localization variant without re-generation when possible (existing
  *   video is reused, only overlay/text layers are updated).
  * - If format or resolution changes, a derived variant is created via ffmpeg.
- * - If language changes and no subtitle track exists, only the metadata is updated.
+ * - Language changes require an explicit subtitle/audio implementation.
  */
 export async function deriveVariant(
   artifact: ArtifactRef,
-  variantSpec: VariantSpec,
+  requestedSpec: VariantSpec,
 ): Promise<ProductionResult<ArtifactRef>> {
   if (!artifact) {
     return productionError("invalid_input", "artifact_required", { recoverable: false });
   }
 
-  if (!variantSpec) {
+  if (!requestedSpec) {
     return productionError("invalid_input", "variant_spec_required", { recoverable: false });
+  }
+
+  // Normalize once so validation, cache identity, extension and codec agree.
+  const variantSpec = { ...requestedSpec, format: requestedSpec.format?.toLowerCase() };
+  if (variantSpec.language) {
+    return productionError(
+      "reference_unavailable",
+      "language_variant_requires_subtitle_or_audio_track",
+      { recoverable: true, details: { language: variantSpec.language } },
+    );
   }
 
   if (variantSpec.format && !SUPPORTED_VARIANT_FORMATS.has(variantSpec.format.toLowerCase())) {
@@ -236,7 +242,6 @@ export async function deriveVariant(
 
   // Build variant artifact — reuse source artifact's base properties
   const variantId = `var_${randomUUID().slice(0, 12)}`;
-  const now = nowMs();
 
   // Determine new content hash (varies by spec changes)
   const hashInput = `${artifact.contentHash}:${JSON.stringify(variantSpec)}`;
@@ -244,19 +249,20 @@ export async function deriveVariant(
 
   // Determine output path
   const ext = chooseExtension(variantSpec.format);
-  const destDir = join(DELIVERY_STORAGE_DIR, "variants", variantHash.slice(0, 2));
+  // Old cache entries may be partial files left by failed encoders.
+  const destDir = join(DELIVERY_STORAGE_DIR, "variants", "v2", variantHash.slice(0, 2));
   await mkdir(destDir, { recursive: true });
   const destPath = join(destDir, `${variantHash}${ext}`);
 
   // Check if this variant already exists
   const existingStat = await stat(destPath).catch(() => null);
-  if (existingStat && existingStat.isFile() && existingStat.size > 0) {
+  if (existingStat?.isFile() && existingStat.size > 0) {
     // Already derived — reuse
     return productionOk({
       ...artifact,
       artifactId: variantId,
       kind: "variant",
-      contentHash: variantHash,
+      contentHash: await computeFileHash(destPath),
       location: { kind: "local_path", value: destPath },
       derivedFrom: { artifactId: artifact.artifactId, revision: artifact.planRevision },
     });
@@ -281,6 +287,7 @@ export async function deriveVariant(
 
   // If only format or container changed, copy/convert
   if (variantSpec.format || variantSpec.resolution || variantSpec.trimMs) {
+    const stagingPath = join(destDir, `${variantHash}.${randomUUID()}${ext}`);
     // For trim-only changes: extract the segment using ffmpeg
     try {
       const { runFfmpeg } = await import("./ffmpeg");
@@ -321,9 +328,12 @@ export async function deriveVariant(
       }
 
       if (format === "mp4" || format === "mov") args.push("-movflags", "+faststart");
-      args.push(destPath);
+      args.push(stagingPath);
 
       await runFfmpeg(args);
+      const output = await stat(stagingPath);
+      if (!output.isFile() || output.size <= 0) throw new Error("derived_file_empty_or_missing");
+      await rename(stagingPath, destPath);
     } catch (error) {
       // A requested format/resolution/trim is a concrete media operation.  A
       // metadata-only reference would claim delivery succeeded while serving
@@ -332,13 +342,9 @@ export async function deriveVariant(
         recoverable: true,
         details: { sourcePath, destPath, error: String(error) },
       });
+    } finally {
+      await rm(stagingPath, { force: true }).catch(() => undefined);
     }
-  } else if (variantSpec.language) {
-    return productionError(
-      "reference_unavailable",
-      "language_variant_requires_subtitle_or_audio_track",
-      { recoverable: true, details: { language: variantSpec.language } },
-    );
   } else {
     // No structural change (e.g., language-only): reference the same file
     return productionOk({

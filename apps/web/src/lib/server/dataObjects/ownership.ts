@@ -478,7 +478,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     // is append-only by command contract.
     aggregate: "production_runs",
     tables: ["productionRuns", "productionOperations", "productionEvents"],
-    commandOwner: "apps/web/src/lib/server/dataObjects/productionRunCommands.ts",
+    commandOwner:
+      "apps/web/src/lib/server/dataObjects/productionRunCommands.ts; apps/web/src/lib/server/operationRuns.ts",
     queryOwner: "apps/web/src/lib/server/dataObjects/productionRunCommands.ts",
     adapters: [],
     writePolicy: "owner_only",
@@ -499,7 +500,12 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
   {
     // Model workflow definitions and operation node revisions (ON).
     aggregate: "workflow_definitions",
-    tables: ["workflowDefinitions", "operationNodeRevisions", "operationEdges"],
+    tables: [
+      "workflowDefinitions",
+      "operationNodeRevisions",
+      "operationEdges",
+      "operationCommandReceipts",
+    ],
     commandOwner: "apps/web/src/lib/server/dataObjects/operationCommands.ts",
     queryOwner: "apps/web/src/lib/server/operationReadModel.ts",
     adapters: ["apps/web/src/app/api/projects/[projectId]/workflows"],
