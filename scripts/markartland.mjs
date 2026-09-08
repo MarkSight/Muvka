@@ -104,6 +104,7 @@ function capture(command, args) {
 function commandWorks(command, args = ["--version"], options = {}) {
   const result = spawnSync(command, args, {
     cwd: ROOT_DIR,
+    env: options.env ?? process.env,
     stdio: "ignore",
     shell: options.shell ?? false,
   });
@@ -126,6 +127,52 @@ function commandCandidates(command, platform = process.platform, env = process.e
         },
       ]
     : [{ command, argsPrefix: [], shell: false }];
+}
+
+const WINDOWS_GH_INSTALL_PATHS = [
+  ["ProgramFiles", "GitHub CLI", "gh.exe"],
+  ["ProgramW6432", "GitHub CLI", "gh.exe"],
+  ["LOCALAPPDATA", "Programs", "GitHub CLI", "gh.exe"],
+];
+
+function ghCommandCandidates(platform = process.platform, env = process.env) {
+  if (platform !== "win32") return [{ command: "gh", argsPrefix: [], shell: false }];
+
+  const candidates = [
+    { command: "gh", argsPrefix: [], shell: false },
+    {
+      command: env.ComSpec || "cmd.exe",
+      argsPrefix: ["/d", "/s", "/c", "gh"],
+      shell: false,
+    },
+  ];
+  if (env.MARKARTLAND_GH_PATH?.trim()) {
+    candidates.push({ command: env.MARKARTLAND_GH_PATH.trim(), argsPrefix: [], shell: false });
+  }
+  for (const [envKey, ...pathParts] of WINDOWS_GH_INSTALL_PATHS) {
+    if (env[envKey])
+      candidates.push({ command: join(env[envKey], ...pathParts), argsPrefix: [], shell: false });
+  }
+  return candidates;
+}
+
+export function resolveGhCommand(
+  args,
+  { platform = process.platform, env = process.env, commandWorks: works = commandWorks } = {},
+) {
+  for (const candidate of ghCommandCandidates(platform, env)) {
+    if (
+      works(candidate.command, [...candidate.argsPrefix, "--version"], {
+        shell: candidate.shell,
+        env,
+      })
+    ) {
+      return [candidate.command, [...candidate.argsPrefix, ...args], { shell: candidate.shell }];
+    }
+  }
+  throw new Error(
+    "GitHub CLI (gh) is required. Install it from https://cli.github.com/ or set MARKARTLAND_GH_PATH to gh.exe.",
+  );
 }
 
 export function resolvePnpmCommand(
@@ -364,12 +411,13 @@ function git(args, options) {
 }
 
 function gh(args, options) {
-  return run("gh", args, options);
+  const [command, commandArgs, commandOptions] = resolveGhCommand(args);
+  return run(command, commandArgs, { ...commandOptions, ...options });
 }
 
 function ensureGitAndGh() {
   requireCommand("git", "Install Git.");
-  requireCommand("gh", "Install the GitHub CLI: https://cli.github.com/");
+  resolveGhCommand(["auth", "status"]);
   gh(["auth", "status"], { capture: true });
 }
 

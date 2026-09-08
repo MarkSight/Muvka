@@ -19,6 +19,7 @@ import {
   pushPrAndMerge,
   quarantineIncompleteNodeModules,
   registryEnv,
+  resolveGhCommand,
   resolvePnpmCommand,
   sqlitePrebuildCommand,
   stageWorkspaceChanges,
@@ -69,6 +70,87 @@ test("keeps direct process execution on macOS and Linux", () => {
   });
 
   assert.deepEqual(result, ["pnpm", ["test"], { shell: false }]);
+});
+
+// Fixlog: 2026-09-07-gh-cli-launcher环境修复.md
+test("regression: Windows 一键提交直接找到 PATH 中的 gh（2026-09-07）", () => {
+  const result = resolveGhCommand(["auth", "status"], {
+    platform: "win32",
+    env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+    commandWorks: (command, args, options) =>
+      command === "gh" && args.join(" ") === "--version" && options.shell === false,
+  });
+
+  assert.deepEqual(result, ["gh", ["auth", "status"], { shell: false }]);
+});
+
+// Fixlog: 2026-09-07-gh-cli-launcher环境修复.md
+test("regression: Windows 一键提交兼容 gh 命令 shim（2026-09-07）", () => {
+  const result = resolveGhCommand(["pr", "view"], {
+    platform: "win32",
+    env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+    commandWorks: (command, args, options) =>
+      command === "C:\\Windows\\System32\\cmd.exe" &&
+      args.join(" ") === "/d /s /c gh --version" &&
+      options.shell === false,
+  });
+
+  assert.deepEqual(result, [
+    "C:\\Windows\\System32\\cmd.exe",
+    ["/d", "/s", "/c", "gh", "pr", "view"],
+    { shell: false },
+  ]);
+});
+
+// Fixlog: 2026-09-07-gh-cli-launcher环境修复.md
+test("regression: Windows 一键提交使用标准目录或显式 gh 路径（2026-09-07）", () => {
+  const standardPath = resolveGhCommand(["version"], {
+    platform: "win32",
+    env: {
+      ComSpec: "C:\\Windows\\System32\\cmd.exe",
+      ProgramFiles: "C:\\Program Files",
+    },
+    commandWorks: (command) => command === "C:\\Program Files\\GitHub CLI\\gh.exe",
+  });
+  assert.deepEqual(standardPath, [
+    "C:\\Program Files\\GitHub CLI\\gh.exe",
+    ["version"],
+    { shell: false },
+  ]);
+
+  const explicitPath = resolveGhCommand(["version"], {
+    platform: "win32",
+    env: {
+      ComSpec: "C:\\Windows\\System32\\cmd.exe",
+      MARKARTLAND_GH_PATH: "D:\\tools\\gh.exe",
+    },
+    commandWorks: (command) => command === "D:\\tools\\gh.exe",
+  });
+  assert.deepEqual(explicitPath, ["D:\\tools\\gh.exe", ["version"], { shell: false }]);
+});
+
+// Fixlog: 2026-09-07-gh-cli-launcher环境修复.md
+test("regression: Windows 一键提交在缺少 gh 时明确失败（2026-09-07）", () => {
+  assert.throws(
+    () =>
+      resolveGhCommand(["auth", "status"], {
+        platform: "win32",
+        env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+        commandWorks: () => false,
+      }),
+    /GitHub CLI \(gh\) is required.*MARKARTLAND_GH_PATH/,
+  );
+});
+
+// Fixlog: 2026-09-07-gh-cli-launcher环境修复.md
+test("保留非 Windows 直接执行 gh 的提交环境", () => {
+  const result = resolveGhCommand(["auth", "status"], {
+    platform: "darwin",
+    commandWorks: (command, args, options) =>
+      command === "gh" && args.join(" ") === "--version" && options.shell === false,
+  });
+
+  assert.deepEqual(result, ["gh", ["auth", "status"], { shell: false }]);
 });
 
 test("opens the browser with the native platform handoff", () => {
