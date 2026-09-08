@@ -615,3 +615,14 @@ export function deleteConfirmedDecision(
   }
   return result;
 }
+
+// Unified production decisions are run facts, not creative-memory rows and
+// not tool approvals. Keep the legacy candidate/memory commands above intact;
+// these exports let HTTP/agent adapters use one command owner for the RUN
+// event stream without inventing session/turn identifiers.
+export {
+  readProductionDecision,
+  requestProductionDecision,
+  resolveProductionDecision,
+  resolveRunDecision,
+} from "../productionDecisions";

@@ -16,3 +16,5 @@ export * from "./status.js";
 export * from "./pricing.js";
 export * from "./modelDiscovery.js";
 export * from "./referenceUploads.js";
+export * from "./productionProfiles.js";
+export * from "./productionPromptCompiler.js";

@@ -163,6 +163,90 @@ function seedThreeClips() {
   return db;
 }
 
+describe("E-05 production run id display", () => {
+  it("returns null productionRunId for legacy batch", () => {
+    const db = makeDb({ count: 1 });
+    const view = readPromoBatchView(db, PROJECT_ID, BATCH_ID);
+    expect(view?.productionRunId).toBeNull();
+  });
+
+  it("returns the productionRunId for new-style batch", () => {
+    const db = makeDb({ count: 1, productionRunId: "run_view_1", pipelineVersion: "2.0" });
+    const view = readPromoBatchView(db, PROJECT_ID, BATCH_ID);
+    expect(view?.productionRunId).toBe("run_view_1");
+  });
+
+  it("shows evidence status for new-style batch in loop reconciliation", () => {
+    const db = makeDb({ count: 2, productionRunId: "run_2", pipelineVersion: "2.0" });
+    // Add a delivery_gate_check task with uncertain checks (E-05 style)
+    addReconciliationTask(db, {
+      clipId: "clip_0",
+      stage: "delivery_gate",
+      state: "succeeded",
+      createdAt: 1,
+      payload: {
+        pipeline: "game_promo_clip",
+        phase: "phase2",
+        checks: [
+          { id: "anatomy", status: "uncertain", evidenceFrames: [] },
+          { id: "temporal_consistency", status: "uncertain", evidenceFrames: [] },
+        ],
+      },
+    });
+    addReconciliationTask(db, {
+      clipId: "clip_1",
+      stage: "delivery_gate",
+      state: "succeeded",
+      createdAt: 1,
+      payload: {
+        pipeline: "game_promo_clip",
+        phase: "phase2",
+        checks: [
+          { id: "anatomy", status: "pass", evidenceFrames: [] },
+          { id: "temporal_consistency", status: "pass", evidenceFrames: [] },
+        ],
+      },
+    });
+
+    const report = loopReconciliation(db, PROJECT_ID, BATCH_ID);
+
+    expect(report).not.toBeNull();
+    expect(report?.items[0]?.evidenceStatus).toBe("uncertain");
+    expect(report?.items[1]?.evidenceStatus).toBe("pass");
+  });
+
+  it("shows null evidence status for legacy batch in loop reconciliation", () => {
+    const db = makeDb({ count: 1 });
+    addReconciliationTask(db, {
+      clipId: "clip_0",
+      stage: "delivery_gate",
+      state: "succeeded",
+      createdAt: 1,
+      payload: { gate: "pass" },
+    });
+
+    const report = loopReconciliation(db, PROJECT_ID, BATCH_ID);
+
+    expect(report).not.toBeNull();
+    expect(report?.items[0]?.evidenceStatus).toBeNull();
+  });
+
+  it("shows pending evidence status when no delivery gate task exists for new batch", () => {
+    const db = makeDb({ count: 1, productionRunId: "run_3", pipelineVersion: "2.0" });
+    addReconciliationTask(db, {
+      clipId: "clip_0",
+      stage: "composite",
+      state: "succeeded",
+      createdAt: 1,
+    });
+
+    const report = loopReconciliation(db, PROJECT_ID, BATCH_ID);
+
+    expect(report).not.toBeNull();
+    expect(report?.items[0]?.evidenceStatus).toBe("pending");
+  });
+});
+
 describe("批次聚合视图", () => {
   it("从任务行与旧 episode 成员标记聚合 3 个片段的 6 个阶段", () => {
     const view = readPromoBatchView(seedThreeClips(), PROJECT_ID, BATCH_ID);

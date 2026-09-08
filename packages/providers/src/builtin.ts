@@ -545,6 +545,24 @@ export const BUILTIN_PROVIDERS = [
     models: [
       {
         kind: "video",
+        name: "Seedance 2.5",
+        modelName: "doubao-seedance-2-5-260628",
+        promptFormat: "seedance_2",
+        // Official Seedance 2.5 reference caps: 30 images / 10 videos /
+        // 10 audios / 50 total (design §18). The ark transport maps them per
+        // request; the catalog only declares the contract.
+        maxReferenceImages: 30,
+        supportsAudio: true,
+        // Seedance 2.5 accepts negative_prompt via Ark (seedance_ark transport forwards it).
+        supportsNegativePrompt: true,
+        durations: [
+          4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+          28, 29, 30,
+        ],
+        resolutions: ["480p", "720p", "1080p"],
+      },
+      {
+        kind: "video",
         name: "Seedance 2.0",
         modelName: "doubao-seedance-2-0-260128",
         promptFormat: "seedance_2",
@@ -608,14 +626,20 @@ export const BUILTIN_PROVIDERS = [
         resolutions: ["512P", "768P", "1080P"],
       },
       {
+        // MiniMax cloud H3 on the v2 endpoint family (/v2/video_generation,
+        // multimodal content array, task_id query). Official contract as of
+        // 2026-09-06: 4–15 s, 768P/2K, multi-reference with first/last-frame
+        // role exclusivity. H3 Max is NOT an equivalent multi-ref fallback and
+        // is deliberately not declared. The legacy v1 Hailuo 2.3/02 entries
+        // above stay untouched.
         kind: "video",
-        name: "Hailuo H3",
-        modelName: "MiniMax-Hailuo-H3",
+        name: "MiniMax H3",
+        modelName: "MiniMax-H3",
         promptFormat: "minimax_h3_reference",
         maxReferenceImages: 9,
         supportsAudio: true,
-        durations: [6, 10, 15],
-        resolutions: ["768P", "1080P", "2K"],
+        durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        resolutions: ["768P", "2K"],
         aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
       },
     ],

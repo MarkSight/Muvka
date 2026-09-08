@@ -174,6 +174,15 @@ import {
   writeEpisodeStoryboardRows,
 } from "./storyboardWrite";
 import { resolveProjectTaskBinding } from "./taskCreationPolicy";
+import { z } from "zod";
+import {
+  startProductionRun,
+  controlRun,
+} from "./dataObjects/productionRunCommands";
+import {
+  requestProductionDecision,
+  resolveProductionDecision,
+} from "./productionDecisions";
 
 type LiveAgentSession = { session: AgentSession; idle: IdleManager };
 
@@ -2340,6 +2349,115 @@ function createProjectAgentSession(
   const scenario = resolveProjectScenario(db, projectRow?.projectType);
   const skills = scopedSkillSource(skillSource(), scenario.skills);
   const tools = buildAgentToolRegistry(skills);
+
+  // C-04: Register production tools that call into the E command layer.
+  // These are available to the agent for production workflow operations.
+  tools.register({
+    name: "create_run",
+    description:
+      "Start a new production run for the current project. The run tracks plan, deliverables, budget, events and decisions through its lifecycle. Returns the run id.",
+    parameters: z.object({
+      planId: z.string(),
+      planRevision: z.number().int().nonnegative(),
+      deliverableIds: z.array(z.string()).default([]),
+      executionMode: z.enum(["auto", "preview", "interactive"]).default("interactive"),
+      requestId: z.string().optional(),
+    }),
+    execute: async (args, ctx) => {
+      const { db } = serverContext();
+      const projectId = ctx.projectId;
+      const result = startProductionRun(
+        db,
+        {
+          projectId,
+          actor: "agent",
+          source: "agent_tool",
+          operationId: `op-${Date.now()}`,
+        },
+        {
+          projectId,
+          planRef: { planId: args.planId, revision: args.planRevision },
+          deliverableIds: args.deliverableIds,
+          executionMode: args.executionMode,
+          actor: "agent",
+          requestId: args.requestId ?? `agent:${ctx.sessionId}:${Date.now()}`,
+        },
+      );
+      if (!result.ok) return { error: result.code, details: result.details };
+      return { runId: result.value.run.id, status: result.value.run.status, reused: result.reused };
+    },
+  });
+
+  tools.register({
+    name: "submit_action",
+    description:
+      "Submit a control action to a production run: pause, resume, or cancel. Requires explicit user approval for destructive actions.",
+    parameters: z.object({
+      runId: z.string(),
+      action: z.enum(["pause", "resume", "cancel"]),
+      reason: z.string().optional(),
+    }),
+    approval: {
+      required: (args) => (args as { action?: string }).action === "cancel",
+      policyVersion: "production-control-v1",
+    },
+    execute: async (args) => {
+      const { db } = serverContext();
+      const result = controlRun(
+        db,
+        {
+          projectId: "",
+          actor: "user",
+          source: "agent_tool",
+          operationId: `op-${Date.now()}`,
+        },
+        {
+          runId: args.runId,
+          action: args.action,
+          reason: args.reason ?? null,
+          actor: "agent",
+        },
+      );
+      if (!result.ok) return { error: result.code, details: result.details };
+      return { runId: result.value.run.id, status: result.value.run.status };
+    },
+  });
+
+  tools.register({
+    name: "resolve_decision",
+    description:
+      "Resolve a pending production decision. The decision is answered by the authenticated user; the agent cannot fabricate an answer. Call this only after the user has explicitly stated their choice.",
+    parameters: z.object({
+      runId: z.string(),
+      decisionId: z.string(),
+      answer: z.object({
+        selected: z.string(),
+        answeredBy: z.string(),
+        note: z.string().optional(),
+      }),
+      displayedSnapshotHash: z.string(),
+    }),
+    execute: async (args, ctx) => {
+      const { db } = serverContext();
+      const result = resolveProductionDecision(
+        db,
+        {
+          projectId: ctx.projectId,
+          actor: "user",
+          source: "agent_tool",
+          operationId: `op-${Date.now()}`,
+        },
+        {
+          runId: args.runId,
+          decisionId: args.decisionId,
+          answer: args.answer,
+          displayedSnapshotHash: args.displayedSnapshotHash,
+        },
+      );
+      if (!result.ok) return { error: result.code, details: result.details };
+      return { decisionId: result.value.decision.decisionId, status: result.value.decision.status };
+    },
+  });
 
   // The prompt is frozen here — project titles, styles, and model choices are
   // deliberately NOT part of it (cache stability).

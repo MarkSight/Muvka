@@ -24,6 +24,13 @@ export interface CreateTaskResult {
   reused: boolean;
 }
 
+export interface CreateOperationTaskInput extends CreateTaskInput {
+  /** Stable production operation identity, persisted in the task payload. */
+  operationKey: string;
+  /** Attempt is part of task identity; a recovered retry gets a new task row. */
+  attempt: number;
+}
+
 /**
  * A worker executes one task type. It receives the row and an AbortSignal for
  * cooperative cancellation (long polls/HTTP should pass it through and bail when
@@ -176,6 +183,52 @@ export class TaskCenter {
       tx.insert(tasks).values(row).run();
       const task = tx.select().from(tasks).where(eq(tasks.id, row.id)).get();
       if (!task) throw new Error(`Task insert did not persist: ${row.id}`);
+      return { task, reused: false } satisfies CreateTaskResult;
+    });
+    if (!result.reused) {
+      this.notifyTaskChange("created", result.task);
+      this.requestTick();
+    }
+    return result;
+  }
+
+  /**
+   * Transactional outbox bridge for production operations. Unlike the UI
+   * convenience gate above, this searches every task state: a delivered
+   * outbox intent must never create a second task after the first task already
+   * reached a terminal state. A new attempt gets a new operation key and is
+   * therefore a distinct task by construction.
+   */
+  createOrReuseByOperation(input: CreateOperationTaskInput): CreateTaskResult {
+    if (!input.operationKey.trim()) throw new Error("operationKey must not be blank");
+    if (!Number.isInteger(input.attempt) || input.attempt < 1) {
+      throw new Error("attempt must be a positive integer");
+    }
+    const result = this.db.transaction((tx) => {
+      const existing = tx
+        .select()
+        .from(tasks)
+        .where(eq(tasks.projectId, input.projectId))
+        .all()
+        .find(
+          (task) =>
+            task.type === input.type &&
+            typeof task.payload?.operationKey === "string" &&
+            task.payload.operationKey === input.operationKey &&
+            task.payload.attempt === input.attempt,
+        );
+      if (existing) return { task: existing, reused: true } satisfies CreateTaskResult;
+      const row = this.newTaskRow({
+        ...input,
+        payload: {
+          ...(input.payload ?? {}),
+          operationKey: input.operationKey,
+          attempt: input.attempt,
+        },
+      });
+      tx.insert(tasks).values(row).run();
+      const task = tx.select().from(tasks).where(eq(tasks.id, row.id)).get();
+      if (!task) throw new Error(`Operation task insert did not persist: ${row.id}`);
       return { task, reused: false } satisfies CreateTaskResult;
     });
     if (!result.reused) {
@@ -620,7 +673,13 @@ export class TaskCenter {
   }
 
   private notifyTaskChange(type: TaskChangeEventType, task: TaskRow): void {
-    this.options.onTaskChange?.({ type, task });
+    try {
+      this.options.onTaskChange?.({ type, task });
+    } catch (error) {
+      // Persistence and scheduling must not be rolled back by a UI/reconcile
+      // observer. The next durable wake-up will deliver the same row again.
+      console.error("[tasks] task-change observer failed:", error);
+    }
   }
 }
 

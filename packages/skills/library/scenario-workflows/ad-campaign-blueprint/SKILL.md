@@ -6,6 +6,7 @@ markartland:
   roles: [executor]
   skillKind: executor
   completion: state_write
+  production_v1: keep  # consolidate into single-plan responsibility; the blueprint is the plan source
 allowed-tools: [read_project_state, write_project_state, read_skill_resource]
 required-tools: [write_project_state]
 execution: subagent

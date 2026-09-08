@@ -2,68 +2,14 @@
   "version": "7",
   "dialect": "sqlite",
   "entries": [
-    {
-      "idx": 0,
-      "version": "6",
-      "when": 1783413741822,
-      "tag": "0000_baseline",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "6",
-      "when": 1786087486230,
-      "tag": "0001_promo_pipeline",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "6",
-      "when": 1786565097125,
-      "tag": "0002_condemned_dakota_north",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "6",
-      "when": 1786592161561,
-      "tag": "0003_minor_nocturne",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "6",
-      "when": 1786639427912,
-      "tag": "0004_continuity",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "6",
-      "when": 1787227651903,
-      "tag": "0005_provider_user_scope",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "6",
-      "when": 1787235242824,
-      "tag": "0006_glamorous_scarecrow",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "6",
-      "when": 1787835835558,
-      "tag": "0007_worthless_speedball",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "6",
-      "when": 1788612573172,
-      "tag": "0008_fantastic_toro",
-      "breakpoints": true
-    }
+    {"idx": 0, "version": "6", "when": 1783413741822, "tag": "0000_baseline", "breakpoints": true},
+    {"idx": 1, "version": "6", "when": 1786087486230, "tag": "0001_promo_pipeline", "breakpoints": true},
+    {"idx": 2, "version": "6", "when": 1786565097125, "tag": "0002_condemned_dakota_north", "breakpoints": true},
+    {"idx": 3, "version": "6", "when": 1786592161561, "tag": "0003_minor_nocturne", "breakpoints": true},
+    {"idx": 4, "version": "6", "when": 1786639427912, "tag": "0004_continuity", "breakpoints": true},
+    {"idx": 5, "version": "6", "when": 1787227651903, "tag": "0005_provider_user_scope", "breakpoints": true},
+    {"idx": 6, "version": "6", "when": 1787235242824, "tag": "0006_glamorous_scarecrow", "breakpoints": true},
+    {"idx": 7, "version": "6", "when": 1787835835558, "tag": "0007_worthless_speedball", "breakpoints": true},
+    {"idx": 8, "version": "6", "when": 1788612573172, "tag": "0008_fantastic_toro", "breakpoints": true}
   ]
 }

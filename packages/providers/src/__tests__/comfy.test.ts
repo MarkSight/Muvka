@@ -7,12 +7,14 @@ import {
   analyzeComfyWorkflow,
   applyWorkflowInputs,
   comfyViewUrl,
+  effectiveComfyDuration,
   extractComfyOutput,
   fitDimensions,
   framesForDuration,
   framesForGrid,
   inputContractFromComfy,
   parseLtxTierConfigRows,
+  probeComfyWorkflow,
   serializeLtxTierConfigRows,
 } from "../comfy.js";
 import { project } from "../project.js";
@@ -159,6 +161,27 @@ describe("LTX-2.3 workflow registration contract", () => {
     );
     expect(() => parseLtxTierConfigRows("not-json")).toThrow("invalid LTX tier row 1");
   });
+
+  it("records deterministic graph/mapping identity and effective frame duration", () => {
+    const mapping = analyzeComfyWorkflow(videoGraph);
+    expect(mapping.workflowHash).toMatch(/^stable_/);
+    expect(mapping.mappingHash).toMatch(/^stable_/);
+    expect(mapping.promptStage).toBe("creative_instruction");
+    expect(mapping.supportedModes).toEqual(["text", "reference"]);
+    expect(effectiveComfyDuration(3, mapping)).toEqual({
+      frameCount: framesForGrid(3, 25),
+      fps: 25,
+      durationMs: Math.round((framesForGrid(3, 25) / 25) * 1000),
+    });
+  });
+
+  it("does not admit a graph whose video save node is disconnected", () => {
+    const broken = structuredClone(videoGraph);
+    delete broken["110"];
+    const probe = probeComfyWorkflow(broken);
+    expect(probe.errors).toContain("output_node_missing");
+    expect(probe.mapping.outputNodeId).toBeUndefined();
+  });
 });
 
 describe("first/last-frame workflow role projection", () => {
@@ -244,7 +267,7 @@ const imageGraph: ComfyGraph = {
 
 describe("analyzeComfyWorkflow — auto-detect injection points", () => {
   it("video i2v: single image, positive/negative, seconds, fps, seed, SaveVideo", () => {
-    expect(analyzeComfyWorkflow(videoGraph)).toEqual({
+    expect(analyzeComfyWorkflow(videoGraph)).toMatchObject({
       kind: "video",
       imagePaths: ["10.inputs.image"],
       audioPaths: [],
@@ -256,6 +279,9 @@ describe("analyzeComfyWorkflow — auto-detect injection points", () => {
       seedPaths: ["29.inputs.noise_seed"],
       outputNodeId: "110",
     });
+    expect(analyzeComfyWorkflow(videoGraph).workflowHash).toMatch(/^stable_/);
+    expect(analyzeComfyWorkflow(videoGraph).mappingHash).toMatch(/^stable_/);
+    expect(analyzeComfyWorkflow(videoGraph).promptStage).toBe("creative_instruction");
   });
 
   it("image: three reference LoadImage nodes in ascending id order, SaveImage", () => {
@@ -751,6 +777,15 @@ describe("MiniMax H3 — frame grid and pixel ceiling", () => {
     expect(framesForGrid(5, 24, undefined)).toBe(121);
   });
 
+  it("never emits NaN for malformed duration or frame-grid inputs", () => {
+    expect(Number.isFinite(framesForGrid(Number.NaN, Number.POSITIVE_INFINITY, {
+      step: 0,
+      offset: Number.NaN,
+      min: 0,
+      max: -1,
+    }))).toBe(true);
+  });
+
   it("snaps to a 32px grid and shrinks to fit H3's trained pixel area", () => {
     const fit = fitDimensions(1920, 1080, 32, H3_MAX_PIXELS);
     expect(fit.width % 32).toBe(0);
@@ -804,6 +839,47 @@ describe("MiniMax H3 — detecting an omni-reference (ref2va) graph", () => {
   it("does not bill H3's own loaders as generic reference images", () => {
     expect(mapping.imagePaths).toEqual([]);
     expect(mapping.outputNodeId).toBe("18");
+  });
+
+  it("advertises and consumes audio/video references only when the graph has those edges", () => {
+    const multimodal = structuredClone(h3Ref2VGraph);
+    const node = multimodal["9"];
+    if (!node) throw new Error("h3_node_missing");
+    node.inputs["ref_videos.ref_video_0"] = ["19", 0];
+    node.inputs["ref_audios.ref_audio_0"] = ["20", 0];
+    multimodal["19"] = { class_type: "VHS_LoadVideoPath", inputs: { video: "demo.mp4" } };
+    multimodal["20"] = { class_type: "LoadAudio", inputs: { audio: "demo.wav" } };
+    const multimodalMapping = analyzeComfyWorkflow(multimodal);
+    expect(multimodalMapping.linkSlots?.find((slot) => slot.role === "motion_video")?.loader).toEqual({
+      nodeId: "19",
+      widgetKey: "video",
+    });
+    expect(multimodalMapping.linkSlots?.find((slot) => slot.role === "audio_follow")?.loader).toEqual({
+      nodeId: "20",
+      widgetKey: "audio",
+    });
+    const submitted = applyWorkflowInputs(multimodal, multimodalMapping, {
+      linkValues: {
+        "ref_videos.ref_video_0": ["https://cdn.test/clip.mp4?sig=short"],
+        "ref_audios.ref_audio_0": ["drive.wav"],
+      },
+    });
+    expect(submitted["19"]?.inputs.video).toBe("https://cdn.test/clip.mp4?sig=short");
+    expect(submitted["20"]?.inputs.audio).toBe("drive.wav");
+
+    const opaqueVideoUrl = applyWorkflowInputs(multimodal, multimodalMapping, {
+      linkValues: { "ref_videos.ref_video_0": ["https://cdn.test/opaque-token"] },
+    });
+    expect(opaqueVideoUrl["19"]?.inputs.video).toBe("https://cdn.test/opaque-token");
+  });
+
+  it("does not advertise reference mode when a Ref2VA graph has no image edge", () => {
+    const textOnly = structuredClone(h3Ref2VGraph);
+    const node = textOnly["9"];
+    if (!node) throw new Error("h3_node_missing");
+    delete node.inputs["ref_images.ref_image_0"];
+    delete node.inputs["ref_images.ref_image_1"];
+    expect(analyzeComfyWorkflow(textOnly).supportedModes).toEqual(["text"]);
   });
 
   it("contracts every reference slot as optional, plus native audio", () => {
@@ -972,6 +1048,15 @@ describe('regression: MiniMax H3 kind classification follows the actual output n
 describe("MiniMax H3 — keyframe (fl2va) graphs", () => {
   const mapping = analyzeComfyWorkflow(h3Fl2VGraph);
 
+  it("does not advertise absent first/last edges as supported modes", () => {
+    const textOnly = structuredClone(h3Fl2VGraph);
+    const node = textOnly["6"];
+    if (!node) throw new Error("h3_node_missing");
+    delete node.inputs.first_frame;
+    delete node.inputs.last_frame;
+    expect(analyzeComfyWorkflow(textOnly).supportedModes).toEqual(["text"]);
+  });
+
   it("detects first/last frame edges", () => {
     expect(mapping.h3Task).toBe("fl2va");
     expect(mapping.linkSlots?.map((slot) => slot.role)).toEqual(["first_frame", "last_frame"]);
@@ -999,7 +1084,7 @@ describe("MiniMax H3 — keyframe (fl2va) graphs", () => {
     expect(submitted["5"]).toBeUndefined();
   });
 
-  it("upgrades a text-to-video graph when a first frame is supplied", () => {
+  it("keeps a text-to-video graph text-only when frame edges are absent", () => {
     const t2v: ComfyGraph = structuredClone(h3Fl2VGraph);
     const node = t2v["6"];
     if (node) {
@@ -1007,12 +1092,11 @@ describe("MiniMax H3 — keyframe (fl2va) graphs", () => {
       delete node.inputs.last_frame;
     }
     const t2vMapping = analyzeComfyWorkflow(t2v);
-    expect(t2vMapping.linkSlots?.length).toBe(2);
+    expect(t2vMapping.linkSlots).toEqual([]);
+    expect(t2vMapping.supportedModes).toEqual(["text"]);
     const submitted = applyWorkflowInputs(t2v, t2vMapping, {
       linkValues: { first_frame: ["keyframe.png"] },
     });
-    expect(submitted["6"]?.inputs.first_frame).toEqual(["14", 0]);
-    expect(submitted["14"]?.class_type).toBe("LoadImage");
-    expect(submitted["14"]?.inputs.image).toBe("keyframe.png");
+    expect(submitted["6"]?.inputs).not.toHaveProperty("first_frame");
   });
 });

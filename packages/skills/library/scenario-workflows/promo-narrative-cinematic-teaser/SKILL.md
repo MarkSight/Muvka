@@ -1,3 +1,5 @@
+# production_v1: keep
+
 ---
 name: promo-narrative-cinematic-teaser
 description: Shape a game promotion clip as a cinematic teaser with controlled mystery, one visible question, and a restrained reveal.

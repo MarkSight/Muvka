@@ -175,3 +175,56 @@ describe("FlowGuard", () => {
     );
   });
 });
+
+describe("FlowGuard execution-mode dispatch", () => {
+  const legacyDocRule = {
+    id: "agent.story_skeleton",
+    scope: "llm_call" as const,
+    when: { purpose: "agent_turn" as const, userTextPattern: "故事骨架|story skeleton" },
+    requireAnySkill: ["story-skeleton"],
+    onMissing: "rewrite" as const,
+    instruction: "legacy: call the story-skeleton skill first.",
+    appliesTo: { executionMode: ["legacy" as const] },
+  };
+
+  it("applies legacy-only rules in legacy mode (default)", () => {
+    const guard = createFlowGuard({ rules: [legacyDocRule] });
+    const decision = guard.evaluateLlmCall(baseInput(), {
+      userText: "帮我整理故事骨架",
+      invokedSkills: [],
+    });
+    expect(decision.action).toBe("rewrite");
+  });
+
+  it("skips legacy-only rules for production_v1 turns so the original path is not misblocked", () => {
+    const guard = createFlowGuard({ rules: [legacyDocRule] });
+    const decision = guard.evaluateLlmCall(baseInput(), {
+      userText: "帮我整理故事骨架",
+      invokedSkills: [],
+      executionMode: "production_v1",
+    });
+    expect(decision.action).toBe("pass");
+  });
+
+  it("keeps mode-agnostic rules active in production_v1", () => {
+    const guard = createFlowGuard({
+      rules: [
+        {
+          id: "agent.storyboard_table",
+          scope: "llm_call" as const,
+          when: { purpose: "agent_turn" as const, userTextPattern: "分镜表|storyboard" },
+          requireAnySkill: ["storyboard-table"],
+          requireAnyTool: ["write_storyboard_rows"],
+          onMissing: "rewrite" as const,
+          instruction: "call storyboard-table and write structured rows.",
+        },
+      ],
+    });
+    const decision = guard.evaluateLlmCall(baseInput(), {
+      userText: "生成分镜表",
+      invokedSkills: [],
+      executionMode: "production_v1",
+    });
+    expect(decision.action).toBe("rewrite");
+  });
+});

@@ -3680,6 +3680,123 @@ describe("AgentSession", () => {
     ]);
   });
 
+  it("restoreWithRunId recovers session for a production run", () => {
+    const llm = new FakeLlm([]);
+    const session = new AgentSession({
+      sessionId: "s_run",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    session.restoreWithRunId(
+      "run_42",
+      [
+        { role: "system", content: makePrompt().text },
+        { role: "user", content: "Start the production run" },
+        { role: "assistant", content: "Run started with plan 1" },
+      ],
+      [],
+    );
+
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "Start the production run" },
+      { id: "history-2", role: "assistant", content: "Run started with plan 1" },
+    ]);
+    expect(session.history[0]?.role).toBe("system");
+    expect(session.history[0]?.content).toBe(makePrompt().text);
+  });
+
+  it("restoreWithRunId replaces the system prompt when it differs", () => {
+    const oldPrompt = makePrompt();
+    const newPrompt = new FrozenPrompt({
+      rolePrompt: "You are the production agent.",
+      basePrompt: "Execute production runs.",
+      skillsIndex: [],
+    });
+    const llm = new FakeLlm([]);
+    const session = new AgentSession({
+      sessionId: "s_run2",
+      projectId: "p1",
+      prompt: newPrompt,
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    session.restoreWithRunId(
+      "run_99",
+      [
+        { role: "system", content: oldPrompt.text },
+        { role: "user", content: "old context" },
+      ],
+      [],
+    );
+
+    expect(session.serialize().messages[0]?.content).toBe(newPrompt.text);
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "old context" },
+    ]);
+  });
+
+  it("restoreWithRunId preserves visible history after resumption", () => {
+    const llm = new FakeLlm([]);
+    const session = new AgentSession({
+      sessionId: "s_run3",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    session.restoreWithRunId(
+      "run_77",
+      [
+        { role: "system", content: makePrompt().text },
+        { role: "user", content: "Step 1" },
+        { role: "assistant", content: "Done step 1" },
+        { role: "user", content: "Step 2" },
+        { role: "assistant", content: "Done step 2" },
+      ],
+      [],
+    );
+
+    expect(session.visibleHistory()).toEqual([
+      { id: "history-1", role: "user", content: "Step 1" },
+      { id: "history-2", role: "assistant", content: "Done step 1" },
+      { id: "history-3", role: "user", content: "Step 2" },
+      { id: "history-4", role: "assistant", content: "Done step 2" },
+    ]);
+  });
+
+  it("rejects restoreWithRunId when messages do not start with a system prompt", () => {
+    const session = new AgentSession({
+      sessionId: "s_fail",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm: new FakeLlm([]),
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    expect(() =>
+      session.restoreWithRunId(
+        "run_1",
+        [
+          { role: "user", content: "Missing system prompt" },
+        ],
+        [],
+      ),
+    ).toThrow("Restored history must start with a system prompt");
+  });
+
   it("rejects an invoked skill whose declared tool is not registered", async () => {
     const invalidSkill: Skill = {
       name: "invalid-skill",

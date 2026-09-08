@@ -38,9 +38,14 @@ export interface PromoBatchClipView {
   stages: Record<PromoBatchStage, PromoBatchStageView>;
 }
 
+/** E-05: quality task status displayed in the batch view. */
+export type EvidenceTaskStatus = "pending" | "running" | "pass" | "fail" | "uncertain";
+
 export interface PromoBatchView {
   batch: typeof promoBatchRuns.$inferSelect;
   clips: PromoBatchClipView[];
+  /** The production run this batch is bound to, if any (E-05 new-style). */
+  productionRunId: string | null;
 }
 
 export type LoopReconciliationState = "succeeded" | "blocked" | "running";
@@ -50,6 +55,8 @@ export interface LoopReconciliationItem {
   state: LoopReconciliationState;
   blockedReason: string | null;
   deliveryGate: "pass" | "pending" | "failed";
+  /** E-05: real quality evidence status for new-style batches; null for legacy. */
+  evidenceStatus: EvidenceTaskStatus | null;
   featureCardConfidence: "high" | "medium" | "low" | null;
   tagVector: Record<string, unknown> | null;
 }
@@ -296,8 +303,15 @@ export function readPromoBatchView(
     return left.clipId.localeCompare(right.clipId);
   });
 
+  const batchParams = record(batch.params) ?? {};
+  const productionRunId =
+    typeof batchParams.productionRunId === "string" && batchParams.productionRunId.trim().length > 0
+      ? batchParams.productionRunId.trim()
+      : null;
+
   return {
     batch,
+    productionRunId,
     clips: orderedClips.map((clip) => ({
       clipId: clip.clipId,
       scriptEpisodeId: clip.scriptEpisodeId,
@@ -487,6 +501,36 @@ function featureCardConfidence(taskRows: readonly TaskRow[]): "high" | "medium" 
   return null;
 }
 
+/** E-05: derive real quality evidence status from task rows for new-style batches. */
+function evidenceTaskStatus(taskRows: readonly TaskRow[]): EvidenceTaskStatus {
+  const gateTasks = taskRows.filter((task) => {
+    const stage = taskStageName(task);
+    return (
+      stage === "delivery_gate" ||
+      stage === "delivery_gate_check" ||
+      task.type === "delivery_gate_check"
+    );
+  });
+  const latest = newestTasksByStage(gateTasks).at(-1);
+  if (!latest) return "pending";
+  if (latest.state === "running" || latest.state === "pending") return "running";
+  if (latest.state === "failed" || latest.state === "cancelled") return "fail";
+  const payload = taskPayloadRecord(latest);
+  const checksArray: unknown[] = Array.isArray(payload.checks) ? payload.checks : [];
+  if (checksArray.length > 0) {
+    const uncertain = checksArray.some(
+      (check: unknown) => record(check)?.status === "uncertain",
+    );
+    const failed = checksArray.some(
+      (check: unknown) => record(check)?.status === "fail",
+    );
+    if (failed) return "fail";
+    if (uncertain) return "uncertain";
+    return "pass";
+  }
+  return "uncertain";
+}
+
 function deliveryGateState(taskRows: readonly TaskRow[]): LoopReconciliationItem["deliveryGate"] {
   const gateTasks = taskRows.filter((task) => {
     const stage = taskStageName(task);
@@ -530,6 +574,8 @@ export function loopReconciliation(
     .get();
   if (!batch) return null;
 
+  const batchParams = record(batch.params) ?? {};
+
   const taskRows = db
     .select()
     .from(tasks)
@@ -565,6 +611,7 @@ export function loopReconciliation(
     tasksByClip.set(untrackedId, []);
   }
 
+  const isNewStyle = typeof batchParams.productionRunId === "string";
   const items = clipIds.map((clipId): LoopReconciliationItem => {
     const rows = tasksByClip.get(clipId) ?? [];
     const latestTasks = newestTasksByStage(rows);
@@ -580,6 +627,7 @@ export function loopReconciliation(
       state,
       blockedReason: blockingTask ? taskFailureReason(blockingTask) : null,
       deliveryGate: deliveryGateState(rows),
+      evidenceStatus: isNewStyle ? evidenceTaskStatus(rows) : null,
       featureCardConfidence: featureCardConfidence(rows),
       tagVector: taskTagVector(rows),
     };

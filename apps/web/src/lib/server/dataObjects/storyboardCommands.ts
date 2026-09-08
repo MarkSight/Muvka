@@ -5,6 +5,7 @@ import {
   scriptEpisodes,
   storyboardAssets,
   storyboards,
+  videoTrackStoryboards,
   videoTracks,
 } from "@markartland/db";
 import { newId, now, projectChange } from "@markartland/shared";
@@ -24,6 +25,115 @@ type RelationDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">
 type TransactionalRelationDb = RelationDb & {
   transaction<T>(callback: (tx: RelationDb) => T): T;
 };
+
+/**
+ * Plan projection writer. It intentionally accepts an ambient transaction
+ * relation DB so the projector can save one episode revision around all rows.
+ * Generated paths/candidates are left untouched on updates unless the caller
+ * explicitly supplies a reset patch.
+ */
+export function upsertProjectedStoryboard(
+  db: RelationDb,
+  input: typeof storyboards.$inferInsert,
+  resetGenerated: boolean,
+) {
+  const current = db
+    .select()
+    .from(storyboards)
+    .where(and(eq(storyboards.projectId, input.projectId), eq(storyboards.id, input.id)))
+    .get();
+  if (!current) {
+    db.insert(storyboards).values(input).run();
+    return { created: true, changed: true };
+  }
+  const { id: _id, projectId: _projectId, createdAt: _createdAt, ...patch } = input;
+  const resetPatch = resetGenerated
+    ? {
+        imagePath: null,
+        generationState: "idle",
+        failureReason: null,
+        audioPath: null,
+        audioState: "idle",
+        audioError: null,
+      }
+    : {};
+  const next = { ...patch, ...resetPatch };
+  if (
+    Object.entries(next).every(
+      ([key, value]) =>
+        JSON.stringify((current as Record<string, unknown>)[key]) === JSON.stringify(value),
+    )
+  ) {
+    return { created: false, changed: false };
+  }
+  db.update(storyboards)
+    .set(next)
+    .where(and(eq(storyboards.projectId, input.projectId), eq(storyboards.id, input.id)))
+    .run();
+  return { created: false, changed: true };
+}
+
+export function replaceProjectedStoryboardAssets(
+  db: RelationDb,
+  projectId: string,
+  storyboardId: string,
+  refs: Array<{ assetId: string; assetKind: "asset" | "derived_asset" }>,
+) {
+  const current = db
+    .select({ assetId: storyboardAssets.assetId, assetKind: storyboardAssets.assetKind })
+    .from(storyboardAssets)
+    .where(
+      and(
+        eq(storyboardAssets.projectId, projectId),
+        eq(storyboardAssets.storyboardId, storyboardId),
+      ),
+    )
+    .orderBy(storyboardAssets.order)
+    .all();
+  if (JSON.stringify(current) === JSON.stringify(refs)) return false;
+  db.delete(storyboardAssets)
+    .where(
+      and(
+        eq(storyboardAssets.projectId, projectId),
+        eq(storyboardAssets.storyboardId, storyboardId),
+      ),
+    )
+    .run();
+  for (const [order, ref] of refs.entries()) {
+    db.insert(storyboardAssets)
+      .values({
+        id: newId("sba"),
+        projectId,
+        storyboardId,
+        assetId: ref.assetId,
+        assetKind: ref.assetKind,
+        order,
+      })
+      .run();
+  }
+  return true;
+}
+
+/** Detach retired projection rows while preserving their media candidates. */
+export function detachProjectedStoryboards(
+  db: RelationDb,
+  projectId: string,
+  storyboardIds: string[],
+) {
+  if (storyboardIds.length === 0) return;
+  db.delete(storyboardAssets)
+    .where(
+      and(
+        eq(storyboardAssets.projectId, projectId),
+        inArray(storyboardAssets.storyboardId, storyboardIds),
+      ),
+    )
+    .run();
+  db.update(storyboards)
+    .set({ trackId: null, relatedAssetIds: [], updatedAt: now() })
+    .where(and(eq(storyboards.projectId, projectId), inArray(storyboards.id, storyboardIds)))
+    .run();
+}
 
 function projectIdFrom(context: OperationContext) {
   return context.projectId?.trim() || null;

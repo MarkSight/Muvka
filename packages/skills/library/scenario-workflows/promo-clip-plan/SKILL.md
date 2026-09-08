@@ -1,3 +1,5 @@
+# production_v1: keep
+
 ---
 name: promo-clip-plan
 description: Append one or more schema-valid game promotion clip recipes to the project clip plan without replacing existing rows.

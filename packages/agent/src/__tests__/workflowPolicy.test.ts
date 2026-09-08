@@ -318,3 +318,65 @@ describe("regression: 小说阶段不得注入画风/制作技能（20260706-技
     ).toContain("style-2-d-flat-design");
   });
 });
+
+describe("production_v1 dispatch", () => {
+  it("never demands novel or episode documents on the unified run path", () => {
+    // The same storyboard phrasing that requires scriptEpisodeId in legacy
+    // mode resolves to a run-scoped prerequisite in production_v1.
+    expect(
+      resolveWorkflowIntent({
+        text: "给这一集生成分镜",
+        surface: "production",
+        executionMode: "production_v1",
+      }),
+    ).toMatchObject({
+      stage: "storyboard",
+      missingPrerequisites: ["runId"],
+    });
+
+    // An original (idea) commission with no novel chapters is not blocked.
+    expect(
+      resolveWorkflowIntent({
+        text: "根据项目创意生成图片",
+        surface: "assets",
+        target: { kind: "asset", id: "asset_1" },
+        taskType: "asset_image_generation",
+        executionMode: "production_v1",
+      }),
+    ).toMatchObject({
+      stage: "asset",
+      missingPrerequisites: [],
+      taskCreatableByAgent: true,
+    });
+  });
+
+  it("keeps run advancement out of agent task creation", () => {
+    expect(
+      resolveWorkflowIntent({
+        text: "推进当前生产运行",
+        surface: "production",
+        target: { kind: "production_run", id: "run_1" },
+        taskType: "production_operation",
+        executionMode: "production_v1",
+      }),
+    ).toMatchObject({
+      completionContract: "task_enqueue",
+      taskCreatableByAgent: false,
+    });
+  });
+
+  it("marks the execution mode in evidence and preserves legacy routing by default", () => {
+    expect(
+      resolveWorkflowIntent({
+        text: "生成分镜",
+        surface: "production",
+        executionMode: "production_v1",
+      }).evidence,
+    ).toContain("executionMode:production_v1");
+    // default (no mode) stays legacy: episode prerequisite unchanged
+    expect(
+      resolveWorkflowIntent({ text: "给这一集生成分镜", surface: "production" })
+        .missingPrerequisites,
+    ).toEqual(["scriptEpisodeId"]);
+  });
+});

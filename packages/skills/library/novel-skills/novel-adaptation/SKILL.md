@@ -1,3 +1,5 @@
+# production_v1: keep
+
 ---
 name: novel-adaptation
 description: Adapt a short text or novel excerpt directly into comic-drama script form when no full event pipeline is needed

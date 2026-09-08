@@ -227,11 +227,15 @@ describe("migration integrity", () => {
       "model_bindings",
       "novel_memory",
       "novels",
+      "production_budget_events",
+      "production_events",
+      "production_operations",
+      "production_runs",
     ];
     for (const name of required) {
       expect(tableNames.map((r) => r.name)).toContain(name);
     }
-    expect(tableNames.length).toBeGreaterThanOrEqual(43);
+    expect(tableNames.length).toBeGreaterThanOrEqual(47);
   });
 
   it("approval_events 的 CHECK 约束在 baseline 中生效", () => {

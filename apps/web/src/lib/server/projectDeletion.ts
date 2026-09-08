@@ -46,6 +46,10 @@ import { now } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
 import { and, eq } from "drizzle-orm";
 import { allowedMediaRoots } from "./storage";
+import {
+  cancelProjectProductionRuns,
+  purgeProjectProductionRuns,
+} from "./dataObjects/productionRunCommands";
 
 export type ProjectMediaKind = "image" | "video" | "audio";
 export type DeleteMode = "trash" | "purge";
@@ -104,6 +108,7 @@ export function moveProjectToTrash(
   purgeMediaKinds: ProjectMediaKind[],
 ): ProjectDeletionPreview {
   const timestamp = now();
+  cancelProjectProductionRuns(db, projectId);
   taskCenter.cancelAll(projectId);
   db.update(projects)
     .set({
@@ -141,8 +146,10 @@ export function purgeProject(
   );
   const auxiliaryRefs = collectProjectAuxiliaryFileRefs(db, projectId);
 
+  cancelProjectProductionRuns(db, projectId);
   taskCenter.cancelAll(projectId);
   db.transaction((tx) => {
+    purgeProjectProductionRuns(tx as unknown as MarkArtLandDb, projectId);
     deleteProjectRows(tx, projectId);
   });
 

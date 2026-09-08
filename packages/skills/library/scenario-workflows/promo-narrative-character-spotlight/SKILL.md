@@ -1,3 +1,5 @@
+# production_v1: keep
+
 ---
 name: promo-narrative-character-spotlight
 description: Shape a game promotion clip as a character spotlight with a tight identity hook and an action-led payoff.

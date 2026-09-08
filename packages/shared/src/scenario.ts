@@ -56,6 +56,26 @@ export function scenarioSourceKind(scenario: {
   return scenario.objectGraph.objects.includes("novel") ? "novel" : "brief";
 }
 
+/**
+ * Explicit source kinds carried by unified creative plans
+ * (`creative_plan_v1.brief.source`). Unlike the legacy graph inference above,
+ * these are stated by the plan itself: an original ("idea") plan needs no
+ * novel object and no chapter_events, and a "mixed" plan keeps its novel
+ * material. Legacy scenarios continue deriving their source from the graph.
+ */
+export const UNIFIED_SOURCE_KINDS = ["idea", "novel", "mixed"] as const;
+export const UnifiedSourceKindSchema = z.enum(UNIFIED_SOURCE_KINDS);
+export type UnifiedSourceKind = z.infer<typeof UnifiedSourceKindSchema>;
+
+/**
+ * Map an explicit plan source onto the legacy prerequisites view. Never
+ * consults an object graph — the same scenario must yield different
+ * prerequisites for an idea plan and a novel plan.
+ */
+export function scenarioSourceKindForPlanSource(source: UnifiedSourceKind): ScenarioSourceKind {
+  return source === "idea" ? "brief" : "novel";
+}
+
 export const ScenarioStageConfigSchema = z.object({
   /** Stage capability id — must exist in the capability catalog. */
   id: z.string().min(1),

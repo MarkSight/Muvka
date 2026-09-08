@@ -31,6 +31,13 @@ export interface TaskCapability {
   legacyDrain: boolean;
   replacement?: string;
   disabledReason?: string;
+  /**
+   * True when this build has NO real worker for the type. The workers module
+   * registers a throwing placeholder for these so an orphan row fails loudly
+   * instead of hanging in `pending` forever. Types disabled for other reasons
+   * (e.g. `image_flow_generation`) may still have a real registered worker.
+   */
+  noWorker?: boolean;
 }
 
 export type TaskCreationError =
@@ -240,6 +247,7 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
+    noWorker: true,
   },
   slide_generation: {
     type: "slide_generation",
@@ -249,6 +257,7 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
+    noWorker: true,
   },
   avatar_generation: {
     type: "avatar_generation",
@@ -258,6 +267,7 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
+    noWorker: true,
   },
   // ad_series scenario
   concept_generation: {
@@ -268,6 +278,7 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
+    noWorker: true,
   },
   variant_generation: {
     type: "variant_generation",
@@ -277,6 +288,7 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
+    noWorker: true,
   },
   // game_video scenario
   level_generation: {
@@ -287,6 +299,7 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
+    noWorker: true,
   },
   gameplay_capture: {
     type: "gameplay_capture",
@@ -296,6 +309,7 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
+    noWorker: true,
   },
   branch_design_generation: {
     type: "branch_design_generation",
@@ -305,6 +319,7 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
+    noWorker: true,
   },
   branch_assembly: {
     type: "branch_assembly",
@@ -314,12 +329,37 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
+    noWorker: true,
+  },
+  // --- Unified production runs (contracts.md RUN) ---
+  //
+  // Every enqueued unit of a ProductionRun operation travels as this task
+  // type: reconcile freezes an operation intent into TaskCenter, the
+  // production run worker executes it and reports back. Its designated
+  // entrypoint is `worker_internal` — runs create operations server-side,
+  // never from a page route or the agent tool. It stays fully closed until
+  // the production run coordinator actually registers its worker (E-06);
+  // opening it requires that real worker evidence, not an availability flip.
+  production_operation: {
+    type: "production_operation",
+    stage: "production",
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
+    legacyDrain: false,
+    disabledReason:
+      "Production run operations have no registered worker in this build yet. The worker_internal entrypoint opens when the production run coordinator is wired.",
+    noWorker: true,
   },
 } as const satisfies Record<TaskType, TaskCapability>;
 
-/** Task types whose scenario stage exists but whose worker has not been built. */
+/**
+ * Task types declared in the enum whose real worker has not been built. The
+ * workers module registers throwing placeholders for these, so a row that
+ * somehow reaches the queue fails with a readable error instead of hanging.
+ */
 export const SCENARIO_TASK_TYPES_WITHOUT_WORKER = allTaskCapabilities()
-  .filter((capability) => capability.disabledReason === SCENARIO_TASK_DISABLED_REASON)
+  .filter((capability) => capability.availability === "disabled" && capability.noWorker === true)
   .map((capability) => capability.type);
 
 export function taskCapability(type: TaskType): TaskCapability {

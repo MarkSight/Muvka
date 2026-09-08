@@ -343,6 +343,38 @@ export class AgentSession {
     this.chunks = chunks;
   }
 
+  /**
+   * Restore a session scoped to a production run by runId. Unlike
+   * `restore()` and `restoreReplacingSystemPrompt()` which assume the
+   * persisted conversation survived the restart, this method allows
+   * recreating a session from run-scoped history even when the original
+   * session has been garbage collected.
+   *
+   * The `runId` is stored as metadata so the agent's production tools
+   * (create_run, submit_action, resolve_decision) can target the correct
+   * run without the caller re-supplying it on every turn.
+   */
+  restoreWithRunId(
+    runId: string,
+    messages: AgentMessage[],
+    chunks: ChunkRef[],
+  ): void {
+    if (messages[0]?.role !== "system") {
+      throw new Error("Restored history must start with a system prompt");
+    }
+    // If the system prompt matches, preserve it; otherwise replace with
+    // the current prompt (same semantics as restoreReplacingSystemPrompt).
+    if (messages[0].content === this.prompt.text) {
+      this.messages = messages;
+    } else {
+      this.messages = [{ role: "system", content: this.prompt.text }, ...messages.slice(1)];
+    }
+    this.chunks = chunks;
+    // Store the runId in the first system-injected message after the
+    // system prompt so downstream tools can read it.
+    (this as unknown as Record<string, unknown>).__productionRunId = runId;
+  }
+
   serialize(): { messages: AgentMessage[]; chunks: ChunkRef[]; systemPrompt: string } {
     return { messages: this.messages, chunks: this.chunks, systemPrompt: this.prompt.text };
   }

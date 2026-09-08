@@ -115,6 +115,10 @@ export function videoTrackInputFingerprint(input: {
   prompt: string;
   durationSec: number;
   model: string | null | undefined;
+  /** Ordered reference material hashes for identity-aware fingerprint (reference/extend modes). */
+  referenceHashes?: readonly string[];
+  /** Whether audio generation was requested. */
+  generateAudio?: boolean;
 }): string {
   return createHash("sha256")
     .update(
@@ -122,9 +126,40 @@ export function videoTrackInputFingerprint(input: {
         prompt: input.prompt.trim(),
         durationSec: input.durationSec,
         model: input.model ?? "",
+        referenceHashes: input.referenceHashes?.length ? [...input.referenceHashes] : undefined,
+        generateAudio: input.generateAudio === true ? true : undefined,
       }),
     )
     .digest("hex");
+}
+
+/**
+ * Compute a stable fingerprint from a frozen GenerationSnapshot JSON string.
+ * Returns the fingerprint, or `null` if the JSON is malformed.
+ * When the snapshot carries references (reference/extend modes) or audio
+ * flags, those are included in the fingerprint so that a different set of
+ * reference materials or audio config produces a different identity.
+ */
+export function snapshotInputFingerprint(
+  snapshotJson: string | null | undefined,
+  fallback: { prompt: string; durationSec: number; model: string | null | undefined },
+): string | null {
+  if (!snapshotJson) return null;
+  try {
+    const snapshot = JSON.parse(snapshotJson);
+    const refHashes: string[] = (snapshot.references ?? []).map(
+      (ref: { contentHash: string }) => ref.contentHash,
+    );
+    return videoTrackInputFingerprint({
+      prompt: snapshot.prompt?.final ?? fallback.prompt,
+      durationSec: fallback.durationSec,
+      model: snapshot.parameters?.model ?? fallback.model,
+      referenceHashes: refHashes.length > 0 ? refHashes : undefined,
+      generateAudio: snapshot.parameters?.generateAudio,
+    });
+  } catch {
+    return null;
+  }
 }
 
 export function markVideoRemoteSubmitted(
@@ -136,6 +171,8 @@ export function markVideoRemoteSubmitted(
     model: string;
     remoteJobId: string;
     inputFingerprint: string;
+    /** Frozen GenerationSnapshot JSON captured before submission. */
+    generationSnapshotRef?: string;
     timestamp?: number;
   },
 ): void {
@@ -152,6 +189,7 @@ export function markVideoRemoteSubmitted(
       lastPolledAt: timestamp,
       recoverAfter: null,
       inputFingerprint: input.inputFingerprint,
+      generationSnapshotRef: input.generationSnapshotRef ?? null,
     })
     .where(eq(videoCandidates.id, input.candidateId))
     .run();
@@ -174,6 +212,34 @@ export function markVideoRemoteAwaitingRecovery(
       recoveryState: "pending",
       errorReason: input.reason,
       recoverAfter: timestamp,
+    })
+    .where(eq(videoCandidates.id, input.candidateId))
+    .run();
+}
+
+/**
+ * Mark a candidate as blocked when the remote provider accepted the job but
+ * did not return a jobId (unknown receipt). The track is transitioned to
+ * "blocked" separately via `transitionTrackGeneration`. Blocked candidates
+ * are never picked up by the recovery poll loop because they lack a
+ * `remoteJobId` — they remain for manual inspection or re-queue.
+ */
+export function markVideoRemoteUnknownReceipt(
+  db: MarkArtLandDb,
+  input: {
+    candidateId: string;
+    reason?: string;
+    timestamp?: number;
+  },
+): void {
+  const timestamp = input.timestamp ?? now();
+  db.update(videoCandidates)
+    .set({
+      state: "blocked",
+      remoteState: "unknown",
+      recoveryState: "blocked",
+      errorReason: input.reason ?? "Remote accepted but returned no jobId — cannot poll.",
+      lastPolledAt: timestamp,
     })
     .where(eq(videoCandidates.id, input.candidateId))
     .run();
@@ -369,13 +435,17 @@ async function recoverOneVideoCandidate(
     )
     .get();
   if (!currentTrack || !currentCandidate) return "ignored";
-  const currentFingerprint = videoTrackInputFingerprint({
-    prompt: currentTrack.prompt,
-    durationSec: currentTrack.durationSec,
-    model: currentTrack.model,
-  });
+
+  // Compute the expected fingerprint from the frozen snapshot (if available),
+  // falling back to current track params for legacy candidates that lack one.
+  const expectedFingerprint =
+    snapshotInputFingerprint(candidate.generationSnapshotRef, {
+      prompt: currentTrack.prompt,
+      durationSec: currentTrack.durationSec,
+      model: currentTrack.model,
+    }) ?? candidate.inputFingerprint;
   const staleInput =
-    !!candidate.inputFingerprint && candidate.inputFingerprint !== currentFingerprint;
+    !!candidate.inputFingerprint && candidate.inputFingerprint !== expectedFingerprint;
   const mayAutoSelect =
     !currentTrack.selectedCandidateId &&
     currentCandidate.state !== "abandoned_pending" &&

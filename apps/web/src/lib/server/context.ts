@@ -16,6 +16,11 @@ import { taskProjectChanges } from "./taskProjectChanges";
 import { repairStaleTextGenerationStates } from "./textGenerationStateRecovery";
 import { startVideoRemoteRecoveryLoop } from "./videoRemoteRecovery";
 import { registerWorkers } from "./workers";
+import {
+  handleProductionTaskChange,
+  reconcileProductionRuns,
+  startProductionReconcileLoop,
+} from "./productionReconciler";
 
 /**
  * Server-side singleton: one db connection + one task center per process.
@@ -58,19 +63,37 @@ export function serverContext(): ServerContext {
     maxConcurrency: 16,
     policy: buildPoolPolicy(db),
     onTaskChange: (event) => {
-      observePromoBatchTaskChange(db, taskCenter, event);
-      applyTaskCancellationEffects(db, event.task);
-      applyTaskFailureEffects(db, event.task);
-      publishProjectChanges({
-        projectId: event.task.projectId,
-        changes: taskProjectChanges(db, event.task),
+      // Task observers are side channels. A broken observer must not abort the
+      // TaskCenter's durable state transition or prevent the other observers
+      // (including production reconciliation) from running.
+      safeObserver("production-task", () => {
+        handleProductionTaskChange(db, event);
+        if (event.type === "updated" && event.task.state !== "pending") {
+          reconcileProductionRuns(db, taskCenter);
+        }
       });
+      safeObserver("promo-batch", () => observePromoBatchTaskChange(db, taskCenter, event));
+      safeObserver("task-cancellation", () => applyTaskCancellationEffects(db, event.task));
+      safeObserver("task-failure", () => applyTaskFailureEffects(db, event.task));
+      safeObserver("project-changes", () =>
+        publishProjectChanges({
+          projectId: event.task.projectId,
+          changes: taskProjectChanges(db, event.task),
+        }),
+      );
     },
   });
   // Without registered workers the center polls forever and every task stays
   // "pending" — registration must happen before the loop starts.
   registerWorkers(db, taskCenter);
   measured("startup:task-center", () => taskCenter.start());
+  // Startup and task-finalization both use reconcileProductionRuns. A crash
+  // after the DB transaction but before task delivery is therefore repaired
+  // before the low-frequency compensation loop takes over.
+  measured("startup:production-reconcile", () => {
+    reconcileProductionRuns(db, taskCenter);
+    if (!process.env.VITEST) startProductionReconcileLoop(db, taskCenter);
+  });
   measured("startup:health-loop", () => startHealthLoop(db));
   if (!process.env.VITEST) {
     measured("startup:video-remote-recovery", () =>
@@ -92,4 +115,12 @@ export function serverContext(): ServerContext {
 
   globalRef.__markartland = { db, taskCenter };
   return globalRef.__markartland;
+}
+
+function safeObserver(name: string, observer: () => void): void {
+  try {
+    observer();
+  } catch (error) {
+    console.error(`[server-context] ${name} observer failed:`, error);
+  }
 }

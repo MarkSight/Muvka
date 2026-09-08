@@ -4,6 +4,8 @@ import {
   ScenarioConfigSchema,
   ScenarioConfigUpdateSchema,
   findDuplicateStageIds,
+  scenarioSourceKind,
+  scenarioSourceKindForPlanSource,
 } from "./scenario.js";
 import {
   findBrokenCapabilityBindings,
@@ -270,5 +272,24 @@ describe("findDuplicateStageIds", () => {
       ]),
     ).toEqual(["novel"]);
     expect(findDuplicateStageIds([{ id: "novel", panel: true }])).toEqual([]);
+  });
+});
+
+describe("source kind resolution", () => {
+  it("keeps the legacy object-graph inference for legacy scenarios", () => {
+    expect(scenarioSourceKind({ objectGraph: { objects: [] } })).toBe("novel");
+    expect(scenarioSourceKind({ objectGraph: { objects: ["novel", "script_episode"] } })).toBe(
+      "novel",
+    );
+    expect(scenarioSourceKind({ objectGraph: { objects: ["lesson", "slide"] } })).toBe("brief");
+  });
+
+  it("resolves unified plan sources explicitly instead of reading a graph", () => {
+    // Same graph, different explicit plan sources → different prerequisites.
+    const graph = { objectGraph: { objects: ["novel"] as string[] } };
+    expect(scenarioSourceKind(graph)).toBe("novel");
+    expect(scenarioSourceKindForPlanSource("idea")).toBe("brief");
+    expect(scenarioSourceKindForPlanSource("novel")).toBe("novel");
+    expect(scenarioSourceKindForPlanSource("mixed")).toBe("novel");
   });
 });

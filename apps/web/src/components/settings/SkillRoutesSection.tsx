@@ -321,6 +321,7 @@ function slotLabel(t: Record<string, string>, slot: SkillRouteSlot): string {
     pedagogy_pack: t.skillRouteSlotPedagogyPack ?? slot,
     brand_guideline: t.skillRouteSlotBrandGuideline ?? slot,
     game_mechanic: t.skillRouteSlotGameMechanic ?? slot,
+    production_policy: t.skillRouteSlotProductionPolicy ?? slot,
   };
   return labels[slot];
 }

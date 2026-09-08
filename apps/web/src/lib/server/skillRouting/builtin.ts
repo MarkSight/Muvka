@@ -1,4 +1,4 @@
-import type { SkillRouteRow } from "@markartland/shared";
+import type { SkillRouteRow, SkillRouteSlot } from "@markartland/shared";
 
 /**
  * 内置路由行 — 逐条复刻矩阵落地前的硬编码取值（等价迁移，golden 测试锁定）：
@@ -99,6 +99,27 @@ const SCENARIO_WORKFLOW_TARGETS: Array<[string, string, string]> = [
   ["game_promo", "episode_script", "promo-clip-script"],
 ];
 
+/**
+ * Production policy — the six responsibilities per scenario (J/K/L).
+ * Each scenario registers a single policy skill, differentiated by targetKind
+ * for the six responsibilities: validate, requirements, quality, compile,
+ * material, generation.
+ */
+const SCENARIO_POLICY_RESPONSIBILITIES = [
+  "validate",
+  "requirements",
+  "quality",
+  "compile",
+  "material",
+  "generation",
+] as const;
+
+const SCENARIO_POLICY_SKILLS: Array<[string, string]> = [
+  ["comic_drama", "comic-drama-production-policy"],
+  ["game_promo", "game-promo-production-policy"],
+  ["ad_series", "ad-series-production-policy"],
+];
+
 export const BUILTIN_SKILL_ROUTES: readonly SkillRouteRow[] = [
   ...STYLE_PACKS.map((style) => row("style_pack", style, { artStyle: style }, `style-${style}`)),
   ...GENRE_PACKS.map((genre) => row("genre_pack", genre, { genre }, `genre-${genre}`)),
@@ -117,4 +138,18 @@ export const BUILTIN_SKILL_ROUTES: readonly SkillRouteRow[] = [
   ...WORKFLOW_TARGETS.map(([target, skill]) =>
     row("workflow_skill", target, { targetKind: target }, skill),
   ),
+  // Production policy routes — six responsibilities per scenario
+  ...SCENARIO_POLICY_SKILLS.flatMap(([projectType, skillName]) => [
+    // projectType-only fallback (ladder level ["projectType"])
+    row("production_policy", projectType, { projectType }, skillName),
+    // Six responsibility-specific routes (ladder level ["projectType", "targetKind"])
+    ...SCENARIO_POLICY_RESPONSIBILITIES.map((responsibility) =>
+      row(
+        "production_policy",
+        `${projectType}:${responsibility}`,
+        { projectType, targetKind: responsibility, sectionKey: responsibility },
+        skillName,
+      ),
+    ),
+  ]),
 ];

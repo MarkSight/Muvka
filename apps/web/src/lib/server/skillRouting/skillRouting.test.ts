@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type MarkArtLandDb, createDb, runMigrations, skillRoutes } from "@markartland/db";
 import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { BUILTIN_SKILL_ROUTES } from "./builtin";
 import { deleteSkillRoute, listSkillRouteSummaries, saveSkillRoute } from "./config";
 import { SkillRouteError, resolveSkillRoute } from "./resolver";
@@ -294,5 +294,128 @@ describe("技能路由矩阵 resolver（决策管线四件套，20260706-技能�
       // 内置行指向的技能必须真实存在且启用（防技能库漂移）。
       expect(skills.find(row.skillName)?.enabled, row.skillName).toBe(true);
     }
+  });
+
+  describe("C-05 production_v1 routing — production_policy slot", () => {
+    let db: MarkArtLandDb;
+
+    beforeEach(() => {
+      db = makeDb();
+    });
+
+    it("comic_drama routes all six responsibilities through production_policy", () => {
+      for (const responsibility of [
+        "validate",
+        "requirements",
+        "quality",
+        "compile",
+        "material",
+        "generation",
+      ] as const) {
+        const resolved = resolveSkillRoute(
+          db,
+          {
+            slot: "production_policy",
+            context: { projectType: "comic_drama", targetKind: responsibility },
+          },
+          skills,
+        );
+        expect(resolved).not.toBeNull();
+        expect(resolved?.skillName).toBe("comic-drama-production-policy");
+        expect(resolved?.sectionKey).toBe(responsibility);
+      }
+    });
+
+    it("game_promo routes all six responsibilities through production_policy", () => {
+      for (const responsibility of [
+        "validate",
+        "requirements",
+        "quality",
+        "compile",
+        "material",
+        "generation",
+      ] as const) {
+        const resolved = resolveSkillRoute(
+          db,
+          {
+            slot: "production_policy",
+            context: { projectType: "game_promo", targetKind: responsibility },
+          },
+          skills,
+        );
+        expect(resolved).not.toBeNull();
+        expect(resolved?.skillName).toBe("game-promo-production-policy");
+        expect(resolved?.sectionKey).toBe(responsibility);
+      }
+    });
+
+    it("ad_series routes all six responsibilities through production_policy", () => {
+      for (const responsibility of [
+        "validate",
+        "requirements",
+        "quality",
+        "compile",
+        "material",
+        "generation",
+      ] as const) {
+        const resolved = resolveSkillRoute(
+          db,
+          {
+            slot: "production_policy",
+            context: { projectType: "ad_series", targetKind: responsibility },
+          },
+          skills,
+        );
+        expect(resolved).not.toBeNull();
+        expect(resolved?.skillName).toBe("ad-series-production-policy");
+        expect(resolved?.sectionKey).toBe(responsibility);
+      }
+    });
+
+    it("unknown scenario does not fall back to wrong module (miss not error)", () => {
+      // production_policy is required: false, so a miss returns null.
+      const resolved = resolveSkillRoute(
+        db,
+        {
+          slot: "production_policy",
+          context: { projectType: "unknown_scenario", targetKind: "validate" },
+          required: false,
+        },
+        skills,
+      );
+      expect(resolved).toBeNull();
+    });
+
+    it("comic_drama validate route resolution includes correct ladder info", () => {
+      const resolved = resolveSkillRoute(
+        db,
+        {
+          slot: "production_policy",
+          context: { projectType: "comic_drama", targetKind: "validate" },
+        },
+        skills,
+      );
+      expect(resolved?.explain).toBeDefined();
+      expect(resolved?.explain.slot).toBe("production_policy");
+      expect(resolved?.explain.chosen?.skillName).toBe("comic-drama-production-policy");
+      expect(resolved?.explain.chosen?.rowId).toBe(resolved?.routeRowId);
+    });
+
+    it("comic_drama without targetKind resolves to first projectType-level match", () => {
+      // With ladder [["projectType", "targetKind"], ["projectType"]], the
+      // first level is skipped (no targetKind), so it falls through to the
+      // second level which matches on projectType alone. The first match is
+      // the "validate" entry (alphabetically earliest targetKind).
+      const resolved = resolveSkillRoute(
+        db,
+        {
+          slot: "production_policy",
+          context: { projectType: "comic_drama" },
+        },
+        skills,
+      );
+      expect(resolved).not.toBeNull();
+      expect(resolved?.skillName).toBe("comic-drama-production-policy");
+    });
   });
 });

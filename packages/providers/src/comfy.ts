@@ -1,4 +1,9 @@
-import { type InputContract, InputContractSchema } from "@markartland/shared";
+import {
+  defaultStableHash,
+  type GenerationMode,
+  type InputContract,
+  InputContractSchema,
+} from "@markartland/shared";
 
 /**
  * ComfyUI workflow adaptation — the pure half. A ComfyUI API-format workflow is
@@ -86,6 +91,14 @@ export interface ComfyWorkflowMapping {
   generatesAudio?: boolean;
   /** the H3 task family, when the graph contains an H3 conditioning node. */
   h3Task?: "fl2va" | "ref2va";
+  /** Stable identity of the exact external workflow JSON. */
+  workflowHash: string;
+  /** Stable identity of the detected input/output mapping. */
+  mappingHash: string;
+  /** Prompt compiler stage selected by the actual graph topology. */
+  promptStage: "creative_instruction" | "h3_rewrite";
+  /** Modes the detected graph can receive without inventing an edge. */
+  supportedModes: GenerationMode[];
 }
 
 export interface ComfyImageSlot {
@@ -130,7 +143,7 @@ export interface ComfyLinkSlot {
   role: "first_frame" | "last_frame" | "identity_ref" | "motion_video" | "audio_follow";
   required: boolean;
   /** "audio" slots are wired to a LoadAudio node; the rest to LoadImage */
-  kind: "image" | "audio";
+  kind: "image" | "video" | "audio";
   /** the loader node already feeding this input, when the graph wires one */
   loader?: { nodeId: string; widgetKey: string };
 }
@@ -159,7 +172,7 @@ const H3_AUTOGROW_GROUPS = [
   {
     re: /^(?:ref_videos\.)?ref_video_(\d+)$/,
     role: "motion_video",
-    kind: "image",
+    kind: "video",
     max: 3,
   },
   {
@@ -188,6 +201,27 @@ const FPS_RE = /帧率|帧速|fps|frame.?rate/i;
 /** ComfyUI's default video fps when a workflow declares none (Hunyuan/Comfy). */
 const DEFAULT_FPS = 24;
 const OUTPUT_PRIORITY = ["SaveVideo", "CreateVideo", "VHS_VideoCombine", "SaveImage", "SaveAudio"];
+
+function outputNodeHasInput(node: ComfyNode): boolean {
+  const keys = ["video", "videos", "image", "images", "audio", "gifs"];
+  if (keys.some((key) => {
+    const value = node.inputs[key];
+    return Array.isArray(value) && typeof value[0] === "string";
+  })) return true;
+  // Some legacy SaveImage exports omit the output edge in API JSON but keep a
+  // filename prefix. Preserve that compatibility while still rejecting a
+  // completely missing output node and every video output without a media edge.
+  return node.class_type === "SaveImage" && typeof node.inputs.filename_prefix === "string";
+}
+
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  return `{${Object.keys(value as Record<string, unknown>)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableJson((value as Record<string, unknown>)[key])}`)
+    .join(",")}}`;
+}
 /**
  * External LTX workflows sometimes calculate latent length through a linked
  * INTConstant → math node chain. These node types are the only safe fallback
@@ -221,7 +255,9 @@ function constValue(node: ComfyNode): number | undefined {
 export function framesForDuration(seconds: number, fps: number, step = 4, offset = 1): number {
   const safeStep = Number.isInteger(step) && step > 0 ? step : 4;
   const safeOffset = Number.isInteger(offset) ? offset : 1;
-  const raw = Math.round(Math.max(0, seconds) * (fps > 0 ? fps : DEFAULT_FPS));
+  const safeSeconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  const safeFps = Number.isFinite(fps) && fps > 0 ? fps : DEFAULT_FPS;
+  const raw = Math.round(safeSeconds * safeFps);
   const snapped = Math.round((raw - safeOffset) / safeStep) * safeStep + safeOffset;
   return Math.max(1, snapped);
 }
@@ -240,13 +276,39 @@ const LEGACY_FRAME_GRID: ComfyFrameGrid = {
  * request becomes the shortest trained clip rather than an untested extrapolation.
  */
 export function framesForGrid(seconds: number, fps: number, grid?: ComfyFrameGrid): number {
+  const validGrid = grid &&
+    Number.isInteger(grid.step) && grid.step > 0 &&
+    Number.isInteger(grid.offset) && Number.isInteger(grid.min) && Number.isInteger(grid.max) &&
+    grid.min >= 1 && grid.max >= grid.min;
   const g =
-    grid && Number.isInteger(grid.step) && grid.step > 0
+    validGrid
       ? { ...LEGACY_FRAME_GRID, ...grid }
       : LEGACY_FRAME_GRID;
-  const raw = Math.round(Math.max(0, seconds) * (fps > 0 ? fps : DEFAULT_FPS));
+  const safeSeconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  const safeFps = Number.isFinite(fps) && fps > 0 ? fps : DEFAULT_FPS;
+  const raw = Math.round(safeSeconds * safeFps);
   const snapped = Math.round((raw - g.offset) / g.step) * g.step + g.offset;
   return Math.min(g.max, Math.max(g.min, snapped));
+}
+
+/** Exact duration after the workflow's frame lattice conversion. */
+export function effectiveComfyDuration(
+  seconds: number,
+  mapping: Pick<ComfyWorkflowMapping, "fps" | "frameGrid">,
+): { frameCount: number | null; fps: number | null; durationMs: number } {
+  const fps = mapping.fps ?? null;
+  if (!mapping.frameGrid && !mapping.fps) {
+    return { frameCount: null, fps: null, durationMs: Math.max(0, Math.round(seconds * 1000)) };
+  }
+  const effectiveFps = fps ?? DEFAULT_FPS;
+  const frameCount = framesForGrid(seconds, effectiveFps, mapping.frameGrid);
+  return {
+    frameCount,
+    fps: effectiveFps,
+    // A frame count describes samples across the clip; the final timestamp is
+    // frameCount / fps. Keep integer milliseconds at the module boundary.
+    durationMs: Math.max(1, Math.round((frameCount / effectiveFps) * 1000)),
+  };
 }
 
 /**
@@ -260,6 +322,9 @@ export function fitDimensions(
   step?: number,
   maxPixels?: number,
 ): { width: number; height: number } {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new RangeError("width and height must be finite positive numbers");
+  }
   const grid = step && Number.isInteger(step) && step > 0 ? step : 1;
   let w = Math.max(grid, Math.round(width / grid) * grid);
   let h = Math.max(grid, Math.round(height / grid) * grid);
@@ -352,6 +417,39 @@ function isLtxDurationFallbackNode(node: ComfyNode): boolean {
   return LTX_DURATION_NODE_TYPES.has(node.class_type);
 }
 
+export interface ComfyWorkflowProbe {
+  mapping: ComfyWorkflowMapping;
+  workflowHash: string;
+  mappingHash: string;
+  promptStage: ComfyWorkflowMapping["promptStage"];
+  supportedModes: ComfyWorkflowMapping["supportedModes"];
+  errors: string[];
+}
+
+/**
+ * Probe a graph before advertising it as a local production capability. The
+ * probe is pure and deterministic; a graph with no usable save node or no
+ * prompt input remains unadmitted and must not be exposed as a local model.
+ */
+export function probeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowProbe {
+  const mapping = analyzeComfyWorkflow(graph);
+  const errors: string[] = [];
+  if (!mapping.outputNodeId) errors.push("output_node_missing");
+  if (!mapping.promptPath) errors.push("prompt_input_missing");
+  if (mapping.kind === "video" && !mapping.outputNodeId) errors.push("video_output_missing");
+  if (mapping.kind === "video" && mapping.dimensionPaths.length === 0) {
+    errors.push("video_dimensions_missing");
+  }
+  return {
+    mapping,
+    workflowHash: mapping.workflowHash,
+    mappingHash: mapping.mappingHash,
+    promptStage: mapping.promptStage,
+    supportedModes: mapping.supportedModes,
+    errors,
+  };
+}
+
 /** Detect injection points from a ComfyUI API-format graph. Deterministic. */
 export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
   const ids = Object.keys(graph)
@@ -422,11 +520,15 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     }
 
     const rank = OUTPUT_PRIORITY.indexOf(cls);
-    if (rank !== -1 && rank < outputRank) {
+    const usableOutput = rank !== -1 && outputNodeHasInput(node);
+    if (usableOutput && rank < outputRank) {
       outputRank = rank;
       outputNodeId = id;
     }
-    if (cls === "SaveVideo" || cls === "CreateVideo" || cls === "VHS_VideoCombine") {
+    if (
+      usableOutput &&
+      (cls === "SaveVideo" || cls === "CreateVideo" || cls === "VHS_VideoCombine")
+    ) {
       sawVideoOutput = true;
     }
   }
@@ -481,12 +583,46 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     : audioPaths;
 
   const imageSlots = detectFrameImageSlots(graph, genericImagePaths);
-  return {
+function buildSupportedModes(h3: H3Detection | undefined, imageSlots: ComfyImageSlot[] | undefined, genericImagePaths: string[]): GenerationMode[] {
+	  if (h3) {
+	    if (h3.task === "fl2va") {
+	      const modes: GenerationMode[] = ["text"];
+	      if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "first_frame")) modes.push("first");
+	      if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "last_frame")) modes.push("last");
+	      if (
+	        h3.slots.some((slot: ComfyLinkSlot) => slot.role === "first_frame") &&
+	        h3.slots.some((slot: ComfyLinkSlot) => slot.role === "last_frame")
+	      ) {
+	        modes.push("first_last");
+	      }
+	      return modes;
+	    }
+	    const modes: GenerationMode[] = ["text"];
+	    if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "identity_ref")) modes.push("reference");
+	    if (h3.slots.some((slot: ComfyLinkSlot) => slot.role === "motion_video")) {
+	      modes.push("edit");
+	      modes.push("extend");
+	    }
+	    return modes;
+	  }
+	  if (imageSlots?.some((slot: ComfyImageSlot) => slot.role === "first_frame" || slot.role === "last_frame")) {
+	    return ["text", "first", "last", "first_last"];
+	  }
+	  if (genericImagePaths.length > 0) {
+	    return ["text", "reference"];
+	  }
+	  return ["text"];
+	}
+
+const supportedModes = buildSupportedModes(h3, imageSlots, genericImagePaths);
+  const mapping: Omit<ComfyWorkflowMapping, "workflowHash" | "mappingHash"> = {
     kind: sawVideoOutput ? "video" : "image",
     imagePaths: genericImagePaths,
     ...(imageSlots ? { imageSlots } : {}),
     audioPaths: genericAudioPaths,
     promptPath: h3?.promptPath ?? clipPositive[0],
+    promptStage: h3 ? "h3_rewrite" : "creative_instruction",
+    supportedModes: supportedModes as GenerationMode[],
     // H3 is CFG-distilled: it has no negative conditioning input to fill.
     negativePromptPath: h3 ? undefined : clipNegative[0],
     durationPath,
@@ -507,6 +643,9 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
         }
       : {}),
   };
+  const workflowHash = defaultStableHash(stableJson(graph));
+  const mappingHash = defaultStableHash(stableJson(mapping));
+  return { ...mapping, workflowHash, mappingHash };
 }
 
 /**
@@ -519,12 +658,13 @@ function loaderForInput(
   graph: ComfyGraph,
   nodeId: string,
   inputKey: string,
-  kind: "image" | "audio",
+  kind: "image" | "video" | "audio",
 ): { nodeId: string; widgetKey: string } | undefined {
   const start = linkTarget(graph[nodeId]?.inputs[inputKey]);
   if (!start) return undefined;
-  const wanted = kind === "audio" ? /^LoadAudio/i : /^LoadImage$/i;
-  const widgetKey = kind === "audio" ? "audio" : "image";
+  const wanted =
+    kind === "audio" ? /^LoadAudio/i : kind === "video" ? /^(?:VHS_)?LoadVideo/i : /^LoadImage$/i;
+  const widgetKey = kind === "audio" ? "audio" : kind === "video" ? "video" : "image";
   const seen = new Set<string>();
   const stack = [start];
   while (stack.length > 0) {
@@ -578,14 +718,14 @@ function detectMiniMaxH3(graph: ComfyGraph, nodeId: string): H3Detection {
   const slots: ComfyLinkSlot[] = [];
 
   if (task === "fl2va") {
-    // first_frame / last_frame are optional inputs, so they only appear in an
-    // API-format export when the author connected them. We expose both
-    // regardless: an I2V request upgrades a T2V graph, and an unfilled slot is
-    // simply left out of the submitted graph.
+    // An input edge is capability evidence. Do not advertise a first/last
+    // mode for an export with no corresponding slot; otherwise runtime would
+    // claim a mode it cannot wire into this graph.
     for (const [key, role] of [
       ["first_frame", "first_frame"],
       ["last_frame", "last_frame"],
     ] as const) {
+      if (!(key in inputs)) continue;
       slots.push(
         linkSlot(graph, { path: `${nodeId}.inputs.${key}`, field: key, role, kind: "image" }),
       );
@@ -1112,10 +1252,13 @@ export function applyWorkflowInputs(
       else node.inputs.image = name;
     }
   } else {
-    for (let i = 0; i < names.length; i += 1) {
+    for (let i = 0; i < mapping.imagePaths.length; i += 1) {
       const path = mapping.imagePaths[i];
       const name = names[i];
-      if (path && name) setByPath(clone, path, name);
+      // Do not leave a template's demo filename in a submit clone. Runtime
+      // projection rejects missing required slots; this guard also keeps
+      // direct callers from accidentally submitting stale sample media.
+      if (path) setByPath(clone, path, name ?? "");
     }
   }
 
@@ -1176,17 +1319,25 @@ const VIDEO_FILE_RE = /\.(mp4|mov|webm|mkv|avi|m4v|gif)$/i;
  */
 function wireLinkSlot(clone: ComfyGraph, slot: ComfyLinkSlot, name: string): void {
   const existing = slot.loader ? clone[slot.loader.nodeId] : undefined;
-  const isVideoFile = VIDEO_FILE_RE.test(name);
-
-  if (isVideoFile) {
-    // VHS_LoadVideo-style nodes expose a `video` widget; anything else can't
-    // take a clip, so leave the slot severed rather than emit a broken graph.
+  // The workflow's declared slot kind is authoritative. URL extensions are
+  // unreliable for signed/opaque object URLs and must never turn a video edge
+  // into an image loader (or vice versa).
+  if (slot.kind === "video") {
     if (existing && "video" in (existing.inputs ?? {})) {
       existing.inputs.video = name;
       writeInput(clone, slot.path, [slot.loader?.nodeId, 0]);
     } else {
       deleteInput(clone, slot.path);
     }
+    return;
+  }
+
+  const mediaPath = name.split(/[?#]/, 1)[0] ?? name;
+  const isVideoFile = VIDEO_FILE_RE.test(mediaPath) || /^data:video\//i.test(name);
+  if (isVideoFile) {
+    // Image/audio slots cannot safely consume a video payload. Sever the
+    // input and let the caller surface the missing required slot.
+    deleteInput(clone, slot.path);
     return;
   }
 

@@ -1,6 +1,18 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+  type GenerationSnapshot,
+  computeSnapshotCanonicalHash,
+  defaultStableHash,
+} from "@markartland/shared";
+import {
+  PromptEntryPolicyError,
+  allowSnapshotCompilation,
+  assertUnauthorizedRewrite,
+  hasManualLock,
+  isSnapshotAuthorized,
+} from "./promptEntryPolicy";
 
 const root = process.cwd();
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -94,5 +106,134 @@ describe("单对象提示词入口 policy tripwire", () => {
     expect(service).toContain('target.kind === "derived_asset"');
     expect(service).toContain('target.kind === "storyboard"');
     expect(service).toContain('target.kind === "video_track"');
+});
+	});
+
+describe("C-05 promptEntryPolicy — snapshot authorization", () => {
+  function makeValidSnapshot(): GenerationSnapshot {
+    const base: GenerationSnapshot = {
+      snapshotId: "snap_test_001",
+      mode: "text",
+      planRef: { planId: "plan_001", revision: 1 },
+      groupId: "grp_001",
+      profileRef: { profileId: "prof_img_v1", profileVersion: 1 },
+      adapter: "productionPromptCompiler@1.0.0",
+      prompt: { stage: "creative_instruction", final: "generate a character portrait" },
+      parameters: {
+        targetDurationMs: 5000,
+        providerDurationSec: 5,
+        resolution: "1920x1080",
+        aspectRatio: "16:9",
+        seed: null,
+        generateAudio: false,
+        frameCount: null,
+      },
+      references: [],
+      canonicalHash: "pending",
+    };
+    base.canonicalHash = computeSnapshotCanonicalHash(base);
+    return base;
+  }
+
+  it("valid snapshot is authorized", () => {
+    const snapshot = makeValidSnapshot();
+    const result = isSnapshotAuthorized(snapshot);
+    expect(result.authorized).toBe(true);
+    expect(result.reason).toBe("snapshot_authorized");
+  });
+
+  it("snapshot without snapshotId is unauthorized", () => {
+    const snapshot = { ...makeValidSnapshot(), snapshotId: "" };
+    const result = isSnapshotAuthorized(snapshot);
+    expect(result.authorized).toBe(false);
+    expect(result.reason).toBe("snapshot_id_missing");
+  });
+
+  it("snapshot without planRef is unauthorized", () => {
+    const snapshot = { ...makeValidSnapshot(), planRef: { planId: "", revision: 0 } };
+    const result = isSnapshotAuthorized(snapshot);
+    expect(result.authorized).toBe(false);
+    expect(result.reason).toBe("snapshot_plan_ref_missing");
+  });
+
+  it("snapshot without profileRef is unauthorized", () => {
+    const snapshot = { ...makeValidSnapshot(), profileRef: { profileId: "", profileVersion: 0 } };
+    const result = isSnapshotAuthorized(snapshot);
+    expect(result.authorized).toBe(false);
+    expect(result.reason).toBe("snapshot_profile_ref_missing");
+  });
+
+  it("snapshot without canonicalHash is unauthorized", () => {
+    const snapshot = { ...makeValidSnapshot(), canonicalHash: "" };
+    const result = isSnapshotAuthorized(snapshot);
+    expect(result.authorized).toBe(false);
+    expect(result.reason).toBe("snapshot_canonical_hash_missing");
+  });
+
+  it("allowSnapshotCompilation: first-time generation is always allowed", () => {
+    const snapshot = makeValidSnapshot();
+    const auth = isSnapshotAuthorized(snapshot);
+    const result = allowSnapshotCompilation(auth, null);
+    expect(result.authorized).toBe(true);
+    expect(result.reason).toBe("first_time_generation");
+  });
+
+  it("allowSnapshotCompilation: manual lock protects existing prompt from overwrite", () => {
+    const snapshot = makeValidSnapshot();
+    const auth = isSnapshotAuthorized(snapshot);
+    const result = allowSnapshotCompilation(auth, "existing manual prompt", "manual");
+    expect(result.authorized).toBe(false);
+    expect(result.reason).toBe("manual_lock_protected");
+  });
+
+  it("allowSnapshotCompilation: locked prompt status also protected", () => {
+    const snapshot = makeValidSnapshot();
+    const auth = isSnapshotAuthorized(snapshot);
+    const result = allowSnapshotCompilation(auth, "locked prompt text", "locked");
+    expect(result.authorized).toBe(false);
+    expect(result.reason).toBe("manual_lock_protected");
+  });
+
+  it("allowSnapshotCompilation: unauthorized snapshot cannot overwrite non-locked prompt", () => {
+    const badSnapshot = { ...makeValidSnapshot(), snapshotId: "" };
+    const auth = isSnapshotAuthorized(badSnapshot);
+    const result = allowSnapshotCompilation(auth, "existing non-locked prompt", "authored");
+    expect(result.authorized).toBe(false);
+    expect(result.reason).toBe("snapshot_id_missing");
+  });
+
+  it("allowSnapshotCompilation: authorized snapshot can overwrite non-locked prompt", () => {
+    const snapshot = makeValidSnapshot();
+    const auth = isSnapshotAuthorized(snapshot);
+    const result = allowSnapshotCompilation(auth, "existing non-locked prompt", "authored");
+    expect(result.authorized).toBe(true);
+    expect(result.reason).toBe("snapshot_authorized");
+  });
+
+  it("hasManualLock returns true for manual status", () => {
+    expect(hasManualLock("some prompt", "manual")).toBe(true);
+  });
+
+  it("hasManualLock returns true for locked status", () => {
+    expect(hasManualLock("some prompt", "locked")).toBe(true);
+  });
+
+  it("hasManualLock returns false for authored status", () => {
+    expect(hasManualLock("some prompt", "authored")).toBe(false);
+  });
+
+  it("hasManualLock returns false for empty prompt", () => {
+    expect(hasManualLock("", "manual")).toBe(false);
+    expect(hasManualLock(null, "manual")).toBe(false);
+  });
+
+  it("assertUnauthorizedRewrite throws for unauthorized writes", () => {
+    expect(() => assertUnauthorizedRewrite(false, "direct_db_write")).toThrow(
+      PromptEntryPolicyError,
+    );
+  });
+
+  it("assertUnauthorizedRewrite does not throw for allowed writes", () => {
+    expect(() => assertUnauthorizedRewrite(true, "standard_path")).not.toThrow();
   });
 });

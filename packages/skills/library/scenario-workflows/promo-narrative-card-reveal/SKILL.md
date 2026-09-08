@@ -1,3 +1,5 @@
+# production_v1: keep
+
 ---
 name: promo-narrative-card-reveal
 description: Shape a game promotion clip as a card reveal with a legible reveal sequence, an immediate use case, and a visible payoff.

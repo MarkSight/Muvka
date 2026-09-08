@@ -363,8 +363,8 @@ describe("FileSkillSource", () => {
     // 当前已跟踪库总数；新增或删除库内容时应同时更新此契约和脚本契约。
     // 模型索引仍是 43：导入组与场景工作流组全部索引隔离（后者靠
     // disable-model-invocation），冻结提示词与前缀缓存逐字节不变。
-    expect(names).toHaveLength(217);
-    expect(new Set(names).size).toBe(217);
+    expect(names).toHaveLength(221);
+    expect(new Set(names).size).toBe(221);
     const modelIndexBeforePromoSkills = 43;
     expect(source.index()).toHaveLength(modelIndexBeforePromoSkills);
     expect(source.index().length).toBe(modelIndexBeforePromoSkills);

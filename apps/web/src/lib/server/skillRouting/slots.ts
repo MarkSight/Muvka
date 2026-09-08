@@ -69,6 +69,19 @@ export const SKILL_ROUTE_SLOT_DECLARATIONS: Record<SkillRouteSlot, SkillRouteSlo
     ladder: [["projectType", "targetKind"], ["projectType"]],
     consumers: ["gameVideo.mechanics"],
   },
+  production_policy: {
+    slot: "production_policy",
+    required: false,
+    ladder: [["projectType", "targetKind"], ["projectType"]],
+    consumers: [
+      "productionScenarioRegistry.validate",
+      "productionScenarioRegistry.planRequirements",
+      "productionScenarioRegistry.qualityRequirements",
+      "promptGeneration.compileProductionPrompt",
+      "productionMaterialService.prepareMaterials",
+      "productionSkillRunner.submitGeneration",
+    ],
+  },
 };
 
 /** 维度值归一：画风/题材历史上存在 `2d_flat_design` / `2-d-flat-design` 等写法。 */

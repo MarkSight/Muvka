@@ -518,13 +518,44 @@ function traceWrite(
   });
 }
 
+/** Check if a batch row was created for the new production-run pipeline (E-05). */
+export function isProductionRunBatch(
+  batch: typeof promoBatchRuns.$inferSelect,
+): boolean {
+  const params = (batch.params ?? {}) as Record<string, unknown>;
+  return typeof params.productionRunId === "string" && params.productionRunId.trim().length > 0;
+}
+
+/** Check if a batch row is a legacy (pre-E-05) batch that should keep historical behaviour. */
+export function isLegacyBatch(batch: typeof promoBatchRuns.$inferSelect): boolean {
+  return !isProductionRunBatch(batch);
+}
+
 export function createPromoBatchRun(
   db: MarkArtLandDb,
   context: OperationContext,
-  input: { id?: string; name?: string; params: PromoBatchParams; confirmed?: boolean },
+  input: {
+    id?: string;
+    name?: string;
+    params: PromoBatchParams;
+    confirmed?: boolean;
+    pipelineVersion?: string | null;
+    productionRunId?: string | null;
+  },
 ): DomainResult<typeof promoBatchRuns.$inferSelect> {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+
+  // E-05: new batches in production mode must bind to a production run.
+  const pipelineVersion = input.pipelineVersion?.trim() || null;
+  const productionRunId = input.productionRunId?.trim() || null;
+  if (pipelineVersion && !productionRunId) {
+    return domainFailure(
+      "invalid_input",
+      "production batches must specify a productionRunId",
+    );
+  }
+
   const continuity = admitPromoBatchContinuity(
     db,
     projectId,
@@ -539,11 +570,17 @@ export function createPromoBatchRun(
     return domainFailure("already_exists", "Promo batch already exists");
   }
   const timestamp = now();
+  const params: Record<string, unknown> = {
+    ...snapshotParams(input.params),
+  };
+  if (pipelineVersion) params.pipelineVersion = pipelineVersion;
+  if (productionRunId) params.productionRunId = productionRunId;
+
   const row = {
     id,
     projectId,
     name: input.name ?? "",
-    params: snapshotParams(input.params),
+    params,
     state: "pending",
     stopRequested: false,
     createdAt: timestamp,

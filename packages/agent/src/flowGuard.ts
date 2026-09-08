@@ -24,6 +24,12 @@ export type FlowGuardRule = {
   requireAllPromptFragments?: string[];
   onMissing: "rewrite" | "block";
   instruction: string;
+  /**
+   * Restrict the rule to specific execution modes. Undefined = applies to
+   * every mode (legacy guard semantics unchanged for existing rules unless
+   * they explicitly opt out of production_v1).
+   */
+  appliesTo?: { executionMode?: ReadonlyArray<"legacy" | "production_v1"> };
 };
 
 export type FlowGuardConfig = {
@@ -34,6 +40,12 @@ export type FlowGuardContext = {
   userText?: string | null;
   invokedSkills?: Iterable<string>;
   appliedRewriteRuleIds?: ReadonlySet<string>;
+  /**
+   * "production_v1" turns resolve their structure through the unified run/plan
+   * pipeline; legacy document-routing rules that only make sense for the
+   * novel-first pipeline may opt out by declaring appliesTo.executionMode.
+   */
+  executionMode?: "legacy" | "production_v1";
 };
 
 export type FlowGuardDecision =
@@ -118,6 +130,10 @@ function evaluateLlmCall(
 }
 
 function matchesRule(rule: FlowGuardRule, input: LlmCallInput, context: FlowGuardContext): boolean {
+  if (rule.appliesTo?.executionMode) {
+    const mode = context.executionMode ?? "legacy";
+    if (!rule.appliesTo.executionMode.includes(mode)) return false;
+  }
   if (rule.when.purpose && input.purpose !== rule.when.purpose) return false;
   if (rule.when.userTextPattern) {
     const re = new RegExp(rule.when.userTextPattern, "i");

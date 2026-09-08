@@ -30,6 +30,7 @@ import { enqueueObjectPromptGeneration } from "./promptGeneration";
 import { storageRoot } from "./storage";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "./taskCreationPolicy";
 import { buildEpisodeTracks, hasEpisodeTracks } from "./trackBuild";
+import { isProductionRunBatch } from "./dataObjects/promoBatchCommands";
 import { DELIVERY_GATE_CHECK_IDS } from "./workers";
 
 type PipelineStage =
@@ -497,6 +498,18 @@ function queueCompositeStage(
   });
 }
 
+function batchRowFromId(
+  db: MarkArtLandDb,
+  projectId: string,
+  batchId: string,
+): typeof promoBatchRuns.$inferSelect | undefined {
+  return db
+    .select()
+    .from(promoBatchRuns)
+    .where(and(eq(promoBatchRuns.projectId, projectId), eq(promoBatchRuns.id, batchId)))
+    .get();
+}
+
 function queueDeliveryGateStage(
   db: MarkArtLandDb,
   taskCenter: TaskCenter,
@@ -505,6 +518,11 @@ function queueDeliveryGateStage(
   trackId: string,
   candidateId: string,
 ): void {
+  // E-05: new-style batches route quality assurance through the production
+  // reconciler, not through the promo orchestrator's fake delivery gate.
+  const batch = batchRowFromId(db, task.projectId, metadata.batchId);
+  if (batch && isProductionRunBatch(batch)) return;
+
   selectMediaCandidate(db, { projectId: task.projectId, candidateId });
   const gateMetadata = stageMetadata(
     {
@@ -697,6 +715,11 @@ export function observePromoBatchTaskChange(
         break;
       }
       case "delivery_gate": {
+        // E-05: new-style batches route quality through the production
+        // reconciler; they do NOT finalize from fake delivery_gate tasks.
+        const batch = batchRowFromId(db, task.projectId, metadata.batchId);
+        if (batch && isProductionRunBatch(batch)) break;
+
         const batchTasks = taskCenter
           .list(task.projectId)
           .filter((candidate) => payloadOf(candidate).batchId === metadata.batchId);

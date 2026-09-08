@@ -5,6 +5,7 @@ import {
   SlotRole,
   StyleCapabilitySchema,
 } from "./contract.js";
+import { GenerationModeSchema } from "./creativePlan.js";
 import { ModelKind } from "./enums.js";
 
 /**
@@ -63,6 +64,21 @@ export const GenerationIntentSchema = z.object({
   durationSec: z.number().positive().nullable().default(null),
   resolution: z.string().nullable().default(null),
   styleTarget: StyleTargetSchema.nullable().default(null),
+  // --- unified production chain (design §20): the same intent is the one
+  // submission path for plan-driven requests. Null for legacy callers.
+  /** Closed production mode for this request; null = legacy ad-hoc request. */
+  mode: GenerationModeSchema.nullable().default(null),
+  /** Plan this request serves; null = legacy ad-hoc request. */
+  planRef: z
+    .object({
+      planId: z.string().min(1).max(128),
+      revision: z.number().int().nonnegative(),
+    })
+    .strict()
+    .nullable()
+    .default(null),
+  /** Generation group the request fulfils; null = legacy ad-hoc request. */
+  groupId: z.string().min(1).max(128).nullable().default(null),
 });
 export type GenerationIntent = z.infer<typeof GenerationIntentSchema>;
 

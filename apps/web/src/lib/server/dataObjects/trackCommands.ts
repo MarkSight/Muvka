@@ -11,7 +11,7 @@ import {
 } from "@markartland/db";
 import { newId, now, projectChange } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
   checkEpisodeRevisionVersion,
   snapshotEpisodeBeforeMutation,
@@ -40,6 +40,155 @@ class RelationMutationAbort extends Error {
   constructor(readonly failure: DomainFailure) {
     super(failure.message);
   }
+}
+
+/** Ambient-transaction writers used by the semantic plan projector. */
+export function upsertProjectedTrack(
+  db: RelationDb,
+  input: typeof videoTracks.$inferInsert,
+  resetGenerated: boolean,
+) {
+  const current = db
+    .select()
+    .from(videoTracks)
+    .where(and(eq(videoTracks.projectId, input.projectId), eq(videoTracks.id, input.id)))
+    .get();
+  if (!current) {
+    db.insert(videoTracks).values(input).run();
+    return { created: true, changed: true };
+  }
+  const { id: _id, projectId: _projectId, createdAt: _createdAt, ...patch } = input;
+  const resetPatch = resetGenerated
+    ? {
+        storyboardImagePath: null,
+        lastFrameImagePath: null,
+        selectedCandidateId: null,
+        state: "idle",
+        failureReason: null,
+      }
+    : {};
+  const next = { ...patch, ...resetPatch };
+  if (
+    Object.entries(next).every(
+      ([key, value]) =>
+        JSON.stringify((current as Record<string, unknown>)[key]) === JSON.stringify(value),
+    )
+  ) {
+    return { created: false, changed: false };
+  }
+  db.update(videoTracks)
+    .set(next)
+    .where(and(eq(videoTracks.projectId, input.projectId), eq(videoTracks.id, input.id)))
+    .run();
+  return { created: false, changed: true };
+}
+
+export function replaceProjectedTrackStoryboards(
+  db: RelationDb,
+  projectId: string,
+  videoTrackId: string,
+  storyboardIds: string[],
+) {
+  const current = db
+    .select({ storyboardId: videoTrackStoryboards.storyboardId })
+    .from(videoTrackStoryboards)
+    .where(
+      and(
+        eq(videoTrackStoryboards.projectId, projectId),
+        eq(videoTrackStoryboards.videoTrackId, videoTrackId),
+      ),
+    )
+    .orderBy(videoTrackStoryboards.order)
+    .all()
+    .map((row) => row.storyboardId);
+  if (sameJson(current, storyboardIds)) return false;
+  db.delete(videoTrackStoryboards)
+    .where(
+      and(
+        eq(videoTrackStoryboards.projectId, projectId),
+        eq(videoTrackStoryboards.videoTrackId, videoTrackId),
+      ),
+    )
+    .run();
+  for (const [order, storyboardId] of storyboardIds.entries()) {
+    db.insert(videoTrackStoryboards)
+      .values({ id: newId("vts"), projectId, videoTrackId, storyboardId, order })
+      .run();
+  }
+  return true;
+}
+
+export function replaceProjectedTrackReferences(
+  db: RelationDb,
+  projectId: string,
+  videoTrackId: string,
+  refs: Array<{ sourceKind: string; sourceId: string; role: string }>,
+) {
+  const current = db
+    .select({
+      sourceKind: videoTrackReferences.sourceKind,
+      sourceId: videoTrackReferences.sourceId,
+      role: videoTrackReferences.role,
+    })
+    .from(videoTrackReferences)
+    .where(
+      and(
+        eq(videoTrackReferences.projectId, projectId),
+        eq(videoTrackReferences.videoTrackId, videoTrackId),
+      ),
+    )
+    .orderBy(videoTrackReferences.order)
+    .all();
+  if (sameJson(current, refs)) return false;
+  db.delete(videoTrackReferences)
+    .where(
+      and(
+        eq(videoTrackReferences.projectId, projectId),
+        eq(videoTrackReferences.videoTrackId, videoTrackId),
+      ),
+    )
+    .run();
+  for (const [order, ref] of refs.entries()) {
+    db.insert(videoTrackReferences)
+      .values({ id: newId("vtr"), projectId, videoTrackId, ...ref, order })
+      .run();
+  }
+  return true;
+}
+
+/** Retire a projection membership without purging candidates or tracks. */
+export function detachProjectedTracks(db: RelationDb, projectId: string, trackIds: string[]) {
+  if (trackIds.length === 0) return;
+  db.delete(videoTrackStoryboards)
+    .where(
+      and(
+        eq(videoTrackStoryboards.projectId, projectId),
+        inArray(videoTrackStoryboards.videoTrackId, trackIds),
+      ),
+    )
+    .run();
+  db.update(videoTracks)
+    .set({ storyboardId: null, referenceAssetIds: [], updatedAt: now() })
+    .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.id, trackIds)))
+    .run();
+}
+
+/** Remove storyboard membership rows owned by the track aggregate while
+ * retaining the storyboard row and all generated candidates. */
+export function detachProjectedStoryboardMemberships(
+  db: RelationDb,
+  projectId: string,
+  storyboardIds: string[],
+) {
+  if (storyboardIds.length === 0) return;
+  db.delete(videoTrackStoryboards)
+    .where(
+      and(
+        eq(videoTrackStoryboards.projectId, projectId),
+        inArray(videoTrackStoryboards.storyboardId, storyboardIds),
+      ),
+    )
+    .run();
 }
 
 function sameJson(left: unknown, right: unknown): boolean {

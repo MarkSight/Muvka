@@ -1,9 +1,14 @@
 import {
   type MarkArtLandDb,
   and,
+  assets,
   chapterEvents,
+  chapters,
+  derivedAssets,
   episodeProductionWorkspaces,
   eq,
+  mediaCandidates,
+  novels,
   projects,
   scriptEpisodeAssets,
   scriptEpisodes,
@@ -11,14 +16,23 @@ import {
   storyboards,
 } from "@markartland/db";
 import {
+  type CreativePlan,
   PROMO_CLIP_PLAN_MAX_COUNT,
   PROMO_CLIP_PLAN_MIN_COUNT,
   nextAvailableEpisode,
   scenarioSourceKind,
+  validateCreativePlan,
 } from "@markartland/shared";
 import type { CreateTaskResult, TaskCenter, TaskRow } from "@markartland/tasks";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
+import {
+  type DomainResult,
+  type OperationContext,
+  domainFailure,
+  domainSuccess,
+} from "./dataObjects/contracts";
+import { saveCreativePlan } from "./dataObjects/creativePlanCommands";
 import { defaultModelRefForKind } from "./defaultModels";
 import { appendClipPlanRows, parseClipPlanRows } from "./promoClipPlan";
 import { resolveProjectScenario } from "./scenarios";
@@ -76,6 +90,244 @@ export class CreativeDocumentTaskError extends Error {
     super(code);
     this.name = "CreativeDocumentTaskError";
   }
+}
+
+/**
+ * D-02 production_v1 proposal boundary.
+ *
+ * The planning skill (C) may return a JSON candidate, but it does not own
+ * persistence.  These functions are the single D boundary that parses the
+ * candidate, checks project-owned source/media references, and commits the
+ * complete candidate in one workspace transaction.  The legacy document
+ * targets below deliberately keep their existing novel/document prerequisites.
+ */
+export interface ProductionPlanValidation {
+  plan: CreativePlan;
+  source: CreativePlan["brief"]["source"]["kind"];
+  anchorIds: string[];
+  sourceNovelId?: string;
+  sourceChapterIds: string[];
+  trustedProofAssetIds: string[];
+}
+
+function planFromProposal(input: unknown): unknown {
+  if (input && typeof input === "object" && !Array.isArray(input) && "plan" in input) {
+    return (input as { plan?: unknown }).plan;
+  }
+  return input;
+}
+
+/** Parse the model proposal without reading or changing project state. */
+export function parseProductionPlanProposal(input: unknown): DomainResult<CreativePlan> {
+  const parsed = validateCreativePlan(planFromProposal(input));
+  if (!parsed.ok) {
+    return domainFailure("invalid_input", "production plan proposal failed validation", {
+      retryable: false,
+      details: { productionCode: parsed.code, ...parsed.details },
+    });
+  }
+  return domainSuccess(parsed.value);
+}
+
+function planAssetKind(
+  db: MarkArtLandDb,
+  projectId: string,
+  assetId: string,
+): "asset" | "derived_asset" | null {
+  if (
+    db
+      .select({ id: assets.id })
+      .from(assets)
+      .where(and(eq(assets.projectId, projectId), eq(assets.id, assetId)))
+      .get()
+  ) {
+    return "asset";
+  }
+  if (
+    db
+      .select({ id: derivedAssets.id })
+      .from(derivedAssets)
+      .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, assetId)))
+      .get()
+  ) {
+    return "derived_asset";
+  }
+  return null;
+}
+
+function validatePlanReferences(
+  db: MarkArtLandDb,
+  projectId: string,
+  plan: CreativePlan,
+): DomainResult<ProductionPlanValidation> {
+  const project = db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get();
+  if (!project) return domainFailure("not_found", "Project not found");
+  if (plan.projectId !== projectId) {
+    return domainFailure("invalid_input", "production plan projectId does not match the project", {
+      retryable: false,
+      details: { planProjectId: plan.projectId, projectId },
+    });
+  }
+
+  const source = plan.brief.source;
+  const sourceChapterIds = "chapterIds" in source ? [...source.chapterIds] : [];
+  if (source.kind === "novel" || source.kind === "mixed") {
+    const novel = db
+      .select({ id: novels.id })
+      .from(novels)
+      .where(and(eq(novels.projectId, projectId), eq(novels.id, source.novelId)))
+      .get();
+    if (!novel) {
+      return domainFailure("invalid_relation", "production plan source novel is unavailable", {
+        retryable: false,
+        details: { novelId: source.novelId },
+      });
+    }
+    if (sourceChapterIds.length > 0) {
+      const chaptersInNovel = new Set(
+        db
+          .select({ id: chapters.id })
+          .from(chapters)
+          .where(and(eq(chapters.projectId, projectId), eq(chapters.novelId, source.novelId)))
+          .all()
+          .map((chapter) => chapter.id),
+      );
+      const missingChapterIds = sourceChapterIds.filter((id) => !chaptersInNovel.has(id));
+      if (missingChapterIds.length > 0) {
+        return domainFailure(
+          "invalid_relation",
+          "production plan source chapters are unavailable",
+          {
+            retryable: false,
+            details: { novelId: source.novelId, missingChapterIds },
+          },
+        );
+      }
+    }
+  }
+
+  for (const anchor of plan.anchors) {
+    const kind = planAssetKind(db, projectId, anchor.assetId);
+    if (!kind) {
+      return domainFailure("invalid_relation", "production plan anchor asset is unavailable", {
+        retryable: false,
+        details: { anchorId: anchor.id, assetId: anchor.assetId },
+      });
+    }
+    if (anchor.candidateId) {
+      const candidate = db
+        .select({
+          id: mediaCandidates.id,
+          state: mediaCandidates.state,
+          filePath: mediaCandidates.filePath,
+        })
+        .from(mediaCandidates)
+        .where(
+          and(
+            eq(mediaCandidates.projectId, projectId),
+            eq(mediaCandidates.id, anchor.candidateId),
+            eq(mediaCandidates.targetKind, kind),
+            eq(mediaCandidates.targetId, anchor.assetId),
+          ),
+        )
+        .get();
+      if (!candidate || candidate.state !== "succeeded" || !candidate.filePath) {
+        return domainFailure(
+          "invalid_relation",
+          "production plan anchor candidate is unavailable",
+          {
+            retryable: false,
+            details: { anchorId: anchor.id, candidateId: anchor.candidateId },
+          },
+        );
+      }
+    }
+  }
+
+  const trustedProofAssetIds: string[] = [];
+  if (plan.scenario === "game_promo") {
+    for (const scene of plan.story.scenes) {
+      if (scene.kind !== "real_gameplay_proof" || !scene.proofAssetId) continue;
+      if (!planAssetKind(db, projectId, scene.proofAssetId)) {
+        return domainFailure("invalid_relation", "real gameplay proof asset is unavailable", {
+          retryable: false,
+          details: { sceneId: scene.id, proofAssetId: scene.proofAssetId },
+        });
+      }
+      trustedProofAssetIds.push(scene.proofAssetId);
+    }
+  }
+
+  return domainSuccess({
+    plan,
+    source: source.kind,
+    anchorIds: plan.anchors.map((anchor) => anchor.id),
+    ...(source.kind === "novel" || source.kind === "mixed"
+      ? { sourceNovelId: source.novelId }
+      : {}),
+    sourceChapterIds,
+    trustedProofAssetIds,
+  });
+}
+
+/**
+ * Validate a production_v1 candidate against the current project's owned
+ * references.  This remains a read-only operation; no legacy document is
+ * created as a side effect of validation.
+ */
+export function validateProductionPlanProposal(
+  db: MarkArtLandDb,
+  projectId: string,
+  input: unknown,
+): DomainResult<ProductionPlanValidation> {
+  if (!projectId.trim()) return domainFailure("invalid_input", "projectId is required");
+  const parsed = parseProductionPlanProposal(input);
+  if (!parsed.ok) return parsed;
+  return validatePlanReferences(db, projectId, parsed.value);
+}
+
+export interface CommitProductionPlanProposalInput {
+  proposal: unknown;
+  requestId: string;
+  batchId?: string;
+  snapshotRefs?: string[];
+}
+
+/** Commit one validated proposal as a complete plan candidate, atomically. */
+export function commitProductionPlanProposal(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  input: CommitProductionPlanProposalInput,
+): DomainResult<{ plan: CreativePlan; workspaceId: string; revision: number }> {
+  if (!input || typeof input.requestId !== "string" || !input.requestId.trim()) {
+    return domainFailure("invalid_input", "requestId is required");
+  }
+  const validated = validateProductionPlanProposal(db, context.projectId ?? "", input.proposal);
+  if (!validated.ok) return validated;
+  return saveCreativePlan(db, context, {
+    plan: validated.value.plan,
+    requestId: input.requestId,
+    batchId: input.batchId,
+    snapshotRefs: input.snapshotRefs,
+  });
+}
+
+/** Batch alias used by C's bounded model-output runner.  All validation occurs
+ * before the workspace write, so malformed output cannot publish a partial
+ * plan or a Markdown-only success. */
+export function commitProductionPlanBatch(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  input: CommitProductionPlanProposalInput & { batchId: string },
+): DomainResult<{ plan: CreativePlan; workspaceId: string; revision: number }> {
+  if (!input || typeof input.batchId !== "string" || !input.batchId.trim()) {
+    return domainFailure("invalid_input", "batchId is required");
+  }
+  return commitProductionPlanProposal(db, context, input);
 }
 
 /**

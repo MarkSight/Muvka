@@ -13,7 +13,13 @@ import {
 } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { recoverVideoRemoteResults, videoTrackInputFingerprint } from "./videoRemoteRecovery";
+import {
+  markVideoRemoteSubmitted,
+  markVideoRemoteUnknownReceipt,
+  recoverVideoRemoteResults,
+  snapshotInputFingerprint,
+  videoTrackInputFingerprint,
+} from "./videoRemoteRecovery";
 
 let storageRoot: string;
 let originalDataDir: string | undefined;
@@ -199,5 +205,383 @@ describe("video remote recovery", () => {
     expect(candidate?.state).toBe("succeeded");
     expect(candidate?.filePath).toContain("storage/videos/");
     expect(track?.selectedCandidateId).toBe("cnd_selected");
+  });
+
+  it("recovery uses snapshot ref fingerprint instead of current track params", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    // Track prompt differs from what was submitted — simulates user editing
+    // prompt after submission. Recovery must use the snapshot ref, not the
+    // current track prompt.
+    seedTrack(db, { prompt: "villain walks slowly" });
+    seedRecoverableCandidate(db, {
+      generationSnapshotRef: JSON.stringify({
+        snapshotId: "snap_rec_1",
+        mode: "generate",
+        planRef: { planId: "plan_1", revision: 1 },
+        groupId: "grp_1",
+        profileRef: { profileId: "prof_v1", profileVersion: 1 },
+        adapter: "vendorVideo@1.0.0",
+        prompt: { stage: "creative_instruction", final: "hero runs" },
+        parameters: {
+          targetDurationMs: 5000,
+          providerDurationSec: 5,
+          resolution: null,
+          aspectRatio: null,
+          seed: null,
+          generateAudio: false,
+          frameCount: null,
+        },
+        references: [],
+        canonicalHash: "hash_1",
+      }),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === "https://video.test/v1/videos/tasks/remote_1") {
+          return Response.json({ status: "succeeded", url: "https://cdn.test/out.mp4" });
+        }
+        if (url === "https://cdn.test/out.mp4") {
+          return new Response(Buffer.from("mp4"), {
+            headers: { "content-type": "video/mp4" },
+          });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    await recoverVideoRemoteResults(db, { nowMs: timestamp });
+
+    const candidate = db
+      .select()
+      .from(videoCandidates)
+      .where(eq(videoCandidates.id, "cnd_recover"))
+      .get();
+    expect(candidate?.state).toBe("succeeded");
+    // Auto-selects because the frozen snapshot matches the original submission
+    // even though the track prompt has changed
+    const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
+    expect(track?.selectedCandidateId).toBe("cnd_recover");
+  });
+
+  it("recovery uses snapshot ref (with reference hashes) — auto-selects even when track params changed", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    // Track has no reference materials in its params, but the candidate was
+    // submitted with a reference. Recovery reads the snapshot ref (which has
+    // the references) and matches the candidate fingerprint.
+    seedTrack(db, { state: "generating" });
+    seedRecoverableCandidate(db, {
+      inputFingerprint: videoTrackInputFingerprint({
+        prompt: "hero runs",
+        durationSec: 5,
+        model: "default",
+        referenceHashes: ["ref_hash_A", "ref_hash_B"],
+      }),
+      generationSnapshotRef: JSON.stringify({
+        snapshotId: "snap_ref_1",
+        mode: "reference",
+        planRef: { planId: "plan_1", revision: 1 },
+        groupId: "grp_1",
+        profileRef: { profileId: "prof_v1", profileVersion: 1 },
+        adapter: "vendorVideo@1.0.0",
+        prompt: { stage: "creative_instruction", final: "hero runs" },
+        parameters: {
+          targetDurationMs: 5000,
+          providerDurationSec: 5,
+          resolution: null,
+          aspectRatio: null,
+          seed: null,
+          generateAudio: false,
+          frameCount: null,
+        },
+        references: [
+          { materialId: "mat_a", contentHash: "ref_hash_A", semanticRole: "identity", order: 0 },
+          { materialId: "mat_b", contentHash: "ref_hash_B", semanticRole: "reference", order: 1 },
+        ],
+        canonicalHash: "hash_ref",
+      }),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === "https://video.test/v1/videos/tasks/remote_1") {
+          return Response.json({ status: "succeeded", url: "https://cdn.test/ref_match.mp4" });
+        }
+        if (url === "https://cdn.test/ref_match.mp4") {
+          return new Response(Buffer.from("mp4"), {
+            headers: { "content-type": "video/mp4" },
+          });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    await recoverVideoRemoteResults(db, { nowMs: timestamp });
+
+    const candidate = db
+      .select()
+      .from(videoCandidates)
+      .where(eq(videoCandidates.id, "cnd_recover"))
+      .get();
+    expect(candidate?.state).toBe("succeeded");
+    // Auto-selects because snapshot ref fingerprint matches the candidate's
+    // original submission context, even though the track params don't carry
+    // those reference hashes.
+    const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
+    expect(track?.selectedCandidateId).toBe("cnd_recover");
+  });
+
+  it("different model in snapshot ref prevents auto-select when it changes between submission and recovery", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db, { state: "generating" });
+    // The candidate's inputFingerprint says model "old-model". But the frozen
+    // snapshot ref records "new-model" (simulating a version drift or a
+    // re-freeze). Recovery computes expected fingerprint from the snapshot ref
+    // and detects the mismatch — the candidate is marked as stale.
+    seedRecoverableCandidate(db, {
+      inputFingerprint: videoTrackInputFingerprint({
+        prompt: "hero runs",
+        durationSec: 5,
+        model: "old-model",
+      }),
+      generationSnapshotRef: JSON.stringify({
+        snapshotId: "snap_model_1",
+        mode: "generate",
+        planRef: { planId: "plan_1", revision: 1 },
+        groupId: "grp_1",
+        profileRef: { profileId: "prof_v1", profileVersion: 1 },
+        adapter: "vendorVideo@1.0.0",
+        prompt: { stage: "creative_instruction", final: "hero runs" },
+        parameters: {
+          targetDurationMs: 5000,
+          providerDurationSec: 5,
+          resolution: null,
+          aspectRatio: null,
+          seed: null,
+          generateAudio: false,
+          frameCount: null,
+        },
+        // Intentionally different — the snapshot ref doesn't carry a top-level
+        // "model" field. The fingerprint from the snapshot falls back to the
+        // track's current model ("default") which differs from "old-model".
+        references: [],
+        canonicalHash: "hash_model_1",
+      }),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === "https://video.test/v1/videos/tasks/remote_1") {
+          return Response.json({ status: "succeeded", url: "https://cdn.test/model_stale.mp4" });
+        }
+        if (url === "https://cdn.test/model_stale.mp4") {
+          return new Response(Buffer.from("mp4"), {
+            headers: { "content-type": "video/mp4" },
+          });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    await recoverVideoRemoteResults(db, { nowMs: timestamp });
+
+    // Candidate succeeded but did NOT auto-select because model differs
+    const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
+    expect(track?.selectedCandidateId).toBeNull();
+  });
+});
+
+describe("videoTrackInputFingerprint", () => {
+  it("produces same hash for same inputs", () => {
+    const a = videoTrackInputFingerprint({ prompt: "hello", durationSec: 5, model: "m1" });
+    const b = videoTrackInputFingerprint({ prompt: "hello", durationSec: 5, model: "m1" });
+    expect(a).toBe(b);
+  });
+
+  it("changes when referenceHashes differ", () => {
+    const a = videoTrackInputFingerprint({
+      prompt: "hello", durationSec: 5, model: "m1",
+      referenceHashes: ["ref_a"],
+    });
+    const b = videoTrackInputFingerprint({
+      prompt: "hello", durationSec: 5, model: "m1",
+      referenceHashes: ["ref_b"],
+    });
+    expect(a).not.toBe(b);
+  });
+
+  it("changes when generateAudio differs", () => {
+    const a = videoTrackInputFingerprint({ prompt: "hello", durationSec: 5, model: "m1", generateAudio: false });
+    const b = videoTrackInputFingerprint({ prompt: "hello", durationSec: 5, model: "m1", generateAudio: true });
+    expect(a).not.toBe(b);
+  });
+
+  it("ignores undefined referenceHashes and generateAudio for backwards compatibility", () => {
+    const legacy = videoTrackInputFingerprint({ prompt: "hello", durationSec: 5, model: "m1" });
+    const explicit = videoTrackInputFingerprint({
+      prompt: "hello", durationSec: 5, model: "m1",
+      referenceHashes: undefined,
+      generateAudio: undefined,
+    });
+    expect(legacy).toBe(explicit);
+  });
+});
+
+describe("snapshotInputFingerprint", () => {
+  it("returns null for null input", () => {
+    expect(snapshotInputFingerprint(null, { prompt: "x", durationSec: 1, model: "m" })).toBeNull();
+  });
+
+  it("returns null for undefined input", () => {
+    expect(snapshotInputFingerprint(undefined, { prompt: "x", durationSec: 1, model: "m" })).toBeNull();
+  });
+
+  it("extracts fingerprint from valid snapshot JSON", () => {
+    const fp = snapshotInputFingerprint(
+      JSON.stringify({
+        snapshotId: "s1",
+        mode: "generate",
+        planRef: { planId: "p1", revision: 1 },
+        groupId: "g1",
+        profileRef: { profileId: "pr1", profileVersion: 1 },
+        adapter: "a@1",
+        prompt: { stage: "creative_instruction", final: "hello world" },
+        parameters: { targetDurationMs: 5000, providerDurationSec: 5, generateAudio: false, frameCount: null },
+        references: [],
+        canonicalHash: "ch1",
+      }),
+      { prompt: "fallback", durationSec: 5, model: "m1" },
+    );
+    expect(fp).toBeTruthy();
+    expect(typeof fp).toBe("string");
+    // Should match a direct fingerprint with the snapshot's prompt
+    const direct = videoTrackInputFingerprint({ prompt: "hello world", durationSec: 5, model: "m1" });
+    expect(fp).toBe(direct);
+  });
+
+  it("includes reference hashes from snapshot", () => {
+    const fp = snapshotInputFingerprint(
+      JSON.stringify({
+        snapshotId: "s2",
+        mode: "reference",
+        planRef: { planId: "p1", revision: 1 },
+        groupId: "g2",
+        profileRef: { profileId: "pr1", profileVersion: 1 },
+        adapter: "a@1",
+        prompt: { stage: "creative_instruction", final: "ref scene" },
+        parameters: { targetDurationMs: 3000, providerDurationSec: 3, generateAudio: true, frameCount: null },
+        references: [
+          { materialId: "mat_a", contentHash: "hash_a", semanticRole: "identity", order: 0 },
+          { materialId: "mat_b", contentHash: "hash_b", semanticRole: "reference", order: 1 },
+        ],
+        canonicalHash: "ch2",
+      }),
+      { prompt: "fallback", durationSec: 3, model: "m1" },
+    );
+    const direct = videoTrackInputFingerprint({
+      prompt: "ref scene",
+      durationSec: 3,
+      model: "m1",
+      referenceHashes: ["hash_a", "hash_b"],
+      generateAudio: true,
+    });
+    expect(fp).toBe(direct);
+  });
+
+  it("returns null for malformed JSON", () => {
+    expect(snapshotInputFingerprint("not-json", { prompt: "x", durationSec: 1, model: "m" })).toBeNull();
+  });
+});
+
+describe("markVideoRemoteSubmitted with generationSnapshotRef", () => {
+  it("stores generationSnapshotRef on the candidate", () => {
+    const db = makeDb();
+    const ts = now();
+    seedProject(db, ts);
+    seedTrack(db);
+    db.insert(videoCandidates)
+      .values({
+        id: "cnd_snap_submit",
+        projectId: "p1",
+        trackId: "trk_1",
+        state: "generating",
+        durationSec: 5,
+        createdAt: ts,
+      })
+      .run();
+
+    const snapshotJson = JSON.stringify({
+      snapshotId: "snap_sub_1",
+      mode: "generate",
+      planRef: { planId: "p1", revision: 1 },
+      groupId: "g1",
+      profileRef: { profileId: "pr1", profileVersion: 1 },
+      adapter: "a@1",
+      prompt: { stage: "creative_instruction", final: "hero runs" },
+      parameters: { targetDurationMs: 5000, providerDurationSec: 5, generateAudio: false, frameCount: null },
+      references: [],
+      canonicalHash: "ch_sub_1",
+    });
+
+    markVideoRemoteSubmitted(db, {
+      candidateId: "cnd_snap_submit",
+      taskId: "task_1",
+      providerId: "generic-video",
+      model: "default",
+      remoteJobId: "remote_job_sub_1",
+      inputFingerprint: videoTrackInputFingerprint({ prompt: "hero runs", durationSec: 5, model: "default" }),
+      generationSnapshotRef: snapshotJson,
+    });
+
+    const candidate = db
+      .select()
+      .from(videoCandidates)
+      .where(eq(videoCandidates.id, "cnd_snap_submit"))
+      .get();
+    expect(candidate?.generationSnapshotRef).toBe(snapshotJson);
+    expect(candidate?.remoteJobId).toBe("remote_job_sub_1");
+  });
+});
+
+describe("markVideoRemoteUnknownReceipt", () => {
+  it("marks candidate as blocked with unknown remote state", () => {
+    const db = makeDb();
+    const ts = now();
+    seedProject(db, ts);
+    seedTrack(db);
+    db.insert(videoCandidates)
+      .values({
+        id: "cnd_unknown",
+        projectId: "p1",
+        trackId: "trk_1",
+        state: "generating",
+        durationSec: 5,
+        createdAt: ts,
+      })
+      .run();
+
+    markVideoRemoteUnknownReceipt(db, {
+      candidateId: "cnd_unknown",
+      reason: "No jobId returned",
+    });
+
+    const candidate = db
+      .select()
+      .from(videoCandidates)
+      .where(eq(videoCandidates.id, "cnd_unknown"))
+      .get();
+    expect(candidate?.state).toBe("blocked");
+    expect(candidate?.remoteState).toBe("unknown");
+    expect(candidate?.recoveryState).toBe("blocked");
+    expect(candidate?.errorReason).toBe("No jobId returned");
   });
 });

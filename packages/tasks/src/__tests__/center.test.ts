@@ -257,6 +257,51 @@ describe("TaskCenter", () => {
     expect(center.list("p1")).toHaveLength(4);
   });
 
+  it("deduplicates production operation tasks across centers and terminal states", () => {
+    const db = makeDb();
+    const firstCenter = new TaskCenter(db);
+    const secondCenter = new TaskCenter(db);
+    const input = {
+      projectId: "p1",
+      type: "production_operation" as const,
+      operationKey: "run_1::1::generate_media::group_1::hash_1",
+      attempt: 1,
+      relatedObject: { kind: "production_operation", id: "operation_1" },
+      payload: { runId: "run_1", attempt: 1 },
+    };
+
+    const first = firstCenter.createOrReuseByOperation(input);
+    const concurrent = secondCenter.createOrReuseByOperation(input);
+    expect(first.reused).toBe(false);
+    expect(concurrent).toMatchObject({ reused: true, task: { id: first.task.id } });
+
+    db.update(tasks)
+      .set({ state: "succeeded", endTime: now() })
+      .where(eq(tasks.id, first.task.id))
+      .run();
+    const terminalReplay = secondCenter.createOrReuseByOperation(input);
+    expect(terminalReplay).toMatchObject({ reused: true, task: { id: first.task.id, state: "succeeded" } });
+
+    const nextAttempt = secondCenter.createOrReuseByOperation({
+      ...input,
+      operationKey: `${input.operationKey}::attempt2`,
+      attempt: 2,
+      payload: { ...input.payload, attempt: 2 },
+    });
+    expect(nextAttempt.reused).toBe(false);
+    expect(firstCenter.list("p1")).toHaveLength(2);
+  });
+
+  it("isolates task-change observer failures from persistence", () => {
+    const center = new TaskCenter(makeDb(), {
+      onTaskChange: () => {
+        throw new Error("observer failed");
+      },
+    });
+    expect(() => center.create({ projectId: "p1", type: "export" })).not.toThrow();
+    expect(center.list("p1")).toHaveLength(1);
+  });
+
   it("cancels all unfinished tasks in one project only", async () => {
     const db = makeDb();
     const center = new TaskCenter(db);

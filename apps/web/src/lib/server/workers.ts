@@ -18,6 +18,7 @@ import {
   modelBindings,
   novelMemory,
   novels,
+  productionOperations,
   projects,
   type providerConfigs,
   scriptEpisodeAssets,
@@ -59,11 +60,15 @@ import {
   type GenerationIntent,
   GenerationIntentSchema,
   type ModelDef,
+  type OperationRecord,
+  type ProductionResult,
+  type ProductionServices,
   SCENARIO_TASK_TYPES_WITHOUT_WORKER,
   StoryBibleSchema,
   type StoryboardAssetRef,
   VideoDescSchema,
   type VideoPromptFormat,
+  createProductionServices,
   newId,
   now,
   splitNegativeSegment,
@@ -182,6 +187,10 @@ import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
 import { recordUnitUsage } from "./usage";
+import {
+  executeProductionOperation,
+  isProductionOperation,
+} from "./productionOperations";
 import {
   completeVideoCandidate,
   createVideoGenerationCandidate,
@@ -344,12 +353,118 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
   // forever if a row ever appeared (an older build, a direct create()). A
   // throwing worker turns that silent hang into an immediate, readable failure.
   for (const type of SCENARIO_TASK_TYPES_WITHOUT_WORKER) {
+    // production_operation gets a real worker below — skip the placeholder.
+    if (type === "production_operation") continue;
     registerAuditedWorker(taskCenter, type, async () => {
       throw new Error(
         taskCapability(type).disabledReason ?? `${type} has no worker in this build.`,
       );
     });
   }
+
+  // E-06: production_operation — the unified entry point for all production
+  // run operations. The task payload carries the operation identity; the
+  // handler loads the full operation record and its frozen snapshot, then
+  // delegates to executeProductionOperation which routes by operation type
+  // to the correct C/D/F/B/E/G/H service port.
+  registerAuditedWorker(
+    taskCenter,
+    "production_operation",
+    async (task, signal) => {
+      if (signal.aborted) throw new Error("production_operation_cancelled");
+
+      const payload = task.payload as {
+        runId?: unknown;
+        operationKey?: unknown;
+        attempt?: unknown;
+      } | undefined;
+      if (
+        !payload ||
+        typeof payload.runId !== "string" ||
+        typeof payload.operationKey !== "string" ||
+        typeof payload.attempt !== "number"
+      ) {
+        throw new Error(
+          "production_operation_payload_invalid: expected { runId, operationKey, attempt }",
+        );
+      }
+
+      // Load the full operation record from DB.
+      const operationRow = db
+        .select()
+        .from(productionOperations)
+        .where(
+          and(
+            eq(productionOperations.runId, payload.runId as string),
+            eq(productionOperations.operationKey, payload.operationKey as string),
+            eq(productionOperations.attempt, payload.attempt as number),
+          ),
+        )
+        .get();
+
+      if (!operationRow) {
+        throw new Error(
+          `production_operation_not_found: ${payload.operationKey} attempt ${payload.attempt}`,
+        );
+      }
+
+      // Determine the operation type from the key for routing.
+      const operationType = operationRow.operationKey.split("::")[2];
+      if (!operationType || !isProductionOperation(operationType)) {
+        throw new Error(
+          `production_operation_unknown_type: ${operationType}`,
+        );
+      }
+
+      // Create the production services bag (ports register their real
+      // implementations during server startup; unwired ports fail loudly).
+      const services: ProductionServices = createProductionServices();
+
+      // Build the operation record with the frozen snapshot attached so
+      // executeProductionOperation can pass it to the target service.
+      const operationRecord = {
+        operationKey: operationRow.operationKey,
+        attempt: operationRow.attempt,
+        state: operationRow.state as OperationRecord["state"],
+        inputHash: operationRow.inputHash,
+        taskId: operationRow.taskId,
+        remoteHandle: operationRow.remoteHandle,
+        outputRefs: operationRow.outputRefs,
+        updatedAtMs: operationRow.updatedAt,
+        // Attach snapshot data read from the ref for the handlers
+        snapshot: operationRow.snapshotRef
+          ? { snapshotRef: operationRow.snapshotRef }
+          : undefined,
+      };
+
+      const result = await executeProductionOperation(
+        operationRecord,
+        services,
+      );
+
+      if (!result.ok) {
+        throw new Error(
+          `production_operation_failed: ${result.code ?? "unknown"} — ${result.message ?? String(result)}`,
+        );
+      }
+
+      // Result is recorded by the reconciler via handleProductionTaskChange,
+      // so the worker only needs to surface errors — success is handled
+      // by the TaskCenter lifecycle.
+    },
+  );
+}
+
+/**
+ * Build the registry of wired production services for the current process.
+ * Each port is resolved from the server context once at startup; the
+ * resulting bag is reused across all production_operation task executions.
+ */
+export function buildProductionServices(): ProductionServices {
+  return createProductionServices({
+    // These will be wired by individual module registrations during startup.
+    // At this stage they remain unwired (loud failure on call).
+  });
 }
 
 export const DELIVERY_GATE_CHECK_IDS = [

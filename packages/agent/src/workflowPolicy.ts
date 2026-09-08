@@ -51,6 +51,12 @@ export interface ResolveWorkflowIntentInput {
    * When null/undefined, falls back to builtin comic-drama routing.
    */
   scenarioModel?: ScenarioWorkflowModel | null;
+  /**
+   * Execution dispatch: "production_v1" resolves prerequisites against the
+   * unified creative plan/run (no novel/episode-document hard prerequisites);
+   * "legacy" (default) keeps every existing guard unchanged.
+   */
+  executionMode?: "legacy" | "production_v1";
 }
 
 export interface WorkflowRoute {
@@ -122,6 +128,12 @@ const SURFACE_STAGE: Partial<Record<WorkflowSurface, WorkflowStageId>> = {
 
 export function resolveWorkflowIntent(input: ResolveWorkflowIntentInput): WorkflowRoute {
   const surface = input.surface ?? "chat";
+
+  // Unified production dispatch: prerequisites resolve against the plan/run,
+  // never against novel or episode documents. Legacy behavior stays intact.
+  if (input.executionMode === "production_v1") {
+    return resolveProductionRunIntent(input, surface);
+  }
 
   // Scenario-aware routing: when a scenario model is provided, try to resolve
   // the stage from the scenario's stageGraph first.
@@ -338,6 +350,77 @@ function missingForScenario(
     missing.add("text_model");
   }
   return [...missing];
+}
+
+/**
+ * production_v1 intent resolution (contracts.md RUN): the authoritative inputs
+ * are the run and its creative plan. Document-existence prerequisites
+ * (novel chapters, script episodes) never block the original path — what must
+ * exist is the run target. Progress still flows through named run commands;
+ * the agent can never push a run forward by replying.
+ */
+function resolveProductionRunIntent(
+  input: ResolveWorkflowIntentInput,
+  surface: WorkflowSurface,
+): WorkflowRoute {
+  const explicitTextStage = textStage(input.text);
+  const target = targetStage(input.target?.kind);
+  const surfaceStage = SURFACE_STAGE[surface];
+  const stage = input.taskType
+    ? stageForTask(input.taskType, target, explicitTextStage)
+    : (explicitTextStage ?? target ?? surfaceStage ?? "project");
+  const routeStage = workflowStage(stage);
+  const role = roleFor(input.text, input.taskType);
+
+  const missing = new Set<string>();
+  // Run-scoped work needs a run target, not an episode document.
+  if (routeStage.requiredState.includes("scriptEpisodeId") && !input.target?.id) {
+    missing.add("runId");
+  }
+  if (input.availableState) {
+    const available = new Set(input.availableState);
+    for (const key of routeStage.requiredState) {
+      if (key === "scriptEpisodeId") continue;
+      if (!available.has(key)) missing.add(key);
+    }
+  }
+  if (input.capabilities?.textModelAvailable === false && roleNeedsTextModel(input.text)) {
+    missing.add("text_model");
+  }
+  const missingPrerequisites = [...missing];
+
+  const taskCreatableByAgent = input.taskType
+    ? routeStage.allowedTaskTypes.includes(input.taskType) &&
+      assertTaskCreatable({ type: input.taskType, entrypoint: "agent_tool" }).ok &&
+      (input.capabilities?.taskTypes?.includes(input.taskType) ?? true) &&
+      missingPrerequisites.length === 0
+    : false;
+
+  const evidence = [
+    "executionMode:production_v1",
+    input.taskType
+      ? `task:${input.taskType}`
+      : explicitTextStage
+        ? `intent:${explicitTextStage}`
+        : target
+          ? `target:${input.target?.kind}`
+          : surfaceStage
+            ? `surface:${surface}`
+            : "fallback:project",
+    ...(input.target?.id ? [`targetId:${input.target.id}`] : []),
+    ...(input.capabilities?.textModelAvailable === false ? ["capability:text_model_missing"] : []),
+  ];
+
+  return {
+    stage,
+    surface,
+    role,
+    allowedTaskTypes: routeStage.allowedTaskTypes,
+    missingPrerequisites,
+    completionContract: completionFor(role, input.taskType),
+    taskCreatableByAgent,
+    evidence,
+  };
 }
 
 export function assertWorkflowSideEffect(

@@ -52,6 +52,10 @@ export const flowGuardRules: FlowGuardRule[] = [
     onMissing: "rewrite",
     instruction:
       'This task must call invoke_skill with skill_name="story-skeleton" before saving or summarizing the story skeleton.',
+    // Legacy novel-first pipeline only: production_v1 plans synthesize the
+    // story structure through the unified planning pipeline, so requiring the
+    // legacy document skill would misblock authorized original creation.
+    appliesTo: { executionMode: ["legacy"] },
   },
   {
     id: "agent.director_plan",
@@ -65,6 +69,8 @@ export const flowGuardRules: FlowGuardRule[] = [
     onMissing: "rewrite",
     instruction:
       'This task must call invoke_skill with skill_name="director-plan" before writing the shooting plan.',
+    // Legacy pipeline only — see agent.story_skeleton above.
+    appliesTo: { executionMode: ["legacy"] },
   },
   {
     id: "prompt.asset.character",

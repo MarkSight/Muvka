@@ -1,3 +1,5 @@
+# production_v1: keep
+
 ---
 name: promo-clip-script
 description: Write one shootable game promotion clip script with independent hook variants, a three-second promise, gameplay proof, deterministic overlays, and independent aspect notes.

@@ -1,3 +1,5 @@
+# production_v1: keep
+
 ---
 name: promo-narrative-strategy
 description: Create a matrix-driven game-promotion strategy across audience, platform, duration, aspect, narrative style, hook, call to action, and mute readability.

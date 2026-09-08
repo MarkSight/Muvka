@@ -18,6 +18,88 @@ import {
   domainSuccess,
 } from "./contracts";
 
+/** Projection-only episode writer. The caller owns the surrounding transaction
+ * and revision policy; this command only inserts the episode aggregate row. */
+export function createProjectedScriptEpisode(
+  db: Pick<MarkArtLandDb, "select" | "insert">,
+  input: typeof scriptEpisodes.$inferInsert,
+) {
+  db.insert(scriptEpisodes).values(input).run();
+  return db
+    .select()
+    .from(scriptEpisodes)
+    .where(and(eq(scriptEpisodes.projectId, input.projectId), eq(scriptEpisodes.id, input.id)))
+    .get();
+}
+
+/** Keep the deterministic plan→projection index in the existing workspace
+ * owner. This is metadata only; generated media and candidates remain intact
+ * when a plan patch removes a segment. */
+export function saveProductionProjectionIndex(
+  db: Pick<MarkArtLandDb, "select" | "insert" | "update">,
+  input: {
+    projectId: string;
+    scriptEpisodeId: string;
+    planId: string;
+    indexValue: Record<string, unknown>;
+    updatedAt: number;
+  },
+) {
+  const current = db
+    .select()
+    .from(episodeProductionWorkspaces)
+    .where(
+      and(
+        eq(episodeProductionWorkspaces.projectId, input.projectId),
+        eq(episodeProductionWorkspaces.kind, "video_tracks"),
+      ),
+    )
+    .get();
+  const structured = current?.structured ?? {};
+  const oldPlans = structured.productionPlans;
+  const productionPlans =
+    oldPlans && typeof oldPlans === "object" && !Array.isArray(oldPlans)
+      ? { ...(oldPlans as Record<string, unknown>), [input.planId]: input.indexValue }
+      : { [input.planId]: input.indexValue };
+  if (current) {
+    const previousValue =
+      oldPlans && typeof oldPlans === "object" && !Array.isArray(oldPlans)
+        ? (oldPlans as Record<string, unknown>)[input.planId]
+        : undefined;
+    if (JSON.stringify(previousValue) === JSON.stringify(input.indexValue)) {
+      return { id: current.id, changed: false };
+    }
+    db.update(episodeProductionWorkspaces)
+      .set({
+        structured: { ...structured, productionPlans },
+        version: current.version + 1,
+        updatedAt: input.updatedAt,
+      })
+      .where(
+        and(
+          eq(episodeProductionWorkspaces.id, current.id),
+          eq(episodeProductionWorkspaces.version, current.version),
+        ),
+      )
+      .run();
+    return { id: current.id, changed: true };
+  }
+  const id = newId("epw");
+  db.insert(episodeProductionWorkspaces)
+    .values({
+      id,
+      projectId: input.projectId,
+      scriptEpisodeId: input.scriptEpisodeId,
+      kind: "video_tracks",
+      content: "",
+      structured: { productionPlans },
+      version: 1,
+      updatedAt: input.updatedAt,
+    })
+    .run();
+  return { id, changed: true };
+}
+
 export function updateScriptEpisodeState(
   db: MarkArtLandDb,
   context: OperationContext,

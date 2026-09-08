@@ -1,3 +1,5 @@
+# production_v1: keep
+
 ---
 name: promo-narrative-worldbuild-epic
 description: Shape a game promotion clip as a worldbuilding epic with a reveal-first hook and a readable scale curve.

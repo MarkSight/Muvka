@@ -1,3 +1,5 @@
+# production_v1: source-only
+
 ---
 name: novel-story-bible
 description: Generate a complete story bible (settings) for an original novel from a seed idea and options — genre, premise, theme, world, lore, power system, factions, characters, conflict, main plot, character arcs

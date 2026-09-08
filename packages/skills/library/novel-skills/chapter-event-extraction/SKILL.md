@@ -1,3 +1,5 @@
+# production_v1: source-only
+
 ---
 name: chapter-event-extraction
 description: Extract structured events from novel chapters (characters, core event, plot relevance, density, duration, emotion, adaptation value)

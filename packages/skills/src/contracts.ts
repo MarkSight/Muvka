@@ -31,7 +31,10 @@ export function validateSkillToolContracts(
     const required = new Set(skill.requiredTools ?? []);
     const disallowed = new Set(skill.disallowedTools ?? []);
 
-    if (allowed.size === 0) {
+    // Disabled/reference skills are still parsed so the UI can inspect them,
+    // but they are not executable model instructions and therefore may have
+    // no runtime tool contract. Active skills must always declare one.
+    if (allowed.size === 0 && !skill.disableModelInvocation) {
       diagnostics.push(
         diagnostic(skill, "missing_allowed_tools", "Skill must declare allowed-tools"),
       );

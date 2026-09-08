@@ -1,3 +1,5 @@
+# production_v1: keep
+
 ---
 name: promo-narrative-versus-clash
 description: Shape a game promotion clip as a versus clash with an immediate contrast, legible opposing actions, and a decisive result.

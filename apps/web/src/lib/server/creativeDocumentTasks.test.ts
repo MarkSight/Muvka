@@ -18,12 +18,18 @@ import {
 import { TaskCenter } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
+import { comicDramaPlan } from "../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures.js";
 import {
   CreativeDocumentTaskError,
+  commitProductionPlanBatch,
+  commitProductionPlanProposal,
   enqueueClipPlanGeneration,
   enqueueCreativeDocumentGeneration,
+  parseProductionPlanProposal,
   runCreativeDocumentGeneration,
+  validateProductionPlanProposal,
 } from "./creativeDocumentTasks";
+import { createOperationContext } from "./dataObjects/contracts";
 import { flowGuardRules } from "./flowGuardConfig";
 
 function makeDb() {
@@ -115,6 +121,88 @@ function insertEpisode(
     })
     .run();
 }
+
+function originalPlan() {
+  const base = comicDramaPlan();
+  return {
+    ...base,
+    projectId: "prj_1",
+    planId: "plan_original_1",
+    brief: {
+      ...base.brief,
+      source: { kind: "idea" },
+      idea: "原创：车站重逢后两姐妹交换身份",
+    },
+    anchors: [],
+    groups: [{ ...base.groups[0], anchorIds: [] }],
+  };
+}
+
+describe("production_v1 semantic plan boundary", () => {
+  it("accepts an original idea without legacy chapter events or long documents", () => {
+    const db = makeDb();
+    db.delete(chapterEvents).run();
+
+    const result = validateProductionPlanProposal(db, "prj_1", originalPlan());
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.source).toBe("idea");
+    expect(result.value.sourceChapterIds).toEqual([]);
+    expect(db.select().from(scriptWorkspaces).all()).toHaveLength(0);
+  });
+
+  it("rejects malformed or unavailable adaptation references before commit", () => {
+    const db = makeDb();
+    const malformed = parseProductionPlanProposal({ format: "creative_plan_v1" });
+    expect(malformed).toMatchObject({ ok: false, code: "invalid_input" });
+
+    const missingNovel = comicDramaPlan({
+      projectId: "prj_1",
+      planId: "plan_missing_novel",
+      anchors: [],
+      groups: [{ ...comicDramaPlan().groups[0], anchorIds: [] }],
+      brief: {
+        ...comicDramaPlan().brief,
+        source: { kind: "novel", novelId: "nvl_missing", chapterIds: [] },
+      },
+    });
+    const result = validateProductionPlanProposal(db, "prj_1", missingNovel);
+    expect(result).toMatchObject({ ok: false, code: "invalid_relation" });
+    expect(db.select().from(scriptWorkspaces).all()).toHaveLength(0);
+  });
+
+  it("commits a complete structured batch idempotently without a Markdown double write", () => {
+    const db = makeDb();
+    const context = createOperationContext({
+      projectId: "prj_1",
+      actor: "agent",
+      source: "agent_tool",
+      operationId: "op_plan_commit",
+    });
+    const first = commitProductionPlanBatch(db, context, {
+      batchId: "batch_plan_1",
+      requestId: "req_plan_1",
+      proposal: { plan: originalPlan() },
+    });
+    expect(first.ok).toBe(true);
+    const workspace = db.select().from(scriptWorkspaces).get();
+    expect(workspace?.kind).toBe("clip_plan");
+    expect(workspace?.content).toBe("");
+    expect(workspace?.structured).toMatchObject({
+      format: "creative_plan_v1",
+      plan: { planId: "plan_original_1" },
+    });
+
+    const replay = commitProductionPlanBatch(db, context, {
+      batchId: "batch_plan_1",
+      requestId: "req_plan_1",
+      proposal: { plan: originalPlan() },
+    });
+    expect(replay).toMatchObject({ ok: true, reused: true });
+    expect(db.select().from(scriptWorkspaces).all()).toHaveLength(1);
+  });
+});
 
 describe("creative document task contract", () => {
   it("routes clip plan generation to the clip-plan skill", () => {

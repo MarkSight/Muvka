@@ -641,6 +641,10 @@ export const videoTracks = sqliteTable(
     durationSec: real("duration_sec").notNull().default(5),
     model: text("model"),
     selectedCandidateId: text("selected_candidate_id"),
+    /** Remote job id saved immediately on submit, used for polling. */
+    remoteJobId: text("remote_job_id"),
+    /** Frozen GenerationSnapshot JSON captured at submission time. */
+    generationSnapshotRef: text("generation_snapshot_ref"),
     /** null falls back to the project-level videoRatio/imageQuality. */
     aspectRatio: text("aspect_ratio"),
     resolution: text("resolution"),
@@ -744,6 +748,9 @@ export const videoCandidates = sqliteTable(
     lastPolledAt: integer("last_polled_at"),
     recoverAfter: integer("recover_after"),
     inputFingerprint: text("input_fingerprint"),
+    /** Frozen GenerationSnapshot JSON captured at submission time. Recovery
+     * reads this ref instead of re-reading current track parameters. */
+    generationSnapshotRef: text("generation_snapshot_ref"),
     state: text("state").notNull().default("idle"),
     errorReason: text("error_reason"),
     durationSec: real("duration_sec").notNull().default(0),
@@ -1570,3 +1577,150 @@ export const skillRoutes = sqliteTable("skill_routes", {
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   updatedAt: integer("updated_at").notNull(),
 });
+
+// ---------------------------------------------------------------------------
+// Unified production runs (contracts.md RUN) — the scene-neutral run record
+// for all newly hosted creation. Plans stay in workspaces / version_snapshots;
+// task leases stay in tasks; media bodies stay in the asset/candidate stores.
+// Ownership: E commands (productionRunCommands.ts). Tables frozen in A-04 —
+// later schema changes must go back through A.
+// ---------------------------------------------------------------------------
+
+/** One production commission. planId+planRevision is an immutable reference. */
+export const productionRuns = sqliteTable(
+  "production_runs",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    /** comic_drama | game_promo | ad_series */
+    scenario: text("scenario").notNull(),
+    planId: text("plan_id").notNull(),
+    /** The plan revision this run started from — never mutated afterwards. */
+    planRevision: integer("plan_revision").notNull(),
+    schemaVersion: integer("schema_version").notNull().default(1),
+    /** Run-row optimistic revision for CAS on commands. */
+    revision: integer("revision").notNull().default(0),
+    /** planning | running | paused | completed | cancelled | blocked */
+    status: text("status").notNull().default("planning"),
+    /** auto | preview | interactive */
+    executionMode: text("execution_mode").notNull().default("auto"),
+    expectedDeliverables: text("expected_deliverables", { mode: "json" })
+      .notNull()
+      .$type<string[]>()
+      .default([]),
+    /** Latest control request (pause/resume/cancel) with actor and reason. */
+    controlIntent: text("control_intent", { mode: "json" }).$type<{
+      action: string;
+      reason?: string;
+      actor: string;
+      atMs: number;
+    }>(),
+    blockedReason: text("blocked_reason"),
+    /** Startup idempotency: same requestId+requestHash replays the same run. */
+    requestId: text("request_id").notNull(),
+    requestHash: text("request_hash").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("production_runs_request_unique").on(t.projectId, t.requestId, t.requestHash),
+    index("production_runs_project_idx").on(t.projectId),
+    index("production_runs_status_idx").on(t.status, t.updatedAt),
+  ],
+);
+
+/** Logical operations of one run; attempts share operationKey, tasks don't. */
+export const productionOperations = sqliteTable(
+  "production_operations",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => productionRuns.id),
+    operationKey: text("operation_key").notNull(),
+    attempt: integer("attempt").notNull().default(1),
+    inputHash: text("input_hash").notNull(),
+    /** registered | queued | running | succeeded | failed | exhausted */
+    state: text("state").notNull().default("registered"),
+    /** Frozen request reference (generation snapshot id), when compiled. */
+    snapshotRef: text("snapshot_ref"),
+    /** Same-project task row executing this attempt (app-level association). */
+    taskId: text("task_id"),
+    /** Remote provider job handle for resume/recovery. */
+    remoteHandle: text("remote_handle"),
+    /** Deliverable/candidate ids produced by this attempt (JSON). */
+    outputRefs: text("output_refs", { mode: "json" }).notNull().$type<string[]>().default([]),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("production_operations_attempt_unique").on(t.runId, t.operationKey, t.attempt),
+    index("production_operations_project_idx").on(t.projectId),
+    index("production_operations_state_idx").on(t.runId, t.state),
+  ],
+);
+
+/**
+ * Append-only run facts with an outbox marker that is separate from the body:
+ * dispatched_at is mutable delivery state, the payload column is immutable.
+ */
+export const productionEvents = sqliteTable(
+  "production_events",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => productionRuns.id),
+    seq: integer("seq").notNull(),
+    type: text("type").notNull(),
+    /** operation key this event belongs to, when operation-scoped. */
+    operationId: text("operation_id"),
+    payloadSchemaVersion: integer("payload_schema_version").notNull().default(1),
+    payload: text("payload", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    actor: text("actor"),
+    /** Command idempotency: same requestId+requestHash never double-appends. */
+    requestId: text("request_id"),
+    requestHash: text("request_hash"),
+    /** Outbox consumption marker — NOT part of the immutable fact body. */
+    dispatchedAt: integer("dispatched_at"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("production_events_seq_unique").on(t.runId, t.seq),
+    uniqueIndex("production_events_request_unique").on(t.runId, t.requestId, t.requestHash),
+    index("production_events_outbox_idx").on(t.dispatchedAt, t.runId),
+  ],
+);
+
+/**
+ * Append-only budget vouchers. Corrections reference the voucher they adjust
+ * (reversal_of → event_key); amounts are never updated in place. Unknown
+ * amounts store amount_unknown=1 and leave amount_minor NULL — unknown ≠ 0.
+ */
+export const productionBudgetEvents = sqliteTable(
+  "production_budget_events",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => productionRuns.id),
+    operationKey: text("operation_key"),
+    attempt: integer("attempt"),
+    /** authorization | reservation | actual | release | correction */
+    type: text("type").notNull(),
+    currency: text("currency").notNull(),
+    amountMinor: integer("amount_minor"),
+    amountUnknown: integer("amount_unknown", { mode: "boolean" }).notNull().default(false),
+    quoteVersion: text("quote_version"),
+    sourceId: text("source_id"),
+    eventKey: text("event_key").notNull().unique(),
+    reversalOf: text("reversal_of"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("production_budget_events_run_idx").on(t.runId)],
+);

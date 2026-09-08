@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import {
   buildHailuoBody,
+  buildHailuoV2Body,
   buildSeedanceBody,
   buildViduRequest,
   buildWanBody,
   isVendorVideoTransport,
   runVendorVideoJob,
+  submitVendorVideoJob,
   withBlockingCompositionReference,
 } from "../vendorVideo.js";
 
@@ -68,6 +70,72 @@ describe("vendor video body builders", () => {
     ).toBe(true);
   });
 
+  it("H3 v2 uses multimodal content and does not silently truncate references", () => {
+    const references = Array.from({ length: 9 }, (_, index) => ({
+      url: `data:h3-${index}`,
+      role: index === 0 ? "identity" : "scene",
+    }));
+    const body = buildHailuoV2Body({
+      ...base,
+      modelName: "MiniMax-H3",
+      resolution: "768P",
+      referenceImages: references,
+    });
+    expect(body).toMatchObject({
+      model: "MiniMax-H3",
+      duration: 6,
+      resolution: "768P",
+      ratio: "16:9",
+    });
+    expect(body.content).toEqual([
+      { type: "text", text: "a hero turns" },
+      ...references.map((reference) => ({
+        type: "image_url",
+        image_url: { url: reference.url },
+        role: reference.role,
+      })),
+    ]);
+    expect(() =>
+      buildHailuoV2Body({ ...base, modelName: "MiniMax-H3", referenceImages: [...references, ...references.slice(0, 1)] }),
+    ).toThrow(/at most 9/);
+  });
+
+  it("Ark forwards image/video/audio references in order with explicit roles", () => {
+    const body = buildSeedanceBody({
+      ...base,
+      modelName: "doubao-seedance-2-5-260628",
+      mode: "reference",
+      referenceImages: [{ url: "img", role: "identity" }],
+      referenceVideos: [{ url: "video", role: "motion" }],
+      referenceAudios: [{ url: "audio", role: "voice" }],
+    });
+    expect(body.omni_reference_task_type).toBe("reference");
+    expect(body.content).toEqual([
+      { type: "text", text: "a hero turns" },
+      { type: "image_url", image_url: { url: "img" }, role: "identity" },
+      { type: "video_url", video_url: { url: "video" }, role: "motion" },
+      { type: "audio_url", audio_url: { url: "audio" }, role: "voice" },
+    ]);
+  });
+
+  it("counts explicit frame inputs toward Ark's image cap and infers reference mode", () => {
+    const images = Array.from({ length: 30 }, (_, index) => ({ url: `image-${index}`, role: "scene" }));
+    expect(() =>
+      buildSeedanceBody({
+        ...base,
+        modelName: "doubao-seedance-2-5-260628",
+        firstFrame: "first",
+        referenceImages: images,
+      }),
+    ).toThrow(/at most 30 images/);
+    const reference = buildSeedanceBody({
+      ...base,
+      modelName: "doubao-seedance-2-5-260628",
+      referenceImages: [{ url: "image", role: "scene" }],
+    });
+    expect(reference.omni_reference_task_type).toBe("reference");
+  });
+
   it("D-013 无位图则与接线前逐字段一致: an absent bitmap URL leaves the gradient untouched", () => {
     const existing = [
       { url: "data:ref1", role: "character identity" },
@@ -124,6 +192,18 @@ describe("vendor video body builders", () => {
     const startEnd = buildViduRequest({ ...base, firstFrame: "u1", lastFrame: "u2" });
     expect(startEnd.path).toBe("/start-end2video");
     expect(startEnd.body.images).toEqual(["u1", "u2"]);
+  });
+
+  it("rejects generic references for vendors whose API only has frame slots", () => {
+    expect(() => buildViduRequest({ ...base, referenceImages: [{ url: "ref", role: "identity" }] })).toThrow(
+      /generic references cannot be sent/,
+    );
+    expect(() => buildWanBody({ ...base, referenceVideos: [{ url: "clip" }] })).toThrow(
+      /generic references cannot be sent/,
+    );
+    expect(() => buildHailuoBody({ ...base, modelName: "MiniMax-Hailuo-2.3", referenceImages: [{ url: "ref", role: "identity" }] })).toThrow(
+      /accepts only explicit first\/last frame/,
+    );
   });
 
   it("Wan nests input/parameters and maps single vs first-last frame", () => {
@@ -197,5 +277,106 @@ describe("vendor video body builders", () => {
     ).resolves.toBe("https://cdn.test/out.mp4");
 
     expect(events).toEqual(["submit", "submitted:remote-1", "sleep", "poll"]);
+  });
+
+  it("classifies a transport timeout as submission_unknown and preserves the request key", async () => {
+    const def = BUILTIN_PROVIDERS.find((provider) => provider.id === "seedance-volcengine");
+    if (!def) throw new Error("missing Seedance provider fixture");
+    const result = await submitVendorVideoJob(
+      "seedance_ark",
+      def,
+      {
+        id: "cfg",
+        providerId: def.id,
+        enabled: true,
+        inputValues: { apiKey: "key", baseUrl: "https://video.test" },
+        enabledModels: ["doubao-seedance-2-5-260628"],
+        concurrency: null,
+        rateLimitPerMin: null,
+        lastTestAt: null,
+        lastTestOk: null,
+      },
+      { ...base, modelName: "doubao-seedance-2-5-260628", requestKey: "req-1" },
+      {
+        fetchImpl: (async () => {
+          throw new TypeError("fetch failed");
+        }) as typeof fetch,
+      },
+    );
+    expect(result).toEqual(expect.objectContaining({ state: "submission_unknown", requestKey: "req-1" }));
+  });
+
+  it("keeps a missing receipt and HTTP 5xx recoverable, while retaining an accepted id", async () => {
+    const def = BUILTIN_PROVIDERS.find((provider) => provider.id === "seedance-volcengine");
+    if (!def) throw new Error("missing Seedance provider fixture");
+    const config: ProviderConfig = {
+      id: "cfg",
+      providerId: def.id,
+      enabled: true,
+      inputValues: { apiKey: "key", baseUrl: "https://video.test" },
+      enabledModels: ["doubao-seedance-2-5-260628"],
+      concurrency: null,
+      rateLimitPerMin: null,
+      lastTestAt: null,
+      lastTestOk: null,
+    };
+    const params = { ...base, modelName: "doubao-seedance-2-5-260628", requestKey: "req-recover" };
+
+    const emptyReceipt = await submitVendorVideoJob(
+      "seedance_ark",
+      def,
+      config,
+      params,
+      { fetchImpl: (async () => Response.json({})) as typeof fetch },
+    );
+    expect(emptyReceipt).toEqual(expect.objectContaining({ state: "submission_unknown", requestKey: "req-recover" }));
+
+    const gatewayFailure = await submitVendorVideoJob(
+      "seedance_ark",
+      def,
+      config,
+      params,
+      { fetchImpl: (async () => new Response("gateway timeout", { status: 503 })) as typeof fetch },
+    );
+    expect(gatewayFailure).toEqual(expect.objectContaining({ state: "submission_unknown", requestKey: "req-recover" }));
+
+    const observerFailure = await submitVendorVideoJob(
+      "seedance_ark",
+      def,
+      config,
+      params,
+      {
+        fetchImpl: (async () => Response.json({ id: "ark-accepted" })) as typeof fetch,
+        onSubmitted: () => { throw new Error("persistence observer failed"); },
+      },
+    );
+    expect(observerFailure).toEqual({ state: "accepted", jobId: "ark-accepted" });
+  });
+
+  it("rejects a known wrong service/model combination before sending", async () => {
+    const def = BUILTIN_PROVIDERS.find((provider) => provider.id === "hailuo-minimax");
+    if (!def) throw new Error("missing MiniMax provider fixture");
+    const fetchImpl = async () => {
+      throw new Error("network must not be reached");
+    };
+    await expect(
+      submitVendorVideoJob(
+        "minimax_video",
+        def,
+        {
+          id: "cfg",
+          providerId: def.id,
+          enabled: true,
+          inputValues: { apiKey: "key", baseUrl: "https://video.test" },
+          enabledModels: ["MiniMax-H3"],
+          concurrency: null,
+          rateLimitPerMin: null,
+          lastTestAt: null,
+          lastTestOk: null,
+        },
+        { ...base, modelName: "doubao-seedance-2-5-260628" },
+        { fetchImpl: fetchImpl as typeof fetch },
+      ),
+    ).rejects.toThrow(/cannot send model/);
   });
 });

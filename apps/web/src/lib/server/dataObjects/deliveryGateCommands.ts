@@ -4,6 +4,7 @@ import {
   deliveryGateRuns,
   projects,
 } from "@markartland/db";
+import type { QualityEvidence } from "@markartland/shared";
 import { newId, now } from "@markartland/shared";
 import { and, asc, desc, eq } from "drizzle-orm";
 import {
@@ -23,7 +24,13 @@ export const DELIVERY_GATE_RUN_STATUSES = [
   "unchecked",
 ] as const;
 
-export const DELIVERY_GATE_CHECK_SOURCES = ["completeness", "spec", "visual", "manual"] as const;
+export const DELIVERY_GATE_CHECK_SOURCES = [
+  "completeness",
+  "spec",
+  "visual",
+  "manual",
+  "quality_evidence",
+] as const;
 
 export const DELIVERY_GATE_CHECK_STATUSES = ["pass", "fail", "manual", "unchecked"] as const;
 
@@ -579,4 +586,66 @@ export function resolveDeliveryGate(
       ? { applicability: "legacy_unchecked", status: "unchecked", legacyEvidence }
       : { applicability: "unchecked", status: "unchecked" },
   );
+}
+
+// ---------------------------------------------------------------------------
+// Shared quality-evidence bridge (G-01, contracts.md QE)
+// ---------------------------------------------------------------------------
+
+/**
+ * Persist one shared `QualityEvidence` verdict against a gate run.
+ *
+ * The evidence is stored as a named `quality_evidence` check whose id is the
+ * evidence id (idempotent replays reuse the row; different content under the
+ * same id fails like any other named check). The verdict mapping is strict:
+ * `pass` → pass, `fail` → fail, `uncertain` → unchecked — an uncertain
+ * checker can never let the run pass, and a failing evidence blocks it. The
+ * evidence must be about the gate run's own candidate; evidence recorded for
+ * a different candidate is rejected instead of silently blended in.
+ */
+export function recordQualityEvidence(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  gateRunId: string,
+  evidence: QualityEvidence,
+): DomainResult<DeliveryGateResult> {
+  const projectId = projectIdFrom(context);
+  if (isFailure(projectId)) return projectId;
+  const runId = requiredText(gateRunId, "gateRunId");
+  if (isFailure(runId)) return runId;
+  const run = ownedRun(db, projectId, runId);
+  if (!run) return domainFailure("not_found", "Delivery gate run not found");
+  if (run.status === "stale") {
+    return domainFailure(
+      "invalid_transition",
+      "A stale delivery gate run cannot accept new evidence",
+    );
+  }
+  if (evidence.candidateId !== run.candidateId) {
+    return domainFailure(
+      "invalid_input",
+      "quality evidence belongs to a different candidate than the gate run",
+      {
+        retryable: false,
+        details: { evidenceCandidate: evidence.candidateId, runCandidate: run.candidateId },
+      },
+    );
+  }
+  const status: DeliveryGateCheckStatus =
+    evidence.verdict === "pass" ? "pass" : evidence.verdict === "fail" ? "fail" : "unchecked";
+  return recordDeliveryGateResult(db, context, runId, {
+    checkSource: "quality_evidence",
+    checkId: evidence.evidenceId,
+    status,
+    ruleSource: `checker:${evidence.checker.checkerId}@v${evidence.checker.checkerVersion}`,
+    expected: { verdict: evidence.verdict, kind: evidence.kind },
+    actual: {
+      candidateHash: evidence.candidateHash,
+      planVersion: evidence.planRef.planVersion,
+      timeRanges: evidence.timeRanges,
+      confidence: evidence.confidence,
+      referenceHashes: evidence.referenceHashes,
+    },
+    detail: evidence.reason,
+  });
 }

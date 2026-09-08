@@ -140,7 +140,9 @@ export interface SkillDiagnostic {
 }
 
 export function parseSkillFile(raw: string, path: string): LoadedSkill {
-  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  const match = raw.match(
+    /^(?:# production_v1:\s*\S+\r?\n\s*)?---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/,
+  );
   if (!match) throw new Error(`Skill file missing frontmatter: ${path}`);
   const [, fmText = "", body = ""] = match;
 
@@ -279,7 +281,9 @@ function parseSkillFileLenient(
     typeof candidateOrPath === "string" ? candidateFromPath(candidateOrPath) : candidateOrPath;
   const path = candidate.file;
   const diagnostics: SkillDiagnostic[] = [];
-  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  const match = raw.match(
+    /^(?:# production_v1:\s*\S+\r?\n\s*)?---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/,
+  );
   if (!match) {
     diagnostics.push({
       path,
@@ -378,7 +382,12 @@ function loadedSkillFromParsed(
     paths: normalizeCommaList(parsed.paths),
     shell: parsed.shell,
     hooks: parsed.hooks,
-    disableModelInvocation: parsed["disable-model-invocation"],
+    // `source-only` is a repository marker rather than YAML metadata.  It
+    // remains loadable for source inspection and migration tests, but must
+    // never enter the model-facing index even when the source tree is used
+    // directly during development.
+    disableModelInvocation:
+      parsed["disable-model-invocation"] || productionV1Marker(raw) === "source-only",
     execution,
     completion: parsed.completion,
     enabled: parsed.enabled,
@@ -394,6 +403,11 @@ function loadedSkillFromParsed(
     hasChildSkills: candidate.hasChildSkills,
     md5: createHash("md5").update(raw).digest("hex"),
   };
+}
+
+function productionV1Marker(raw: string): "keep" | "source-only" | undefined {
+  const marker = raw.match(/^# production_v1:\s*(keep|source-only)\s*$/m)?.[1];
+  return marker === "keep" || marker === "source-only" ? marker : undefined;
 }
 
 function normalizeMarkArtLandSkill(

@@ -22,6 +22,7 @@ import {
 } from "@markartland/skills";
 import { eq } from "drizzle-orm";
 import { serverContext } from "./context";
+import { resolveSkillRoute as resolveSkillRouteInternal } from "./skillRouting/resolver";
 
 /**
  * System-level skill management. Skills live as SKILL.md files: the builtin
@@ -345,6 +346,40 @@ function atomicWriteText(path: string, content: string): void {
 function skillRootDirForName(name: string): string {
   const source = skillSource();
   return source.find(name)?.rootDir ?? join(userSkillsDir(), name);
+}
+
+/**
+ * Resolve the production skill name for a given route context using the skill
+ * route matrix. Returns the skill name and section key on match, or null when
+ * no route is configured for the given slot/context combination.
+ *
+ * The route matrix uses the "workflow_skill" slot primarily; other slots
+ * (style_pack, genre_pack, general_technique) are consumed by the prompt
+ * injection pipeline rather than by direct production routing.
+ */
+export function productionSkillRoute(context: {
+  slot?: import("@markartland/shared").SkillRouteSlot;
+  projectType?: string | null;
+  targetKind?: string | null;
+  artStyle?: string | null;
+  genre?: string | null;
+}): Promise<{ skillName: string; sectionKey: string | null } | null> {
+  const { db } = serverContext();
+  const source = skillSource();
+  const skills = {
+    find: (name: string) => {
+      const skill = source.find(name);
+      return skill ? { name: skill.name, enabled: skill.enabled } : undefined;
+    },
+  };
+  const slot = context.slot ?? "workflow_skill";
+  try {
+    const resolved = resolveSkillRouteInternal(db, { slot, context }, skills);
+    if (!resolved) return Promise.resolve(null);
+    return Promise.resolve({ skillName: resolved.skillName, sectionKey: resolved.sectionKey });
+  } catch {
+    return Promise.resolve(null);
+  }
 }
 
 export function setSkillEnabled(name: string, enabled: boolean): void {

@@ -117,7 +117,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "productionWorkspaces",
     ],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/dataObjects/continuityCommands.ts; apps/web/src/lib/server/dataObjects/projectCommands.ts; apps/web/src/lib/server/canvasNodes.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts",
+      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/dataObjects/continuityCommands.ts; apps/web/src/lib/server/dataObjects/projectCommands.ts; apps/web/src/lib/server/canvasNodes.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts; apps/web/src/lib/server/dataObjects/creativePlanCommands.ts",
     queryOwner:
       "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/continuityCommands.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts",
     adapters: [
@@ -466,6 +466,34 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     adapters: ["apps/web/src/app/api/comfy-files"],
     writePolicy: "owner_only",
     writeExceptions: [],
+    temporaryDirectWriters: [],
+  },
+  {
+    // Unified production runs (contracts.md RUN; tables frozen in A-04).
+    // E owns run/operation/event writes; G records quality evidence and H
+    // records delivery timelines through their own existing aggregates — plan
+    // facts stay in the documents/version_records aggregates (D).
+    // production_events keeps owner_only (not append_only) solely so the E
+    // owner can set the outbox `dispatchedAt` marker; the payload body itself
+    // is append-only by command contract.
+    aggregate: "production_runs",
+    tables: ["productionRuns", "productionOperations", "productionEvents"],
+    commandOwner: "apps/web/src/lib/server/dataObjects/productionRunCommands.ts",
+    queryOwner: "apps/web/src/lib/server/dataObjects/productionRunCommands.ts",
+    adapters: [],
+    writePolicy: "owner_only",
+    writeExceptions: [purgeException],
+    temporaryDirectWriters: [],
+  },
+  {
+    // Append-only budget vouchers; corrections reference their original.
+    aggregate: "production_budget",
+    tables: ["productionBudgetEvents"],
+    commandOwner: "apps/web/src/lib/server/dataObjects/productionRunCommands.ts",
+    queryOwner: "apps/web/src/lib/server/dataObjects/productionRunCommands.ts",
+    adapters: [],
+    writePolicy: "append_only",
+    writeExceptions: [purgeException],
     temporaryDirectWriters: [],
   },
 ] as const;

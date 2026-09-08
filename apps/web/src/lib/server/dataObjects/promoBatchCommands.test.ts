@@ -10,12 +10,15 @@ import {
   users,
 } from "@markartland/db";
 import { TaskCenter } from "@markartland/tasks";
+import { and, eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { auditOwner } from "../audit/auditOwner";
 import type { OperationContext } from "./contracts";
 import {
   createPromoBatchRun,
   finalizePromoBatchRun,
+  isLegacyBatch,
+  isProductionRunBatch,
   recordOutcome,
   requestPromoBatchStop,
   resumeBatch,
@@ -609,6 +612,92 @@ describe("promo batch commands", () => {
     );
     expect(repeated).toMatchObject({ ok: true, reused: true });
     expect(taskCenter.list("p").length).toBe(taskCountBeforeResume + 2);
+  });
+
+  describe("E-05 production run binding", () => {
+    it("rejects new-style batches without a productionRunId when pipelineVersion is set", () => {
+      const db = makeDb();
+      const result = createPromoBatchRun(db, context, {
+        id: "batch_prod_fail",
+        params: {},
+        pipelineVersion: "2.0",
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        code: "invalid_input",
+        message: "production batches must specify a productionRunId",
+      });
+      expect(db.select().from(promoBatchRuns).all()).toEqual(
+        expect.not.arrayContaining([expect.objectContaining({ id: "batch_prod_fail" })]),
+      );
+    });
+
+    it("accepts new-style batches with both pipelineVersion and productionRunId", () => {
+      const db = makeDb();
+      const result = createPromoBatchRun(db, context, {
+        id: "batch_prod_ok",
+        params: {},
+        pipelineVersion: "2.0",
+        productionRunId: "run_prod_1",
+      });
+      expect(result).toMatchObject({ ok: true });
+      const saved = db.select().from(promoBatchRuns).where(eq(promoBatchRuns.id, "batch_prod_ok")).get();
+      expect(saved).toBeTruthy();
+      expect(saved?.params).toMatchObject({
+        pipelineVersion: "2.0",
+        productionRunId: "run_prod_1",
+      });
+      expect(isProductionRunBatch(saved!)).toBe(true);
+      expect(isLegacyBatch(saved!)).toBe(false);
+    });
+
+    it("accepts legacy batches without pipelineVersion or productionRunId", () => {
+      const db = makeDb();
+      const result = createPromoBatchRun(db, context, {
+        id: "batch_legacy",
+        params: { mode: "generate", count: 3 },
+      });
+      expect(result).toMatchObject({ ok: true });
+      const saved = db.select().from(promoBatchRuns).where(eq(promoBatchRuns.id, "batch_legacy")).get();
+      expect(saved).toBeTruthy();
+      expect(isProductionRunBatch(saved!)).toBe(false);
+      expect(isLegacyBatch(saved!)).toBe(true);
+    });
+
+    it("marks a batch as production-run only when productionRunId is present", () => {
+      const db = makeDb();
+      createPromoBatchRun(db, context, {
+        id: "batch_check_prod",
+        params: {},
+        productionRunId: "run_check",
+      });
+      const saved = db.select().from(promoBatchRuns).where(eq(promoBatchRuns.id, "batch_check_prod")).get();
+      expect(saved).toBeTruthy();
+      expect(isProductionRunBatch(saved!)).toBe(true);
+      expect(isLegacyBatch(saved!)).toBe(false);
+    });
+
+    it("correctly identifies a batch with only pipelineVersion as not a production-run batch", () => {
+      const db = makeDb();
+      // This batch would be rejected by createPromoBatchRun, but we can still
+      // insert it directly to test the helper function behaviour.
+      db.insert(promoBatchRuns)
+        .values({
+          id: "batch_partial",
+          projectId: "p",
+          name: "Partial",
+          params: { pipelineVersion: "2.0" },
+          state: "pending",
+          stopRequested: false,
+          createdAt: 1,
+          updatedAt: 1,
+        })
+        .run();
+      const saved = db.select().from(promoBatchRuns).where(eq(promoBatchRuns.id, "batch_partial")).get();
+      expect(saved).toBeTruthy();
+      expect(isProductionRunBatch(saved!)).toBe(false);
+      expect(isLegacyBatch(saved!)).toBe(true);
+    });
   });
 
   it("aggregates twenty manual outcomes, skips blank metrics, and persists reusable feedback", () => {

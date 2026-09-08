@@ -8,7 +8,7 @@ function provider(id: string) {
 }
 
 describe("promo video provider declarations", () => {
-  it("adds Hailuo H3 without changing the two existing Hailuo declarations", () => {
+  it("keeps the two legacy v1 Hailuo declarations byte-identical", () => {
     const models = provider("hailuo-minimax").models;
     expect(JSON.stringify(models.slice(0, 2))).toBe(
       JSON.stringify([
@@ -34,17 +34,47 @@ describe("promo video provider declarations", () => {
         },
       ]),
     );
+  });
+
+  it("declares cloud MiniMax-H3 on the v2 contract boundary (4-15s, 768P/2K)", () => {
+    // Replaces the fictional [6,10,15]/1080P H3 assertion with the official
+    // 2026-09-06 v2 contract: integer seconds 4..15, resolutions 768P/2K.
+    const models = provider("hailuo-minimax").models;
     expect(models).toContainEqual({
       kind: "video",
-      name: "Hailuo H3",
-      modelName: "MiniMax-Hailuo-H3",
+      name: "MiniMax H3",
+      modelName: "MiniMax-H3",
       promptFormat: "minimax_h3_reference",
       maxReferenceImages: 9,
       supportsAudio: true,
-      durations: [6, 10, 15],
-      resolutions: ["768P", "1080P", "2K"],
+      durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      resolutions: ["768P", "2K"],
       aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
     });
+    // H3 Max is not an equivalent multi-ref fallback — never declare it as one.
+    expect(models.some((model) => model.modelName.includes("H3-Max"))).toBe(false);
+  });
+
+  it("declares Seedance 2.5 separately from Seedance 2.0 and 1.5 Pro", () => {
+    const models = provider("seedance-volcengine").models;
+    expect(models).toContainEqual({
+      kind: "video",
+      name: "Seedance 2.5",
+      modelName: "doubao-seedance-2-5-260628",
+      promptFormat: "seedance_2",
+      maxReferenceImages: 30,
+      supportsAudio: true,
+      supportsNegativePrompt: true,
+      durations: Array.from({ length: 27 }, (_, index) => index + 4),
+      resolutions: ["480p", "720p", "1080p"],
+    });
+    // 2.0 keeps its own model id — services are never cross-assembled.
+    expect(models).toContainEqual(
+      expect.objectContaining({ modelName: "doubao-seedance-2-0-260128" }),
+    );
+    expect(models).toContainEqual(
+      expect.objectContaining({ modelName: "doubao-seedance-1-5-pro-251215" }),
+    );
   });
 
   it("adds the local LTX model without changing the existing ComfyUI declarations", () => {

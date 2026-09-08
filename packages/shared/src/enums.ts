@@ -48,6 +48,10 @@ export const TaskType = z.enum([
   "gameplay_capture",
   "branch_design_generation",
   "branch_assembly",
+  // unified production runs: one enqueued unit of a ProductionRun operation
+  // (contracts.md RUN). Entrypoint opens when the production run worker is
+  // actually registered (E-06), never before.
+  "production_operation",
 ]);
 export type TaskType = z.infer<typeof TaskType>;
 

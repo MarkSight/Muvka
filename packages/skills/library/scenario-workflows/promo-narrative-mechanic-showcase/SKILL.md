@@ -1,3 +1,5 @@
+# production_v1: keep
+
 ---
 name: promo-narrative-mechanic-showcase
 description: Shape a game promotion clip as a mechanic showcase with a clear player action, system response, and visible result.

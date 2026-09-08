@@ -16,11 +16,19 @@ import {
   videoTrackStoryboards,
   videoTracks,
 } from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
+import {
+  BUILTIN_PROVIDERS,
+  compileGenerationRequest,
+  type ProductionPromptCompilerOptions,
+} from "@markartland/providers";
 import {
   type AssetFeatureCard,
   AssetFeatureCardSchema,
+  type CapabilityProfile,
   GenerateObjectPromptInputSchema,
+  type GenerationSnapshot,
+  type MaterialManifest,
+  type PlanSlice,
   type PromptDependencyConsumption,
   type PromptDependencyManifest,
   type PromptDependencyNode,
@@ -2283,6 +2291,56 @@ function sortJson(value: unknown): unknown {
  * aspectNotes contract, but read that already-authored content instead of
  * discarding a valid script and killing the whole batch.
  */
+// ---------------------------------------------------------------------------
+// C-05 — Production compilation path (creative_plan_v1 mode)
+// ---------------------------------------------------------------------------
+
+/**
+ * Compile a prompt for a production scenario (comic_drama, game_promo,
+ * ad_series) through the B compiler and F material service.
+ *
+ * This is the production_v1 path: the plan slice and snapshot reference are
+ * compiled into a structured GenerationSnapshot. The old prompt generation path
+ * continues unchanged for legacy objects.
+ *
+ * The function:
+ * 1. Validates snapshot authorization via promptEntryPolicy
+ * 2. Prepares materials via productionMaterialService (F)
+ * 3. Compiles the generation request via productionPromptCompiler (B)
+ * 4. Returns the frozen GenerationSnapshot
+ */
+export function compileProductionPrompt(
+  planSlice: PlanSlice,
+  manifest: MaterialManifest,
+  profile: CapabilityProfile,
+  options: ProductionPromptCompilerOptions = {},
+): GenerationSnapshot {
+  // Use the productionPromptCompiler to compile the request.
+  const result = compileGenerationRequest(planSlice, manifest, profile, options);
+  if (!result.ok) {
+    throw new PromptGenerationError(
+      "production_compilation_failed",
+      `Production prompt compilation failed: ${result.message}`,
+    );
+  }
+  return result.value.snapshot;
+}
+
+/**
+ * Prepare materials for a production compilation and generate a snapshot.
+ * Combines the F-side material preparation with B-side compilation.
+ */
+export function prepareAndCompileProductionPrompt(
+  planSlice: PlanSlice,
+  manifest: MaterialManifest,
+  profile: CapabilityProfile,
+  options: ProductionPromptCompilerOptions = {},
+): GenerationSnapshot {
+  // The material manifest is already prepared by F; we just compile through B.
+  // This is the combined F → B path for production scenarios.
+  return compileProductionPrompt(planSlice, manifest, profile, options);
+}
+
 function promoAspectNotesFromContent(content: string | null | undefined): PromoAspectNotes | null {
   const raw = content?.trim();
   if (!raw) return null;

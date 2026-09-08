@@ -5,11 +5,11 @@ import {
   type ComfyGraph,
   type ComfyOutputRef,
   type H3WeightDType,
-  analyzeComfyWorkflow,
   applyWorkflowInputs,
   comfyViewUrl,
   extractComfyOutput,
   inputContractFromComfy,
+  probeComfyWorkflow,
   project,
 } from "@markartland/providers";
 import { type GenerationIntent, calculateVideoDimensions } from "@markartland/shared";
@@ -383,7 +383,14 @@ async function runComfyJobInternal(
   } catch {
     throw new Error("Stored ComfyUI workflow is not valid JSON");
   }
-  const mapping = analyzeComfyWorkflow(graph);
+  const probe = probeComfyWorkflow(graph);
+  if (probe.errors.includes("output_node_missing")) {
+    throw new Error("ComfyUI workflow has no connected output save node");
+  }
+  if (probe.errors.includes("prompt_input_missing")) {
+    throw new Error("ComfyUI workflow has no detected prompt input");
+  }
+  const mapping = probe.mapping;
   // A workflow that names its keyframe inputs keeps first/last-frame roles; one
   // that exposes only N generic loaders gets them folded into identity refs.
   // MiniMax H3 names its keyframe edges, so it takes the first branch.
@@ -547,7 +554,7 @@ async function pollComfyJobResultInternal(
   } catch {
     throw new Error("Stored ComfyUI workflow is not valid JSON");
   }
-  const mapping = analyzeComfyWorkflow(graph);
+  const mapping = probeComfyWorkflow(graph).mapping;
   throwIfAborted(signal);
   let res: Response;
   try {

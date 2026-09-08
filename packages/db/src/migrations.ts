@@ -41,3 +41,111 @@ export function ensureRevisionReviewSchema(db: MarkArtLandDb): void {
     `);
   })();
 }
+
+/**
+ * Unified production run storage (contracts.md RUN, frozen in A-04). Column
+ * shapes mirror packages/db/src/schema.ts exactly; every statement is
+ * idempotent so startup can converge databases created before the feature.
+ * Plans stay in workspaces/version_snapshots and task leases stay in tasks —
+ * these tables never copy them.
+ */
+export function ensureProductionRunSchema(db: MarkArtLandDb): void {
+  db.$client.transaction(() => {
+    db.$client.exec(`
+      CREATE TABLE IF NOT EXISTS production_runs (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL,
+        scenario TEXT NOT NULL,
+        plan_id TEXT NOT NULL,
+        plan_revision INTEGER NOT NULL,
+        schema_version INTEGER NOT NULL DEFAULT 1,
+        revision INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'planning',
+        execution_mode TEXT NOT NULL DEFAULT 'auto',
+        expected_deliverables TEXT NOT NULL DEFAULT '[]',
+        control_intent TEXT,
+        blocked_reason TEXT,
+        request_id TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS production_runs_request_unique
+        ON production_runs(project_id, request_id, request_hash);
+      CREATE INDEX IF NOT EXISTS production_runs_project_idx
+        ON production_runs(project_id);
+      CREATE INDEX IF NOT EXISTS production_runs_status_idx
+        ON production_runs(status, updated_at);
+
+      CREATE TABLE IF NOT EXISTS production_operations (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL,
+        run_id TEXT NOT NULL REFERENCES production_runs(id),
+        operation_key TEXT NOT NULL,
+        attempt INTEGER NOT NULL DEFAULT 1,
+        input_hash TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'registered',
+        snapshot_ref TEXT,
+        task_id TEXT,
+        remote_handle TEXT,
+        output_refs TEXT NOT NULL DEFAULT '[]',
+        updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS production_operations_attempt_unique
+        ON production_operations(run_id, operation_key, attempt);
+      CREATE INDEX IF NOT EXISTS production_operations_project_idx
+        ON production_operations(project_id);
+      CREATE INDEX IF NOT EXISTS production_operations_state_idx
+        ON production_operations(run_id, state);
+
+      CREATE TABLE IF NOT EXISTS production_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL,
+        run_id TEXT NOT NULL REFERENCES production_runs(id),
+        seq INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        operation_id TEXT,
+        payload_schema_version INTEGER NOT NULL DEFAULT 1,
+        payload TEXT NOT NULL DEFAULT '{}',
+        actor TEXT,
+        request_id TEXT,
+        request_hash TEXT,
+        dispatched_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS production_events_seq_unique
+        ON production_events(run_id, seq);
+      CREATE UNIQUE INDEX IF NOT EXISTS production_events_request_unique
+        ON production_events(run_id, request_id, request_hash);
+      CREATE INDEX IF NOT EXISTS production_events_outbox_idx
+        ON production_events(dispatched_at, run_id);
+
+      CREATE TABLE IF NOT EXISTS production_budget_events (
+        id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL,
+        run_id TEXT NOT NULL REFERENCES production_runs(id),
+        operation_key TEXT,
+        attempt INTEGER,
+        type TEXT NOT NULL,
+        currency TEXT NOT NULL,
+        amount_minor INTEGER,
+        amount_unknown INTEGER NOT NULL DEFAULT 0,
+        quote_version TEXT,
+        source_id TEXT,
+        event_key TEXT NOT NULL UNIQUE,
+        reversal_of TEXT,
+        created_at INTEGER NOT NULL
+      );
+CREATE INDEX IF NOT EXISTS production_budget_events_run_idx
+	        ON production_budget_events(run_id);
+	    `);
+	  })();
+
+	  // E-04: Add generation_snapshot_ref and remote_job_id columns
+	  // (added after schema initial creation; ignore if already present)
+	  (() => {
+	    try { db.run(`ALTER TABLE video_tracks ADD COLUMN remote_job_id TEXT`); } catch {}
+	    try { db.run(`ALTER TABLE video_tracks ADD COLUMN generation_snapshot_ref TEXT`); } catch {}
+	    try { db.run(`ALTER TABLE video_candidates ADD COLUMN generation_snapshot_ref TEXT`); } catch {}
+	  })();
+	}

@@ -4,6 +4,7 @@ import {
   type WorkflowTaskRef,
   readProjectWorkflowView,
 } from "./projectWorkflowView";
+import type { QualityReadModel } from "./deliveryQualityReadModel";
 
 export interface WorkflowReviewGateStatus {
   id: string;
@@ -13,7 +14,14 @@ export interface WorkflowReviewGateStatus {
   appliesToTargets: string[];
   evidenceTaskIds: string[];
   satisfied: boolean;
-  reason: "review_note_succeeded" | "review_missing" | "review_unreachable";
+  reason:
+    | "review_note_succeeded"
+    | "review_missing"
+    | "review_unreachable"
+    // G-03: quality read model supersedes manual note checking
+    | "quality_passed"
+    | "quality_failed"
+    | "quality_uncertain";
 }
 
 export interface WorkflowReviewGateEvaluation {
@@ -29,17 +37,41 @@ export class WorkflowReviewGateError extends Error {
   }
 }
 
+/**
+ * Evaluate workflow review gates for a project, optionally informed by a
+ * quality read model. When the quality read model is provided, it takes
+ * precedence over manual review-note checking — the gate passes only when all
+ * required quality checks pass. The review_note is still recorded for audit
+ * but does not override current media evidence.
+ */
 export function evaluateProjectWorkflowReviewGates(
   db: MarkArtLandDb,
   projectId: string,
   targetObjectIds: string[] = [],
+  qualityReadModel?: QualityReadModel,
 ): WorkflowReviewGateEvaluation {
-  return evaluateWorkflowReviewGates(readProjectWorkflowView(db, projectId), targetObjectIds);
+  return evaluateWorkflowReviewGates(
+    readProjectWorkflowView(db, projectId),
+    targetObjectIds,
+    qualityReadModel,
+  );
 }
 
+/**
+ * Evaluate workflow review gates from an in-memory workflow view.
+ *
+ * When `qualityReadModel` is provided, the gate satisfaction is determined by
+ * the quality read model's overall status: all required checks must pass for
+ * the gate to be satisfied. The review_note is recorded but does not override
+ * media evidence — this satisfies the "professional record only" rule.
+ *
+ * When `qualityReadModel` is undefined (legacy path), the original review-note
+ * based logic applies unchanged.
+ */
 export function evaluateWorkflowReviewGates(
   view: ProjectWorkflowView,
   targetObjectIds: string[] = [],
+  qualityReadModel?: QualityReadModel,
 ): WorkflowReviewGateEvaluation {
   const targetSet = new Set(targetObjectIds);
   const gates = view.reviewGates
@@ -51,12 +83,57 @@ export function evaluateWorkflowReviewGates(
       if (targetSet.size > 0 && appliesToTargets.length === 0) return null;
 
       const evidenceTasks = view.tasks.filter((task) => task.workflowReviewGateId === gate.id);
-      const satisfied = evidenceTasks.some(isSucceededReviewNoteTask);
+      const reviewNoteExists = evidenceTasks.some(isSucceededReviewNoteTask);
       // A gate whose scenario has no review node pointing at it has no way to
       // ever collect evidence. Reporting that as "review_missing" would block
       // the guarded entry permanently and read as a user problem; it is a
       // scenario-configuration problem, so it is named and does not block.
       const reachable = reviewNodeExists(view, gate.id);
+
+      // Determine satisfaction: quality read model takes precedence when available
+      let satisfied: boolean;
+      let reason: WorkflowReviewGateStatus["reason"];
+
+      if (!reachable) {
+        // Unreachable gate is a scenario-configuration problem — never blocks
+        // the workflow, independent of quality or review notes.
+        satisfied = true;
+        reason = "review_unreachable";
+      } else if (qualityReadModel) {
+        // G-03: quality read model determines gate status.
+        // review_note is still recorded in evidenceTaskIds but does not
+        // override media evidence.
+        const requiredGates = qualityReadModel.gates.filter((g) => g.required);
+
+        if (requiredGates.length === 0) {
+          satisfied = true;
+          reason = "quality_passed";
+        } else {
+          const allPassed = requiredGates.every((g) => g.passed);
+          if (allPassed) {
+            satisfied = true;
+            reason = "quality_passed";
+          } else {
+            const hasFail = requiredGates.some(
+              (g) => !g.passed && g.evidence.some((e) => e.verdict === "fail"),
+            );
+            if (hasFail) {
+              satisfied = false;
+              reason = "quality_failed";
+            } else {
+              satisfied = false;
+              reason = "quality_uncertain";
+            }
+          }
+        }
+      } else {
+        // Legacy path: review-note based checking
+        satisfied = reviewNoteExists;
+        reason = reviewNoteExists
+          ? "review_note_succeeded"
+          : "review_missing";
+      }
+
       return {
         id: gate.id,
         label: gate.label,
@@ -64,12 +141,8 @@ export function evaluateWorkflowReviewGates(
         requiredBefore: gate.requiredBefore,
         appliesToTargets,
         evidenceTaskIds: evidenceTasks.map((task) => task.id),
-        satisfied: satisfied || !reachable,
-        reason: satisfied
-          ? "review_note_succeeded"
-          : reachable
-            ? "review_missing"
-            : "review_unreachable",
+        satisfied,
+        reason,
       } satisfies WorkflowReviewGateStatus;
     })
     .filter((gate): gate is WorkflowReviewGateStatus => Boolean(gate));

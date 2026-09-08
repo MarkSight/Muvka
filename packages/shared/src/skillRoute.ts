@@ -25,6 +25,8 @@ export const SKILL_ROUTE_SLOTS = [
   "brand_guideline",
   /** 游戏机制（游戏视频场景） */
   "game_mechanic",
+  /** 生产策略（comic_drama/game_promo/ad_series 场景的生产六职责） */
+  "production_policy",
 ] as const;
 
 export type SkillRouteSlot = (typeof SKILL_ROUTE_SLOTS)[number];

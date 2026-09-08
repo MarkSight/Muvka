@@ -57,17 +57,49 @@ function looksLikeSceneConcept(prompt: string): boolean {
   );
 }
 
-export function promptLooksPolished(type: string, prompt: string): boolean {
+export function promptLooksPolished(
+  type: string,
+  prompt: string,
+  options: { requireSheet?: boolean } = {},
+): boolean {
+  // F-01: the turnaround/prop-sheet structure is only mandatory for callers
+  // that explicitly want a design sheet. Need-based single-image generation
+  // (the production planner's default) passes requireSheet: false.
+  const requireSheet = options.requireSheet ?? true;
+  if (!requireSheet && (type === "character" || type === "prop")) {
+    return prompt.trim().length > 0;
+  }
   if (type === "character") return looksLikeTurnaround(prompt);
   if (type === "prop") return looksLikePropSheet(prompt);
   if (type === "scene") return looksLikeSceneConcept(prompt);
   return true;
 }
 
-/** Deterministically compile a reusable asset prompt without another LLM call. */
-export function compileAssetImagePrompt(type: string, source: string): string {
+/**
+ * Deterministically compile a reusable asset prompt without another LLM call.
+ * `sheet: true` (legacy default) produces the multi-view design sheet; the
+ * need-based planner passes `sheet: false` to request one usable image.
+ */
+export function compileAssetImagePrompt(
+  type: string,
+  source: string,
+  options: { sheet?: boolean } = {},
+): string {
+  const sheet = options.sheet ?? true;
   const cleaned = source.trim();
   if (type === "character") {
+    if (!sheet) {
+      return [
+        "single character illustration, one pose, full body head to toe",
+        cleaned,
+        "consistent face, hair, outfit and proportions",
+        "neutral clean background, soft cinematic lighting",
+        "no text, no labels, no subtitles, no watermark, no UI",
+        "图中不要有任何文字",
+      ]
+        .filter(Boolean)
+        .join(", ");
+    }
     return [
       "character design sheet, character turnaround",
       cleaned,
@@ -82,6 +114,17 @@ export function compileAssetImagePrompt(type: string, source: string): string {
       .join(", ");
   }
   if (type === "prop") {
+    if (!sheet) {
+      return [
+        "product still life, isolated single object",
+        cleaned,
+        "clear silhouette, material, color and scale cues, neutral clean background",
+        "no characters, no hands, no text, no labels, no subtitles, no watermark, no UI",
+        "图中不要有任何文字",
+      ]
+        .filter(Boolean)
+        .join(", ");
+    }
     return [
       "prop design sheet, object design sheet, isolated pure still life",
       cleaned,

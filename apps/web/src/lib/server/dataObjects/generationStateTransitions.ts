@@ -6,7 +6,15 @@ import {
   storyboards,
   videoTracks,
 } from "@markartland/db";
-import { now, projectChange, withAssetProvenance } from "@markartland/shared";
+import {
+  type GenerationMode,
+  type GenerationSnapshot,
+  type MaterialSemanticRole,
+  computeSnapshotCanonicalHash,
+  now,
+  projectChange,
+  withAssetProvenance,
+} from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
@@ -119,7 +127,8 @@ export type MediaGenerationAction =
   | "fail"
   | "cancel"
   | "interrupt"
-  | "recover";
+  | "recover"
+  | "block";
 const mediaRule: Record<MediaGenerationAction, { from: string[]; to: string }> = {
   queue: { from: ["idle", "failed", "succeeded"], to: "queued" },
   retry: { from: ["failed", "idle"], to: "queued" },
@@ -131,6 +140,9 @@ const mediaRule: Record<MediaGenerationAction, { from: string[]; to: string }> =
   // A successful selected candidate is an explicit recovery signal even when
   // a previous remote attempt left the track blocked or expired.
   recover: { from: ["idle", "failed", "blocked", "expired", "generating"], to: "succeeded" },
+  // Remote provider accepted the job but did not return a jobId (unknown
+  // receipt). The track is blocked — no polling possible, no blind retry.
+  block: { from: ["generating"], to: "blocked" },
 };
 
 export function transitionStoryboardGeneration(
@@ -194,7 +206,14 @@ export function transitionTrackGeneration(
   context: OperationContext,
   id: string,
   action: MediaGenerationAction,
-  payload: { failureReason?: string | null; selectedCandidateId?: string | null } = {},
+  payload: {
+    failureReason?: string | null;
+    selectedCandidateId?: string | null;
+    /** Frozen GenerationSnapshot JSON, captured before remote submission. */
+    generationSnapshotRef?: string | null;
+    /** Remote job id saved immediately on submit, used for polling. */
+    remoteJobId?: string | null;
+  } = {},
 ) {
   const projectId = context.projectId?.trim();
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
@@ -209,6 +228,7 @@ export function transitionTrackGeneration(
     return domainSuccess(current, [], { reused: true });
   if (!transition.from.includes(current.state) && current.state !== transition.to)
     return domainFailure("invalid_transition", `${current.state} cannot ${action}`);
+
   const values = {
     state: transition.to,
     ...(payload.failureReason !== undefined
@@ -216,8 +236,16 @@ export function transitionTrackGeneration(
       : action === "succeed" || action === "recover"
         ? { failureReason: null }
         : {}),
+    // Cancel/interrupt must not overwrite an existing manual selection;
+    // only set selectedCandidateId when explicitly provided.
     ...(payload.selectedCandidateId !== undefined
       ? { selectedCandidateId: payload.selectedCandidateId }
+      : {}),
+    ...(payload.generationSnapshotRef !== undefined
+      ? { generationSnapshotRef: payload.generationSnapshotRef }
+      : {}),
+    ...(payload.remoteJobId !== undefined
+      ? { remoteJobId: payload.remoteJobId }
       : {}),
     updatedAt: now(),
   };
@@ -356,4 +384,84 @@ export function transitionStoryboardAudio(
   if (!value)
     return domainFailure("operation_failed", "Storyboard disappeared after audio transition");
   return domainSuccess(value, [projectChange("storyboards", { projectId, objectId: id })]);
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot freezing — capture generation params at submission time so that
+// remote recovery reads the same frozen context rather than re-reading
+// current track parameters (which may have changed).
+// ---------------------------------------------------------------------------
+
+export interface FreezeTrackSnapshotInput {
+  snapshotId: string;
+  mode: GenerationMode;
+  planId: string;
+  planRevision: number;
+  groupId: string;
+  profileId: string;
+  profileVersion: number;
+  adapter: string;
+  skillRef?: string;
+  workflowHash?: string;
+  track: {
+    prompt: string;
+    negativePrompt?: string;
+    durationSec: number;
+    model: string | null;
+    resolution: string | null;
+    aspectRatio: string | null;
+    seed?: string | null;
+    generateAudio: boolean;
+    references: Array<{
+      materialId: string;
+      contentHash: string;
+      semanticRole: MaterialSemanticRole;
+      providerRole?: string;
+      order: number;
+    }>;
+  };
+}
+
+/**
+ * Build a frozen GenerationSnapshot JSON string from the input params.
+ * This snapshot is captured *before* remote submission and stored as
+ * `generationSnapshotRef` on the candidate (and track), so recovery can
+ * re-construct the original submission context without consulting the
+ * current (possibly changed) track row.
+ */
+export function freezeTrackGenerationSnapshot(input: FreezeTrackSnapshotInput): string {
+  const snapshot: GenerationSnapshot = {
+    snapshotId: input.snapshotId,
+    mode: input.mode,
+    planRef: { planId: input.planId, revision: input.planRevision },
+    groupId: input.groupId,
+    profileRef: { profileId: input.profileId, profileVersion: input.profileVersion },
+    adapter: input.adapter,
+    skillRef: input.skillRef,
+    workflowHash: input.workflowHash,
+    prompt: {
+      stage: "creative_instruction",
+      final: input.track.prompt,
+      negative: input.track.negativePrompt,
+    },
+    parameters: {
+      targetDurationMs: Math.round(input.track.durationSec * 1000),
+      providerDurationSec: Math.round(input.track.durationSec),
+      resolution: input.track.resolution ?? null,
+      aspectRatio: input.track.aspectRatio ?? null,
+      seed: input.track.seed ?? null,
+      generateAudio: input.track.generateAudio,
+      frameCount: null,
+    },
+    references: input.track.references.map((ref) => ({
+      materialId: ref.materialId,
+      contentHash: ref.contentHash,
+      semanticRole: ref.semanticRole,
+      providerRole: ref.providerRole,
+      order: ref.order,
+    })),
+    canonicalHash: "",
+  };
+  snapshot.canonicalHash = computeSnapshotCanonicalHash(snapshot);
+  return JSON.stringify(snapshot);
 }

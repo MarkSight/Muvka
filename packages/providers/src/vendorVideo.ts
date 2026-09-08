@@ -1,4 +1,4 @@
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import type { GenerationMode, ProviderConfig, ProviderDef } from "@markartland/shared";
 
 /**
  * First-party per-vendor video transports. Each matches one provider's exact
@@ -26,6 +26,14 @@ export interface VideoJobParams {
   lastFrame?: string;
   /** ordered Hailuo H3 reference images with an explicit visual duty */
   referenceImages?: { url: string; role: string }[];
+  /** ordered Seedance reference videos; never inferred from image slots */
+  referenceVideos?: { url: string; role?: string }[];
+  /** ordered Seedance reference audios; never inferred from image slots */
+  referenceAudios?: { url: string; role?: string }[];
+  /** Closed production mode. Legacy callers may omit it. */
+  mode?: GenerationMode;
+  /** Idempotency key when the provider supports request deduplication. */
+  requestKey?: string;
   durationSec: number;
   /** model-native resolution token, e.g. "720p" / "768P" / "1080P" */
   resolution: string;
@@ -47,6 +55,41 @@ export interface VendorPollResult {
   state: "running" | "succeeded" | "failed" | "cancelled" | "expired";
   resultUrl?: string;
   error?: string;
+}
+
+/**
+ * Submission is deliberately separate from polling. A transport error after
+ * the vendor may have accepted the request is not a normal failure: callers
+ * must recover by requestKey/provider lookup instead of submitting twice.
+ */
+export type VendorSubmissionOutcome =
+  | { state: "accepted"; jobId: string }
+  | { state: "failed"; code: string; accepted: false; message: string }
+  | { state: "submission_unknown"; submittedAtMs: number; requestKey?: string };
+
+export class VendorSubmissionUnknownError extends Error {
+  readonly submittedAtMs: number;
+  readonly requestKey?: string;
+
+  constructor(submittedAtMs: number, requestKey?: string, cause?: unknown) {
+    super(
+      `video submission outcome is unknown; recover with provider lookup before retrying${requestKey ? ` (requestKey ${requestKey})` : ""}`,
+    );
+    this.name = "VendorSubmissionUnknownError";
+    this.submittedAtMs = submittedAtMs;
+    this.requestKey = requestKey;
+    (this as { cause?: unknown }).cause = cause;
+  }
+}
+
+export class VendorRequestError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "VendorRequestError";
+    this.code = code;
+  }
 }
 
 const DEFAULT_POLL_INTERVAL = 5000;
@@ -111,6 +154,7 @@ async function postJson(
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
+    ...(r.signal ? { signal: r.signal } : {}),
   });
   if (!res.ok) throw new Error(`submit failed (${res.status}): ${await res.text()}`);
   return (await res.json()) as Record<string, unknown>;
@@ -121,7 +165,10 @@ async function getJson(
   path: string,
   headers: Record<string, string>,
 ): Promise<Record<string, unknown>> {
-  const res = await r.fetchImpl(r.baseUrl + path, { headers });
+  const res = await r.fetchImpl(r.baseUrl + path, {
+    headers,
+    ...(r.signal ? { signal: r.signal } : {}),
+  });
   if (!res.ok) throw new Error(`poll failed (${res.status})`);
   return (await res.json()) as Record<string, unknown>;
 }
@@ -129,35 +176,206 @@ async function getJson(
 const obj = (v: unknown): Record<string, unknown> => (v as Record<string, unknown>) ?? {};
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
+function notifySubmitted(r: Resolved, jobId: string): void {
+  try {
+    r.onSubmitted?.(jobId);
+  } catch {
+    // The remote receipt remains authoritative. Observer persistence must be
+    // retried/reconciled by the caller and can never turn an accepted job into
+    // a retryable submission failure.
+  }
+}
+
+function uncertainSubmitError(
+  error: unknown,
+  submittedAtMs: number,
+  requestKey?: string,
+): never {
+  const message = error instanceof Error ? error.message : String(error);
+  const status = Number(message.match(/^submit failed \((\d+)\)/i)?.[1]);
+  if (status >= 400 && status < 500) throw error;
+  throw new VendorSubmissionUnknownError(submittedAtMs, requestKey, error);
+}
+
+function nonEmptyValues(
+  values: readonly { url: string; role?: string }[] | undefined,
+): { url: string; role?: string }[] {
+  return (values ?? []).filter((value) => typeof value.url === "string" && value.url.length > 0);
+}
+
+/**
+ * Validate the cross-vendor parts before serialisation. In particular, a
+ * provider model id is never silently sent to another service family and
+ * edit/extend cannot accidentally become an ordinary reference request.
+ * Unknown model ids remain accepted for legacy generic tests/providers; known
+ * family ids are checked strictly.
+ */
+export function validateVendorVideoParams(
+  transport: VendorVideoTransport,
+  p: VideoJobParams,
+): void {
+  const imageRefs = nonEmptyValues(p.referenceImages);
+  const videoRefs = nonEmptyValues(p.referenceVideos);
+  const audioRefs = nonEmptyValues(p.referenceAudios);
+  const frameCount = (p.firstFrame ? 1 : 0) + (p.lastFrame ? 1 : 0);
+
+  if (transport === "minimax_video" && /^(?:doubao|seedance|Vidu|wan-)/i.test(p.modelName)) {
+    throw new VendorRequestError(
+      "wrong_service_model",
+      `MiniMax transport cannot send model ${p.modelName}`,
+    );
+  }
+  if (transport === "seedance_ark" && /^(?:MiniMax|Hailuo|Vidu|wan-)/i.test(p.modelName)) {
+    throw new VendorRequestError(
+      "wrong_service_model",
+      `Ark transport cannot send model ${p.modelName}`,
+    );
+  }
+
+  if ((transport === "vidu_video" || transport === "dashscope_video") &&
+      (imageRefs.length > 0 || videoRefs.length > 0 || audioRefs.length > 0)) {
+    throw new VendorRequestError(
+      "unsupported_reference_modality",
+      `${transport} accepts only explicit first/last frame inputs; generic references cannot be sent`,
+    );
+  }
+  if (
+    transport === "minimax_video" &&
+    p.modelName !== "MiniMax-H3" &&
+    p.modelName !== "MiniMax-Hailuo-H3" &&
+    (imageRefs.length > 0 || videoRefs.length > 0 || audioRefs.length > 0)
+  ) {
+    throw new VendorRequestError(
+      "unsupported_reference_modality",
+      `${p.modelName} accepts only explicit first/last frame inputs`,
+    );
+  }
+
+  if (transport === "minimax_video" && p.modelName === "MiniMax-H3") {
+    if (imageRefs.length > 9) {
+      throw new VendorRequestError("reference_limit", "MiniMax H3 accepts at most 9 image references");
+    }
+    if (videoRefs.length > 0 || audioRefs.length > 0) {
+      throw new VendorRequestError(
+        "unsupported_reference_modality",
+        "MiniMax H3 v2 accepts image references only",
+      );
+    }
+    if (frameCount > 0 && imageRefs.length > 0) {
+      throw new VendorRequestError(
+        "exclusive_reference_mode",
+        "MiniMax H3 first/last-frame inputs cannot be combined with reference images",
+      );
+    }
+  }
+
+  if (transport === "seedance_ark") {
+    const total = imageRefs.length + videoRefs.length + audioRefs.length + frameCount;
+    const imageCount = imageRefs.length + frameCount;
+    if (imageCount > 30 || videoRefs.length > 10 || audioRefs.length > 10 || total > 50) {
+      throw new VendorRequestError(
+        "reference_limit",
+        "Seedance 2.5 accepts at most 30 images, 10 videos, 10 audios and 50 total references",
+      );
+    }
+    if (p.mode === "reference" && frameCount > 0) {
+      throw new VendorRequestError(
+        "exclusive_reference_mode",
+        "Seedance reference mode cannot combine explicit first/last-frame inputs",
+      );
+    }
+    if (p.mode === "first" && p.lastFrame) {
+      throw new VendorRequestError("exclusive_reference_mode", "first mode cannot include a last frame");
+    }
+    if (p.mode === "last" && p.firstFrame) {
+      throw new VendorRequestError("exclusive_reference_mode", "last mode cannot include a first frame");
+    }
+    if (p.mode === "first_last" && (!p.firstFrame || !p.lastFrame)) {
+      throw new VendorRequestError("reference_unavailable", "first_last mode requires both frame inputs");
+    }
+    if ((p.mode === "edit" || p.mode === "extend") && videoRefs.length === 0) {
+      throw new VendorRequestError(
+        "reference_unavailable",
+        `${p.mode} mode requires an explicit reference video`,
+      );
+    }
+    if (p.mode === "edit" || p.mode === "extend") {
+      if (p.durationSec !== -1 && p.durationSec !== undefined) {
+        throw new VendorRequestError(
+          "invalid_duration",
+          `${p.mode} mode requires provider duration -1 (auto)`,
+        );
+      }
+    }
+  }
+}
+
 // ── Seedance (Volcengine Ark) ─────────────────────────────────────────────
 // POST /contents/generations/tasks { model, content:[…], ratio, duration,
 // resolution, generate_audio } → { id }; GET …/tasks/{id} → { status,
 // content:{ video_url } }. Bearer auth.
 export function buildSeedanceBody(p: VideoJobParams): Record<string, unknown> {
+  validateVendorVideoParams("seedance_ark", p);
   const content: Record<string, unknown>[] = [];
   if (p.prompt) content.push({ type: "text", text: p.prompt });
   if (p.firstFrame)
     content.push({ type: "image_url", image_url: { url: p.firstFrame }, role: "first_frame" });
   if (p.lastFrame)
     content.push({ type: "image_url", image_url: { url: p.lastFrame }, role: "last_frame" });
+  for (const reference of nonEmptyValues(p.referenceImages)) {
+    content.push({
+      type: "image_url",
+      image_url: { url: reference.url },
+      role: reference.role ?? "reference_image",
+    });
+  }
+  for (const reference of nonEmptyValues(p.referenceVideos)) {
+    content.push({
+      type: "video_url",
+      video_url: { url: reference.url },
+      role: reference.role ?? "reference_video",
+    });
+  }
+  for (const reference of nonEmptyValues(p.referenceAudios)) {
+    content.push({
+      type: "audio_url",
+      audio_url: { url: reference.url },
+      role: reference.role ?? "reference_audio",
+    });
+  }
+  const hasReferences =
+    (p.referenceImages?.length ?? 0) > 0 ||
+    (p.referenceVideos?.length ?? 0) > 0 ||
+    (p.referenceAudios?.length ?? 0) > 0;
+  const mode = p.mode ?? (hasReferences ? "reference" : undefined);
   return {
     model: p.modelName,
     content,
+    ...(mode === "reference" || mode === "edit" || mode === "extend"
+      ? { omni_reference_task_type: mode }
+      : {}),
     ratio: p.aspect,
     duration: p.durationSec,
     resolution: p.resolution,
     generate_audio: p.generateAudio,
-    watermark: false,
+    output_format: "mp4",
     ...(p.negativePrompt ? { negative_prompt: p.negativePrompt } : {}),
   };
 }
 
 async function runSeedance(r: Resolved, p: VideoJobParams): Promise<string> {
+  validateVendorVideoParams("seedance_ark", p);
   const headers = { Authorization: `Bearer ${r.apiKey}` };
-  const created = await postJson(r, "/contents/generations/tasks", buildSeedanceBody(p), headers);
-  const id = str(created.id);
-  if (!id) throw new Error("Seedance: submit returned no task id");
-  r.onSubmitted?.(id);
+  const submittedAtMs = Date.now();
+  let created: Record<string, unknown>;
+  try {
+    created = await postJson(r, "/contents/generations/tasks", buildSeedanceBody(p), headers);
+  } catch (error) {
+    return uncertainSubmitError(error, submittedAtMs, p.requestKey);
+  }
+  const id = str(created.id) ?? str(created.task_id);
+  if (!id) return uncertainSubmitError(new Error("Seedance: submit returned no task id"), submittedAtMs, p.requestKey);
+  notifySubmitted(r, id);
   return pollUntil(r, async () => {
     const t = await getJson(r, `/contents/generations/tasks/${encodeURIComponent(id)}`, headers);
     const status = str(t.status);
@@ -190,7 +408,46 @@ export function withBlockingCompositionReference(
 // first_frame_image, last_frame_image } → { task_id, base_resp };
 // GET /v1/query/video_generation?task_id= → { status, file_id }; then
 // GET /v1/files/retrieve?file_id= → { file:{ download_url } }. Bearer auth.
+// H3 v2 uses /v2/video_generation, multimodal content and the v2 query path;
+// the legacy Hailuo v1 branch above remains byte-compatible.
+export function buildHailuoV2Body(p: VideoJobParams): Record<string, unknown> {
+  validateVendorVideoParams("minimax_video", p);
+  const content: Record<string, unknown>[] = [];
+  if (p.prompt) content.push({ type: "text", text: p.prompt });
+  if (p.firstFrame) {
+    content.push({
+      type: "image_url",
+      image_url: { url: p.firstFrame },
+      role: "first_frame",
+    });
+  }
+  if (p.lastFrame) {
+    content.push({
+      type: "image_url",
+      image_url: { url: p.lastFrame },
+      role: "last_frame",
+    });
+  }
+  for (const reference of nonEmptyValues(p.referenceImages)) {
+    content.push({
+      type: "image_url",
+      image_url: { url: reference.url },
+      role: reference.role ?? "reference_image",
+    });
+  }
+  return {
+    model: p.modelName,
+    content,
+    duration: p.durationSec,
+    resolution: p.resolution,
+    ratio: p.aspect,
+    ...(p.generateAudio ? { generate_audio: true } : {}),
+  };
+}
+
 export function buildHailuoBody(p: VideoJobParams): Record<string, unknown> {
+  validateVendorVideoParams("minimax_video", p);
+  if (p.modelName === "MiniMax-H3") return buildHailuoV2Body(p);
   if (p.modelName === "MiniMax-Hailuo-H3") {
     return {
       model: p.modelName,
@@ -218,17 +475,25 @@ export function buildHailuoBody(p: VideoJobParams): Record<string, unknown> {
 }
 
 async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
+  validateVendorVideoParams("minimax_video", p);
   const headers = { Authorization: `Bearer ${r.apiKey}` };
-  const created = await postJson(r, "/v1/video_generation", buildHailuoBody(p), headers);
+  const h3 = p.modelName === "MiniMax-H3";
+  const submittedAtMs = Date.now();
+  let created: Record<string, unknown>;
+  try {
+    created = await postJson(r, h3 ? "/v2/video_generation" : "/v1/video_generation", buildHailuoBody(p), headers);
+  } catch (error) {
+    return uncertainSubmitError(error, submittedAtMs, p.requestKey);
+  }
   if (Number(obj(created.base_resp).status_code) !== 0)
     throw new Error(`Hailuo: ${str(obj(created.base_resp).status_msg) ?? "submit failed"}`);
   const taskId = str(created.task_id);
-  if (!taskId) throw new Error("Hailuo: submit returned no task id");
-  r.onSubmitted?.(taskId);
+  if (!taskId) return uncertainSubmitError(new Error("Hailuo: submit returned no task id"), submittedAtMs, p.requestKey);
+  notifySubmitted(r, taskId);
   const fileId = await pollUntil(r, async () => {
     const t = await getJson(
       r,
-      `/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`,
+      `${h3 ? "/v2/query/video_generation" : "/v1/query/video_generation"}?task_id=${encodeURIComponent(taskId)}`,
       headers,
     );
     const status = str(t.status);
@@ -255,6 +520,7 @@ export function buildViduRequest(p: VideoJobParams): {
   path: string;
   body: Record<string, unknown>;
 } {
+  validateVendorVideoParams("vidu_video", p);
   const images = [p.firstFrame, p.lastFrame].filter((x): x is string => !!x);
   const path =
     images.length >= 2 ? "/start-end2video" : images.length === 1 ? "/img2video" : "/text2video";
@@ -271,12 +537,19 @@ export function buildViduRequest(p: VideoJobParams): {
 }
 
 async function runVidu(r: Resolved, p: VideoJobParams): Promise<string> {
+  validateVendorVideoParams("vidu_video", p);
   const headers = { Authorization: `Token ${r.apiKey}` };
   const { path, body } = buildViduRequest(p);
-  const created = await postJson(r, path, body, headers);
+  const submittedAtMs = Date.now();
+  let created: Record<string, unknown>;
+  try {
+    created = await postJson(r, path, body, headers);
+  } catch (error) {
+    return uncertainSubmitError(error, submittedAtMs, p.requestKey);
+  }
   const id = str(created.task_id);
-  if (!id) throw new Error("Vidu: submit returned no task id");
-  r.onSubmitted?.(id);
+  if (!id) return uncertainSubmitError(new Error("Vidu: submit returned no task id"), submittedAtMs, p.requestKey);
+  notifySubmitted(r, id);
   return pollUntil(r, async () => {
     const t = await getJson(r, `/tasks/${encodeURIComponent(id)}/creations`, headers);
     const state = str(t.state);
@@ -295,6 +568,7 @@ async function runVidu(r: Resolved, p: VideoJobParams): Promise<string> {
 // parameters:{ resolution, duration } } → { output:{ task_id } };
 // GET /tasks/{id} → { output:{ task_status, video_url } }. Bearer auth.
 export function buildWanBody(p: VideoJobParams): Record<string, unknown> {
+  validateVendorVideoParams("dashscope_video", p);
   const input: Record<string, unknown> = { prompt: p.prompt };
   if (p.firstFrame && p.lastFrame) {
     input.first_frame_url = p.firstFrame;
@@ -314,15 +588,22 @@ export function buildWanBody(p: VideoJobParams): Record<string, unknown> {
 }
 
 async function runWan(r: Resolved, p: VideoJobParams): Promise<string> {
-  const created = await postJson(
-    r,
-    "/services/aigc/video-generation/video-synthesis",
-    buildWanBody(p),
-    { Authorization: `Bearer ${r.apiKey}`, "X-DashScope-Async": "enable" },
-  );
+  validateVendorVideoParams("dashscope_video", p);
+  const submittedAtMs = Date.now();
+  let created: Record<string, unknown>;
+  try {
+    created = await postJson(
+      r,
+      "/services/aigc/video-generation/video-synthesis",
+      buildWanBody(p),
+      { Authorization: `Bearer ${r.apiKey}`, "X-DashScope-Async": "enable" },
+    );
+  } catch (error) {
+    return uncertainSubmitError(error, submittedAtMs, p.requestKey);
+  }
   const id = str(obj(created.output).task_id);
-  if (!id) throw new Error("Wan: submit returned no task id");
-  r.onSubmitted?.(id);
+  if (!id) return uncertainSubmitError(new Error("Wan: submit returned no task id"), submittedAtMs, p.requestKey);
+  notifySubmitted(r, id);
   const headers = { Authorization: `Bearer ${r.apiKey}` };
   return pollUntil(r, async () => {
     const t = await getJson(r, `/tasks/${encodeURIComponent(id)}`, headers);
@@ -357,11 +638,16 @@ async function pollSeedance(r: Resolved, id: string): Promise<VendorPollResult> 
   return { state: "running" };
 }
 
-async function pollHailuo(r: Resolved, taskId: string): Promise<VendorPollResult> {
+async function pollHailuo(
+  r: Resolved,
+  taskId: string,
+  modelName?: string,
+): Promise<VendorPollResult> {
+  const h3 = modelName === "MiniMax-H3";
   const headers = { Authorization: `Bearer ${r.apiKey}` };
   const t = await getJson(
     r,
-    `/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`,
+    `${h3 ? "/v2/query/video_generation" : "/v1/query/video_generation"}?task_id=${encodeURIComponent(taskId)}`,
     headers,
   );
   const status = str(t.status);
@@ -438,7 +724,102 @@ export function pollVendorVideoJob(
   def: ProviderDef,
   config: ProviderConfig,
   remoteJobId: string,
-  deps: Pick<VendorJobDeps, "fetchImpl" | "signal"> = {},
+  deps: Pick<VendorJobDeps, "fetchImpl" | "signal"> & { modelName?: string } = {},
 ): Promise<VendorPollResult> {
-  return POLLERS[transport](resolve(def, config, deps), remoteJobId);
+  const resolved = resolve(def, config, deps);
+  if (transport === "minimax_video") return pollHailuo(resolved, remoteJobId, deps.modelName);
+  return POLLERS[transport](resolved, remoteJobId);
+}
+
+/**
+ * Submit without polling. E persists the accepted id before doing any other
+ * work. A transport timeout or connection reset is represented as
+ * `submission_unknown`, because the remote service may already have accepted
+ * the request; callers must recover with the request key or provider query.
+ */
+export async function submitVendorVideoJob(
+  transport: VendorVideoTransport,
+  def: ProviderDef,
+  config: ProviderConfig,
+  params: VideoJobParams,
+  deps: Pick<VendorJobDeps, "fetchImpl" | "signal" | "onSubmitted"> = {},
+): Promise<VendorSubmissionOutcome> {
+  validateVendorVideoParams(transport, params);
+  const resolved = resolve(def, config, deps);
+  const startedAt = Date.now();
+  try {
+    let created: Record<string, unknown>;
+    let id: string | undefined;
+    if (transport === "seedance_ark") {
+      created = await postJson(
+        resolved,
+        "/contents/generations/tasks",
+        buildSeedanceBody(params),
+        { Authorization: `Bearer ${resolved.apiKey}` },
+      );
+      id = str(created.id) ?? str(created.task_id);
+    } else if (transport === "minimax_video") {
+      const h3 = params.modelName === "MiniMax-H3";
+      created = await postJson(
+        resolved,
+        h3 ? "/v2/video_generation" : "/v1/video_generation",
+        buildHailuoBody(params),
+        { Authorization: `Bearer ${resolved.apiKey}` },
+      );
+      if (Number(obj(created.base_resp).status_code) !== 0) {
+        return {
+          state: "failed",
+          code: "provider_rejected",
+          accepted: false,
+          message: str(obj(created.base_resp).status_msg) ?? "Hailuo rejected submission",
+        };
+      }
+      id = str(created.task_id);
+    } else if (transport === "vidu_video") {
+      const request = buildViduRequest(params);
+      created = await postJson(resolved, request.path, request.body, {
+        Authorization: `Token ${resolved.apiKey}`,
+      });
+      id = str(created.task_id);
+    } else {
+      created = await postJson(
+        resolved,
+        "/services/aigc/video-generation/video-synthesis",
+        buildWanBody(params),
+        { Authorization: `Bearer ${resolved.apiKey}`, "X-DashScope-Async": "enable" },
+      );
+      id = str(obj(created.output).task_id);
+    }
+    if (typeof id !== "string" || id.length === 0) {
+      // A 2xx response without a receipt does not prove rejection. Preserve
+      // the unknown boundary so recovery can query the provider/request key
+      // before any retry that might create a duplicate charge.
+      return {
+        state: "submission_unknown",
+        submittedAtMs: startedAt,
+        ...(params.requestKey ? { requestKey: params.requestKey } : {}),
+      };
+    }
+    // The provider receipt is authoritative. Do not let an observer or a
+    // cancellation arriving after receipt erase the accepted identity.
+    try {
+      deps.onSubmitted?.(id);
+    } catch {
+      // Caller still receives the accepted id and can persist it.
+    }
+    return { state: "accepted", jobId: id };
+  } catch (error) {
+    // HTTP status/body errors are evidence of rejection. Network and timeout
+    // errors do not establish whether the provider accepted the request.
+    const message = error instanceof Error ? error.message : String(error);
+    const status = Number(message.match(/^submit failed \((\d+)\)/i)?.[1]);
+    if (status >= 400 && status < 500) {
+      return { state: "failed", code: "provider_rejected", accepted: false, message };
+    }
+    return {
+      state: "submission_unknown",
+      submittedAtMs: startedAt,
+      ...(params.requestKey ? { requestKey: params.requestKey } : {}),
+    };
+  }
 }

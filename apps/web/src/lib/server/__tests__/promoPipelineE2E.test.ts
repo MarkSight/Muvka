@@ -1,5 +1,32 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { type PromoBatchPipelineResult, createPromoBatchPipeline } from "../promoClipPipeline";
+import {
+  createDb,
+  eq,
+  promoBatchRuns,
+  runMigrations,
+  users,
+  projects,
+} from "@markartland/db";
+import { join } from "node:path";
+import { createPromoBatchRun, isLegacyBatch, isProductionRunBatch } from "../dataObjects/promoBatchCommands";
+
+function makeTestDb() {
+  const db = createDb(":memory:");
+  runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
+  db.insert(users).values({ id: "u_e2e", name: "User", passwordHash: "x", locale: "en", createdAt: 1 }).run();
+  db.insert(projects)
+    .values({
+      id: "p_e2e",
+      userId: "u_e2e",
+      name: "E2E Promo",
+      projectType: "game_promo",
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  return db;
+}
 
 type PromoTrack = {
   aspect: "16:9" | "9:16";
@@ -120,6 +147,61 @@ function runHarness(): Promise<{
     textCallCount,
   }));
 }
+
+describe("E-05 legacy vs new batch flow", () => {
+  it("creates a legacy batch without production run binding", () => {
+    const db = makeTestDb();
+    const context = { projectId: "p_e2e", actor: "user" as const, source: "api" as const, operationId: "op-legacy" };
+    // Use confirmed so continuity doesn't block
+    const result = createPromoBatchRun(db, context, {
+      id: "e2e_legacy_batch",
+      params: { mode: "generate", count: 3 },
+      confirmed: true,
+    });
+    expect(result).toMatchObject({ ok: true });
+    const saved = db.select().from(promoBatchRuns).where(eq(promoBatchRuns.id, "e2e_legacy_batch")).get();
+    expect(isLegacyBatch(saved!)).toBe(true);
+    expect(isProductionRunBatch(saved!)).toBe(false);
+    expect(saved?.params).not.toHaveProperty("productionRunId");
+    expect(saved?.params).not.toHaveProperty("pipelineVersion");
+  });
+
+  it("creates a production-run batch with pipelineVersion and productionRunId", () => {
+    const db = makeTestDb();
+    const context = { projectId: "p_e2e", actor: "user" as const, source: "api" as const, operationId: "op-prod" };
+    const result = createPromoBatchRun(db, context, {
+      id: "e2e_prod_batch",
+      params: { mode: "generate", count: 5 },
+      pipelineVersion: "2.0",
+      productionRunId: "run_e2e_prod_1",
+      confirmed: true,
+    });
+    expect(result).toMatchObject({ ok: true });
+    const saved = db.select().from(promoBatchRuns).where(eq(promoBatchRuns.id, "e2e_prod_batch")).get();
+    expect(isLegacyBatch(saved!)).toBe(false);
+    expect(isProductionRunBatch(saved!)).toBe(true);
+    expect(saved?.params).toMatchObject({
+      pipelineVersion: "2.0",
+      productionRunId: "run_e2e_prod_1",
+    });
+  });
+
+  it("rejects production batch without productionRunId", () => {
+    const db = makeTestDb();
+    const context = { projectId: "p_e2e", actor: "user" as const, source: "api" as const, operationId: "op-reject" };
+    const result = createPromoBatchRun(db, context, {
+      id: "e2e_rejected_batch",
+      params: {},
+      pipelineVersion: "2.0",
+      confirmed: true,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      code: "invalid_input",
+      message: "production batches must specify a productionRunId",
+    });
+  });
+});
 
 describe("game promo three-clip pipeline e2e harness", () => {
   let harness: Awaited<ReturnType<typeof runHarness>>;

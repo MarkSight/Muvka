@@ -18,6 +18,12 @@ import {
   videoTracks,
 } from "@markartland/db";
 import { TaskCenter } from "@markartland/tasks";
+import {
+  type CapabilityProfile,
+  type MaterialManifest,
+  type PlanSlice,
+  computeSnapshotCanonicalHash,
+} from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -36,7 +42,9 @@ import {
   buildGamePromoPromptAssembly,
   buildGamePromoPromptAssemblyResult,
   buildPromoAspectReframeInstruction,
+  compileProductionPrompt,
   enqueueObjectPromptGeneration,
+  prepareAndCompileProductionPrompt,
   previewObjectPromptBasis,
   promptFingerprint,
   resolveObjectPrompt,
@@ -1701,5 +1709,166 @@ describe("D-025 生成前依据预览 (previewObjectPromptBasis)", () => {
     expect(() =>
       previewObjectPromptBasis(db, "prj_1", { kind: "storyboard", id: "sb_missing" }),
     ).toThrow(expect.objectContaining({ code: "prompt_target_not_found" }));
+  });
+});
+
+function makeTestProfile(overrides: Partial<CapabilityProfile> = {}): CapabilityProfile {
+  return {
+    profileId: "prof_test",
+    profileVersion: 1,
+    provider: "generic-image",
+    service: "generic_image",
+    modelId: "default",
+    modes: ["text"],
+    promptStage: "creative_instruction",
+    exclusiveModePairs: [],
+    accountEnabled: true,
+    health: { status: "healthy", checkedAtMs: Date.now() },
+    constraints: {
+      minDurationMs: 1000,
+      maxDurationMs: 30000,
+      maxImages: 4,
+      maxVideos: 0,
+      maxAudios: 0,
+      maxTotalReferences: 4,
+      audio: "none",
+      resolutions: ["1920x1080"],
+      aspectRatios: ["16:9"],
+    },
+    ...overrides,
+  };
+}
+
+function makeTestPlanSlice(overrides: Partial<PlanSlice> = {}): PlanSlice {
+  return {
+    goal: "test goal",
+    shotIds: [],
+    groupIds: [],
+    anchorIds: [],
+    factIds: [],
+    contextNotes: "",
+    ...overrides,
+  };
+}
+
+describe("C-05 生产编译路径 (compileProductionPrompt)", () => {
+  it("通过 B compiler 编译 planSlice + manifest + profile 返回 GenerationSnapshot", () => {
+    const planSlice = makeTestPlanSlice({
+      goal: "生成主角特写镜头，展示角色身份特征",
+      shotIds: ["shot_001"],
+      groupIds: ["grp_001"],
+      anchorIds: ["anchor_hero"],
+      contextNotes: "主角为短发调查员林岚，深色风衣",
+    });
+    const manifest: MaterialManifest = {
+      manifestId: "mft_001",
+      planId: "plan_001",
+      planRevision: 1,
+      materials: [
+        {
+          materialId: "mat_hero",
+          modality: "image",
+          semanticRole: "identity",
+          subjectIds: ["hero"],
+          required: true,
+          order: 0,
+          contentHash: "abcd1234",
+        },
+      ],
+    };
+    const profile = makeTestProfile({
+      profileId: "prof_img_v1",
+      modes: ["text", "first", "reference"],
+    });
+
+    const snapshot = compileProductionPrompt(planSlice, manifest, profile);
+
+    expect(snapshot).toBeDefined();
+    expect(snapshot.snapshotId).toBeTruthy();
+    // Mode is auto-detected from materials: identity material triggers "reference" mode
+    expect(snapshot.mode).toBe("reference");
+    // planRef comes from manifest when not overridden
+    expect(snapshot.planRef).toMatchObject({ planId: "plan_001", revision: 1 });
+    expect(snapshot.groupId).toBe("grp_001");
+    expect(snapshot.profileRef).toMatchObject({ profileId: "prof_img_v1", profileVersion: 1 });
+    expect(snapshot.prompt).toBeDefined();
+    expect(snapshot.prompt.final).toContain("生成主角特写镜头");
+    expect(snapshot.canonicalHash).toBeTruthy();
+    expect(snapshot.canonicalHash).not.toBe("pending");
+  });
+
+  it("验证 compilation 返回的 snapshot 的 canonicalHash 是自洽的", () => {
+    const planSlice = makeTestPlanSlice({
+      goal: "生成场景广角镜头",
+      groupIds: ["grp_002"],
+    });
+    const manifest: MaterialManifest = {
+      manifestId: "mft_002",
+      materials: [],
+    };
+    const profile = makeTestProfile({
+      profileId: "prof_vid_v1",
+      provider: "generic-video",
+      service: "generic_video",
+      modelId: "first-frame-default",
+      modes: ["text", "first"],
+      constraints: {
+        minDurationMs: 1000,
+        maxDurationMs: 60000,
+        maxImages: 2,
+        maxVideos: 0,
+        maxAudios: 0,
+        maxTotalReferences: 2,
+        audio: "none",
+        resolutions: ["1920x1080"],
+        aspectRatios: ["16:9"],
+      },
+    });
+
+    const snapshot = compileProductionPrompt(planSlice, manifest, profile);
+    const recomputedHash = computeSnapshotCanonicalHash(snapshot);
+    expect(snapshot.canonicalHash).toBe(recomputedHash);
+  });
+
+  it("legacy 旧路径 resolveObjectPrompt 不受 production 编译影响", () => {
+    // The legacy resolveObjectPrompt path should continue to work unchanged.
+    const legacyDb = makeDb();
+    legacyDb.insert(assets)
+      .values({
+        id: "ast_legacy",
+        projectId: "prj_1",
+        type: "character",
+        name: "Legacy角色",
+        description: "传统路径角色",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+
+    const resolved = resolveObjectPrompt(legacyDb, "prj_1", { kind: "asset", id: "ast_legacy" });
+    expect(resolved.manifest.closed).toBe(true);
+    expect(resolved.source).toContain("图片画布必须是 16:9");
+    expect(resolved.target).toMatchObject({ kind: "asset", id: "ast_legacy" });
+  });
+
+  it("prepareAndCompileProductionPrompt 合并 F→B 路径返回有效 snapshot", () => {
+    const planSlice = makeTestPlanSlice({
+      goal: "生成战斗场景",
+      shotIds: ["shot_fight"],
+      groupIds: ["grp_fight"],
+    });
+    const manifest: MaterialManifest = {
+      manifestId: "mft_fight",
+      materials: [],
+    };
+    const profile = makeTestProfile({
+      profileId: "prof_fight",
+      modes: ["text"],
+    });
+
+    const snapshot = prepareAndCompileProductionPrompt(planSlice, manifest, profile);
+    expect(snapshot).toBeDefined();
+    expect(snapshot.canonicalHash).toBeTruthy();
+    expect(snapshot.prompt.final).toContain("战斗场景");
   });
 });
