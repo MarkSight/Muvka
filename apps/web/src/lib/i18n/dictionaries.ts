@@ -1596,6 +1596,11 @@ const en = {
   taskDesc_promo_stage_composite: "Game promo clip {clip}: composite",
   taskDesc_promo_stage_overlay: "Game promo clip {clip}: overlay",
   taskDesc_promo_stage_delivery_gate: "Game promo clip {clip}: delivery gate",
+  error_title: "Something went wrong",
+  error_description: "An unexpected error occurred. Please try again or return to the home page.",
+  error_retry: "Try again",
+  error_go_home: "Go to Home",
+  error_refresh: "Refresh page",
 };
 
 export type Dict = typeof en;
@@ -3152,6 +3157,11 @@ const zh: Dict = {
   taskDesc_promo_stage_composite: "游戏宣发片段 {clip}：合成",
   taskDesc_promo_stage_overlay: "游戏宣发片段 {clip}：叠加层",
   taskDesc_promo_stage_delivery_gate: "游戏宣发片段 {clip}：交付质量门",
+  error_title: "出了点问题",
+  error_description: "发生了意外错误。请重试或返回首页。",
+  error_retry: "重试",
+  error_go_home: "返回首页",
+  error_refresh: "刷新页面",
 };
 
 const ja: Dict = {
@@ -4747,6 +4757,11 @@ const ja: Dict = {
   taskDesc_promo_stage_composite: "ゲーム宣発クリップ {clip}：合成",
   taskDesc_promo_stage_overlay: "ゲーム宣発クリップ {clip}：オーバーレイ",
   taskDesc_promo_stage_delivery_gate: "ゲーム宣発クリップ {clip}：納品ゲート",
+  error_title: "エラーが発生しました",
+  error_description: "予期しないエラーが発生しました。再試行するか、ホームページに戻ってください。",
+  error_retry: "再試行",
+  error_go_home: "ホームに戻る",
+  error_refresh: "ページを更新",
 };
 
 export const DICTIONARIES: Record<Locale, Dict> = { en, zh, ja };

@@ -170,6 +170,11 @@ export function GenerationStreamProvider({
       const data = parse<ServerEvent>(event);
       if (data && "type" in data) store.applyEvent(data);
     });
+    source.onerror = (event) => {
+      console.error("Generation stream EventSource error:", event);
+      // EventSource reconnects automatically; the server replays a fresh
+      // snapshot on reconnect so the store stays in sync.
+    };
     // EventSource reconnects on its own; the server replays a fresh snapshot.
     return () => source.close();
   }, [projectId, store]);

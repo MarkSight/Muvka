@@ -9,6 +9,9 @@ import {
 import { newId, now } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 
+/** Minimum db interface needed by internal helpers – compatible with both MarkArtLandDb and transaction clients. */
+type MediaCandidatesDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
+
 export type TargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow";
 export type MediaKind = "image" | "audio" | "video";
 
@@ -49,9 +52,11 @@ export function recordMediaCandidate(db: MarkArtLandDb, input: RecordMediaCandid
     createdAt: timestamp,
     selectedAt: input.select === true ? timestamp : null,
   };
-  if (row.selected) deselectTargetCandidates(db, row);
-  db.insert(mediaCandidates).values(row).run();
-  if (row.selected && row.filePath) applySelectedMediaPath(db, row);
+  db.transaction((tx) => {
+    if (row.selected) deselectTargetCandidates(tx, row);
+    tx.insert(mediaCandidates).values(row).run();
+    if (row.selected && row.filePath) applySelectedMediaPath(tx, row);
+  });
   return row;
 }
 
@@ -72,12 +77,14 @@ export function selectMediaCandidate(db: MarkArtLandDb, input: SelectMediaCandid
   }
   if (candidate.selected) return { candidate };
   const selectedAt = input.selectedAt ?? now();
-  deselectTargetCandidates(db, candidate);
-  db.update(mediaCandidates)
-    .set({ selected: true, selectedAt })
-    .where(eq(mediaCandidates.id, candidate.id))
-    .run();
-  applySelectedMediaPath(db, { ...candidate, selected: true, selectedAt });
+  db.transaction((tx) => {
+    deselectTargetCandidates(tx, candidate);
+    tx.update(mediaCandidates)
+      .set({ selected: true, selectedAt })
+      .where(eq(mediaCandidates.id, candidate.id))
+      .run();
+    applySelectedMediaPath(tx, { ...candidate, selected: true, selectedAt });
+  });
   return { candidate: { ...candidate, selected: true, selectedAt } };
 }
 
@@ -183,11 +190,13 @@ function backfillSelectedCandidate(
     .get();
   const timestamp = input.createdAt || now();
   if (existing) {
-    deselectTargetCandidates(db, input);
-    db.update(mediaCandidates)
-      .set({ selected: true, selectedAt: timestamp })
-      .where(eq(mediaCandidates.id, existing.id))
-      .run();
+    db.transaction((tx) => {
+      deselectTargetCandidates(tx, input);
+      tx.update(mediaCandidates)
+        .set({ selected: true, selectedAt: timestamp })
+        .where(eq(mediaCandidates.id, existing.id))
+        .run();
+    });
     return;
   }
 
@@ -200,7 +209,7 @@ function backfillSelectedCandidate(
 }
 
 function deselectTargetCandidates(
-  db: MarkArtLandDb,
+  db: MediaCandidatesDb,
   target: {
     projectId: string;
     targetKind: string;
@@ -222,7 +231,7 @@ function deselectTargetCandidates(
 }
 
 function applySelectedMediaPath(
-  db: MarkArtLandDb,
+  db: MediaCandidatesDb,
   candidate: {
     projectId: string;
     targetKind: string;

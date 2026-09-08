@@ -587,7 +587,9 @@ function ChatSession({
     if (sessionId) {
       api(`/api/projects/${projectId}/agent/stream?sessionId=${encodeURIComponent(sessionId)}`, {
         method: "DELETE",
-      }).catch(() => {});
+      }).catch((err) => {
+        console.error("Failed to cancel agent turn:", err);
+      });
     }
     stop();
     invalidatePageData([
@@ -712,6 +714,9 @@ function ChatSession({
         json: { action: input.action, sessionId, messageId: input.messageId },
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: pinsKey }),
+    onError: (err) => {
+      console.error("Failed to pin/unpin message:", err);
+    },
   });
   // Pins remain durable even when disabled; only enabled pins represent
   // transcript messages currently in recall (managed from Settings → Memory).

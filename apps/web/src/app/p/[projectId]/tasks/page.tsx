@@ -53,12 +53,18 @@ export default function TasksPage() {
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/retry`, { method: "POST" }),
     onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onError: (err) => {
+      console.error("Failed to retry task:", err);
+    },
   });
 
   const cancelTask = useMutation({
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/cancel`, { method: "POST" }),
     onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onError: (err) => {
+      console.error("Failed to cancel task:", err);
+    },
   });
 
   const cancelAll = useMutation({
@@ -68,6 +74,9 @@ export default function TasksPage() {
         json: { action: "cancel_unfinished" },
       }),
     onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onError: (err) => {
+      console.error("Failed to cancel all tasks:", err);
+    },
   });
 
   const hasUnfinished = tasks.data?.tasks.some(isUnfinished) ?? false;

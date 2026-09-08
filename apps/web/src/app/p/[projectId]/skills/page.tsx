@@ -86,6 +86,9 @@ export default function SkillsPage() {
     mutationFn: ({ name, enabled }: { name: string; enabled: boolean }) =>
       api(`/api/skills/${name}`, { method: "PATCH", json: { enabled } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["skills"] }),
+    onError: (err) => {
+      console.error("Failed to toggle skill:", err);
+    },
   });
 
   const save = useMutation({
@@ -93,6 +96,9 @@ export default function SkillsPage() {
     onSuccess: () => {
       setEditing(null);
       queryClient.invalidateQueries({ queryKey: ["skills"] });
+    },
+    onError: (err) => {
+      console.error("Failed to save skill:", err);
     },
   });
 
@@ -112,6 +118,9 @@ export default function SkillsPage() {
       setSelectedResource(resourcePath);
       queryClient.invalidateQueries({ queryKey: ["skillResources", editing] });
       queryClient.invalidateQueries({ queryKey: ["skills"] });
+    },
+    onError: (err) => {
+      console.error("Failed to save resource:", err);
     },
   });
 

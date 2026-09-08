@@ -16,7 +16,7 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
       });
     } catch {
       // Server unreachable / network failure — fetch rejected without a Response.
-      throw new Error("network_error");
+      throw new Error("network_unreachable");
     }
     const data = (await res.json()) as T & { error?: string };
     if (!res.ok) throw new Error(data.error ?? `request_failed_${res.status}`);

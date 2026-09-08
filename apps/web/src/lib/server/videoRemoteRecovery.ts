@@ -16,6 +16,7 @@ import {
 import type { ProviderConfig } from "@markartland/shared";
 import { newId, now } from "@markartland/shared";
 import { desc, inArray, isNotNull } from "drizzle-orm";
+import { providerPolicyFetch } from "./outboundPolicy";
 import { pollComfyJobResult } from "./comfyClient";
 import { transitionTrackGeneration } from "./dataObjects/generationStateTransitions";
 import {
@@ -503,10 +504,12 @@ async function pollRemoteCandidate(
     lastTestOk: null,
   } satisfies ProviderConfig;
   if (def.transport === "generic_async_job") {
-    return createAsyncJobTransport(def, providerConfig).poll(remoteJobId);
+    return createAsyncJobTransport(def, providerConfig, providerPolicyFetch).poll(remoteJobId);
   }
   if (isVendorVideoTransport(def.transport)) {
-    return pollVendorVideoJob(def.transport, def, providerConfig, remoteJobId);
+    return pollVendorVideoJob(def.transport, def, providerConfig, remoteJobId, {
+      fetchImpl: providerPolicyFetch,
+    });
   }
   if (def.transport === "comfyui") {
     const workflow = resolveComfyWorkflowForRecovery(db, model);

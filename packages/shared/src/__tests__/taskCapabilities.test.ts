@@ -49,6 +49,7 @@ describe("task capabilities", () => {
       gameplay_capture: null,
       branch_design_generation: null,
       branch_assembly: null,
+      production_operation: null,
     } as const;
 
     expect(
