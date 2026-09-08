@@ -390,6 +390,30 @@ export function buildPromptGenerationRequest(
   };
 }
 
+/**
+ * Runs the selected-node submission sequence without allowing one rejected
+ * request to prevent later eligible nodes from reaching their existing owner.
+ * The caller decides how to surface the collected failures.
+ */
+export async function runSelectedGeneration<T>(
+  selected: Iterable<string>,
+  nodeById: ReadonlyMap<string, T>,
+  isActive: (node: T) => boolean,
+  generateOne: (node: T) => Promise<unknown>,
+): Promise<unknown[]> {
+  const failures: unknown[] = [];
+  for (const id of selected) {
+    const node = nodeById.get(id);
+    if (!node || isActive(node)) continue;
+    try {
+      await generateOne(node);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  return failures;
+}
+
 export function InfiniteCanvas({
   projectId,
   episodeId,
@@ -1284,12 +1308,15 @@ export function InfiniteCanvas({
   });
   const generateSelected = useMutation({
     mutationFn: async () => {
-      for (const id of selected) {
-        const node = nodeById.get(id);
-        if (node && !isNodeGenerationTaskActive(taskRows, node)) await generateOne(node);
-      }
+      const failures = await runSelectedGeneration(
+        selected,
+        nodeById,
+        (node) => isNodeGenerationTaskActive(taskRows, node),
+        generateOne,
+      );
+      if (failures.length > 0) throw failures[0];
     },
-    onSuccess: invalidate,
+    onSettled: invalidate,
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
