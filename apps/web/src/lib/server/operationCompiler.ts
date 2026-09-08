@@ -1,3 +1,4 @@
+import { deepFreeze } from "./operationBinding";
 /**
  * OC — operation compiler: freezes all inputs before sending to a provider
  * (D-004).
@@ -16,7 +17,7 @@
  * @see docs/designs/2026-09-07-模型工作流节点架构设计.md §D-004
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ProductionResult } from "@markartland/shared/creativePlan";
 import { productionError, productionOk } from "@markartland/shared/creativePlan";
 import type {
@@ -94,9 +95,7 @@ export interface CompileInput {
  * Returns a `ProductionResult` — either the frozen `PreparedInvocation` or
  * an error describing what failed during compilation.
  */
-export function compileOperation(
-  input: CompileInput,
-): ProductionResult<PreparedInvocation> {
+export function compileOperation(input: CompileInput): ProductionResult<PreparedInvocation> {
   const {
     node,
     binding,
@@ -136,6 +135,8 @@ export function compileOperation(
     deploymentVersion: binding.deploymentVersion,
     serviceFamily: binding.serviceFamily,
     revision: binding.revision,
+    capabilitySnapshot: binding.capabilitySnapshot,
+    reproducibility: binding.reproducibility,
   };
 
   // ---- 5. Generate fingerprint ----
@@ -146,10 +147,13 @@ export function compileOperation(
     promptPayload,
     contentLocale,
     params,
+    nodeSnapshot: node,
+    targetSnapshot: target,
+    materialRefs: resolvedMaterials,
   });
 
   // ---- 6. Assemble invocation ----
-  const preparedId = `prep_${randomUUID().slice(0, 8)}`;
+  const preparedId = `prep_${randomUUID()}`;
   const nowMs = Date.now();
 
   const invocation: PreparedInvocation = {
@@ -160,6 +164,11 @@ export function compileOperation(
     modelBindingSnapshot,
     materialSnapshot,
     promptPayload,
+    params: params ?? {},
+    nodeSnapshot: { ...node },
+    targetSnapshot: { ...target },
+    materialRefs: resolvedMaterials.map((ref) => ({ ...ref })),
+    contentLocale: contentLocale ?? null,
     schemaVersion: 1,
     createdAtMs: nowMs,
   };
@@ -177,7 +186,7 @@ export function compileOperation(
     });
   }
 
-  return productionOk(parsed.data);
+  return productionOk(deepFreeze(structuredClone(parsed.data)));
 }
 
 // ---------------------------------------------------------------------------
@@ -204,8 +213,9 @@ export function resolveMaterialInputs(
   const result: MaterialRef[] = [];
 
   for (const ref of materialRefs) {
-    if (seen.has(ref.materialId)) continue;
-    seen.add(ref.materialId);
+    const key = JSON.stringify([ref.materialId, ref.revision, ref.semanticRole, ref.order]);
+    if (seen.has(key)) continue;
+    seen.add(key);
     result.push(ref);
   }
 
@@ -217,6 +227,9 @@ export function resolveMaterialInputs(
 // ---------------------------------------------------------------------------
 
 export interface FingerprintInput {
+  nodeSnapshot?: OperationNode;
+  targetSnapshot?: CompileInput["target"];
+  materialRefs?: MaterialRef[];
   /** Hash of the semantic intent document. */
   semanticRevisionHash: string;
   /** Ordered material snapshots with content hashes. */
@@ -259,15 +272,23 @@ export function generateFingerprint(input: FingerprintInput): string {
     params,
   } = input;
 
-  const canonical = canonicalSnapshotJson({
-    semanticRevisionHash,
-    materialSnapshot,
-    modelBindingSnapshot,
-    promptPayload,
-    contentLocale: contentLocale ?? null,
-    params: params ?? {},
-    compilerVersion: 1,
-  });
-
-  return `fp_${defaultStableHash(canonical)}`;
+  const stable = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(stable);
+    if (value && typeof value === "object")
+      return Object.fromEntries(
+        Object.entries(value)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([key, child]) => [key, stable(child)]),
+      );
+    return value;
+  };
+  const canonical = JSON.stringify(
+    stable({
+      ...input,
+      contentLocale: contentLocale ?? null,
+      params: params ?? {},
+      compilerVersion: 2,
+    }),
+  );
+  return `fp_${createHash("sha256").update(canonical).digest("hex")}`;
 }

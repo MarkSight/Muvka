@@ -16,36 +16,42 @@
  * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
  */
 
-import { z } from "zod";
-import { and, desc, eq, gt, lt, or, sql } from "drizzle-orm";
 import type { MarkArtLandDb } from "@markartland/db";
-import { productionRuns, productionOperations, productionEvents } from "@markartland/db";
 import {
-  PlanIdSchema,
-  NonNegativeIntSchema,
-  PositiveIntSchema,
-  type OperationEdge,
-  type OperationNode,
-  type OperationPort,
+  operationEdges,
+  operationNodeRevisions,
+  productionEvents,
+  productionOperations,
+  productionRuns,
+  workflowDefinitions,
+} from "@markartland/db";
+import {
   type NodeRunState,
-  type RunStatus,
+  NonNegativeIntSchema,
+  type OperationEdge,
+  OperationEdgeSchema,
+  type OperationNode,
+  OperationNodeSchema,
+  type OperationPort,
+  PlanIdSchema,
+  PositiveIntSchema,
+  type ProductionResult,
   type RunEvent,
   type RunEventType,
-  type ProductionResult,
-  productionOk,
+  type RunStatus,
   productionError,
+  productionOk,
 } from "@markartland/shared";
-import {
-  validateOperationGraph,
-  type GraphValidationResult,
-} from "@markartland/shared";
+import { type GraphValidationResult, validateOperationGraph } from "@markartland/shared";
 import type { ProjectChange } from "@markartland/shared";
+import { and, desc, eq, gt, lt, or, sql } from "drizzle-orm";
+import { z } from "zod";
 import {
-  parseWorkflowNodeOperationKey,
-  workflowNodeOperationKey,
+  computeWorkflowStatus,
   evaluateDagReadiness,
   findLeafNodes,
-  computeWorkflowStatus,
+  parseWorkflowNodeOperationKey,
+  workflowNodeOperationKey,
 } from "./operationRuns";
 
 // ---------------------------------------------------------------------------
@@ -54,6 +60,10 @@ import {
 
 /** Maximum items returned per paginated page. */
 const MAX_PAGE_SIZE = 100;
+function nodeKeyFilter(nodeId: string) {
+  const escaped = nodeId.replace(/[!%_]/g, (c) => `!${c}`);
+  return sql`${productionOperations.operationKey} LIKE ${`wf!_node::%::${escaped}::%`} ESCAPE '!'`;
+}
 
 /** Default page size when not specified. */
 const DEFAULT_PAGE_SIZE = 20;
@@ -302,27 +312,18 @@ function readLatestGraphSnapshot(
   const runs = db
     .select()
     .from(productionRuns)
-    .where(
-      and(
-        eq(productionRuns.projectId, projectId),
-        eq(productionRuns.planId, workflowId),
-      ),
-    )
+    .where(and(eq(productionRuns.projectId, projectId), eq(productionRuns.planId, workflowId)))
     .orderBy(desc(productionRuns.createdAt))
     .limit(1)
     .all();
 
-  if (runs.length === 0) return null;
+  const latest = runs[0];
+  if (!latest) return null;
 
   const event = db
     .select()
     .from(productionEvents)
-    .where(
-      and(
-        eq(productionEvents.runId, runs[0].id),
-        eq(productionEvents.type, "run_started"),
-      ),
-    )
+    .where(and(eq(productionEvents.runId, latest.id), eq(productionEvents.type, "run_started")))
     .get();
 
   if (!event) return null;
@@ -344,10 +345,7 @@ function readLatestGraphSnapshot(
  * This is the primary read model for both the canvas and the traditional
  * workflow page (D-010). It never performs writes.
  */
-export function getWorkflowView(
-  db: MarkArtLandDb,
-  input: unknown,
-): ProductionResult<WorkflowView> {
+export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionResult<WorkflowView> {
   const parsed = GetWorkflowViewInputSchema.safeParse(input);
   if (!parsed.success) {
     return productionError("invalid_input", "invalid getWorkflowView input", {
@@ -361,16 +359,25 @@ export function getWorkflowView(
     .select()
     .from(productionRuns)
     .where(
-      and(
-        eq(productionRuns.projectId, cmd.projectId),
-        eq(productionRuns.planId, cmd.workflowId),
-      ),
+      and(eq(productionRuns.projectId, cmd.projectId), eq(productionRuns.planId, cmd.workflowId)),
     )
     .orderBy(desc(productionRuns.createdAt))
     .limit(1)
     .all();
 
   const latestRun = runs[0] ?? null;
+  const definition = db
+    .select()
+    .from(workflowDefinitions)
+    .where(
+      and(
+        eq(workflowDefinitions.id, cmd.workflowId),
+        eq(workflowDefinitions.projectId, cmd.projectId),
+      ),
+    )
+    .get();
+  if (!definition && !latestRun)
+    return productionError("reference_unavailable", "workflow not found");
 
   // Load graph from the run_started event of the latest run
   let graph: WorkflowView["graph"] = null;
@@ -381,8 +388,13 @@ export function getWorkflowView(
       const nodeMap = new Map<string, OperationNode>();
       // We don't have full node definitions stored, so validation is limited
       const validation: GraphValidationResult = {
-        valid: true,
-        issues: [],
+        valid: false,
+        issues: [
+          {
+            code: "definition_snapshot_unavailable",
+            message: "Historical run has no frozen node definitions; validation is unavailable",
+          },
+        ],
       };
 
       graph = {
@@ -391,6 +403,72 @@ export function getWorkflowView(
         validation,
       };
     }
+  }
+
+  if (cmd.includeGraph && definition && !latestRun) {
+    const rows = db
+      .select()
+      .from(operationNodeRevisions)
+      .where(
+        and(
+          eq(operationNodeRevisions.projectId, cmd.projectId),
+          eq(operationNodeRevisions.workflowId, cmd.workflowId),
+        ),
+      )
+      .orderBy(desc(operationNodeRevisions.revision))
+      .all();
+    const latest = new Map<string, (typeof rows)[number]>();
+    for (const row of rows) if (!latest.has(row.operationId)) latest.set(row.operationId, row);
+    const nodes = new Map<string, OperationNode>();
+    for (const row of latest.values())
+      if (row.state !== "archived")
+        nodes.set(
+          row.operationId,
+          OperationNodeSchema.parse({
+            id: row.operationId,
+            revision: row.revision,
+            workflowId: row.workflowId,
+            category: row.category,
+            kind: row.kind,
+            label: row.label,
+            description: row.description,
+            ports: row.ports,
+            maxAttempts: row.maxAttempts,
+            when: row.when,
+          }),
+        );
+    const edges = db
+      .select()
+      .from(operationEdges)
+      .where(
+        and(
+          eq(operationEdges.projectId, cmd.projectId),
+          eq(operationEdges.workflowId, cmd.workflowId),
+        ),
+      )
+      .all()
+      .map((row) =>
+        OperationEdgeSchema.parse({
+          id: row.id,
+          type: row.type,
+          sourceNodeId: row.sourceNodeId,
+          sourcePortId: row.sourcePortId,
+          targetNodeId: row.targetNodeId,
+          targetPortId: row.targetPortId,
+          condition: row.condition,
+          ordinal: row.ordinal,
+          label: row.label,
+        }),
+      );
+    const nodeIds = [...nodes.keys()];
+    graph = {
+      nodeIds,
+      edges,
+      validation: validateOperationGraph(
+        { workflowId: cmd.workflowId, revision: definition.revision, nodes: nodeIds, edges },
+        nodes,
+      ),
+    };
   }
 
   // Build current run state
@@ -417,7 +495,7 @@ export function getWorkflowView(
           .sort((a, b) => b.attempt - a.attempt);
         operationStates.set(
           nodeId,
-          nodeOps.length > 0 ? { state: nodeOps[0].state, attempt: nodeOps[0].attempt } : null,
+          nodeOps[0] ? { state: nodeOps[0].state, attempt: nodeOps[0].attempt } : null,
         );
       }
 
@@ -487,8 +565,8 @@ export function getWorkflowView(
   return productionOk({
     workflowId: cmd.workflowId,
     projectId: cmd.projectId,
-    revision: latestRun?.planRevision ?? 0,
-    label: "",
+    revision: definition?.revision ?? latestRun?.planRevision ?? 0,
+    label: definition?.label ?? "",
     graph,
     currentRun,
     availableActions,
@@ -523,10 +601,14 @@ export function getOperationView(
       and(
         eq(productionOperations.projectId, cmd.projectId),
         // Use LIKE to match workflow node operation keys containing this nodeId
-        sql`${productionOperations.operationKey} LIKE ${`wf_node::%::${cmd.operationId}::%`}`,
+        nodeKeyFilter(cmd.operationId),
       ),
     )
-    .orderBy(desc(productionOperations.updatedAt))
+    .orderBy(
+      desc(productionOperations.updatedAt),
+      desc(productionOperations.attempt),
+      desc(productionOperations.id),
+    )
     .all();
 
   if (ops.length === 0) {
@@ -536,9 +618,14 @@ export function getOperationView(
   }
 
   // Find the latest attempt
-  const latestOp = ops.reduce((best, current) =>
-    current.attempt > best.attempt || current.updatedAt > best.updatedAt ? current : best,
-  );
+  const latestOp = ops[0];
+  if (!latestOp) return productionError("reference_unavailable", "operation not found");
+  const latestRun = db
+    .select()
+    .from(productionRuns)
+    .where(and(eq(productionRuns.id, latestOp.runId), eq(productionRuns.projectId, cmd.projectId)))
+    .get();
+  if (!latestRun) return productionError("reference_unavailable", "workflow run not found");
 
   // Map production operation state to NodeRunState
   const nodeRunState = mapOperationStateToNodeRunState(latestOp.state);
@@ -566,6 +653,7 @@ export function getOperationView(
       and(
         eq(productionEvents.projectId, cmd.projectId),
         eq(productionEvents.operationId, latestOp.operationKey),
+        eq(productionEvents.runId, latestOp.runId),
         eq(productionEvents.type, "operation_failed" as RunEventType),
       ),
     )
@@ -581,14 +669,14 @@ export function getOperationView(
   return productionOk({
     operationId: cmd.operationId,
     nodeId: cmd.operationId,
-    workflowId: "",  // Will be resolved from the operation key
+    workflowId: latestRun.planId,
     projectId: cmd.projectId,
     state: nodeRunState,
     attemptCount: latestOp.attempt,
     latestAttempt,
     recentAttemptCount: ops.length,
     compilation: {
-      status: latestOp.state === "registered" || latestOp.state === "queued" ? "pending" : "compiled",
+      status: latestOp.snapshotRef ? "compiled" : "pending",
       promptRevisionId: latestOp.snapshotRef,
       errorMessage: latestAttempt.errorMessage,
     },
@@ -646,7 +734,7 @@ export function getOperationAttempt(
     )
     .get();
 
-  if (!op) {
+  if (!op || !parseWorkflowNodeOperationKey(op.operationKey)) {
     return productionError("reference_unavailable", "operation attempt not found", {
       details: { attemptId: cmd.attemptId },
     });
@@ -660,6 +748,7 @@ export function getOperationAttempt(
       and(
         eq(productionEvents.projectId, cmd.projectId),
         eq(productionEvents.operationId, op.operationKey),
+        eq(productionEvents.runId, op.runId),
         or(
           eq(productionEvents.type, "operation_failed" as RunEventType),
           eq(productionEvents.type, "operation_succeeded" as RunEventType),
@@ -669,9 +758,9 @@ export function getOperationAttempt(
     .limit(5)
     .all();
 
-  const errorPayload = errorEvents.find(
-    (e) => e.type === "operation_failed",
-  )?.payload as Record<string, unknown> | undefined;
+  const errorPayload = errorEvents.find((e) => e.type === "operation_failed")?.payload as
+    | Record<string, unknown>
+    | undefined;
 
   return productionOk({
     attemptId: op.id,
@@ -711,42 +800,31 @@ export function listOperationAttempts(
   }
   const cmd = parsed.data;
 
-  // Build the query for production operations matching this operation node ID
-  // Operations are identified by workflow node operation keys containing the nodeId
-  const likePattern = `wf_node::%::${cmd.operationId}::%`;
-  const limit = Math.min(cmd.limit, MAX_PAGE_SIZE);
-
-  // Query with cursor-based pagination
-  let query = db
-    .select()
-    .from(productionOperations)
-    .where(
+  const limit = cmd.limit;
+  const filters = [
+    eq(productionOperations.projectId, cmd.projectId),
+    nodeKeyFilter(cmd.operationId),
+  ];
+  if (cmd.cursor) {
+    const match = /^(\d+)_(.+)$/.exec(cmd.cursor);
+    if (!match || !match[2] || !Number.isSafeInteger(Number(match[1])))
+      return productionError("invalid_input", "invalid attempt cursor");
+    const cursorFilter = or(
+      lt(productionOperations.updatedAt, Number(match[1])),
       and(
-        eq(productionOperations.projectId, cmd.projectId),
-        sql`${productionOperations.operationKey} LIKE ${likePattern}`,
+        eq(productionOperations.updatedAt, Number(match[1])),
+        lt(productionOperations.id, match[2]),
       ),
     );
-
-  if (cmd.cursor) {
-    // The cursor format is "updatedAt_id" — parse and use as filter
-    const cursorParts = cmd.cursor.split("_");
-    const cursorUpdatedAt = parseInt(cursorParts[0], 10);
-    const cursorId = cursorParts.slice(1).join("_");
-
-    if (Number.isFinite(cursorUpdatedAt)) {
-      query = query.where(
-        or(
-          lt(productionOperations.updatedAt, cursorUpdatedAt),
-          and(
-            eq(productionOperations.updatedAt, cursorUpdatedAt),
-            lt(productionOperations.id, cursorId),
-          ),
-        ) as any,
-      );
-    }
+    if (cursorFilter) filters.push(cursorFilter);
   }
+  const query = db
+    .select()
+    .from(productionOperations)
+    .where(and(...filters));
 
-  const ops = query.orderBy(desc(productionOperations.updatedAt), desc(productionOperations.id))
+  const ops = query
+    .orderBy(desc(productionOperations.updatedAt), desc(productionOperations.id))
     .limit(limit + 1) // Fetch one extra to determine if there are more
     .all();
 
@@ -785,8 +863,8 @@ export function listOperationAttempts(
 
   // Compute next cursor from the last item
   let nextCursor: string | null = null;
-  if (hasMore && items.length > 0) {
-    const lastItem = items[items.length - 1];
+  const lastItem = items[items.length - 1];
+  if (hasMore && lastItem) {
     nextCursor = `${lastItem.updatedAt}_${lastItem.id}`;
   }
 
@@ -794,12 +872,7 @@ export function listOperationAttempts(
   const totalCountResult = db
     .select({ count: sql<number>`COUNT(*)` })
     .from(productionOperations)
-    .where(
-      and(
-        eq(productionOperations.projectId, cmd.projectId),
-        sql`${productionOperations.operationKey} LIKE ${likePattern}`,
-      ),
-    )
+    .where(and(eq(productionOperations.projectId, cmd.projectId), nodeKeyFilter(cmd.operationId)))
     .get();
 
   return productionOk({

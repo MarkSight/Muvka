@@ -3,18 +3,18 @@
  * computation, and state management logic.
  */
 
+import type { OperationEdge } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import {
-  workflowNodeOperationKey,
-  parseWorkflowNodeOperationKey,
   computePredecessors,
   computeSuccessors,
-  findRootNodes,
-  findLeafNodes,
-  evaluateDagReadiness,
   computeWorkflowStatus,
+  evaluateDagReadiness,
+  findLeafNodes,
+  findRootNodes,
+  parseWorkflowNodeOperationKey,
+  workflowNodeOperationKey,
 } from "./operationRuns";
-import type { OperationEdge } from "@markartland/shared";
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -25,9 +25,19 @@ function edge(
   source: string,
   target: string,
   type: "data" | "depends_on" | "review_required" | "reference" | "layout" | "contains" = "data",
-  condition: Record<string, unknown> | null = null,
+  condition: OperationEdge["condition"] = null,
 ): OperationEdge {
-  return { id, type, sourceNodeId: source, targetNodeId: target, condition, sourcePortId: null, targetPortId: null, label: "", ordinal: 0 };
+  return {
+    id,
+    type,
+    sourceNodeId: source,
+    targetNodeId: target,
+    condition,
+    sourcePortId: null,
+    targetPortId: null,
+    label: "",
+    ordinal: 0,
+  };
 }
 
 function makeOpState(state: string, attempt = 1): { state: string; attempt: number } {
@@ -91,19 +101,17 @@ describe("computePredecessors", () => {
   });
 
   it("identifies predecessors from data edges", () => {
-    const result = computePredecessors(["a", "b", "c"], [
-      edge("e1", "a", "b"),
-      edge("e2", "b", "c"),
-    ]);
+    const result = computePredecessors(
+      ["a", "b", "c"],
+      [edge("e1", "a", "b"), edge("e2", "b", "c")],
+    );
     expect(result.get("a")).toEqual([]);
     expect(result.get("b")).toEqual(["a"]);
     expect(result.get("c")).toEqual(["b"]);
   });
 
   it("ignores non-execution edges (reference, layout, contains)", () => {
-    const result = computePredecessors(["a", "b"], [
-      edge("e1", "a", "b", "reference"),
-    ]);
+    const result = computePredecessors(["a", "b"], [edge("e1", "a", "b", "reference")]);
     expect(result.get("b")).toEqual([]);
   });
 });
@@ -116,10 +124,7 @@ describe("computeSuccessors", () => {
   });
 
   it("identifies successors from data edges", () => {
-    const result = computeSuccessors(["a", "b", "c"], [
-      edge("e1", "a", "b"),
-      edge("e2", "b", "c"),
-    ]);
+    const result = computeSuccessors(["a", "b", "c"], [edge("e1", "a", "b"), edge("e2", "b", "c")]);
     expect(result.get("a")).toEqual(["b"]);
     expect(result.get("b")).toEqual(["c"]);
     expect(result.get("c")).toEqual([]);
@@ -138,12 +143,10 @@ describe("findRootNodes", () => {
   });
 
   it("handles a diamond: a -> b, a -> c, b -> d, c -> d", () => {
-    const roots = findRootNodes(["a", "b", "c", "d"], [
-      edge("e1", "a", "b"),
-      edge("e2", "a", "c"),
-      edge("e3", "b", "d"),
-      edge("e4", "c", "d"),
-    ]);
+    const roots = findRootNodes(
+      ["a", "b", "c", "d"],
+      [edge("e1", "a", "b"), edge("e2", "a", "c"), edge("e3", "b", "d"), edge("e4", "c", "d")],
+    );
     expect(roots).toEqual(["a"]);
   });
 });
@@ -160,12 +163,10 @@ describe("findLeafNodes", () => {
   });
 
   it("handles a diamond: a -> b, a -> c, b -> d, c -> d", () => {
-    const leaves = findLeafNodes(["a", "b", "c", "d"], [
-      edge("e1", "a", "b"),
-      edge("e2", "a", "c"),
-      edge("e3", "b", "d"),
-      edge("e4", "c", "d"),
-    ]);
+    const leaves = findLeafNodes(
+      ["a", "b", "c", "d"],
+      [edge("e1", "a", "b"), edge("e2", "a", "c"), edge("e3", "b", "d"), edge("e4", "c", "d")],
+    );
     expect(leaves).toEqual(["d"]);
   });
 });

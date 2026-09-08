@@ -13,20 +13,13 @@
  */
 
 import {
+  NonNegativeIntSchema,
+  PlanIdSchema,
   type ProductionResult,
   productionError,
   productionOk,
-  PlanIdSchema,
-  NonNegativeIntSchema,
 } from "@markartland/shared";
-import {
-  OPERATION_NODE_CATEGORIES,
-  OPERATION_KINDS,
-  type OperationNodeCategory,
-  type OperationKind,
-  type OperationPort,
-  type CapabilityVariant,
-} from "@markartland/shared/operationNode";
+import { type BudgetView, BudgetViewSchema, checkBudgetHardCap } from "@markartland/shared";
 import {
   EDGE_TYPES,
   type EdgeType,
@@ -35,10 +28,13 @@ import {
   validatePortCompatibility,
 } from "@markartland/shared/operationGraph";
 import {
-  checkBudgetHardCap,
-  type BudgetView,
-  BudgetViewSchema,
-} from "@markartland/shared/productionRun";
+  type CapabilityVariant,
+  OPERATION_KINDS,
+  OPERATION_NODE_CATEGORIES,
+  type OperationKind,
+  type OperationNodeCategory,
+  type OperationPort,
+} from "@markartland/shared/operationNode";
 import { z } from "zod";
 
 // ---------------------------------------------------------------------------
@@ -79,6 +75,12 @@ export const AdmissionCheckInputSchema = z
     sourceNodeId: PlanIdSchema,
     targetNodeId: PlanIdSchema,
     edgeType: z.enum(EDGE_TYPES).optional(),
+    sourceCategory: z.enum(OPERATION_NODE_CATEGORIES),
+    targetCategory: z.enum(OPERATION_NODE_CATEGORIES),
+    operationKind: z.enum(OPERATION_KINDS).nullable(),
+    estimatedCostMinor: z.number().int().nonnegative(),
+    nodeCount: z.number().int().nonnegative(),
+    edgeCount: z.number().int().nonnegative(),
     /** Ports for compatibility check when the edge carries data. */
     sourcePort: z
       .object({
@@ -114,7 +116,7 @@ export const AdmissionCheckInputSchema = z
     scenarioConstraints: ScenarioConstraintsSchema.nullable().default(null),
   })
   .strict();
-export type AdmissionCheckInput = z.infer<typeof AdmissionCheckInputSchema>;
+export type AdmissionCheckInput = z.input<typeof AdmissionCheckInputSchema>;
 
 /** Result of the "can connect" gate. */
 export interface ConnectivityResult {
@@ -154,7 +156,7 @@ export const CallPolicyInputSchema = z
     permissions: UserPermissionsSchema,
   })
   .strict();
-export type CallPolicyInput = z.infer<typeof CallPolicyInputSchema>;
+export type CallPolicyInput = z.input<typeof CallPolicyInputSchema>;
 
 export interface CallPolicyResult {
   allowed: boolean;
@@ -176,7 +178,7 @@ export const BudgetCheckInputSchema = z
     hardCapMinor: z.number().int().nonnegative().nullable().default(null),
   })
   .strict();
-export type BudgetCheckInput = z.infer<typeof BudgetCheckInputSchema>;
+export type BudgetCheckInput = z.input<typeof BudgetCheckInputSchema>;
 
 export interface BudgetCheckResult {
   sufficient: boolean;
@@ -217,7 +219,7 @@ export function checkEdgeConnectability(input: {
   }
 
   // 2. Non-executable categories cannot participate in execution edges
-  const executionEdges: EdgeType[] = ["data", "depends_on", "review_required"];
+  const executionEdges: EdgeType[] = ["depends_on", "review_required"];
   if (executionEdges.includes(input.edgeType)) {
     const executableCategories: OperationNodeCategory[] = ["operation", "workflow", "gate"];
     if (
@@ -232,6 +234,12 @@ export function checkEdgeConnectability(input: {
 
   // 3. For data edges, validate ports
   if (input.edgeType === "data") {
+    if (
+      input.sourceCategory === "group" ||
+      input.targetCategory === "group" ||
+      input.targetCategory === "resource"
+    )
+      issues.push("Invalid data edge categories");
     if (!input.sourcePort) {
       issues.push("Data edge requires a source port");
     } else if (input.sourcePort.direction !== "output") {
@@ -248,14 +256,8 @@ export function checkEdgeConnectability(input: {
     if (input.sourcePort && input.targetPort) {
       const sourceMedia = input.sourcePort.mediaType;
       const targetMedia = input.targetPort.mediaType;
-      if (
-        sourceMedia !== "any" &&
-        targetMedia !== "any" &&
-        sourceMedia !== targetMedia
-      ) {
-        issues.push(
-          `Media type mismatch: "${sourceMedia}" cannot connect to "${targetMedia}"`,
-        );
+      if (sourceMedia !== "any" && targetMedia !== "any" && sourceMedia !== targetMedia) {
+        issues.push(`Media type mismatch: "${sourceMedia}" cannot connect to "${targetMedia}"`);
       }
     }
   }
@@ -267,9 +269,7 @@ export function checkEdgeConnectability(input: {
     }
     const containable: OperationNodeCategory[] = ["operation", "gate", "group", "resource"];
     if (!containable.includes(input.targetCategory)) {
-      issues.push(
-        `Target category "${input.targetCategory}" cannot be contained in a workflow`,
-      );
+      issues.push(`Target category "${input.targetCategory}" cannot be contained in a workflow`);
     }
   }
 
@@ -318,9 +318,7 @@ export function checkOperationCallability(input: {
     input.permissions.allowedOperationKinds.length > 0 &&
     !input.permissions.allowedOperationKinds.includes(input.operationKind)
   ) {
-    issues.push(
-      `Operation kind "${input.operationKind}" is not in the user's allowed list`,
-    );
+    issues.push(`Operation kind "${input.operationKind}" is not in the user's allowed list`);
   }
 
   // 4. Category must be in user's allowed list (if list is non-empty)
@@ -328,12 +326,12 @@ export function checkOperationCallability(input: {
     input.permissions.allowedCategories.length > 0 &&
     !input.permissions.allowedCategories.includes(input.operationCategory)
   ) {
-    issues.push(
-      `Category "${input.operationCategory}" is not in the user's allowed categories`,
-    );
+    issues.push(`Category "${input.operationCategory}" is not in the user's allowed categories`);
   }
 
   // 5. If a capability variant is specified, check it supports the operation kind
+  if (input.operationCategory === "operation" && !input.capabilityVariant)
+    issues.push("Operation requires a registered capability variant");
   if (input.capabilityVariant) {
     if (input.operationKind && input.capabilityVariant.operationKind !== input.operationKind) {
       issues.push(
@@ -366,9 +364,7 @@ export function checkOperationCallability(input: {
  * separate gates — an edge may be valid but the target operation may be
  * blocked by policy, budget, or review gates.
  */
-export function checkOperationAdmission(
-  input: AdmissionCheckInput,
-): AdmissionResult {
+export function checkOperationAdmission(input: AdmissionCheckInput): AdmissionResult {
   const parsed = AdmissionCheckInputSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -390,8 +386,8 @@ export function checkOperationAdmission(
     edgeType: data.edgeType ?? "data",
     sourceNodeId: data.sourceNodeId,
     targetNodeId: data.targetNodeId,
-    sourceCategory: "operation", // caller provides resolved categories
-    targetCategory: "operation",
+    sourceCategory: data.sourceCategory,
+    targetCategory: data.targetCategory,
     sourcePort: data.sourcePort,
     targetPort: data.targetPort,
   });
@@ -400,12 +396,29 @@ export function checkOperationAdmission(
   const callability = checkOperationCallability({
     permissions: data.permissions,
     capabilityVariant: data.capabilityVariant,
-    operationKind:
-      data.capabilityVariant?.operationKind ?? null,
-    operationCategory: "operation",
-    estimatedCostMinor: 0,
+    operationKind: data.operationKind,
+    operationCategory: data.targetCategory,
+    estimatedCostMinor: data.estimatedCostMinor,
   });
 
+  const constraints = data.scenarioConstraints;
+  if (constraints) {
+    if (
+      constraints.allowedCategories.length &&
+      !constraints.allowedCategories.includes(data.targetCategory)
+    )
+      callability.issues.push("Category is not allowed by scenario");
+    if (
+      data.operationKind &&
+      constraints.allowedOperationKinds.length &&
+      !constraints.allowedOperationKinds.includes(data.operationKind)
+    )
+      callability.issues.push("Operation kind is not allowed by scenario");
+    if (data.nodeCount > constraints.maxNodes || data.edgeCount > constraints.maxEdges)
+      connectivity.issues.push("Scenario graph size limit exceeded");
+  }
+  connectivity.connectable = connectivity.issues.length === 0;
+  callability.callable = callability.issues.length === 0;
   return {
     workflowId: data.workflowId,
     sourceNodeId: data.sourceNodeId,
@@ -423,9 +436,7 @@ export function checkOperationAdmission(
  * Evaluate whether the caller has budget, approval, and permissions to
  * dispatch an operation. This is the D-018 call policy gate.
  */
-export function evaluateCallPolicy(
-  input: CallPolicyInput,
-): ProductionResult<CallPolicyResult> {
+export function evaluateCallPolicy(input: CallPolicyInput): ProductionResult<CallPolicyResult> {
   const parsed = CallPolicyInputSchema.safeParse(input);
   if (!parsed.success) {
     return productionError("invalid_input", "call policy input validation failed", {
@@ -436,6 +447,10 @@ export function evaluateCallPolicy(
   const data = parsed.data;
   const reasons: string[] = [];
 
+  if (data.callerUserId !== data.permissions.userId)
+    reasons.push("Caller identity does not match permissions");
+  if (data.category === "resource" || data.category === "group")
+    reasons.push("Node category is not executable");
   // 1. Execute permission
   if (!data.permissions.canExecute) {
     reasons.push("User does not have execute permission for this workflow");
@@ -446,9 +461,7 @@ export function evaluateCallPolicy(
     data.permissions.allowedOperationKinds.length > 0 &&
     !data.permissions.allowedOperationKinds.includes(data.operationKind)
   ) {
-    reasons.push(
-      `Operation kind "${data.operationKind}" is not permitted for this user`,
-    );
+    reasons.push(`Operation kind "${data.operationKind}" is not permitted for this user`);
   }
 
   // 3. Category allowance
@@ -456,9 +469,7 @@ export function evaluateCallPolicy(
     data.permissions.allowedCategories.length > 0 &&
     !data.permissions.allowedCategories.includes(data.category)
   ) {
-    reasons.push(
-      `Category "${data.category}" is not permitted for this user`,
-    );
+    reasons.push(`Category "${data.category}" is not permitted for this user`);
   }
 
   // 4. Budget approval limit
@@ -476,7 +487,7 @@ export function evaluateCallPolicy(
   const requiresApproval = data.requiresApproval || reasons.length > 0;
 
   return productionOk({
-    allowed: reasons.length === 0,
+    allowed: reasons.length === 0 && !requiresApproval,
     reasons,
     requiresApproval,
     approvalDeadlineMs: requiresApproval ? Date.now() + 24 * 60 * 60 * 1000 : null,
@@ -516,9 +527,13 @@ export function checkBudgetAvailability(
     return productionOk({
       sufficient: false,
       issues,
-      remainingBudget: data.hardCapMinor !== null
-        ? Math.max(0, data.hardCapMinor - data.budgetView.reservedMinor - data.budgetView.actualMinor)
-        : null,
+      remainingBudget:
+        data.hardCapMinor !== null
+          ? Math.max(
+              0,
+              data.hardCapMinor - data.budgetView.reservedMinor - data.budgetView.actualMinor,
+            )
+          : null,
     });
   }
 
@@ -546,9 +561,7 @@ export function checkBudgetAvailability(
   }
 
   const remainingBudget =
-    data.hardCapMinor !== null
-      ? data.hardCapMinor - committed - data.estimatedCostMinor
-      : null;
+    data.hardCapMinor !== null ? data.hardCapMinor - committed - data.estimatedCostMinor : null;
 
   return productionOk({
     sufficient: true,

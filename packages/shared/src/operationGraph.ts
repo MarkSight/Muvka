@@ -16,7 +16,10 @@ import {
   OPERATION_PORT_MEDIA_TYPES,
   type OperationKind,
   type OperationNode,
+  OperationNodeSchema,
   type OperationPort,
+  validateNodeKindCategory,
+  validatePortUniqueness,
 } from "./operationNode.js";
 
 // ---------------------------------------------------------------------------
@@ -103,10 +106,7 @@ export interface GraphValidationResult {
 // Validation: cycles (Kahn's algorithm)
 // ---------------------------------------------------------------------------
 
-export function detectCycle(
-  nodeIds: string[],
-  edges: OperationEdge[],
-): GraphValidationResult {
+export function detectCycle(nodeIds: string[], edges: OperationEdge[]): GraphValidationResult {
   const executionEdgeTypes: EdgeType[] = ["data", "depends_on", "review_required"];
   const relevantEdges = edges.filter((e) => executionEdgeTypes.includes(e.type));
 
@@ -131,8 +131,7 @@ export function detectCycle(
   }
 
   const visited: string[] = [];
-  while (queue.length > 0) {
-    const node = queue.shift()!;
+  for (const node of queue) {
     visited.push(node);
     for (const neighbor of adjacency.get(node) ?? []) {
       const newDegree = (inDegree.get(neighbor) ?? 1) - 1;
@@ -257,9 +256,7 @@ export function validatePortCompatibility(
 // Validation: multiplicity — no self-loops, no duplicate children (D-006)
 // ---------------------------------------------------------------------------
 
-export function findMultiplicityViolations(
-  edges: OperationEdge[],
-): GraphValidationIssue[] {
+export function findMultiplicityViolations(edges: OperationEdge[]): GraphValidationIssue[] {
   const issues: GraphValidationIssue[] = [];
 
   for (const edge of edges) {
@@ -302,6 +299,89 @@ export function validateOperationGraph(
   nodeMap: Map<string, OperationNode>,
 ): GraphValidationResult {
   const allIssues: GraphValidationIssue[] = [];
+  const parsed = OperationGraphDefinitionSchema.safeParse(graph);
+  if (!parsed.success)
+    return { valid: false, issues: [{ code: "invalid_graph", message: "Invalid graph schema" }] };
+  if (new Set(graph.nodes).size !== graph.nodes.length)
+    allIssues.push({ code: "duplicate_node", message: "Duplicate node IDs" });
+  if (new Set(graph.edges.map((e) => e.id)).size !== graph.edges.length)
+    allIssues.push({ code: "duplicate_edge", message: "Duplicate edge IDs" });
+  for (const id of graph.nodes) {
+    const node = nodeMap.get(id);
+    if (!node) continue;
+    const valid = OperationNodeSchema.safeParse(node);
+    if (
+      !valid.success ||
+      node.id !== id ||
+      (node.workflowId !== null && node.workflowId !== graph.workflowId)
+    ) {
+      allIssues.push({
+        code: "invalid_node",
+        message: "Invalid node or workflow scope",
+        nodeId: id,
+      });
+      continue;
+    }
+    if (!validateNodeKindCategory(node).ok || !validatePortUniqueness(node.ports).ok)
+      allIssues.push({
+        code: "invalid_node",
+        message: "Invalid node category or ports",
+        nodeId: id,
+      });
+  }
+  const parents = new Map<string, string>();
+  const occupied = new Set<string>();
+  for (const edge of graph.edges) {
+    if (edge.type === "contains") {
+      if (parents.has(edge.targetNodeId))
+        allIssues.push({
+          code: "multiple_parents",
+          message: "Node has multiple containment parents",
+          edgeId: edge.id,
+        });
+      parents.set(edge.targetNodeId, edge.sourceNodeId);
+      if (nodeMap.get(edge.sourceNodeId)?.category !== "workflow")
+        allIssues.push({
+          code: "invalid_parent",
+          message: "Containment parent must be a workflow",
+          edgeId: edge.id,
+        });
+    }
+    if (edge.type === "data") {
+      const source = nodeMap.get(edge.sourceNodeId);
+      const target = nodeMap.get(edge.targetNodeId);
+      if (
+        source?.category === "group" ||
+        target?.category === "group" ||
+        target?.category === "resource"
+      )
+        allIssues.push({
+          code: "invalid_data_category",
+          message: "Layout nodes or resource targets cannot consume execution data",
+          edgeId: edge.id,
+        });
+      const port = target?.ports.find(
+        (p) => p.portId === edge.targetPortId && p.direction === "input",
+      );
+      const key = JSON.stringify([
+        edge.targetNodeId,
+        edge.targetPortId,
+        port?.cardinality === "n" ? edge.ordinal : null,
+      ]);
+      if (occupied.has(key))
+        allIssues.push({
+          code: "duplicate_producer",
+          message: "Input has duplicate producers or ordering",
+          edgeId: edge.id,
+        });
+      occupied.add(key);
+    }
+  }
+  const containment = graph.edges
+    .filter((e) => e.type === "contains")
+    .map((e) => ({ ...e, type: "depends_on" as const }));
+  if (!detectCycle(graph.nodes, containment).valid)
+    allIssues.push({ code: "containment_cycle", message: "Containment must be acyclic" });
 
   // 1. Check that all referenced nodes exist
   const missingNodeIds = graph.nodes.filter((id) => !nodeMap.has(id));
@@ -328,10 +408,12 @@ export function validateOperationGraph(
     if (!sourceNode || !targetNode) continue;
 
     const sourcePort = edge.sourcePortId
-      ? sourceNode.ports.find((p) => p.portId === edge.sourcePortId) ?? null
+      ? (sourceNode.ports.find((p) => p.portId === edge.sourcePortId && p.direction === "output") ??
+        null)
       : null;
     const targetPort = edge.targetPortId
-      ? targetNode.ports.find((p) => p.portId === edge.targetPortId) ?? null
+      ? (targetNode.ports.find((p) => p.portId === edge.targetPortId && p.direction === "input") ??
+        null)
       : null;
 
     const portIssue = validatePortCompatibility(edge, sourcePort, targetPort);

@@ -1,18 +1,18 @@
+import type { OperationEdge, OperationPort } from "@markartland/shared";
+import { BudgetViewSchema } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import {
-  checkEdgeConnectability,
-  checkOperationCallability,
-  checkOperationAdmission,
-  evaluateCallPolicy,
-  checkBudgetAvailability,
-  validateEdgeConnectivity,
   type AdmissionCheckInput,
-  type UserPermissions,
-  type CallPolicyInput,
   type BudgetCheckInput,
+  type CallPolicyInput,
+  type UserPermissions,
+  checkBudgetAvailability,
+  checkEdgeConnectability,
+  checkOperationAdmission,
+  checkOperationCallability,
+  evaluateCallPolicy,
+  validateEdgeConnectivity,
 } from "./operationAdmission";
-import type { OperationPort, OperationEdge } from "@markartland/shared/operationNode";
-import { BudgetViewSchema } from "@markartland/shared/productionRun";
 
 const defaultPermissions: UserPermissions = {
   userId: "usr_1",
@@ -235,6 +235,12 @@ describe("operationAdmission", () => {
   describe("checkOperationAdmission", () => {
     it("combines connectivity and callability checks", () => {
       const input: AdmissionCheckInput = {
+        sourceCategory: "operation",
+        targetCategory: "operation",
+        operationKind: "image.generate",
+        estimatedCostMinor: 0,
+        nodeCount: 2,
+        edgeCount: 1,
         workflowId: "wf_01",
         sourceNodeId: "op_a",
         targetNodeId: "op_b",
@@ -258,6 +264,12 @@ describe("operationAdmission", () => {
 
     it("can return connectable but not callable", () => {
       const input: AdmissionCheckInput = {
+        sourceCategory: "operation",
+        targetCategory: "operation",
+        operationKind: "image.generate",
+        estimatedCostMinor: 0,
+        nodeCount: 2,
+        edgeCount: 1,
         workflowId: "wf_01",
         sourceNodeId: "op_a",
         targetNodeId: "op_b",
@@ -480,4 +492,32 @@ describe("operationAdmission", () => {
       expect(issues).toContain("Self-loop edges are not allowed");
     });
   });
+});
+it("regression: explicit approval requirement prevents dispatch", () => {
+  const result = evaluateCallPolicy({
+    workflowId: "w",
+    callerUserId: defaultPermissions.userId,
+    operationKind: "image.generate",
+    category: "operation",
+    requiresApproval: true,
+    permissions: defaultPermissions,
+  });
+  expect(result.ok).toBe(true);
+  if (result.ok) {
+    expect(result.value.allowed).toBe(false);
+    expect(result.value.requiresApproval).toBe(true);
+  }
+});
+it("regression: resource output may feed an operation without making resource executable", () => {
+  expect(
+    checkEdgeConnectability({
+      edgeType: "data",
+      sourceNodeId: "r",
+      targetNodeId: "o",
+      sourceCategory: "resource",
+      targetCategory: "operation",
+      sourcePort: { portId: "out", mediaType: "image", direction: "output" },
+      targetPort: { portId: "in", mediaType: "image", direction: "input" },
+    }).connectable,
+  ).toBe(true);
 });

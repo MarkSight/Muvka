@@ -1,10 +1,10 @@
-import { describe, it, expect, vi } from "vitest";
+import type { DeploymentBinding, OperationKind } from "@markartland/shared/operationNode";
+import { describe, expect, it, vi } from "vitest";
 import {
-  BindingResolver,
   type BindingLookup,
+  BindingResolver,
   type ResolveExecutionBindingOptions,
 } from "./operationBinding";
-import type { DeploymentBinding, OperationKind } from "@markartland/shared/operationNode";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -56,9 +56,7 @@ describe("BindingResolver", () => {
     it("returns the explicit binding when provided and valid", () => {
       const explicit = makeBinding({ bindingId: "explicit_01" });
       const resolver = new BindingResolver(makeLookup());
-      const result = resolver.resolveExecutionBinding(
-        makeOptions({ explicitBinding: explicit }),
-      );
+      const result = resolver.resolveExecutionBinding(makeOptions({ explicitBinding: explicit }));
       expect(result.ok).toBe(true);
       if (result.ok) {
         expect(result.value.bindingId).toBe("explicit_01");
@@ -77,9 +75,7 @@ describe("BindingResolver", () => {
         }),
       });
       const resolver = new BindingResolver(lookup);
-      const result = resolver.resolveExecutionBinding(
-        makeOptions({ explicitBinding: explicit }),
-      );
+      const result = resolver.resolveExecutionBinding(makeOptions({ explicitBinding: explicit }));
       expect(result.ok).toBe(false);
       if (!result.ok) {
         expect(result.code).toBe("reference_unavailable");
@@ -202,9 +198,7 @@ describe("BindingResolver", () => {
         getWorkflowDefault: () => workflowBinding,
       });
       const resolver = new BindingResolver(lookup);
-      const result = resolver.resolveExecutionBinding(
-        makeOptions({ explicitBinding: explicit }),
-      );
+      const result = resolver.resolveExecutionBinding(makeOptions({ explicitBinding: explicit }));
       expect(result.ok).toBe(true);
       if (result.ok) {
         expect(result.value.bindingId).toBe("explicit");
@@ -243,14 +237,14 @@ describe("BindingResolver", () => {
   });
 
   describe("freezeBindingSnapshot", () => {
-    it("returns an immutable frozen copy with incremented revision", () => {
+    it("returns an immutable frozen copy with preserved revision", () => {
       const binding = makeBinding({ revision: 3 });
       const resolver = new BindingResolver(makeLookup());
 
       const frozen = resolver.freezeBindingSnapshot(binding);
 
-      // Revision is incremented
-      expect(frozen.revision).toBe(4);
+      // Freezing does not create a new deployment revision
+      expect(frozen.revision).toBe(3);
 
       // Has frozenAtMs timestamp
       expect(frozen.capabilitySnapshot.frozenAtMs).toBeGreaterThan(0);
@@ -282,4 +276,23 @@ describe("BindingResolver", () => {
       expect(resolver.isBindingActive(binding)).toBe(false);
     });
   });
+});
+it("regression: freezing preserves deployment identity and isolates nested metadata", () => {
+  const binding = makeBinding({ capabilitySnapshot: { limits: { frames: 10 } } });
+  const frozen = new BindingResolver(makeLookup()).freezeBindingSnapshot(binding);
+  expect(frozen.revision).toBe(binding.revision);
+  expect(Object.isFrozen(frozen.capabilitySnapshot.limits)).toBe(true);
+  (binding.capabilitySnapshot.limits as { frames: number }).frames = 99;
+  expect(frozen.capabilitySnapshot.limits).toEqual({ frames: 10 });
+});
+it("regression: mode mismatch cannot silently resolve another usage mode", () => {
+  const resolver = new BindingResolver(makeLookup());
+  const result = resolver.resolveExecutionBinding({
+    projectId: "p",
+    operationNodeId: "n",
+    nodeKind: "video.generate",
+    modeId: "image-to-video",
+    explicitBinding: makeBinding({ capabilitySnapshot: { modeId: "text-to-video" } }),
+  });
+  expect(result.ok).toBe(false);
 });

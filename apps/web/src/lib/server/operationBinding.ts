@@ -55,7 +55,10 @@ export interface BindingLookup {
    * `productionOk(true)` or a `productionError` with a clear reason code
    * such as `"reference_unavailable"` or `"stale_revision"`.
    */
-  validateBinding(binding: DeploymentBinding): ProductionResult<true>;
+  validateBinding(
+    binding: DeploymentBinding,
+    context?: ResolveExecutionBindingOptions,
+  ): ProductionResult<true>;
 }
 
 // ---------------------------------------------------------------------------
@@ -100,6 +103,21 @@ export interface ResolveExecutionBindingOptions {
 export class BindingResolver {
   constructor(private readonly lookup: BindingLookup) {}
 
+  private validate(
+    binding: DeploymentBinding,
+    context: ResolveExecutionBindingOptions,
+  ): ProductionResult<true> {
+    const parsed = DeploymentBindingSchema.safeParse(binding);
+    if (!parsed.success || !binding.active)
+      return productionError("reference_unavailable", "binding is invalid or inactive");
+    if (context.modeId && binding.capabilitySnapshot.modeId !== context.modeId)
+      return productionError(
+        "reference_unavailable",
+        "binding usage mode does not match requested mode",
+      );
+    return this.lookup.validateBinding(parsed.data, context);
+  }
+
   /**
    * Resolve a deployment binding for the given operation.
    *
@@ -119,16 +137,20 @@ export class BindingResolver {
 
     // 1. Child explicit binding — wins immediately if valid
     if (explicitBinding) {
-      const valid = this.lookup.validateBinding(explicitBinding);
+      const valid = this.validate(explicitBinding, options);
       if (!valid.ok) {
-        return productionError("reference_unavailable", "explicit binding is invalid or withdrawn", {
-          details: {
-            bindingId: explicitBinding.bindingId,
-            validationCode: valid.code,
-            validationMessage: valid.message,
-            nodeKind,
+        return productionError(
+          "reference_unavailable",
+          "explicit binding is invalid or withdrawn",
+          {
+            details: {
+              bindingId: explicitBinding.bindingId,
+              validationCode: valid.code,
+              validationMessage: valid.message,
+              nodeKind,
+            },
           },
-        });
+        );
       }
       return productionOk(explicitBinding);
     }
@@ -136,7 +158,7 @@ export class BindingResolver {
     // 2. Parent workflow default binding
     const workflowDefault = this.lookup.getWorkflowDefault(operationNodeId);
     if (workflowDefault) {
-      const valid = this.lookup.validateBinding(workflowDefault);
+      const valid = this.validate(workflowDefault, options);
       if (!valid.ok) {
         return productionError(
           "reference_unavailable",
@@ -158,21 +180,17 @@ export class BindingResolver {
     // 3. Project-level binding
     const projectBinding = this.lookup.getProjectBinding(projectId, nodeKind);
     if (projectBinding) {
-      const valid = this.lookup.validateBinding(projectBinding);
+      const valid = this.validate(projectBinding, options);
       if (!valid.ok) {
-        return productionError(
-          "reference_unavailable",
-          "project binding is invalid or withdrawn",
-          {
-            details: {
-              bindingId: projectBinding.bindingId,
-              validationCode: valid.code,
-              validationMessage: valid.message,
-              nodeKind,
-              projectId,
-            },
+        return productionError("reference_unavailable", "project binding is invalid or withdrawn", {
+          details: {
+            bindingId: projectBinding.bindingId,
+            validationCode: valid.code,
+            validationMessage: valid.message,
+            nodeKind,
+            projectId,
           },
-        );
+        });
       }
       return productionOk(projectBinding);
     }
@@ -180,7 +198,7 @@ export class BindingResolver {
     // 4. Global default binding
     const globalDefault = this.lookup.getGlobalDefault(nodeKind);
     if (globalDefault) {
-      const valid = this.lookup.validateBinding(globalDefault);
+      const valid = this.validate(globalDefault, options);
       if (!valid.ok) {
         return productionError(
           "reference_unavailable",
@@ -209,7 +227,7 @@ export class BindingResolver {
   }
 
   /**
-   * Create an immutable frozen copy of a binding, incrementing its revision
+   * Create an immutable frozen copy of a binding, preserving its revision
    * and stamping the freeze timestamp into the capability snapshot.
    *
    * The returned binding is parsed through `DeploymentBindingSchema` to
@@ -219,13 +237,13 @@ export class BindingResolver {
   freezeBindingSnapshot(binding: DeploymentBinding): DeploymentBinding {
     const frozen: DeploymentBinding = {
       ...binding,
-      revision: binding.revision + 1,
+      revision: binding.revision,
       capabilitySnapshot: {
         ...binding.capabilitySnapshot,
         frozenAtMs: Date.now(),
       },
     };
-    return Object.freeze(DeploymentBindingSchema.parse(frozen));
+    return deepFreeze(DeploymentBindingSchema.parse(structuredClone(frozen)));
   }
 
   /**
@@ -238,4 +256,12 @@ export class BindingResolver {
   isBindingActive(binding: DeploymentBinding): boolean {
     return binding.active;
   }
+}
+/** Freeze an isolated JSON snapshot recursively, including nested provider metadata. */
+export function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
 }

@@ -1,21 +1,30 @@
+import { createWorkflow } from "./dataObjects/operationCommands";
 /**
  * Tests for operationReadModel.ts — unified read model for workflow/operation
  * views, action availability logic, and pagination.
  */
 
 import { join } from "node:path";
-import { productionOperations, productionRuns, productionEvents, createDb, runMigrations, users, projects } from "@markartland/db";
+import {
+  createDb,
+  productionEvents,
+  productionOperations,
+  productionRuns,
+  projects,
+  runMigrations,
+  users,
+} from "@markartland/db";
+import type { RunStatus } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  getAvailableWorkflowActions,
-  getWorkflowView,
-  getOperationView,
-  getOperationAttempt,
-  listOperationAttempts,
   type WorkflowAction,
+  getAvailableWorkflowActions,
+  getOperationAttempt,
+  getOperationView,
+  getWorkflowView,
+  listOperationAttempts,
 } from "./operationReadModel";
-import type { RunStatus } from "@markartland/shared";
 
 // ---------------------------------------------------------------------------
 // Test setup
@@ -140,8 +149,18 @@ describe("getAvailableWorkflowActions", () => {
     ["paused", "paused", null, ["resume", "cancel", "view_graph", "view_history"]],
     ["completed", "completed", "succeeded", ["view_graph", "view_history"]],
     ["cancelled", "cancelled", "cancelled", ["view_graph", "view_history"]],
-    ["blocked + partial_failed", "blocked", "partial_failed", ["cancel", "retry_failed", "view_graph", "view_history"]],
-    ["partial_failed while running", "running", "partial_failed", ["pause", "cancel", "retry_failed", "view_graph", "view_history"]],
+    [
+      "blocked + partial_failed",
+      "blocked",
+      "partial_failed",
+      ["cancel", "retry_failed", "view_graph", "view_history"],
+    ],
+    [
+      "partial_failed while running",
+      "running",
+      "partial_failed",
+      ["pause", "cancel", "retry_failed", "view_graph", "view_history"],
+    ],
   ];
 
   it.each(cases)("%s", (_label, runStatus, workflowStatus, expected) => {
@@ -180,6 +199,7 @@ describe("getWorkflowView", () => {
 
   it("returns currentRun as null when no runs exist", () => {
     const db = makeDb();
+    createWorkflow(db, { projectId: "prj_1", workflowId: "wf_unknown", requestId: "create" });
     const result = getWorkflowView(db, {
       workflowId: "wf_unknown",
       projectId: "prj_1",
@@ -356,12 +376,12 @@ describe("listOperationAttempts", () => {
     expect(result.value.totalCount).toBe(2);
 
     // First item (latest attempt, attempt 2) should be full detail
-    const firstItem = result.value.items[0];
+    const firstItem = result.value.items[0]!;
     expect("frozenInput" in firstItem).toBe(true);
     if ("attempt" in firstItem) expect(firstItem.attempt).toBe(2);
 
     // Second item should be a summary
-    const secondItem = result.value.items[1];
+    const secondItem = result.value.items[1]!;
     // Summary items don't have frozenInput
     expect("frozenInput" in secondItem).toBe(false);
     if ("attempt" in secondItem) expect(secondItem.attempt).toBe(1);

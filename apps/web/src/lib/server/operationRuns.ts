@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 /**
  * OR — workflow run coordination (D-007, D-008, T-E02-F01-011).
  *
@@ -16,20 +17,26 @@
  * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
  */
 
-import { z } from "zod";
-import { and, eq } from "drizzle-orm";
 import type { MarkArtLandDb } from "@markartland/db";
-import { productionRuns, productionOperations, productionEvents } from "@markartland/db";
 import {
-  PlanIdSchema,
-  NonNegativeIntSchema,
+  operationNodeRevisions,
+  productionEvents,
+  productionOperations,
+  productionRuns,
+  workflowDefinitions,
+} from "@markartland/db";
+import {
   type NodeRunState,
+  NonNegativeIntSchema,
   type OperationEdge,
+  PlanIdSchema,
   type RunStatus,
   newId,
   now,
 } from "@markartland/shared";
-import { isExecutionEdge } from "@markartland/shared";
+import { OperationEdgeSchema, detectCycle, isExecutionEdge } from "@markartland/shared";
+import { and, desc, eq } from "drizzle-orm";
+import { z } from "zod";
 import {
   type DomainResult,
   type OperationContext,
@@ -65,20 +72,7 @@ export const StartWorkflowRunInputSchema = z
     workflowRevision: NonNegativeIntSchema,
     label: z.string().max(120).default(""),
     nodeIds: z.array(PlanIdSchema).min(1).max(500),
-    edges: z
-      .array(
-        z
-          .object({
-            id: PlanIdSchema,
-            type: z.string().min(1),
-            sourceNodeId: PlanIdSchema,
-            targetNodeId: PlanIdSchema,
-            condition: z.record(z.unknown()).nullable().default(null),
-            label: z.string().max(120).default(""),
-          })
-          .strict(),
-      )
-      .max(2000),
+    edges: z.array(OperationEdgeSchema).max(2000),
     requestId: z.string().min(1).max(200),
     actor: z.string().min(1).max(200),
   })
@@ -154,11 +148,7 @@ export interface AdvanceNodeRunResult {
 // ---------------------------------------------------------------------------
 
 /** Build the production operation key for a workflow node run attempt. */
-export function workflowNodeOperationKey(
-  runId: string,
-  nodeId: string,
-  attempt: number,
-): string {
+export function workflowNodeOperationKey(runId: string, nodeId: string, attempt: number): string {
   return [WF_NODE_OP_PREFIX, runId, nodeId, String(attempt)].join("::");
 }
 
@@ -170,9 +160,10 @@ export function parseWorkflowNodeOperationKey(
   opKey: string,
 ): { runId: string; nodeId: string; attempt: number } | null {
   const parts = opKey.split("::");
-  if (parts.length < 4 || parts[0] !== WF_NODE_OP_PREFIX) return null;
-  const attempt = parseInt(parts[3], 10);
-  if (!Number.isFinite(attempt) || attempt < 1) return null;
+  if (parts.length !== 4 || parts[0] !== WF_NODE_OP_PREFIX) return null;
+  if (!parts[1] || !parts[2] || !parts[3] || !/^[1-9]\d*$/.test(parts[3])) return null;
+  const attempt = Number(parts[3]);
+  if (!Number.isSafeInteger(attempt) || attempt < 1) return null;
   return { runId: parts[1], nodeId: parts[2], attempt };
 }
 
@@ -275,6 +266,11 @@ export function evaluateDagReadiness(
     switch (op.state) {
       case "registered":
       case "queued":
+        result.set(nodeId, "ready");
+        break;
+      case "cancelled":
+        result.set(nodeId, "cancelled");
+        break;
       case "running":
         result.set(nodeId, "running");
         break;
@@ -292,8 +288,16 @@ export function evaluateDagReadiness(
     }
   }
 
-  // Second pass: resolve dependency-based state for nodes without operations
-  for (const nodeId of nodeIds) {
+  // Resolve in topological order so transitive failures do not depend on input order.
+  const remaining = new Map([...predecessors].map(([id, deps]) => [id, deps.length]));
+  const successors = computeSuccessors(nodeIds, edges);
+  const ordered = nodeIds.filter((id) => remaining.get(id) === 0);
+  for (const readyId of ordered)
+    for (const child of successors.get(readyId) ?? []) {
+      remaining.set(child, (remaining.get(child) ?? 1) - 1);
+      if (remaining.get(child) === 0) ordered.push(child);
+    }
+  for (const nodeId of ordered) {
     const currentState = result.get(nodeId);
     if (currentState !== "waiting_dependencies") continue;
 
@@ -314,7 +318,11 @@ export function evaluateDagReadiness(
       if (predState === "succeeded") continue;
 
       // A predecessor that is still in progress
-      if (predState === "ready" || predState === "running" || predState === "waiting_dependencies") {
+      if (
+        predState === "ready" ||
+        predState === "running" ||
+        predState === "waiting_dependencies"
+      ) {
         allSucceededOrSkipped = false;
         continue;
       }
@@ -499,9 +507,7 @@ function loadNodeOperationStates(
 
     operationStates.set(
       nodeId,
-      nodeOps.length > 0
-        ? { state: nodeOps[0].state, attempt: nodeOps[0].attempt }
-        : null,
+      nodeOps[0] ? { state: nodeOps[0].state, attempt: nodeOps[0].attempt } : null,
     );
   }
 
@@ -556,7 +562,7 @@ function buildRunState(
  * snapshot, evaluates initial DAG readiness, and registers production
  * operations for all root (ready) nodes.
  */
-export function startWorkflowRun(
+function startWorkflowRunInTransaction(
   db: MarkArtLandDb,
   context: OperationContext,
   input: unknown,
@@ -569,6 +575,7 @@ export function startWorkflowRun(
     });
   }
   const cmd = parsed.data;
+  const requestHash = createHash("sha256").update(JSON.stringify(cmd)).digest("hex");
 
   if (context.projectId && context.projectId !== cmd.projectId) {
     return domainFailure("invalid_input", "context projectId does not match the command", {
@@ -581,14 +588,16 @@ export function startWorkflowRun(
     .select()
     .from(productionRuns)
     .where(
-      and(
-        eq(productionRuns.projectId, cmd.projectId),
-        eq(productionRuns.requestId, cmd.requestId),
-      ),
+      and(eq(productionRuns.projectId, cmd.projectId), eq(productionRuns.requestId, cmd.requestId)),
     )
     .get();
 
   if (existingRun) {
+    if (existingRun.requestHash !== requestHash)
+      return domainFailure(
+        "version_conflict",
+        "requestId already used for different workflow input",
+      );
     const graph = readGraphSnapshot(db, existingRun.id);
     if (graph) {
       const opStates = loadNodeOperationStates(db, existingRun.id, graph.nodeIds);
@@ -596,6 +605,46 @@ export function startWorkflowRun(
       return domainSuccess(runState, [], { reused: true });
     }
   }
+
+  const workflow = db
+    .select()
+    .from(workflowDefinitions)
+    .where(
+      and(
+        eq(workflowDefinitions.id, cmd.workflowRevisionId),
+        eq(workflowDefinitions.projectId, cmd.projectId),
+      ),
+    )
+    .get();
+  if (!workflow || workflow.state === "archived")
+    return domainFailure("not_found", "workflow definition not found");
+  if (workflow.revision !== cmd.workflowRevision)
+    return domainFailure("version_conflict", "workflow definition revision changed");
+  const nodes = db
+    .select()
+    .from(operationNodeRevisions)
+    .where(
+      and(
+        eq(operationNodeRevisions.projectId, cmd.projectId),
+        eq(operationNodeRevisions.workflowId, cmd.workflowRevisionId),
+      ),
+    )
+    .orderBy(desc(operationNodeRevisions.revision))
+    .all();
+  const latest = new Map<string, (typeof nodes)[number]>();
+  for (const node of nodes) if (!latest.has(node.operationId)) latest.set(node.operationId, node);
+  const ids = new Set(cmd.nodeIds);
+  if (
+    ids.size !== cmd.nodeIds.length ||
+    cmd.nodeIds.some((id) => !latest.has(id) || latest.get(id)?.state === "archived") ||
+    cmd.edges.some((edge) => !ids.has(edge.sourceNodeId) || !ids.has(edge.targetNodeId))
+  )
+    return domainFailure("invalid_input", "workflow graph references invalid nodes");
+  if (!detectCycle(cmd.nodeIds, cmd.edges).valid)
+    return domainFailure("invalid_input", "workflow execution graph contains a cycle");
+  // Conditional execution needs a persisted evaluator result; never silently ignore it.
+  if (cmd.edges.some((edge) => edge.condition !== null))
+    return domainFailure("invalid_input", "conditional execution is not yet supported");
 
   const runId = newId(WORKFLOW_RUN_PREFIX);
   const at = now();
@@ -614,7 +663,7 @@ export function startWorkflowRun(
       revision: 0,
       expectedDeliverables: [],
       requestId: cmd.requestId,
-      requestHash: cmd.requestId,
+      requestHash,
       createdAt: at,
       updatedAt: at,
     })
@@ -639,7 +688,11 @@ export function startWorkflowRun(
   const operationStates = new Map<string, { state: string; attempt: number } | null>();
   for (const nodeId of cmd.nodeIds) operationStates.set(nodeId, null);
 
-  const computedStates = evaluateDagReadiness(cmd.nodeIds, cmd.edges as OperationEdge[], operationStates);
+  const computedStates = evaluateDagReadiness(
+    cmd.nodeIds,
+    cmd.edges as OperationEdge[],
+    operationStates,
+  );
 
   // Register production operations for all ready (root) nodes
   for (const nodeId of cmd.nodeIds) {
@@ -668,7 +721,7 @@ export function startWorkflowRun(
  * to determine which downstream nodes become ready, registers their
  * production operations, and updates the workflow run status.
  */
-export function advanceNodeRun(
+function advanceNodeRunInTransaction(
   db: MarkArtLandDb,
   context: OperationContext,
   input: unknown,
@@ -713,7 +766,12 @@ export function advanceNodeRun(
   const { nodeIds, edges } = graph;
 
   // Update the production operation state for the completed node
-  const completedOpKey = workflowNodeOperationKey(cmd.runId, cmd.completedNodeId, 1);
+  const latestState = loadNodeOperationStates(db, cmd.runId, nodeIds).get(cmd.completedNodeId);
+  const completedOpKey = workflowNodeOperationKey(
+    cmd.runId,
+    cmd.completedNodeId,
+    latestState?.attempt ?? 1,
+  );
   const opTarget = db
     .select()
     .from(productionOperations)
@@ -725,6 +783,16 @@ export function advanceNodeRun(
     )
     .get();
 
+  if (!nodeIds.includes(cmd.completedNodeId) || !opTarget)
+    return domainFailure("not_found", "workflow node attempt not found");
+  if (
+    ["succeeded", "failed", "exhausted"].includes(opTarget.state) &&
+    opTarget.state !== cmd.outcome
+  )
+    return domainFailure(
+      "invalid_transition",
+      "attempt already completed with a different outcome",
+    );
   if (opTarget) {
     const terminalStates = ["succeeded", "failed", "exhausted"];
     if (!terminalStates.includes(opTarget.state)) {
@@ -771,9 +839,11 @@ export function advanceNodeRun(
   const nextStatus: RunStatus =
     workflowStatus === "succeeded"
       ? "completed"
-      : workflowStatus === "failed" || workflowStatus === "cancelled"
-        ? "cancelled"
-        : "running";
+      : workflowStatus === "failed"
+        ? "blocked"
+        : workflowStatus === "cancelled"
+          ? "cancelled"
+          : "running";
 
   // CAS update the run status
   const updated = db
@@ -795,7 +865,11 @@ export function advanceNodeRun(
   // Append a completion event
   if (nextStatus !== run.status) {
     const eventType =
-      nextStatus === "completed" ? "run_completed" : nextStatus === "cancelled" ? "run_cancelled" : null;
+      nextStatus === "completed"
+        ? "run_completed"
+        : nextStatus === "cancelled"
+          ? "run_cancelled"
+          : null;
     if (eventType) {
       appendRunEvent(db, {
         runId: cmd.runId,
@@ -903,4 +977,47 @@ export function getWorkflowRunSummary(
     blockedNodes,
     nodeStates: nodeStateEntries,
   });
+}
+export function startWorkflowRun(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  input: unknown,
+): DomainResult<WorkflowRunState> {
+  const aborted = Symbol("domain rollback");
+  let failure: DomainResult<WorkflowRunState> | undefined;
+  try {
+    return db.transaction((tx) => {
+      const result = startWorkflowRunInTransaction(tx as unknown as MarkArtLandDb, context, input);
+      if (!result.ok) {
+        failure = result;
+        throw aborted;
+      }
+      return result;
+    });
+  } catch (error) {
+    if (error === aborted && failure) return failure;
+    throw error;
+  }
+}
+
+export function advanceNodeRun(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  input: unknown,
+): DomainResult<AdvanceNodeRunResult> {
+  const aborted = Symbol("domain rollback");
+  let failure: DomainResult<AdvanceNodeRunResult> | undefined;
+  try {
+    return db.transaction((tx) => {
+      const result = advanceNodeRunInTransaction(tx as unknown as MarkArtLandDb, context, input);
+      if (!result.ok) {
+        failure = result;
+        throw aborted;
+      }
+      return result;
+    });
+  } catch (error) {
+    if (error === aborted && failure) return failure;
+    throw error;
+  }
 }

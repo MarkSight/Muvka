@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { operationCommandReceipts } from "@markartland/db";
 /**
  * E — graph definition command owner for model workflow nodes (D-002, D-005,
  * D-008). These commands own writes to workflow_definitions,
@@ -17,39 +19,43 @@
 
 import {
   type MarkArtLandDb,
-  workflowDefinitions,
-  operationNodeRevisions,
   operationEdges,
+  operationNodeRevisions,
   projects,
+  workflowDefinitions,
 } from "@markartland/db";
 import {
+  NonNegativeIntSchema,
+  PlanIdSchema,
   type ProductionResult,
+  newId,
   productionError,
   productionOk,
-  PlanIdSchema,
-  NonNegativeIntSchema,
 } from "@markartland/shared";
-import {
-  OPERATION_NODE_CATEGORIES,
-  OPERATION_KINDS,
-  type OperationNodeCategory,
-  type OperationKind,
-  OperationNodeSchema,
-  OperationPortsSchema,
-  validateNodeKindCategory,
-  validatePortUniqueness,
-  type DeploymentBinding,
-  DeploymentBindingSchema,
-  type WorkflowDefinitionRevision,
-  OperationRevisionSchema,
-} from "@markartland/shared/operationNode";
 import {
   EDGE_TYPES,
   type EdgeType,
-  OperationEdgeSchema,
+  type OperationEdge,
   OperationEdgeConditionSchema,
+  OperationEdgeSchema,
+  validateOperationGraph,
 } from "@markartland/shared/operationGraph";
-import { and, eq } from "drizzle-orm";
+import {
+  type DeploymentBinding,
+  DeploymentBindingSchema,
+  OPERATION_KINDS,
+  OPERATION_NODE_CATEGORIES,
+  type OperationKind,
+  type OperationNode,
+  type OperationNodeCategory,
+  OperationNodeSchema,
+  OperationPortsSchema,
+  OperationRevisionSchema,
+  type WorkflowDefinitionRevision,
+  validateNodeKindCategory,
+  validatePortUniqueness,
+} from "@markartland/shared/operationNode";
+import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 
 // ---------------------------------------------------------------------------
@@ -75,7 +81,7 @@ export const CreateWorkflowInputSchema = z
     requestId: z.string().min(1).max(200),
   })
   .strict();
-export type CreateWorkflowInput = z.infer<typeof CreateWorkflowInputSchema>;
+export type CreateWorkflowInput = z.input<typeof CreateWorkflowInputSchema>;
 
 export const AddOperationInputSchema = z
   .object({
@@ -92,7 +98,7 @@ export const AddOperationInputSchema = z
     requestId: z.string().min(1).max(200),
   })
   .strict();
-export type AddOperationInput = z.infer<typeof AddOperationInputSchema>;
+export type AddOperationInput = z.input<typeof AddOperationInputSchema>;
 
 export const UpdateOperationInputSchema = z
   .object({
@@ -108,7 +114,7 @@ export const UpdateOperationInputSchema = z
     requestId: z.string().min(1).max(200),
   })
   .strict();
-export type UpdateOperationInput = z.infer<typeof UpdateOperationInputSchema>;
+export type UpdateOperationInput = z.input<typeof UpdateOperationInputSchema>;
 
 export const LinkOperationsInputSchema = z
   .object({
@@ -126,7 +132,7 @@ export const LinkOperationsInputSchema = z
     requestId: z.string().min(1).max(200),
   })
   .strict();
-export type LinkOperationsInput = z.infer<typeof LinkOperationsInputSchema>;
+export type LinkOperationsInput = z.input<typeof LinkOperationsInputSchema>;
 
 export const DeleteOperationInputSchema = z
   .object({
@@ -137,673 +143,493 @@ export const DeleteOperationInputSchema = z
     requestId: z.string().min(1).max(200),
   })
   .strict();
-export type DeleteOperationInput = z.infer<typeof DeleteOperationInputSchema>;
+export type DeleteOperationInput = z.input<typeof DeleteOperationInputSchema>;
 
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Verify that a project exists and is accessible. Returns an error result when
- * the project is missing; returns null on success (caller proceeds).
- */
-function requireProject(
-  db: MarkArtLandDb,
-  projectId: string,
-): ProductionResult<true> | null {
-  if (!projectId.trim()) {
-    return productionError("invalid_input", "projectId is required");
-  }
-  const project = db
+type QueryDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
+// 项目身份由认证入口建立；命令还必须验证所有引用都属于该项目。
+function projectExists(db: QueryDb, projectId: string) {
+  return db
     .select()
     .from(projects)
     .where(and(eq(projects.id, projectId), eq(projects.deletedAt, 0)))
     .get();
-  if (!project) {
-    return productionError("reference_unavailable", "project not found", {
-      details: { projectId },
-    });
-  }
-  return null;
 }
-
-/**
- * Look up a workflow definition row; returns the row or a ProductionResult
- * error when not found.
- */
-function findWorkflow(
-  db: MarkArtLandDb,
-  workflowId: string,
-  projectId: string,
-): ProductionResult<{ id: string; revision: number; state: string }> | { row: { id: string; revision: number; state: string } } {
-  const row = db
-    .select({
-      id: workflowDefinitions.id,
-      revision: workflowDefinitions.revision,
-      state: workflowDefinitions.state,
-    })
+function workflowRow(db: QueryDb, projectId: string, workflowId: string) {
+  if (!projectExists(db, projectId)) return undefined;
+  return db
+    .select()
     .from(workflowDefinitions)
     .where(
-      and(
-        eq(workflowDefinitions.id, workflowId),
-        eq(workflowDefinitions.projectId, projectId),
-      ),
+      and(eq(workflowDefinitions.id, workflowId), eq(workflowDefinitions.projectId, projectId)),
     )
     .get();
-  if (!row) {
-    return productionError("reference_unavailable", "workflow not found", {
-      details: { workflowId, projectId },
-    });
-  }
-  return { row };
 }
-
-/**
- * Find an existing operation revision for idempotency checks. Returns the
- * latest revision row, or null if no operation with that id exists in the
- * workflow.
- */
-function findOperationRevision(
-  db: MarkArtLandDb,
-  workflowId: string,
-  operationId: string,
-): {
-  id: string;
-  operationId: string;
-  revision: number;
-  state: string;
-} | null {
+function latestRows(db: QueryDb, projectId: string, workflowId: string) {
   const rows = db
-    .select({
-      id: operationNodeRevisions.id,
-      operationId: operationNodeRevisions.operationId,
-      revision: operationNodeRevisions.revision,
-      state: operationNodeRevisions.state,
-    })
+    .select()
     .from(operationNodeRevisions)
     .where(
       and(
+        eq(operationNodeRevisions.projectId, projectId),
         eq(operationNodeRevisions.workflowId, workflowId),
-        eq(operationNodeRevisions.operationId, operationId),
       ),
     )
-    .orderBy(operationNodeRevisions.revision, "desc")
-    .limit(1)
+    .orderBy(desc(operationNodeRevisions.revision))
     .all();
-  return rows.length > 0 ? rows[0] : null;
+  const latest = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) if (!latest.has(row.operationId)) latest.set(row.operationId, row);
+  return latest;
+}
+function nodeFromRow(row: typeof operationNodeRevisions.$inferSelect): OperationNode {
+  return OperationNodeSchema.parse({
+    id: row.operationId,
+    revision: row.revision,
+    category: row.category,
+    kind: row.kind,
+    workflowId: row.workflowId,
+    label: row.label,
+    description: row.description,
+    ports: row.ports,
+    when: row.when,
+    maxAttempts: row.maxAttempts,
+  });
+}
+function edgesFor(db: QueryDb, projectId: string, workflowId: string): OperationEdge[] {
+  return db
+    .select()
+    .from(operationEdges)
+    .where(and(eq(operationEdges.projectId, projectId), eq(operationEdges.workflowId, workflowId)))
+    .all()
+    .map((row) =>
+      OperationEdgeSchema.parse({
+        id: row.id,
+        type: row.type,
+        sourceNodeId: row.sourceNodeId,
+        sourcePortId: row.sourcePortId,
+        targetNodeId: row.targetNodeId,
+        targetPortId: row.targetPortId,
+        condition: row.condition,
+        label: row.label,
+        ordinal: row.ordinal,
+      }),
+    );
+}
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((v, i) => same(v, b[i]));
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const aa = a as Record<string, unknown>;
+    const bb = b as Record<string, unknown>;
+    return (
+      Object.keys(aa).length === Object.keys(bb).length &&
+      Object.keys(aa).every((k) => Object.hasOwn(bb, k) && same(aa[k], bb[k]))
+    );
+  }
+  return false;
+}
+function touchWorkflow(db: QueryDb, workflow: typeof workflowDefinitions.$inferSelect) {
+  db.update(workflowDefinitions)
+    .set({ revision: workflow.revision + 1, updatedAt: Date.now(), state: "draft" })
+    .where(
+      and(
+        eq(workflowDefinitions.id, workflow.id),
+        eq(workflowDefinitions.revision, workflow.revision),
+      ),
+    )
+    .run();
+}
+function validateGraph(
+  db: QueryDb,
+  projectId: string,
+  workflowId: string,
+  replacement?: OperationNode,
+  addedEdge?: OperationEdge,
+) {
+  const rows = latestRows(db, projectId, workflowId);
+  const nodes = new Map(
+    [...rows.values()]
+      .filter((r) => r.state !== "archived")
+      .map((r) => [r.operationId, nodeFromRow(r)]),
+  );
+  if (replacement) nodes.set(replacement.id, replacement);
+  const edges = edgesFor(db, projectId, workflowId);
+  if (addedEdge) edges.push(addedEdge);
+  return validateOperationGraph(
+    { workflowId, revision: 0, nodes: [...nodes.keys()], edges },
+    nodes,
+  );
+}
+function invalid(message: string) {
+  return productionError<never>("invalid_input", message);
+}
+function missing() {
+  return productionError<never>(
+    "reference_unavailable",
+    "workflow or operation not found in project",
+  );
 }
 
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
-
-/**
- * Create a new WorkflowDefinitionRevision.
- *
- * Idempotent by (projectId, workflowId): if a workflow with the given id
- * already exists the current row is returned as a success (ok + reused).
- */
-export function createWorkflow(
+function createWorkflowCommand(
   db: MarkArtLandDb,
   input: CreateWorkflowInput,
 ): ProductionResult<{ workflow: WorkflowDefinitionRevision; reused: boolean }> {
-  // 1. Validate input
   const parsed = CreateWorkflowInputSchema.safeParse(input);
-  if (!parsed.success) {
-    return productionError("invalid_input", "createWorkflow input validation failed", {
-      details: { issues: parsed.error.issues.slice(0, 20).map((i) => i.message) },
-    });
-  }
-  const { projectId, workflowId, label, description, defaultBinding, budget } = parsed.data;
-
-  // 2. Check project scope
-  const projectCheck = requireProject(db, projectId);
-  if (projectCheck) return projectCheck;
-
-  // 3. Idempotency — check if the workflow already exists
-  const existing = db
-    .select()
-    .from(workflowDefinitions)
-    .where(
-      and(
-        eq(workflowDefinitions.id, workflowId),
-        eq(workflowDefinitions.projectId, projectId),
-      ),
+  if (!parsed.success) return invalid("invalid workflow input");
+  const cmd = parsed.data;
+  return db.transaction((tx) => {
+    if (!projectExists(tx, cmd.projectId)) return missing();
+    const existing = tx
+      .select()
+      .from(workflowDefinitions)
+      .where(eq(workflowDefinitions.id, cmd.workflowId))
+      .get();
+    if (
+      existing &&
+      (existing.projectId !== cmd.projectId ||
+        !same(
+          [existing.label, existing.description, existing.defaultBinding, existing.budget],
+          [cmd.label, cmd.description, cmd.defaultBinding, cmd.budget],
+        ))
     )
-    .get();
-  if (existing) {
+      return productionError("stale_revision", "workflow identity already has different content");
+    if (!existing)
+      tx.insert(workflowDefinitions)
+        .values({
+          id: cmd.workflowId,
+          projectId: cmd.projectId,
+          label: cmd.label,
+          description: cmd.description,
+          defaultBinding: cmd.defaultBinding,
+          budget: cmd.budget,
+          revision: 0,
+          state: "draft",
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        })
+        .run();
+    const row = existing ?? workflowRow(tx, cmd.projectId, cmd.workflowId);
+    if (!row) return missing();
     return productionOk({
       workflow: {
-        id: existing.id,
-        revision: existing.revision,
-        projectId: existing.projectId,
-        label: existing.label,
-        description: existing.description,
-        nodes: [],
-        state: existing.state as WorkflowDefinitionRevision["state"],
-        defaultBinding: existing.defaultBinding as DeploymentBinding | null,
-        budget: existing.budget as { hardCapMinor: number | null; currency: string },
+        id: row.id,
+        projectId: row.projectId,
+        revision: row.revision,
+        label: row.label,
+        description: row.description,
+        state: row.state as WorkflowDefinitionRevision["state"],
+        defaultBinding: row.defaultBinding as DeploymentBinding | null,
+        budget: row.budget as WorkflowDefinitionRevision["budget"],
+        nodes: [...latestRows(tx, cmd.projectId, cmd.workflowId).values()]
+          .filter((r) => r.state !== "archived")
+          .map((r) => r.operationId),
       },
-      reused: true,
+      reused: !!existing,
     });
-  }
-
-  // 4. Create the workflow
-  const now = Date.now();
-  db.insert(workflowDefinitions)
-    .values({
-      id: workflowId,
-      projectId,
-      label,
-      description,
-      revision: 0,
-      state: "draft",
-      defaultBinding: defaultBinding as Record<string, unknown> | null ?? null,
-      budget: budget as Record<string, unknown> ?? {},
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
-
-  return productionOk({
-    workflow: {
-      id: workflowId,
-      revision: 0,
-      projectId,
-      label,
-      description,
-      nodes: [],
-      state: "draft",
-      defaultBinding,
-      budget,
-    },
-    reused: false,
   });
 }
-
-/**
- * Add an operation node to a workflow. Idempotent by (workflowId, operationId):
- * if the same operationId already exists within the workflow the current
- * revision is returned with `reused: true`.
- *
- * Validates:
- * - The target workflow exists and is in a mutable state (draft/valid).
- * - The node's kind is compatible with its category.
- * - Port ids are unique per direction within the node.
- */
-export function addOperation(
+function addOperationCommand(
   db: MarkArtLandDb,
   input: AddOperationInput,
-): ProductionResult<{ operation: import("@markartland/shared/operationNode").OperationNode; revision: number; reused: boolean }> {
-  // 1. Validate input
+): ProductionResult<{ operation: OperationNode; revision: number; reused: boolean }> {
   const parsed = AddOperationInputSchema.safeParse(input);
-  if (!parsed.success) {
-    return productionError("invalid_input", "addOperation input validation failed", {
-      details: { issues: parsed.error.issues.slice(0, 20).map((i) => i.message) },
+  if (!parsed.success) return invalid("invalid operation input");
+  const cmd = parsed.data;
+  const kindCheck = validateNodeKindCategory(cmd);
+  if (!kindCheck.ok) return kindCheck;
+  const portCheck = validatePortUniqueness(cmd.ports);
+  if (!portCheck.ok) return portCheck;
+  return db.transaction((tx) => {
+    const workflow = workflowRow(tx, cmd.projectId, cmd.workflowId);
+    if (!workflow) return missing();
+    if (workflow.state === "archived") return invalid("workflow is archived");
+    const node = OperationNodeSchema.parse({
+      id: cmd.operationId,
+      revision: 0,
+      category: cmd.category,
+      kind: cmd.kind,
+      workflowId: cmd.workflowId,
+      label: cmd.label,
+      description: cmd.description,
+      ports: cmd.ports,
+      maxAttempts: cmd.maxAttempts,
+      when: cmd.when,
     });
-  }
-  const {
-    projectId,
-    workflowId,
-    operationId,
-    category,
-    kind,
-    label,
-    description,
-    ports,
-    maxAttempts,
-    when,
-  } = parsed.data;
-
-  // 2. Validate node kind vs category
-  const kindCheck = validateNodeKindCategory({ category, kind });
-  if (!kindCheck.ok) return kindCheck as ProductionResult<never>;
-
-  // 3. Validate port uniqueness
-  const portCheck = validatePortUniqueness(ports);
-  if (!portCheck.ok) return portCheck as ProductionResult<never>;
-
-  // 4. Check project scope
-  const projectCheck = requireProject(db, projectId);
-  if (projectCheck) return projectCheck;
-
-  // 5. Find the workflow and check it is mutable
-  const workflowResult = findWorkflow(db, workflowId, projectId);
-  if (!("row" in workflowResult)) return workflowResult;
-  const workflow = workflowResult.row;
-  if (workflow.state === "archived") {
-    return productionError("invalid_input", "cannot add operation to an archived workflow", {
-      details: { workflowId, state: workflow.state },
-    });
-  }
-
-  // 6. Idempotency — check if operation already exists
-  const existing = findOperationRevision(db, workflowId, operationId);
-  if (existing) {
-    // Return the existing operation node definition
-    const fullRow = db
-      .select()
-      .from(operationNodeRevisions)
-      .where(eq(operationNodeRevisions.id, existing.id))
-      .get();
-    if (fullRow) {
-      return productionOk({
-        operation: {
-          id: fullRow.operationId,
-          revision: fullRow.revision,
-          category: fullRow.category as OperationNodeCategory,
-          kind: fullRow.kind as OperationKind | null,
-          workflowId: fullRow.workflowId,
-          label: fullRow.label,
-          description: fullRow.description,
-          ports: (fullRow.ports ?? []) as import("@markartland/shared/operationNode").OperationPort[],
-          when: fullRow.when as Record<string, unknown> | null,
-          maxAttempts: fullRow.maxAttempts,
-        },
-        revision: fullRow.revision,
-        reused: true,
-      });
+    const existing = latestRows(tx, cmd.projectId, cmd.workflowId).get(cmd.operationId);
+    if (existing) {
+      const old = nodeFromRow(existing);
+      if (existing.state === "archived" || !same({ ...old, revision: 0 }, node))
+        return productionError(
+          "stale_revision",
+          "operation identity already has different content",
+        );
+      return productionOk({ operation: old, revision: old.revision, reused: true });
     }
-  }
-
-  // 7. Create the operation revision
-  const now = Date.now();
-  const newRevision = existing ? existing.revision + 1 : 0;
-  const revisionId = `${operationId}_r${newRevision}`;
-
-  db.insert(operationNodeRevisions)
-    .values({
-      id: revisionId,
-      operationId,
-      workflowId,
-      projectId,
-      revision: newRevision,
-      category,
-      kind: kind ?? null,
-      label,
-      description,
-      ports: ports as unknown[],
-      maxAttempts,
-      when: (when as Record<string, unknown> | null) ?? null,
-      state: "draft",
-      bindingSnapshot: null,
-      promptRevisionId: null,
-      createdAt: now,
-    })
-    .run();
-
-  return productionOk({
-    operation: {
-      id: operationId,
-      revision: newRevision,
-      category,
-      kind,
-      workflowId,
-      label,
-      description,
-      ports,
-      when,
-      maxAttempts,
-    },
-    revision: newRevision,
-    reused: false,
+    tx.insert(operationNodeRevisions)
+      .values({
+        id: newId("onr"),
+        operationId: cmd.operationId,
+        workflowId: cmd.workflowId,
+        projectId: cmd.projectId,
+        revision: 0,
+        category: cmd.category,
+        kind: cmd.kind,
+        label: cmd.label,
+        description: cmd.description,
+        ports: cmd.ports,
+        maxAttempts: cmd.maxAttempts,
+        when: cmd.when,
+        state: "draft",
+        createdAt: Date.now(),
+      })
+      .run();
+    touchWorkflow(tx, workflow);
+    return productionOk({ operation: node, revision: 0, reused: false });
   });
 }
-
-/**
- * CAS-based update of an operation node. When the current revision does not
- * match `expectedRevision` a stale_revision error (analogous to HTTP 409) is
- * returned.
- *
- * Only the provided fields are patched; omitted fields keep their current
- * values.
- */
-export function updateOperation(
+function updateOperationCommand(
   db: MarkArtLandDb,
   input: UpdateOperationInput,
-): ProductionResult<{ operation: import("@markartland/shared/operationNode").OperationNode; revision: number }> {
-  // 1. Validate input
+): ProductionResult<{ operation: OperationNode; revision: number }> {
   const parsed = UpdateOperationInputSchema.safeParse(input);
-  if (!parsed.success) {
-    return productionError("invalid_input", "updateOperation input validation failed", {
-      details: { issues: parsed.error.issues.slice(0, 20).map((i) => i.message) },
-    });
-  }
-  const {
-    projectId,
-    workflowId,
-    operationId,
-    expectedRevision,
-    label,
-    description,
-    ports,
-    maxAttempts,
-    when,
-  } = parsed.data;
-
-  // 2. Check project scope
-  const projectCheck = requireProject(db, projectId);
-  if (projectCheck) return projectCheck;
-
-  // 3. Load the existing operation revision
-  const existing = findOperationRevision(db, workflowId, operationId);
-  if (!existing) {
-    return productionError("reference_unavailable", "operation not found", {
-      details: { workflowId, operationId },
-    });
-  }
-
-  // 3. CAS check
-  if (existing.revision !== expectedRevision) {
-    return productionError(
-      "stale_revision",
-      `expected revision ${expectedRevision} but current is ${existing.revision}`,
-      {
-        recoverable: true,
-        details: { expectedRevision, currentRevision: existing.revision, workflowId, operationId },
-      },
-    );
-  }
-
-  // 4. Load full current row for merge
-  const currentRow = db
-    .select()
-    .from(operationNodeRevisions)
-    .where(eq(operationNodeRevisions.id, existing.id))
-    .get();
-  if (!currentRow) {
-    return productionError("reference_unavailable", "operation revision row not found", {
-      details: { revisionId: existing.id },
-    });
-  }
-
-  // 5. Merge updates
-  const mergedLabel = label ?? currentRow.label;
-  const mergedDescription = description ?? currentRow.description;
-  const mergedPorts = ports ?? (currentRow.ports as import("@markartland/shared/operationNode").OperationPort[]);
-  const mergedMaxAttempts = maxAttempts ?? currentRow.maxAttempts;
-  const mergedWhen = when !== undefined ? when : currentRow.when;
-
-  // Validate port uniqueness on merged ports
-  if (ports) {
-    const portCheck = validatePortUniqueness(mergedPorts);
-    if (!portCheck.ok) return portCheck as ProductionResult<never>;
-  }
-
-  // 6. Create new revision
-  const newRevision = existing.revision + 1;
-  const revisionId = `${operationId}_r${newRevision}`;
-  const now = Date.now();
-
-  db.insert(operationNodeRevisions)
-    .values({
-      id: revisionId,
-      operationId,
-      workflowId: currentRow.workflowId,
-      projectId: currentRow.projectId,
-      revision: newRevision,
-      category: currentRow.category,
-      kind: currentRow.kind,
-      label: mergedLabel,
-      description: mergedDescription,
-      ports: mergedPorts as unknown[],
-      maxAttempts: mergedMaxAttempts,
-      when: mergedWhen as Record<string, unknown> | null ?? null,
-      state: currentRow.state,
-      bindingSnapshot: currentRow.bindingSnapshot,
-      promptRevisionId: currentRow.promptRevisionId,
-      createdAt: now,
-    })
-    .run();
-
-  return productionOk({
-    operation: {
-      id: operationId,
-      revision: newRevision,
-      category: currentRow.category as OperationNodeCategory,
-      kind: currentRow.kind as OperationKind | null,
-      workflowId: currentRow.workflowId,
-      label: mergedLabel,
-      description: mergedDescription,
-      ports: mergedPorts as import("@markartland/shared/operationNode").OperationPort[],
-      when: mergedWhen as Record<string, unknown> | null,
-      maxAttempts: mergedMaxAttempts,
-    },
-    revision: newRevision,
+  if (!parsed.success) return invalid("invalid operation update");
+  const cmd = parsed.data;
+  return db.transaction((tx) => {
+    const workflow = workflowRow(tx, cmd.projectId, cmd.workflowId);
+    if (!workflow) return missing();
+    if (workflow.state === "archived") return invalid("workflow is archived");
+    const row = latestRows(tx, cmd.projectId, cmd.workflowId).get(cmd.operationId);
+    if (!row) return missing();
+    if (row.state === "archived") return invalid("operation is archived");
+    if (row.revision !== cmd.expectedRevision)
+      return productionError("stale_revision", "operation revision changed");
+    const node = nodeFromRow(row);
+    const merged = {
+      ...node,
+      revision: row.revision + 1,
+      label: cmd.label ?? node.label,
+      description: cmd.description ?? node.description,
+      ports: cmd.ports ?? node.ports,
+      maxAttempts: cmd.maxAttempts ?? node.maxAttempts,
+      when: cmd.when === undefined ? node.when : cmd.when,
+    };
+    const check = validatePortUniqueness(merged.ports);
+    if (!check.ok) return check;
+    const graph = validateGraph(tx, cmd.projectId, cmd.workflowId, merged);
+    if (!graph.valid) return invalid(graph.issues.map((i) => i.code).join(","));
+    tx.insert(operationNodeRevisions)
+      .values({
+        ...row,
+        id: newId("onr"),
+        revision: merged.revision,
+        label: merged.label,
+        description: merged.description,
+        ports: merged.ports,
+        maxAttempts: merged.maxAttempts,
+        when: merged.when,
+        state: "draft",
+        createdAt: Date.now(),
+      })
+      .run();
+    touchWorkflow(tx, workflow);
+    return productionOk({ operation: merged, revision: merged.revision });
   });
 }
-
-/**
- * Create an edge between two operation nodes with type and port validation.
- *
- * Validates:
- * - Both source and target nodes exist in the workflow.
- * - No self-loop (sourceNodeId !== targetNodeId).
- * - For data edges: source port must exist and be an output, target port must
- *   exist and be an input, and media types must be compatible.
- *
- * Returns the created edge.
- */
-export function linkOperations(
+function linkOperationsCommand(
   db: MarkArtLandDb,
   input: LinkOperationsInput,
 ): ProductionResult<{ edge: OperationEdge }> {
-  // 1. Validate input
   const parsed = LinkOperationsInputSchema.safeParse(input);
-  if (!parsed.success) {
-    return productionError("invalid_input", "linkOperations input validation failed", {
-      details: { issues: parsed.error.issues.slice(0, 20).map((i) => i.message) },
+  if (!parsed.success) return invalid("invalid edge input");
+  const cmd = parsed.data;
+  return db.transaction((tx) => {
+    const workflow = workflowRow(tx, cmd.projectId, cmd.workflowId);
+    if (!workflow) return missing();
+    if (workflow.state === "archived") return invalid("workflow is archived");
+    const edge = OperationEdgeSchema.parse({
+      id: cmd.edgeId,
+      type: cmd.type,
+      sourceNodeId: cmd.sourceNodeId,
+      sourcePortId: cmd.sourcePortId,
+      targetNodeId: cmd.targetNodeId,
+      targetPortId: cmd.targetPortId,
+      condition: cmd.condition,
+      label: cmd.label,
+      ordinal: cmd.ordinal,
     });
-  }
-  const {
-    projectId,
-    workflowId,
-    edgeId,
-    type,
-    sourceNodeId,
-    sourcePortId,
-    targetNodeId,
-    targetPortId,
-    condition,
-    label,
-    ordinal,
-  } = parsed.data;
-
-  // 2. Check project scope
-  const projectCheck = requireProject(db, projectId);
-  if (projectCheck) return projectCheck;
-
-  // 3. Self-loop check
-  if (sourceNodeId === targetNodeId) {
-    return productionError("invalid_input", "self-loop edges are not allowed", {
-      details: { nodeId: sourceNodeId },
-    });
-  }
-
-  // 3. Check both nodes exist in the workflow
-  const sourceRevisions = db
-    .select({ id: operationNodeRevisions.operationId })
-    .from(operationNodeRevisions)
-    .where(
-      and(
-        eq(operationNodeRevisions.workflowId, workflowId),
-        eq(operationNodeRevisions.operationId, sourceNodeId),
-      ),
-    )
-    .all();
-  if (sourceRevisions.length === 0) {
-    return productionError("reference_unavailable", "source node not found in workflow", {
-      details: { workflowId, sourceNodeId },
-    });
-  }
-
-  const targetRevisions = db
-    .select({ id: operationNodeRevisions.operationId })
-    .from(operationNodeRevisions)
-    .where(
-      and(
-        eq(operationNodeRevisions.workflowId, workflowId),
-        eq(operationNodeRevisions.operationId, targetNodeId),
-      ),
-    )
-    .all();
-  if (targetRevisions.length === 0) {
-    return productionError("reference_unavailable", "target node not found in workflow", {
-      details: { workflowId, targetNodeId },
-    });
-  }
-
-  // Note: Full port compatibility validation for data edges requires loading
-  // the full node definitions. The shared validatePortCompatibility from
-  // operationGraph.ts does this in pure computation; for the command layer we
-  // delegate to that function when the edge is a `data` type edge.
-
-  // 5. Check for duplicate edge
-  const existingEdge = db
-    .select()
-    .from(operationEdges)
-    .where(
-      and(
-        eq(operationEdges.workflowId, workflowId),
-        eq(operationEdges.id, edgeId),
-      ),
-    )
-    .get();
-  if (existingEdge) {
-    return productionOk({
-      edge: {
-        id: existingEdge.id,
-        type: existingEdge.type as EdgeType,
-        sourceNodeId: existingEdge.sourceNodeId,
-        sourcePortId: existingEdge.sourcePortId,
-        targetNodeId: existingEdge.targetNodeId,
-        targetPortId: existingEdge.targetPortId,
-        condition: existingEdge.condition as import("@markartland/shared/operationGraph").OperationEdgeCondition | null,
-        label: existingEdge.label ?? "",
-        ordinal: existingEdge.ordinal,
-      },
-    });
-  }
-
-  // 6. Create the edge
-  const now = Date.now();
-  db.insert(operationEdges)
-    .values({
-      id: edgeId,
-      workflowId,
-      projectId,
-      type,
-      sourceNodeId,
-      sourcePortId: sourcePortId ?? null,
-      targetNodeId,
-      targetPortId: targetPortId ?? null,
-      condition: condition as Record<string, unknown> | null ?? null,
-      ordinal,
-      revision: 1,
-      createdAt: now,
-    })
-    .run();
-
-  return productionOk({
-    edge: {
-      id: edgeId,
-      type,
-      sourceNodeId,
-      sourcePortId,
-      targetNodeId,
-      targetPortId,
-      condition,
-      label,
-      ordinal,
-    },
+    const existing = tx
+      .select()
+      .from(operationEdges)
+      .where(eq(operationEdges.id, cmd.edgeId))
+      .get();
+    if (existing) {
+      if (existing.workflowId !== cmd.workflowId || existing.projectId !== cmd.projectId)
+        return missing();
+      const prior = edgesFor(tx, cmd.projectId, cmd.workflowId).find((e) => e.id === cmd.edgeId);
+      if (!same(prior, edge))
+        return productionError("stale_revision", "edge identity already has different content");
+      return productionOk({ edge });
+    }
+    const validation = validateGraph(tx, cmd.projectId, cmd.workflowId, undefined, edge);
+    if (!validation.valid)
+      return validation.issues.some(
+        (i) => i.code === "dangling_source" || i.code === "dangling_target",
+      )
+        ? missing()
+        : invalid(validation.issues.map((i) => i.code).join(","));
+    tx.insert(operationEdges)
+      .values({
+        ...edge,
+        workflowId: cmd.workflowId,
+        projectId: cmd.projectId,
+        revision: workflow.revision + 1,
+        createdAt: Date.now(),
+      })
+      .run();
+    touchWorkflow(tx, workflow);
+    return productionOk({ edge });
   });
 }
-
-/**
- * Soft-remove (archive) an operation node. The operation's state is set to
- * "archived"; the row is not deleted. Existing runs referencing this operation
- * remain readable.
- *
- * CAS check via expectedRevision to prevent racing with an update.
- */
-export function deleteOperation(
+function deleteOperationCommand(
   db: MarkArtLandDb,
   input: DeleteOperationInput,
 ): ProductionResult<{ operationId: string; revision: number }> {
-  // 1. Validate input
   const parsed = DeleteOperationInputSchema.safeParse(input);
-  if (!parsed.success) {
-    return productionError("invalid_input", "deleteOperation input validation failed", {
-      details: { issues: parsed.error.issues.slice(0, 20).map((i) => i.message) },
-    });
-  }
-  const { projectId, workflowId, operationId, expectedRevision } = parsed.data;
+  if (!parsed.success) return invalid("invalid archive input");
+  const cmd = parsed.data;
+  return db.transaction((tx) => {
+    const workflow = workflowRow(tx, cmd.projectId, cmd.workflowId);
+    if (!workflow) return missing();
+    if (workflow.state === "archived") return invalid("workflow is archived");
+    const row = latestRows(tx, cmd.projectId, cmd.workflowId).get(cmd.operationId);
+    if (!row) return missing();
+    if (row.revision !== cmd.expectedRevision)
+      return productionError("stale_revision", "operation revision changed");
+    if (row.state === "archived")
+      return productionOk({ operationId: cmd.operationId, revision: row.revision });
+    if (
+      edgesFor(tx, cmd.projectId, cmd.workflowId).some(
+        (e) => e.sourceNodeId === cmd.operationId || e.targetNodeId === cmd.operationId,
+      )
+    )
+      return invalid("operation is referenced by edges");
+    tx.insert(operationNodeRevisions)
+      .values({
+        ...row,
+        id: newId("onr"),
+        revision: row.revision + 1,
+        state: "archived",
+        createdAt: Date.now(),
+      })
+      .run();
+    touchWorkflow(tx, workflow);
+    return productionOk({ operationId: cmd.operationId, revision: row.revision + 1 });
+  });
+}
 
-  // 2. Check project scope
-  const projectCheck = requireProject(db, projectId);
-  if (projectCheck) return projectCheck;
+function withReceipt<T>(
+  db: MarkArtLandDb,
+  command: string,
+  input: { projectId: string; requestId: string },
+  execute: (db: MarkArtLandDb) => ProductionResult<T>,
+): ProductionResult<T> {
+  const stable = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(stable)
+      : value && typeof value === "object"
+        ? Object.fromEntries(
+            Object.entries(value)
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([k, v]) => [k, stable(v)]),
+          )
+        : value;
+  const requestHash = createHash("sha256")
+    .update(JSON.stringify(stable(input)))
+    .digest("hex");
+  return db.transaction((tx) => {
+    const receipt = tx
+      .select()
+      .from(operationCommandReceipts)
+      .where(
+        and(
+          eq(operationCommandReceipts.projectId, input.projectId),
+          eq(operationCommandReceipts.requestId, input.requestId),
+        ),
+      )
+      .get();
+    if (receipt) {
+      if (receipt.command !== command || receipt.requestHash !== requestHash)
+        return productionError(
+          "stale_revision",
+          "requestId already used for different command input",
+        );
+      return receipt.result as ProductionResult<T>;
+    }
+    const result = execute(tx as unknown as MarkArtLandDb);
+    if (result.ok)
+      tx.insert(operationCommandReceipts)
+        .values({
+          projectId: input.projectId,
+          requestId: input.requestId,
+          command,
+          requestHash,
+          result,
+          createdAt: Date.now(),
+        })
+        .run();
+    return result;
+  });
+}
 
-  // 3. Load existing operation
-  const existing = findOperationRevision(db, workflowId, operationId);
-  if (!existing) {
-    return productionError("reference_unavailable", "operation not found", {
-      details: { workflowId, operationId },
-    });
-  }
+export function createWorkflow(
+  db: MarkArtLandDb,
+  input: CreateWorkflowInput,
+): ReturnType<typeof createWorkflowCommand> {
+  const parsed = CreateWorkflowInputSchema.safeParse(input);
+  if (!parsed.success) return invalid("invalid createWorkflow input");
+  return withReceipt(db, "createWorkflow", parsed.data, (tx) =>
+    createWorkflowCommand(tx, parsed.data),
+  );
+}
 
-  // 3. CAS check
-  if (existing.revision !== expectedRevision) {
-    return productionError(
-      "stale_revision",
-      `expected revision ${expectedRevision} but current is ${existing.revision}`,
-      {
-        recoverable: true,
-        details: { expectedRevision, currentRevision: existing.revision, workflowId, operationId },
-      },
-    );
-  }
+export function addOperation(
+  db: MarkArtLandDb,
+  input: AddOperationInput,
+): ReturnType<typeof addOperationCommand> {
+  const parsed = AddOperationInputSchema.safeParse(input);
+  if (!parsed.success) return invalid("invalid addOperation input");
+  return withReceipt(db, "addOperation", parsed.data, (tx) => addOperationCommand(tx, parsed.data));
+}
 
-  // 4. Already archived
-  if (existing.state === "archived") {
-    return productionOk({ operationId, revision: existing.revision });
-  }
+export function updateOperation(
+  db: MarkArtLandDb,
+  input: UpdateOperationInput,
+): ReturnType<typeof updateOperationCommand> {
+  const parsed = UpdateOperationInputSchema.safeParse(input);
+  if (!parsed.success) return invalid("invalid updateOperation input");
+  return withReceipt(db, "updateOperation", parsed.data, (tx) =>
+    updateOperationCommand(tx, parsed.data),
+  );
+}
 
-  // 5. Create a new archived revision (append-only history)
-  const newRevision = existing.revision + 1;
-  const revisionId = `${operationId}_r${newRevision}`;
-  const now = Date.now();
+export function linkOperations(
+  db: MarkArtLandDb,
+  input: LinkOperationsInput,
+): ReturnType<typeof linkOperationsCommand> {
+  const parsed = LinkOperationsInputSchema.safeParse(input);
+  if (!parsed.success) return invalid("invalid linkOperations input");
+  return withReceipt(db, "linkOperations", parsed.data, (tx) =>
+    linkOperationsCommand(tx, parsed.data),
+  );
+}
 
-  const currentRow = db
-    .select()
-    .from(operationNodeRevisions)
-    .where(eq(operationNodeRevisions.id, existing.id))
-    .get();
-  if (!currentRow) {
-    return productionError("reference_unavailable", "operation revision row not found", {
-      details: { revisionId: existing.id },
-    });
-  }
-
-  db.insert(operationNodeRevisions)
-    .values({
-      id: revisionId,
-      operationId,
-      workflowId: currentRow.workflowId,
-      projectId: currentRow.projectId,
-      revision: newRevision,
-      category: currentRow.category,
-      kind: currentRow.kind,
-      label: currentRow.label,
-      description: currentRow.description,
-      ports: currentRow.ports,
-      maxAttempts: currentRow.maxAttempts,
-      when: currentRow.when,
-      state: "archived",
-      bindingSnapshot: currentRow.bindingSnapshot,
-      promptRevisionId: currentRow.promptRevisionId,
-      createdAt: now,
-    })
-    .run();
-
-  return productionOk({ operationId, revision: newRevision });
+export function deleteOperation(
+  db: MarkArtLandDb,
+  input: DeleteOperationInput,
+): ReturnType<typeof deleteOperationCommand> {
+  const parsed = DeleteOperationInputSchema.safeParse(input);
+  if (!parsed.success) return invalid("invalid deleteOperation input");
+  return withReceipt(db, "deleteOperation", parsed.data, (tx) =>
+    deleteOperationCommand(tx, parsed.data),
+  );
 }

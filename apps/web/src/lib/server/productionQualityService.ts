@@ -5,13 +5,13 @@ import {
   type CreativePlan,
   type GenerationSnapshot,
   type ProductionResult,
-  type QualityEvidence,
   type QualityCheckKind,
+  type QualityEvidence,
   productionError,
   productionOk,
 } from "@markartland/shared";
 import type { DeliveryMediaFacts, DeliveryMediaProbeResult } from "./deliveryMediaProbe";
-import { probeDeliveryMedia, clearDeliveryMediaProbeCache } from "./deliveryMediaProbe";
+import { clearDeliveryMediaProbeCache, probeDeliveryMedia } from "./deliveryMediaProbe";
 
 export { clearDeliveryMediaProbeCache };
 
@@ -54,23 +54,20 @@ export interface GenerationCandidate {
 // Helpers
 // ---------------------------------------------------------------------------
 
-const SUPPORTED_VIDEO_FORMATS = new Set([
-  ".mp4", ".mov", ".webm", ".avi", ".mkv", ".m4v",
-]);
+const SUPPORTED_VIDEO_FORMATS = new Set([".mp4", ".mov", ".webm", ".avi", ".mkv", ".m4v"]);
 
-const SUPPORTED_IMAGE_FORMATS = new Set([
-  ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp",
-]);
+const SUPPORTED_IMAGE_FORMATS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"]);
 
-const SUPPORTED_AUDIO_FORMATS = new Set([
-  ".wav", ".mp3", ".aac", ".ogg", ".flac", ".m4a",
-]);
+const SUPPORTED_AUDIO_FORMATS = new Set([".wav", ".mp3", ".aac", ".ogg", ".flac", ".m4a"]);
 
 function formatSet(kind: "video" | "image" | "audio"): Set<string> {
   switch (kind) {
-    case "video": return SUPPORTED_VIDEO_FORMATS;
-    case "image": return SUPPORTED_IMAGE_FORMATS;
-    case "audio": return SUPPORTED_AUDIO_FORMATS;
+    case "video":
+      return SUPPORTED_VIDEO_FORMATS;
+    case "image":
+      return SUPPORTED_IMAGE_FORMATS;
+    case "audio":
+      return SUPPORTED_AUDIO_FORMATS;
   }
 }
 
@@ -84,9 +81,7 @@ function probeResultToTechnical(
   }
 
   const facts: DeliveryMediaFacts = probe.facts;
-  const durationMs = facts.durationSec !== null
-    ? Math.round(facts.durationSec * 1000)
-    : undefined;
+  const durationMs = facts.durationSec !== null ? Math.round(facts.durationSec * 1000) : undefined;
 
   const result: TechnicalProbeResult = {
     exists: true,
@@ -139,7 +134,7 @@ export async function evaluateMediaTechnicalProbe(
   }
 
   const trimmedPath = mediaPath.trim();
-  if (/^https?:\\/\\//i.test(trimmedPath)) {
+  if (/^https?:\/\//i.test(trimmedPath)) {
     return productionError(
       "reference_unavailable",
       "remote media must be persisted before technical probing",
@@ -161,14 +156,10 @@ export async function evaluateMediaTechnicalProbe(
   const ext = extname(trimmedPath).toLowerCase();
   const allowed = formatSet(kind);
   if (!allowed.has(ext)) {
-    return productionError(
-      "invalid_unit",
-      `extension ${ext} not supported for ${kind}`,
-      {
-        recoverable: true,
-        details: { expectedFormats: [...allowed], actual: ext },
-      },
-    );
+    return productionError("invalid_unit", `extension ${ext} not supported for ${kind}`, {
+      recoverable: true,
+      details: { expectedFormats: [...allowed], actual: ext },
+    });
   }
 
   // Run ffprobe

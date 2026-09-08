@@ -53,9 +53,7 @@ export const OPERATION_KINDS = [
 export type OperationKind = (typeof OPERATION_KINDS)[number];
 
 /** Whether a node category carries an executable adapter. */
-export function isOperationCategoryExecutable(
-  category: OperationNodeCategory,
-): boolean {
+export function isOperationCategoryExecutable(category: OperationNodeCategory): boolean {
   return category === "operation" || category === "workflow" || category === "gate";
 }
 
@@ -320,6 +318,11 @@ export const PreparedInvocationSchema = z
       )
       .default([]),
     promptPayload: z.record(z.unknown()).default({}),
+    params: z.record(z.unknown()).default({}),
+    nodeSnapshot: z.record(z.unknown()).default({}),
+    targetSnapshot: z.record(z.unknown()).default({}),
+    materialRefs: z.array(z.record(z.unknown())).default([]),
+    contentLocale: z.string().nullable().default(null),
     schemaVersion: z.number().int().positive().default(1),
     createdAtMs: z.number().int().nonnegative(),
   })
@@ -336,9 +339,18 @@ export function validateNodeKindCategory(input: {
   kind: OperationKind | null;
 }): ProductionResult<true> {
   const { category, kind } = input;
-  if (kind === null) return productionOk(true);
+  if (kind === null)
+    return category === "operation" || category === "gate"
+      ? productionError("invalid_input", "executable node requires a kind")
+      : productionOk(true);
   if (category === "operation" && kind !== null) return productionOk(true);
-  if (category === "gate" && kind !== null) return productionOk(true);
+  if (
+    category === "gate" &&
+    (kind === "quality.check" || kind === "assess.quality" || kind === "human.handoff")
+  )
+    return productionOk(true);
+  if (category === "gate")
+    return productionError("invalid_input", "gate kind must be quality or human review");
   if (category === "workflow") {
     if (kind !== null) {
       return productionError("invalid_input", "workflow nodes must not have a kind", {
@@ -358,9 +370,7 @@ export function validateNodeKindCategory(input: {
 }
 
 /** Validate that port ids within a node are unique per direction. */
-export function validatePortUniqueness(
-  ports: OperationPort[],
-): ProductionResult<true> {
+export function validatePortUniqueness(ports: OperationPort[]): ProductionResult<true> {
   const inputIds = new Set<string>();
   const outputIds = new Set<string>();
   for (const port of ports) {

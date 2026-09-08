@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
-import { randomUUID } from "node:crypto";
 import type { ArtifactRef, ProductionResult } from "@markartland/shared";
 import { productionError, productionOk } from "@markartland/shared";
 
@@ -194,9 +194,13 @@ export async function deriveVariant(
       details: { supportedFormats: [...SUPPORTED_VARIANT_FORMATS] },
     });
   }
-  if (variantSpec.resolution &&
-    (!Number.isInteger(variantSpec.resolution.width) || variantSpec.resolution.width <= 0 ||
-      !Number.isInteger(variantSpec.resolution.height) || variantSpec.resolution.height <= 0)) {
+  if (
+    variantSpec.resolution &&
+    (!Number.isInteger(variantSpec.resolution.width) ||
+      variantSpec.resolution.width <= 0 ||
+      !Number.isInteger(variantSpec.resolution.height) ||
+      variantSpec.resolution.height <= 0)
+  ) {
     return productionError("out_of_range", "variant_resolution_must_be_positive_integers", {
       recoverable: false,
       details: { resolution: variantSpec.resolution },
@@ -219,10 +223,14 @@ export async function deriveVariant(
       });
     }
     if (end - start > MAX_TRIM_DURATION_MS) {
-      return productionError("out_of_range", `trim_duration_exceeds_max_${MAX_TRIM_DURATION_MS}ms`, {
-        recoverable: false,
-        details: { durationMs: end - start, maxMs: MAX_TRIM_DURATION_MS },
-      });
+      return productionError(
+        "out_of_range",
+        `trim_duration_exceeds_max_${MAX_TRIM_DURATION_MS}ms`,
+        {
+          recoverable: false,
+          details: { durationMs: end - start, maxMs: MAX_TRIM_DURATION_MS },
+        },
+      );
     }
   }
 
@@ -280,10 +288,7 @@ export async function deriveVariant(
 
       if (variantSpec.trimMs) {
         const startSec = (variantSpec.trimMs.start / 1000).toFixed(3);
-        const durationSec = (
-          (variantSpec.trimMs.end - variantSpec.trimMs.start) /
-          1000
-        ).toFixed(3);
+        const durationSec = ((variantSpec.trimMs.end - variantSpec.trimMs.start) / 1000).toFixed(3);
         args.push("-ss", startSec, "-i", sourcePath, "-t", durationSec);
       } else {
         args.push("-i", sourcePath);
@@ -306,7 +311,11 @@ export async function deriveVariant(
       } else if (format === "gif") {
         // Combine with any requested scale; ffmpeg accepts one video filter
         // chain and a second -vf silently overrides the first.
-        args.push("-vf", `fps=10,scale=${variantSpec.resolution?.width ?? 480}:${variantSpec.resolution?.height ?? -1}:flags=lanczos`, "-an");
+        args.push(
+          "-vf",
+          `fps=10,scale=${variantSpec.resolution?.width ?? 480}:${variantSpec.resolution?.height ?? -1}:flags=lanczos`,
+          "-an",
+        );
       } else if (format === "png" || format === "jpg") {
         args.push("-frames:v", "1", "-an");
       }
@@ -319,7 +328,7 @@ export async function deriveVariant(
       // A requested format/resolution/trim is a concrete media operation.  A
       // metadata-only reference would claim delivery succeeded while serving
       // the unmodified master.
-      return productionError("operation_failed", "variant_derivation_ffmpeg_failed", {
+      return productionError("reference_unavailable", "variant_derivation_ffmpeg_failed", {
         recoverable: true,
         details: { sourcePath, destPath, error: String(error) },
       });

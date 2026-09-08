@@ -1,16 +1,16 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
+  type OperationEdge,
   OperationEdgeSchema,
   OperationGraphDefinitionSchema,
   detectCycle,
   findDanglingReferences,
-  validatePortCompatibility,
   findMultiplicityViolations,
-  validateOperationGraph,
   isExecutionEdge,
-  type OperationEdge,
+  validateOperationGraph,
+  validatePortCompatibility,
 } from "../operationGraph.js";
-import { OperationNodeSchema, OperationPortSchema, type OperationNode } from "../operationNode.js";
+import { type OperationNode, OperationNodeSchema, OperationPortSchema } from "../operationNode.js";
 
 describe("OperationGraph", () => {
   describe("OperationEdgeSchema", () => {
@@ -92,8 +92,18 @@ describe("OperationGraph", () => {
 
     it("ignores non-execution edges for cycle detection", () => {
       const edges: OperationEdge[] = [
-        OperationEdgeSchema.parse({ id: "e1", type: "contains", sourceNodeId: "wf_01", targetNodeId: "op_01" }),
-        OperationEdgeSchema.parse({ id: "e2", type: "contains", sourceNodeId: "op_01", targetNodeId: "wf_01" }),
+        OperationEdgeSchema.parse({
+          id: "e1",
+          type: "contains",
+          sourceNodeId: "wf_01",
+          targetNodeId: "op_01",
+        }),
+        OperationEdgeSchema.parse({
+          id: "e2",
+          type: "contains",
+          sourceNodeId: "op_01",
+          targetNodeId: "wf_01",
+        }),
       ];
       const result = detectCycle(["wf_01", "op_01"], edges);
       expect(result.valid).toBe(true);
@@ -103,7 +113,12 @@ describe("OperationGraph", () => {
   describe("findDanglingReferences", () => {
     it("finds dangling source node", () => {
       const edges: OperationEdge[] = [
-        OperationEdgeSchema.parse({ id: "e1", type: "data", sourceNodeId: "missing", targetNodeId: "b" }),
+        OperationEdgeSchema.parse({
+          id: "e1",
+          type: "data",
+          sourceNodeId: "missing",
+          targetNodeId: "b",
+        }),
       ];
       const issues = findDanglingReferences(["b"], edges);
       expect(issues).toHaveLength(1);
@@ -112,7 +127,12 @@ describe("OperationGraph", () => {
 
     it("finds dangling target node", () => {
       const edges: OperationEdge[] = [
-        OperationEdgeSchema.parse({ id: "e1", type: "data", sourceNodeId: "a", targetNodeId: "missing" }),
+        OperationEdgeSchema.parse({
+          id: "e1",
+          type: "data",
+          sourceNodeId: "a",
+          targetNodeId: "missing",
+        }),
       ];
       const issues = findDanglingReferences(["a"], edges);
       expect(issues).toHaveLength(1);
@@ -122,26 +142,71 @@ describe("OperationGraph", () => {
 
   describe("validatePortCompatibility", () => {
     it("passes compatible ports", () => {
-      const edge = OperationEdgeSchema.parse({ id: "e1", type: "data", sourceNodeId: "a", sourcePortId: "out", targetNodeId: "b", targetPortId: "in" });
-      const sourcePort = OperationPortSchema.parse({ portId: "out", direction: "output", mediaType: "image" });
-      const targetPort = OperationPortSchema.parse({ portId: "in", direction: "input", mediaType: "image" });
+      const edge = OperationEdgeSchema.parse({
+        id: "e1",
+        type: "data",
+        sourceNodeId: "a",
+        sourcePortId: "out",
+        targetNodeId: "b",
+        targetPortId: "in",
+      });
+      const sourcePort = OperationPortSchema.parse({
+        portId: "out",
+        direction: "output",
+        mediaType: "image",
+      });
+      const targetPort = OperationPortSchema.parse({
+        portId: "in",
+        direction: "input",
+        mediaType: "image",
+      });
       const issue = validatePortCompatibility(edge, sourcePort, targetPort);
       expect(issue).toBeNull();
     });
 
     it("rejects media type mismatch", () => {
-      const edge = OperationEdgeSchema.parse({ id: "e1", type: "data", sourceNodeId: "a", sourcePortId: "out", targetNodeId: "b", targetPortId: "in" });
-      const sourcePort = OperationPortSchema.parse({ portId: "out", direction: "output", mediaType: "image" });
-      const targetPort = OperationPortSchema.parse({ portId: "in", direction: "input", mediaType: "video" });
+      const edge = OperationEdgeSchema.parse({
+        id: "e1",
+        type: "data",
+        sourceNodeId: "a",
+        sourcePortId: "out",
+        targetNodeId: "b",
+        targetPortId: "in",
+      });
+      const sourcePort = OperationPortSchema.parse({
+        portId: "out",
+        direction: "output",
+        mediaType: "image",
+      });
+      const targetPort = OperationPortSchema.parse({
+        portId: "in",
+        direction: "input",
+        mediaType: "video",
+      });
       const issue = validatePortCompatibility(edge, sourcePort, targetPort);
       expect(issue).not.toBeNull();
       expect(issue!.code).toBe("port_media_type_mismatch");
     });
 
     it("allows 'any' to match any type", () => {
-      const edge = OperationEdgeSchema.parse({ id: "e1", type: "data", sourceNodeId: "a", sourcePortId: "out", targetNodeId: "b", targetPortId: "in" });
-      const sourcePort = OperationPortSchema.parse({ portId: "out", direction: "output", mediaType: "any" });
-      const targetPort = OperationPortSchema.parse({ portId: "in", direction: "input", mediaType: "video" });
+      const edge = OperationEdgeSchema.parse({
+        id: "e1",
+        type: "data",
+        sourceNodeId: "a",
+        sourcePortId: "out",
+        targetNodeId: "b",
+        targetPortId: "in",
+      });
+      const sourcePort = OperationPortSchema.parse({
+        portId: "out",
+        direction: "output",
+        mediaType: "any",
+      });
+      const targetPort = OperationPortSchema.parse({
+        portId: "in",
+        direction: "input",
+        mediaType: "video",
+      });
       const issue = validatePortCompatibility(edge, sourcePort, targetPort);
       expect(issue).toBeNull();
     });
@@ -159,8 +224,18 @@ describe("OperationGraph", () => {
 
     it("detects duplicate containment", () => {
       const edges: OperationEdge[] = [
-        OperationEdgeSchema.parse({ id: "e1", type: "contains", sourceNodeId: "wf_01", targetNodeId: "op_01" }),
-        OperationEdgeSchema.parse({ id: "e2", type: "contains", sourceNodeId: "wf_01", targetNodeId: "op_01" }),
+        OperationEdgeSchema.parse({
+          id: "e1",
+          type: "contains",
+          sourceNodeId: "wf_01",
+          targetNodeId: "op_01",
+        }),
+        OperationEdgeSchema.parse({
+          id: "e2",
+          type: "contains",
+          sourceNodeId: "wf_01",
+          targetNodeId: "op_01",
+        }),
       ];
       const issues = findMultiplicityViolations(edges);
       expect(issues).toHaveLength(1);
@@ -171,13 +246,20 @@ describe("OperationGraph", () => {
   describe("validateOperationGraph", () => {
     it("validates a complete valid graph", () => {
       const nodeA: OperationNode = OperationNodeSchema.parse({ id: "wf_01", category: "workflow" });
-      const nodeB: OperationNode = OperationNodeSchema.parse({ id: "op_01", category: "operation", kind: "image.generate" });
+      const nodeB: OperationNode = OperationNodeSchema.parse({
+        id: "op_01",
+        category: "operation",
+        kind: "image.generate",
+      });
       const graph = OperationGraphDefinitionSchema.parse({
         workflowId: "wf_01",
         nodes: ["wf_01", "op_01"],
         edges: [{ id: "e1", type: "contains", sourceNodeId: "wf_01", targetNodeId: "op_01" }],
       });
-      const nodeMap = new Map<string, OperationNode>([["wf_01", nodeA], ["op_01", nodeB]]);
+      const nodeMap = new Map<string, OperationNode>([
+        ["wf_01", nodeA],
+        ["op_01", nodeB],
+      ]);
       const result = validateOperationGraph(graph, nodeMap);
       expect(result.valid).toBe(true);
       expect(result.issues).toHaveLength(0);
@@ -189,7 +271,9 @@ describe("OperationGraph", () => {
         nodes: ["wf_01"],
         edges: [{ id: "e1", type: "data", sourceNodeId: "a", targetNodeId: "b" }],
       });
-      const nodeMap = new Map<string, OperationNode>([["wf_01", OperationNodeSchema.parse({ id: "wf_01", category: "workflow" })]]);
+      const nodeMap = new Map<string, OperationNode>([
+        ["wf_01", OperationNodeSchema.parse({ id: "wf_01", category: "workflow" })],
+      ]);
       const result = validateOperationGraph(graph, nodeMap);
       expect(result.valid).toBe(false);
       const codes = result.issues.map((i) => i.code);
@@ -207,8 +291,14 @@ describe("OperationGraph", () => {
         ],
       });
       const nodeMap = new Map<string, OperationNode>([
-        ["a", OperationNodeSchema.parse({ id: "a", category: "operation", kind: "image.generate" })],
-        ["b", OperationNodeSchema.parse({ id: "b", category: "operation", kind: "image.generate" })],
+        [
+          "a",
+          OperationNodeSchema.parse({ id: "a", category: "operation", kind: "image.generate" }),
+        ],
+        [
+          "b",
+          OperationNodeSchema.parse({ id: "b", category: "operation", kind: "image.generate" }),
+        ],
       ]);
       const result = validateOperationGraph(graph, nodeMap);
       expect(result.valid).toBe(false);

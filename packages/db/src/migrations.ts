@@ -139,26 +139,37 @@ export function ensureProductionRunSchema(db: MarkArtLandDb): void {
 CREATE INDEX IF NOT EXISTS production_budget_events_run_idx
 	        ON production_budget_events(run_id);
 	    `);
-	  })();
+  })();
 
-// E-04: Add generation_snapshot_ref and remote_job_id columns
-		  // (added after schema initial creation; ignore if already present)
-		  (() => {
-		    try { db.run(`ALTER TABLE video_tracks ADD COLUMN remote_job_id TEXT`); } catch {}
-		    try { db.run(`ALTER TABLE video_tracks ADD COLUMN generation_snapshot_ref TEXT`); } catch {}
-		    try { db.run(`ALTER TABLE video_candidates ADD COLUMN generation_snapshot_ref TEXT`); } catch {}
-		  })();
-		}
+  // E-04: Add generation_snapshot_ref and remote_job_id columns
+  // (added after schema initial creation; ignore if already present)
+  (() => {
+    try {
+      db.run("ALTER TABLE video_tracks ADD COLUMN remote_job_id TEXT");
+    } catch {}
+    try {
+      db.run("ALTER TABLE video_tracks ADD COLUMN generation_snapshot_ref TEXT");
+    } catch {}
+    try {
+      db.run("ALTER TABLE video_candidates ADD COLUMN generation_snapshot_ref TEXT");
+    } catch {}
+  })();
+}
 
-		/**
-		 * Model workflow node architecture storage (ON, added 2026-09-07).
-		 * See docs/designs/2026-09-07-模型工作流节点架构设计.md and packages/db/src/schema.ts.
-		 * Every statement is idempotent so startup can converge databases created before this feature.
-		 */
-		export function ensureOperationNodeSchema(db: MarkArtLandDb): void {
-		  db.$client.transaction(() => {
-		    db.$client.exec(`
-		      CREATE TABLE IF NOT EXISTS workflow_definitions (
+/**
+ * Model workflow node architecture storage (ON, added 2026-09-07).
+ * See docs/designs/2026-09-07-模型工作流节点架构设计.md and packages/db/src/schema.ts.
+ * Every statement is idempotent so startup can converge databases created before this feature.
+ */
+export function ensureOperationNodeSchema(db: MarkArtLandDb): void {
+  db.$client.transaction(() => {
+    db.$client.exec(`
+		      CREATE TABLE IF NOT EXISTS operation_command_receipts (
+ project_id TEXT NOT NULL REFERENCES projects(id), request_id TEXT NOT NULL,
+ command TEXT NOT NULL, request_hash TEXT NOT NULL, result TEXT NOT NULL, created_at INTEGER NOT NULL,
+ UNIQUE(project_id, request_id)
+);
+CREATE TABLE IF NOT EXISTS workflow_definitions (
 		        id TEXT PRIMARY KEY NOT NULL,
 		        project_id TEXT NOT NULL REFERENCES projects(id),
 		        label TEXT NOT NULL DEFAULT '',
@@ -208,7 +219,8 @@ CREATE INDEX IF NOT EXISTS production_budget_events_run_idx
 		        target_node_id TEXT NOT NULL,
 		        target_port_id TEXT,
 		        condition TEXT,
-		        ordinal INTEGER NOT NULL DEFAULT 0,
+		        label TEXT NOT NULL DEFAULT '',
+ ordinal INTEGER NOT NULL DEFAULT 0,
 		        revision INTEGER NOT NULL DEFAULT 1,
 		        created_at INTEGER NOT NULL
 		      );
@@ -219,5 +231,10 @@ CREATE INDEX IF NOT EXISTS production_budget_events_run_idx
 		      CREATE INDEX IF NOT EXISTS operation_edges_target_idx
 		        ON operation_edges(target_node_id);
 		    `);
-		  })();
-		}
+    const columns = db.$client.prepare("PRAGMA table_info(operation_edges)").all() as Array<{
+      name: string;
+    }>;
+    if (!columns.some((column) => column.name === "label"))
+      db.$client.exec("ALTER TABLE operation_edges ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+  })();
+}

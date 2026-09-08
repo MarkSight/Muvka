@@ -1752,9 +1752,7 @@ export const workflowDefinitions = sqliteTable(
       .$type<Record<string, unknown> | null>()
       .default(null),
     /** Budget: { hardCapMinor, currency } */
-    budget: text("budget", { mode: "json" })
-      .$type<Record<string, unknown>>()
-      .default({}),
+    budget: text("budget", { mode: "json" }).$type<Record<string, unknown>>().default({}),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
@@ -1828,6 +1826,7 @@ export const operationEdges = sqliteTable(
     condition: text("condition", { mode: "json" })
       .$type<Record<string, unknown> | null>()
       .default(null),
+    label: text("label").notNull().default(""),
     ordinal: integer("ordinal").notNull().default(0),
     revision: integer("revision").notNull().default(1),
     createdAt: integer("created_at").notNull(),
@@ -1837,4 +1836,20 @@ export const operationEdges = sqliteTable(
     index("operation_edges_source_idx").on(t.sourceNodeId),
     index("operation_edges_target_idx").on(t.targetNodeId),
   ],
+);
+
+/** Durable idempotency receipts for workflow definition commands, scoped to project. */
+export const operationCommandReceipts = sqliteTable(
+  "operation_command_receipts",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id),
+    requestId: text("request_id").notNull(),
+    command: text("command").notNull(),
+    requestHash: text("request_hash").notNull(),
+    result: text("result", { mode: "json" }).notNull().$type<unknown>(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("operation_command_receipts_request_unique").on(t.projectId, t.requestId)],
 );

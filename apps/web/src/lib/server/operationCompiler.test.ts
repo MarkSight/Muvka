@@ -1,16 +1,16 @@
-import { describe, it, expect } from "vitest";
-import {
-  compileOperation,
-  resolveMaterialInputs,
-  generateFingerprint,
-  type CompileInput,
-} from "./operationCompiler";
 import type {
   DeploymentBinding,
   OperationNode,
   PreparedInvocation,
 } from "@markartland/shared/operationNode";
 import type { MaterialRef } from "@markartland/shared/productionMedia";
+import { describe, expect, it } from "vitest";
+import {
+  type CompileInput,
+  compileOperation,
+  generateFingerprint,
+  resolveMaterialInputs,
+} from "./operationCompiler";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -91,9 +91,7 @@ describe("compileOperation", () => {
   });
 
   it("includes prompt text in the payload", () => {
-    const result = compileOperation(
-      makeInput({ promptText: "A majestic mountain landscape" }),
-    );
+    const result = compileOperation(makeInput({ promptText: "A majestic mountain landscape" }));
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.promptPayload.prompt).toBe("A majestic mountain landscape");
@@ -135,12 +133,12 @@ describe("compileOperation", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.materialSnapshot).toHaveLength(2);
-      expect(result.value.materialSnapshot[0].materialId).toBe("mat_01");
-      expect(result.value.materialSnapshot[0].contentHash).toBe("hash_a");
+      expect(result.value.materialSnapshot[0]!.materialId).toBe("mat_01");
+      expect(result.value.materialSnapshot[0]!.contentHash).toBe("hash_a");
     }
   });
 
-  it("deduplicates material refs by materialId", () => {
+  it("preserves distinct positions and hashes for repeated material IDs", () => {
     const refs = [
       makeMaterialRef({ materialId: "mat_01", contentHash: "hash_a", order: 0 }),
       makeMaterialRef({ materialId: "mat_01", contentHash: "hash_b", order: 1 }),
@@ -148,9 +146,9 @@ describe("compileOperation", () => {
     const result = compileOperation(makeInput({ materialRefs: refs }));
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // Only the first occurrence is kept
-      expect(result.value.materialSnapshot).toHaveLength(1);
-      expect(result.value.materialSnapshot[0].contentHash).toBe("hash_a");
+      // Each provider input position remains reproducible.
+      expect(result.value.materialSnapshot).toHaveLength(2);
+      expect(result.value.materialSnapshot[0]!.contentHash).toBe("hash_a");
     }
   });
 
@@ -228,26 +226,20 @@ describe("compileOperation", () => {
 
 describe("resolveMaterialInputs", () => {
   it("returns empty array for empty input", () => {
-    const result = resolveMaterialInputs(
-      { kind: "storyboard", id: "sb_01", revision: 1 },
-      [],
-    );
+    const result = resolveMaterialInputs({ kind: "storyboard", id: "sb_01", revision: 1 }, []);
     expect(result).toEqual([]);
   });
 
-  it("deduplicates materials by materialId", () => {
+  it("preserves repeated materials in different input positions", () => {
     const refs: MaterialRef[] = [
       makeMaterialRef({ materialId: "a", order: 0 }),
       makeMaterialRef({ materialId: "b", order: 1 }),
       makeMaterialRef({ materialId: "a", order: 2 }),
     ];
-    const result = resolveMaterialInputs(
-      { kind: "storyboard", id: "sb_01", revision: 1 },
-      refs,
-    );
-    expect(result).toHaveLength(2);
-    expect(result[0].materialId).toBe("a");
-    expect(result[1].materialId).toBe("b");
+    const result = resolveMaterialInputs({ kind: "storyboard", id: "sb_01", revision: 1 }, refs);
+    expect(result).toHaveLength(3);
+    expect(result[0]!.materialId).toBe("a");
+    expect(result[1]!.materialId).toBe("b");
   });
 
   it("preserves original order of first occurrence", () => {
@@ -256,14 +248,11 @@ describe("resolveMaterialInputs", () => {
       makeMaterialRef({ materialId: "a", order: 0 }),
       makeMaterialRef({ materialId: "b", order: 1 }),
     ];
-    const result = resolveMaterialInputs(
-      { kind: "storyboard", id: "sb_01", revision: 1 },
-      refs,
-    );
+    const result = resolveMaterialInputs({ kind: "storyboard", id: "sb_01", revision: 1 }, refs);
     expect(result).toHaveLength(3);
-    expect(result[0].materialId).toBe("c");
-    expect(result[1].materialId).toBe("a");
-    expect(result[2].materialId).toBe("b");
+    expect(result[0]!.materialId).toBe("c");
+    expect(result[1]!.materialId).toBe("a");
+    expect(result[2]!.materialId).toBe("b");
   });
 });
 
@@ -330,5 +319,30 @@ describe("generateFingerprint", () => {
     const fpDefault = generateFingerprint(base);
     const fpWithParams = generateFingerprint({ ...base, params: { aspect: "16:9" } });
     expect(fpDefault).not.toBe(fpWithParams);
+  });
+});
+describe("regression: frozen invocation fidelity", () => {
+  it("persists parameters, target and capability metadata without sharing mutable input", () => {
+    const input = makeInput({ params: { steps: 20, nested: { seed: 9 } } });
+    const result = compileOperation(input);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.params).toEqual(input.params);
+    expect(result.value.targetSnapshot).toEqual(input.target);
+    expect(result.value.nodeSnapshot).toEqual(input.node);
+    expect(Object.isFrozen(result.value.params.nested)).toBe(true);
+    input.params!.steps = 30;
+    expect(result.value.params.steps).toBe(20);
+  });
+  it("changes fingerprint when the target revision changes", () => {
+    const input = makeInput();
+    const first = compileOperation(input);
+    const second = compileOperation({
+      ...input,
+      target: { ...input.target, revision: input.target.revision + 1 },
+    });
+    expect(first.ok && second.ok && first.value.fingerprint !== second.value.fingerprint).toBe(
+      true,
+    );
   });
 });

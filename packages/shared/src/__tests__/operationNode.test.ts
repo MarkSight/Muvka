@@ -1,16 +1,16 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
-  OperationNodeSchema,
-  OperationPortSchema,
   CapabilityVariantSchema,
   DeploymentBindingSchema,
+  OPERATION_KINDS,
+  OPERATION_NODE_CATEGORIES,
+  OperationNodeSchema,
+  OperationPortSchema,
   OperationRevisionSchema,
   PreparedInvocationSchema,
+  isOperationCategoryExecutable,
   validateNodeKindCategory,
   validatePortUniqueness,
-  OPERATION_NODE_CATEGORIES,
-  OPERATION_KINDS,
-  isOperationCategoryExecutable,
 } from "../operationNode.js";
 
 describe("OperationNode", () => {
