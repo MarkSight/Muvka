@@ -74,6 +74,7 @@ export const TASK_TERMINAL_EFFECT_POLICIES = {
   gameplay_capture: NO_TERMINAL_EFFECTS,
   branch_design_generation: NO_TERMINAL_EFFECTS,
   branch_assembly: NO_TERMINAL_EFFECTS,
+  production_operation: NO_TERMINAL_EFFECTS,
 } as const satisfies Record<TaskType, TaskTerminalEffectPolicy>;
 
 /** Apply the one declared related-object effect for a failed or cancelled task. */
