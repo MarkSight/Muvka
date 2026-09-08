@@ -11,6 +11,18 @@ export const GenerationState = z.enum([
 ]);
 export type GenerationState = z.infer<typeof GenerationState>;
 
+export const ACTIVE_GENERATION_STATES = [
+  "queued",
+  "generating",
+] as const satisfies readonly GenerationState[];
+export type ActiveGenerationState = (typeof ACTIVE_GENERATION_STATES)[number];
+
+const ACTIVE_GENERATION_STATE_SET: ReadonlySet<unknown> = new Set(ACTIVE_GENERATION_STATES);
+
+export function isActiveGenerationState(state: unknown): state is ActiveGenerationState {
+  return ACTIVE_GENERATION_STATE_SET.has(state);
+}
+
 export const TaskState = z.enum(["pending", "running", "succeeded", "failed", "cancelled"]);
 export type TaskState = z.infer<typeof TaskState>;
 

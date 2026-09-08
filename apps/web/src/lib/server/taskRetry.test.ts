@@ -70,28 +70,50 @@ describe("retryTaskWithCurrentModel", () => {
       })
       .run();
     db.insert(tasks)
-      .values({
-        id: "tsk_1",
-        projectId: "prj_1",
-        type: "story_bible_generation",
-        relatedObject: { kind: "novel", id: "nvl_1" },
-        model: "lmstudio::qwen3-local",
-        description: "Generate story bible",
-        state: "failed",
-        startTime: 1,
-        endTime: 2,
-        failureReason: "No enabled text model",
-        retryCount: 0,
-        maxRetries: 2,
-        payload: {},
-        createdAt: 1,
-      })
+      .values([
+        {
+          id: "tsk_1",
+          projectId: "prj_1",
+          type: "story_bible_generation",
+          relatedObject: { kind: "novel", id: "nvl_1" },
+          model: "lmstudio::qwen3-local",
+          description: "Generate story bible",
+          state: "failed",
+          startTime: 1,
+          endTime: 2,
+          failureReason: "No enabled text model",
+          retryCount: 0,
+          maxRetries: 2,
+          payload: {},
+          createdAt: 1,
+        },
+        {
+          id: "tsk_feature",
+          projectId: "prj_1",
+          type: "asset_feature_extraction",
+          relatedObject: { kind: "asset", id: "ast_1" },
+          model: "lmstudio::qwen3-local",
+          description: "Extract asset feature card",
+          state: "failed",
+          startTime: 1,
+          endTime: 2,
+          failureReason: "No enabled text model",
+          retryCount: 0,
+          maxRetries: 2,
+          payload: {},
+          createdAt: 1,
+        },
+      ])
       .run();
 
     const retried = retryTaskWithCurrentModel(db, new TaskCenter(db), "tsk_1");
 
     expect(retried?.state).toBe("pending");
     expect(retried?.model).toBe("deepseek::deepseek-v4-flash");
+
+    const retriedFeature = retryTaskWithCurrentModel(db, new TaskCenter(db), "tsk_feature");
+    expect(retriedFeature?.state).toBe("pending");
+    expect(retriedFeature?.model).toBe("deepseek::deepseek-v4-flash");
   });
 
   it("refreshes a usable old text model to the current project default on retry", () => {

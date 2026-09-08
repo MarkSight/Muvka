@@ -4,6 +4,7 @@ import {
   SCENARIO_TASK_TYPES_WITHOUT_WORKER,
   allTaskCapabilities,
   assertTaskCreatable,
+  modelKindForTask,
   taskAvailability,
   taskCapability,
 } from "../taskCapabilities.js";
@@ -15,6 +16,53 @@ describe("task capabilities", () => {
     expect(capabilities.map((capability) => capability.type).sort()).toEqual(
       TaskType.options.slice().sort(),
     );
+  });
+
+  it("regression: owns the model kind for every TaskType and resolves target-specific prompts", () => {
+    const expected = {
+      creative_document_generation: "text",
+      story_bible_generation: "text",
+      chapter_outline_generation: "text",
+      chapter_writing: "text",
+      chapter_event_extraction: "text",
+      asset_extraction: "text",
+      asset_feature_extraction: "text",
+      prompt_generation: "text",
+      asset_image_generation: "image",
+      derived_asset_generation: "image",
+      storyboard_image_generation: "image",
+      image_flow_generation: "image",
+      video_prompt_generation: "video",
+      video_generation: "video",
+      video_lipsync: "video",
+      video_composite: null,
+      delivery_gate_check: null,
+      voice_binding: "tts",
+      tts_generation: "tts",
+      export: null,
+      lesson_plan_generation: null,
+      slide_generation: null,
+      avatar_generation: null,
+      concept_generation: null,
+      variant_generation: null,
+      level_generation: null,
+      gameplay_capture: null,
+      branch_design_generation: null,
+      branch_assembly: null,
+    } as const;
+
+    expect(
+      Object.fromEntries(
+        allTaskCapabilities().map((capability) => [capability.type, capability.modelKind]),
+      ),
+    ).toEqual(expected);
+    expect(modelKindForTask({ type: "prompt_generation", relatedObjectKind: "video_track" })).toBe(
+      "video",
+    );
+    expect(modelKindForTask({ type: "prompt_generation", relatedObjectKind: "asset" })).toBe(
+      "text",
+    );
+    expect(modelKindForTask({ type: "future_task" })).toBeNull();
   });
 
   it("allows agent-created media and audio tasks that are real product actions", () => {

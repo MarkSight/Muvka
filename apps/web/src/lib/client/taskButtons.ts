@@ -1,3 +1,5 @@
+import { canonicalJsonStringify } from "@markartland/shared/canonicalJson";
+
 export interface TaskLike {
   id?: string;
   type: string;
@@ -75,7 +77,8 @@ export function isEquivalentTaskActive(tasks: TaskLike[], match: TaskMatch): boo
       task.type === match.type &&
       relatedObjectKey(task.relatedObject) === relatedObjectKey(match.relatedObject ?? null) &&
       (match.model === undefined || (task.model ?? null) === (match.model ?? null)) &&
-      (match.payload === undefined || stableJson(task.payload ?? {}) === stableJson(match.payload)),
+      (match.payload === undefined ||
+        canonicalJsonStringify(task.payload ?? {}) === canonicalJsonStringify(match.payload)),
   );
 }
 
@@ -109,18 +112,4 @@ export function promptButtonLabel(
 
 function relatedObjectKey(value: { kind: string; id: string } | null | undefined): string {
   return value ? `${value.kind}:${value.id}` : "";
-}
-
-function stableJson(value: unknown): string {
-  return JSON.stringify(sortJson(value));
-}
-
-function sortJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortJson);
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, child]) => [key, sortJson(child)]),
-  );
 }

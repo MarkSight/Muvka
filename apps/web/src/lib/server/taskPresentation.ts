@@ -1,18 +1,24 @@
 import type { MarkArtLandDb } from "@markartland/db";
+import { type ModelKind, modelKindForTask } from "@markartland/shared";
 import type { TaskRow } from "@markartland/tasks";
-import { defaultModelRefForTaskType } from "./defaultModels";
+import { defaultModelRefForKind } from "./defaultModels";
 
 export function withDisplayTaskModels(
   db: MarkArtLandDb,
   projectId: string,
   rows: TaskRow[],
 ): TaskRow[] {
-  const fallbackByType = new Map<string, string | null>();
+  const fallbackByKind = new Map<ModelKind, string | null>();
   return rows.map((task) => {
     if (task.model) return task;
-    if (!fallbackByType.has(task.type)) {
-      fallbackByType.set(task.type, defaultModelRefForTaskType(db, projectId, task.type));
+    const kind = modelKindForTask({
+      type: task.type,
+      relatedObjectKind: task.relatedObject?.kind,
+    });
+    if (!kind) return task;
+    if (!fallbackByKind.has(kind)) {
+      fallbackByKind.set(kind, defaultModelRefForKind(db, projectId, kind));
     }
-    return { ...task, model: fallbackByType.get(task.type) ?? null };
+    return { ...task, model: fallbackByKind.get(kind) ?? null };
   });
 }

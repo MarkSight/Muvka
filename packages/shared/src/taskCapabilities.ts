@@ -1,4 +1,4 @@
-import type { TaskType } from "./enums.js";
+import { type ModelKind, type TaskType, TaskType as TaskTypeSchema } from "./enums.js";
 
 export type TaskAvailability = "public" | "internal" | "legacy" | "disabled";
 
@@ -24,6 +24,7 @@ export type TaskCapabilityStage =
 
 export interface TaskCapability {
   type: TaskType;
+  modelKind: ModelKind | null;
   stage: TaskCapabilityStage;
   availability: TaskAvailability;
   creatableEntrypoints: readonly TaskEntrypoint[];
@@ -60,6 +61,7 @@ export const SCENARIO_TASK_DISABLED_REASON =
 const TASK_CAPABILITIES = {
   creative_document_generation: {
     type: "creative_document_generation",
+    modelKind: "text",
     stage: "script",
     availability: "internal",
     creatableEntrypoints: ["page_route", "worker_internal"],
@@ -68,6 +70,7 @@ const TASK_CAPABILITIES = {
   },
   story_bible_generation: {
     type: "story_bible_generation",
+    modelKind: "text",
     stage: "project",
     availability: "public",
     creatableEntrypoints: ["page_route"],
@@ -76,6 +79,7 @@ const TASK_CAPABILITIES = {
   },
   chapter_outline_generation: {
     type: "chapter_outline_generation",
+    modelKind: "text",
     stage: "novel",
     availability: "public",
     creatableEntrypoints: ["page_route"],
@@ -84,6 +88,7 @@ const TASK_CAPABILITIES = {
   },
   chapter_writing: {
     type: "chapter_writing",
+    modelKind: "text",
     stage: "novel",
     availability: "public",
     creatableEntrypoints: ["page_route", "agent_tool", "worker_internal"],
@@ -92,6 +97,7 @@ const TASK_CAPABILITIES = {
   },
   chapter_event_extraction: {
     type: "chapter_event_extraction",
+    modelKind: "text",
     stage: "novel",
     availability: "public",
     creatableEntrypoints: ["page_route"],
@@ -100,6 +106,7 @@ const TASK_CAPABILITIES = {
   },
   asset_extraction: {
     type: "asset_extraction",
+    modelKind: "text",
     stage: "asset",
     availability: "public",
     creatableEntrypoints: ["page_route"],
@@ -108,6 +115,7 @@ const TASK_CAPABILITIES = {
   },
   asset_feature_extraction: {
     type: "asset_feature_extraction",
+    modelKind: "text",
     stage: "asset",
     availability: "internal",
     creatableEntrypoints: ["worker_internal"],
@@ -116,6 +124,7 @@ const TASK_CAPABILITIES = {
   },
   prompt_generation: {
     type: "prompt_generation",
+    modelKind: "text",
     stage: "prompt",
     availability: "internal",
     creatableEntrypoints: ["standard_prompt_service"],
@@ -125,6 +134,7 @@ const TASK_CAPABILITIES = {
   },
   asset_image_generation: {
     type: "asset_image_generation",
+    modelKind: "image",
     stage: "asset",
     availability: "public",
     creatableEntrypoints: ["page_route", "agent_tool"],
@@ -133,6 +143,7 @@ const TASK_CAPABILITIES = {
   },
   derived_asset_generation: {
     type: "derived_asset_generation",
+    modelKind: "image",
     stage: "asset",
     availability: "public",
     creatableEntrypoints: ["page_route", "agent_tool"],
@@ -141,6 +152,7 @@ const TASK_CAPABILITIES = {
   },
   storyboard_image_generation: {
     type: "storyboard_image_generation",
+    modelKind: "image",
     stage: "storyboard",
     availability: "public",
     creatableEntrypoints: ["page_route", "agent_tool", "worker_internal"],
@@ -154,6 +166,7 @@ const TASK_CAPABILITIES = {
   // The worker stays registered so any row from an older build still drains.
   image_flow_generation: {
     type: "image_flow_generation",
+    modelKind: "image",
     stage: "asset",
     availability: "disabled",
     creatableEntrypoints: [],
@@ -164,6 +177,7 @@ const TASK_CAPABILITIES = {
   },
   video_prompt_generation: {
     type: "video_prompt_generation",
+    modelKind: "video",
     stage: "video",
     availability: "legacy",
     creatableEntrypoints: ["worker_legacy_drain"],
@@ -173,6 +187,7 @@ const TASK_CAPABILITIES = {
   },
   video_generation: {
     type: "video_generation",
+    modelKind: "video",
     stage: "video",
     availability: "public",
     creatableEntrypoints: ["page_route", "agent_tool", "worker_internal"],
@@ -181,6 +196,7 @@ const TASK_CAPABILITIES = {
   },
   video_lipsync: {
     type: "video_lipsync",
+    modelKind: "video",
     stage: "video",
     availability: "public",
     creatableEntrypoints: ["page_route"],
@@ -189,6 +205,7 @@ const TASK_CAPABILITIES = {
   },
   video_composite: {
     type: "video_composite",
+    modelKind: null,
     stage: "video",
     availability: "internal",
     creatableEntrypoints: ["worker_internal"],
@@ -197,6 +214,7 @@ const TASK_CAPABILITIES = {
   },
   delivery_gate_check: {
     type: "delivery_gate_check",
+    modelKind: null,
     stage: "delivery",
     availability: "internal",
     creatableEntrypoints: ["worker_internal"],
@@ -205,6 +223,7 @@ const TASK_CAPABILITIES = {
   },
   voice_binding: {
     type: "voice_binding",
+    modelKind: "tts",
     stage: "audio",
     availability: "public",
     creatableEntrypoints: ["page_route", "agent_tool"],
@@ -213,6 +232,7 @@ const TASK_CAPABILITIES = {
   },
   tts_generation: {
     type: "tts_generation",
+    modelKind: "tts",
     stage: "audio",
     availability: "public",
     creatableEntrypoints: ["page_route", "agent_tool"],
@@ -221,6 +241,7 @@ const TASK_CAPABILITIES = {
   },
   export: {
     type: "export",
+    modelKind: null,
     stage: "delivery",
     availability: "disabled",
     creatableEntrypoints: [],
@@ -241,6 +262,7 @@ const TASK_CAPABILITIES = {
   // video_course scenario
   lesson_plan_generation: {
     type: "lesson_plan_generation",
+    modelKind: null,
     stage: "script",
     availability: "disabled",
     creatableEntrypoints: [],
@@ -251,6 +273,7 @@ const TASK_CAPABILITIES = {
   },
   slide_generation: {
     type: "slide_generation",
+    modelKind: null,
     stage: "production",
     availability: "disabled",
     creatableEntrypoints: [],
@@ -261,6 +284,7 @@ const TASK_CAPABILITIES = {
   },
   avatar_generation: {
     type: "avatar_generation",
+    modelKind: null,
     stage: "asset",
     availability: "disabled",
     creatableEntrypoints: [],
@@ -272,6 +296,7 @@ const TASK_CAPABILITIES = {
   // ad_series scenario
   concept_generation: {
     type: "concept_generation",
+    modelKind: null,
     stage: "script",
     availability: "disabled",
     creatableEntrypoints: [],
@@ -282,6 +307,7 @@ const TASK_CAPABILITIES = {
   },
   variant_generation: {
     type: "variant_generation",
+    modelKind: null,
     stage: "production",
     availability: "disabled",
     creatableEntrypoints: [],
@@ -293,6 +319,7 @@ const TASK_CAPABILITIES = {
   // game_video scenario
   level_generation: {
     type: "level_generation",
+    modelKind: null,
     stage: "script",
     availability: "disabled",
     creatableEntrypoints: [],
@@ -303,6 +330,7 @@ const TASK_CAPABILITIES = {
   },
   gameplay_capture: {
     type: "gameplay_capture",
+    modelKind: null,
     stage: "video",
     availability: "disabled",
     creatableEntrypoints: [],
@@ -313,6 +341,7 @@ const TASK_CAPABILITIES = {
   },
   branch_design_generation: {
     type: "branch_design_generation",
+    modelKind: null,
     stage: "script",
     availability: "disabled",
     creatableEntrypoints: [],
@@ -323,6 +352,7 @@ const TASK_CAPABILITIES = {
   },
   branch_assembly: {
     type: "branch_assembly",
+    modelKind: null,
     stage: "production",
     availability: "disabled",
     creatableEntrypoints: [],
@@ -364,6 +394,18 @@ export const SCENARIO_TASK_TYPES_WITHOUT_WORKER = allTaskCapabilities()
 
 export function taskCapability(type: TaskType): TaskCapability {
   return TASK_CAPABILITIES[type];
+}
+
+export function modelKindForTask(input: {
+  type: string;
+  relatedObjectKind?: string | null;
+}): ModelKind | null {
+  const parsed = TaskTypeSchema.safeParse(input.type);
+  if (!parsed.success) return null;
+  if (parsed.data === "prompt_generation" && input.relatedObjectKind === "video_track") {
+    return "video";
+  }
+  return taskCapability(parsed.data).modelKind;
 }
 
 export function taskAvailability(type: TaskType): TaskAvailability {

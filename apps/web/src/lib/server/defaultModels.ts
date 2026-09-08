@@ -1,14 +1,17 @@
 import { type MarkArtLandDb, modelBindings } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import {
+  type ModelKind,
+  type ProviderConfig,
+  type ProviderDef,
+  modelKindForTask,
+} from "@markartland/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { defaultTextModelName, encodeModelRef } from "./llm";
 import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
 } from "./providerConfigResolution";
-
-export type TaskModelKind = "text" | "image" | "video" | "tts";
 
 interface DefaultBinding {
   kind: string;
@@ -17,34 +20,10 @@ interface DefaultBinding {
 }
 
 interface ResolveDefaultModelRefInput {
-  kind: TaskModelKind;
+  kind: ModelKind;
   bindings: DefaultBinding[];
   configs: ProviderConfig[];
   defs: ProviderDef[];
-}
-
-const TASK_MODEL_KIND: Record<string, TaskModelKind | null> = {
-  creative_document_generation: "text",
-  story_bible_generation: "text",
-  chapter_outline_generation: "text",
-  chapter_writing: "text",
-  chapter_event_extraction: "text",
-  asset_extraction: "text",
-  prompt_generation: "text",
-  video_prompt_generation: "video",
-  asset_image_generation: "image",
-  derived_asset_generation: "image",
-  storyboard_image_generation: "image",
-  image_flow_generation: "image",
-  video_generation: "video",
-  video_lipsync: "video",
-  voice_binding: "tts",
-  tts_generation: "tts",
-  export: null,
-};
-
-export function modelKindForTaskType(type: string): TaskModelKind | null {
-  return TASK_MODEL_KIND[type] ?? null;
 }
 
 export function resolveDefaultModelRef(input: ResolveDefaultModelRefInput): string | null {
@@ -69,7 +48,7 @@ export function resolveDefaultModelRef(input: ResolveDefaultModelRefInput): stri
 }
 
 function firstEnabledModelForKind(
-  kind: TaskModelKind,
+  kind: ModelKind,
   configs: ProviderConfig[],
   defs: ProviderDef[],
 ): { providerId: string; modelName: string } | null {
@@ -102,7 +81,7 @@ export function repairInvalidDefaultModelBindings(db: MarkArtLandDb): void {
 
   for (const binding of bindings) {
     if (!["text", "image", "video", "tts"].includes(binding.kind)) continue;
-    const kind = binding.kind as TaskModelKind;
+    const kind = binding.kind as ModelKind;
     const provider = BUILTIN_PROVIDERS.find((def) => def.id === binding.providerId);
     const valid =
       enabled.has(binding.providerId) && !!provider?.models.some((model) => model.kind === kind);
@@ -123,7 +102,7 @@ export function defaultModelRefForKind(
   // see docs/designs/2026-08-20-用户绑定LLM连接隔离.md "范围收缩"). projectId
   // is used to resolve which user's provider-config tier applies below.
   projectId: string,
-  kind: TaskModelKind,
+  kind: ModelKind,
 ): string | null {
   if (kind === "text") {
     const textModel = defaultTextModelName(db, projectId);
@@ -158,10 +137,9 @@ export function defaultModelRefForTaskType(
   projectId: string,
   type: string,
   explicitModel?: string | null,
-  fallbackModel?: string | null,
+  relatedObjectKind?: string | null,
 ): string | null {
   if (explicitModel) return explicitModel;
-  if (fallbackModel) return fallbackModel;
-  const kind = modelKindForTaskType(type);
+  const kind = modelKindForTask({ type, relatedObjectKind });
   return kind ? defaultModelRefForKind(db, projectId, kind) : null;
 }

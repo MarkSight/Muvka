@@ -28,12 +28,10 @@ function makeQueryClient() {
 }
 
 describe("project change invalidation", () => {
-  it("refreshes every project-scoped page query, including ones with no domain mapping", () => {
+  it("regression: a tasks-only event refreshes every project-scoped page query", () => {
     const { queryClient, wouldInvalidate } = makeQueryClient();
 
-    invalidateProjectChanges(queryClient, "p1", [
-      { domain: "storyboards", projectId: "p1", scriptEpisodeId: "ep1" },
-    ]);
+    invalidateProjectChanges(queryClient, "p1", [{ domain: "tasks", projectId: "p1" }]);
 
     // Production page.
     expect(wouldInvalidate(["episode-storyboard-table", "p1", "ep1"])).toBe(true);

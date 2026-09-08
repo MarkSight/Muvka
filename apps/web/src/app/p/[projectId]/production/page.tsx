@@ -70,6 +70,7 @@ import { mergeCameraDirectives } from "@/lib/server/promptBlockingProjection";
 import { downloadableTrackIds } from "@/lib/server/trackArchiveSelection";
 import type { PromptDependencyManifest } from "@markartland/shared";
 import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
+import { isActiveGenerationState } from "@markartland/shared/enums";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Download, Loader2, X } from "lucide-react";
@@ -87,10 +88,6 @@ interface PreviewItem {
   ratio?: string;
   title?: string;
   prompt?: string;
-}
-
-function isActiveGenerationState(state: string): boolean {
-  return state === "queued" || state === "generating";
 }
 
 function isStoryboardImageTaskActive(tasks: TaskLike[], storyboardId: string): boolean {
@@ -1756,9 +1753,8 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   }
 
   const taskRows = tasks.data?.tasks ?? [];
-  const busy = (state: string) => state === "queued" || state === "generating";
   const trackBusy = (tr: Track) =>
-    busy(tr.state) ||
+    isActiveGenerationState(tr.state) ||
     isVideoPromptTaskActive(taskRows, tr.id) ||
     isVideoTaskActive(taskRows, tr.id);
   const promptUngenerated = tracks.filter((tr) => !tr.prompt && !trackBusy(tr)).map((tr) => tr.id);

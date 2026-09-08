@@ -1,4 +1,5 @@
-import { tasks } from "@markartland/db";
+import { assets, eq, projects, tasks, users } from "@markartland/db";
+import { now } from "@markartland/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { serverContext } from "./context.js";
 
@@ -60,6 +61,54 @@ describe("serverContext startup", () => {
     expect(task.id).toMatch(/^tsk_/);
     expect(task.state).toBe("pending");
     ctx.taskCenter.cancel(task.id);
+  });
+
+  it("routes task terminal effects through the server context change hook", () => {
+    const ctx = serverContext();
+    const timestamp = now();
+    ctx.db
+      .insert(users)
+      .values({
+        id: "usr_terminal",
+        name: "Terminal Owner",
+        passwordHash: "hash",
+        locale: "en",
+        createdAt: timestamp,
+      })
+      .run();
+    ctx.db
+      .insert(projects)
+      .values({
+        id: "prj_terminal",
+        userId: "usr_terminal",
+        name: "Terminal Project",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+    ctx.db
+      .insert(assets)
+      .values({
+        id: "ast_terminal",
+        projectId: "prj_terminal",
+        type: "character",
+        name: "Hero",
+        generationState: "queued",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+
+    const task = ctx.taskCenter.create({
+      projectId: "prj_terminal",
+      type: "asset_image_generation",
+      relatedObject: { kind: "asset", id: "ast_terminal" },
+    });
+    ctx.taskCenter.cancel(task.id);
+
+    expect(
+      ctx.db.select().from(assets).where(eq(assets.id, "ast_terminal")).get()?.generationState,
+    ).toBe("idle");
   });
 
   it("系统启动后 health loop 已启动（schedulerPolicy 不抛错）", () => {

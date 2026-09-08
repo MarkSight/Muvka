@@ -24,6 +24,7 @@ import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { TrackAspectSource } from "@/lib/server/trackAspect";
 import { useChat } from "@ai-sdk/react";
+import { isActiveGenerationState } from "@markartland/shared/enums";
 import { DEFAULT_VIDEO_RATIO, assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DefaultChatTransport } from "ai";
@@ -309,10 +310,6 @@ interface CandidateRow {
 interface TrackStoryboardLink {
   videoTrackId: string;
   storyboardId: string;
-}
-
-function isActiveGenerationState(state: string | null | undefined): boolean {
-  return state === "queued" || state === "generating";
 }
 
 function nodeTaskTarget(node: CanvasNode): { type: string; kind: string; id: string } {
