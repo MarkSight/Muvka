@@ -162,6 +162,11 @@ export default function NovelPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>("setup");
+  const userTabRef = useRef(false);
+  const handleTabChange = (next: Tab) => {
+    userTabRef.current = true;
+    setTab(next);
+  };
   const [sourceFocus, setSourceFocus] = useState<SourceFocus | null>(null);
   const invalidate = (key: string) => queryClient.invalidateQueries({ queryKey: [key, projectId] });
 
@@ -208,13 +213,13 @@ export default function NovelPage() {
   const canWrite = novel?.mode === "authored" || hasBible;
   const taskRows = tasks.data?.tasks ?? [];
 
-  // Land on the most useful sheet once the data is known.
+  // Land on the most useful sheet once the data is known,
+  // but never override a tab the user manually selected.
   useEffect(() => {
-    if (!novels.data) return;
+    if (!novels.data || userTabRef.current) return;
     if (!hasNovel) setTab("setup");
     else if (novel?.mode === "authored" && !hasChapters) setTab("bible");
     else setTab("chapters");
-    // Only re-evaluate when the high-level shape changes.
   }, [novels.data, hasNovel, hasChapters, novel?.mode]);
 
   const tabs: { id: Tab; label: string }[] = [
@@ -234,7 +239,7 @@ export default function NovelPage() {
             key={tb.id}
             type="button"
             className={`tab ${tab === tb.id ? "tab-active" : ""}`}
-            onClick={() => setTab(tb.id)}
+            onClick={() => handleTabChange(tb.id)}
           >
             {tb.label}
           </button>

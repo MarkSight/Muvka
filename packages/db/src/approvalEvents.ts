@@ -61,8 +61,8 @@ export function aggregateApprovalEvents<T extends ApprovalEventForAggregation>(
     }
     if (event.status === "approved") {
       if (event.expiresAt <= options.now) {
-        terminal = "expired";
-        terminalReason = "approval_expired";
+        terminal ??= "expired";
+        terminalReason ??= "approval_expired";
       } else {
         terminal ??= "approved";
         terminalReason ||= "approval_approved";

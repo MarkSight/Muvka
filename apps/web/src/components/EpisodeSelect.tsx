@@ -24,19 +24,32 @@ export function EpisodeSelect({
   onChange,
   className,
   ariaLabel,
+  disabled,
+  loading,
 }: {
   episodes: EpisodeSelectOption[];
   value: string;
   onChange: (episodeId: string) => void;
   className?: string;
   ariaLabel: string;
+  disabled?: boolean;
+  loading?: boolean;
 }) {
+  const cls = `${EPISODE_SELECT_LAYOUT}${className ? ` ${className}` : ""}`;
+  if (episodes.length === 0) {
+    return (
+      <select className={cls} disabled aria-label={ariaLabel}>
+        <option value="">{loading ? "Loading..." : "No episodes"}</option>
+      </select>
+    );
+  }
   return (
     <select
-      className={`${EPISODE_SELECT_LAYOUT}${className ? ` ${className}` : ""}`}
+      className={cls}
       value={value}
       onChange={(event) => onChange(event.target.value)}
       aria-label={ariaLabel}
+      disabled={disabled}
     >
       {episodes.map((episode) => (
         <option key={episode.id} value={episode.id}>

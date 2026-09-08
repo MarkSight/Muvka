@@ -772,7 +772,7 @@ function ChatSession({
               {visibleError.message}
             </div>
           )}
-          {pendingQuestion && !streaming && (
+          {pendingQuestion && (
             <UserQuestionCard
               question={pendingQuestion}
               onAnswer={(answer) => {
@@ -1320,6 +1320,7 @@ function EffortPicker({ value, onChange }: { value: string; onChange: (next: str
 
 function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectId: string }) {
   const { t } = useI18n();
+  const queryClient = useQueryClient();
   const [localStatus, setLocalStatus] = useState<"approved" | "denied" | null>(null);
   const status = localStatus ?? data.status;
   const requested = status === "requested";
@@ -1335,7 +1336,8 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
         json: { decision },
       });
       setLocalStatus(decision);
-      window.setTimeout(() => window.location.reload(), 0);
+      // Refresh project data instead of full page reload.
+      queryClient.invalidateQueries({ queryKey: ["projects", projectId] });
     } finally {
       setSubmitting(false);
     }

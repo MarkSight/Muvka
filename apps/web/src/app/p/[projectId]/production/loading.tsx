@@ -14,7 +14,7 @@ export default function ProductionLoading() {
         <div className="input h-9 min-w-56 max-w-96 flex-1 opacity-60" />
       </div>
       <div className="flex items-center gap-1 border-b border-edge">
-        {[t.shootingPlan, t.assetList, t.storyboardTable, t.videoTracks].map((label, index) => (
+        {[t.assetList, t.storyboardTable, t.videoTracks, t.shootingPlan].map((label, index) => (
           <span key={label} className={`tab ${index === 0 ? "tab-active" : ""}`}>
             {label}
           </span>

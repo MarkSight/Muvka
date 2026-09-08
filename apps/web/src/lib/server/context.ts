@@ -78,7 +78,7 @@ export function serverContext(): ServerContext {
       safeObserver("project-changes", () =>
         publishProjectChanges({
           projectId: event.task.projectId,
-          changes: taskProjectChanges(db, event.task),
+          changes: taskProjectChanges(event.task.projectId),
         }),
       );
     },

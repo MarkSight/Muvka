@@ -372,6 +372,7 @@ const TASK_CAPABILITIES = {
   // opening it requires that real worker evidence, not an availability flip.
   production_operation: {
     type: "production_operation",
+    modelKind: null,
     stage: "production",
     availability: "disabled",
     creatableEntrypoints: [],
