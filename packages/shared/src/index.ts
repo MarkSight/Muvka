@@ -36,3 +36,5 @@ export * from "./workflowObject.js";
 export * from "./workflowEngine.js";
 export * from "./continuity.js";
 export * from "./workflowGuide.js";
+export * from "./operationNode.js";
+export * from "./operationGraph.js";

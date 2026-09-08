@@ -141,11 +141,83 @@ CREATE INDEX IF NOT EXISTS production_budget_events_run_idx
 	    `);
 	  })();
 
-	  // E-04: Add generation_snapshot_ref and remote_job_id columns
-	  // (added after schema initial creation; ignore if already present)
-	  (() => {
-	    try { db.run(`ALTER TABLE video_tracks ADD COLUMN remote_job_id TEXT`); } catch {}
-	    try { db.run(`ALTER TABLE video_tracks ADD COLUMN generation_snapshot_ref TEXT`); } catch {}
-	    try { db.run(`ALTER TABLE video_candidates ADD COLUMN generation_snapshot_ref TEXT`); } catch {}
-	  })();
-	}
+// E-04: Add generation_snapshot_ref and remote_job_id columns
+		  // (added after schema initial creation; ignore if already present)
+		  (() => {
+		    try { db.run(`ALTER TABLE video_tracks ADD COLUMN remote_job_id TEXT`); } catch {}
+		    try { db.run(`ALTER TABLE video_tracks ADD COLUMN generation_snapshot_ref TEXT`); } catch {}
+		    try { db.run(`ALTER TABLE video_candidates ADD COLUMN generation_snapshot_ref TEXT`); } catch {}
+		  })();
+		}
+
+		/**
+		 * Model workflow node architecture storage (ON, added 2026-09-07).
+		 * See docs/designs/2026-09-07-模型工作流节点架构设计.md and packages/db/src/schema.ts.
+		 * Every statement is idempotent so startup can converge databases created before this feature.
+		 */
+		export function ensureOperationNodeSchema(db: MarkArtLandDb): void {
+		  db.$client.transaction(() => {
+		    db.$client.exec(`
+		      CREATE TABLE IF NOT EXISTS workflow_definitions (
+		        id TEXT PRIMARY KEY NOT NULL,
+		        project_id TEXT NOT NULL REFERENCES projects(id),
+		        label TEXT NOT NULL DEFAULT '',
+		        description TEXT NOT NULL DEFAULT '',
+		        revision INTEGER NOT NULL DEFAULT 0,
+		        state TEXT NOT NULL DEFAULT 'draft',
+		        default_binding TEXT,
+		        budget TEXT NOT NULL DEFAULT '{}',
+		        created_at INTEGER NOT NULL,
+		        updated_at INTEGER NOT NULL
+		      );
+		      CREATE INDEX IF NOT EXISTS workflow_definitions_project_idx
+		        ON workflow_definitions(project_id);
+
+		      CREATE TABLE IF NOT EXISTS operation_node_revisions (
+		        id TEXT PRIMARY KEY NOT NULL,
+		        operation_id TEXT NOT NULL,
+		        workflow_id TEXT NOT NULL REFERENCES workflow_definitions(id),
+		        project_id TEXT NOT NULL REFERENCES projects(id),
+		        revision INTEGER NOT NULL,
+		        category TEXT NOT NULL,
+		        kind TEXT,
+		        label TEXT NOT NULL DEFAULT '',
+		        description TEXT NOT NULL DEFAULT '',
+		        ports TEXT NOT NULL DEFAULT '[]',
+		        max_attempts INTEGER NOT NULL DEFAULT 3,
+		        when_condition TEXT,
+		        state TEXT NOT NULL DEFAULT 'draft',
+		        binding_snapshot TEXT,
+		        prompt_revision_id TEXT,
+		        created_at INTEGER NOT NULL
+		      );
+		      CREATE UNIQUE INDEX IF NOT EXISTS op_node_revisions_workflow_op_rev_unique
+		        ON operation_node_revisions(workflow_id, operation_id, revision);
+		      CREATE INDEX IF NOT EXISTS op_node_revisions_project_idx
+		        ON operation_node_revisions(project_id);
+		      CREATE INDEX IF NOT EXISTS op_node_revisions_workflow_idx
+		        ON operation_node_revisions(workflow_id);
+
+		      CREATE TABLE IF NOT EXISTS operation_edges (
+		        id TEXT PRIMARY KEY NOT NULL,
+		        workflow_id TEXT NOT NULL REFERENCES workflow_definitions(id),
+		        project_id TEXT NOT NULL REFERENCES projects(id),
+		        type TEXT NOT NULL,
+		        source_node_id TEXT NOT NULL,
+		        source_port_id TEXT,
+		        target_node_id TEXT NOT NULL,
+		        target_port_id TEXT,
+		        condition TEXT,
+		        ordinal INTEGER NOT NULL DEFAULT 0,
+		        revision INTEGER NOT NULL DEFAULT 1,
+		        created_at INTEGER NOT NULL
+		      );
+		      CREATE INDEX IF NOT EXISTS operation_edges_project_idx
+		        ON operation_edges(project_id);
+		      CREATE INDEX IF NOT EXISTS operation_edges_source_idx
+		        ON operation_edges(source_node_id);
+		      CREATE INDEX IF NOT EXISTS operation_edges_target_idx
+		        ON operation_edges(target_node_id);
+		    `);
+		  })();
+		}

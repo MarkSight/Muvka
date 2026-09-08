@@ -1724,3 +1724,117 @@ export const productionBudgetEvents = sqliteTable(
   },
   (t) => [index("production_budget_events_run_idx").on(t.runId)],
 );
+
+// ---------------------------------------------------------------------------
+// Model workflow node architecture tables (ON) — added 2026-09-07.
+// These store the workflow / operation node definitions that the production
+// run system (production_runs / production_operations) executes.
+// Ownership: E commands (operationCommands.ts). See doc:
+// docs/designs/2026-09-07-模型工作流节点架构设计.md
+// ---------------------------------------------------------------------------
+
+/** A workflow definition container. */
+export const workflowDefinitions = sqliteTable(
+  "workflow_definitions",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id),
+    label: text("label").notNull().default(""),
+    description: text("description").notNull().default(""),
+    /** Current revision number — incremented on each save. */
+    revision: integer("revision").notNull().default(0),
+    /** draft | valid | stale | archived */
+    state: text("state").notNull().default("draft"),
+    /** Default binding fallback for child operations (JSON). */
+    defaultBinding: text("default_binding", { mode: "json" })
+      .$type<Record<string, unknown> | null>()
+      .default(null),
+    /** Budget: { hardCapMinor, currency } */
+    budget: text("budget", { mode: "json" })
+      .$type<Record<string, unknown>>()
+      .default({}),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("workflow_definitions_project_idx").on(t.projectId)],
+);
+
+/** A revision snapshot of an operation node definition. */
+export const operationNodeRevisions = sqliteTable(
+  "operation_node_revisions",
+  {
+    id: text("id").primaryKey(),
+    /** The logical operation node id (stable across revisions). */
+    operationId: text("operation_id").notNull(),
+    workflowId: text("workflow_id")
+      .notNull()
+      .references(() => workflowDefinitions.id),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id),
+    revision: integer("revision").notNull(),
+    category: text("category").notNull(),
+    kind: text("kind"),
+    label: text("label").notNull().default(""),
+    description: text("description").notNull().default(""),
+    /** Ports JSON array: [{ portId, direction, mediaType, cardinality, required }] */
+    ports: text("ports", { mode: "json" }).notNull().$type<unknown[]>().default([]),
+    /** Max attempts before node is exhausted. */
+    maxAttempts: integer("max_attempts").notNull().default(3),
+    /** When condition for conditional activation (JSON). */
+    when: text("when_condition", { mode: "json" })
+      .$type<Record<string, unknown> | null>()
+      .default(null),
+    state: text("state").notNull().default("draft"),
+    /** Snapshot of the execution binding at revision time (JSON). */
+    bindingSnapshot: text("binding_snapshot", { mode: "json" })
+      .$type<Record<string, unknown> | null>()
+      .default(null),
+    /** Snapshot of the prompt revision id. */
+    promptRevisionId: text("prompt_revision_id"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("op_node_revisions_workflow_op_rev_unique").on(
+      t.workflowId,
+      t.operationId,
+      t.revision,
+    ),
+    index("op_node_revisions_project_idx").on(t.projectId),
+    index("op_node_revisions_workflow_idx").on(t.workflowId),
+  ],
+);
+
+/** Edges between nodes in a workflow definition. */
+export const operationEdges = sqliteTable(
+  "operation_edges",
+  {
+    id: text("id").primaryKey(),
+    workflowId: text("workflow_id")
+      .notNull()
+      .references(() => workflowDefinitions.id),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id),
+    /** contains | data | depends_on | review_required | reference | layout */
+    type: text("type").notNull(),
+    sourceNodeId: text("source_node_id").notNull(),
+    sourcePortId: text("source_port_id"),
+    targetNodeId: text("target_node_id").notNull(),
+    targetPortId: text("target_port_id"),
+    /** Optional condition JSON. */
+    condition: text("condition", { mode: "json" })
+      .$type<Record<string, unknown> | null>()
+      .default(null),
+    ordinal: integer("ordinal").notNull().default(0),
+    revision: integer("revision").notNull().default(1),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    index("operation_edges_project_idx").on(t.projectId),
+    index("operation_edges_source_idx").on(t.sourceNodeId),
+    index("operation_edges_target_idx").on(t.targetNodeId),
+  ],
+);

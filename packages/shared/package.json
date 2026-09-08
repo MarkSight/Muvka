@@ -29,6 +29,22 @@
     "./workflowObject": {
       "types": "./dist/workflowObject.d.ts",
       "default": "./dist/workflowObject.js"
+    },
+    "./operationNode": {
+      "types": "./dist/operationNode.d.ts",
+      "default": "./dist/operationNode.js"
+    },
+    "./creativePlan": {
+      "types": "./dist/creativePlan.d.ts",
+      "default": "./dist/creativePlan.js"
+    },
+    "./productionMedia": {
+      "types": "./dist/productionMedia.d.ts",
+      "default": "./dist/productionMedia.js"
+    },
+    "./operationGraph": {
+      "types": "./dist/operationGraph.d.ts",
+      "default": "./dist/operationGraph.js"
     }
   },
   "scripts": {

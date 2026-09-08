@@ -485,18 +485,33 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     writeExceptions: [purgeException],
     temporaryDirectWriters: [],
   },
-  {
-    // Append-only budget vouchers; corrections reference their original.
-    aggregate: "production_budget",
-    tables: ["productionBudgetEvents"],
-    commandOwner: "apps/web/src/lib/server/dataObjects/productionRunCommands.ts",
-    queryOwner: "apps/web/src/lib/server/dataObjects/productionRunCommands.ts",
-    adapters: [],
-    writePolicy: "append_only",
-    writeExceptions: [purgeException],
-    temporaryDirectWriters: [],
-  },
-] as const;
+{
+	    // Append-only budget vouchers; corrections reference their original.
+	    aggregate: "production_budget",
+	    tables: ["productionBudgetEvents"],
+	    commandOwner: "apps/web/src/lib/server/dataObjects/productionRunCommands.ts",
+	    queryOwner: "apps/web/src/lib/server/dataObjects/productionRunCommands.ts",
+	    adapters: [],
+	    writePolicy: "append_only",
+	    writeExceptions: [purgeException],
+	    temporaryDirectWriters: [],
+	  },
+	  {
+	    // Model workflow definitions and operation node revisions (ON).
+	    aggregate: "workflow_definitions",
+	    tables: ["workflowDefinitions", "operationNodeRevisions", "operationEdges"],
+	    commandOwner:
+	      "apps/web/src/lib/server/dataObjects/operationCommands.ts",
+	    queryOwner:
+	      "apps/web/src/lib/server/operationReadModel.ts",
+	    adapters: [
+	      "apps/web/src/app/api/projects/[projectId]/workflows",
+	    ],
+	    writePolicy: "owner_only",
+	    writeExceptions: [purgeException],
+	    temporaryDirectWriters: [],
+	  },
+	] as const;
 
 export const ownershipByTable = new Map<string, DataObjectOwnership>();
 
