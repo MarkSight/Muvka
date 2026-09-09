@@ -52,7 +52,7 @@ describe("game promo production skill semantics (K-02)", () => {
       // Distinct hook durations.
       expect(cinematic.instructions).toContain("3 seconds");
       expect(mechanic.instructions).toContain("3 seconds");
-      expect(spotlight.instructions).toContain("3 seconds");
+      expect(spotlight.instructions).toContain("0–3 second");
       expect(worldbuild.instructions).toContain("3-second");
       expect(versus.instructions).toContain("3 seconds");
       expect(cardReveal.instructions).toContain("3 seconds");

@@ -360,14 +360,14 @@ describe("FileSkillSource", () => {
         "production-skills",
       ]),
     );
-    // 当前已跟踪库总数；新增或删除库内容时应同时更新此契约和脚本契约。
-    // 模型索引仍是 43：导入组与场景工作流组全部索引隔离（后者靠
-    // disable-model-invocation），冻结提示词与前缀缓存逐字节不变。
+    // 当前已跟踪库总数；新增或删除库内容时应同时更新此契约和模型契约。
+    // 模型索引是 27：导入组与场景工作流组全部索引隔离
+    // （前者靠 production_v1 source-only 标记，后者靠 disable-model-invocation）。
     expect(names).toHaveLength(221);
     expect(new Set(names).size).toBe(221);
-    const modelIndexBeforePromoSkills = 43;
-    expect(source.index()).toHaveLength(modelIndexBeforePromoSkills);
-    expect(source.index().length).toBe(modelIndexBeforePromoSkills);
+    const modelIndexCount = 27;
+    expect(source.index()).toHaveLength(modelIndexCount);
+    expect(source.index().length).toBe(modelIndexCount);
     expect(source.diagnostics().filter((diagnostic) => diagnostic.severity === "error")).toEqual(
       [],
     );

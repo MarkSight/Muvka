@@ -148,10 +148,19 @@ export function prepareMaterial(
     );
   }
 
-  // Validate manifest
-  // An empty manifest is a valid zero-image-model/T2V path.  The caller may
-  // intentionally provide no fixed material when the selected generation
-  // mode does not need identity, style, or scene media.
+  // Validate manifest — the manifest must carry at least one material entry
+  // (see the documented validation rules above). An empty manifest means the
+  // planner resolved nothing; that is an input error, not a zero-media path.
+  if (manifest.materials.length === 0) {
+    return productionError(
+      "invalid_input",
+      "material manifest must contain at least one material entry",
+      {
+        recoverable: false,
+        details: { manifestId: manifest.manifestId },
+      },
+    );
+  }
 
   // Validate materials against plan anchors
   // Planner summaries use asset IDs while manifests produced from the plan

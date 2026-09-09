@@ -43,6 +43,9 @@ function classifyVariant(variant: string | undefined): VariantType | null {
   for (const [pattern, vtype] of Object.entries(VARIANT_TYPE_PATTERNS)) {
     if (key === pattern || key.startsWith(pattern)) return vtype;
   }
+  // K-03: numbered hook variants (hook_0, hook_1, …) fall back to the
+  // generic hook type; only non-hook names stay unclassified and rejected.
+  if (key.startsWith("hook")) return "hook";
   return null;
 }
 

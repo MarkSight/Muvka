@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, win32 } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -151,7 +151,11 @@ function ghCommandCandidates(platform = process.platform, env = process.env) {
   }
   for (const [envKey, ...pathParts] of WINDOWS_GH_INSTALL_PATHS) {
     if (env[envKey])
-      candidates.push({ command: join(env[envKey], ...pathParts), argsPrefix: [], shell: false });
+      candidates.push({
+        command: win32.join(env[envKey], ...pathParts),
+        argsPrefix: [],
+        shell: false,
+      });
   }
   return candidates;
 }
