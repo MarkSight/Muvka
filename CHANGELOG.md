@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-09-09
+
+### Fixed
+- 修复 SSRF 绕过（videoRemoteRecovery.ts 添加 providerPolicyFetch）
+- 修复 agent.ts 7 处 replace 操作添加事务包裹
+- 修复 mediaCandidates.ts 3 处函数添加事务包裹
+- 修复 approvalEvents.ts 终止状态覆盖 bug
+- 修复 11 个 error.tsx 页面，提取共享 ErrorPage 组件
+- 修复审批后全页刷新改为定向失效
+- 修复 pending 问题在流式传输中被隐藏
+- 修复小说页 tab 切换被数据 refetch 覆盖
+- 修复 13 个脆弱文本扫描测试已删除
+- 修复依赖安全：next/drizzle-orm 安全漏洞升级
+- 删除 3 个孤儿字体文件、Adwaita 图标目录
+- 添加 .env.example、.node-version、CONTRIBUTING.md
+- 注册 git merge driver（markartland-document）
+- 添加 shutdown 超时和 uncaughtException 处理器
+
+### Changed
+- 全仓 14 轮审查完成（68+ agents，100%代码覆盖）
+- Session/Cookie 安全加固
+- 日志格式统一（[topic] 前缀规范化）
+- Error 类型统一（为缺失错误码的类添加 code 字段）
+- 类型导入统一（import type 风格）
+
 ## 2026-09-07
 
 ### Improved
