@@ -16,7 +16,8 @@
     "normalize-line-endings": "node scripts/repository-policy.mjs --fix",
     "validate": "pnpm normalize-line-endings && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "lint": "biome check .",
-    "lint:fix": "biome check --write ."
+    "lint:fix": "biome check --write .",
+    "postinstall": "git config merge.markartland-document.driver 'node scripts/document-merge-driver.mjs %O %A %B %P'"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

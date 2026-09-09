@@ -91,7 +91,7 @@ export function createAgentDocStreamBridge(
           return created;
         }
       } catch (err) {
-        console.error("agentDocStreamBridge onEpisodeNeeded failed:", err);
+        console.error("[agent-doc-stream] agentDocStreamBridge onEpisodeNeeded failed:", err);
       }
     }
 
@@ -121,7 +121,7 @@ export function createAgentDocStreamBridge(
         registry.begin(ctx.projectId, key);
         published.set(key, 0);
       } catch (err) {
-        console.error("agent doc stream bridge skill start failed:", err);
+        console.error("[agent-doc-stream] agent doc stream bridge skill start failed:", err);
       }
     },
 
@@ -145,7 +145,7 @@ export function createAgentDocStreamBridge(
         }
         for (const [key, content] of latest) publish(key, content);
       } catch (err) {
-        console.error("agent doc stream bridge feed failed:", err);
+        console.error("[agent-doc-stream] agent doc stream bridge feed failed:", err);
       }
     },
 
@@ -162,7 +162,7 @@ export function createAgentDocStreamBridge(
         publish(write.key, write.content);
         toolCalls.set(call.id, write.key);
       } catch (err) {
-        console.error("agent doc stream bridge tool_call failed:", err);
+        console.error("[agent-doc-stream] agent doc stream bridge tool_call failed:", err);
       }
     },
 
@@ -175,7 +175,7 @@ export function createAgentDocStreamBridge(
         if (error) registry.fail(ctx.projectId, key, error);
         else registry.finish(ctx.projectId, key);
       } catch (err) {
-        console.error("agent doc stream bridge tool_result failed:", err);
+        console.error("[agent-doc-stream] agent doc stream bridge tool_result failed:", err);
       }
     },
 

@@ -189,7 +189,7 @@ async function validateApprovalBeforeExecute(
   if (credential.toolArgsHash !== argsHash) {
     return approvalError(APPROVAL_ERROR_CODES.signatureMismatch, tool.name);
   }
-  const expiresAt = Date.parse(credential.expiresAt);
+  const expiresAt = credential.expiresAt;
   const now = (ctx.approval?.now?.() ?? new Date()).getTime();
   if (!Number.isFinite(expiresAt) || expiresAt <= now) {
     return approvalError(APPROVAL_ERROR_CODES.expired, tool.name);

@@ -88,6 +88,8 @@ function throwIfAborted(signal?: AbortSignal): void {
  * cryptic undici "fetch failed". `cause` keeps the original error for logs.
  */
 export class ComfyConnectionError extends Error {
+  readonly code = "comfy_connection_error";
+
   constructor(baseUrl: string, cause: unknown) {
     super(
       `无法连接到生成服务（ComfyUI ${baseUrl}）：请检查服务是否在线、网络/Tailscale 连接是否正常，然后重试。`,

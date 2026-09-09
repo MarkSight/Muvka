@@ -68,6 +68,7 @@ export type VendorSubmissionOutcome =
   | { state: "submission_unknown"; submittedAtMs: number; requestKey?: string };
 
 export class VendorSubmissionUnknownError extends Error {
+  readonly code = "vendor_submission_unknown";
   readonly submittedAtMs: number;
   readonly requestKey?: string;
 

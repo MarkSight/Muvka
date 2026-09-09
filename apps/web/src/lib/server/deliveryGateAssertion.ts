@@ -54,6 +54,8 @@ export interface DeliveryGateAssertionEvaluation {
 }
 
 export class DeliveryGateAssertionError extends Error {
+  readonly code = "delivery_gate_assertion_blocked";
+
   constructor(readonly evaluation: DeliveryGateAssertionEvaluation) {
     super("delivery_gate_assertion_blocked");
     this.name = "DeliveryGateAssertionError";

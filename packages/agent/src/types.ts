@@ -133,7 +133,7 @@ export interface ApprovalSessionEvent {
   turnId: string;
   toolCallId: string;
   toolName: string;
-  expiresAt?: string;
+  expiresAt?: number;
   reason?: string;
 }
 
@@ -151,7 +151,7 @@ export interface ToolApprovalCredential {
   toolCallId: string;
   toolName: string;
   toolArgsHash: string;
-  expiresAt: string;
+  expiresAt: number;
   policyVersion: string;
   signature: string;
 }

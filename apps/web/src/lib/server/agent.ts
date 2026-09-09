@@ -2775,6 +2775,8 @@ export function stateAccess(projectId: string): ProjectStateAccess {
 }
 
 export class AgentSessionNotFoundError extends Error {
+  readonly code = "agent_session_not_found";
+
   constructor() {
     super("agent_session_not_found");
     this.name = "AgentSessionNotFoundError";

@@ -15,7 +15,7 @@ export function sessionCookieOptions() {
     sameSite: "lax" as const,
     path: "/",
     maxAge: SESSION_COOKIE_MAX_AGE_SECONDS,
-    expires: new Date(Date.now() + SESSION_COOKIE_MAX_AGE_SECONDS * 1000),
+    expires: new Date(now() + SESSION_COOKIE_MAX_AGE_SECONDS * 1000),
   };
 }
 

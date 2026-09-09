@@ -37,9 +37,7 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
     : false;
   ensureLegacySchemaCompatibility(db, { repairPromoPurpose: promoApplied });
   ensureSecuritySchema(db);
-  ensureTaskExecutionLeaseSchema(db);
   ensureAgentMemorySchema(db);
-  ensurePerformanceIndexes(db);
   ensureRevisionReviewSchema(db);
   ensureProductionRunSchema(db);
   ensureOperationNodeSchema(db);
@@ -89,18 +87,6 @@ export function ensureSecuritySchema(db: MarkArtLandDb): void {
 }
 
 /**
- * Idempotent creation of performance-oriented composite indexes.
- * Mirrors the index definitions in schema.ts for databases created
- * before those indexes existed.
- */
-export function ensurePerformanceIndexes(db: MarkArtLandDb): void {
-  db.$client.exec(`
-    CREATE INDEX IF NOT EXISTS tasks_state_created_idx ON tasks(state, created_at);
-    CREATE INDEX IF NOT EXISTS candidates_state_recover_idx ON video_candidates(state, recover_after);
-  `);
-}
-
-/**
  * Add the editor/Agent event source anchor columns to databases created before
  * the chapter event contract existed. The additions are nullable or have the
  * contract's safe defaults so existing rows remain pending and reviewable.
@@ -122,28 +108,6 @@ export function ensureChapterEventSourceAnchorSchema(db: MarkArtLandDb): void {
   for (const [column, statement] of columns) {
     if (!columnExists(db, "chapter_events", column)) db.$client.exec(statement);
   }
-}
-
-/**
- * Running task ownership is persisted so a second app process can distinguish
- * an active worker from a crashed one during startup recovery. Keep this
- * idempotent because the repository uses a squashed baseline and existing
- * local databases do not all have the same migration history.
- */
-export function ensureTaskExecutionLeaseSchema(db: MarkArtLandDb): void {
-  const columns = db.$client.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
-  // Some minimal legacy/test databases intentionally omit the task subsystem.
-  // The compatibility hook must not make those otherwise valid migrations fail.
-  if (columns.length === 0) return;
-  if (!columns.some((column) => column.name === "worker_owner")) {
-    db.$client.exec("ALTER TABLE tasks ADD COLUMN worker_owner TEXT");
-  }
-  if (!columns.some((column) => column.name === "worker_heartbeat_at")) {
-    db.$client.exec("ALTER TABLE tasks ADD COLUMN worker_heartbeat_at INTEGER");
-  }
-  db.$client.exec(
-    "CREATE INDEX IF NOT EXISTS tasks_execution_lease_idx ON tasks(state, worker_heartbeat_at)",
-  );
 }
 
 /**

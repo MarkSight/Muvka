@@ -114,7 +114,6 @@ export function allowSnapshotCompilation(
 export function assertUnauthorizedRewrite(allowed: boolean, context: string): void {
   if (!allowed) {
     throw new PromptEntryPolicyError(
-      "unauthorized_rewrite",
       `Unauthorized prompt rewrite attempt: ${context}. Use enqueueObjectPromptGeneration or authorObjectPrompt instead.`,
     );
   }
@@ -125,10 +124,9 @@ export function assertUnauthorizedRewrite(allowed: boolean, context: string): vo
 // ---------------------------------------------------------------------------
 
 export class PromptEntryPolicyError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
+  readonly code = "unauthorized_rewrite";
+
+  constructor(message: string) {
     super(message);
     this.name = "PromptEntryPolicyError";
   }

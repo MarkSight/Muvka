@@ -31,6 +31,8 @@ export interface WorkflowReviewGateEvaluation {
 }
 
 export class WorkflowReviewGateError extends Error {
+  readonly code = "workflow_review_gate_blocked";
+
   constructor(readonly evaluation: WorkflowReviewGateEvaluation) {
     super("workflow_review_gate_blocked");
     this.name = "WorkflowReviewGateError";

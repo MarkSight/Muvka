@@ -1443,10 +1443,10 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
   );
 }
 
-function useApprovalCountdown(expiresAt?: string): number | null {
+function useApprovalCountdown(expiresAt?: number): number | null {
   const [remaining, setRemaining] = useState<number | null>(() => computeRemaining(expiresAt));
   useEffect(() => {
-    if (!expiresAt) return;
+    if (expiresAt == null) return;
     setRemaining(computeRemaining(expiresAt));
     const timer = setInterval(() => {
       const next = computeRemaining(expiresAt);
@@ -1458,11 +1458,9 @@ function useApprovalCountdown(expiresAt?: string): number | null {
   return remaining;
 }
 
-function computeRemaining(expiresAt?: string): number | null {
-  if (!expiresAt) return null;
-  const target = new Date(expiresAt).getTime();
-  if (Number.isNaN(target)) return null;
-  return Math.max(0, Math.floor((target - Date.now()) / 1000));
+function computeRemaining(expiresAt?: number): number | null {
+  if (expiresAt == null) return null;
+  return Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
 }
 
 function formatCountdown(seconds: number | null): string {

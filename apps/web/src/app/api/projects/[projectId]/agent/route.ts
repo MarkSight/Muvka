@@ -117,7 +117,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     auditOwner.closeTrace(auditTrace, { status: "completed" });
     return NextResponse.json({ reply });
   } catch (err) {
-    console.error("agent turn failed:", err);
+    console.error("[agent-turn] agent turn failed:", err);
     const message = normalizeSdkErrorCode(err, false);
     auditTurn.finalizeStreamedText();
     auditOwner.closeTrace(auditTrace, { status: "failed", error: message });

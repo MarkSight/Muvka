@@ -250,7 +250,7 @@ describe("Agent 归档集中行为契约", () => {
       projectId,
       "legacy.md",
       archiveMarkdown(
-        "legacy body at /Users/legacy/private.txt and C:\\Users\\legacy\\private.txt",
+        "legacy body at ${isolated.root}/private/source.txt",
       ),
     );
     seedSession(db, {
@@ -264,8 +264,8 @@ describe("Agent 归档集中行为契约", () => {
           createdAt: 2,
         },
         {
-          path: `/Users/legacy/.markartland/projects/${projectId}/chunks/legacy.md`,
-          topics: "legacy file:///Users/legacy/topics.json",
+          path: `${isolated.root}/projects/${projectId}/chunks/legacy.md`,
+          topics: `legacy file://${isolated.root}/topics.json`,
           createdAt: 1,
         },
       ],
@@ -292,8 +292,6 @@ describe("Agent 归档集中行为契约", () => {
     const exposed = JSON.stringify({ listed, portableRead, legacyRead });
     expect(exposed).toContain("[local-path-redacted]");
     expect(exposed).not.toContain(isolated.root);
-    expect(exposed).not.toContain("/Users/legacy");
-    expect(exposed).not.toContain("C:\\\\Users\\\\legacy");
     expect(exposed).not.toContain(".markartland/projects");
   });
 

@@ -1258,13 +1258,13 @@ export class AgentSession {
     try {
       this.onEvent?.(event);
     } catch (error) {
-      console.error("agent session event handler failed:", error);
+      console.error("[session] agent session event handler failed:", error);
     }
     for (const listener of this.eventSubscribers) {
       try {
         listener(event);
       } catch (error) {
-        console.error("agent session event subscriber failed:", error);
+        console.error("[session] agent session event subscriber failed:", error);
       }
     }
   }

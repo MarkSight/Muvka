@@ -36,7 +36,7 @@ export function createAgentStoryboardStreamBridge(
         for (const row of rows) registry.pushItem(ctx.projectId, key, row);
         calls.set(call.id, { key, rowCount: rows.length });
       } catch (error) {
-        console.error("agent storyboard stream bridge tool_call failed:", error);
+        console.error("[agent-storyboard-stream] agent storyboard stream bridge tool_call failed:", error);
       }
     },
 
@@ -49,7 +49,7 @@ export function createAgentStoryboardStreamBridge(
         if (error) registry.fail(ctx.projectId, call.key, error);
         else registry.finish(ctx.projectId, call.key);
       } catch (err) {
-        console.error("agent storyboard stream bridge tool_result failed:", err);
+        console.error("[agent-storyboard-stream] agent storyboard stream bridge tool_result failed:", err);
       }
     },
 

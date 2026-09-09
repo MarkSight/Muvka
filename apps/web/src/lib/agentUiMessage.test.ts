@@ -16,7 +16,7 @@ const approval = {
   projectId: "project-1",
   sessionId: "session-1",
   turnId: "turn-1",
-  expiresAt: "2026-07-05T10:00:00.000Z",
+  expiresAt: 1783245600000,
 };
 
 describe("agent approval UI message contract", () => {

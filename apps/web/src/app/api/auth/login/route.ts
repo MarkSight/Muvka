@@ -59,7 +59,7 @@ export async function POST(req: Request) {
       });
       return NextResponse.json({ error: "registration_closed" }, { status: 403 });
     }
-    console.error("login failed:", err);
+    console.error("[login] login failed:", err);
     return NextResponse.json({ error: "server_error" }, { status: 500 });
   }
 }

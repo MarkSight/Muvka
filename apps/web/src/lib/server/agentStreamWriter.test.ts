@@ -29,9 +29,9 @@ const approvalEvent: SessionEvent = {
     turnId: "turn-1",
     toolCallId: "call-1",
     toolName: "write_project_state",
-    expiresAt: "2026-07-05T10:00:00.000Z",
-  },
-};
+expiresAt: 1783245600000,
+	  },
+	};
 
 describe("agent stream writer approval events", () => {
   it("streams approval events as typed data parts", () => {
@@ -55,7 +55,7 @@ describe("agent stream writer approval events", () => {
           turnId: "turn-1",
           toolCallId: "call-1",
           toolName: "write_project_state",
-          expiresAt: "2026-07-05T10:00:00.000Z",
+          expiresAt: 1783245600000,
         },
       },
     ]);
@@ -414,10 +414,10 @@ describe("agent stream writer POST/GET same-event contract", () => {
         turnId: "turn-1",
         toolCallId: "call-1",
         toolName: "write_project_state",
-        expiresAt: "2026-07-05T10:00:00.000Z",
-      },
-    },
-    { type: "assistant_text", text: "final text" },
+expiresAt: 1783245600000,
+	      },
+	    },
+	    { type: "assistant_text", text: "final text" },
     { type: "compressed", chunkPath: "chunk-1.jsonl", topics: "topic-a" },
     { type: "prewarmed" },
   ];

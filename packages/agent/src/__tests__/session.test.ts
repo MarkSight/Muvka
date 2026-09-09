@@ -489,7 +489,7 @@ describe("AgentSession", () => {
         turnId: input.turnId,
         toolCallId: input.toolCallId,
         toolName: input.toolName,
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        expiresAt: Date.now() + 60_000,
         reason: "dangerous_tool_requires_user_approval",
       }),
     };
@@ -539,7 +539,7 @@ describe("AgentSession", () => {
         toolCallId: "approval-call-1",
         toolName: "write_project_state",
         toolArgsHash: toolApprovalArgsHash(args),
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        expiresAt: Date.now() + 60_000,
         policyVersion: "security-dangerous-v1",
       },
       secret,

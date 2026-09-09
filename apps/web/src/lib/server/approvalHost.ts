@@ -152,7 +152,7 @@ export function decideApproval(
         toolCallId: requested.toolCallId,
         toolName: requested.toolName,
         toolArgsHash: requested.toolArgsHash,
-        expiresAt: new Date(requested.expiresAt).toISOString(),
+        expiresAt: requested.expiresAt,
         policyVersion: requested.policyVersion,
       },
       getApprovalSigningSecret(),
@@ -201,7 +201,7 @@ function appendTerminalEvent(
       toolCallId: requested.toolCallId,
       toolName: requested.toolName,
       toolArgsHash: requested.toolArgsHash,
-      expiresAt: new Date(requested.expiresAt).toISOString(),
+      expiresAt: requested.expiresAt,
       policyVersion: requested.policyVersion,
     },
     getApprovalSigningSecret(),
@@ -243,7 +243,7 @@ function approvalEvent(row: typeof approvalEvents.$inferSelect): ApprovalSession
     turnId: row.turnId,
     toolCallId: row.toolCallId,
     toolName: row.toolName,
-    expiresAt: new Date(row.expiresAt).toISOString(),
+    expiresAt: row.expiresAt,
     reason: row.reason ?? undefined,
   };
 }

@@ -717,7 +717,7 @@ describe("Agent memory 集中行为契约", () => {
                 turnId: "turn_approval",
                 toolCallId: "call_approval",
                 toolName: "write_project_state",
-                expiresAt: "2026-08-13T00:00:00.000Z",
+                expiresAt: 1786579200000,
               },
             },
           ],

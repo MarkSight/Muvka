@@ -15,11 +15,10 @@ type PromptLike = {
 };
 
 export class FlowGuardPromptPrerequisiteError extends Error {
-  constructor(
-    readonly code: string,
-    readonly reasons: string[],
-  ) {
-    super(`${code}: ${reasons.join("; ")}`);
+  readonly code = "flowguard_missing_prompt_dependency";
+
+  constructor(readonly reasons: string[]) {
+    super(`flowguard_missing_prompt_dependency: ${reasons.join("; ")}`);
     this.name = "FlowGuardPromptPrerequisiteError";
   }
 }
@@ -193,7 +192,7 @@ export function assertPromptPrerequisites(resolved: PromptLike): void {
     requireNode(nodeIds, "target_profile", reasons);
   }
   if (reasons.length > 0) {
-    throw new FlowGuardPromptPrerequisiteError("flowguard_missing_prompt_dependency", reasons);
+    throw new FlowGuardPromptPrerequisiteError(reasons);
   }
 }
 

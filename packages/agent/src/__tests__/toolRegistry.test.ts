@@ -81,7 +81,7 @@ function approvalCredential(
       toolCallId: "call-1",
       toolName: "approved_write",
       toolArgsHash: toolApprovalArgsHash(APPROVAL_ARGS),
-      expiresAt: "2026-07-05T00:05:00.000Z",
+      expiresAt: 1783209900000,
       policyVersion: "approval-policy-v1",
       ...overrides,
     },
@@ -531,7 +531,7 @@ describe("ToolRegistry catalog", () => {
   it("rejects expired approval credentials before executing", async () => {
     for (const credential of [
       approvalCredential({ status: "expired" }),
-      approvalCredential({ expiresAt: "2026-07-04T23:59:59.000Z" }),
+      approvalCredential({ expiresAt: 1783209599000 }),
     ]) {
       const calls: unknown[] = [];
 

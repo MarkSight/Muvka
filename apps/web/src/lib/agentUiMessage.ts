@@ -19,7 +19,7 @@ export interface AgentApprovalUiData {
   projectId?: string;
   sessionId?: string;
   turnId?: string;
-  expiresAt?: string;
+  expiresAt?: number;
   reason?: string;
 }
 
@@ -53,7 +53,7 @@ export function normalizeAgentApprovalUiData(value: unknown): AgentApprovalUiDat
     ...(typeof item.projectId === "string" ? { projectId: item.projectId } : {}),
     ...(typeof item.sessionId === "string" ? { sessionId: item.sessionId } : {}),
     ...(typeof item.turnId === "string" ? { turnId: item.turnId } : {}),
-    ...(typeof item.expiresAt === "string" ? { expiresAt: item.expiresAt } : {}),
+    ...(typeof item.expiresAt === "number" ? { expiresAt: item.expiresAt } : {}),
     ...(typeof item.reason === "string" ? { reason: item.reason } : {}),
   };
 }

@@ -315,7 +315,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           try {
             saveAgentTranscript(projectId, session.sessionId, snapshot);
           } catch (error) {
-            console.error("agent transcript persistence failed:", error);
+            console.error("[agent-stream] agent transcript persistence failed:", error);
           }
         },
       });
@@ -334,7 +334,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           try {
             return ensureEpisodeSkeleton(projectId, episode);
           } catch (err) {
-            console.error("ensureEpisodeSkeleton failed:", err);
+            console.error("[agent-stream] ensureEpisodeSkeleton failed:", err);
             return null;
           }
         },
@@ -344,7 +344,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           try {
             return resolveEpisodeId(projectId, episode);
           } catch (err) {
-            console.error("resolveEpisodeId failed:", err);
+            console.error("[agent-stream] resolveEpisodeId failed:", err);
             return null;
           }
         },
@@ -361,7 +361,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           try {
             docBridge.feed(assistantText);
           } catch (err) {
-            console.error("agent doc stream bridge failed:", err);
+            console.error("[agent-stream] agent doc stream bridge failed:", err);
           }
         }
         if (event.type === "tool_call") {
