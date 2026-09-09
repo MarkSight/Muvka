@@ -291,7 +291,7 @@ describe("agent session event subscriptions", () => {
       await expect(session.send("hello")).resolves.toBe("done");
       expect(seen).toEqual(["workflow_route", "turn_started", "usage", "assistant_text"]);
       expect(consoleError).toHaveBeenCalledWith(
-        "agent session event handler failed:",
+        "[session] agent session event handler failed:",
         expect.any(Error),
       );
     } finally {
