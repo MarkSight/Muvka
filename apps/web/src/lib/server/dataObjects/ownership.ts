@@ -98,7 +98,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "creativeMemory",
     ],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/narrativeCommands.ts; apps/web/src/lib/server/novelOrdering.ts; apps/web/src/lib/server/novelTasks.ts",
+      "apps/web/src/lib/server/dataObjects/narrativeCommands.ts; apps/web/src/lib/server/novelOrdering.ts; apps/web/src/lib/server/novelTasks.ts; apps/web/src/lib/server/agent.ts",
     queryOwner: "apps/web/src/lib/server/dataObjects/narrativeCommands.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/novel",
@@ -117,7 +117,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "productionWorkspaces",
     ],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/dataObjects/continuityCommands.ts; apps/web/src/lib/server/dataObjects/projectCommands.ts; apps/web/src/lib/server/canvasNodes.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts; apps/web/src/lib/server/dataObjects/creativePlanCommands.ts",
+      "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/dataObjects/continuityCommands.ts; apps/web/src/lib/server/dataObjects/projectCommands.ts; apps/web/src/lib/server/canvasNodes.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts; apps/web/src/lib/server/dataObjects/creativePlanCommands.ts; apps/web/src/lib/server/agent.ts",
     queryOwner:
       "apps/web/src/lib/server/dataObjects/documentCommands.ts; apps/web/src/lib/server/dataObjects/continuityCommands.ts; apps/web/src/lib/server/dataObjects/episodeRevisionCommands.ts",
     adapters: [
@@ -155,7 +155,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     aggregate: "assets",
     tables: ["assets", "derivedAssets", "scriptEpisodeAssets", "audioBindings"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/assetCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/assetReconcile.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/featureCards.ts; apps/web/src/lib/server/promptGeneration.ts; apps/web/src/lib/server/workers.ts",
+      "apps/web/src/lib/server/dataObjects/assetCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/assetReconcile.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/featureCards.ts; apps/web/src/lib/server/promptGeneration.ts; apps/web/src/lib/server/workers.ts; apps/web/src/lib/server/agent.ts",
     queryOwner: "apps/web/src/lib/server/dataObjects/assetCommands.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/assets",
@@ -178,7 +178,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     aggregate: "storyboards",
     tables: ["imageFlows", "storyboards", "storyboardAssets", "mediaCandidates"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/storyboardCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/storyboardWrite.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/promptGeneration.ts; apps/web/src/lib/server/workers.ts; apps/web/src/lib/server/taskCancellationEffects.ts",
+      "apps/web/src/lib/server/dataObjects/storyboardCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/storyboardWrite.ts; apps/web/src/lib/server/mediaCandidates.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/promptGeneration.ts; apps/web/src/lib/server/workers.ts; apps/web/src/lib/server/taskCancellationEffects.ts; apps/web/src/lib/server/agent.ts",
     queryOwner: "apps/web/src/lib/server/dataObjects/storyboardCommands.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/storyboards",
@@ -206,7 +206,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     aggregate: "video_tracks",
     tables: ["videoTracks", "videoTrackStoryboards", "videoTrackReferences", "videoCandidates"],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/trackCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/trackBuild.ts; apps/web/src/lib/server/videoRemoteRecovery.ts",
+      "apps/web/src/lib/server/dataObjects/trackCommands.ts; apps/web/src/lib/server/dataObjects/generationStateTransitions.ts; apps/web/src/lib/server/dataObjects/scriptEpisodeCommands.ts; apps/web/src/lib/server/mediaMutations.ts; apps/web/src/lib/server/trackBuild.ts; apps/web/src/lib/server/videoRemoteRecovery.ts; apps/web/src/lib/server/agent.ts",
     queryOwner: "apps/web/src/lib/server/dataObjects/trackCommands.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/tracks",

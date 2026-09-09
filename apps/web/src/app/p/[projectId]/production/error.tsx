@@ -30,16 +30,14 @@ export default function ErrorPage({
         <p className="mb-6 text-sm text-zinc-400">{t.error_description}</p>
         <div className="flex flex-wrap gap-2">
           <button
+            type="button"
             onClick={() => reset()}
             className="btn inline-flex items-center gap-1.5"
           >
             <RotateCcw className="h-4 w-4" />
             {t.error_retry}
           </button>
-          <Link
-            href="/"
-            className="btn-ghost inline-flex items-center gap-1.5"
-          >
+          <Link href="/" className="btn-ghost inline-flex items-center gap-1.5">
             <Home className="h-4 w-4" />
             {t.error_go_home}
           </Link>

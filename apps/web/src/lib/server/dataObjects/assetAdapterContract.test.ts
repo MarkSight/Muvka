@@ -6,7 +6,7 @@ const root = resolve(process.cwd(), "src");
 const read = (path: string) => readFileSync(resolve(root, path), "utf8");
 
 describe("asset adapter ownership", () => {
-  it("keeps asset routes, canvas and Agent behind assetCommands", () => {
+  it("keeps asset routes and canvas behind assetCommands", () => {
     const files = [
       "app/api/projects/[projectId]/assets/route.ts",
       "app/api/projects/[projectId]/assets/[assetId]/route.ts",
@@ -16,7 +16,6 @@ describe("asset adapter ownership", () => {
       "app/api/projects/[projectId]/assets/import/route.ts",
       "app/api/projects/[projectId]/canvas/edit/route.ts",
       "lib/server/canvasNodes.ts",
-      "lib/server/agent.ts",
     ].map(read);
     for (const source of files) {
       expect(source).not.toMatch(

@@ -811,18 +811,22 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                   .run();
                 tx.delete(storyBible)
                   .where(
-                    and(eq(storyBible.projectId, projectId), inArray(storyBible.novelId, existingIds)),
+                    and(
+                      eq(storyBible.projectId, projectId),
+                      inArray(storyBible.novelId, existingIds),
+                    ),
                   )
                   .run();
                 tx.delete(novelMemory)
                   .where(
-                    and(eq(novelMemory.projectId, projectId), inArray(novelMemory.novelId, existingIds)),
+                    and(
+                      eq(novelMemory.projectId, projectId),
+                      inArray(novelMemory.novelId, existingIds),
+                    ),
                   )
                   .run();
                 tx.delete(novels)
-                  .where(
-                    and(eq(novels.projectId, projectId), inArray(novels.id, existingIds)),
-                  )
+                  .where(and(eq(novels.projectId, projectId), inArray(novels.id, existingIds)))
                   .run();
               }
               const ids: string[] = [];
@@ -867,7 +871,10 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                 }
                 ids.push(id);
               }
-              return projectChangeResult([change("novels", projectId)], { ok: true, novelIds: ids });
+              return projectChangeResult([change("novels", projectId)], {
+                ok: true,
+                novelIds: ids,
+              });
             });
           }
           const ids: string[] = [];
@@ -1180,7 +1187,10 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                   .run();
                 tx.delete(scriptEpisodes)
                   .where(
-                    and(eq(scriptEpisodes.projectId, projectId), inArray(scriptEpisodes.id, existing)),
+                    and(
+                      eq(scriptEpisodes.projectId, projectId),
+                      inArray(scriptEpisodes.id, existing),
+                    ),
                   )
                   .run();
               }
@@ -1435,7 +1445,10 @@ export function stateAccess(projectId: string): ProjectStateAccess {
               if (ids.length > 0) {
                 tx.delete(videoCandidates)
                   .where(
-                    and(eq(videoCandidates.projectId, projectId), inArray(videoCandidates.trackId, ids)),
+                    and(
+                      eq(videoCandidates.projectId, projectId),
+                      inArray(videoCandidates.trackId, ids),
+                    ),
                   )
                   .run();
                 tx.delete(videoTrackStoryboards)
@@ -1470,7 +1483,9 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                     ? tx
                         .select()
                         .from(videoTracks)
-                        .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, track.id)))
+                        .where(
+                          and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, track.id)),
+                        )
                         .get()
                     : undefined;
                 const id = existing?.id ?? newId("trk");
@@ -2005,7 +2020,10 @@ export function stateAccess(projectId: string): ProjectStateAccess {
               if (existing.length > 0) {
                 tx.delete(chapterEvents)
                   .where(
-                    and(eq(chapterEvents.projectId, projectId), inArray(chapterEvents.chapterId, existing)),
+                    and(
+                      eq(chapterEvents.projectId, projectId),
+                      inArray(chapterEvents.chapterId, existing),
+                    ),
                   )
                   .run();
                 tx.delete(chapters)
@@ -2181,7 +2199,10 @@ export function stateAccess(projectId: string): ProjectStateAccess {
               if (existingIds.length > 0) {
                 tx.delete(characterBios)
                   .where(
-                    and(eq(characterBios.projectId, projectId), inArray(characterBios.id, existingIds)),
+                    and(
+                      eq(characterBios.projectId, projectId),
+                      inArray(characterBios.id, existingIds),
+                    ),
                   )
                   .run();
               }
@@ -2302,7 +2323,10 @@ export function stateAccess(projectId: string): ProjectStateAccess {
               if (existingIds.length > 0) {
                 tx.delete(worldbuilding)
                   .where(
-                    and(eq(worldbuilding.projectId, projectId), inArray(worldbuilding.id, existingIds)),
+                    and(
+                      eq(worldbuilding.projectId, projectId),
+                      inArray(worldbuilding.id, existingIds),
+                    ),
                   )
                   .run();
               }
@@ -2324,7 +2348,10 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                         .select()
                         .from(worldbuilding)
                         .where(
-                          and(eq(worldbuilding.projectId, projectId), eq(worldbuilding.title, title)),
+                          and(
+                            eq(worldbuilding.projectId, projectId),
+                            eq(worldbuilding.title, title),
+                          ),
                         )
                         .get();
                 const id = existing?.id ?? (typeof row.id === "string" ? row.id : newId("wld"));

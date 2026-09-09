@@ -16,9 +16,9 @@ import {
 import type { ProviderConfig } from "@markartland/shared";
 import { newId, now } from "@markartland/shared";
 import { desc, inArray, isNotNull } from "drizzle-orm";
-import { providerPolicyFetch } from "./outboundPolicy";
 import { pollComfyJobResult } from "./comfyClient";
 import { transitionTrackGeneration } from "./dataObjects/generationStateTransitions";
+import { providerPolicyFetch } from "./outboundPolicy";
 import {
   resolveOwnerIdForProject,
   resolveProviderConfigForOwner,
