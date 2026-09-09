@@ -117,7 +117,7 @@ function makeDemoPlan(overrides: Record<string, unknown> = {}): any {
         durationMs: 7000,
         description: "Product packshot angle",
         factIds: ["fact_packaging"],
-        metadata: { reveals_back: false },
+        metadata: {},
         anchorIds: ["anchor_product"],
       },
     ],
@@ -125,7 +125,7 @@ function makeDemoPlan(overrides: Record<string, unknown> = {}): any {
       {
         id: "group_cta",
         shotIds: ["shot_cta_1"],
-        mode: "image" as const,
+        mode: "text" as const,
         anchorIds: [],
       },
       {
@@ -209,10 +209,14 @@ describe("analyseProductChangeImpact", () => {
 
   it("rotation reveal requires new shoot", () => {
     const plan = makeDemoPlan();
-    // Override shot_demo_1 to have reveals_back
+    // Override shot_demo_1 to rotate past the front view
     plan.shots = plan.shots.map((shot: any) =>
       shot.id === "shot_demo_1"
-        ? { ...shot, metadata: { ...shot.metadata, reveals_back: true } }
+        ? {
+            ...shot,
+            action: "Rotate the bottle to reveal the back label",
+            cameraIntent: "rotation",
+          }
         : shot,
     );
 
@@ -296,15 +300,15 @@ describe("productPromoChangesModule.validate", () => {
 
   it("rotation reveal in validate produces error", () => {
     const plan = makeDemoPlan();
-    // Add a shot with reveals_back
+    // Add a shot that rotates to the invisible back side
     plan.shots.push({
       id: "shot_reveal",
       sceneId: "scene_demo",
       sequence: 2,
       durationMs: 5000,
-      description: "Rotation revealing back",
+      action: "Rotate the bottle to reveal the back label",
+      cameraIntent: "rotation",
       factIds: ["fact_packaging"],
-      metadata: { reveals_back: true },
       anchorIds: ["anchor_product"],
     });
 

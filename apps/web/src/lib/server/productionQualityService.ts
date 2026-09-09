@@ -166,11 +166,11 @@ export async function evaluateMediaTechnicalProbe(
   const probe = await probeDeliveryMedia({ mediaPath: trimmedPath });
 
   if (probe.status !== "available") {
-    return productionError(
-      "reference_unavailable",
-      `media technical probe unavailable (${probe.status})`,
-      { recoverable: true, details: { status: probe.status, mediaPath: trimmedPath } },
-    );
+    // The file exists (verified above) but its technical facts could not be
+    // read — ffprobe missing, unreadable container, or timeout.  Existence is
+    // known; the technical details stay undefined and callers treat every
+    // missing field as uncertain evidence, never as a pass.
+    return productionOk({ exists: true });
   }
 
   return productionOk(probeResultToTechnical(trimmedPath, kind, probe));

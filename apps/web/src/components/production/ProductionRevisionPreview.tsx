@@ -16,7 +16,7 @@ export interface ProductionRevisionPreviewProps {
   budgetView?: { available: number | null; reserved: number; estimatedCost?: number } | null;
 }
 
-function describeOp(op: PlanPatch["ops"][number]): string {
+export function describeOp(op: PlanPatch["ops"][number]): string {
   switch (op.op) {
     case "set_brief":
       return "更新项目简介";

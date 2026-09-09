@@ -30,6 +30,7 @@ import {
   validateProductionPlanProposal,
 } from "./creativeDocumentTasks";
 import { createOperationContext } from "./dataObjects/contracts";
+import { PLAN_ENVELOPE_FORMAT } from "./dataObjects/creativePlanCommands";
 import { flowGuardRules } from "./flowGuardConfig";
 
 function makeDb() {
@@ -188,7 +189,10 @@ describe("production_v1 semantic plan boundary", () => {
     expect(first.ok).toBe(true);
     const workspace = db.select().from(scriptWorkspaces).get();
     expect(workspace?.kind).toBe("clip_plan");
-    expect(workspace?.content).toBe("");
+    // No Markdown double write: content carries only the stable envelope-format
+    // marker (which keeps version snapshots of prior envelopes working), never
+    // a serialized copy of the plan.
+    expect(workspace?.content).toBe(PLAN_ENVELOPE_FORMAT);
     expect(workspace?.structured).toMatchObject({
       format: "creative_plan_v1",
       plan: { planId: "plan_original_1" },

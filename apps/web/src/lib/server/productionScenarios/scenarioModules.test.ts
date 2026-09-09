@@ -250,6 +250,17 @@ describe("productPromo module (L-01)", () => {
     facts: [
       { id: "pfact_1", value: "316不锈钢内胆", source: "规格书v3", status: "provided_unverified" },
     ],
+    anchors: [
+      {
+        id: "panchor_bottle",
+        kind: "identity",
+        assetId: "ast_bottle",
+        revision: 1,
+        contentHash: "sha256_bottle",
+        immutableParts: ["packaging_structure", "logo"],
+        mutableParts: ["background"],
+      },
+    ],
     shots: [
       {
         id: "pshot_1",
