@@ -10,7 +10,6 @@ import {
   type GenerationSnapshot,
   type MaterialManifest,
   type MaterialRef,
-  type OperationRecord,
   type PlanSlice,
   type ProductionResult,
   type ProductionServices,
@@ -50,6 +49,7 @@ import { resolveOwnerIdForProject, enabledProviderConfigsForOwner } from "./prov
 import { hydrateProviderConfig } from "./secrets";
 import { storeRemoteAsset } from "./storage";
 import { runComfyJob } from "./comfyClient";
+import type { OperationActor, OperationSource } from "./dataObjects/contracts";
 
 /** Runtime-only data carried beside a frozen production snapshot. */
 export interface ProductionExecutionSnapshot {
@@ -151,16 +151,30 @@ function sliceForGroup(plan: CreativePlan, groupId: string): PlanSlice {
   const group = plan.groups.find((candidate) => candidate.id === groupId);
   const shots = plan.shots.filter((shot) => group?.shotIds.includes(shot.id));
   const sceneIds = [...new Set(shots.map((shot) => shot.sceneId))];
-  const sceneNotes = plan.story.scenes
-    .filter((scene) => sceneIds.includes(scene.id))
-    .map((scene) => scene.summary)
+  const scenesById = plan.story.scenes.filter((scene) => sceneIds.includes(scene.id));
+  const sceneNotes = scenesById
+    .map((scene) => {
+      if ("summary" in scene) return scene.summary;
+      if ("description" in scene) return scene.description;
+      return "";
+    })
+    .filter(Boolean)
     .join("\n");
+  const factIds = [
+    ...new Set(
+      scenesById.flatMap((scene) =>
+        "factIds" in scene && Array.isArray((scene as Record<string, unknown>).factIds)
+          ? ((scene as Record<string, unknown>).factIds as string[])
+          : [],
+      ),
+    ),
+  ];
   return {
-    goal: [plan.brief.goal, ...shots.map((shot) => shot.objective)].filter(Boolean).join("\n"),
+    goal: [plan.brief.goal, ...shots.map((shot) => shot.goal)].filter(Boolean).join("\n"),
     shotIds: shots.map((shot) => shot.id),
     groupIds: [groupId],
     anchorIds: group?.anchorIds ?? [],
-    factIds: [...new Set(shots.flatMap((shot) => shot.factIds ?? []))],
+    factIds,
     contextNotes: sceneNotes,
   };
 }
@@ -310,8 +324,8 @@ export function createProductionWorkerServices(db: MarkArtLandDb, projectId: str
     commitPlan: async (input) => {
       const before = readCreativePlanRevision(db, projectId, { planId: input.patch.planId, revision: input.patch.baseRevision });
       if (!before.ok) return productionError("reference_unavailable", "plan revision for commit is unavailable", { recoverable: false, details: { reason: before.message } });
-      const committed = commitPlanPatch(db, { projectId, actor: input.actor, source: "worker", operationId: `production:${input.patch.patchId}` }, { patch: input.patch, requestId: input.patch.patchId });
-      if (!committed.ok) return productionError(committed.code === "version_conflict" ? "stale_revision" : "invalid_input", committed.message, { recoverable: committed.retryable ?? false, details: committed.details ?? {} });
+      const committed = commitPlanPatch(db, { projectId, actor: input.actor as OperationActor, source: "task" as OperationSource, operationId: `production:${input.patch.patchId}` }, { patch: input.patch, requestId: input.patch.patchId });
+      if (!committed.ok) return productionError(committed.code === "version_conflict" ? "stale_revision" : "invalid_input", committed.message, { recoverable: committed.retryable ?? false, details: (committed.details ?? {}) as Record<string, unknown> });
       return productionOk({ planId: committed.value.plan.planId, revision: committed.value.revision, invalidated: computeInvalidation(before.value.plan, committed.value.plan) });
     },
     prepareMaterials: async (input) => {
@@ -352,14 +366,22 @@ export function createProductionWorkerServices(db: MarkArtLandDb, projectId: str
       if (!snapshot.success) return productionError("invalid_input", "repair planning requires a valid frozen generation snapshot", { recoverable: false, details: {} });
       const planResult = planFor(db, projectId, snapshot.data.planRef);
       if (!planResult.ok) return planResult;
-      return proposeRepair(input.evidences, planResult.value, input.budgetView, input.attempt).then((result) => result.ok ? productionOk({ proposal: result.value }) : result);
+      const proposal = proposeRepair(input.evidences, planResult.value, input.budgetView, input.attempt);
+      return proposal.ok ? productionOk({ proposal: proposal.value }) : proposal;
     },
     renderTimeline: async (input) => {
       const extended = input as RenderInput;
-      const plan = extended.plan ?? planFor(db, projectId, { planId: input.planRef.planId, revision: input.planRef.revision });
-      if (!plan.ok) return plan;
+      let plan: CreativePlan;
+      if (extended.plan) {
+        plan = extended.plan;
+      } else {
+        const result = planFor(db, projectId, { planId: input.planRef.planId, revision: input.planRef.revision });
+        if (!result.ok) return result as ProductionResult<{ artifact: ArtifactRef }>;
+        plan = result.value;
+      }
       if (!extended.plannedTimeline || !extended.mediaSelections) return productionError("reference_unavailable", "compose_timeline requires a frozen planned timeline and media selections", { recoverable: true, details: {} });
-      return renderDelivery(extended.plannedTimeline, extended.mediaSelections, plan.value).then((result) => result.ok ? productionOk({ artifact: result.value }) : result);
+      const rendered = await renderDelivery(extended.plannedTimeline, extended.mediaSelections, plan);
+      return rendered.ok ? productionOk({ artifact: rendered.value }) : rendered;
     },
   };
 }

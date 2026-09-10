@@ -267,8 +267,9 @@ export function createPlanForProject(
       existing.plan.scenario === input.scenario &&
       existing.plan.brief.idea === input.brief.trim() &&
       existing.plan.story !== undefined &&
-      (input.scenario !== "ad_series" ||
-        existing.plan.story.productName === (input.title?.trim() || "未命名产品"));
+      (existing.plan.scenario !== "ad_series" ||
+        "productName" in existing.plan.story &&
+          existing.plan.story.productName === (input.title?.trim() || "未命名产品"));
     if (!same) {
       return domainFailure("version_conflict", "same requestId was already used for another plan");
     }
