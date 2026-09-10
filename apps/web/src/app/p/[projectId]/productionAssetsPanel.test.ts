@@ -69,8 +69,8 @@ describe("episode assets panel operations", () => {
 
     expect(panel).toContain("assetPreviewRatio(asset, ratio)");
     expect(panel).toContain('className="asset-preview-rail');
-    expect(panel).toContain("assetPreviewFrameStyle()");
-    expect(panel).toContain('className="h-full min-h-16 w-full"');
+    expect(panel).toContain("aspectRatio");
+    expect(panel).toContain('className="h-auto w-full"');
     expect(panel).toContain("<AssetCardProcessing");
     expect(processingSource).toContain("t.assetDescriptionLabel");
     expect(processingSource).toContain("t.assetPromptLabel");

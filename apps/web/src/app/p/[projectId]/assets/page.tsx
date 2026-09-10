@@ -1017,8 +1017,8 @@ function AssetCard({
     <div className="panel result-surface result-structured flex min-w-0 items-stretch gap-3 overflow-hidden p-3">
       {media.kind !== "audio" && (
         <div
-          className="asset-preview-rail min-h-16 max-w-[42%] shrink-0 self-stretch overflow-hidden"
-          style={assetPreviewFrameStyle()}
+          className="asset-preview-rail w-[42%] shrink-0 self-start overflow-hidden"
+          style={{ aspectRatio: "16 / 9" }}
         >
           <MediaPreview
             projectId={projectId}
@@ -1027,7 +1027,7 @@ function AssetCard({
             ratio={ratio}
             state={asset.generationState}
             alt={asset.name}
-            className="h-full min-h-16 w-full"
+            className="h-auto w-full"
             onClick={media.src ? () => onOpenPreview() : undefined}
           />
         </div>

@@ -71,17 +71,17 @@ describe("assets media preview consistency", () => {
     expect(modelSource).toContain("[derived.usageScenario, derived.prompt].filter(Boolean).join");
   });
 
-  it("keeps asset card media in a fixed-width left preview rail", () => {
+  it("keeps asset card media in a 16:9 aspect-ratio left preview rail", () => {
     const card = source.slice(
       source.indexOf("function AssetCard"),
       source.indexOf("function StateChip"),
     );
 
-    expect(card).toContain("assetPreviewFrameStyle()");
+    expect(card).toContain("aspectRatio");
     expect(card).toContain('className="asset-preview-rail');
-    expect(card).toContain("min-h-16 max-w-[42%]");
+    expect(card).toContain("w-[42%]");
     expect(card).toContain("items-stretch");
-    expect(card).toContain('className="h-full min-h-16 w-full"');
+    expect(card).toContain('className="h-auto w-full"');
     expect(card.indexOf('className="asset-preview-rail')).toBeLessThan(
       card.indexOf('<div className="min-w-0 flex-1 space-y-2">'),
     );
