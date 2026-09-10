@@ -129,6 +129,7 @@ function ProjectsPage() {
   const [deleteMode, setDeleteMode] = useState<"trash" | "purge">("trash");
   const [selectedMediaKinds, setSelectedMediaKinds] = useState<MediaKind[]>([]);
   const [releasedBytes, setReleasedBytes] = useState<number | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const me = useQuery({
     queryKey: ["me"],
@@ -263,8 +264,14 @@ function ProjectsPage() {
   });
 
   async function logout() {
-    await api("/api/auth/logout", { method: "POST" });
-    router.push("/login");
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+      router.push("/login");
+    } finally {
+      setLoggingOut(false);
+    }
   }
 
   async function openDeleteDialog(project: Project, mode: "trash" | "purge" = "trash") {
@@ -337,8 +344,9 @@ function ProjectsPage() {
         </nav>
         <button
           type="button"
-          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200"
+          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
           onClick={logout}
+          disabled={loggingOut}
         >
           <LogOut size={15} />
           {t.logout}
@@ -352,7 +360,7 @@ function ProjectsPage() {
               <button type="button" className="btn" onClick={() => setShowCreate(true)}>
                 {t.newProject}
               </button>
-              <button type="button" className="btn-ghost" onClick={logout}>
+              <button type="button" className="btn-ghost" onClick={logout} disabled={loggingOut}>
                 {t.logout}
               </button>
             </div>

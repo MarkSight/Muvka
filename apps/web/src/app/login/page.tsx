@@ -6,17 +6,27 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useState } from "react";
 import { completeLoginNavigation } from "./navigation";
 
+type Tab = "login" | "register";
+
 export default function LoginPage() {
   const { t, locale, setLocale } = useI18n();
+  const [tab, setTab] = useState<Tab>("login");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError(null);
+
+    if (tab === "register" && password !== confirmPassword) {
+      setError(t.passwordMismatch);
+      return;
+    }
+
+    setBusy(true);
     try {
       await api("/api/auth/login", { method: "POST", json: { name, password } });
       completeLoginNavigation(window.location);
@@ -25,6 +35,11 @@ export default function LoginPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function switchTab(next: Tab) {
+    setTab(next);
+    setError(null);
   }
 
   return (
@@ -44,7 +59,35 @@ export default function LoginPage() {
             ))}
           </select>
         </div>
+
+        {/* Tab bar */}
+        <div className="flex border-b border-edge">
+          <button
+            type="button"
+            className={`flex-1 pb-2 text-sm font-medium transition-colors ${
+              tab === "login"
+                ? "border-b-2 border-accent text-white"
+                : "text-zinc-500 hover:text-zinc-300"
+            }`}
+            onClick={() => switchTab("login")}
+          >
+            {t.login}
+          </button>
+          <button
+            type="button"
+            className={`flex-1 pb-2 text-sm font-medium transition-colors ${
+              tab === "register"
+                ? "border-b-2 border-accent text-white"
+                : "text-zinc-500 hover:text-zinc-300"
+            }`}
+            onClick={() => switchTab("register")}
+          >
+            {t.register}
+          </button>
+        </div>
+
         <p className="text-xs text-zinc-500">{t.loginHint}</p>
+
         <input
           className="input"
           placeholder={t.username}
@@ -58,9 +101,21 @@ export default function LoginPage() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
+
+        {tab === "register" && (
+          <input
+            className="input"
+            type="password"
+            placeholder={t.confirmPassword}
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+          />
+        )}
+
         {error && <p className="text-xs text-red-400">{error}</p>}
+
         <button type="submit" className="btn w-full justify-center" disabled={busy}>
-          {t.login}
+          {tab === "login" ? t.login : t.register}
         </button>
       </form>
     </main>
