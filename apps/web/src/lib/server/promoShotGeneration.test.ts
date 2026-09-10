@@ -156,8 +156,8 @@ describe("per-shot promo prompt documents", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.outputs).toBeDefined();
-      // compileRequest should suggest submitGeneration as next step
-      expect(result.value.nextOperations).toContain("submitGeneration");
+      // compileRequest suggests generate_media as the canonical next operation type
+      expect(result.value.nextOperations).toContain("generate_media");
     }
   });
 });

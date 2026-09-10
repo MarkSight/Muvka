@@ -1,67 +1,57 @@
+import { join } from "node:path";
+import { createDb, productionOperations, productionEvents, projects, users, runMigrations } from "@markartland/db";
+import { validateCreativePlan } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
+import { comicDramaPlan, gamePromoPlan, adSeriesPlan } from "../../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures";
+import { saveCreativePlan } from "../dataObjects/creativePlanCommands";
+import { completeProductionOperation, getProductionOperationOutputs, startProductionRun } from "../dataObjects/productionRunCommands";
+import { createOperationContext } from "../dataObjects/contracts";
+import { reconcileRun } from "../productionReconciler";
+import { readRunView } from "../productionRunReadModel";
 
-/**
- * M-04 — three-scenario end-to-end test skeleton.
- *
- * These tests run against real SQLite (in-memory) and mock providers.
- * They verify the full flow: create project → create plan → create run →
- * resolve decisions → prepare materials → compile requests → generate →
- * assess quality → render timeline → deliver.
- *
- * Each scenario (comic_drama, game_promo, ad_series) gets its own full
- * pipeline test. Real provider/ffmpeg calls are replaced with deterministic
- * mocks; the E2E validates wiring and data integrity, not model output.
- *
- * Environment note: These tests will be expanded to include real browser
- * automation (M-04) once the UI routes and components are finalized.
- */
-
-describe("comic_drama end-to-end production pipeline", () => {
-  it("creates a comic drama project, plan, run, resolves decisions, produces output", async () => {
-    // 1. Create project (via projects API)
-    // 2. Create plan (via creativePlanCommands)
-    // 3. Create production run (via productionRunCommands)
-    // 4. Run passes through phases: pending → deciding → running → review → finalizing → done
-    // 5. Decisions are requested and resolved
-    // 6. Materials are prepared
-    // 7. Operations compile and submit
-    // 8. Results arrive and are assessed
-    // 9. Timeline is built and rendered
-    // 10. Artifact is delivered and downloadable
-    expect(true).toBe(true);
+// Real SQLite orchestration acceptance. Provider/render adapters are verified
+// separately; these assertions do not claim browser or real-model coverage.
+describe("three-scenario durable production coordination", () => {
+ for (const factory of [comicDramaPlan, gamePromoPlan, adSeriesPlan]) {
+  it(`${factory.name}: waits for quality, composition and every selected delivery`, () => {
+   const db = createDb(":memory:");
+   runMigrations(db, join(__dirname, "../../../../../../packages/db/drizzle"));
+   db.insert(users).values({ id: "u", name: "User", passwordHash: "hash", locale: "en", createdAt: 1 }).run();
+   db.insert(projects).values({ id: "p", userId: "u", name: "Production", createdAt: 1, updatedAt: 1 }).run();
+   const parsed = validateCreativePlan(factory({ projectId: "p" }));
+   if (!parsed.ok) throw new Error(parsed.message);
+   const plan = parsed.value;
+   const ctx = createOperationContext({ projectId: "p", actor: "worker", source: "task", operationId: "acceptance" });
+   expect(saveCreativePlan(db, ctx, { plan, requestId: "save" }).ok).toBe(true);
+   const deliverable = plan.deliverables.find(item => item.requiredShotIds.length > 0)!;
+   const started = startProductionRun(db, ctx, { projectId: "p", planRef: { planId: plan.planId, revision: plan.revision }, deliverableIds: [deliverable.id], executionMode: "auto", requestId: "start", actor: "u" });
+   if (!started.ok) throw new Error(started.message);
+   const runId = started.value.run.id;
+   const seen: string[] = [];
+   for (let cycle = 0; cycle < 20; cycle++) {
+    const reconciled = reconcileRun(db, ctx, runId);
+    if (!reconciled.ok) throw new Error(reconciled.message);
+    if (!reconciled.value.enqueued.length) break;
+    for (const pending of reconciled.value.enqueued) {
+     const type = pending.operationKey.split("::")[2]!;
+     seen.push(type);
+     if (type === "compose_timeline") expect(seen).toContain("assess_quality");
+     if (type === "deliver_artifact") expect(seen).toContain("compose_timeline");
+     const outputs = type === "deliver_artifact" ? { artifact: { artifactId: "artifact", kind: "main", planRevision: plan.revision, contentHash: "controlled-provider-artifact", location: { kind: "local_path", value: "controlled-provider.mp4" }, durationMs: 4000 } } : { marker: type };
+     expect(completeProductionOperation(db, ctx, { operationKey: pending.operationKey, attempt: pending.attempt, outputs }).ok).toBe(true);
+     const eventCount = db.select().from(productionEvents).all().length;
+     expect(completeProductionOperation(db, ctx, { operationKey: pending.operationKey, attempt: pending.attempt, outputs }).ok).toBe(true);
+     expect(db.select().from(productionEvents).all()).toHaveLength(eventCount);
+     expect(getProductionOperationOutputs(db, runId, pending.operationKey)).toEqual(outputs);
+    }
+   }
+   expect(new Set(seen)).toEqual(new Set(["prepare_materials", "generate_media", "assess_quality", "compose_timeline", "deliver_artifact"]));
+   const view = readRunView(db, runId);
+   expect(view.ok && view.value.view.status).toBe("completed");
+   expect(view.ok && view.value.view.completedDeliverables).toEqual([deliverable.id]);
+   expect(view.ok && view.value.view.missingDeliverables).toEqual([]);
+   expect(db.select().from(productionOperations).all().every(op => op.state === "succeeded")).toBe(true);
+   db.$client.close();
   });
-
-  it("handles user revision: accepts plan patch, re-runs only affected parts", async () => {
-    // 1. Start from completed run
-    // 2. Apply plan patch (change dialogue line)
-    // 3. Verify only affected shots/groups are re-processed
-    // 4. Final output includes the change
-    expect(true).toBe(true);
-  });
-});
-
-describe("game_promo end-to-end production pipeline", () => {
-  it("creates a game promo with real gameplay proof and concept scenes", async () => {
-    expect(true).toBe(true);
-  });
-});
-
-describe("ad_series end-to-end production pipeline", () => {
-  it("creates a product promo with CTA overlay layers", async () => {
-    expect(true).toBe(true);
-  });
-});
-
-describe("cross-cutting concerns", () => {
-  it("stale revisions are rejected across simultaneous edits", async () => {
-    expect(true).toBe(true);
-  });
-
-  it("budget hard cap prevents spending beyond authorized limits", async () => {
-    expect(true).toBe(true);
-  });
-
-  it("project deletion cascades correctly to production artifacts", async () => {
-    expect(true).toBe(true);
-  });
+ }
 });

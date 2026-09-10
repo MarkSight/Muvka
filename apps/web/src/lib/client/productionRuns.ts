@@ -1,3 +1,5 @@
+import type { PlanPatch, RunView } from "@markartland/shared";
+
 /**
  * I-04 — client-side API helpers for production runs.
  *
@@ -25,30 +27,38 @@ export interface RunSummary {
   updatedAtMs: number;
 }
 
-export interface RunViewData {
-  runId: string;
-  projectId: string;
-  scenario: string;
-  status: string;
+export type RunViewData = RunView;
+
+export interface PlanSummaryData {
   revision: number;
-  planRef: { planId: string; revision: number };
-  executionMode: string;
-  expectedDeliverables: string[];
-  completedDeliverables: string[];
-  missingDeliverables: string[];
-  pendingDecisions: string[];
-  budgetView: {
-    currency: string | null;
-    reservedMinor: number;
-    actualMinor: number;
-    releasedMinor: number;
-    hasUnknownAmount: boolean;
-    authorizationMinor: number | null;
+  scenario: "comic_drama" | "game_promo" | "ad_series";
+  workspaceId: string;
+  snapshotRefs: string[];
+  counts: {
+    facts: number;
+    anchors: number;
+    scenes: number;
+    shots: number;
+    groups: number;
+    deliverables: number;
   };
-  blockedReason: string | null;
-  eventsCursor: number;
-  createdAtMs: number;
-  updatedAtMs: number;
+  deliverables: Array<{
+    id: string;
+    kind: string;
+    episode: number | null;
+    variant: string | null;
+    required: boolean;
+    requiredShotIds: string[];
+  }>;
+  gaps: Array<{ deliverableId: string; missingShotIds: string[] }>;
+}
+
+export interface PlanData {
+  projectId: string;
+  planId: string;
+  revision: number;
+  scenario: PlanSummaryData["scenario"];
+  summary: PlanSummaryData;
 }
 
 export interface RunEventItem {
@@ -166,6 +176,15 @@ export async function fetchRuns(
   return apiFetch<{ runs: RunSummary[] }>(url);
 }
 
+/** Fetch the current persisted plan summary without causing any writes. */
+export async function fetchPlanSummary(
+  projectId: string,
+  planId?: string,
+): Promise<ClientResponse<{ projectId: string; planId: string; revision: number; scenario: PlanData["scenario"]; summary: PlanSummaryData }>> {
+  const query = planId ? `?planId=${encodeURIComponent(planId)}` : "";
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/plans${query}`);
+}
+
 /** Fetch a single run view by ID. */
 export async function fetchRun(
   projectId: string,
@@ -199,13 +218,37 @@ export async function submitAction(
   runId: string,
   action: "pause" | "resume" | "cancel",
   reason?: string,
+  expectedRevision?: number,
 ): Promise<
   ClientResponse<{ run: { id: string; status: string; revision: number; updatedAtMs: number } }>
 > {
   const url = apiUrl(projectId, runId, "actions");
   return apiFetch(url, {
     method: "POST",
-    body: JSON.stringify({ action, reason }),
+    body: JSON.stringify({ action, reason, ...(expectedRevision === undefined ? {} : { expectedRevision }) }),
+  });
+}
+
+/** Preview a structured D-owned plan patch; this endpoint never mutates. */
+export async function previewPlanPatch(
+  projectId: string,
+  patch: PlanPatch,
+): Promise<ClientResponse<{ preview: Record<string, unknown> }>> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/plans/patch`, {
+    method: "POST",
+    body: JSON.stringify({ mode: "preview", patch }),
+  });
+}
+
+/** Commit a reviewed structured plan patch with the server-side CAS. */
+export async function commitPlanPatch(
+  projectId: string,
+  patch: PlanPatch,
+  requestId: string,
+): Promise<ClientResponse<{ planId: string; revision: number; reused: boolean; summary: PlanSummaryData | null }>> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/plans/patch`, {
+    method: "POST",
+    body: JSON.stringify({ mode: "commit", patch, requestId }),
   });
 }
 

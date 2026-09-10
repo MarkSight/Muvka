@@ -7,6 +7,8 @@ import {
   productionRuns,
 } from "@markartland/db";
 import {
+  ArtifactRefSchema,
+  canonicalSnapshotJson,
   type BudgetEvent,
   type ControlRunInput,
   type GenerationMode,
@@ -417,6 +419,9 @@ export function registerOperation(
     .all()
     .sort((a, b) => b.attempt - a.attempt)[0];
 
+  if (existing?.state === "exhausted") {
+    return domainFailure("invalid_transition", "operation attempts exhausted; explicit repair authorization is required", { retryable: false });
+  }
   const decision = resolveOperationIdempotency({
     incoming: input.operationKey,
     existing: existing
@@ -494,7 +499,7 @@ export function transitionOperation(
   operationKey: string,
   attempt: number,
   next: "queued" | "running" | "succeeded" | "failed" | "exhausted",
-  options: { outputRefs?: string[]; taskId?: string | null } = {},
+  options: { outputRefs?: string[]; taskId?: string | null; outputs?: Record<string, unknown> } = {},
 ): DomainResult<{ record: typeof productionOperations.$inferSelect }> {
   const existing = db
     .select()
@@ -571,10 +576,65 @@ export function transitionOperation(
       projectId,
       type: eventType,
       operationId: operationKey,
-      payload: { operationKey, attempt, outputRefs: options.outputRefs ?? record.outputRefs },
+      payload: { operationKey, attempt, outputRefs: options.outputRefs ?? record.outputRefs, ...(options.outputs ? { outputs: options.outputs } : {}) },
     });
   }
   return domainSuccess({ record });
+}
+
+/** Read only the latest successful attempt's durable service output. */
+export function getProductionOperationOutputs(db: MarkArtLandDb, runId: string, operationKey: string): Record<string, unknown> | null {
+  const rows = db.select().from(productionEvents).where(and(eq(productionEvents.runId, runId), eq(productionEvents.operationId, operationKey), eq(productionEvents.type, "operation_succeeded"))).all();
+  const event = rows.sort((a, b) => b.seq - a.seq)[0];
+  const outputs = event?.payload.outputs;
+  return outputs && typeof outputs === "object" && !Array.isArray(outputs) ? outputs as Record<string, unknown> : null;
+}
+
+export function saveProductionOperationSnapshot(db: MarkArtLandDb, context: OperationContext, input: { operationKey: string; attempt: number; snapshot: Record<string, unknown> }): DomainResult<{ snapshotRef: string }> {
+  const projectId = context.projectId;
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const snapshotRef = canonicalSnapshotJson(input.snapshot);
+  return db.transaction(tx => {
+    const current = tx.select().from(productionOperations).where(and(eq(productionOperations.projectId, projectId), eq(productionOperations.operationKey, input.operationKey), eq(productionOperations.attempt, input.attempt))).get();
+    if (!current) return domainFailure("not_found", "operation attempt not found");
+    if (current.snapshotRef) return current.snapshotRef === snapshotRef ? domainSuccess({ snapshotRef }, [], { reused: true }) : domainFailure("version_conflict", "operation snapshot is immutable");
+    if (["succeeded", "failed", "exhausted"].includes(current.state)) return domainFailure("invalid_transition", "terminal operation has no writable snapshot");
+    tx.update(productionOperations).set({ snapshotRef, updatedAt: now() }).where(eq(productionOperations.id, current.id)).run();
+    return domainSuccess({ snapshotRef });
+  });
+}
+
+/** Commit outputs and completion facts atomically before TaskCenter success. */
+export function completeProductionOperation(db: MarkArtLandDb, context: OperationContext, input: { operationKey: string; attempt: number; outputs: Record<string, unknown>; outputRefs?: string[] }): DomainResult<{ completed: boolean }> {
+  const projectId = context.projectId;
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  return db.transaction(tx => {
+    const txDb = tx as unknown as MarkArtLandDb;
+    const op = tx.select().from(productionOperations).where(and(eq(productionOperations.projectId, projectId), eq(productionOperations.operationKey, input.operationKey), eq(productionOperations.attempt, input.attempt))).get();
+    if (!op) return domainFailure("not_found", "operation attempt not found");
+    if (op.state === "succeeded") {
+      const prior = getProductionOperationOutputs(txDb, op.runId, op.operationKey);
+      return prior && canonicalSnapshotJson(prior) === canonicalSnapshotJson(input.outputs) ? domainSuccess({ completed: true }, [], { reused: true }) : domainFailure("version_conflict", "operation outputs conflict with persisted completion");
+    }
+    const run = tx.select().from(productionRuns).where(eq(productionRuns.id, op.runId)).get();
+    if (!run) return domainFailure("not_found", "run not found");
+    const parts = op.operationKey.split("::");
+    const deliverableId = parts[3];
+    const artifact = parts[2] === "deliver_artifact" ? ArtifactRefSchema.safeParse(input.outputs.artifact) : null;
+    if (artifact && (!artifact.success || !deliverableId || !run.expectedDeliverables.includes(deliverableId) || artifact.data.planRevision !== run.planRevision)) return domainFailure("invalid_input", "delivery must contain an artifact for this run revision");
+    const changed = transitionOperation(txDb, op.runId, projectId, op.operationKey, op.attempt, "succeeded", { outputs: input.outputs, outputRefs: input.outputRefs });
+    if (!changed.ok) return changed;
+    // Late results remain candidates; cancellation never becomes completion.
+    if (artifact?.success && run.status !== "cancelled") {
+      appendRunEvent(txDb, { runId: run.id, projectId, type: "deliverable_completed", operationId: op.operationKey, payload: { deliverableId, artifact: artifact.data }, actor: context.actor });
+      const completed = new Set(tx.select().from(productionEvents).where(and(eq(productionEvents.runId, run.id), eq(productionEvents.type, "deliverable_completed"))).all().map(event => event.payload.deliverableId));
+      if (run.expectedDeliverables.length > 0 && run.expectedDeliverables.every(id => completed.has(id))) {
+        tx.update(productionRuns).set({ status: "completed", revision: run.revision + 1, updatedAt: now() }).where(eq(productionRuns.id, run.id)).run();
+        appendRunEvent(txDb, { runId: run.id, projectId, type: "run_completed", actor: context.actor, payload: { deliverableIds: run.expectedDeliverables } });
+      }
+    }
+    return domainSuccess({ completed: true });
+  });
 }
 
 /** Budget table writer. Kept beside run/event writers so ownershipPolicy has

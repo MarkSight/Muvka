@@ -22,6 +22,7 @@ const ActionBody = z
   .object({
     action: z.enum(["pause", "resume", "cancel"]),
     reason: z.string().max(2000).optional(),
+    expectedRevision: z.number().int().nonnegative().optional(),
   })
   .strict();
 
@@ -77,6 +78,10 @@ export async function POST(request: Request, context: Params) {
 
   const { db } = serverContext();
   const ownerContext = operationContext(projectId);
+  const contextWithRevision =
+    parsed.data.expectedRevision === undefined
+      ? ownerContext
+      : { ...ownerContext, expectedVersion: parsed.data.expectedRevision };
 
   const controlInput = {
     runId,
@@ -85,7 +90,7 @@ export async function POST(request: Request, context: Params) {
     actor: "user",
   };
 
-  const result = controlRun(db, ownerContext, controlInput);
+  const result = controlRun(db, contextWithRevision, controlInput);
 
   if (!result.ok) {
     return domainFailureResponse(result);

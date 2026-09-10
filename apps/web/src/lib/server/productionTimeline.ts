@@ -37,7 +37,29 @@ export interface PlanTimelineShot {
   /** Overlay layers this shot requires, e.g. subtitle / cta_overlay / qr. */
   requiredLayers: string[];
   /** Audio tracks attached to this shot, e.g. dialogue / narration / music. */
-  audioTracks: Array<{ kind: "dialogue" | "narration" | "music" | "sfx"; lineId?: string }>;
+  audioTracks: Array<{
+    kind: "dialogue" | "narration" | "music" | "sfx";
+    lineId?: string;
+    /** Optional persisted audio file; native source audio is used when absent. */
+    path?: string;
+    startMs?: number;
+    endMs?: number;
+    volume?: number;
+  }>;
+  /** Burned-in subtitle cues. Times are relative to this shot's source range. */
+  subtitleCues?: Array<{ lineId: string; startMs: number; endMs: number; text: string }>;
+  /** Deterministic image/text overlays consumed by the compositor. */
+  overlays?: Array<{
+    kind: "image" | "text";
+    path?: string;
+    text?: string;
+    startMs?: number;
+    endMs?: number;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+  }>;
   /** Textual safe-area note for deterministic overlays. */
   safeArea?: { margin: number };
 }
@@ -63,12 +85,33 @@ export interface PlannedTimelineItem extends DeliveryTimelineItemInput {
   candidateId: string;
   contentHash: string;
   requiredLayers: string[];
-  audioTracks: Array<{ kind: string; lineId?: string }>;
+  audioTracks: Array<{
+    kind: string;
+    lineId?: string;
+    path?: string;
+    startMs?: number;
+    endMs?: number;
+    volume?: number;
+  }>;
+  subtitleCues: Array<{ lineId: string; startMs: number; endMs: number; text: string }>;
+  overlays: Array<{
+    kind: "image" | "text";
+    path?: string;
+    text?: string;
+    startMs?: number;
+    endMs?: number;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+  }>;
 }
 
 export interface PlannedTimeline {
   deliverableId: string;
   fps: RationalFps;
+  /** Output dimensions/container are authoritative for rendering. */
+  spec: PlanTimelineDeliverable["spec"];
   totalDurationMs: number;
   items: PlannedTimelineItem[];
   /** Groups referenced by the plan but lacking a valid selection. */
@@ -84,6 +127,18 @@ export function buildDeliveryTimeline(
   input: BuildTimelineInput,
 ): ProductionResult<PlannedTimeline> {
   const { deliverable, selections } = input;
+  if (
+    !deliverable ||
+    !deliverable.deliverableId ||
+    !deliverable.fps ||
+    !deliverable.spec ||
+    !Number.isInteger(deliverable.spec.widthPx) ||
+    deliverable.spec.widthPx <= 0 ||
+    !Number.isInteger(deliverable.spec.heightPx) ||
+    deliverable.spec.heightPx <= 0
+  ) {
+    return productionError("invalid_input", "deliverable_spec_required");
+  }
   if (deliverable.shots.length === 0) {
     return productionError("invalid_input", "deliverable has no shots to compose");
   }
@@ -95,6 +150,10 @@ export function buildDeliveryTimeline(
       continue;
     }
     if (
+      !Number.isInteger(shot.edit.inMs) ||
+      !Number.isInteger(shot.edit.outMs) ||
+      !Number.isInteger(selection.sourceDurationMs) ||
+      selection.sourceDurationMs < 0 ||
       shot.edit.inMs < 0 ||
       shot.edit.outMs <= shot.edit.inMs ||
       shot.edit.outMs > selection.sourceDurationMs
@@ -138,6 +197,8 @@ export function buildDeliveryTimeline(
       contentHash: selection.contentHash,
       requiredLayers: [...shot.requiredLayers],
       audioTracks: shot.audioTracks,
+      subtitleCues: shot.subtitleCues ? [...shot.subtitleCues] : [],
+      overlays: shot.overlays ? [...shot.overlays] : [],
       gateRunIds: [],
     });
     cursor += durationMs;
@@ -146,6 +207,7 @@ export function buildDeliveryTimeline(
   return productionOk({
     deliverableId: deliverable.deliverableId,
     fps: deliverable.fps,
+    spec: deliverable.spec,
     totalDurationMs: cursor,
     items,
     missingSelections: [],

@@ -28,6 +28,7 @@ import {
   storyboards,
   tasks,
   toDataRef,
+  versionSnapshots,
   videoCandidates,
   videoTrackReferences,
   videoTrackStoryboards,
@@ -68,7 +69,6 @@ import {
   type StoryboardAssetRef,
   VideoDescSchema,
   type VideoPromptFormat,
-  createProductionServices,
   newId,
   now,
   splitNegativeSegment,
@@ -158,6 +158,10 @@ import {
 import { selectChapterEventsInStoryOrder } from "./novelOrdering";
 import { providerPolicyFetch } from "./outboundPolicy";
 import { executeProductionOperation, isProductionOperation } from "./productionOperations";
+import {
+  createProductionWorkerServices,
+  parseProductionSnapshot,
+} from "./productionWorkerServices";
 import {
   decodePerShotPromptDocument,
   encodePerShotPromptDocument,
@@ -404,15 +408,41 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
       );
     }
 
-    // Determine the operation type from the key for routing.
+    // Determine the operation type from the key for routing. RUN operation
+    // types are canonical snake_case; camelCase names belong only to ports.
     const operationType = operationRow.operationKey.split("::")[2];
     if (!operationType || !isProductionOperation(operationType)) {
       throw new Error(`production_operation_unknown_type: ${operationType}`);
     }
 
-    // Create the production services bag (ports register their real
-    // implementations during server startup; unwired ports fail loudly).
-    const services: ProductionServices = createProductionServices();
+    // Resolve the immutable snapshot before invoking any port. A snapshotRef
+    // may be the JSON body itself (new run command) or a version_snapshots id
+    // (older/large payloads); neither path is allowed to fall back to live
+    // plan state.
+    let snapshot = parseProductionSnapshot(operationRow.snapshotRef);
+    if (!snapshot && operationRow.snapshotRef) {
+      const persisted = db
+        .select({ snapshot: versionSnapshots.snapshot })
+        .from(versionSnapshots)
+        .where(
+          and(
+            eq(versionSnapshots.id, operationRow.snapshotRef),
+            eq(versionSnapshots.projectId, operationRow.projectId),
+          ),
+        )
+        .get();
+      snapshot = parseProductionSnapshot(persisted?.snapshot);
+    }
+    if (!snapshot) {
+      throw new Error(
+        `production_operation_snapshot_unavailable: ${operationRow.operationKey} attempt ${operationRow.attempt}`,
+      );
+    }
+
+    // Every port here is backed by the existing C/D/F/B/G/H implementation.
+    // Missing provider credentials, media, or plan references return a typed
+    // failure from the adapter; no port is replaced by a success stub.
+    const services: ProductionServices = buildProductionServices(db, operationRow.projectId);
 
     // Build the operation record with the frozen snapshot attached so
     // executeProductionOperation can pass it to the target service.
@@ -425,8 +455,7 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
       remoteHandle: operationRow.remoteHandle,
       outputRefs: operationRow.outputRefs,
       updatedAtMs: operationRow.updatedAt,
-      // Attach snapshot data read from the ref for the handlers
-      snapshot: operationRow.snapshotRef ? { snapshotRef: operationRow.snapshotRef } : undefined,
+      snapshot,
     };
 
     const result = await executeProductionOperation(operationRecord, services);
@@ -448,11 +477,11 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
  * Each port is resolved from the server context once at startup; the
  * resulting bag is reused across all production_operation task executions.
  */
-export function buildProductionServices(): ProductionServices {
-  return createProductionServices({
-    // These will be wired by individual module registrations during startup.
-    // At this stage they remain unwired (loud failure on call).
-  });
+export function buildProductionServices(
+  db: MarkArtLandDb,
+  projectId: string,
+): ProductionServices {
+  return createProductionWorkerServices(db, projectId);
 }
 
 export const DELIVERY_GATE_CHECK_IDS = [

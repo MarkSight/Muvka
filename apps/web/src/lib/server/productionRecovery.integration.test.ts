@@ -3,6 +3,8 @@ import { createDb, productionEvents, productionRuns, runMigrations } from "@mark
 import { describe, expect, it } from "vitest";
 import {
   groupOperationKey,
+  completeProductionOperation,
+  saveProductionOperationSnapshot,
   registerOperation,
   transitionOperation,
 } from "./dataObjects/productionRunCommands";
@@ -41,6 +43,23 @@ function fixture() {
 }
 
 describe("durable operation recovery", () => {
+  it("freezes an operation snapshot across retries and rejects replacement", () => {
+    const { db, run, record } = fixture();
+    const ctx = { projectId: run.projectId, actor: "worker" as const, source: "task" as const, operationId: "snapshot" };
+    const input = { operationKey: record.operationKey, attempt: 1, snapshot: { planRef: { planId: run.planId, revision: run.planRevision }, prompt: "frozen" } };
+    expect(saveProductionOperationSnapshot(db, ctx, input).ok).toBe(true);
+    expect(saveProductionOperationSnapshot(db, ctx, input).ok).toBe(true);
+    expect(saveProductionOperationSnapshot(db, ctx, { ...input, snapshot: { prompt: "changed" } }).ok).toBe(false);
+  });
+  it("persists outputs once and rejects conflicting replay content", () => {
+    const { db, run, record } = fixture();
+    const ctx = { projectId: run.projectId, actor: "worker" as const, source: "task" as const, operationId: "outputs" };
+    const input = { operationKey: record.operationKey, attempt: 1, outputs: { candidateId: "candidate" }, outputRefs: ["candidate"] };
+    expect(completeProductionOperation(db, ctx, input).ok).toBe(true);
+    expect(completeProductionOperation(db, ctx, input).ok).toBe(true);
+    expect(completeProductionOperation(db, ctx, { ...input, outputs: { candidateId: "other" } }).ok).toBe(false);
+    expect(db.select().from(productionEvents).all().filter(event => event.type === "operation_succeeded")).toHaveLength(1);
+  });
   it("deduplicates repeated completion events", () => {
     const { db, run, record } = fixture();
     for (let n = 0; n < 2; n++) {

@@ -33,6 +33,7 @@ import { ChannelVariantMatrix } from "@/components/ad/ChannelVariantMatrix";
 import { DeliveryChecklist } from "@/components/ad/DeliveryChecklist";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
+import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
 import { TrackModeSelector } from "@/components/workflow/TrackModeSelector";
 import { useBatchedExpand } from "@/components/workflow/useBatchedExpand";
@@ -288,6 +289,18 @@ function ProductionPageBody() {
   const incomingStoryboards = allStoryboardStreams.filter(
     (s) => isStreaming(s) && !knownEpisodeIds.has(s.key.replace("storyboard:", "")),
   );
+
+  const unifiedPlanId = searchParams.get("planId");
+  const unifiedRunId = searchParams.get("runId");
+  if (unifiedPlanId || unifiedRunId) {
+    return (
+      <ProductionRunWorkspace
+        projectId={projectId}
+        planId={unifiedPlanId ?? undefined}
+        runId={unifiedRunId ?? undefined}
+      />
+    );
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">

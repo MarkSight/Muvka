@@ -4,7 +4,7 @@ import {
   productionOperations,
   productionRuns,
 } from "@markartland/db";
-import { type OperationKey, operationKeyString } from "@markartland/shared";
+import { type OperationKey, operationInputHash, operationKeyString } from "@markartland/shared";
 import type { TaskCenter, TaskChangeEvent } from "@markartland/tasks";
 import { and, eq, isNull } from "drizzle-orm";
 import {
@@ -13,7 +13,7 @@ import {
   domainFailure,
   domainSuccess,
 } from "./dataObjects/contracts";
-import { readCreativePlan } from "./dataObjects/creativePlanCommands";
+import { readCreativePlanRevision } from "./dataObjects/creativePlanCommands";
 import {
   type RegisterOperationInput,
   groupOperationKey,
@@ -56,7 +56,8 @@ type RunRow = typeof productionRuns.$inferSelect;
 export function expectedOperationsForPlan(input: {
   runId: string;
   planRevision: number;
-  groups: Array<{ id: string; mode: string }>;
+  groups: Array<{ id: string; mode: string; shotIds?: string[] }>;
+  deliverables?: Array<{ id: string; requiredShotIds: string[] }>;
 }): ExpectedOperation[] {
   const expected: ExpectedOperation[] = [];
   for (const group of input.groups) {
@@ -76,6 +77,27 @@ export function expectedOperationsForPlan(input: {
     });
     expected.push({ key: prepare, dependsOn: [] });
     expected.push({ key: generate, dependsOn: [operationKeyString(prepare)] });
+    expected.push({
+      key: { ...generate, operationType: "assess_quality" },
+      dependsOn: [operationKeyString(generate)],
+    });
+  }
+  for (const deliverable of input.deliverables ?? []) {
+    const groups = input.groups.filter((group) =>
+      group.shotIds?.some((id) => deliverable.requiredShotIds.includes(id)),
+    );
+    const compose: OperationKey = {
+      runId: input.runId,
+      planRevision: input.planRevision,
+      targetId: deliverable.id,
+      operationType: "compose_timeline",
+      inputHash: operationInputHash({ planRevision: input.planRevision, deliverableId: deliverable.id }),
+    };
+    expected.push({
+      key: compose,
+      dependsOn: expected.filter((operation) => operation.key.operationType === "assess_quality" && groups.some((group) => group.id === operation.key.targetId)).map((operation) => operationKeyString(operation.key)),
+    });
+    expected.push({ key: { ...compose, operationType: "deliver_artifact" }, dependsOn: [operationKeyString(compose)] });
   }
   return expected;
 }
@@ -90,6 +112,7 @@ export function computeReconcilePlan(input: {
   succeededKeys: ReadonlySet<string>;
   inFlightKeys: ReadonlySet<string>;
   blockedByDecision: ReadonlySet<string>;
+  exhaustedKeys?: ReadonlySet<string>;
 }): Pick<ReconcileOutcome, "enqueued" | "reused" | "inFlight" | "blocked"> {
   const enqueued: ReconcileOutcome["enqueued"] = [];
   const reused: string[] = [];
@@ -104,6 +127,10 @@ export function computeReconcilePlan(input: {
     }
     if (input.inFlightKeys.has(keyString)) {
       inFlight.push(keyString);
+      continue;
+    }
+    if (input.exhaustedKeys?.has(keyString)) {
+      blocked.push({ operationKey: keyString, reason: "attempts_exhausted" });
       continue;
     }
     const unmet = operation.dependsOn.filter((dependency) => !input.succeededKeys.has(dependency));
@@ -158,15 +185,18 @@ export function reconcileRun(
     });
   }
 
-  const planRead = readCreativePlan(db, run.projectId);
+  const planRead = readCreativePlanRevision(db, run.projectId, { planId: run.planId, revision: run.planRevision });
   if (!planRead.ok) {
     return domainFailure("not_found", "run plan is not readable");
   }
   const plan = planRead.value.plan;
+  const deliverables = plan.deliverables.filter((item) => run.expectedDeliverables.includes(item.id));
+  const requiredShots = new Set(deliverables.flatMap((item) => item.requiredShotIds));
   const expected = expectedOperationsForPlan({
     runId: run.id,
     planRevision: run.planRevision,
-    groups: plan.groups.map((group) => ({ id: group.id, mode: group.mode as string })),
+    groups: plan.groups.filter((group) => group.shotIds.some((id) => requiredShots.has(id))),
+    deliverables,
   });
 
   const opRows = db
@@ -191,6 +221,7 @@ export function reconcileRun(
     succeededKeys,
     inFlightKeys,
     blockedByDecision: new Set<string>(),
+    exhaustedKeys: new Set(opRows.filter((row) => row.state === "exhausted").map((row) => row.operationKey)),
   });
 
   const outcome: ReconcileOutcome = {

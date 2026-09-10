@@ -15,7 +15,7 @@ import { TaskCenter } from "@markartland/tasks";
 import { describe, expect, it } from "vitest";
 import { comicDramaPlan } from "../../../../../packages/shared/src/__tests__/fixtures/creativePlanFixtures.js";
 import { createOperationContext } from "./dataObjects/contracts";
-import { saveCreativePlan } from "./dataObjects/creativePlanCommands";
+import { commitPlanPatch, saveCreativePlan } from "./dataObjects/creativePlanCommands";
 import {
   appendRunEvent,
   controlRun,
@@ -184,6 +184,31 @@ describe("production run commands", () => {
 });
 
 describe("production reconciler", () => {
+  it("keeps the frozen plan revision when the user edits the current plan", () => {
+    const { db, plan } = fixture();
+    const started = start(db, "frozen-plan");
+    if (!started.ok) throw new Error("start failed");
+    const ctx = createOperationContext({ projectId: "prj_run", actor: "user", source: "api", operationId: "frozen-plan" });
+    const before = reconcileRun(db, ctx, started.value.run.id);
+    if (!before.ok) throw new Error(before.message);
+    const patched = commitPlanPatch(db, { ...ctx, expectedVersion: 0 }, { patch: { patchId: "new-mode", planId: plan.planId, baseRevision: plan.revision, summary: "Change mode", ops: [{ op: "upsert_groups", groups: [{ ...plan.groups[0]!, mode: "text" }] }] }, requestId: "new-mode" });
+    expect(patched.ok, JSON.stringify(patched)).toBe(true);
+    const after = reconcileRun(db, ctx, started.value.run.id);
+    expect(after.ok && after.value.blocked).toEqual(before.value.blocked);
+  });
+  it("does not silently retry an exhausted production operation", () => {
+    const { db } = fixture();
+    const started = start(db, "exhaustion");
+    if (!started.ok) throw new Error("start failed");
+    const ctx = createOperationContext({ projectId: "prj_run", actor: "worker", source: "task", operationId: "exhaustion" });
+    const first = reconcileRun(db, ctx, started.value.run.id);
+    if (!first.ok) throw new Error(first.message);
+    const pending = first.value.enqueued[0]!;
+    expect(transitionOperation(db, started.value.run.id, "prj_run", pending.operationKey, pending.attempt, "exhausted").ok).toBe(true);
+    const next = reconcileRun(db, ctx, started.value.run.id);
+    expect(next.ok && next.value.enqueued).toEqual([]);
+    expect(next.ok && next.value.blocked).toContainEqual({ operationKey: pending.operationKey, reason: "attempts_exhausted" });
+  });
   it("does not dispatch a committed outbox entry after pause", () => {
     const { db } = fixture();
     const started = start(db, "pause-before-drain");
@@ -287,7 +312,7 @@ describe("production reconciler", () => {
     // prepare_materials is enqueued; generate_media waits on it
     expect(first.value.enqueued).toHaveLength(1);
     expect(first.value.enqueued[0]?.operationKey).toContain("prepare_materials");
-    expect(first.value.blocked).toHaveLength(1);
+    expect(first.value.blocked).toHaveLength(4);
     expect(first.value.blocked[0]?.operationKey).toContain("generate_media");
 
     const second = reconcileRun(db, ctx, started.value.run.id);
@@ -508,3 +533,5 @@ describe("production reconciler", () => {
     expect(recoveringCenter.list("prj_run").some((row) => row.state === "cancelled")).toBe(true);
   });
 });
+
+

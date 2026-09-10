@@ -38,6 +38,7 @@ interface CreateResponse {
   projectId: string;
   planId: string;
   revision: number;
+  reused?: boolean;
 }
 
 export default function CreatePage() {
@@ -47,6 +48,7 @@ export default function CreatePage() {
   const [scenario, setScenario] = useState<string>("ad_series");
   const [brief, setBrief] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [requestId] = useState(() => `create-plan-${crypto.randomUUID()}`);
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -61,6 +63,7 @@ export default function CreatePage() {
         json: {
           scenario,
           brief,
+          requestId,
           ...(projectId ? {} : { title: brief.split("\n")[0]?.slice(0, 80) || "New Production" }),
         },
       });
