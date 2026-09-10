@@ -102,17 +102,16 @@ export async function POST(request: Request, context: Params) {
     { projectId, ...parsed.data },
   );
   if (!result.ok) return failure(result);
-  return NextResponse.json(
-    {
-      projectId,
-      planId: result.value.plan.planId,
-      revision: result.value.revision,
-      scenario: result.value.plan.scenario,
-      reused: result.value.reused,
-      summary: readCreativePlanSummary(db, projectId).ok
-        ? readCreativePlanSummary(db, projectId).value
-        : null,
-    },
-    { status: result.reused ? 200 : 201 },
-  );
+const summaryResult = readCreativePlanSummary(db, projectId);
+      return NextResponse.json(
+        {
+          projectId,
+          planId: result.value.plan.planId,
+          revision: result.value.revision,
+          scenario: result.value.plan.scenario,
+          reused: result.value.reused,
+          summary: summaryResult.ok ? summaryResult.value : null,
+        },
+        { status: result.reused ? 200 : 201 },
+      );
 }
