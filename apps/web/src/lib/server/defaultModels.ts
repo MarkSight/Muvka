@@ -8,6 +8,7 @@ import {
 } from "@markartland/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { defaultTextModelName, encodeModelRef } from "./llm";
+import { ownerDefaultModelSource } from "./personalModels";
 import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
@@ -104,6 +105,12 @@ export function defaultModelRefForKind(
   projectId: string,
   kind: ModelKind,
 ): string | null {
+  // The project owner's explicit default model (personal or official source)
+  // outranks the global chain for every kind (personalModels is the owner).
+  const ownerId = resolveOwnerIdForProject(db, projectId);
+  const explicit = ownerDefaultModelSource(db, ownerId, kind);
+  if (explicit) return explicit.ref;
+
   if (kind === "text") {
     const textModel = defaultTextModelName(db, projectId);
     if (textModel) return textModel;
@@ -117,7 +124,6 @@ export function defaultModelRefForKind(
     .from(modelBindings)
     .where(and(eq(modelBindings.slot, "default"), isNull(modelBindings.projectId)))
     .all();
-  const ownerId = resolveOwnerIdForProject(db, projectId);
   const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) => ({
     ...entry.config,
     lastTestAt: null,

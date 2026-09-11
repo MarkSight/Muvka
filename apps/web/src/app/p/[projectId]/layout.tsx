@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPreview } from "@/components/AdminPreview";
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
 import { ProjectChangeSubscriber } from "@/components/agent/ProjectChangeSubscriber";
@@ -125,6 +126,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     <AgentSurfaceProvider projectId={params.projectId}>
       <GenerationStreamProvider projectId={params.projectId}>
         <ProjectChangeSubscriber projectId={params.projectId} />
+        <AdminPreview />
         <WorkspaceSupport
           key={params.projectId}
           projectId={params.projectId}

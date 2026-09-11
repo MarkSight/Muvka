@@ -17,6 +17,7 @@ import type { ProviderConfig } from "@markartland/shared";
 import { newId, now } from "@markartland/shared";
 import { desc, inArray, isNotNull } from "drizzle-orm";
 import { pollComfyJobResult } from "./comfyClient";
+import { settleRecoveredRequest } from "./commerce";
 import { transitionTrackGeneration } from "./dataObjects/generationStateTransitions";
 import { providerPolicyFetch } from "./outboundPolicy";
 import {
@@ -40,6 +41,8 @@ export function createVideoGenerationCandidate(
     trackId: string;
     taskId: string;
     durationSec: number;
+    /** Idempotent billing reference this dispatch reserves under (D-008). */
+    billingReference?: string;
     timestamp?: number;
   },
 ) {
@@ -51,6 +54,7 @@ export function createVideoGenerationCandidate(
       taskId: input.taskId,
       state: "generating",
       durationSec: input.durationSec,
+      ...(input.billingReference ? { billingReference: input.billingReference } : {}),
       createdAt: input.timestamp ?? now(),
     })
     .run();
@@ -465,6 +469,16 @@ async function recoverOneVideoCandidate(
       and(eq(videoCandidates.projectId, candidate.projectId), eq(videoCandidates.id, candidate.id)),
     )
     .run();
+  // Recovery settles against the ORIGINAL reservation at its ORIGINAL rate —
+  // never a fresh quote (D-008). Media stays recovered even if the ledger
+  // write fails; the reservation then remains pending for admin reconciliation.
+  if (candidate.taskId && candidate.billingReference && candidate.durationSec > 0) {
+    try {
+      settleRecoveredRequest(db, candidate.billingReference, filePath, candidate.durationSec);
+    } catch (error) {
+      console.warn("[video-remote-recovery] billing settle failed", error);
+    }
+  }
   if (mayAutoSelect) {
     transitionTrackGeneration(
       db,

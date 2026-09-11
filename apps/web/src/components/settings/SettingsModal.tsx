@@ -2,6 +2,7 @@
 
 import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
+import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE,
@@ -26,22 +27,23 @@ import {
   Plug,
   Route,
   Server,
+  Wallet,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { AccountSection, CommerceSection } from "./CommerceSection";
+import { ConnectionModels } from "./ConnectionModels";
 import { MemorySection } from "./MemorySection";
 import { ModelPicker } from "./ModelPicker";
 import { PersonaSection } from "./PersonaSection";
 import { ScenariosSection } from "./ScenariosSection";
 import { SkillRoutesSection } from "./SkillRoutesSection";
 import { UsageSection } from "./UsageSection";
-import { connectionPresentation } from "./connectionPresentation";
 import {
   modelDisplayName,
   modelKindLabel,
   providerDescription,
-  providerInputLabel,
   providerInputPlaceholder,
 } from "./modelDisplay";
 import { pickerValueToStoredTextModel, storedTextModelToPickerValue } from "./modelPickerState";
@@ -51,12 +53,13 @@ type Section =
   | "project"
   | "persona"
   | "memory"
-  | "myConnections"
   | "connections"
   | "services"
   | "scenarios"
   | "skillRoutes"
   | "storage"
+  | "commerce"
+  | "account"
   | "usage";
 
 interface CurrentUser {
@@ -69,14 +72,13 @@ interface CurrentUser {
 /**
  * Unified settings entry point, shown as a popup with internal left-side
  * section navigation. Project-bound comic-drama settings live under
- * "Project"; everything else (connections, model services) is global. Model
- * selection — including the sub-agent model — lives ONLY in "Model Services"
- * so there is a single global source of truth (no project/agent model tiers).
+ * "Project"; model selection — including the sub-agent model — lives ONLY in
+ * the admin "Model Services" tab so there is a single global source of truth.
  *
- * "My Connections" (personal provider keys, visible to any signed-in user) is
- * distinct from the admin-only system "Connections"/"Model Services" tabs —
- * see docs/designs/2026-08-20-用户绑定LLM连接隔离.md. Non-admins never see the
- * system tabs at all (the API would 403 them anyway).
+ * "API Connections" (D-003) is ONE tab for every signed-in user: personal
+ * keys by default, with an official/personal scope switch for admins.
+ * Admin-only system tabs (services, scenarios, skill routes, storage) are
+ * hidden from non-admins entirely (the API would 403 them anyway).
  */
 export function SettingsModal({
   projectId,
@@ -87,9 +89,9 @@ export function SettingsModal({
   open: boolean;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const dialogRef = useModalDialog(open);
-  const [section, setSection] = useState<Section>(projectId ? "project" : "myConnections");
+  const [section, setSection] = useState<Section>(projectId ? "project" : "connections");
   const me = useQuery({
     queryKey: ["me"],
     queryFn: () => api<{ user: CurrentUser | null }>("/api/auth/me"),
@@ -102,29 +104,44 @@ export function SettingsModal({
     ...(projectId ? [{ id: "project" as const, label: t.projectSettings, icon: FolderCog }] : []),
     ...(projectId ? [{ id: "persona" as const, label: t.personaSection, icon: Palette }] : []),
     ...(projectId ? [{ id: "memory" as const, label: t.memorySection, icon: Brain }] : []),
-    { id: "myConnections", label: t.myConnections, icon: KeyRound },
+    { id: "connections", label: commerceText(locale, "apiConnections"), icon: KeyRound },
+    { id: "account", label: commerceText(locale, "accountSection"), icon: Wallet },
     ...(isAdmin
       ? [
-          { id: "connections" as const, label: t.modelConnections, icon: Plug },
-          { id: "services" as const, label: t.modelServices, icon: Server },
+          {
+            id: "commerce" as const,
+            label: commerceText(locale, "commerceSection"),
+            icon: BarChart3,
+          },
         ]
       : []),
-    { id: "scenarios", label: t.scenariosSection, icon: Layers },
-    { id: "skillRoutes", label: t.skillRoutesSection, icon: Route },
-    { id: "storage", label: t.storage, icon: HardDrive },
+    ...(isAdmin
+      ? [
+          { id: "services" as const, label: t.modelServices, icon: Server },
+          { id: "scenarios" as const, label: t.scenariosSection, icon: Layers },
+          { id: "skillRoutes" as const, label: t.skillRoutesSection, icon: Route },
+          { id: "storage" as const, label: t.storage, icon: HardDrive },
+        ]
+      : []),
     ...(projectId ? [{ id: "usage" as const, label: t.usage, icon: BarChart3 }] : []),
   ];
-  const activeSection = sections.some((item) => item.id === section) ? section : "myConnections";
+  const activeSection = sections.some((item) => item.id === section) ? section : "connections";
 
   return (
-    <dialog
-      ref={dialogRef}
-      onCancel={onClose}
-      aria-label={t.settings}
-      className="panel m-auto h-[88dvh] w-[960px] max-w-[96vw] overflow-hidden p-0 backdrop:bg-black/60"
-    >
-      <div className="flex h-full min-h-0">
-        <nav className="w-32 shrink-0 space-y-1 overflow-y-auto border-r border-edge bg-surface/50 p-2 sm:w-44 sm:p-3">
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      <button
+        type="button"
+        className="absolute inset-0 h-full w-full bg-black/60"
+        onClick={onClose}
+        aria-label={t.close}
+      />
+      <dialog
+        ref={dialogRef}
+        open
+        className="panel relative z-10 flex h-[80vh] w-[860px] max-w-[95vw] overflow-hidden"
+        aria-label={t.settings}
+      >
+        <nav className="w-44 shrink-0 space-y-1 border-r border-edge bg-surface/50 p-3">
           <div className="mb-2 flex items-center justify-between px-2">
             <span className="text-sm font-semibold text-white">{t.settings}</span>
           </div>
@@ -144,7 +161,7 @@ export function SettingsModal({
             </button>
           ))}
         </nav>
-        <div className="relative min-w-0 flex-1 overflow-y-auto p-3 pt-10 pb-20 sm:p-5 sm:pt-10 sm:pb-24">
+        <div className="relative flex-1 overflow-y-auto p-5">
           <button
             type="button"
             className="absolute right-4 top-4 text-zinc-500 hover:text-white"
@@ -156,16 +173,17 @@ export function SettingsModal({
           {activeSection === "project" && projectId && <ProjectSection projectId={projectId} />}
           {activeSection === "persona" && projectId && <PersonaSection projectId={projectId} />}
           {activeSection === "memory" && projectId && <MemorySection projectId={projectId} />}
-          {activeSection === "myConnections" && <MyConnectionsSection />}
-          {activeSection === "connections" && isAdmin && <ConnectionsSection />}
+          {activeSection === "connections" && <ConnectionsSection isAdmin={isAdmin} />}
           {activeSection === "services" && isAdmin && <ServicesSection />}
-          {activeSection === "scenarios" && <ScenariosSection />}
-          {activeSection === "skillRoutes" && <SkillRoutesSection />}
-          {activeSection === "storage" && <StorageSection />}
+          {activeSection === "scenarios" && isAdmin && <ScenariosSection />}
+          {activeSection === "skillRoutes" && isAdmin && <SkillRoutesSection />}
+          {activeSection === "storage" && isAdmin && <StorageSection />}
+          {activeSection === "commerce" && isAdmin && <CommerceSection />}
+          {activeSection === "account" && <AccountSection />}
           {activeSection === "usage" && projectId && <UsageSection projectId={projectId} />}
         </div>
-      </div>
-    </dialog>
+      </dialog>
+    </div>
   );
 }
 
@@ -354,74 +372,128 @@ interface ProviderConfig {
   rateLimitPerMin: number | null;
 }
 
-function ConnectionsSection() {
-  const { t } = useI18n();
-  return (
-    <ConnectionsPanel
-      title={t.modelConnections}
-      apiBase="/api/providers"
-      queryKeyPrefix="providers"
-      showPoolLimits
-      showComfyFiles
-    />
-  );
-}
-
-/**
- * Personal provider connections — same UI shape as the admin "Connections"
- * tab, scoped to `/api/me/providers/*` so it only ever reads/writes the
- * signed-in user's own rows. No pool-limit fields (personal connections reuse
- * the provider's built-in concurrency/rate defaults, per product decision).
- */
-function MyConnectionsSection() {
-  const { t } = useI18n();
+function ConnectionsSection({ isAdmin }: { isAdmin: boolean }) {
+  const { locale } = useI18n();
+  const [scope, setScope] = useState<"user" | "system">("user");
   return (
     <div className="space-y-3">
-      <p className="text-xs text-zinc-500">{t.myConnectionsHint}</p>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-base font-semibold text-white">
+          {commerceText(locale, "apiConnections")}
+        </h2>
+        {isAdmin && (
+          <div className="flex items-center gap-1 text-xs">
+            <span className="text-zinc-500">{commerceText(locale, "scopeLabel")}</span>
+            <button
+              type="button"
+              className={`chip ${
+                scope === "user" ? "bg-accent/20 text-white" : "bg-zinc-800 text-zinc-400"
+              }`}
+              onClick={() => setScope("user")}
+            >
+              {commerceText(locale, "scopePersonal")}
+            </button>
+            <button
+              type="button"
+              className={`chip ${
+                scope === "system" ? "bg-accent/20 text-white" : "bg-zinc-800 text-zinc-400"
+              }`}
+              onClick={() => setScope("system")}
+            >
+              {commerceText(locale, "scopeSystem")}
+            </button>
+          </div>
+        )}
+      </div>
+      <p className="text-xs text-zinc-500">{commerceText(locale, "connectionsHint")}</p>
       <ConnectionsPanel
-        title={t.myConnections}
-        apiBase="/api/me/providers"
-        queryKeyPrefix="my-providers"
-        showPoolLimits={false}
-        showComfyFiles={false}
+        scope={scope}
+        showPoolLimits={scope === "system"}
+        showComfyFiles={scope === "system"}
       />
     </div>
   );
 }
 
+interface ProviderDef {
+  id: string;
+  name: string;
+  description: string;
+  inputs: { key: string; label: string; type: string; required: boolean; placeholder: string }[];
+  models: { kind: string; name: string; modelName: string }[];
+  defaultConcurrency: number;
+  defaultRateLimitPerMin: number;
+}
+interface ProviderConfig {
+  providerId: string;
+  enabled: boolean;
+  setKeys: string[];
+  lastTestOk: boolean | null;
+  concurrency: number | null;
+  rateLimitPerMin: number | null;
+}
+
+/**
+ * One connection editor per management scope (D-003): the same component
+ * drives the admin's official scope (/api/providers) and every user's
+ * personal scope (/api/me/providers) — the draft survives failed saves, the
+ * test button stays disabled until the draft is saved, and every connection
+ * change invalidates the status lights, the model catalog and the bindings.
+ */
 function ConnectionsPanel({
-  title,
-  apiBase,
-  queryKeyPrefix,
+  scope,
   showPoolLimits,
   showComfyFiles,
 }: {
-  title: string;
-  apiBase: string;
-  queryKeyPrefix: string;
+  scope: "user" | "system";
   showPoolLimits: boolean;
   showComfyFiles: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const queryClient = useQueryClient();
+  const apiBase = scope === "user" ? "/api/me/providers" : "/api/providers";
+  const queryKeyPrefix = scope === "user" ? "my-providers" : "providers";
   const [expanded, setExpanded] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
   const [testResult, setTestResult] = useState<Record<string, string>>({});
+  const [rowError, setRowError] = useState<Record<string, string | null>>({});
 
   const data = useQuery({
     queryKey: [queryKeyPrefix],
     queryFn: () => api<{ providers: ProviderDef[]; configs: ProviderConfig[] }>(apiBase),
   });
 
+  const invalidateConnectionViews = () => {
+    queryClient.invalidateQueries({ queryKey: [queryKeyPrefix] });
+    queryClient.invalidateQueries({ queryKey: ["connections"] });
+    queryClient.invalidateQueries({ queryKey: ["me-catalog"] });
+    queryClient.invalidateQueries({ queryKey: ["bindings"] });
+    queryClient.invalidateQueries({ queryKey: ["connection-models"] });
+  };
+
+  const errorText = (message: string): string => {
+    if (message.includes("missing_required_inputs"))
+      return commerceText(locale, "missingRequiredInputs");
+    if (message.includes("invalid_input")) return commerceText(locale, "invalidInput");
+    if (message.includes("network_unreachable")) return commerceText(locale, "stateDisconnected");
+    return message;
+  };
+
   const save = useMutation({
     mutationFn: ({ providerId, body }: { providerId: string; body: unknown }) =>
       api(`${apiBase}/${providerId}`, { method: "PUT", json: body }),
-    onSuccess: (_, { providerId, body }) => {
-      if (body && typeof body === "object" && "inputValues" in body)
-        setDrafts((prev) => ({ ...prev, [providerId]: {} }));
-      setTestResult((prev) => ({ ...prev, [providerId]: "unknown" }));
-      queryClient.invalidateQueries({ queryKey: [queryKeyPrefix] });
-      queryClient.invalidateQueries({ queryKey: ["connections"] });
+    // The draft is cleared only after a successful save (D-003); a failed
+    // save keeps it so the user can fix the flagged fields and retry.
+    onSuccess: (_result, variables) => {
+      setDrafts((prev) => ({ ...prev, [variables.providerId]: {} }));
+      setRowError((prev) => ({ ...prev, [variables.providerId]: null }));
+      invalidateConnectionViews();
+    },
+    onError: (error, variables) => {
+      setRowError((prev) => ({
+        ...prev,
+        [variables.providerId]: errorText((error as Error)?.message ?? String(error)),
+      }));
     },
   });
 
@@ -432,139 +504,151 @@ function ConnectionsPanel({
       }),
     onSuccess: (result, providerId) => {
       setTestResult((prev) => ({ ...prev, [providerId]: result.status.state }));
-      queryClient.invalidateQueries({ queryKey: [queryKeyPrefix] });
-      queryClient.invalidateQueries({ queryKey: ["connections"] });
+      invalidateConnectionViews();
     },
   });
 
   const configFor = (id: string) => data.data?.configs.find((c) => c.providerId === id);
+  const stateLabel = (state: string): string =>
+    state === "connected"
+      ? commerceText(locale, "stateConnected")
+      : state === "disconnected"
+        ? commerceText(locale, "stateDisconnected")
+        : commerceText(locale, "stateUnknown");
 
   return (
     <div className="space-y-3">
-      <h2 className="text-base font-semibold text-white">{title}</h2>
-      <p className="text-xs text-zinc-500">{t.uiConnectionHint}</p>
-      {data.isLoading && <output>{t.loading}</output>}
-      {(data.isError || save.isError || test.isError) && (
-        <p role="alert" className="text-sm text-red-300">
-          {t.operationFailed}
-        </p>
-      )}
       <div className="divide-y divide-edge rounded-md border border-edge">
-        {data.data?.providers.map((provider) => {
+        {data.data?.providers?.map((provider) => {
           const config = configFor(provider.id);
           const draft = drafts[provider.id] ?? {};
+          const draftDirty = Object.keys(draft).length > 0;
           const isOpen = expanded === provider.id;
-          const status = connectionPresentation(config, testResult[provider.id], t);
+          const state = testResult[provider.id];
+          const passwordInputs = provider.inputs.filter((input) => input.type === "password");
           return (
             <div key={provider.id}>
               {/* Compact row: name + small description on the same line */}
               <div className="flex w-full items-center gap-3 px-3 py-2 hover:bg-surface/60">
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
-                  aria-expanded={isOpen}
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   onClick={() => setExpanded(isOpen ? null : provider.id)}
                 >
                   <span className="text-sm font-medium text-white">{provider.name}</span>
                   <span className="min-w-0 flex-1 truncate text-xs text-zinc-500">
                     {providerDescription(provider.id, provider.description, t)}
                   </span>
-                  <span className="flex w-full flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
-                    <span
-                      className={`chip py-0 text-[10px] ${
-                        config && config.setKeys.length > 0
-                          ? "bg-zinc-800 text-zinc-300"
-                          : "bg-zinc-900 text-zinc-500 border border-edge"
-                      }`}
-                    >
-                      {status.configuration}
-                    </span>
-                    <span
-                      className={`chip py-0 text-[10px] ${
-                        status.connected
-                          ? "bg-emerald-950/60 text-emerald-300 border border-emerald-800/50"
-                          : status.test === t.disconnected
-                            ? "bg-red-950/60 text-red-300 border border-red-800/50"
-                            : "bg-zinc-800/60 text-zinc-400"
-                      }`}
-                    >
-                      {status.test}
-                    </span>
-                    <span
-                      className={`chip py-0 text-[10px] ${
-                        config?.enabled
-                          ? "bg-sky-950/50 text-sky-300 border border-sky-800/50"
-                          : "bg-zinc-800/40 text-zinc-500"
-                      }`}
-                    >
-                      {status.enabled}
-                    </span>
-                  </span>
+                  {test.isPending && test.variables === provider.id ? (
+                    <span className="chip bg-zinc-800 text-zinc-400">…</span>
+                  ) : (
+                    state && (
+                      <span
+                        className={`chip ${
+                          state === "connected"
+                            ? "bg-emerald-900 text-emerald-300"
+                            : state === "disconnected"
+                              ? "bg-red-900 text-red-300"
+                              : "bg-zinc-800 text-zinc-400"
+                        }`}
+                      >
+                        {stateLabel(state)}
+                      </span>
+                    )
+                  )}
                 </button>
                 <label className="flex shrink-0 items-center gap-1.5 text-xs text-zinc-400">
                   <input
                     type="checkbox"
-                    disabled={save.isPending}
-                    aria-label={`${provider.name}: ${t.enabled}`}
                     checked={config?.enabled ?? false}
                     onChange={(e) =>
                       save.mutate({ providerId: provider.id, body: { enabled: e.target.checked } })
                     }
                   />
-                  {status.enabled}
+                  {t.enabled}
                 </label>
               </div>
 
               {isOpen && (
                 <div className="space-y-3 border-t border-edge bg-surface/40 px-3 py-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    {provider.inputs.map((input) => (
-                      <input
-                        key={input.key}
-                        className="input w-full min-w-0 sm:w-60"
-                        aria-label={providerInputLabel(input.key, input.label, t)}
-                        disabled={save.isPending}
-                        type={input.type === "password" ? "password" : "text"}
-                        {...providerInputAttributes(provider.id, input)}
-                        placeholder={
-                          input.placeholder && !config?.setKeys.includes(input.key)
-                            ? input.placeholder
-                            : providerInputPlaceholder(
-                                input.key,
-                                input.label,
-                                config?.setKeys.includes(input.key) ?? false,
-                                t,
-                              )
-                        }
-                        value={draft[input.key] ?? ""}
-                        onChange={(e) =>
-                          setDrafts((prev) => ({
-                            ...prev,
-                            [provider.id]: { ...prev[provider.id], [input.key]: e.target.value },
-                          }))
-                        }
-                      />
-                    ))}
+                    {provider.inputs.map((input) => {
+                      const saved = config?.setKeys.includes(input.key) ?? false;
+                      return (
+                        <span key={input.key} className="flex items-center gap-1">
+                          <input
+                            className="input w-60"
+                            type={input.type === "password" ? "password" : "text"}
+                            {...providerInputAttributes(provider.id, input)}
+                            placeholder={
+                              input.placeholder && !saved
+                                ? input.placeholder
+                                : providerInputPlaceholder(input.key, input.label, saved, t)
+                            }
+                            value={draft[input.key] ?? ""}
+                            onChange={(e) =>
+                              setDrafts((prev) => ({
+                                ...prev,
+                                [provider.id]: {
+                                  ...prev[provider.id],
+                                  [input.key]: e.target.value,
+                                },
+                              }))
+                            }
+                          />
+                          {input.type === "password" && saved && (
+                            <button
+                              type="button"
+                              className="btn-ghost h-8 px-1.5 text-[10px] text-zinc-500"
+                              onClick={() => {
+                                save.mutate({
+                                  providerId: provider.id,
+                                  body: { clearKeys: [input.key] },
+                                });
+                                setDrafts((prev) => ({
+                                  ...prev,
+                                  [provider.id]: { ...prev[provider.id], [input.key]: "" },
+                                }));
+                              }}
+                            >
+                              {commerceText(locale, "clear")}
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
                     <button
                       type="button"
                       className="btn"
-                      disabled={Object.keys(draft).length === 0 || save.isPending}
-                      onClick={() => {
-                        save.mutate({ providerId: provider.id, body: { inputValues: draft } });
-                      }}
+                      disabled={draftDirty || save.isPending}
+                      onClick={() =>
+                        save.mutate({ providerId: provider.id, body: { inputValues: draft } })
+                      }
                     >
                       {t.save}
                     </button>
                     <button
                       type="button"
                       className="btn-ghost"
-                      disabled={test.isPending || save.isPending || Object.keys(draft).length > 0}
-                      title={Object.keys(draft).length > 0 ? t.uiSaveBeforeTest : undefined}
+                      title={draftDirty ? commerceText(locale, "saveFirstHint") : undefined}
+                      disabled={draftDirty || test.isPending || !config}
                       onClick={() => test.mutate(provider.id)}
                     >
                       {t.test}
                     </button>
                   </div>
+                  {rowError[provider.id] && (
+                    <p className="text-xs text-red-400">{rowError[provider.id]}</p>
+                  )}
+                  {passwordInputs.some((input) => config?.setKeys.includes(input.key)) && (
+                    <p className="text-xs text-zinc-500">
+                      {commerceText(locale, "savedSecret")}:{" "}
+                      {passwordInputs
+                        .filter((input) => config?.setKeys.includes(input.key))
+                        .map((input) => input.label)
+                        .join(", ")}
+                    </p>
+                  )}
                   {showPoolLimits && (
                     <PoolLimits
                       def={provider}
@@ -572,14 +656,11 @@ function ConnectionsPanel({
                       onSave={(body) => save.mutate({ providerId: provider.id, body })}
                     />
                   )}
-                  <div className="flex flex-wrap gap-1.5">
-                    {provider.models.map((model) => (
-                      <span key={model.modelName} className="chip bg-zinc-800 text-zinc-400">
-                        {modelKindLabel(model.kind, t)} ·{" "}
-                        {modelDisplayName(model.modelName, model.name, t)}
-                      </span>
-                    ))}
-                  </div>
+                  <ConnectionModels
+                    providerId={provider.id}
+                    supportedKinds={provider.models.map((model) => model.kind)}
+                    scope={scope}
+                  />
                   {showComfyFiles && provider.id === "comfyui" && <ComfyFilesManager />}
                 </div>
               )}
@@ -590,7 +671,6 @@ function ConnectionsPanel({
     </div>
   );
 }
-
 /**
  * Per-connection scheduler pool limits. Blank input clears the override → the
  * provider default applies. Saved on blur/Enter and effective on the next

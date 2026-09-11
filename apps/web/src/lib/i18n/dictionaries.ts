@@ -80,7 +80,7 @@ const en = {
   canvasNoPromptSnapshot: "This result has no saved prompt snapshot.",
   appName: "MarkArtLand",
   login: "Sign in",
-  loginHint: "Local account — created on first sign-in",
+  loginHint: "Sign in to your account or register as a new user",
   register: "Register",
   confirmPassword: "Confirm password",
   passwordMismatch: "Passwords do not match",
@@ -1768,7 +1768,7 @@ const zh: Dict = {
 
   appName: "MarkArtLand",
   login: "登录",
-  loginHint: "本地账户 — 首次登录自动创建",
+  loginHint: "登录已有账户，或注册普通用户账户",
   register: "注册",
   confirmPassword: "确认密码",
   passwordMismatch: "两次密码不一致",
@@ -3416,7 +3416,7 @@ const ja: Dict = {
 
   appName: "MarkArtLand",
   login: "ログイン",
-  loginHint: "ローカルアカウント — 初回ログイン時に作成",
+  loginHint: "既存のアカウントでログイン、または一般ユーザーとして登録",
   register: "登録",
   confirmPassword: "パスワード確認",
   passwordMismatch: "パスワードが一致しません",

@@ -1,9 +1,17 @@
 import { join } from "node:path";
-import { createDb, providerConfigs, runMigrations } from "@markartland/db";
+import {
+  createDb,
+  projects,
+  providerConfigs,
+  runMigrations,
+  settings,
+  users,
+} from "@markartland/db";
 import type { ComfyGraph } from "@markartland/providers";
 import { GenerationIntentSchema } from "@markartland/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runComfyJob } from "./comfyClient";
+import { DEFAULT_COMMERCE_CONFIG, adjustAccount } from "./commerce";
 import { buildRecordingLlmClient } from "./llm";
 import { localEndpointLease, runWithLocalEndpointLease } from "./schedulerPolicy";
 
@@ -40,6 +48,45 @@ function seedLmStudio(db: ReturnType<typeof makeDb>) {
       lastTestOk: null,
     })
     .run();
+}
+
+/**
+ * The lease flow runs real text calls through the official credit boundary
+ * (D-007/D-008), so the owning project needs a billable account with a
+ * tariff for the lmstudio text model.
+ */
+function seedBillableLeaseProject(db: ReturnType<typeof makeDb>) {
+  db.insert(users)
+    .values({ id: "usr_lease", name: "Lease", passwordHash: "h", locale: "en", createdAt: 1 })
+    .run();
+  db.insert(projects)
+    .values({ id: "project-lease", userId: "usr_lease", name: "Lease", createdAt: 1, updatedAt: 1 })
+    .run();
+  db.insert(settings)
+    .values({
+      key: "commerce.config.v1",
+      value: JSON.stringify({
+        ...DEFAULT_COMMERCE_CONFIG,
+        tariffs: [
+          {
+            providerId: "lmstudio",
+            model: "local-model",
+            kind: "text",
+            unit: "token",
+            creditsPerUnit: 1,
+          },
+        ],
+      }),
+    })
+    .run();
+  adjustAccount(db, "usr_admin", {
+    userId: "usr_lease",
+    tier: "free",
+    targetBalance: 1_000_000,
+    expiresAt: null,
+    reason: "lease test seed",
+    requestId: "seed-lease-balance",
+  });
 }
 
 function lmResponse(): Response {
@@ -83,6 +130,7 @@ describe("D-152 local endpoint lease coverage", () => {
     );
     const db = makeDb();
     seedLmStudio(db);
+    seedBillableLeaseProject(db);
     const client = buildRecordingLlmClient(db, "project-lease", "lease-test");
     let releaseComfy!: () => void;
     const comfyHeld = new Promise<void>((resolve) => {

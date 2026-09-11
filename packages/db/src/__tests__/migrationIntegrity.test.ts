@@ -253,7 +253,7 @@ describe("migration integrity", () => {
     ).toThrow();
   });
 
-  it("regression: 旧用户表补 role 时保留既有账号的管理员权限", () => {
+  it("regression: 旧用户表补 role 时默认普通权限并保留既有账号", () => {
     const db = createDb(":memory:");
     db.$client.exec(
       "CREATE TABLE users (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, locale TEXT DEFAULT 'en' NOT NULL, created_at INTEGER NOT NULL)",
@@ -270,7 +270,7 @@ describe("migration integrity", () => {
     const row = db.$client.prepare("SELECT role FROM users WHERE id = 'usr_old'").get() as {
       role: string;
     };
-    expect(row.role).toBe("admin");
+    expect(row.role).toBe("user");
     const sessionTable = db.$client
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='auth_sessions'")
       .get() as { name: string } | undefined;

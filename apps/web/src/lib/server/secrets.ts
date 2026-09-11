@@ -59,24 +59,55 @@ export function sealProviderInputValues(input: {
   def: Pick<ProviderDef, "inputs">;
   existing?: Record<string, string>;
   submitted: Record<string, string>;
+  /** Explicit clear action — removes the key (and its stored secret), wins before submissions. */
+  clearKeys?: readonly string[];
 }): Record<string, string> {
   const secrets = readSecretMap();
   const protectedKeys = secretKeys(input.def);
   const output = { ...(input.existing ?? {}) };
-  let changed = false;
+  let secretsChanged = false;
+
+  // An explicit clear must never be silently kept: drop the stored secret and
+  // the merged value before applying any submitted values.
+  for (const key of input.clearKeys ?? []) {
+    const previous = output[key];
+    delete output[key];
+    if (protectedKeys.has(key) && previous && secrets[previous] !== undefined) {
+      delete secrets[previous];
+      secretsChanged = true;
+    }
+  }
+
   for (const [key, value] of Object.entries(input.submitted)) {
     if (!protectedKeys.has(key)) {
       output[key] = value;
       continue;
     }
-    if (value === MASKED_VALUE) continue;
+    // Masked echo and blank submissions both mean "keep the saved secret" —
+    // neither clears it (explicit clearing goes through clearKeys).
+    if (value === MASKED_VALUE || value === "") continue;
     const ref = secretRef(input.configId, key);
-    secrets[ref] = value;
+    if (secrets[ref] !== value) {
+      secrets[ref] = value;
+      secretsChanged = true;
+    }
     output[key] = ref;
-    changed = true;
   }
-  if (changed) writeSecretMap(secrets);
+  if (secretsChanged) writeSecretMap(secrets);
   return output;
+}
+
+/**
+ * Canonical fingerprint of stored input values — key order independent.
+ * Used to detect credential changes (invalidate the stored test verdict) and
+ * to discard stale connection-test results that raced a newer save.
+ */
+export function providerInputValuesFingerprint(values: Record<string, string>): string {
+  return JSON.stringify(
+    Object.keys(values)
+      .sort()
+      .map((key) => [key, values[key]]),
+  );
 }
 
 export function hydrateProviderConfig<T extends { inputValues: Record<string, string> }>(
@@ -120,6 +151,30 @@ export function migrateProviderSecrets(db: MarkArtLandDb, defs: readonly Provide
   return migrated;
 }
 
-export function maskedProviderInputValues(config: StoredProviderConfig): Record<string, string> {
-  return Object.fromEntries(Object.keys(config.inputValues).map((key) => [key, MASKED_VALUE]));
+/**
+ * Client-safe view of a stored config: only keys declared by the provider are
+ * exposed — non-sensitive declared fields keep their saved value (URL echo,
+ * per D-003), password fields collapse to a "saved" marker, and any undeclared
+ * legacy key is dropped from the response entirely.
+ */
+export function maskedProviderInputValues(
+  config: Pick<StoredProviderConfig, "inputValues">,
+  def: Pick<ProviderDef, "inputs"> | undefined,
+): Record<string, string> {
+  const declared = def ? new Set(def.inputs.map((input) => input.key)) : new Set<string>();
+  const protectedKeys = def ? secretKeys(def) : new Set<string>();
+  return Object.fromEntries(
+    Object.entries(config.inputValues)
+      .filter(([key]) => declared.has(key))
+      .map(([key, value]) => [key, protectedKeys.has(key) ? MASKED_VALUE : value]),
+  );
+}
+
+/** Declared keys that currently hold a stored value (secrets count as set). */
+export function providerSetKeys(
+  config: Pick<StoredProviderConfig, "inputValues">,
+  def: Pick<ProviderDef, "inputs"> | undefined,
+): string[] {
+  const declared = def ? new Set(def.inputs.map((input) => input.key)) : new Set<string>();
+  return Object.keys(config.inputValues).filter((key) => declared.has(key));
 }

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { authorizeSystemAdmin } from "./adminGuard";
 
 const baseUser = {
@@ -9,6 +9,13 @@ const baseUser = {
   locale: "en",
   createdAt: 1,
 };
+afterEach(() => vi.unstubAllEnvs());
+
+it("denies administration in user preview and in compiled local mode", () => {
+  expect(authorizeSystemAdmin(baseUser, true).ok).toBe(false);
+  vi.stubEnv("NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "local");
+  expect(authorizeSystemAdmin(baseUser).ok).toBe(false);
+});
 
 it("regression: system administration distinguishes unauthenticated, ordinary, and admin users", async () => {
   const unauthenticated = authorizeSystemAdmin(null);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  PROVIDER_INPUT_VALUE_MAX_LENGTH,
   TEXT_GENERATION_TOKEN_LIMIT,
   TextModelDefSchema,
   providerInputValuesSchema,
@@ -30,6 +31,35 @@ describe("providerInputValuesSchema", () => {
     });
 
     expect(parsed.success).toBe(true);
+  });
+
+  it("rejects undeclared input keys (D-003)", () => {
+    const parsed = providerInputValuesSchema(providerDef).safeParse({
+      apiKey: "sk-test",
+      baseUrl: "https://api.example.test",
+      adminBypass: "1",
+    });
+
+    expect(parsed.success).toBe(false);
+  });
+
+  it("rejects javascript: URLs and URLs with embedded credentials (D-003)", () => {
+    for (const baseUrl of ["javascript:alert(1)", "https://user:pass@api.example.test"]) {
+      const parsed = providerInputValuesSchema(providerDef).safeParse({
+        apiKey: "sk-test",
+        baseUrl,
+      });
+      expect(parsed.success).toBe(false);
+    }
+  });
+
+  it("rejects oversized values (D-003)", () => {
+    const parsed = providerInputValuesSchema(providerDef).safeParse({
+      apiKey: "k".repeat(PROVIDER_INPUT_VALUE_MAX_LENGTH + 1),
+      baseUrl: "https://api.example.test",
+    });
+
+    expect(parsed.success).toBe(false);
   });
 });
 

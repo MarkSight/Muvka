@@ -18,12 +18,19 @@ import {
   type ProviderConfig,
   type ProviderDef,
   TEXT_GENERATION_TOKEN_LIMIT,
+  newId,
 } from "@markartland/shared";
 import type { LanguageModel } from "ai";
 import { and, eq, isNull } from "drizzle-orm";
 import { auditOwner } from "./audit/auditOwner";
+import { withCreditCharge } from "./commerce";
 import { recordLlmTimeoutDiagnostic, recordLongLlmOutput } from "./llmDiagnostics";
+import {
+  encodeModelRef as encodeModelRefLeaf,
+  parseModelRef as parseModelRefLeaf,
+} from "./modelRef";
 import { providerPolicyFetch } from "./outboundPolicy";
+import { ownerDefaultModelSource, ownerDefaultUnavailable } from "./personalModels";
 import {
   type ProviderConfigTier,
   enabledProviderConfigsForOwner,
@@ -50,8 +57,6 @@ export interface ResolvedText {
   matchedTier: ProviderConfigTier;
 }
 
-const MODEL_REF_SEPARATOR = "::";
-
 interface TextModelCandidate {
   def: ProviderDef;
   config: ProviderConfig;
@@ -60,20 +65,14 @@ interface TextModelCandidate {
 }
 
 export function encodeModelRef(providerId: string, modelName: string): string {
-  return `${providerId}${MODEL_REF_SEPARATOR}${modelName}`;
+  return encodeModelRefLeaf(providerId, modelName);
 }
 
 function parseModelRef(modelRef?: string | null): {
   providerId: string | null;
   modelName: string | null;
 } {
-  if (!modelRef) return { providerId: null, modelName: null };
-  const index = modelRef.indexOf(MODEL_REF_SEPARATOR);
-  if (index === -1) return { providerId: null, modelName: modelRef };
-  return {
-    providerId: modelRef.slice(0, index) || null,
-    modelName: modelRef.slice(index + MODEL_REF_SEPARATOR.length) || null,
-  };
+  return parseModelRefLeaf(modelRef);
 }
 
 export function resolveTextModelCandidate(
@@ -194,6 +193,11 @@ export function resolveTextLlm(
       matchedTier: tierByProvider.get(match.providerId) ?? "system",
     };
   }
+  if (ownerDefaultUnavailable(db, ownerId, "text", modelName)) {
+    throw new Error(
+      "connection_unavailable: your selected default model's connection is disabled or deleted — re-enable it or pick another default in Settings",
+    );
+  }
   throw new Error(
     "No enabled text model. Open Settings → Model Connections, enable a text provider (e.g. DeepSeek) and add your API key.",
   );
@@ -216,6 +220,11 @@ export function resolveTextLlm(
  */
 export function defaultTextModelName(db: MarkArtLandDb, projectId: string): string | undefined {
   const ownerId = resolveOwnerIdForProject(db, projectId);
+  // The user's explicit default wins and is returned AS-IS: if its connection
+  // went away, the call below must fail with connection_unavailable rather
+  // than silently draining a paid official source (D-004).
+  const explicit = ownerDefaultModelSource(db, ownerId, "text");
+  if (explicit) return explicit.ref;
   const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) => ({
     ...entry.config,
     lastTestAt: null,
@@ -244,15 +253,87 @@ export function defaultTextModelName(db: MarkArtLandDb, projectId: string): stri
 }
 
 /**
+ * Upper-bound unit estimate for one text call: every input character counts as
+ * one token (CJK worst case — tokenizers never exceed it on natural text) plus
+ * the clamped output ceiling. The quote is an authorization cap, never the bill.
+ */
+function estimateTextMaxUnits(input: LlmCallInput, maxOutputTokens: number): number {
+  let chars = input.system?.length ?? 0;
+  for (const message of input.messages) {
+    if (typeof message.content === "string") chars += message.content.length;
+    else if (message.content) chars += JSON.stringify(message.content).length;
+    if (message.files) chars += JSON.stringify(message.files).length;
+  }
+  for (const tool of input.tools ?? []) {
+    chars += (tool.description?.length ?? 0) + JSON.stringify(tool.parameters ?? {}).length;
+  }
+  return chars + maxOutputTokens;
+}
+
+/**
+ * Settled units from returned usage (prompt + completion, platform-unified
+ * rate; provider input/output/cache USD detail keeps its own records). A
+ * missing or all-zero usage is UNKNOWN — never billed as zero consumption.
+ */
+function actualTextUnits(response: LlmResponse): number | null {
+  const usage = response.usage;
+  if (!usage) return null;
+  const total = (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0);
+  if (!Number.isFinite(total) || total <= 0) return null;
+  return total;
+}
+
+/**
  * LlmClient for agent sessions: bridges to the AI SDK and records every
- * call's token usage into the unified usage table.
+ * call's token usage into the unified usage table. `innerOverride` exists for
+ * tests that script the provider transport.
  */
 export function buildRecordingLlmClient(
   db: MarkArtLandDb,
   projectId: string,
   source: string,
+  innerOverride?: LlmClient,
 ): LlmClient {
-  const inner = new AiSdkClient((modelName) => resolveTextLlm(db, projectId, modelName).model);
+  const inner =
+    innerOverride ?? new AiSdkClient((modelName) => resolveTextLlm(db, projectId, modelName).model);
+
+  /**
+   * Official-credit reservation/settlement around one execution (D-007). The
+   * model and credentials are resolved ONCE by the caller and the billing
+   * input is derived from that same snapshot, so an async config change can
+   * never bill a different provider than the one actually called. Personal
+   * connections and unlimited admins never reserve (withCreditCharge no-ops).
+   */
+  const runBilled = <T>(
+    resolved: ResolvedText,
+    input: LlmCallInput,
+    execute: () => Promise<T>,
+    actualUnits: (value: T) => number | null,
+  ): Promise<T> => {
+    // System-internal calls without a project (e.g. ComfyUI adaptation) have
+    // no billable owner — they run uncharged like the unlimited admin tier.
+    if (!projectId) return execute();
+    const purpose = input.purpose ?? "worker_text";
+    return withCreditCharge(
+      db,
+      {
+        projectId,
+        providerId: resolved.providerId,
+        model: resolved.modelName,
+        kind: "text",
+        personal: resolved.matchedTier === "user",
+        requestId: newId("req"),
+        maxUnits: estimateTextMaxUnits(
+          input,
+          clampOutputTokens(input.maxOutputTokens, resolved.maxOutputTokens, purpose),
+        ),
+        configFingerprint: resolved.providerConfig.id,
+      },
+      execute,
+      actualUnits,
+    );
+  };
+
   const record = (
     resolved: ResolvedText,
     input: LlmCallInput,
@@ -391,13 +472,19 @@ export function buildRecordingLlmClient(
       const audited = withLifecycleAudit(prepared, resolved, source, collector);
       const timing = createModelTelemetryTiming();
       const response = await runWithLocalEndpointLease(resolved.providerId, () =>
-        executeTextCall(
-          audited,
+        runBilled(
           resolved,
-          (prepared) => inner.call(prepared),
-          (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
-          (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
-          { projectId, source, partialText: () => "" },
+          audited,
+          () =>
+            executeTextCall(
+              audited,
+              resolved,
+              (prepared) => inner.call(prepared),
+              (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
+              (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
+              { projectId, source, partialText: () => "" },
+            ),
+          actualTextUnits,
         ),
       );
       response.performance = mergePerformance(collector.snapshot(), timing.snapshot());
@@ -422,13 +509,22 @@ export function buildRecordingLlmClient(
         },
       };
       const response = await runWithLocalEndpointLease(resolved.providerId, () =>
-        executeTextCall(
-          audited,
+        runBilled(
           resolved,
-          (prepared) => inner.stream(prepared, observedHandlers),
-          (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
-          (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
-          { projectId, source, partialText: () => partialText },
+          audited,
+          () =>
+            executeTextCall(
+              audited,
+              resolved,
+              (prepared) => {
+                if (!inner.stream) throw new Error("stream_unsupported");
+                return inner.stream(prepared, observedHandlers);
+              },
+              (completed) => record(resolved, audited, completed, timing, collector.snapshot()),
+              (error) => recordFailure(resolved, audited, error, timing, collector.snapshot()),
+              { projectId, source, partialText: () => partialText },
+            ),
+          actualTextUnits,
         ),
       );
       response.performance = mergePerformance(collector.snapshot(), timing.snapshot());
@@ -738,6 +834,9 @@ async function executeTextCall(
       "provider_error",
       error instanceof Error ? error.message : String(error),
     );
+    // Keep the underlying SDK error reachable so billing can classify a
+    // confirmed provider rejection (HTTP 4xx) and release the reservation.
+    executionError.cause = error;
     onFailure(executionError);
     throw executionError;
   } finally {

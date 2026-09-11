@@ -13,6 +13,7 @@ import {
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { describe, expect, it } from "vitest";
 import {
+  MissingRequiredProviderInputs,
   createComfyWorkflowFile,
   deleteComfyWorkflowFile,
   deleteProviderConfig,
@@ -108,20 +109,11 @@ describe("system config commands", () => {
       ])
       .run();
     const provider = BUILTIN_PROVIDERS.find((row) => row.id === "deepseek")!;
+    const values = { apiKey: "system-key", baseUrl: "https://api.example.test/v1" };
 
-    upsertProviderConfig(db, provider, { enabled: true, inputValues: { apiKey: "system-key" } });
-    upsertProviderConfig(
-      db,
-      provider,
-      { enabled: true, inputValues: { apiKey: "a-key" } },
-      "usr_a",
-    );
-    upsertProviderConfig(
-      db,
-      provider,
-      { enabled: true, inputValues: { apiKey: "b-key" } },
-      "usr_b",
-    );
+    upsertProviderConfig(db, provider, { enabled: true, inputValues: values });
+    upsertProviderConfig(db, provider, { enabled: true, inputValues: values }, "usr_a");
+    upsertProviderConfig(db, provider, { enabled: true, inputValues: values }, "usr_b");
 
     const rows = db
       .select()
@@ -152,6 +144,75 @@ describe("system config commands", () => {
 
     // Deleting again (already gone) is a no-op, not an error.
     expect(() => deleteProviderConfig(db, provider.id, "usr_a")).not.toThrow();
+  });
+
+  it("rejects a value save whose merged inputs still miss required fields (D-003)", () => {
+    const db = makeDb();
+    const provider = BUILTIN_PROVIDERS.find((row) => row.id === "openai-compatible")!;
+    expect(() =>
+      upsertProviderConfig(db, provider, {
+        enabled: false,
+        inputValues: { apiKey: "k" },
+      }),
+    ).toThrow(MissingRequiredProviderInputs);
+    expect(db.select().from(providerConfigs).all()).toHaveLength(0);
+
+    // A complete save lands, and re-saving just the base URL passes because the
+    // stored key is merged back in before the required check.
+    upsertProviderConfig(db, provider, {
+      inputValues: { apiKey: "k", baseUrl: "https://a.test/v1" },
+    });
+    upsertProviderConfig(db, provider, {
+      inputValues: { baseUrl: "https://b.test/v1" },
+    });
+    const row = db.select().from(providerConfigs).get()!;
+    expect(Object.keys(row.inputValues).sort()).toEqual(["apiKey", "baseUrl"]);
+    expect(row.inputValues.baseUrl).toBe("https://b.test/v1");
+  });
+
+  it("voids the stored test verdict when credentials change but keeps it otherwise (D-004)", () => {
+    const db = makeDb();
+    const provider = BUILTIN_PROVIDERS.find((row) => row.id === "deepseek")!;
+    upsertProviderConfig(db, provider, {
+      enabled: true,
+      inputValues: { apiKey: "k1", baseUrl: "https://a.test/v1" },
+    });
+    const row = () => db.select().from(providerConfigs).get()!;
+
+    db.update(providerConfigs)
+      .set({ lastTestAt: 111, lastTestOk: true })
+      .where(eq(providerConfigs.id, row().id))
+      .run();
+
+    // Unrelated save (model list) must not void the verdict.
+    upsertProviderConfig(db, provider, { enabledModels: ["m1"] });
+    expect(row().lastTestOk).toBe(true);
+
+    // Re-saving the same values must not void it either.
+    upsertProviderConfig(db, provider, { inputValues: { apiKey: "k1" } });
+    expect(row().lastTestOk).toBe(true);
+
+    // A credential change does — even though the stored ref shape is identical.
+    upsertProviderConfig(db, provider, { inputValues: { apiKey: "k2" } });
+    expect(row().lastTestAt).toBeNull();
+    expect(row().lastTestOk).toBeNull();
+  });
+
+  it("applies explicit clearKeys even when a draft re-submits the masked value (D-003)", () => {
+    const db = makeDb();
+    const provider = BUILTIN_PROVIDERS.find((row) => row.id === "deepseek")!;
+    upsertProviderConfig(db, provider, {
+      inputValues: { apiKey: "k1", baseUrl: "https://a.test/v1" },
+    });
+    // Clearing the key while a stale draft still carries the masked marker.
+    upsertProviderConfig(db, provider, {
+      inputValues: { apiKey: "•••" },
+      clearKeys: ["apiKey"],
+    });
+    const row = db.select().from(providerConfigs).get()!;
+    expect(row.inputValues.apiKey).toBeUndefined();
+    expect(row.inputValues.baseUrl).toBe("https://a.test/v1");
+    expect(row.lastTestOk).toBeNull();
   });
 
   it("owns workflow create, failure and delete", () => {

@@ -125,11 +125,13 @@ describe("episode assets panel operations", () => {
   });
 
   it("regression: production asset lightbox crops full images in a ratio frame（2026-06-21）", () => {
-    const lightbox = readFileSync(fileURLToPath(new URL("../../../components/MediaLightbox.tsx", import.meta.url)), "utf8");
+    const lightbox = readFileSync(
+      fileURLToPath(new URL("../../../components/MediaLightbox.tsx", import.meta.url)),
+      "utf8",
+    );
     expect(source).toContain("<SharedMediaLightbox");
     expect(lightbox).toContain("resolveMediaSrc(projectId, src)");
     expect(lightbox).toContain('className="h-full w-full object-contain"');
     expect(lightbox).toContain("t.assetPromptLabel");
-
   });
 });

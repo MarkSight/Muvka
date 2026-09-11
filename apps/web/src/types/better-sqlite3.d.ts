@@ -13,7 +13,9 @@ declare module "better-sqlite3" {
 
     interface Database {
       prepare(source: string): Statement;
-      transaction<T extends (...args: never[]) => unknown>(fn: T): T;
+      transaction<T extends (...args: never[]) => unknown>(
+        fn: T,
+      ): T & { immediate: T; deferred: T; exclusive: T };
       exec(source: string): this;
       pragma(source: string): unknown;
       close(): void;
@@ -23,7 +25,9 @@ declare module "better-sqlite3" {
   class Database implements Database.Database {
     constructor(filename: string);
     prepare(source: string): Database.Statement;
-    transaction<T extends (...args: never[]) => unknown>(fn: T): T;
+    transaction<T extends (...args: never[]) => unknown>(
+      fn: T,
+    ): T & { immediate: T; deferred: T; exclusive: T };
     exec(source: string): this;
     pragma(source: string): unknown;
     close(): void;

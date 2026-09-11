@@ -244,5 +244,9 @@ table.compact-table th {
 }
 
 /* The assistant owns secondary content without occupying the editing surface. */
-.support-continuity-slot:not(:empty) + .support-continuity-empty { display: none; }
-[hidden] { display: none !important; }
+.support-continuity-slot:not(:empty) + .support-continuity-empty {
+  display: none;
+}
+[hidden] {
+  display: none !important;
+}

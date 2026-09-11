@@ -30,7 +30,9 @@ describe("project home global settings access", () => {
     const source = read("src/components/settings/SettingsModal.tsx");
 
     expect(source).toContain("projectId?: string");
-    expect(source).toContain('projectId ? "project" : "myConnections"');
+    // D-003 unified the connection tabs: the modal opens on the single API
+    // connections entry when launched without a project context.
+    expect(source).toContain('projectId ? "project" : "connections"');
     expect(source).toContain('id: "project" as const');
     expect(source).toContain('id: "usage" as const');
     expect(source).toContain('activeSection === "project" && projectId');

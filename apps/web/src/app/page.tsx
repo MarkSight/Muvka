@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPreview } from "@/components/AdminPreview";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
@@ -790,6 +791,9 @@ function ProjectsPage() {
         </div>
       )}
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <div className="fixed bottom-4 left-4">
+        <AdminPreview />
+      </div>
     </div>
   );
 }

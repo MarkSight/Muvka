@@ -1,9 +1,11 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { authSessions, users } from "@markartland/db";
+import { authSessions, settings, users } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
-import { and, eq, gt, lt, or, sql } from "drizzle-orm";
+import { and, eq, gt, lt, or } from "drizzle-orm";
 import { cookies } from "next/headers";
+import { z } from "zod";
 import { serverContext } from "./context";
+import { isLocalEdition } from "./deployment";
 
 const COOKIE = "mal_uid";
 export const SESSION_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
@@ -40,49 +42,89 @@ export function verifyPassword(password: string, stored: string): boolean {
 
 export type UserRole = "admin" | "user";
 
-/**
- * Local login: verifies an existing account. Only an empty installation may
- * initialize its first account; that account becomes the system administrator.
- */
-export function loginOrRegister(name: string, password: string) {
+export const registrationBody = z
+  .object({
+    name: z
+      .string()
+      .transform((name) => name.normalize("NFKC").trim())
+      .pipe(z.string().min(1).max(128)),
+    password: z.string().min(8).max(1024),
+  })
+  .strict();
+export function normalizedAccountName(name: string): string {
+  return name.normalize("NFKC").trim().toLowerCase();
+}
+function matchingAccounts(name: string) {
+  const key = normalizedAccountName(name);
+  return serverContext()
+    .db.select()
+    .from(users)
+    .all()
+    .filter((user) => normalizedAccountName(user.name) === key);
+}
+/** Bootstrap is transactional and never resets an existing password. */
+export function initializeAccounts() {
   const { db } = serverContext();
-  const existing = db.select().from(users).where(eq(users.name, name)).get();
-  if (existing) {
-    if (!verifyPassword(password, existing.passwordHash)) {
-      throw new Error("invalid_credentials");
-    }
-    return existing;
-  }
+  if (isLocalEdition()) return;
+  db.$client
+    .transaction(() => {
+      const key = "accounts.bootstrap.server.v1";
+      if (db.select().from(settings).where(eq(settings.key, key)).get()) return;
+      const existing = matchingAccounts("Mark");
+      if (existing.length > 1) throw new Error("ambiguous_account_name");
+      if (existing[0])
+        db.update(users).set({ role: "admin" }).where(eq(users.id, existing[0].id)).run();
+      else
+        db.insert(users)
+          .values({
+            id: newId("usr"),
+            name: "Mark",
+            passwordHash: hashPassword("Mark123"),
+            role: "admin",
+            locale: "zh",
+            createdAt: now(),
+          })
+          .run();
+      db.insert(settings).values({ key, value: "initialized" }).run();
+    })
+    .immediate();
+}
+/** Kept as a compatibility name for callers; login never registers an account. */
+export function loginOrRegister(name: string, password: string) {
+  initializeAccounts();
+  const matches = matchingAccounts(name);
+  const existing = matches.length === 1 ? matches[0] : undefined;
+  if (!existing || !verifyPassword(password, existing.passwordHash))
+    throw new Error("invalid_credentials");
+  return existing;
+}
 
-  const initializeFirstAdmin = db.$client.transaction(() => {
-    const count = db.select({ count: sql<number>`count(*)` }).from(users).get()?.count ?? 0;
-    if (count > 0) throw new Error("registration_closed");
-    const user = {
-      id: newId("usr"),
-      name,
-      passwordHash: hashPassword(password),
-      role: "admin" as const,
-      locale: "en",
-      createdAt: now(),
-    };
-    db.insert(users).values(user).run();
-    return user;
-  });
-  return initializeFirstAdmin();
+export function registerUser(raw: unknown) {
+  const input = registrationBody.parse(raw);
+  initializeAccounts();
+  return createUserByAdmin(input.name, input.password, "user");
 }
 
 export function createUserByAdmin(name: string, password: string, role: UserRole = "user") {
+  const input = registrationBody.parse({ name, password });
+  z.enum(["admin", "user"]).parse(role);
+  if (role === "admin" && isLocalEdition()) throw new Error("forbidden");
   const { db } = serverContext();
-  const user = {
-    id: newId("usr"),
-    name,
-    passwordHash: hashPassword(password),
-    role,
-    locale: "en",
-    createdAt: now(),
-  };
-  db.insert(users).values(user).run();
-  return user;
+  return db.$client
+    .transaction(() => {
+      if (matchingAccounts(input.name).length) throw new Error("user_exists");
+      const user = {
+        id: newId("usr"),
+        name: input.name,
+        passwordHash: hashPassword(input.password),
+        role,
+        locale: "en",
+        createdAt: now(),
+      };
+      db.insert(users).values(user).run();
+      return user;
+    })
+    .immediate();
 }
 
 function hashSessionToken(token: string): string {
@@ -192,6 +234,7 @@ export async function clearSession(): Promise<void> {
   const token = store.get(COOKIE)?.value;
   if (token) revokeSessionToken(token);
   store.delete(COOKIE);
+  store.delete("mal_admin_preview");
 }
 
 export async function currentUserId(): Promise<string | null> {
@@ -199,6 +242,7 @@ export async function currentUserId(): Promise<string | null> {
 }
 
 export async function currentUser(): Promise<typeof users.$inferSelect | null> {
+  initializeAccounts();
   const token = (await cookies()).get(COOKIE)?.value;
   return token ? resolveSessionToken(token) : null;
 }

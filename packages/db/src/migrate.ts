@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import type { MarkArtLandDb } from "./client.js";
+import { ensureCommerceSchema } from "./commerceSchema.js";
 import { ensureLegacySchemaCompatibility } from "./legacySchema.js";
 import {
   ensureOperationNodeSchema,
@@ -61,6 +62,7 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
     : false;
   ensureLegacySchemaCompatibility(db, { repairPromoPurpose: promoApplied });
   ensureSecuritySchema(db);
+  ensureCommerceSchema(db);
   ensureAgentMemorySchema(db);
   ensureTaskExecutionLeaseSchema(db);
   ensurePerformanceIndexes(db);
@@ -72,13 +74,13 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
 /**
  * The repository keeps a squashed baseline migration. Existing local databases
  * therefore need small, idempotent compatibility repairs after the baseline
- * hash is reconciled. Existing accounts predate roles and retain administrative
- * access; every account created after this repair is assigned explicitly.
+ * hash is reconciled. Unclassified legacy accounts become ordinary users;
+ * the application bootstraps the explicitly designated administrator.
  */
 export function ensureSecuritySchema(db: MarkArtLandDb): void {
   const columns = db.$client.prepare("PRAGMA table_info(users)").all() as { name: string }[];
   if (!columns.some((column) => column.name === "role")) {
-    db.$client.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'");
+    db.$client.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
   }
   db.$client.exec(`
     CREATE TABLE IF NOT EXISTS auth_sessions (

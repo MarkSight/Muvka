@@ -131,9 +131,7 @@ export function QueueTaskCard({
             {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
           </span>
           <StateChip state={task.state} error={task.failureReason} showSpinner />
-          {duration !== null && (
-            <span className="ml-auto text-xs text-zinc-500">{duration}</span>
-          )}
+          {duration !== null && <span className="ml-auto text-xs text-zinc-500">{duration}</span>}
         </div>
         <p className="line-clamp-2 text-sm text-zinc-200">{taskDescription(t, task)}</p>
         {task.failureReason && <TaskFailureDetails reason={task.failureReason} />}

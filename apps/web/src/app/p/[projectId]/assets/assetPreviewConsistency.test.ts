@@ -10,11 +10,15 @@ describe("assets media preview consistency", () => {
   );
 
   const sharedLightbox = readFileSync(
-    fileURLToPath(new URL("../../../../components/MediaLightbox.tsx", import.meta.url)), "utf8",
+    fileURLToPath(new URL("../../../../components/MediaLightbox.tsx", import.meta.url)),
+    "utf8",
   );
 
   it("delegates image and video previews to the shared uncropped viewport", () => {
-    const lightbox = source.slice(source.indexOf("function AssetLightbox"), source.indexOf("/** Compact single-row cross-project importer"));
+    const lightbox = source.slice(
+      source.indexOf("function AssetLightbox"),
+      source.indexOf("/** Compact single-row cross-project importer"),
+    );
     expect(lightbox).toContain("<SharedMediaLightbox");
     expect(lightbox).toContain("preview.prompt");
     expect(lightbox).toContain("preview.name");
