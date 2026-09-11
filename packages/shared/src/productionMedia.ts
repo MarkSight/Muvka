@@ -38,9 +38,13 @@ export const MaterialSemanticRoleSchema = z.enum([
   "last_frame",
   "motion_reference",
   "audio_follow",
+  "audio_reference",
+  "video_reference",
   "voice",
   "narration",
   "sfx",
+  // audio track extracted from a video reference material
+  "video_reference_audio_track",
 ]);
 export type MaterialSemanticRole = z.infer<typeof MaterialSemanticRoleSchema>;
 
@@ -55,9 +59,12 @@ export const MATERIAL_ROLE_MODALITIES: Record<MaterialSemanticRole, MaterialModa
   last_frame: ["image"],
   motion_reference: ["video"],
   audio_follow: ["audio"],
+  audio_reference: ["audio"],
+  video_reference: ["video"],
   voice: ["audio", "text"],
   narration: ["audio", "text"],
   sfx: ["text"],
+  video_reference_audio_track: ["audio"],
 };
 
 export const MaterialRefSchema = z
@@ -245,7 +252,7 @@ export function checkModeMaterialCompatibility(
     (m) => m.modality !== "text" && !FRAME_ROLES.has(m.semanticRole as never),
   );
 
-  switch (mode) {
+switch (mode) {
     case "text":
       if (materials.some((m) => m.modality !== "text")) {
         return productionError("invalid_input", "text mode must not carry media references", {
@@ -253,51 +260,72 @@ export function checkModeMaterialCompatibility(
         });
       }
       break;
-    case "first":
-      if (firstFrames.length !== 1 || lastFrames.length > 0 || genericMediaRefs.length > 0) {
-        return productionError("invalid_input", "first mode needs exactly one first frame", {
-          details: {
-            mode,
-            firstFrames: firstFrames.length,
-            lastFrames: lastFrames.length,
-            genericMediaRefs: genericMediaRefs.length,
-          },
-        });
-      }
-      break;
-    case "last":
-      if (lastFrames.length !== 1 || firstFrames.length > 0 || genericMediaRefs.length > 0) {
-        return productionError("invalid_input", "last mode needs exactly one last frame", {
-          details: {
-            mode,
-            firstFrames: firstFrames.length,
-            lastFrames: lastFrames.length,
-            genericMediaRefs: genericMediaRefs.length,
-          },
-        });
-      }
-      break;
-    case "first_last":
-      if (firstFrames.length !== 1 || lastFrames.length !== 1 || genericMediaRefs.length > 0) {
+    case "fl2va":
+      // FL2VA deployment binding: no generic reference materials allowed.
+      // Accepts text-only, first-only, last-only, or first+last frame combos.
+      if (genericMediaRefs.length > 0) {
         return productionError(
           "invalid_input",
-          "first_last mode needs exactly one first and one last frame",
-          {
-            details: {
-              mode,
-              firstFrames: firstFrames.length,
-              lastFrames: lastFrames.length,
-              genericMediaRefs: genericMediaRefs.length,
-            },
-          },
+          "fl2va mode must not carry generic reference materials",
+          { details: { mode, genericMediaRefs: genericMediaRefs.length } },
+        );
+      }
+      if (firstFrames.length > 1 || lastFrames.length > 1) {
+        return productionError(
+          "invalid_input",
+          "fl2va mode allows at most one first and one last frame",
+          { details: { mode, firstFrames: firstFrames.length, lastFrames: lastFrames.length } },
         );
       }
       break;
-    case "reference":
+	    case "first":
+	      if (firstFrames.length !== 1 || lastFrames.length > 0 || genericMediaRefs.length > 0) {
+	        return productionError("invalid_input", "first mode needs exactly one first frame", {
+	          details: {
+	            mode,
+	            firstFrames: firstFrames.length,
+	            lastFrames: lastFrames.length,
+	            genericMediaRefs: genericMediaRefs.length,
+	          },
+	        });
+	      }
+	      break;
+	    case "last":
+	      if (lastFrames.length !== 1 || firstFrames.length > 0 || genericMediaRefs.length > 0) {
+	        return productionError("invalid_input", "last mode needs exactly one last frame", {
+	          details: {
+	            mode,
+	            firstFrames: firstFrames.length,
+	            lastFrames: lastFrames.length,
+	            genericMediaRefs: genericMediaRefs.length,
+	          },
+	        });
+	      }
+	      break;
+	    case "first_last":
+	      if (firstFrames.length !== 1 || lastFrames.length !== 1 || genericMediaRefs.length > 0) {
+	        return productionError(
+	          "invalid_input",
+	          "first_last mode needs exactly one first and one last frame",
+	          {
+	            details: {
+	              mode,
+	              firstFrames: firstFrames.length,
+	              lastFrames: lastFrames.length,
+	              genericMediaRefs: genericMediaRefs.length,
+	            },
+	          },
+	        );
+	      }
+	      break;
+case "reference":
+    case "ref2va":
       if (firstFrames.length > 0 || lastFrames.length > 0) {
-        return productionError("invalid_input", "reference mode must not carry frame references", {
-          details: { mode },
-        });
+        return productionError(
+          "invalid_input",
+          `${mode} mode must not carry frame references`,
+          { details: { mode } },
+        );
       }
       if (!materials.some((m) => m.modality !== "text")) {
         return productionError(
@@ -491,6 +519,15 @@ export function computeSnapshotCanonicalHash(
 // Generation outcomes — explicit branches for submit/poll/download
 // ---------------------------------------------------------------------------
 
+export const AudioTrackInfoSchema = z
+  .object({
+    durationMs: z.number().int().nonnegative(),
+    sampleRate: z.number().int().positive().nullable().default(null),
+    channels: z.number().int().positive().nullable().default(null),
+  })
+  .strict();
+export type AudioTrackInfo = z.infer<typeof AudioTrackInfoSchema>;
+
 export const GeneratedMediaSchema = z
   .object({
     candidateId: PlanIdSchema,
@@ -507,6 +544,14 @@ export const GeneratedMediaSchema = z
     heightPx: z.number().int().positive().nullable().default(null),
     fps: RationalFpsSchema.nullable().default(null),
     hasAudio: z.boolean().default(false),
+    /** True when the generated media carries a native audio track (e.g. H3
+     * video+audio VAE decode). When true, the audio data is embedded in the
+     * media file and does not need a separate audio file or TTS fallback. */
+    nativeAudio: z.boolean().default(false),
+    /** Detailed audio track information probed from the generated media.
+     * Populated when nativeAudio is true or when hasAudio is confirmed by
+     * ffprobe. Null when no audio information has been probed. */
+    audioTrackInfo: AudioTrackInfoSchema.nullable().default(null),
   })
   .strict();
 export type GeneratedMedia = z.infer<typeof GeneratedMediaSchema>;
@@ -514,6 +559,8 @@ export type GeneratedMedia = z.infer<typeof GeneratedMediaSchema>;
 /**
  * `accepted` = remote took the job (jobId saved immediately);
  * `succeeded` = media downloaded and hashed;
+ * `generated_with_audio` = video+audio combined generation succeeded (same as
+ *   succeeded but carries a guarantee that the media has native audio);
  * `failed` carries whether the submission ever got accepted;
  * `submission_unknown` = timeout before receipt — recover via requestKey or
  * provider query, never by blind resubmission.
@@ -521,6 +568,12 @@ export type GeneratedMedia = z.infer<typeof GeneratedMediaSchema>;
 export const GenerationOutcomeSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("accepted"), jobId: z.string().min(1).max(200) }).strict(),
   z.object({ state: z.literal("succeeded"), media: GeneratedMediaSchema }).strict(),
+  z
+    .object({
+      state: z.literal("generated_with_audio"),
+      media: GeneratedMediaSchema,
+    })
+    .strict(),
   z
     .object({
       state: z.literal("failed"),
@@ -543,8 +596,12 @@ export type GenerationOutcome = z.infer<typeof GenerationOutcomeSchema>;
 /** Type-guard helpers so E/C consumers never string-compare states ad hoc. */
 export function isOutcomeTerminal(
   outcome: GenerationOutcome,
-): outcome is Extract<GenerationOutcome, { state: "succeeded" | "failed" }> {
-  return outcome.state === "succeeded" || outcome.state === "failed";
+): outcome is Extract<GenerationOutcome, { state: "succeeded" | "generated_with_audio" | "failed" }> {
+  return (
+    outcome.state === "succeeded" ||
+    outcome.state === "generated_with_audio" ||
+    outcome.state === "failed"
+  );
 }
 
 export function outcomeErrorCode(outcome: GenerationOutcome): ProductionErrorCode | null {

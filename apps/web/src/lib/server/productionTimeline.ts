@@ -27,6 +27,11 @@ export interface TimelineSourceSelection {
   contentHash: string;
   /** Full duration of the generated/recorded media in integer ms. */
   sourceDurationMs: number;
+  /** True when the source media file contains a native audio track embedded
+   * in the video container (e.g. H3 FL2VA/Ref2VA output). When true, the
+   * compositor can read audio directly from the video file without needing
+   * a separate audio track file. */
+  hasNativeAudio?: boolean;
 }
 
 export interface PlanTimelineShot {
@@ -36,9 +41,12 @@ export interface PlanTimelineShot {
   edit: { inMs: number; outMs: number };
   /** Overlay layers this shot requires, e.g. subtitle / cta_overlay / qr. */
   requiredLayers: string[];
-  /** Audio tracks attached to this shot, e.g. dialogue / narration / music. */
+  /** Audio tracks attached to this shot, e.g. dialogue / narration / music.
+   * Use kind="native" to indicate the audio is embedded in the source video
+   * (native audio from H3/Seedance generation). When kind="native", the path
+   * field SHOULD be omitted — the compositor reads audio from the video file. */
   audioTracks: Array<{
-    kind: "dialogue" | "narration" | "music" | "sfx";
+    kind: "dialogue" | "narration" | "music" | "sfx" | "native";
     lineId?: string;
     /** Optional persisted audio file; native source audio is used when absent. */
     path?: string;
@@ -184,19 +192,27 @@ export function buildDeliveryTimeline(
     const selection = selections[shot.groupId];
     if (!selection) continue; // missing selections were rejected above
     const durationMs = shot.edit.outMs - shot.edit.inMs;
+
+    // Build audio tracks: include explicit tracks plus a native marker when
+    // the source video contains embedded audio and no explicit track overrides.
+    const audioTracks = [...shot.audioTracks];
+    if (selection.hasNativeAudio && !audioTracks.some((at) => at.kind === "native")) {
+      audioTracks.push({ kind: "native", startMs: shot.edit.inMs, endMs: shot.edit.outMs });
+    }
+
     items.push({
       scriptEpisodeId: input.deliverable.deliverableId,
       videoTrackId: shot.groupId,
       selectedCompositeId: selection.candidateId,
       inMs: shot.edit.inMs,
       outMs: shot.edit.outMs,
-      audio: { tracks: shot.audioTracks, safeAreaMargin: shot.safeArea?.margin ?? 0 },
+      audio: { tracks: audioTracks, safeAreaMargin: shot.safeArea?.margin ?? 0 },
       shotId: shot.shotId,
       groupId: shot.groupId,
       candidateId: selection.candidateId,
       contentHash: selection.contentHash,
       requiredLayers: [...shot.requiredLayers],
-      audioTracks: shot.audioTracks,
+      audioTracks,
       subtitleCues: shot.subtitleCues ? [...shot.subtitleCues] : [],
       overlays: shot.overlays ? [...shot.overlays] : [],
       gateRunIds: [],

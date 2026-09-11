@@ -115,7 +115,7 @@ import { groupWaterfallItems } from "./canvasWaterfallGrouping";
 type NodeKind = CanvasNodeKind;
 
 interface CanvasNode {
-  id: string; // `${prefix}:${refId}`, prefix: as|da|sb|tr
+  id: string; // `${prefix}:${refId}`, prefix: as|da|sb|tr|rs|op|gt|gr|nt
   kind: NodeKind;
   refId: string;
   title: string;
@@ -146,6 +146,27 @@ interface CanvasNode {
   createdAt: number;
   /** production order for storyboard/track; used as a stable sort key (waterfall view) */
   orderIndex?: number;
+
+  // ── 视听创作方案 (Audio-Visual Creative Plan) properties ──────────────
+  /** Whether this node's output has native audio (H3/Seedance native audio+video).
+   *  true = output contains embedded audio stream; false/undefined = no audio or
+   *  legacy audio (TTS/lipsync). Read from model mode/deployment snapshot. */
+  hasNativeAudio?: boolean;
+  /** Operation sub-kind for "operation" nodes: prepare | generate | assess |
+   *  repair | compose | deliver */
+  operationKind?: "prepare" | "generate" | "assess" | "repair" | "compose" | "deliver";
+  /** Gate sub-kind for "gate" nodes: material | model | review | quality */
+  gateKind?: "material" | "model" | "review" | "quality";
+  /** Resource sub-kind for "resource" nodes: image | video | audio */
+  resourceKind?: "image" | "video" | "audio";
+  /** Model mode for native audio+video generation: h3_fl2va, h3_ref2va,
+   *  seedance_text, seedance_reference, seedance_edit, seedance_extend */
+  nativeMode?: string;
+  /** Deployment binding id used for this operation (e.g. "h3.local.comfy.fl2va") */
+  deploymentId?: string;
+  /** Whether this is a legacy-only node type (tts_generation, video_lipsync,
+   *  standalone voice_binding) — new graphs must not create these. */
+  legacyOnly?: boolean;
 }
 
 type LayoutMode = "type" | "scene";
@@ -322,7 +343,11 @@ interface TrackStoryboardLink {
 }
 
 function canGenerateCanvasNode(node: CanvasNode): boolean {
-  return node.kind !== "asset" || (node.assetType !== "clip" && node.assetType !== "audio");
+  if (node.kind === "asset") return node.assetType !== "clip" && node.assetType !== "audio";
+  // 视听创作方案 nodes are always actionable if they have an operation kind
+  if (node.kind === "operation") return true;
+  if (node.legacyOnly) return false;
+  return true;
 }
 
 function nodeTaskTarget(node: CanvasNode): { type: string; kind: string; id: string } {
@@ -332,6 +357,17 @@ function nodeTaskTarget(node: CanvasNode): { type: string; kind: string; id: str
     return { type: "derived_asset_generation", kind: "derived_asset", id: node.refId };
   if (node.kind === "storyboard")
     return { type: "storyboard_image_generation", kind: "storyboard", id: node.refId };
+  if (node.kind === "operation") {
+    // Native audio+video operation
+    if (node.operationKind === "generate" && node.hasNativeAudio) {
+      return { type: "native_av_generation", kind: "production_operation", id: node.refId };
+    }
+    return { type: "production_operation", kind: "production_operation", id: node.refId };
+  }
+  if (node.kind === "resource")
+    return { type: "material_prepare", kind: "production_material", id: node.refId };
+  if (node.kind === "gate")
+    return { type: "gate_check", kind: "production_gate", id: node.refId };
   return { type: "video_generation", kind: "video_track", id: node.refId };
 }
 
@@ -386,8 +422,26 @@ export function buildPromptGenerationRequest(
     json: { target: { kind: string; id: string }; mode: "generate" | "regenerate" };
   };
 } {
-  const kind =
-    node.kind === "track" ? "video_track" : node.kind === "derived" ? "derived_asset" : node.kind;
+  let kind: string;
+  switch (node.kind) {
+    case "track":
+      kind = "video_track";
+      break;
+    case "derived":
+      kind = "derived_asset";
+      break;
+    case "operation":
+      kind = "production_operation";
+      break;
+    case "resource":
+      kind = "production_material";
+      break;
+    case "gate":
+      kind = "production_gate";
+      break;
+    default:
+      kind = node.kind;
+  }
   return {
     path: `/api/projects/${projectId}/prompts/generate`,
     init: {
@@ -1350,6 +1404,16 @@ export function InfiniteCanvas({
           method: "PATCH",
           json: { visualPrompt: prompt },
         });
+      if (node.kind === "operation")
+        return api(`/api/projects/${projectId}/operations/${node.refId}`, {
+          method: "PATCH",
+          json: { prompt, name },
+        });
+      if (node.kind === "resource")
+        return api(`/api/projects/${projectId}/materials/${node.refId}`, {
+          method: "PATCH",
+          json: { prompt, name },
+        });
       return api(`/api/projects/${projectId}/tracks/${node.refId}`, {
         method: "PATCH",
         json: { prompt },
@@ -1376,6 +1440,37 @@ export function InfiniteCanvas({
         return api(`/api/projects/${projectId}/tracks/generate`, {
           method: "POST",
           json: { trackIds: [node.refId], model: nodeModels[node.id] ?? null },
+        });
+      // 视听创作方案: operation and resource node generation
+      if (node.kind === "operation") {
+        if (node.hasNativeAudio) {
+          return api(`/api/projects/${projectId}/operations/native-av`, {
+            method: "POST",
+            json: {
+              operationId: node.refId,
+              model: nodeModels[node.id] ?? null,
+              mode: node.nativeMode ?? null,
+              deploymentId: node.deploymentId ?? null,
+            },
+          });
+        }
+        return api(`/api/projects/${projectId}/operations/generate`, {
+          method: "POST",
+          json: {
+            operationId: node.refId,
+            model: nodeModels[node.id] ?? null,
+          },
+        });
+      }
+      if (node.kind === "resource")
+        return api(`/api/projects/${projectId}/materials/prepare`, {
+          method: "POST",
+          json: { materialId: node.refId },
+        });
+      if (node.kind === "gate")
+        return api(`/api/projects/${projectId}/gates/check`, {
+          method: "POST",
+          json: { gateId: node.refId },
         });
       return api(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
@@ -1945,6 +2040,31 @@ export function InfiniteCanvas({
     (id: string) => {
       const node = nodeById.get(id);
       if (!node) return { busy: false, disabled: true, label: "" };
+      // 视听创作方案 node labels
+      if (node.kind === "operation") {
+        return taskButtonState({
+          label: node.hasNativeAudio ? t.generateNativeAV : t.generateOperation,
+          activeLabel: t.generating,
+          active: isNodeGenerationTaskActive(taskRows, node),
+          submitting: generate.isPending,
+        });
+      }
+      if (node.kind === "resource") {
+        return taskButtonState({
+          label: t.prepareMaterial,
+          activeLabel: t.generating,
+          active: isNodeGenerationTaskActive(taskRows, node),
+          submitting: generate.isPending,
+        });
+      }
+      if (node.kind === "gate") {
+        return taskButtonState({
+          label: t.runGateCheck,
+          activeLabel: t.generating,
+          active: isNodeGenerationTaskActive(taskRows, node),
+          submitting: generate.isPending,
+        });
+      }
       return taskButtonState({
         label:
           node.kind === "track" ? t.generateVideo : node.media.src ? t.repaint : t.generateImage,
@@ -2025,6 +2145,12 @@ export function InfiniteCanvas({
     { kind: "derived", label: t.canvasKindDerived },
     { kind: "storyboard", label: t.canvasKindStoryboard },
     { kind: "track", label: t.canvasKindTrack },
+    // 视听创作方案 node kind filters (T-E06-F01-036)
+    { kind: "resource", label: t.canvasKindResource },
+    { kind: "operation", label: t.canvasKindOperation },
+    { kind: "gate", label: t.canvasKindGate },
+    { kind: "group", label: t.canvasKindGroup },
+    { kind: "note", label: t.canvasKindNote },
   ];
 
   const onToolbarTidy = () => {
@@ -2340,9 +2466,15 @@ export function InfiniteCanvas({
                       label:
                         node.kind === "track"
                           ? t.generateVideo
-                          : node.media.src
-                            ? t.repaint
-                            : t.generateImage,
+                          : node.kind === "operation"
+                            ? (node.hasNativeAudio ? t.generateNativeAV : t.generateOperation)
+                            : node.kind === "resource"
+                              ? t.prepareMaterial
+                              : node.kind === "gate"
+                                ? t.runGateCheck
+                                : node.media.src
+                                  ? t.repaint
+                                  : t.generateImage,
                       activeLabel: t.generating,
                       active: isNodeGenerationTaskActive(taskRows, node),
                       disabled: !canGenerateCanvasNode(node),
@@ -2422,6 +2554,22 @@ export function InfiniteCanvas({
                                     ◇ {variationCount.get(node.refId)}
                                   </span>
                                 )}
+                              {node.hasNativeAudio && (
+                                <span
+                                  className="chip bg-fuchsia-900 px-1 py-0 text-[10px] text-fuchsia-300"
+                                  title={t.nativeAudioIndicator}
+                                >
+                                  {t.nativeAudioLabel}
+                                </span>
+                              )}
+                              {node.legacyOnly && (
+                                <span
+                                  className="chip bg-zinc-800 px-1 py-0 text-[10px] text-zinc-500"
+                                  title={t.legacyNodeIndicator}
+                                >
+                                  {t.legacyNodeLabel}
+                                </span>
+                              )}
                             </div>
                             <div
                               className="block w-full"
@@ -2460,6 +2608,10 @@ export function InfiniteCanvas({
                                     <Loader2 size={12} className="animate-spin" />
                                   ) : node.kind === "track" ? (
                                     <Film size={12} />
+                                  ) : node.kind === "operation" ? (
+                                    <Sparkles size={12} />
+                                  ) : node.kind === "resource" || node.kind === "gate" ? (
+                                    <RefreshCw size={12} />
                                   ) : node.media.src ? (
                                     <RefreshCw size={12} />
                                   ) : (

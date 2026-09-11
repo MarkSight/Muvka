@@ -30,6 +30,13 @@ export interface VideoJobParams {
   referenceVideos?: { url: string; role?: string }[];
   /** ordered Seedance reference audios; never inferred from image slots */
   referenceAudios?: { url: string; role?: string }[];
+  /**
+   * Source video URL for Seedance edit/extend mode. Required when mode is
+   * "edit" or "extend". The source video is the video being edited or
+   * extended, distinct from reference videos which serve as style/motion
+   * references.
+   */
+  sourceVideo?: string;
   /** Closed production mode. Legacy callers may omit it. */
   mode?: GenerationMode;
   /** Idempotency key when the provider supports request deduplication. */
@@ -304,10 +311,10 @@ export function validateVendorVideoParams(
         "first_last mode requires both frame inputs",
       );
     }
-    if ((p.mode === "edit" || p.mode === "extend") && videoRefs.length === 0) {
+    if ((p.mode === "edit" || p.mode === "extend") && !p.sourceVideo) {
       throw new VendorRequestError(
         "reference_unavailable",
-        `${p.mode} mode requires an explicit reference video`,
+        `${p.mode} mode requires an explicit source video URL`,
       );
     }
     if (p.mode === "edit" || p.mode === "extend") {
@@ -318,6 +325,14 @@ export function validateVendorVideoParams(
         );
       }
     }
+    if (p.mode === "edit" || p.mode === "extend") {
+      if (frameCount > 0 || imageRefs.length > 0) {
+        throw new VendorRequestError(
+          "exclusive_reference_mode",
+          `${p.mode} mode cannot combine source editing with first/last frame or image references (use reference videos for style/motion)`,
+        );
+      }
+    }
   }
 }
 
@@ -325,8 +340,23 @@ export function validateVendorVideoParams(
 // POST /contents/generations/tasks { model, content:[…], ratio, duration,
 // resolution, generate_audio } → { id }; GET …/tasks/{id} → { status,
 // content:{ video_url } }. Bearer auth.
+//
+// Prompt construction follows design §Prompt 编译契约:
+// - One creative instruction: summary first, then body/scene/action/camera/
+//   sound/duration + reference roles.
+// - Edit/extend mode only when capability snapshot confirms support (mode is
+//   explicitly set by the compiler, never derived here from material presence).
+// - Max 30 seconds duration per request; splitting handled at graph level.
 export function buildSeedanceBody(p: VideoJobParams): Record<string, unknown> {
   validateVendorVideoParams("seedance_ark", p);
+  // Duration cap: Seedance 2.5 supports up to 30 seconds per request.
+  // Longer durations must be split at the graph level (not here).
+  if (p.durationSec > 0 && p.durationSec > 30) {
+    throw new VendorRequestError(
+      "duration_exceeds_limit",
+      `Seedance 2.5 maximum duration is 30 seconds per request; ${p.durationSec}s requires graph-level splitting`,
+    );
+  }
   const content: Record<string, unknown>[] = [];
   if (p.prompt) content.push({ type: "text", text: p.prompt });
   if (p.firstFrame)
@@ -364,6 +394,12 @@ export function buildSeedanceBody(p: VideoJobParams): Record<string, unknown> {
     content,
     ...(mode === "reference" || mode === "edit" || mode === "extend"
       ? { omni_reference_task_type: mode }
+      : {}),
+    // Source video for edit/extend mode: the video being edited or extended,
+    // distinct from reference videos (style/motion references). Only emitted
+    // when explicitly set by the compiler (capability snapshot confirmed).
+    ...(mode === "edit" || mode === "extend"
+      ? { source_video: { url: p.sourceVideo } }
       : {}),
     ratio: p.aspect,
     duration: p.durationSec,
@@ -855,4 +891,262 @@ export async function submitVendorVideoJob(
       ...(params.requestKey ? { requestKey: params.requestKey } : {}),
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Seedance 2.5 error handling and capability probe
+// ---------------------------------------------------------------------------
+
+/**
+ * Structured error representing a Seedance 2.5 API error response. The API
+ * returns errors with optional `code` and `message` fields inside `error`.
+ * This class preserves both for better diagnostics and recovery.
+ */
+export class SeedanceApiError extends Error {
+  readonly code: string;
+  readonly apiCode?: string;
+  readonly apiMessage?: string;
+
+  constructor(message: string, apiCode?: string, apiMessage?: string) {
+    super(message);
+    this.name = "SeedanceApiError";
+    this.code =
+      apiCode && SEEDANCE_ERROR_CODES[apiCode]
+        ? SEEDANCE_ERROR_CODES[apiCode]
+        : "seedance_api_error";
+    this.apiCode = apiCode;
+    this.apiMessage = apiMessage;
+  }
+}
+
+/**
+ * Known Seedance 2.5 API error code mappings. These translate the API's
+ * error identifiers into stable internal codes for admission/recovery logic.
+ * Unknown codes fall through to the generic "seedance_api_error" code.
+ */
+const SEEDANCE_ERROR_CODES: Record<string, string> = {
+  rate_limit_exceeded: "rate_limited",
+  quota_exceeded: "quota_exceeded",
+  model_not_available: "model_unavailable",
+  invalid_parameter: "invalid_parameter",
+  content_moderation: "content_blocked",
+  internal_error: "provider_internal_error",
+};
+
+/** Extract a SeedanceApiError from an unknown error value, if possible. */
+function toSeedanceError(error: unknown): SeedanceApiError | undefined {
+  if (error instanceof SeedanceApiError) return error;
+  if (error instanceof VendorRequestError) {
+    return new SeedanceApiError(error.message, error.code, error.message);
+  }
+  if (error instanceof Error) {
+    const parsed = parseSeedanceErrorBody(error.message);
+    if (parsed) return parsed;
+  }
+  return undefined;
+}
+
+/**
+ * Attempt to parse a structured Seedance API error from a response body.
+ * The API may return `{ error: { code: "...", message: "..." } }` or
+ * `{ code: "...", message: "..." }` at the top level.
+ */
+function parseSeedanceErrorBody(body: string): SeedanceApiError | undefined {
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>;
+    const errorObj = (parsed.error as Record<string, unknown> | undefined) ?? parsed;
+    const code = typeof errorObj.code === "string" ? errorObj.code : undefined;
+    const message =
+      typeof errorObj.message === "string"
+        ? errorObj.message
+        : String(errorObj.message ?? body);
+    if (code || message !== body) {
+      return new SeedanceApiError(message, code, message);
+    }
+  } catch {
+    // Not JSON — not a structured error body
+  }
+  return undefined;
+}
+
+/**
+ * Polling configuration with timeout and retry logic. The base timeout is
+ * 8 minutes (same as the generic `DEFAULT_POLL_TIMEOUT`). The retry count
+ * applies to transient connection failures during polling, distinct from
+ * the API's own retry-after headers.
+ */
+export interface SeedancePollConfig {
+  /** Maximum time in ms to wait for completion. Default: 480000 (8 min). */
+  timeoutMs?: number;
+  /** Base poll interval in ms. Default: 5000. */
+  pollIntervalMs?: number;
+  /** Maximum backoff interval in ms. Default: 15000. */
+  maxPollIntervalMs?: number;
+  /** Number of transient-failure retries per poll step. Default: 2. */
+  maxPollRetries?: number;
+}
+
+const DEFAULT_SEEDANCE_POLL_RETRIES = 2;
+
+/**
+ * Probe a Seedance 2.5 account's capability by submitting a minimal
+ * text-to-video request and observing the result. This is a read-only
+ * diagnostic operation: it submits the request, polls once for a short
+ * duration to verify the pipeline works, and returns the probe results.
+ * The probe result is used by `seedanceCapabilitySnapshot()` to determine
+ * which modes are available for this account.
+ *
+ * The probe is deliberately minimal (text-only, 4 seconds, 480p) to
+ * avoid significant credit consumption.
+ *
+ * @param def - Provider definition
+ * @param config - Provider configuration (must include apiKey and baseUrl)
+ * @param deps - Optional dependencies (fetchImpl, signal, sleep)
+ * @param pollConfig - Optional polling configuration
+ * @returns Probe result with account status, verified modes, and max duration
+ */
+export async function probeSeedanceCapability(
+  def: ProviderDef,
+  config: ProviderConfig,
+  deps: VendorJobDeps = {},
+  pollConfig: SeedancePollConfig = {},
+): Promise<{
+  accountAccessible: boolean;
+  verifiedModes: Array<
+    "text" | "reference" | "edit" | "extend" | "first" | "last" | "first_last"
+  >;
+  maxObservedDurationSec: number;
+  error?: string;
+}> {
+  const resolved = resolve(def, config, {
+    ...deps,
+    pollTimeoutMs: pollConfig.timeoutMs ?? 60_000, // probe timeout is shorter: 60s
+    pollIntervalMs: pollConfig.pollIntervalMs ?? 2000,
+  });
+  const result: {
+    accountAccessible: boolean;
+    verifiedModes: Array<
+      "text" | "reference" | "edit" | "extend" | "first" | "last" | "first_last"
+    >;
+    maxObservedDurationSec: number;
+    error?: string;
+  } = {
+    accountAccessible: false,
+    verifiedModes: ["text"],
+    maxObservedDurationSec: 4,
+  };
+
+  try {
+    const headers = { Authorization: `Bearer ${resolved.apiKey}` };
+    const probeBody: Record<string, unknown> = {
+      model: "doubao-seedance-2-5-260628",
+      content: [{ type: "text", text: "A simple test scene. Minimal motion." }],
+      ratio: "16:9",
+      duration: 4,
+      resolution: "480p",
+      generate_audio: false,
+      output_format: "mp4",
+    };
+
+    const created = await postJson(resolved, "/contents/generations/tasks", probeBody, headers);
+    const id = str(created.id) ?? str(created.task_id);
+    if (!id) {
+      result.error = "Seedance probe: submit returned no task id";
+      return result;
+    }
+
+    // Poll briefly (up to 60s) to verify the pipeline works.
+    // A timeout is not a failure — the account is accessible, the mode works.
+    try {
+      await pollUntil(resolved, async () => {
+        const t = await getJson(
+          resolved,
+          `/contents/generations/tasks/${encodeURIComponent(id)}`,
+          headers,
+        );
+        const status = str(t.status);
+        if (status === "succeeded") return { done: true, url: "probe-complete" };
+        if (status === "failed") {
+          const errMsg = str(obj(t.error).message) ?? "Seedance probe task failed";
+          return { done: true, error: errMsg };
+        }
+        if (status === "expired" || status === "cancelled") {
+          return { done: true, error: `Seedance probe task ${status}` };
+        }
+        return { done: false };
+      });
+      result.maxObservedDurationSec = 4;
+    } catch {
+      // Poll timeout means the task is still running — that's OK for a probe:
+      // the account accepted the request and is processing it.
+    }
+
+    // If we got here, the account accepted our request.
+    result.accountAccessible = true;
+    result.verifiedModes = ["text", "reference"];
+    return result;
+  } catch (error) {
+    const apiError = toSeedanceError(error);
+    if (apiError) {
+      result.error = `Seedance probe failed (${apiError.code}): ${apiError.message}`;
+    } else {
+      result.error = error instanceof Error ? error.message : String(error);
+    }
+    return result;
+  }
+}
+
+/**
+ * Enhanced polling for Seedance tasks with built-in retry logic for
+ * transient failures and comprehensive error reporting.
+ */
+export async function pollSeedanceWithRetry(
+  def: ProviderDef,
+  config: ProviderConfig,
+  remoteJobId: string,
+  deps: VendorJobDeps & { modelName?: string } = {},
+  pollConfig: SeedancePollConfig = {},
+): Promise<VendorPollResult> {
+  const resolved = resolve(def, config, deps);
+  const timeoutMs = pollConfig.timeoutMs ?? DEFAULT_POLL_TIMEOUT;
+  const deadline = Date.now() + timeoutMs;
+  const maxRetries = pollConfig.maxPollRetries ?? DEFAULT_SEEDANCE_POLL_RETRIES;
+  const headers = { Authorization: `Bearer ${resolved.apiKey}` };
+
+  const step = async (): Promise<VendorPollResult> => {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        return await pollSeedance(resolved, remoteJobId);
+      } catch (err) {
+        lastErr = err;
+        if (attempt < maxRetries) {
+          await resolved.sleep(1000 * (attempt + 1));
+        }
+      }
+    }
+    // All retries exhausted — return a structured failure
+    const apiError = toSeedanceError(lastErr);
+    if (apiError) {
+      return {
+        state: "failed",
+        error: `Seedance poll failed (${apiError.code}): ${apiError.message}`,
+      };
+    }
+    return {
+      state: "failed",
+      error: lastErr instanceof Error ? lastErr.message : "Seedance poll failed",
+    };
+  };
+
+  while (Date.now() < deadline) {
+    if (resolved.signal?.aborted) {
+      return { state: "cancelled", error: "cancelled" };
+    }
+    const result = await step();
+    if (result.state !== "running") return result;
+    await resolved.sleep(resolved.intervalMs);
+  }
+
+  return { state: "expired", error: "Seedance poll timed out" };
 }

@@ -27,6 +27,14 @@ const MODEL_NAME_KEYS: Record<string, keyof Dict> = {
   "seedance-2-0": "modelLabel_seedance_compatible",
   "wan-2-6-i2v": "modelLabel_wan_single_image",
   "default-tts": "modelLabel_default_tts",
+  // H3 native audio+video modes (T-E06-F01-038)
+  h3_fl2va: "h3ModeFl2va",
+  h3_ref2va: "h3ModeRef2va",
+  // Seedance 2.5 modes (T-E06-F01-038)
+  seedance_text: "seedanceModeText",
+  seedance_reference: "seedanceModeReference",
+  seedance_edit: "seedanceModeEdit",
+  seedance_extend: "seedanceModeExtend",
 };
 
 const MODEL_KIND_KEYS: Record<string, keyof Dict> = {
@@ -34,6 +42,7 @@ const MODEL_KIND_KEYS: Record<string, keyof Dict> = {
   image: "modelKindImage",
   video: "modelKindVideo",
   tts: "modelKindTts",
+  native_av: "modelKindNativeAv",
 };
 
 export function providerDescription(providerId: string, fallback: string, t: Dict): string {

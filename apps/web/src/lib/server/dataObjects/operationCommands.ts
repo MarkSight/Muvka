@@ -14,7 +14,14 @@ import { operationCommandReceipts } from "@markartland/db";
  * - Uses CAS (expectedRevision) for mutation commands to prevent lost updates.
  * - Checks project scope via the `requireProject` guard pattern.
  *
+ * Extended in E04 with:
+ * - Note node category support (free-floating annotations, no execution edges)
+ * - Native audio+video operation kinds (video.generate.native, audio.reference)
+ * - Legacy-only kind enforcement (TTS, lipsync blocked for new graphs)
+ * - legacyOnly flag stored on node revisions for backward compatibility
+ *
  * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
+ * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 
 import {
@@ -52,6 +59,8 @@ import {
   OperationPortsSchema,
   OperationRevisionSchema,
   type WorkflowDefinitionRevision,
+  isLegacyOnlyKind,
+  LEGACY_ONLY_KINDS,
   validateNodeKindCategory,
   validatePortUniqueness,
 } from "@markartland/shared/operationNode";
@@ -94,6 +103,9 @@ export const AddOperationInputSchema = z
     description: z.string().max(2000).default(""),
     ports: OperationPortsSchema.default([]),
     maxAttempts: z.number().int().positive().default(3),
+    /** When true, this operation kind is restricted to legacy/historical use.
+     * New graphs should not create nodes with legacyOnly=true. */
+    legacyOnly: z.boolean().default(false),
     when: z.record(z.unknown()).nullable().default(null),
     requestId: z.string().min(1).max(200),
   })
@@ -110,6 +122,8 @@ export const UpdateOperationInputSchema = z
     description: z.string().max(2000).optional(),
     ports: OperationPortsSchema.optional(),
     maxAttempts: z.number().int().positive().optional(),
+    /** When true, this operation kind is restricted to legacy/historical use. */
+    legacyOnly: z.boolean().optional(),
     when: z.record(z.unknown()).nullable().optional(),
     requestId: z.string().min(1).max(200),
   })
@@ -339,6 +353,18 @@ function addOperationCommand(
   if (!kindCheck.ok) return kindCheck;
   const portCheck = validatePortUniqueness(cmd.ports);
   if (!portCheck.ok) return portCheck;
+
+  // Legacy-only kind enforcement: new graphs must not create nodes with
+  // kinds that are restricted to legacy/historical use. The caller can
+  // set legacyOnly=true for backward-compatible imports.
+  if (cmd.kind && isLegacyOnlyKind(cmd.kind) && !cmd.legacyOnly) {
+    return productionError(
+      "invalid_input",
+      `Operation kind "${cmd.kind}" is restricted to legacy/historical use. ` +
+        "New graphs must not create TTS or lipsync nodes. Use native audio+video generation instead.",
+    );
+  }
+
   return db.transaction((tx) => {
     const workflow = workflowRow(tx, cmd.projectId, cmd.workflowId);
     if (!workflow) return missing();
@@ -353,6 +379,7 @@ function addOperationCommand(
       description: cmd.description,
       ports: cmd.ports,
       maxAttempts: cmd.maxAttempts,
+      legacyOnly: cmd.legacyOnly,
       when: cmd.when,
     });
     const existing = latestRows(tx, cmd.projectId, cmd.workflowId).get(cmd.operationId);
@@ -378,6 +405,7 @@ function addOperationCommand(
         description: cmd.description,
         ports: cmd.ports,
         maxAttempts: cmd.maxAttempts,
+        legacyOnly: cmd.legacyOnly,
         when: cmd.when,
         state: "draft",
         createdAt: Date.now(),
@@ -411,6 +439,7 @@ function updateOperationCommand(
       description: cmd.description ?? node.description,
       ports: cmd.ports ?? node.ports,
       maxAttempts: cmd.maxAttempts ?? node.maxAttempts,
+      legacyOnly: cmd.legacyOnly ?? node.legacyOnly,
       when: cmd.when === undefined ? node.when : cmd.when,
     };
     const check = validatePortUniqueness(merged.ports);

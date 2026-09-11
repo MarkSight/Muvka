@@ -16,6 +16,7 @@ import type { RunView } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
+import { CREATIVE_PLAN_OPERATION_KINDS } from "./ProductionWorkspace";
 
 function unwrap<T>(
   result: { ok: true; value: T } | { ok: false; message?: string; error: string },
@@ -194,11 +195,17 @@ function PlanHeader(props: {
   startDisabled: boolean;
 }) {
   const { t } = useI18n();
+  // Use creative plan title (视听创作方案) for new-style plans; fall back to
+  // production_plan_title for backward compatibility with 导演计划.
+  const planKind = "kind" in props.plan ? (props.plan as { kind?: string }).kind : undefined;
+  const planTitle = planKind === "creative_plan"
+    ? t.creativePlanTitle
+    : t.production_plan_title;
   return (
-    <section className="panel space-y-2 p-4" aria-label={t.production_plan_title}>
+    <section className="panel space-y-2 p-4" aria-label={planTitle}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-medium text-white">{t.production_plan_title}</h2>
+          <h2 className="font-medium text-white">{planTitle}</h2>
           <p className="text-xs text-zinc-500">
             {props.planId} · {t.production_plan_revision} {props.plan.revision}
           </p>
@@ -218,6 +225,24 @@ function PlanHeader(props: {
       </p>
       {props.plan.gaps.length > 0 ? (
         <p className="text-sm text-amber-300">{t.production_plan_gaps}</p>
+      ) : null}
+      {/* Show operation kind summary for 视听创作方案 */}
+      {planKind === "creative_plan" && "operationKinds" in props.plan && (props.plan as { operationKinds?: Record<string, number> }).operationKinds ? (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {CREATIVE_PLAN_OPERATION_KINDS.map((opKind) => {
+            const operationKinds = (props.plan as { operationKinds?: Record<string, number> }).operationKinds ?? {};
+            const count = operationKinds[opKind] ?? 0;
+            if (count === 0) return null;
+            return (
+              <span
+                key={opKind}
+                className="chip bg-fuchsia-900/50 px-1.5 py-0 text-[10px] text-fuchsia-300"
+              >
+                {opKind}: {count}
+              </span>
+            );
+          })}
+        </div>
       ) : null}
     </section>
   );

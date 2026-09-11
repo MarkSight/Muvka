@@ -24,6 +24,36 @@
 
 - 重设计无限画布工作区：画布局部缩放、右键菜单、可移动可调整的节点编辑面板、模型能力与提示词差异查看、候选结果选择，以及串行布局保存。
 
+### Added
+
+- 原生音画节点制作重塑全部 7 个 Epic、51 个叶子任务实施完成（71 文件变更，628KB+）
+- 新增 `video.generate.native` / `audio.reference` 操作类型，`legacyOnly` 标记淘汰旧 TTS/配音/口型创建
+- 新增 `fl2va` / `ref2va` 模式到 GenerationMode，H3 本地 FL2VA/Ref2VA 工作流探测与接线
+- 新增 `ComfyOutputWithAudio` 原生音轨检测，`comfyAdapt.ts` 桥接层连接编译器到 ComfyUI 注入
+- 新增 Seedance 2.5 能力探针、edit/extend body、结构化错误映射与轮询重试
+- 新增视听创作方案三层（意图/镜头/执行）字段到 `creativePlan.ts`，保留 shooting_plan 兼容读取
+- 新增 H3 六段式语义编译（FL2VA 三段、Ref2VA 六段），对白 `<d>[原文]</d>` 格式与 S# 说话人稳定标识
+- 新增 `detectNativeAudio` / `extractAudioTrack` / `assessAudioQuality` 原生音画质检函数
+- 新增 5 种画布节点类型（resource/operation/gate/group/note）到 InfiniteCanvas
+- 新增 `create_native_av_task` Agent 工具与 `operationTrace.ts` 追踪模块
+- 新增 39 个 i18n 翻译键覆盖中英日三语言原生音画术语
+- 新增 `hasNativeAudio` / `nativeOutputKind` DB schema 列与增量迁移
+- 新增 `.legacy` 标记文件系统，21 个 Skill 标记为 legacy 不再引导新流程
+- 新增 `SeedanceApiError` 结构化错误类与 `probeSeedanceCapability` 探针函数
+
+### Changed
+
+- `operationNode.ts`：节点类别增加 `note`，`isLegacyOnlyKind` 阻断 tts/lipsync 新创建
+- `productionProfiles.ts`：本地 H3 移除 edit/extend 模式，准确反映 ComfyUI 本地能力边界
+- `productionReconciler.ts`：v2+ schema 增加 repair_media 环节阻断旧操作类型自动创建
+- `operationCompiler.ts`：升级至 v3 编译器，原生音画指纹含音频材料 hash
+- `operationGraph.ts`：资源/门/流水线类型验证与拓扑排序
+- `productionAudio.ts`：原生音画工作流跳过 TTS 回退，保留旧项目兼容
+- `videoRemoteRecovery.ts`：原生音画 provider 检测、submission_unknown 恢复与音频 ffprobe 验证
+- `requestSecurity.ts`：音频/视频参考 MIME 类型与大小限制（50MB/200MB）
+- `toolRegistry.ts`：新增 7 个 StateKind 与 create_native_av_task 工具
+- 21 个 Skill SKILL.md 标记 legacy: true 并添加 .legacy 说明文件
+
 ## 2026-09-09
 
 ### Fixed

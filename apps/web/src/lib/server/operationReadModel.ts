@@ -7,6 +7,14 @@
  * All functions are pure queries — they never perform writes or start new
  * operations.
  *
+ * Updated for 原生音画节点制作重塑 (T-E06-F01-039):
+ * - Added support for 视听创作方案 node types: resource, operation
+ *   (prepare/generate/assess/repair/compose/deliver), gate, group, note
+ * - Added native audio+video operation read model (H3 FL2VA/Ref2VA,
+ *   Seedance 2.5 text/reference/edit/extend)
+ * - Legacy node types (tts_generation, video_lipsync, voice_binding) marked
+ *   as legacyOnly — new graphs must not create them
+ *
  * Performance targets (D-013):
  * - 1000 resources + 500 operations + 2000 edges
  * - Viewport only loads visible summary (paginated)
@@ -14,6 +22,7 @@
  * - Uses ProjectChange event system for cache invalidation
  *
  * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
+ * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 
 import type { MarkArtLandDb } from "@markartland/db";
@@ -107,6 +116,78 @@ export const ListOperationAttemptsInputSchema = z
   })
   .strict();
 export type ListOperationAttemptsInput = z.infer<typeof ListOperationAttemptsInputSchema>;
+
+// ---------------------------------------------------------------------------
+// 视听创作方案 node type categories (T-E06-F01-039)
+// ---------------------------------------------------------------------------
+
+/**
+ * Node category for the 视听创作方案 (Audio-Visual Creative Plan) operation graph.
+ *
+ * These extend the existing OperationNode kind system with the new node types
+ * defined in the native audio+video node production redesign.
+ *
+ * | category   | sub-types                                                         |
+ * |------------|-------------------------------------------------------------------|
+ * | resource   | reference_image, reference_video, reference_audio, plan_slice     |
+ * | operation  | prepare, generate, assess, repair, compose, deliver               |
+ * | gate       | material, model, review, quality                                  |
+ * | group      | narrative_unit, batch                                             |
+ * | note       | annotation, manual_mark                                           |
+ *
+ * Legacy-only types (tts_generation, video_lipsync, voice_binding) retain
+ * their existing kind values but are marked legacyOnly in new graph schemas.
+ */
+export const CREATIVE_PLAN_CATEGORIES = [
+  "resource",
+  "operation",
+  "gate",
+  "group",
+  "note",
+] as const;
+export type CreativePlanCategory = (typeof CREATIVE_PLAN_CATEGORIES)[number];
+
+/** Operation sub-kinds for "operation" category nodes. */
+export const OPERATION_KINDS = [
+  "prepare",
+  "generate",
+  "assess",
+  "repair",
+  "compose",
+  "deliver",
+] as const;
+export type OperationKind = (typeof OPERATION_KINDS)[number];
+
+/** Gate sub-kinds for "gate" category nodes. */
+export const GATE_KINDS = ["material", "model", "review", "quality"] as const;
+export type GateKind = (typeof GATE_KINDS)[number];
+
+/** Native audio+video generation modes. */
+export type NativeAvMode =
+  | "h3_fl2va"
+  | "h3_ref2va"
+  | "seedance_text"
+  | "seedance_reference"
+  | "seedance_edit"
+  | "seedance_extend";
+
+/**
+ * Native audio+video operation snapshot — frozen at invocation time.
+ * Mirrors the design doc's requirement that each operation has
+ * model/mode/deployment snapshot (D-008).
+ */
+export interface NativeAvOperationSnapshot {
+  /** Deployment binding id (e.g. "h3.local.comfy.fl2va"). */
+  deploymentId: string;
+  /** Generation mode for this operation. */
+  mode: NativeAvMode;
+  /** Model reference at time of invocation. */
+  modelName: string;
+  /** Whether native audio output is expected (always true for H3/Seedance). */
+  hasNativeAudio: true;
+  /** Provider id (e.g. "comfyui", "hailuo-minimax", "seedance-volcengine"). */
+  providerId: string;
+}
 
 // ---------------------------------------------------------------------------
 // Output types

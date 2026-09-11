@@ -19,7 +19,24 @@ import { z } from "zod";
  *   contentHash); media bodies are never copied into the plan.
  * - Facts carry value / source / status; user confirmation alone never
  *   promotes an inferred fact to verified.
+ *
+ * Backward compatibility: the plan kind can be stored and read as either
+ * "shooting_plan" (legacy) or "视听创作方案" (new Audio-Visual Creative Plan).
+ * The new format extends the base schema with intent/shotLevel/executionLevel
+ * sections. All new fields are optional — old "shooting_plan" documents remain
+ * fully readable.
  */
+
+// ---------------------------------------------------------------------------
+// Display name — "视听创作方案" (Audio-Visual Creative Plan)
+// ---------------------------------------------------------------------------
+
+/** Chinese display name for the Audio-Visual Creative Plan. */
+export const CREATIVE_PLAN_DISPLAY_NAME = "视听创作方案" as const;
+/** English display name for the Audio-Visual Creative Plan. */
+export const CREATIVE_PLAN_DISPLAY_NAME_EN = "Audio-Visual Creative Plan" as const;
+/** Aliases for backward-compatible plan kind reads. */
+export const CREATIVE_PLAN_READ_ALIASES = ["shooting_plan", "视听创作方案"] as const;
 
 // ---------------------------------------------------------------------------
 // Shared serializable result contract (contracts.md 共同约定). Later production
@@ -415,8 +432,78 @@ export const GenerationModeSchema = z.enum([
   "reference",
   "edit",
   "extend",
+  "fl2va",
+  "ref2va",
 ]);
 export type GenerationMode = z.infer<typeof GenerationModeSchema>;
+
+/**
+ * H3-specific sub-mode values for deployment-level mode selection.
+ * - `fl2va`: H3 local frame-latent-to-video-audio (text/first/last/first_last)
+ * - `ref2va`: H3 local reference-to-video-audio (reference images/videos/audio)
+ * These are deployment binding hints, not standalone generation modes.
+ */
+export const H3ModeSchema = z.enum(["fl2va", "ref2va"]);
+export type H3Mode = z.infer<typeof H3ModeSchema>;
+
+// ---------------------------------------------------------------------------
+// 视听创作方案 — Intent / ShotLevel / ExecutionLevel sections
+// These are optional top-level extensions to the CreativePlan. Old
+// "shooting_plan" documents omit them; new "视听创作方案" documents carry them.
+// ---------------------------------------------------------------------------
+
+/** Intent layer: creative goal, audience, narrative unit. */
+export const CreativePlanIntentSchema = z
+  .object({
+    /** One-sentence creative goal for this narrative unit. */
+    goal: z.string().min(1).max(2000),
+    /** Target audience description. */
+    audience: z.string().max(500).default(""),
+    /** Narrative unit identifier (e.g. "act_1", "chapter_3"). */
+    narrativeUnit: z.string().max(500).default(""),
+  })
+  .strict();
+export type CreativePlanIntent = z.infer<typeof CreativePlanIntentSchema>;
+
+/** Shot-level section: rhythm, action, camera, material refs, sound intent, duration. */
+export const ShotLevelSectionSchema = z
+  .object({
+    /** Shot rhythm description (e.g. "快速切换，每2秒一切"). */
+    shotRhythm: z.string().max(500).default(""),
+    /** On-screen action and character movement. */
+    action: z.string().max(4000).default(""),
+    /** Camera movement intent (e.g. "推近", "摇摄"). */
+    cameraMovement: z.string().max(500).default(""),
+    /** Material reference ids bound to this unit. */
+    materialReferenceIds: z.array(PlanIdSchema).max(50).default([]),
+    /** Sound intent description (diegetic, ambient, reference audio role). */
+    soundIntent: z.string().max(1000).default(""),
+    /** Expected duration in milliseconds. */
+    expectedDurationMs: PositiveIntSchema.optional(),
+  })
+  .strict();
+export type ShotLevelSection = z.infer<typeof ShotLevelSectionSchema>;
+
+/** Execution-level section: model/deployment binding, mode, segments, gate, budget. */
+export const ExecutionLevelSectionSchema = z
+  .object({
+    /** Model identifier or deployment binding (e.g. "h3.local.comfy.fl2va"). */
+    modelBinding: z.string().max(200).default(""),
+    /** Deployment target (e.g. "comfyui_local", "minimax_cloud"). */
+    deployment: z.string().max(200).default(""),
+    /** Generation mode for this execution unit. */
+    mode: GenerationModeSchema.optional(),
+    /** H3-specific sub-mode, when applicable. */
+    h3Mode: H3ModeSchema.optional(),
+    /** Duration segment boundaries in milliseconds. */
+    durationSegmentsMs: z.array(PositiveIntSchema).max(20).default([]),
+    /** Acceptance gate description (e.g. "联合音画质检通过"). */
+    acceptanceGate: z.string().max(500).default(""),
+    /** Budget or cost cap for this execution unit. */
+    budget: z.string().max(500).default(""),
+  })
+  .strict();
+export type ExecutionLevelSection = z.infer<typeof ExecutionLevelSectionSchema>;
 
 export const GenerationGroupSchema = z
   .object({
@@ -514,6 +601,15 @@ const CreativePlanBaseSchema = z
     shots: z.array(ShotSchema).max(CREATIVE_PLAN_MAX_SHOTS).default([]),
     groups: z.array(GenerationGroupSchema).max(CREATIVE_PLAN_MAX_GROUPS).default([]),
     deliverables: z.array(DeliverableSpecSchema).max(CREATIVE_PLAN_MAX_DELIVERABLES).default([]),
+    // --- 视听创作方案 extensions (optional, for backward compatibility) ---
+    /** Intent layer: creative goal, audience, narrative unit. */
+    intent: CreativePlanIntentSchema.optional(),
+    /** Shot-level section per narrative unit. */
+    shotLevel: z.array(ShotLevelSectionSchema).max(1000).optional(),
+    /** Execution-level section per generation unit. */
+    executionLevel: z.array(ExecutionLevelSectionSchema).max(1000).optional(),
+    /** Plan kind alias for backward-compatible reads. */
+    planKind: z.enum(CREATIVE_PLAN_READ_ALIASES).optional(),
   })
   .strict();
 
@@ -844,6 +940,25 @@ export function validateCreativePlan(input: unknown): ProductionResult<CreativeP
 
   return productionOk(plan);
 }
+
+// ---------------------------------------------------------------------------
+// PlanSlice and MaterialManifest — these types are defined in
+// productionServices.ts and productionMedia.ts respectively (not re-exported
+// from here to avoid circular dependencies — productionServices and
+// productionMedia both import from creativePlan.ts).
+//
+// PlanSlice: a narrative-unit slice that references part of a plan for a single
+//   generation operation. Defined in productionServices.ts.
+// MaterialManifest: a manifest of materials (images/video/audio/text) with
+//   semantic roles and content hashes. Defined in productionMedia.ts.
+//
+// Backward compatibility: new "视听创作方案" plans use PlanSlice as the unit of
+//   work for operation graph nodes. Old "shooting_plan" documents remain readable
+//   via the base CreativePlan schema (shots/groups/deliverables).
+//
+// Consumers should import PlanSlice/MaterialManifest from @markartland/shared
+// or directly from their source modules.
+// ---------------------------------------------------------------------------
 
 /** Validate a patch document itself (shape + non-empty ops). CAS/applicability
  * checks against a concrete plan belong to the command layer (D). */

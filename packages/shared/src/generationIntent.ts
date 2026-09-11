@@ -46,6 +46,8 @@ export const IntentRequestSchema = z
     maxByRole: z.record(z.number().int().nonnegative()).default({}),
     /** whether the user wants spoken voice at all */
     wantsVoice: z.boolean().default(false),
+    /** whether the user/plan wants native audio output (from H3/Seedance etc.) */
+    wantsNativeAudio: z.boolean().default(false),
   })
   .default({});
 export type IntentRequest = z.infer<typeof IntentRequestSchema>;

@@ -767,6 +767,13 @@ export const videoCandidates = sqliteTable(
   ],
 );
 
+/**
+ * Media candidates store the results of generation operations, including
+ * native audio+video output from models like H3 and Seedance 2.5.
+ * For video candidates with hasNativeAudio=true, the filePath points to a
+ * video file whose audio track carries the generated native audio — no
+ * separate audio file or TTS step is needed.
+ */
 export const mediaCandidates = sqliteTable(
   "media_candidates",
   {
@@ -781,12 +788,18 @@ export const mediaCandidates = sqliteTable(
     selected: integer("selected", { mode: "boolean" }).notNull().default(false),
     prompt: text("prompt"),
     model: text("model"),
+    /** True when this video candidate contains native audio in its stream.
+     * Native audio comes from combined audio+video models (H3 FL2VA/Ref2VA,
+     * Seedance 2.5) and does NOT require a separate TTS or audio generation step.
+     * False or NULL for legacy video candidates that need separate audio tracks. */
+    hasNativeAudio: integer("has_native_audio", { mode: "boolean" }).notNull().default(false),
     createdAt: integer("created_at").notNull(),
     selectedAt: integer("selected_at"),
   },
   (t) => [
     index("media_candidates_target_idx").on(t.projectId, t.targetKind, t.targetId, t.mediaKind),
     index("media_candidates_selected_idx").on(t.projectId, t.selected),
+    index("media_candidates_native_audio_idx").on(t.projectId, t.hasNativeAudio),
   ],
 );
 
@@ -1653,12 +1666,20 @@ export const productionOperations = sqliteTable(
     remoteHandle: text("remote_handle"),
     /** Deliverable/candidate ids produced by this attempt (JSON). */
     outputRefs: text("output_refs", { mode: "json" }).notNull().$type<string[]>().default([]),
+    /**
+     * When non-null, marks this operation as producing native combined
+     * audio+video output. Values: "audio_video" for H3/Seedance output
+     * that carries audio in the video stream; NULL for legacy operations
+     * that produce video and audio separately (TTS + lipsync).
+     */
+    nativeOutputKind: text("native_output_kind"),
     updatedAt: integer("updated_at").notNull(),
   },
   (t) => [
     uniqueIndex("production_operations_attempt_unique").on(t.runId, t.operationKey, t.attempt),
     index("production_operations_project_idx").on(t.projectId),
     index("production_operations_state_idx").on(t.runId, t.state),
+    index("production_operations_native_idx").on(t.runId, t.nativeOutputKind),
   ],
 );
 

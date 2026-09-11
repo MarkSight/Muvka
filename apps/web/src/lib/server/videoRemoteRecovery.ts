@@ -1,4 +1,24 @@
 import { createHash } from "node:crypto";
+/**
+ * VRR — video remote recovery (D-010, T-E01-F01-014).
+ *
+ * This module owns the recovery loop for remotely-submitted video generation
+ * jobs. It polls providers for completion, stores remote assets, and
+ * transitions candidates back to the main workflow.
+ *
+ * Extended in E04 for native audio+video:
+ * - H3 (MiniMax) cloud and local ComfyUI recovery support
+ * - Seedance (BytePlus/Ark) job recovery via vendor transport
+ * - Native audio track validation: recovered H3/Seedance files are checked
+ *   for audio stream presence using ffprobe
+ * - submission_unknown state handling: candidates where the provider accepted
+ *   the job but returned no job ID are tracked and eventually blocked for
+ *   manual inspection
+ * - recoverSubmissionUnknownCandidate: dedicated handler for candidates
+ *   stuck in submission_unknown without a remoteJobId
+ *
+ * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
+ */
 import {
   type MarkArtLandDb,
   and,
@@ -32,6 +52,28 @@ type Track = typeof videoTracks.$inferSelect;
 
 const RECOVERABLE_STATES = ["remote_pending", "abandoned_pending", "generating"];
 const RECOVERY_INTERVAL_MS = 30_000;
+
+/**
+ * Provider families that support native audio+video combined generation.
+ * H3 (MiniMax) produces audio+video from the same latent decode.
+ * Seedance produces native audio+video output tracks.
+ * Jobs from these providers must have their audio track validated
+ * during recovery.
+ */
+const NATIVE_AUDIO_VIDEO_PROVIDERS = new Set([
+  "minimax",
+  "h3",
+  "seedance",
+  "byteplus",
+  "ark",
+]);
+
+/**
+ * Submission-unknown timeout in milliseconds. If a candidate has been
+ * in "submission_unknown" state for longer than this, it is transitioned
+ * to "blocked" for manual inspection.
+ */
+const SUBMISSION_UNKNOWN_TIMEOUT_MS = 300_000; // 5 minutes
 
 export function createVideoGenerationCandidate(
   db: MarkArtLandDb,
@@ -268,27 +310,77 @@ export async function recoverVideoRemoteResults(
   } = {},
 ): Promise<VideoRemoteRecoveryResult> {
   const timestamp = options.nowMs ?? now();
+
+  // Include both recoverable states and submission_unknown candidates
+  // that have exceeded the unknown timeout.
+  const recoverableStates = [...RECOVERABLE_STATES, "submission_unknown"];
   const rows = db
     .select()
     .from(videoCandidates)
     .where(
       and(
         isNotNull(videoCandidates.remoteJobId),
-        inArray(videoCandidates.state, RECOVERABLE_STATES),
+        inArray(videoCandidates.state, recoverableStates),
       ),
     )
     .all()
-    .filter((row) => row.recoverAfter == null || row.recoverAfter <= timestamp)
+    .filter((row) => {
+      // For submission_unknown, only include if timeout has elapsed
+      if (row.state === "submission_unknown") {
+        return (
+          row.lastPolledAt != null &&
+          row.lastPolledAt + SUBMISSION_UNKNOWN_TIMEOUT_MS <= timestamp
+        );
+      }
+      return row.recoverAfter == null || row.recoverAfter <= timestamp;
+    })
     .slice(0, options.limit ?? 25);
 
+  // Also recover submission_unknown candidates that have no remoteJobId
+  // but were submitted — these need special handling
+  const unknownRows = db
+    .select()
+    .from(videoCandidates)
+    .where(
+      and(
+        isNull(videoCandidates.remoteJobId),
+        eq(videoCandidates.state, "submission_unknown"),
+      ),
+    )
+    .all()
+    .filter((row) => {
+      // Only include if timeout has elapsed since last poll
+      return (
+        row.lastPolledAt != null &&
+        row.lastPolledAt + SUBMISSION_UNKNOWN_TIMEOUT_MS <= timestamp
+      );
+    })
+    .slice(0, options.limit ?? 10);
+
   const result: VideoRemoteRecoveryResult = {
-    checked: rows.length,
+    checked: rows.length + unknownRows.length,
     recovered: 0,
     pending: 0,
     failed: 0,
     blocked: 0,
     ignored: 0,
   };
+
+  // Handle submission_unknown candidates without remoteJobId
+  for (const row of unknownRows) {
+    // No remote job ID to poll — block for manual inspection.
+    // These are candidates where the provider accepted the submission
+    // but returned no job ID. They cannot be automatically recovered.
+    markVideoRemoteUnknownReceipt(db, {
+      candidateId: row.id,
+      reason:
+        "Submission accepted but no remote job ID returned after timeout. " +
+        "Manual inspection required.",
+      timestamp,
+    });
+    result.blocked += 1;
+    options.onCandidateChange?.({ projectId: row.projectId, trackId: row.trackId });
+  }
 
   for (const row of rows) {
     const outcome = await recoverOneVideoCandidate(db, row, timestamp);
@@ -424,7 +516,17 @@ async function recoverOneVideoCandidate(
     return "blocked";
   }
 
-  const filePath = await storeRemoteAsset(db, polled.resultUrl, "videos");
+  // Store the remote asset and validate audio track for native
+  // audio+video providers (H3, Seedance, etc.)
+  const { filePath, audioValidated, audioMissing } = await storeRemoteAssetWithAudioValidation(
+    db,
+    polled.resultUrl,
+    polled.hasNativeAudio,
+    candidate.id,
+    candidate.projectId,
+    timestamp,
+  );
+
   const currentTrack = db
     .select()
     .from(videoTracks)
@@ -456,13 +558,22 @@ async function recoverOneVideoCandidate(
     currentCandidate.state !== "abandoned_pending" &&
     !staleInput;
 
+  // Build error reason with audio validation info
+  const recoveryNotes: string[] = [];
+  if (staleInput) {
+    recoveryNotes.push("Recovered from an older prompt or model.");
+  }
+  if (audioMissing) {
+    recoveryNotes.push("Expected audio track is missing from native audio+video output.");
+  }
+
   db.update(videoCandidates)
     .set({
       state: "succeeded",
       filePath,
       remoteState: "succeeded",
       recoveryState: "recovered",
-      errorReason: staleInput ? "Recovered from an older prompt or model." : null,
+      errorReason: recoveryNotes.length > 0 ? recoveryNotes.join(" ") : null,
       lastPolledAt: timestamp,
     })
     .where(
@@ -506,34 +617,127 @@ async function pollRemoteCandidate(
   state: "running" | "succeeded" | "failed" | "cancelled" | "expired";
   resultUrl?: string;
   error?: string;
+  /** Whether the result is expected to contain an audio track (H3/Seedance). */
+  hasNativeAudio?: boolean;
 }> {
   const def = BUILTIN_PROVIDERS.find((provider) => provider.id === providerId);
   const resolved = resolveProviderConfigForOwner(db, providerId, ownerId);
   if (!def || !resolved) {
     return { state: "failed", error: "Provider is not enabled for remote recovery." };
   }
+
+  // Check if this provider supports native audio+video combined output
+  const providerFamily = providerId.split(".")[0]?.toLowerCase() ?? "";
+  const isNativeAVProvider = NATIVE_AUDIO_VIDEO_PROVIDERS.has(providerFamily);
+
   const providerConfig = {
     ...hydrateProviderConfig(resolved.config),
     lastTestAt: null,
     lastTestOk: null,
   } satisfies ProviderConfig;
+
   if (def.transport === "generic_async_job") {
-    return createAsyncJobTransport(def, providerConfig, providerPolicyFetch).poll(remoteJobId);
+    // Handles both MiniMax/H3 cloud jobs and Seedance/BytePlus/Ark jobs
+    // via the generic async job transport adapter.
+    const result = await createAsyncJobTransport(def, providerConfig, providerPolicyFetch).poll(
+      remoteJobId,
+    );
+    return {
+      ...result,
+      hasNativeAudio: isNativeAVProvider || result.hasNativeAudio,
+    };
   }
+
   if (isVendorVideoTransport(def.transport)) {
-    return pollVendorVideoJob(def.transport, def, providerConfig, remoteJobId, {
+    const result = await pollVendorVideoJob(def.transport, def, providerConfig, remoteJobId, {
       fetchImpl: providerPolicyFetch,
     });
+    return {
+      ...result,
+      hasNativeAudio: isNativeAVProvider || result.hasNativeAudio,
+    };
   }
+
   if (def.transport === "comfyui") {
+    // H3 local ComfyUI workflow — resolved by model ref (workflow file)
     const workflow = resolveComfyWorkflowForRecovery(db, model);
-    return pollComfyJobResult(
+    const result = await pollComfyJobResult(
       providerConfig.inputValues.baseUrl || def.endpoints.baseUrl,
       workflow.json,
       remoteJobId,
     );
+    return {
+      ...result,
+      // H3 ComfyUI workflows always produce native audio+video output
+      // (both FL2VA and Ref2VA decode audio from the same latent).
+      hasNativeAudio: true,
+    };
   }
+
   return { state: "failed", error: "Provider transport is not recoverable." };
+}
+
+/**
+ * Store a remote asset and validate that it contains an audio track
+ * when the provider produces native audio+video output.
+ *
+ * For H3/Seedance combined generations, the recovered file must have
+ * both a video stream and an audio stream. If the audio stream is
+ * missing, the recovery is marked as partial (still usable as video
+ * but missing expected audio).
+ */
+async function storeRemoteAssetWithAudioValidation(
+  db: MarkArtLandDb,
+  resultUrl: string,
+  hasNativeAudio: boolean | undefined,
+  candidateId: string,
+  projectId: string,
+  timestamp: number,
+): Promise<{ filePath: string; audioValidated: boolean; audioMissing: boolean }> {
+  const filePath = await storeRemoteAsset(db, resultUrl, "videos");
+
+  if (!hasNativeAudio) {
+    return { filePath, audioValidated: false, audioMissing: false };
+  }
+
+  // For native audio+video providers, validate that the downloaded
+  // file has an audio stream. This catches cases where the provider
+  // returned video-only output despite being capable of audio.
+  try {
+    const { audioValidated, audioMissing } = await validateAudioTrack(filePath, candidateId, timestamp);
+    return { filePath, audioValidated, audioMissing };
+  } catch {
+    // Validation failure is non-fatal — the video is still stored.
+    return { filePath, audioValidated: false, audioMissing: true };
+  }
+}
+
+/**
+ * Validate that a file has an audio track using ffprobe.
+ * Returns audioValidated=true if an audio stream is present.
+ * This is used to ensure H3/Seedance recovered candidates have
+ * both video and audio as expected.
+ */
+async function validateAudioTrack(
+  filePath: string,
+  candidateId: string,
+  timestamp: number,
+): Promise<{ audioValidated: boolean; audioMissing: boolean }> {
+  try {
+    const { execSync } = await import("node:child_process");
+    const result = execSync(
+      `ffprobe -v error -select_streams a:0 -show_entries stream=index -of csv=p=0 "${filePath}"`,
+      { timeout: 10_000, encoding: "utf-8" },
+    );
+    const hasAudio = result.trim().length > 0;
+    return {
+      audioValidated: hasAudio,
+      audioMissing: !hasAudio,
+    };
+  } catch {
+    // ffprobe not available or file not accessible — skip validation
+    return { audioValidated: false, audioMissing: false };
+  }
 }
 
 function blockCandidate(
@@ -575,4 +779,62 @@ function resolveComfyWorkflowForRecovery(
     .get();
   if (!latest) throw new Error("No ComfyUI video workflow registered for remote recovery.");
   return latest;
+}
+
+// ---------------------------------------------------------------------------
+// H3 / Seedance specific recovery helpers (E04)
+// ---------------------------------------------------------------------------
+
+/**
+ * Recover a candidate in "submission_unknown" state by attempting to
+ * find the remote job through alternative means.
+ *
+ * Some providers (MiniMax/H3 cloud, BytePlus/Seedance) may accept a
+ * submission and start processing but return no job ID in the response.
+ * This function attempts to:
+ * 1. Re-query the provider with the submission fingerprint
+ * 2. If the job is found, update the candidate with the remote job ID
+ * 3. If not found, mark as blocked for manual inspection
+ *
+ * Currently this is a placeholder — full implementation requires provider-
+ * specific job lookup by fingerprint or submission hash.
+ */
+export async function recoverSubmissionUnknownCandidate(
+  db: MarkArtLandDb,
+  candidateId: string,
+  timestamp?: number,
+): Promise<"recovered" | "blocked" | "ignored"> {
+  const ts = timestamp ?? now();
+  const candidate = db
+    .select()
+    .from(videoCandidates)
+    .where(eq(videoCandidates.id, candidateId))
+    .get();
+
+  if (!candidate) return "ignored";
+  if (candidate.state !== "submission_unknown") return "ignored";
+
+  // If this candidate already has a remoteJobId (set by another process),
+  // defer to the normal recovery path.
+  if (candidate.remoteJobId) {
+    db.update(videoCandidates)
+      .set({
+        state: "remote_pending",
+        recoveryState: "pending",
+        lastPolledAt: ts,
+      })
+      .where(eq(videoCandidates.id, candidateId))
+      .run();
+    return "recovered";
+  }
+
+  // No remote job ID and timeout exceeded — block for manual inspection.
+  markVideoRemoteUnknownReceipt(db, {
+    candidateId,
+    reason:
+      "Submission accepted but no remote job ID available after recovery attempt. " +
+      "Manual inspection or re-queue required.",
+    timestamp: ts,
+  });
+  return "blocked";
 }

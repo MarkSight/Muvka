@@ -143,6 +143,41 @@ describe("vendor video body builders", () => {
     expect(reference.omni_reference_task_type).toBe("reference");
   });
 
+  it("Seedance 2.5 with generateAudio=true and video/audio references produces native audio+video body", () => {
+    const body = buildSeedanceBody({
+      ...base,
+      modelName: "doubao-seedance-2-5-260628",
+      mode: "reference",
+      generateAudio: true,
+      referenceVideos: [
+        { url: "video:ref1", role: "motion" },
+        { url: "video:ref2", role: "style" },
+      ],
+      referenceAudios: [{ url: "audio:voice_sample", role: "voice" }],
+    });
+    // Native audio+video output requires generate_audio: true
+    expect(body.generate_audio).toBe(true);
+    // omni_reference_task_type should be "reference" when reference media provided
+    expect(body.omni_reference_task_type).toBe("reference");
+    const content = body.content as { type: string; role?: string }[];
+    // Should have text, videos and audios in order
+    expect(content[0]).toMatchObject({ type: "text" });
+    expect(content.filter((c) => c.type === "video_url")).toHaveLength(2);
+    expect(content.filter((c) => c.type === "audio_url")).toHaveLength(1);
+    // Audio reference must have role
+    expect(content.find((c) => c.type === "audio_url")).toHaveProperty("role");
+  });
+
+  it("Seedance 2.5 rejects duration over 30 seconds per request", () => {
+    expect(() =>
+      buildSeedanceBody({
+        ...base,
+        modelName: "doubao-seedance-2-5-260628",
+        durationSec: 45,
+      }),
+    ).toThrow(/30 seconds/);
+  });
+
   it("D-013 无位图则与接线前逐字段一致: an absent bitmap URL leaves the gradient untouched", () => {
     const existing = [
       { url: "data:ref1", role: "character identity" },

@@ -10,7 +10,15 @@ import { providerClearKeysSchema, providerInputValuesSchema } from "@markartland
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-const Body = z.object({
+/**
+ * Known native audio+video generation modes that a provider may support.
+ * These are the new workflow modes (FL2VA / Ref2VA) as opposed to legacy
+ * TTS/lipsync pipelines.
+ */
+const NATIVE_AV_MODES = ["fl2va", "ref2va"] as const;
+type NativeAvMode = (typeof NATIVE_AV_MODES)[number];
+
+const PutBody = z.object({
   enabled: z.boolean().optional(),
   inputValues: z.record(z.string()).optional(),
   clearKeys: z.array(z.string()).optional(),
@@ -18,9 +26,19 @@ const Body = z.object({
   /** scheduler pool overrides; null clears the override → provider default applies */
   concurrency: z.number().int().positive().nullable().optional(),
   rateLimitPerMin: z.number().int().nonnegative().nullable().optional(),
+  /**
+   * Native audio+video generation modes to enable for this provider.
+   * When absent or empty, native AV is considered unsupported.
+   * Only valid for providers that have declared native AV capability
+   * (e.g. comfyui-local minimax-h3, minimax-h3 cloud, seedance 2.5).
+   */
+  nativeAvModes: z.array(z.enum(NATIVE_AV_MODES)).optional(),
 });
 
-export async function PUT(req: Request, ctx: { params: Promise<{ providerId: string }> }) {
+export async function GET(
+  _req: Request,
+  ctx: { params: Promise<{ providerId: string }> },
+): Promise<Response> {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
   const { providerId } = await ctx.params;
@@ -29,7 +47,50 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
     return NextResponse.json({ error: "unknown_provider" }, { status: 404 });
   }
 
-  const parsed = Body.safeParse(await readJsonBodyOrNull(req));
+  const { db } = serverContext();
+  const config = db
+    .prepare("SELECT enabled, enabled_models, concurrency, rate_limit_per_min, input_values FROM provider_configs WHERE provider_id = ?")
+    .get(providerId) as
+    | {
+        enabled: number;
+        enabled_models: string | null;
+        concurrency: number | null;
+        rate_limit_per_min: number | null;
+        input_values: string | null;
+      }
+    | undefined;
+
+  return NextResponse.json({
+    id: provider.id,
+    label: provider.label,
+    kind: provider.kind,
+    builtin: true,
+    enabled: config ? Boolean(config.enabled) : false,
+    enabledModels: config?.enabled_models ? JSON.parse(config.enabled_models) : [],
+    concurrency: config?.concurrency ?? null,
+    rateLimitPerMin: config?.rate_limit_per_min ?? null,
+    inputValues: config?.input_values ? JSON.parse(config.input_values) : {},
+    // Expose native AV capability — derived from provider metadata and config
+    nativeAvCapable: provider.kind === "video" || provider.kind === "comfyui",
+    nativeAvModes: provider.kind === "video" || provider.kind === "comfyui"
+      ? (["fl2va", "ref2va"] satisfies NativeAvMode[])
+      : [],
+  });
+}
+
+export async function PUT(
+  req: Request,
+  ctx: { params: Promise<{ providerId: string }> },
+): Promise<Response> {
+  const admin = await requireSystemAdmin();
+  if (!admin.ok) return admin.response;
+  const { providerId } = await ctx.params;
+  const provider = BUILTIN_PROVIDERS.find((p) => p.id === providerId);
+  if (!provider) {
+    return NextResponse.json({ error: "unknown_provider" }, { status: 404 });
+  }
+
+  const parsed = PutBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   if (parsed.data.inputValues) {
     const inputValues = providerInputValuesSchema(provider).safeParse(parsed.data.inputValues);
@@ -38,6 +99,16 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
   if (parsed.data.clearKeys) {
     const clearKeys = providerClearKeysSchema(provider).safeParse(parsed.data.clearKeys);
     if (!clearKeys.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  }
+
+  // Validate nativeAvModes against provider capability
+  if (parsed.data.nativeAvModes && parsed.data.nativeAvModes.length > 0) {
+    if (provider.kind !== "video" && provider.kind !== "comfyui") {
+      return NextResponse.json(
+        { error: "native_av_not_supported", detail: `${provider.kind} provider does not support native AV modes` },
+        { status: 400 },
+      );
+    }
   }
 
   const { db } = serverContext();
@@ -51,6 +122,23 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
       );
     }
     throw error;
+  }
+
+  // Persist native AV mode configuration alongside the existing config.
+  if (parsed.data.nativeAvModes !== undefined) {
+    const existingConfig = db
+      .prepare("SELECT input_values FROM provider_configs WHERE provider_id = ?")
+      .get(providerId) as { input_values: string | null } | undefined;
+
+    const currentInputValues = existingConfig?.input_values
+      ? JSON.parse(existingConfig.input_values)
+      : {};
+    currentInputValues.__nativeAvModes = parsed.data.nativeAvModes;
+
+    db.prepare("UPDATE provider_configs SET input_values = ? WHERE provider_id = ?").run(
+      JSON.stringify(currentInputValues),
+      providerId,
+    );
   }
   return NextResponse.json({ ok: true });
 }

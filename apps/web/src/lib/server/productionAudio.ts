@@ -3,6 +3,7 @@ import type { CreativePlan, ProductionResult } from "@markartland/shared";
 import { productionError, productionOk } from "@markartland/shared";
 import { evaluateMediaTechnicalProbe } from "./productionQualityService";
 import type { GenerationCandidate } from "./productionQualityService";
+import { probeDeliveryMedia } from "./deliveryMediaProbe";
 
 /**
  * H-02 — Audio production service.
@@ -10,6 +11,18 @@ import type { GenerationCandidate } from "./productionQualityService";
  * Prepares audio tracks and subtitles for a deliverable.
  * Handles native audio passthrough, TTS replacement, and mixing.
  * Does NOT assume independent stems exist or perform unverified separation.
+ *
+ * ## Native audio workflow (new projects)
+ * Models like MiniMax H3 and Seedance 2.5 generate video WITH embedded audio
+ * in a single pass. When native audio is detected via ffprobe, the service
+ * extracts the audio track and creates AudioTrackArtifacts directly — no
+ * TTS fallback, no voice generation, no audio gap filling.
+ *
+ * ## Legacy workflow (old projects)
+ * Projects using TTS/voice files, separate audio candidates, or the old
+ * "audio gap" generation path are still read and supported for backward
+ * compatibility. New production graphs must NOT create tts_generation or
+ * voice_binding nodes (design §节点类型).
  */
 
 // ---------------------------------------------------------------------------
@@ -134,12 +147,234 @@ async function hasNativeAudio(candidate: GenerationCandidate): Promise<boolean> 
 // ---------------------------------------------------------------------------
 
 /**
+ * Detect whether a candidate has a native audio track by probing the media
+ * file with ffprobe. Returns detailed audio info when available.
+ *
+ * Unlike hasNativeAudio (which is a simple boolean check for the older
+ * prepareAudio flow), this function also returns sample rate and channel
+ * count for quality assessment.
+ */
+export async function detectNativeAudio(
+  candidate: GenerationCandidate,
+): Promise<{
+  hasAudio: boolean;
+  audioTrackInfo: { durationMs: number; sampleRate: number | null; channels: number | null } | null;
+}> {
+  // Direct audio files trivially "have audio"
+  if (candidate.mediaType === "audio") {
+    return {
+      hasAudio: true,
+      audioTrackInfo: {
+        durationMs: candidate.durationMs ?? 0,
+        sampleRate: null,
+        channels: null,
+      },
+    };
+  }
+
+  // Explicit hasAudio flags from provider responses are authoritative when
+  // the file cannot be probed locally (e.g. remote URLs).
+  if (candidate.hasAudio === true && candidate.location.kind !== "local_path") {
+    return {
+      hasAudio: true,
+      audioTrackInfo: {
+        durationMs: candidate.durationMs ?? 0,
+        sampleRate: null,
+        channels: null,
+      },
+    };
+  }
+
+  if (candidate.hasAudio === false) {
+    return { hasAudio: false, audioTrackInfo: null };
+  }
+
+  // Probe local files with ffprobe
+  if (candidate.location.kind === "local_path") {
+    try {
+      const probe = await probeDeliveryMedia({ mediaPath: candidate.location.value });
+      if (probe.status === "available") {
+        const audioFacts = probe.facts.audio;
+        const hasAudio = audioFacts.present;
+        return {
+          hasAudio,
+          audioTrackInfo: hasAudio
+            ? {
+                durationMs: Math.round((probe.facts.durationSec ?? 0) * 1000),
+                sampleRate: audioFacts.sampleRateHz,
+                channels: audioFacts.channels,
+              }
+            : null,
+        };
+      }
+    } catch {
+      // ffprobe unavailable or file unreadable — fall back to candidate flags
+    }
+  }
+
+  // Last resort: trust the candidate's own hasAudio flag
+  return {
+    hasAudio: candidate.hasAudio ?? false,
+    audioTrackInfo: candidate.hasAudio
+      ? { durationMs: candidate.durationMs ?? 0, sampleRate: null, channels: null }
+      : null,
+  };
+}
+
+/**
+ * Extract the audio track from a video file that has native audio.
+ * Returns the path to the extracted audio file (WAV format) or null if
+ * extraction fails.
+ *
+ * In the current implementation this returns the original video path when
+ * native audio is present, since the compositor can read audio directly
+ * from the video file. A future enhancement may extract to a standalone
+ * WAV file for independent mixing.
+ */
+export async function extractAudioTrack(
+  candidate: GenerationCandidate,
+): Promise<{ path: string; durationMs: number } | null> {
+  if (candidate.mediaType === "audio") {
+    return {
+      path: candidate.location.value,
+      durationMs: candidate.durationMs ?? 0,
+    };
+  }
+
+  const detection = await detectNativeAudio(candidate);
+  if (!detection.hasAudio) return null;
+
+  // For video files with native audio, the compositor reads the audio
+  // track directly from the video file. Return the video path so the
+  // timeline knows where to find both video and audio.
+  return {
+    path: candidate.location.value,
+    durationMs: detection.audioTrackInfo?.durationMs ?? candidate.durationMs ?? 0,
+  };
+}
+
+/**
+ * Assess the quality of a native audio track against minimum requirements.
+ *
+ * Checks performed:
+ * 1. Audio stream exists in the candidate
+ * 2. Audio duration is at least 80% of the video duration
+ * 3. Sample rate >= 22050 Hz (minimum for intelligible speech/music)
+ *
+ * Returns pass/fail/uncertain with specific reasons.
+ */
+export async function assessAudioQuality(
+  candidate: GenerationCandidate,
+): Promise<{
+  pass: boolean;
+  uncertain: boolean;
+  reasons: string[];
+  audioTrackInfo: { durationMs: number; sampleRate: number | null; channels: number | null } | null;
+}> {
+  const reasons: string[] = [];
+
+  // Try to get detailed audio info via ffprobe
+  let durationMs = candidate.durationMs ?? 0;
+  let sampleRate: number | null = null;
+  let channels: number | null = null;
+  let hasAudio = false;
+
+  if (candidate.location.kind === "local_path") {
+    try {
+      const probe = await probeDeliveryMedia({ mediaPath: candidate.location.value });
+      if (probe.status === "available") {
+        const audioFacts = probe.facts.audio;
+        hasAudio = audioFacts.present;
+        durationMs = Math.round((probe.facts.durationSec ?? 0) * 1000);
+        sampleRate = audioFacts.sampleRateHz;
+        channels = audioFacts.channels;
+      } else {
+        return {
+          pass: false,
+          uncertain: true,
+          reasons: ["ffprobe_unavailable"],
+          audioTrackInfo: null,
+        };
+      }
+    } catch {
+      return {
+        pass: false,
+        uncertain: true,
+        reasons: ["probe_failed"],
+        audioTrackInfo: null,
+      };
+    }
+  } else {
+    // Remote file — use candidate flags
+    hasAudio = candidate.hasAudio ?? false;
+    durationMs = candidate.durationMs ?? 0;
+    if (!hasAudio) {
+      return {
+        pass: false,
+        uncertain: false,
+        reasons: ["no_audio_track"],
+        audioTrackInfo: null,
+      };
+    }
+    // Can't fully assess remote files — uncertain but not failing
+    return {
+      pass: false,
+      uncertain: true,
+      reasons: ["remote_file_cannot_be_probed"],
+      audioTrackInfo: null,
+    };
+  }
+
+  // Check 1: Audio stream exists
+  if (!hasAudio) {
+    reasons.push("no_audio_track");
+    return {
+      pass: false,
+      uncertain: false,
+      reasons,
+      audioTrackInfo: null,
+    };
+  }
+
+  // Check 2: Duration matches video (allowing 20% tolerance)
+  const videoDurationMs = candidate.durationMs ?? durationMs;
+  if (durationMs < videoDurationMs * 0.8) {
+    reasons.push(
+      `audio_duration_too_short: audio=${durationMs}ms, video=${videoDurationMs}ms`,
+    );
+  }
+
+  // Check 3: Sample rate >= 22050 Hz
+  if (sampleRate !== null && sampleRate < 22050) {
+    reasons.push(
+      `sample_rate_too_low: ${sampleRate}Hz, minimum_22050Hz`,
+    );
+  }
+
+  const pass = reasons.length === 0;
+  return {
+    pass,
+    uncertain: false,
+    reasons,
+    audioTrackInfo: pass
+      ? { durationMs, sampleRate, channels }
+      : { durationMs, sampleRate, channels },
+  };
+}
+
+/**
  * Prepare audio tracks and subtitles for a deliverable.
  *
- * Strategy:
+ * Strategy (new workflow):
+ * 1. Detect native audio tracks on video candidates via ffprobe.
+ * 2. When native audio exists for a dialogue section, create
+ *    AudioTrackArtifact directly from the video file.
+ * 3. No TTS fallback, no voice generation, no audio gap autofill.
+ *
+ * Strategy (legacy workflow):
  * 1. For each dialogue line, check if native audio exists on the video candidate.
- * 2. If native audio exists, use it directly (align subtitle timing to scene).
- * 3. If native audio is missing, mark as TTS replacement needed.
+ * 2. If native audio exists, use it directly.
+ * 3. If native audio is missing, check for TTS/voice audio candidates.
  * 4. For music tracks, verify source files exist or mark gap.
  * 5. Build subtitle cues with estimated timing.
  *
@@ -173,6 +408,18 @@ export async function prepareAudio(
   const gaps: AudioGap[] = [];
   const nativeTrackIds = new Set<string>();
 
+  // --- Detect if this is a native-audio workflow ---
+  // A workflow is "native audio" when at least one video candidate has
+  // nativeAudio=true or generated_with_audio state (which implies native audio).
+  // In native-audio mode, we skip TTS/voice fallback entirely.
+  let isNativeAudioWorkflow = false;
+  for (const vc of videoCandidates) {
+    if ((vc as Record<string, unknown>).nativeAudio === true) {
+      isNativeAudioWorkflow = true;
+      break;
+    }
+  }
+
   // --- Process dialogue lines ---
   let cumulativeMs = 0;
 
@@ -188,6 +435,7 @@ export async function prepareAudio(
         // the same stream in the final mix and amplify the dialogue.
         const trackId = `native_${videoCandidate.candidateId}`;
         if (!nativeTrackIds.has(trackId)) {
+          // When nativeAudio is explicitly flagged, attach the audio track info
           audioTracks.push({
             trackId,
             path: videoCandidate.location.value,
@@ -211,7 +459,27 @@ export async function prepareAudio(
     }
 
     if (!usedNativeAudio) {
-      // Check if direct audio candidates exist for TTS
+      // Native audio workflow: report gap, no TTS fallback
+      if (isNativeAudioWorkflow) {
+        gaps.push({
+          kind: "missing_native_audio",
+          lineId: line.lineId,
+          description: `Native audio track missing for line ${line.lineId}: "${line.text.slice(0, 50)}" — no TTS fallback in native audio workflow`,
+        });
+
+        // Still create subtitle cue with estimated timing
+        const durationMs = estimateSubtitleDuration(line.text);
+        subtitles.push({
+          lineId: line.lineId,
+          startMs: cumulativeMs,
+          endMs: cumulativeMs + durationMs,
+          text: line.text,
+        });
+        cumulativeMs += durationMs;
+        continue;
+      }
+
+      // Legacy workflow: check if direct audio candidates exist for TTS
       let foundTts = false;
       for (const audioCandidate of audioCandidates) {
         let sourceAvailable = false;

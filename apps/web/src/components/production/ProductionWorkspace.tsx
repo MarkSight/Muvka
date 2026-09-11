@@ -15,7 +15,32 @@ import { type ProductionArtifact, ProductionResult } from "./ProductionResult";
  * Progress comes from the RunView only (plan + artifacts + events) — never
  * from chat text, never a fabricated percentage. When nothing needs the user
  * there is NO primary action button; existing expert views stay reachable.
+ *
+ * Updated for 视听创作方案 (Audio-Visual Creative Plan) — the new plan type
+ * replaces "导演计划" (shooting plan) terminology. Backward-compatible with
+ * existing shooting_plan kind data.
  */
+
+/** Operation kinds used in the 视听创作方案 workflow. */
+export const CREATIVE_PLAN_OPERATION_KINDS = [
+  "prepare",
+  "generate",
+  "assess",
+  "repair",
+  "compose",
+  "deliver",
+] as const;
+export type CreativePlanOperationKind = (typeof CREATIVE_PLAN_OPERATION_KINDS)[number];
+
+/** Stage labels mapped from operation kind to a human-readable workflow stage. */
+export const CREATIVE_PLAN_STAGES: Record<CreativePlanOperationKind, string> = {
+  prepare: "creativePlanStagePrepare",
+  generate: "creativePlanStageGenerate",
+  assess: "creativePlanStageAssess",
+  repair: "creativePlanStageRepair",
+  compose: "creativePlanStageCompose",
+  deliver: "creativePlanStageDeliver",
+};
 
 export function ProductionWorkspace(props: {
   view: RunView | null;
@@ -52,6 +77,41 @@ export function ProductionWorkspace(props: {
           <ProductionDecisionCard decision={pendingDecision} onResolve={onResolveDecision} />
         ) : null}
       </div>
+
+      {/* 视听创作方案 workflow stages (T-E06-F01-037) */}
+      {"workflowStages" in view && Array.isArray(view.workflowStages) && view.workflowStages.length > 0 ? (
+        <section
+          className="production-stages"
+          aria-label={t.creativePlanStagesTitle}
+        >
+          <h2>{t.creativePlanStagesTitle}</h2>
+          <div className="production-stages-grid">
+            {(view as RunView & { workflowStages: { kind: string; status: string; progress?: string }[] }).workflowStages.map((stage) => (
+              <div
+                key={stage.kind}
+                className={`production-stage-chip ${
+                  stage.status === "completed"
+                    ? "text-emerald-400"
+                    : stage.status === "running"
+                      ? "text-blue-400"
+                      : stage.status === "failed"
+                        ? "text-red-400"
+                        : "text-zinc-500"
+                }`}
+                data-stage-kind={stage.kind}
+                data-stage-status={stage.status}
+              >
+                <span className="production-stage-label">
+                  {t[CREATIVE_PLAN_STAGES[stage.kind as CreativePlanOperationKind] as keyof typeof t] ?? stage.kind}
+                </span>
+                {stage.status === "running" ? (
+                  <span className="production-stage-progress">{stage.progress ?? ""}</span>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       <section className="production-progress" aria-label={t.production_progress_title}>
         <h2>{t.production_progress_title}</h2>

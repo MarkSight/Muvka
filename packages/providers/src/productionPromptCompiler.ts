@@ -119,13 +119,58 @@ function maxForMaterial(profile: CapabilityProfile, material: MaterialRef): numb
   return Number.POSITIVE_INFINITY;
 }
 
+/** Extract dialogue lines from materials and format with S# identifiers and `<d>` tags. */
+function extractDialogueLines(selected: readonly MaterialRef[]): string {
+  const dialogueMaterials = selected.filter(
+    (m) => m.modality === "text" && (m.semanticRole === "voice" || m.semanticRole === "narration"),
+  );
+  if (dialogueMaterials.length === 0) return "";
+
+  return dialogueMaterials
+    .map((m, index) => {
+      const speakerLabel = m.subjectIds.length > 0 ? `S${index + 1}` : "Narrator";
+      return `<${speakerLabel}> <d>[${m.materialId}]</d>`;
+    })
+    .join("\n");
+}
+
+/** Build stable S# identifiers for subjects from the material list. */
+function buildSubjectIdentifiers(selected: readonly MaterialRef[]): string {
+  const subjectIds = new Map<string, string>();
+  let counter = 0;
+  for (const m of selected) {
+    for (const sid of m.subjectIds) {
+      if (!subjectIds.has(sid)) {
+        counter++;
+        subjectIds.set(sid, `S${counter}`);
+      }
+    }
+  }
+  if (subjectIds.size === 0) return "";
+  const lines: string[] = [];
+  for (const [id, label] of subjectIds) {
+    lines.push(`${label} (${id}): identity preserved from reference materials.`);
+  }
+  return lines.join("\n");
+}
+
 function h3BaseSections(planSlice: PlanSlice, selected: readonly MaterialRef[]): string {
   const bindings = selected
     .filter((material) => material.modality !== "text")
     .map((material) => `${material.materialId} (${material.semanticRole}; ${material.modality})`)
     .join(", ");
+  const dialogue = extractDialogueLines(selected);
+  const subjects = buildSubjectIdentifiers(selected);
+  const details = [
+    `[Shot] ${planSlice.goal}${planSlice.contextNotes ? `\nContext: ${planSlice.contextNotes}` : ""}`,
+    bindings ? `\nReference bindings: ${bindings}` : "",
+    subjects ? `\nSubject identifiers:\n${subjects}` : "",
+    dialogue ? `\nDialogue (preserve verbatim, original language):\n${dialogue}` : "",
+  ]
+    .filter(Boolean)
+    .join("");
   return [
-    `integrated_multimodal_description:\n[Shot] ${planSlice.goal}${planSlice.contextNotes ? `\nContext: ${planSlice.contextNotes}` : ""}${bindings ? `\nReference bindings: ${bindings}` : ""}`,
+    `integrated_multimodal_description:\n${details}`,
     "overall_soundscape:\nN/A",
     "non_diegetic_music:\nN/A",
   ].join("\n\n");
@@ -156,11 +201,20 @@ function h3ReferenceSections(planSlice: PlanSlice, selected: readonly MaterialRe
     .filter((material) => material.modality === "audio")
     .map((material) => `audio reference ${material.materialId} follows the planned timing`)
     .join(", ");
+  const dialogue = extractDialogueLines(selected);
+  const subjectIds = buildSubjectIdentifiers(selected);
+  const detailedDescription = [
+    `[Shot] ${planSlice.goal}${planSlice.contextNotes ? `\nContext: ${planSlice.contextNotes}` : ""}`,
+    subjectIds ? `\nSubject identifiers (S# stable across the plan):\n${subjectIds}` : "",
+    dialogue ? `\nDialogue (preserve verbatim in original language, do not translate):\n${dialogue}` : "",
+  ]
+    .filter(Boolean)
+    .join("");
   return [
     `subject_definitions:\n${subjectLines}`,
     `summary:\n[reference generation] The target video features ${subjectRefs}.`,
     `retention_analysis:\n${retention}`,
-    `detailed_description:\n[Shot] ${planSlice.goal}${planSlice.contextNotes ? `\nContext: ${planSlice.contextNotes}` : ""}`,
+    `detailed_description:\n${detailedDescription}`,
     `overall_soundscape:\n${audio || "N/A"}`,
     "non_diegetic_music:\nN/A",
   ].join("\n\n");
@@ -405,9 +459,11 @@ function compileInput(input: ProductionPromptCompilerInput): ProductionResult<Co
   }
 
   const stage: PromptStage = profile.promptStage;
+  const modeStr: string = mode;
+  const isReferenceMode = modeStr === "reference" || modeStr === "ref2va";
   const prompt =
     stage === "h3_rewrite"
-      ? mode === "reference"
+      ? isReferenceMode
         ? h3ReferenceSections(planSlice, selected)
         : h3BaseSections(planSlice, selected)
       : creativeInstruction(planSlice, selected);
@@ -424,8 +480,9 @@ function compileInput(input: ProductionPromptCompilerInput): ProductionResult<Co
     "plan goal is preserved verbatim",
     "material order and subject bindings are preserved",
     "required references are never reduced",
+    "dialogue is preserved in original language with <d> tags and stable S# speaker identifiers",
     stage === "h3_rewrite"
-      ? `H3 ${mode === "reference" ? "Reference six-section" : "Base three-section"} structure is selected once from profile.promptStage and mode`
+      ? `H3 ${isReferenceMode ? "Reference six-section" : "Base three-section"} structure is selected once from profile.promptStage and mode`
       : "provider receives one creative instruction",
   ];
   if (input.negative && stage === "h3_rewrite") {

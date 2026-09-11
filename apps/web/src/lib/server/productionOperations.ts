@@ -284,12 +284,19 @@ async function handleGenerateMedia(
     profile,
   } as Parameters<ProductionServices["submitGeneration"]>[0]);
   if (!generated.ok) return generated;
+
+  // Handle both "succeeded" and "generated_with_audio" terminal states
+  const outcome = generated.value.outcome;
+  const terminalStates = ["succeeded", "generated_with_audio"] as const;
   return productionOk({
     outputs: {
       snapshot: compiled.value.snapshot,
-      outcome: generated.value.outcome,
-      ...(generated.value.outcome.state === "succeeded"
-        ? { media: generated.value.outcome.media }
+      outcome,
+      ...(terminalStates.includes(outcome.state as never)
+        ? {
+            media: (outcome as { media: unknown }).media,
+            nativeAudio: outcome.state === "generated_with_audio",
+          }
         : {}),
     },
   });
@@ -324,9 +331,18 @@ async function handleAssessQuality(
       },
     );
   }
+
+  // When the outcome was generated_with_audio, mark the media with nativeAudio
+  // so the quality service performs enhanced native audio quality checks.
+  const isNativeAudio = snapshot.nativeAudio === true ||
+    (snapshot.outcome?.state === "generated_with_audio");
+
   const result = await services.assessQuality({
     snapshot: parsedSnapshot.data,
-    media,
+    media: {
+      ...(media as Record<string, unknown>),
+      ...(isNativeAudio ? { nativeAudio: true } : {}),
+    },
     ...(snapshot.plan ? { plan: snapshot.plan } : {}),
   } as Parameters<ProductionServices["assessQuality"]>[0]);
   if (!result.ok) return result;

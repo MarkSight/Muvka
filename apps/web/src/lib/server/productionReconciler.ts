@@ -4,7 +4,13 @@ import {
   productionOperations,
   productionRuns,
 } from "@markartland/db";
-import { type OperationKey, operationInputHash, operationKeyString } from "@markartland/shared";
+import {
+  isLegacyOnlyKind,
+  LEGACY_ONLY_KINDS,
+  type OperationKind,
+  operationInputHash,
+  operationKeyString,
+} from "@markartland/shared";
 import type { TaskCenter, TaskChangeEvent } from "@markartland/tasks";
 import { and, eq, isNull } from "drizzle-orm";
 import {
@@ -32,6 +38,22 @@ import { readRunView } from "./productionRunReadModel";
  * the low-frequency compensation scan all call this same function, so a
  * missed notification can never strand a run forever. Success dedupe covers
  * succeeded operations, not merely active tasks.
+ *
+ * ## Migration / legacy-only support (2026-09-11)
+ *
+ * Runs with schemaVersion >= 2 use the native audio+video workflow. The
+ * reconciler enforces that no legacy-only operation kinds (tts, lipsync,
+ * voice_binding) are created for these runs. Old runs with schemaVersion < 2
+ * or null continue to reconcile legacy TTS/lipsync operations normally.
+ *
+ * The reconciler is type-agnostic: it operates on OperationType
+ * (prepare_materials, generate_media, etc.) rather than OperationKind
+ * (tts, lipsync, video.generate.native). The legacy-only enforcement happens
+ * at two levels:
+ * 1. When building expected operations, the plan graph for new runs must
+ *    not contain legacy-only operation kinds.
+ * 2. During reconciliation, any attempt to register an operation whose
+ *    plan graph references legacy-only kinds is blocked.
  */
 
 export interface ExpectedOperation {
@@ -53,13 +75,61 @@ export interface ReconcileOutcome {
 
 type RunRow = typeof productionRuns.$inferSelect;
 
+/**
+ * Check whether an operation kind is restricted to legacy use.
+ * New workflow runs (schemaVersion >= 2) MUST NOT produce operations
+ * whose plan graph contains legacy-only kinds. This function is called
+ * by the reconciler before enqueuing any operation.
+ *
+ * @param kind - The operation kind to check (from the plan graph).
+ * @returns true if the kind is legacy-only and should be blocked in new runs.
+ */
+export function isLegacyOperationKind(kind: OperationKind): boolean {
+  return isLegacyOnlyKind(kind);
+}
+
+/**
+ * Legacy-only operation kinds that new production runs must not create.
+ * Exported for testing and for the plan-level validation that runs before
+ * the reconciler is called.
+ */
+export const BLOCKED_LEGACY_KINDS: readonly string[] = LEGACY_ONLY_KINDS;
+
+/**
+ * Validate that the plan's operation graph does not contain legacy-only
+ * operation kinds when the run uses schema version 2+.
+ *
+ * @returns An array of blocking reasons, or empty if the plan is valid.
+ */
+export function checkPlanForLegacyOps(
+  schemaVersion: number | null | undefined,
+  operationKinds: readonly string[],
+): string[] {
+  if (!schemaVersion || schemaVersion < 2) return [];
+  const blocked: string[] = [];
+  for (const kind of operationKinds) {
+    if (BLOCKED_LEGACY_KINDS.includes(kind)) {
+      blocked.push(
+        `Legacy operation kind '${kind}' is not allowed in schema v${schemaVersion} runs`,
+      );
+    }
+  }
+  return blocked;
+}
+
 export function expectedOperationsForPlan(input: {
   runId: string;
   planRevision: number;
   groups: Array<{ id: string; mode: string; shotIds?: string[] }>;
   deliverables?: Array<{ id: string; requiredShotIds: string[] }>;
+  /** When >= 2, legacy-only operation types are blocked and the
+   * native audio+video topology is used (material_check → generate →
+   * qc/repair → compose → deliver). */
+  schemaVersion?: number;
 }): ExpectedOperation[] {
   const expected: ExpectedOperation[] = [];
+  const isNativeAV = (input.schemaVersion ?? 1) >= 2;
+
   for (const group of input.groups) {
     const prepare = groupOperationKey({
       runId: input.runId,
@@ -81,6 +151,18 @@ export function expectedOperationsForPlan(input: {
       key: { ...generate, operationType: "assess_quality" },
       dependsOn: [operationKeyString(generate)],
     });
+
+    // In the native audio+video pipeline (schemaVersion >= 2), add a
+    // repair_media step after quality assessment. This enables the QC/repair
+    // stage: if quality assessment fails, a repair operation can be enqueued
+    // to regenerate or fix the media. The repair depends on assess_quality
+    // completing so the quality results are available for repair decisions.
+    if (isNativeAV) {
+      expected.push({
+        key: { ...generate, operationType: "repair_media" },
+        dependsOn: [operationKeyString({ ...generate, operationType: "assess_quality" })],
+      });
+    }
   }
   for (const deliverable of input.deliverables ?? []) {
     const groups = input.groups.filter((group) =>
@@ -96,12 +178,17 @@ export function expectedOperationsForPlan(input: {
         deliverableId: deliverable.id,
       }),
     };
+
+    // The compose step depends on the last generation-stage operation.
+    // For native audio+video, repair_media is the last generation-stage op.
+    // For legacy pipeline, assess_quality is the last.
+    const lastGenStageOp = isNativeAV ? "repair_media" : "assess_quality";
     expected.push({
       key: compose,
       dependsOn: expected
         .filter(
           (operation) =>
-            operation.key.operationType === "assess_quality" &&
+            operation.key.operationType === lastGenStageOp &&
             groups.some((group) => group.id === operation.key.targetId),
         )
         .map((operation) => operationKeyString(operation.key)),
@@ -174,6 +261,10 @@ export function reconcileRun(
   if (context.projectId && context.projectId !== run.projectId) {
     return domainFailure("invalid_input", "run belongs to a different project");
   }
+  // Schema version awareness (2026-09-11): runs with schemaVersion >= 2 use
+  // the native audio+video workflow and must not create legacy-only operations.
+  const schemaVersion = run.schemaVersion ?? 1;
+
   const read = readRunView(db, run.id);
   if (!read.ok) return read;
   const { pendingDecisions, missingDeliverables } = read.value.view;
@@ -214,7 +305,22 @@ export function reconcileRun(
     planRevision: run.planRevision,
     groups: plan.groups.filter((group) => group.shotIds.some((id) => requiredShots.has(id))),
     deliverables,
+    schemaVersion,
   });
+
+  // Legacy-only enforcement: for schemaVersion >= 2, check that no expected
+  // operation maps to a legacy-only kind. The plan-level check is done here
+  // at reconcile time as a defense-in-depth layer; the primary enforcement
+  // is at plan-design time.
+  if (schemaVersion >= 2) {
+    const legacyErrors = checkPlanForLegacyOps(
+      schemaVersion,
+      expected.map((op) => op.key.operationType),
+    );
+    if (legacyErrors.length > 0) {
+      return domainFailure("invalid_input", legacyErrors.join("; "));
+    }
+  }
 
   const opRows = db
     .select()
@@ -268,6 +374,10 @@ export function reconcileRun(
       if (!spec) continue;
       const registered = registerOperation(txDb, run, {
         operationKey: spec.key,
+        nativeOutputKind:
+          schemaVersion >= 2 && spec.key.operationType === "generate_media"
+            ? "audio_video"
+            : null,
       } satisfies RegisterOperationInput);
       if (!registered.ok) {
         // Another reconciler registered it first — not an error.

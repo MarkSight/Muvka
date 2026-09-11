@@ -26,6 +26,8 @@ interface ProviderModel {
   name: string;
   modelName: string;
   source?: "remote" | "static";
+  /** Whether this model/mode supports native audio output (H3/Seedance). */
+  hasNativeAudio?: boolean;
 }
 interface ComfyFile {
   id: string;
@@ -34,11 +36,40 @@ interface ComfyFile {
   status?: string;
 }
 
+/** H3 本地模式选项 (FL2VA / Ref2VA) */
+const H3_MODES = [
+  { value: "h3_fl2va", labelKey: "h3ModeFl2va" as const, hasNativeAudio: true },
+  { value: "h3_ref2va", labelKey: "h3ModeRef2va" as const, hasNativeAudio: true },
+] as const;
+
+/** Seedance 2.5 模式选项 */
+const SEEDANCE_MODES = [
+  { value: "seedance_text", labelKey: "seedanceModeText" as const, hasNativeAudio: true },
+  { value: "seedance_reference", labelKey: "seedanceModeReference" as const, hasNativeAudio: true },
+  { value: "seedance_edit", labelKey: "seedanceModeEdit" as const, hasNativeAudio: true },
+  { value: "seedance_extend", labelKey: "seedanceModeExtend" as const, hasNativeAudio: true },
+] as const;
+
+/** All native audio+video modes combined, keyed by value. */
+const NATIVE_AV_MODES = [...H3_MODES, ...SEEDANCE_MODES].reduce(
+  (acc, mode) => {
+    acc[mode.value] = mode;
+    return acc;
+  },
+  {} as Record<string, { value: string; labelKey: string; hasNativeAudio: boolean }>,
+);
+
+export type ModelPickerKind = "text" | "image" | "video" | "tts" | "native_av";
+
 /**
  * Two-level model selector: the first level lists enabled providers that
  * serve the requested kind; the second level lists that provider's models.
  * For ComfyUI the second level lists the registered workflow API files of
  * the matching kind (value: "comfyui-<kind>:<fileId>").
+ *
+ * When kind === "native_av", the second level shows H3 FL2VA/Ref2VA or
+ * Seedance 2.5 mode options instead of raw model names. A visual indicator
+ * (Volume2 icon) marks modes that produce native audio+video output.
  */
 export function ModelPicker({
   kind,
@@ -46,7 +77,7 @@ export function ModelPicker({
   onChange,
   compact = false,
 }: {
-  kind: "text" | "image" | "video" | "tts";
+  kind: ModelPickerKind;
   value: { providerId: string; modelName: string } | null;
   onChange: (next: { providerId: string; modelName: string }) => void;
   compact?: boolean;
@@ -66,7 +97,7 @@ export function ModelPicker({
   const comfy = useQuery({
     queryKey: ["comfy-files"],
     queryFn: () => api<{ files: ComfyFile[] }>("/api/comfy-files"),
-    enabled: kind === "image" || kind === "video",
+    enabled: kind === "image" || kind === "video" || kind === "native_av",
   });
 
   const enabledIds = new Set(
@@ -132,7 +163,19 @@ export function ModelPicker({
     }
   }, [mismatchRefreshKey, remoteModels.data?.models, selectedModelKey, value?.modelName]);
 
-  const level2: { label: string; value: string }[] = useMemo(() => {
+  const level2: { label: string; value: string; hasNativeAudio?: boolean }[] = useMemo(() => {
+    // For native audio+video kind, show mode options instead of raw model names.
+    if (kind === "native_av") {
+      const providerId = selectedProvider?.id ?? "";
+      const isH3 = providerId.includes("hailuo") || providerId.includes("minimax") || providerId.includes("comfy");
+      const isSeedance = providerId.includes("seedance") || providerId.includes("volcengine") || providerId.includes("ark");
+      const modes = isSeedance ? SEEDANCE_MODES : isH3 ? H3_MODES : [];
+      return modes.map((mode) => ({
+        label: t[mode.labelKey],
+        value: mode.value,
+        hasNativeAudio: mode.hasNativeAudio,
+      }));
+    }
     return buildModelOptions({
       kind,
       selectedProvider,
@@ -199,7 +242,7 @@ export function ModelPicker({
         {level2.length === 0 && <option value="">—</option>}
         {level2.map((m) => (
           <option key={m.value} value={m.value}>
-            {m.label}
+            {(m as { hasNativeAudio?: boolean }).hasNativeAudio ? "♫ " : ""}{m.label}
           </option>
         ))}
       </select>

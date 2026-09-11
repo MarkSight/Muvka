@@ -59,7 +59,7 @@ const en = {
   uiStarterStoryBible: "Outline novel story bible and core premise",
   uiStarterChapterOutline: "Generate chapter-by-chapter outline",
   uiStarterReviewContinuity: "Check storyboard continuity and character visual consistency",
-  uiStarterShootingPlan: "Generate director shooting plan and shot breakdown",
+  uiStarterShootingPlan: "Generate shooting plan / audio-visual creative plan and shot breakdown",
   uiNoAssetsInScenario: "No assets found in this category for the current project.",
   uiCreateFirstAsset: "Create Asset",
 
@@ -1688,6 +1688,65 @@ const en = {
   error_retry: "Try again",
   error_go_home: "Go to Home",
   error_refresh: "Refresh page",
+
+  // ── 视听创作方案 (Audio-Visual Creative Plan) — T-E06-F01-041 ──────────
+  creativePlanTitle: "Audio-Visual Creative Plan",
+  creativePlanStagesTitle: "Creative workflow stages",
+  creativePlanStagePrepare: "Prepare",
+  creativePlanStageGenerate: "Generate",
+  creativePlanStageAssess: "Assess",
+  creativePlanStageRepair: "Repair",
+  creativePlanStageCompose: "Compose",
+  creativePlanStageDeliver: "Deliver",
+
+  // Canvas node kind labels for 视听创作方案
+  canvasKindResource: "Resource",
+  canvasKindOperation: "Operation",
+  canvasKindGate: "Gate",
+  canvasKindGroup: "Group",
+  canvasKindNote: "Note",
+
+  // Native audio+video indicators
+  nativeAudioLabel: "Native AV",
+  nativeAudioIndicator: "This node has native audio output (H3/Seedance)",
+  legacyNodeLabel: "Legacy",
+  legacyNodeIndicator: "Legacy node type — new graphs should not create this",
+
+  // Primary action labels
+  generateNativeAV: "Generate native AV",
+  generateOperation: "Run operation",
+  prepareMaterial: "Prepare material",
+  runGateCheck: "Run gate check",
+
+  // H3 mode labels
+  h3ModeFl2va: "H3 FL2VA",
+  h3ModeRef2va: "H3 Ref2VA",
+
+  // Seedance 2.5 mode labels
+  seedanceModeText: "Seedance Text",
+  seedanceModeReference: "Seedance Reference",
+  seedanceModeEdit: "Seedance Edit",
+  seedanceModeExtend: "Seedance Extend",
+
+  // Model kind label
+  modelKindNativeAv: "Native AV",
+
+  // Legacy tool markers
+  legacyToolTts: "TTS (legacy)",
+  legacyToolLipsync: "Lip sync (legacy)",
+  legacyToolVoiceBinding: "Voice binding (legacy)",
+
+  // Native audio+video task descriptions
+  taskDesc_native_av_generation: "Generate native AV: {name}",
+  taskDesc_production_operation: "Run production operation: {name}",
+  taskDesc_material_prepare: "Prepare material: {name}",
+  taskDesc_gate_check: "Run gate check: {name}",
+
+  // Task types
+  taskType_native_av_generation: "Native audio+video generation",
+  taskType_production_operation: "Production operation",
+  taskType_material_prepare: "Material preparation",
+  taskType_gate_check: "Gate check",
 };
 
 export type Dict = typeof en;
@@ -1746,7 +1805,7 @@ const zh: Dict = {
   uiStarterStoryBible: "梳理小说设定圣经与核心世界观",
   uiStarterChapterOutline: "依据故事设定生成分章大纲",
   uiStarterReviewContinuity: "检查当前分镜与角色连贯性",
-  uiStarterShootingPlan: "生成导演拍摄计划与分镜策略",
+  uiStarterShootingPlan: "生成导演拍摄计划/视听创作方案与分镜策略",
   uiNoAssetsInScenario: "当前项目在此分类下暂无资产",
   uiCreateFirstAsset: "新建素材",
 
@@ -3304,7 +3363,7 @@ const zh: Dict = {
   taskDesc_strategy: "生成改编策略",
   taskDesc_clip_plan_append: "追加 {count} 条片段规划",
   taskDesc_episode_script: "生成 EP{episode} 分集剧本",
-  taskDesc_director_plan: "生成 EP{episode} 导演计划",
+  taskDesc_director_plan: "生成 EP{episode} 导演计划/视听创作方案",
   taskDesc_derived_assets: "分析 EP{episode} 衍生资产",
   taskDesc_storyboard: "生成 EP{episode} 分镜表",
   taskDesc_prompt_asset: "生成资产提示词",
@@ -3331,6 +3390,65 @@ const zh: Dict = {
   error_retry: "重试",
   error_go_home: "返回首页",
   error_refresh: "刷新页面",
+
+  // ── 视听创作方案 (Audio-Visual Creative Plan) — T-E06-F01-041 ──────────
+  creativePlanTitle: "视听创作方案",
+  creativePlanStagesTitle: "创作工作流阶段",
+  creativePlanStagePrepare: "准备",
+  creativePlanStageGenerate: "生成",
+  creativePlanStageAssess: "评估",
+  creativePlanStageRepair: "修复",
+  creativePlanStageCompose: "合成",
+  creativePlanStageDeliver: "交付",
+
+  // Canvas node kind labels for 视听创作方案
+  canvasKindResource: "参考素材",
+  canvasKindOperation: "操作节点",
+  canvasKindGate: "门节点",
+  canvasKindGroup: "分组容器",
+  canvasKindNote: "备注",
+
+  // Native audio+video indicators
+  nativeAudioLabel: "原生音画",
+  nativeAudioIndicator: "此节点包含原生音画输出（H3/Seedance）",
+  legacyNodeLabel: "旧版",
+  legacyNodeIndicator: "旧版节点类型——新流程不应创建",
+
+  // Primary action labels
+  generateNativeAV: "生成原生音画",
+  generateOperation: "执行操作",
+  prepareMaterial: "准备素材",
+  runGateCheck: "执行门检查",
+
+  // H3 mode labels
+  h3ModeFl2va: "H3 FL2VA",
+  h3ModeRef2va: "H3 Ref2VA",
+
+  // Seedance 2.5 mode labels
+  seedanceModeText: "Seedance 文本模式",
+  seedanceModeReference: "Seedance 参考模式",
+  seedanceModeEdit: "Seedance 编辑模式",
+  seedanceModeExtend: "Seedance 延长模式",
+
+  // Model kind label
+  modelKindNativeAv: "原生音画",
+
+  // Legacy tool markers
+  legacyToolTts: "TTS（旧版）",
+  legacyToolLipsync: "口型同步（旧版）",
+  legacyToolVoiceBinding: "语音绑定（旧版）",
+
+  // Native audio+video task descriptions
+  taskDesc_native_av_generation: "生成原生音画：{name}",
+  taskDesc_production_operation: "执行生产操作：{name}",
+  taskDesc_material_prepare: "准备素材：{name}",
+  taskDesc_gate_check: "执行门检查：{name}",
+
+  // Task types
+  taskType_native_av_generation: "原生音画生成",
+  taskType_production_operation: "生产操作",
+  taskType_material_prepare: "素材准备",
+  taskType_gate_check: "门检查",
 };
 
 const ja: Dict = {
@@ -3394,7 +3512,7 @@ const ja: Dict = {
   uiStarterStoryBible: "小説の設定バイブルと世界観を整理",
   uiStarterChapterOutline: "設定に基づいて章ごとの大綱を生成",
   uiStarterReviewContinuity: "絵コンテとキャラクターの連続性を確認",
-  uiStarterShootingPlan: "撮影計画とショット分解を生成",
+  uiStarterShootingPlan: "撮影計画/視聴創作計画とショット分解を生成",
   uiNoAssetsInScenario: "このカテゴリのアセットはまだありません",
   uiCreateFirstAsset: "アセットを作成",
 
@@ -5020,6 +5138,65 @@ const ja: Dict = {
   error_retry: "再試行",
   error_go_home: "ホームに戻る",
   error_refresh: "ページを更新",
+
+  // ── 视听创作方案 (Audio-Visual Creative Plan) — T-E06-F01-041 ──────────
+  creativePlanTitle: "視聴創作計画",
+  creativePlanStagesTitle: "制作ワークフローの段階",
+  creativePlanStagePrepare: "準備",
+  creativePlanStageGenerate: "生成",
+  creativePlanStageAssess: "評価",
+  creativePlanStageRepair: "修正",
+  creativePlanStageCompose: "合成",
+  creativePlanStageDeliver: "納品",
+
+  // Canvas node kind labels for 视听创作方案
+  canvasKindResource: "参照素材",
+  canvasKindOperation: "操作ノード",
+  canvasKindGate: "ゲート",
+  canvasKindGroup: "グループ",
+  canvasKindNote: "ノート",
+
+  // Native audio+video indicators
+  nativeAudioLabel: "ネイティブAV",
+  nativeAudioIndicator: "このノードはネイティブ音声出力を含みます（H3/Seedance）",
+  legacyNodeLabel: "レガシー",
+  legacyNodeIndicator: "レガシーノードタイプ—新しいグラフでは作成しないでください",
+
+  // Primary action labels
+  generateNativeAV: "ネイティブAV生成",
+  generateOperation: "操作実行",
+  prepareMaterial: "素材準備",
+  runGateCheck: "ゲートチェック実行",
+
+  // H3 mode labels
+  h3ModeFl2va: "H3 FL2VA",
+  h3ModeRef2va: "H3 Ref2VA",
+
+  // Seedance 2.5 mode labels
+  seedanceModeText: "Seedance テキスト",
+  seedanceModeReference: "Seedance 参照",
+  seedanceModeEdit: "Seedance 編集",
+  seedanceModeExtend: "Seedance 延長",
+
+  // Model kind label
+  modelKindNativeAv: "ネイティブAV",
+
+  // Legacy tool markers
+  legacyToolTts: "TTS（レガシー）",
+  legacyToolLipsync: "リップシンク（レガシー）",
+  legacyToolVoiceBinding: "音声バインディング（レガシー）",
+
+  // Native audio+video task descriptions
+  taskDesc_native_av_generation: "ネイティブAVを生成：{name}",
+  taskDesc_production_operation: "制作操作を実行：{name}",
+  taskDesc_material_prepare: "素材を準備：{name}",
+  taskDesc_gate_check: "ゲートチェックを実行：{name}",
+
+  // Task types
+  taskType_native_av_generation: "ネイティブAV生成",
+  taskType_production_operation: "制作操作",
+  taskType_material_prepare: "素材準備",
+  taskType_gate_check: "ゲートチェック",
 };
 
 export const DICTIONARIES: Record<Locale, Dict> = { en, zh, ja };

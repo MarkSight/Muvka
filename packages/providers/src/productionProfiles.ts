@@ -42,6 +42,10 @@ interface ServiceBaseline {
   modes: readonly GenerationMode[];
   promptStage: PromptStage;
   aspectRatios: readonly string[];
+  /** When true, this baseline describes modes/services that must not be
+   * newly created in the new workflow graph. Retained for historical/API
+   * compatibility with existing projects. */
+  legacyOnly?: boolean;
 }
 
 const MODEL_SERVICE_MATCH: Record<ProductionServiceFamily, readonly string[]> = {
@@ -80,6 +84,30 @@ const HAILUO_V1_BASELINE: ServiceBaseline = {
   aspectRatios: ["16:9", "4:3", "1:1", "3:4", "9:16"],
 };
 
+/**
+ * Seedance 2.5 (Volcengine Ark) capability baseline.
+ *
+ * Reference limits (per the official Seedance 2.5 product spec):
+ * - maxImages: 30 (first/last frame inputs count toward this limit)
+ * - maxVideos: 10 (reference clips used for motion or edit/extend source)
+ * - maxAudios: 10 (reference audio clips)
+ * - maxTotalReferences: 50 (combined total of all reference modalities)
+ *
+ * Modes:
+ * - `text`: Text-to-video, no reference material required
+ * - `first`/`last`: Text + single frame as visual anchor
+ * - `first_last`: Text + start and end frames
+ * - `reference`: Multi-modal references (images, videos, audio)
+ * - `edit`: Source video + prompt + optional references; duration=-1 (auto)
+ * - `extend`: Source video + prompt + optional references; duration=-1 (auto)
+ *
+ * Edit/extend constraints:
+ * - Requires an explicit reference video (source to edit or extend)
+ * - `durationSec` must be -1 (auto-detect from source) — validated by
+ *   `validateVendorVideoParams` in vendorVideo.ts
+ * - These modes are only advertised when the capability probe confirms them;
+ *   unknown API accounts expose only text/reference modes.
+ */
 const ARK_BASELINE: ServiceBaseline = {
   minDurationMs: 4000,
   maxDurationMs: 30000,
@@ -106,7 +134,7 @@ const LOCAL_H3_BASELINE: ServiceBaseline = {
   maxAudios: 0,
   maxTotalReferences: 9,
   audio: "optional",
-  modes: ["text", "first", "last", "first_last", "reference", "edit", "extend"],
+  modes: ["text", "first", "last", "first_last", "reference"],
   promptStage: "h3_rewrite",
   aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
 };
@@ -316,6 +344,80 @@ export function resolveCapabilityProfile(
   };
 
   return { status: "available", profile, gaps: [], profileVersion: PRODUCTION_PROFILE_VERSION };
+}
+
+// ---------------------------------------------------------------------------
+// Seedance 2.5 capability snapshot
+// ---------------------------------------------------------------------------
+
+/**
+ * Evidence from probing a Seedance 2.5 (Volcengine Ark) account. The probe is
+ * run once when an account is first configured, and refreshed periodically.
+ * Unknown/unprobed capabilities are never advertised as available.
+ */
+export interface SeedanceProbeEvidence {
+  /** Whether the account has been successfully probed with a real API call. */
+  accountProbed: boolean;
+  /** Modes verified working via the probe. */
+  verifiedModes: readonly GenerationMode[];
+  /** Maximum duration in seconds observed from a successful generation. */
+  maxObservedDurationSec?: number;
+}
+
+/**
+ * Snapshot of the current Seedance 2.5 capability state. This is the
+ * intersection of the official contract baseline and what the account probe has
+ * verified. The caller uses this to populate `implementedModes` and to
+ * constrain duration limits in `ResolveCapabilityProfileInput`.
+ *
+ * @param probe - Current probe evidence for the account
+ * @returns An object with the modes currently available, the effective max
+ *   duration, and the reference limits from the baseline contract.
+ */
+export function seedanceCapabilitySnapshot(
+  probe: SeedanceProbeEvidence,
+): {
+  modes: readonly GenerationMode[];
+  maxDurationMs: number;
+  maxImages: number;
+  maxVideos: number;
+  maxAudios: number;
+  maxTotalReferences: number;
+  editExtendAvailable: boolean;
+} {
+  // Start with the always-available modes (text and single-frame modes are
+  // part of the core Seedance contract, not an optional feature).
+  const modes: GenerationMode[] = ["text", "first", "last", "first_last"];
+
+  // Reference mode is always available (images/video/audio references are
+  // fundamental to Seedance 2.5).
+  modes.push("reference");
+
+  // Edit/extend modes require a verified probe — they depend on the specific
+  // API channel supporting them and a valid account with the right permissions.
+  const verifiedSet = new Set(probe.verifiedModes);
+  const editExtendAvailable =
+    probe.accountProbed && verifiedSet.has("edit") && verifiedSet.has("extend");
+  if (editExtendAvailable) {
+    modes.push("edit", "extend");
+  }
+
+  // Duration: use the probe-observed max if available, capped by the baseline
+  // contract (30 seconds / 30000 ms).
+  const maxDurationSec = Math.min(
+    probe.maxObservedDurationSec ?? ARK_BASELINE.maxDurationMs / 1000,
+    ARK_BASELINE.maxDurationMs / 1000,
+  );
+
+  return {
+    modes,
+    maxDurationMs: Math.round(maxDurationSec * 1000),
+    maxImages: ARK_BASELINE.maxImages,
+    maxVideos: ARK_BASELINE.maxVideos,
+    maxAudios: ARK_BASELINE.maxAudios,
+    maxTotalReferences: ARK_BASELINE.maxTotalReferences,
+    editExtendAvailable,
+  };
 }
 
 export const DURATION_MS_BY_SERVICE = {

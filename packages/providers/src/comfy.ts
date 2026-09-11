@@ -134,6 +134,33 @@ export const H3_DIMENSION_STEP = 32;
 /** H3 renders native stereo audio, always. */
 export const H3_FPS = 24;
 
+/**
+ * Resolve the H3 task mode from a ComfyUI workflow graph. Returns "fl2va" when the
+ * graph contains only `MiniMaxH3ImageToVideo` nodes, "ref2va" when it contains
+ * `MiniMaxH3ReferenceToVideo` nodes, or `undefined` when the graph has no H3
+ * conditioning (a pure text-to-image or classic video-latent workflow).
+ *
+ * This is a pure, deterministic read — it never mutates the graph — and is safe
+ * to call before any injection or modification pass.
+ */
+export function resolveH3Mode(graph: ComfyGraph): "fl2va" | "ref2va" | undefined {
+  let refFound = false;
+  let imgFound = false;
+
+  for (const id of Object.keys(graph)) {
+    const cls = graph[id]?.class_type;
+    if (cls === H3_REFERENCE_TO_VIDEO) {
+      refFound = true;
+    } else if (cls === H3_IMAGE_TO_VIDEO) {
+      imgFound = true;
+    }
+  }
+
+  if (refFound) return "ref2va";
+  if (imgFound) return "fl2va";
+  return undefined;
+}
+
 /** A ComfyUI IMAGE/AUDIO input is a graph edge, so we must point it at a loader. */
 export interface ComfyLinkSlot {
   /** node input path, e.g. "136.inputs.ref_images.ref_image_0" */
@@ -1428,22 +1455,45 @@ export interface ComfyOutputRef {
 }
 
 /**
+ * Extended output reference that includes whether the output carries a native
+ * audio track. H3 and Seedance produce video+audio in one pass; classic Comfy
+ * video workflows produce video-only results.
+ */
+export interface ComfyOutputWithAudio extends ComfyOutputRef {
+  /** True when the output node contains an audio track (CreateVideo.audio,
+   * LTXVAudioVAEDecode, or a node with an "audio" output key). */
+  hasNativeAudio: boolean;
+}
+
+/**
+ * Check a history output entry for an audio ref. Used to detect whether the
+ * generation produced native audio alongside the video.
+ */
+function hasAudioOutput(nodeOut: unknown): boolean {
+  if (nodeOut == null || typeof nodeOut !== "object") return false;
+  const arr = (nodeOut as Record<string, unknown>)["audio"];
+  return Array.isArray(arr) && arr.length > 0;
+}
+
+/**
  * Pull the result file ref from a /history/{promptId} response. Prefers the
  * detected output node; falls back to any node carrying media outputs.
+ * Returns an extended ref that also signals whether the output has native audio.
  */
 export function extractComfyOutput(
   history: unknown,
   promptId: string,
   outputNodeId?: string,
-): ComfyOutputRef | undefined {
+): ComfyOutputWithAudio | undefined {
   if (history == null || typeof history !== "object") return undefined;
   const entry = (history as Record<string, unknown>)[promptId];
   const outputs = (entry as Record<string, unknown> | undefined)?.outputs;
   if (outputs == null || typeof outputs !== "object") return undefined;
   const nodes = outputs as Record<string, unknown>;
 
-  const pickFrom = (nodeOut: unknown): ComfyOutputRef | undefined => {
+  const pickFrom = (nodeOut: unknown): ComfyOutputWithAudio | undefined => {
     if (nodeOut == null || typeof nodeOut !== "object") return undefined;
+    const hasNativeAudio = hasAudioOutput(nodeOut);
     for (const key of ["videos", "gifs", "images", "audio"]) {
       const arr = (nodeOut as Record<string, unknown>)[key];
       const first = Array.isArray(arr) ? arr[0] : undefined;
@@ -1453,6 +1503,7 @@ export function extractComfyOutput(
           filename: String(ref.filename ?? ""),
           subfolder: String(ref.subfolder ?? ""),
           type: String(ref.type ?? "output"),
+          hasNativeAudio,
         };
       }
     }

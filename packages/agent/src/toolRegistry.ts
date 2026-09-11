@@ -397,6 +397,14 @@ const StateKind = z.enum([
   "director_style",
   "genre_strategy",
   "creative_memory",
+  // 视听创作方案 state kinds (T-E06-F01-040)
+  "creative_plan",
+  "operation_graph",
+  "production_operations",
+  "production_materials",
+  "production_gates",
+  "production_groups",
+  "native_av_operations",
   "tasks",
 ]);
 
@@ -537,7 +545,7 @@ export function buildCoreTools(): ToolDef<any>[] {
     {
       name: "create_generation_task",
       description:
-        "Enqueue an asynchronous media generation task (asset image, derived asset image, storyboard image, image flow, video, voice binding, export). Prompt authoring must use generate_object_prompt. Returns the task id; poll via read_project_state kind=tasks.",
+        "Enqueue an asynchronous media generation task (asset image, derived asset image, storyboard image, image flow, video, voice binding, export). Prompt authoring must use generate_object_prompt. Returns the task id; poll via read_project_state kind=tasks. Note: tts_generation, video_lipsync, and standalone voice_binding task types are legacy-only — new 视听创作方案 graphs must use create_native_av_task instead.",
       parameters: z.object({
         type: TaskType,
         relatedObject: z.object({ kind: z.string(), id: z.string() }).nullable().default(null),
@@ -567,6 +575,37 @@ export function buildCoreTools(): ToolDef<any>[] {
         taskId: z.string(),
       }),
       execute: (args, ctx) => ctx.state.cancelTask(args.taskId),
+    },
+    {
+      name: "create_native_av_task",
+      description:
+        "[视听创作方案] Enqueue a native audio+video generation task for an operation node. Supports H3 FL2VA/Ref2VA and Seedance 2.5 (text/reference/edit/extend) modes. Use instead of create_generation_task for native AV operations. Legacy TTS/lipsync tools should not be created for new graphs.",
+      parameters: z.object({
+        operationId: z.string().describe("The operation node id in the operation graph"),
+        mode: z
+          .enum(["h3_fl2va", "h3_ref2va", "seedance_text", "seedance_reference", "seedance_edit", "seedance_extend"])
+          .describe("Native audio+video generation mode"),
+        deploymentId: z.string().describe("Deployment binding id (e.g. h3.local.comfy.fl2va)"),
+        description: z.string().default(""),
+        payload: z.record(z.unknown()).default({}),
+      }),
+      execute: async (args, ctx) => {
+        if (ctx.workflowRoute) {
+          const routePolicy = assertWorkflowSideEffect(ctx.workflowRoute, {
+            kind: "task_enqueue",
+            taskType: "native_av_generation",
+            satisfies: ["operationId"],
+          });
+          if (!routePolicy.ok) return { error: routePolicy.error };
+        }
+        return ctx.state.createTask({
+          type: "native_av_generation",
+          relatedObject: { kind: "production_operation", id: args.operationId },
+          model: args.deploymentId,
+          description: args.description,
+          payload: { ...args.payload, mode: args.mode, deploymentId: args.deploymentId },
+        });
+      },
     },
     {
       name: "cancel_all_tasks",
@@ -646,6 +685,10 @@ function taskSatisfiedPrerequisites(
     if (relatedObject.kind === "audio_binding" || relatedObject.kind === "storyboard") {
       satisfied.push("audio_binding");
     }
+    // 视听创作方案 operation types (T-E06-F01-040)
+    if (relatedObject.kind === "production_operation") satisfied.push("production_operation");
+    if (relatedObject.kind === "production_material") satisfied.push("production_material");
+    if (relatedObject.kind === "production_gate") satisfied.push("production_gate");
   }
   return satisfied;
 }

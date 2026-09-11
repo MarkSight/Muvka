@@ -38,6 +38,13 @@ import { canonicalSnapshotJson, defaultStableHash } from "@markartland/shared/pr
  *
  * Every field that influences the output must be provided; the compiler does
  * not reach into the database or into other services.
+ *
+ * Native audio+video operations (H3/Seedance combined generation) share this
+ * input structure. Audio references are carried via `materialRefs` entries
+ * with `semanticRole: "audio_reference"` or `semanticRole: "video_reference"`
+ * and populating the associated `audioTrackRef` field for audio-track-bearing
+ * video references. Standalone audio materials (reference audio clips) are
+ * handled alongside image/video materials in the resolution step.
  */
 export interface CompileInput {
   /** The operation node being compiled. */
@@ -69,12 +76,24 @@ export interface CompileInput {
   /**
    * Material references to include in the invocation. These are resolved
    * and deduplicated during compilation.
+   *
+   * For native audio+video operations, audio references use the
+   * `audio_reference` role; video references with embedded audio tracks
+   * populate the `audioTrackRef` field. The compiler ensures all audio
+   * materials are resolved alongside image and video materials so they
+   * are included in the material snapshot and fingerprint.
    */
   materialRefs?: MaterialRef[];
   /** Arbitrary parameters for the target model/provider. */
   params?: Record<string, unknown>;
   /** The attempt ID this compilation is for. */
   attemptId: string;
+  /**
+   * Whether this compilation is for a native audio+video combined generation
+   * (H3 FL2VA/Ref2VA or Seedance). When true, audio reference materials are
+   * required in the materialRefs for Ref2VA profiles.
+   */
+  isNativeAudioVideo?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -108,9 +127,13 @@ export function compileOperation(input: CompileInput): ProductionResult<Prepared
     materialRefs,
     params,
     attemptId,
+    isNativeAudioVideo,
   } = input;
 
   // ---- 1. Resolve material references ----
+  // Audio materials (audio_reference role, or video_reference with audioTrackRef)
+  // are resolved alongside image and video materials so they are included in
+  // the material snapshot and fingerprint.
   const resolvedMaterials = resolveMaterialInputs(target, materialRefs ?? []);
 
   // ---- 2. Build material snapshot ----
@@ -125,6 +148,10 @@ export function compileOperation(input: CompileInput): ProductionResult<Prepared
     prompt: promptText,
     ...(negativePromptText ? { negativePrompt: negativePromptText } : {}),
     ...(userEdits ? { userEdits } : {}),
+    // Native audio+video flag is preserved in the prompt payload so the
+    // model-specific formatter can select the correct template (FL2VA, Ref2VA,
+    // Seedance text/reference, etc.).
+    ...(isNativeAudioVideo ? { isNativeAudioVideo: true } : {}),
   };
 
   // ---- 4. Build model binding snapshot ----
@@ -140,6 +167,9 @@ export function compileOperation(input: CompileInput): ProductionResult<Prepared
   };
 
   // ---- 5. Generate fingerprint ----
+  // The fingerprint now covers audio reference material hashes and the
+  // native audio+video flag so that changing audio inputs produces a
+  // different identity.
   const fingerprint = generateFingerprint({
     semanticRevisionHash,
     materialSnapshot,
@@ -150,6 +180,7 @@ export function compileOperation(input: CompileInput): ProductionResult<Prepared
     nodeSnapshot: node,
     targetSnapshot: target,
     materialRefs: resolvedMaterials,
+    isNativeAudioVideo,
   });
 
   // ---- 6. Assemble invocation ----
@@ -169,7 +200,11 @@ export function compileOperation(input: CompileInput): ProductionResult<Prepared
     targetSnapshot: { ...target },
     materialRefs: resolvedMaterials.map((ref) => ({ ...ref })),
     contentLocale: contentLocale ?? null,
-    schemaVersion: 1,
+    // Compiler version 3 identifies this as the new pipeline (E04).
+    // Version 2 was the original D-004 compiler; version 3 adds native
+    // audio+video combined generation, audio material resolution, and
+    // audio fingerprint coverage.
+    schemaVersion: 3,
     createdAtMs: nowMs,
   };
 
@@ -199,6 +234,12 @@ export function compileOperation(input: CompileInput): ProductionResult<Prepared
  * Deduplicates by `materialId` while preserving the original array order.
  * The target metadata is used for audit trail but does not filter materials.
  *
+ * Audio references (semanticRole "audio_reference") and video references
+ * carrying audio tracks (audioTrackRef populated) are resolved alongside
+ * image and video materials. The full set of materials, including audio,
+ * is included in the material snapshot and fingerprint so that changing
+ * an audio reference produces a different invocation identity.
+ *
  * @param target - The target object metadata (storyboard, asset, etc.)
  * @param materialRefs - The material references to resolve
  * @returns Deduplicated array of material references
@@ -222,6 +263,27 @@ export function resolveMaterialInputs(
   return result;
 }
 
+/**
+ * Filter material references to only audio-related entries.
+ *
+ * Returns material refs that represent:
+ * - Standalone audio clips (semanticRole === "audio_reference")
+ * - Video references that carry an audio track (audioTrackRef != null)
+ *
+ * This is used by H3/Seedance compilers that need to wire audio inputs
+ * into provider payloads separately from image/video inputs.
+ *
+ * @param materialRefs - Full list of material references
+ * @returns Only the audio-related material references
+ */
+export function resolveAudioMaterialRefs(materialRefs: MaterialRef[]): MaterialRef[] {
+  return materialRefs.filter(
+    (ref) =>
+      ref.semanticRole === "audio_reference" ||
+      (ref.semanticRole === "video_reference" && ref.audioTrackRef != null),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Fingerprint
 // ---------------------------------------------------------------------------
@@ -242,6 +304,12 @@ export interface FingerprintInput {
   contentLocale?: string;
   /** Additional model/provider parameters. */
   params?: Record<string, unknown>;
+  /**
+   * Whether this compilation is for a native audio+video combined generation.
+   * When true, audio reference material hashes are included in the fingerprint.
+   * H3 (FL2VA/Ref2VA) and Seedance combined outputs are covered by this flag.
+   */
+  isNativeAudioVideo?: boolean;
 }
 
 /**
@@ -250,11 +318,13 @@ export interface FingerprintInput {
  *
  * The fingerprint covers:
  * - Semantic revision hash (the intent document version)
- * - Material hashes and ordering (what media is sent)
+ * - Material hashes and ordering (what media is sent), including audio
+ *   reference materials for native audio+video generation
  * - Model binding identity (which model + deployment)
  * - Profile and compiler version stamps
  * - Prompt payload (the compiled text + user edits)
  * - Content locale and parameters
+ * - Native audio+video flag and audio reference material hashes (E04)
  *
  * Uses canonical JSON serialization (sorted keys, secrets stripped) and
  * the default stable hash from productionMedia.
@@ -270,6 +340,7 @@ export function generateFingerprint(input: FingerprintInput): string {
     promptPayload,
     contentLocale,
     params,
+    isNativeAudioVideo,
   } = input;
 
   const stable = (value: unknown): unknown => {
@@ -282,12 +353,29 @@ export function generateFingerprint(input: FingerprintInput): string {
       );
     return value;
   };
+
+  // Collect audio reference material hashes for fingerprint coverage.
+  // These are extracted from materialRefs entries with semanticRole
+  // "audio_reference" or video references with audioTrackRef populated.
+  const audioRefHashes = (input.materialRefs ?? [])
+    .filter(
+      (ref) =>
+        ref.semanticRole === "audio_reference" ||
+        (ref.semanticRole === "video_reference" && ref.audioTrackRef),
+    )
+    .map((ref) => ref.contentHash ?? "")
+    .filter((h): h is string => h.length > 0);
+
   const canonical = JSON.stringify(
     stable({
       ...input,
       contentLocale: contentLocale ?? null,
       params: params ?? {},
-      compilerVersion: 2,
+      isNativeAudioVideo: isNativeAudioVideo === true ? true : undefined,
+      audioRefHashes: audioRefHashes.length > 0 ? audioRefHashes : undefined,
+      // Compiler version 3 identifies this as the new E04 pipeline.
+      // Version 2 was the original D-004 compiler.
+      compilerVersion: 3,
     }),
   );
   return `fp_${createHash("sha256").update(canonical).digest("hex")}`;

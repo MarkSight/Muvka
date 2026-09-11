@@ -14,8 +14,36 @@
 
 import type { ProductionResult } from "@markartland/shared/creativePlan";
 import { productionError, productionOk } from "@markartland/shared/creativePlan";
-import type { DeploymentBinding, OperationKind } from "@markartland/shared/operationNode";
+import {
+  type DeploymentBinding,
+  isLegacyOnlyKind,
+  type OperationKind,
+  OPERATION_KINDS,
+} from "@markartland/shared/operationNode";
 import { DeploymentBindingSchema } from "@markartland/shared/operationNode";
+
+// ---------------------------------------------------------------------------
+// Native H3 mode identifiers — new workflow (not legacy TTS/lipsync)
+// ---------------------------------------------------------------------------
+
+/** H3 local FL2VA mode: text-to-video with native audio generation. */
+export const FL2VA_MODE_ID = "fl2va" as const;
+
+/** H3 local Ref2VA mode: reference-to-video with native audio generation. */
+export const REF2VA_MODE_ID = "ref2va" as const;
+
+/** All known native audio+video generation modes for the new workflow. */
+export const NATIVE_AV_MODES = [FL2VA_MODE_ID, REF2VA_MODE_ID] as const;
+export type NativeAvMode = (typeof NATIVE_AV_MODES)[number];
+
+/**
+ * Operation kinds that participate in the new native audio+video workflow.
+ * These are eligible for NATIVE_AV_MODES and are never legacy-only.
+ */
+export const NATIVE_AV_OPERATION_KINDS: readonly OperationKind[] = [
+  "video.generate.native",
+  "audio.reference",
+];
 
 // ---------------------------------------------------------------------------
 // Lookup abstraction — injectable so the resolver stays pure and testable
@@ -103,6 +131,70 @@ export interface ResolveExecutionBindingOptions {
 export class BindingResolver {
   constructor(private readonly lookup: BindingLookup) {}
 
+  /**
+   * Check whether the given operation kind is restricted to legacy use and
+   * block auto-resolution in new (non-explicit) contexts.
+   */
+  private assertNotLegacyOnlyInNewContext(
+    kind: OperationKind,
+    context: ResolveExecutionBindingOptions,
+  ): ProductionResult<true> {
+    if (isLegacyOnlyKind(kind)) {
+      // Explicit bindings are allowed through — the user deliberately set one.
+      // Auto-resolution (steps 2-4) is blocked to prevent new legacy tasks.
+      if (!context.explicitBinding) {
+        return productionError(
+          "reference_unavailable",
+          `operation kind "${kind}" is restricted to legacy contexts and must not be auto-resolved`,
+          { details: { nodeKind: kind, projectId: context.projectId } },
+        );
+      }
+    }
+    return productionOk(true);
+  }
+
+  /**
+   * Validate that a native AV operation kind is used with a compatible modeId.
+   * Returns ok when the kind is not in the native AV set or when no modeId is
+   * requested — validation is only enforced for known native AV combinations.
+   */
+  private assertNativeAvModeCompatibility(
+    kind: OperationKind,
+    modeId: string | undefined,
+  ): ProductionResult<true> {
+    if (!modeId) return productionOk(true);
+
+    // If operation kind is native AV, modeId must be a known native AV mode.
+    if ((NATIVE_AV_OPERATION_KINDS as readonly OperationKind[]).includes(kind)) {
+      if (!(NATIVE_AV_MODES as readonly string[]).includes(modeId)) {
+        return productionError(
+          "reference_unavailable",
+          `native AV operation kind "${kind}" requires a native mode (${NATIVE_AV_MODES.join(", ")}), got "${modeId}"`,
+          { details: { nodeKind: kind, modeId } },
+        );
+      }
+    }
+
+    // If modeId is a native AV mode, the operation kind must be native AV or
+    // a general video/audio kind that predates the native workflow.
+    if ((NATIVE_AV_MODES as readonly string[]).includes(modeId)) {
+      const allowedForNative: readonly OperationKind[] = [
+        ...NATIVE_AV_OPERATION_KINDS,
+        "video.generate",
+        "audio.reference",
+      ];
+      if (!(allowedForNative as readonly OperationKind[]).includes(kind)) {
+        return productionError(
+          "reference_unavailable",
+          `mode "${modeId}" is not compatible with operation kind "${kind}"`,
+          { details: { nodeKind: kind, modeId } },
+        );
+      }
+    }
+
+    return productionOk(true);
+  }
+
   private validate(
     binding: DeploymentBinding,
     context: ResolveExecutionBindingOptions,
@@ -134,6 +226,17 @@ export class BindingResolver {
     options: ResolveExecutionBindingOptions,
   ): ProductionResult<DeploymentBinding> {
     const { projectId, nodeKind, operationNodeId, explicitBinding } = options;
+
+    // Pre-flight: block legacy-only kinds from auto-resolution and validate
+    // modeId compatibility for native AV kinds.
+    {
+      const legacyCheck = this.assertNotLegacyOnlyInNewContext(nodeKind, options);
+      if (!legacyCheck.ok) return legacyCheck;
+    }
+    {
+      const compatCheck = this.assertNativeAvModeCompatibility(nodeKind, options.modeId);
+      if (!compatCheck.ok) return compatCheck;
+    }
 
     // 1. Child explicit binding — wins immediately if valid
     if (explicitBinding) {

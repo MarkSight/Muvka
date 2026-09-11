@@ -9,12 +9,20 @@ import { createHash } from "node:crypto";
  *   / failed / exhausted / cancelled / blocked)
  * - DAG readiness evaluation (join / conditional branches / leaf aggregation)
  * - Bridging to the existing productionOperations mechanism for execution
+ * - Native audio+video run state tracking for H3/Seedance combined generation
  *
  * All mutating functions use CAS for concurrent safety. The graph topology and
  * operation states are persisted via the existing productionRuns and
  * productionOperations tables; node-level states are computed from these.
  *
+ * Note nodes (category "note"): these are free-floating user annotations that
+ * do not participate in DAG scheduling. They are excluded from readiness
+ * evaluation and are automatically marked as "succeeded" with no operation
+ * registration. This ensures that notes attached to a workflow do not block
+ * execution.
+ *
  * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
+ * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 
 import type { MarkArtLandDb } from "@markartland/db";
@@ -60,6 +68,67 @@ const WORKFLOW_SCENARIO = "workflow" as const;
 
 /** Maximum number of retries for a failed node before it is exhausted. */
 const DEFAULT_MAX_ATTEMPTS = 3;
+
+// ---------------------------------------------------------------------------
+// Note node helpers — free-floating annotations excluded from DAG (E04)
+// ---------------------------------------------------------------------------
+
+/**
+ * Separate note nodes (category "note") from executable node IDs.
+ *
+ * Note nodes are free-floating user annotations that must not participate
+ * in DAG scheduling, edge validation, or readiness evaluation. They are
+ * automatically treated as "succeeded" with zero operations.
+ *
+ * @param nodeIds - All node IDs in the workflow
+ * @param latestNodeMap - Map of nodeId -> { category } from the DB
+ * @returns A tuple of [executableNodeIds, noteNodeIds]
+ */
+function separateNoteNodes(
+  nodeIds: string[],
+  latestNodeMap: Map<string, { category: string }>,
+): [string[], string[]] {
+  const executable: string[] = [];
+  const notes: string[] = [];
+  for (const id of nodeIds) {
+    const node = latestNodeMap.get(id);
+    if (node?.category === "note") {
+      notes.push(id);
+    } else {
+      executable.push(id);
+    }
+  }
+  return [executable, notes];
+}
+
+/**
+ * Register a "succeeded" placeholder for each note node so that the
+ * workflow run considers them complete without any actual execution.
+ */
+function registerNoteNodePlaceholders(
+  db: MarkArtLandDb,
+  projectId: string,
+  runId: string,
+  noteNodeIds: string[],
+  timestamp: number,
+): void {
+  for (const nodeId of noteNodeIds) {
+    const opKey = workflowNodeOperationKey(runId, nodeId, 0);
+    db.insert(productionOperations)
+      .values({
+        id: newId("wop"),
+        projectId,
+        runId,
+        operationKey: opKey,
+        attempt: 0,
+        inputHash: opKey,
+        state: "succeeded",
+        outputRefs: [],
+        updatedAt: timestamp,
+      })
+      .run();
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Input schemas
@@ -640,7 +709,27 @@ function startWorkflowRunInTransaction(
     cmd.edges.some((edge) => !ids.has(edge.sourceNodeId) || !ids.has(edge.targetNodeId))
   )
     return domainFailure("invalid_input", "workflow graph references invalid nodes");
-  if (!detectCycle(cmd.nodeIds, cmd.edges).valid)
+  // ---------------------------------------------------------------
+  // Filter note nodes from DAG scheduling (E04)
+  // ---------------------------------------------------------------
+
+  // Build a map of node category from the latest revisions
+  const nodeCategoryMap = new Map<string, { category: string }>();
+  for (const node of nodes) {
+    if (!latest.has(node.operationId)) continue;
+    const latestNode = latest.get(node.operationId)!;
+    if (!nodeCategoryMap.has(node.operationId)) {
+      nodeCategoryMap.set(node.operationId, { category: latestNode.category });
+    }
+  }
+
+  const [executableNodeIds, noteNodeIds] = separateNoteNodes(
+    cmd.nodeIds,
+    nodeCategoryMap,
+  );
+
+  // For DAG validation, use executable node IDs only
+  if (!detectCycle(executableNodeIds, cmd.edges).valid)
     return domainFailure("invalid_input", "workflow execution graph contains a cycle");
   // Conditional execution needs a persisted evaluator result; never silently ignore it.
   if (cmd.edges.some((edge) => edge.condition !== null))
@@ -657,7 +746,7 @@ function startWorkflowRunInTransaction(
       scenario: WORKFLOW_SCENARIO,
       planId: cmd.workflowRevisionId,
       planRevision: cmd.workflowRevision,
-      schemaVersion: 1,
+      schemaVersion: 3,
       status: "running",
       executionMode: "auto",
       revision: 0,
@@ -670,6 +759,8 @@ function startWorkflowRunInTransaction(
     .run();
 
   // Freeze the graph snapshot as an immutable run_started event
+  // Note: we freeze the full node list (including note nodes) so the
+  // graph display can render notes even though they don't execute.
   appendRunEvent(db, {
     runId,
     projectId: cmd.projectId,
@@ -684,18 +775,24 @@ function startWorkflowRunInTransaction(
     },
   });
 
-  // Evaluate initial DAG readiness
+  // Register placeholder "succeeded" operations for note nodes
+  // so they appear as completed in the run state without executing.
+  if (noteNodeIds.length > 0) {
+    registerNoteNodePlaceholders(db, cmd.projectId, runId, noteNodeIds, at);
+  }
+
+  // Evaluate initial DAG readiness using only executable nodes
   const operationStates = new Map<string, { state: string; attempt: number } | null>();
-  for (const nodeId of cmd.nodeIds) operationStates.set(nodeId, null);
+  for (const nodeId of executableNodeIds) operationStates.set(nodeId, null);
 
   const computedStates = evaluateDagReadiness(
-    cmd.nodeIds,
+    executableNodeIds,
     cmd.edges as OperationEdge[],
     operationStates,
   );
 
   // Register production operations for all ready (root) nodes
-  for (const nodeId of cmd.nodeIds) {
+  for (const nodeId of executableNodeIds) {
     if (computedStates.get(nodeId) === "ready") {
       registerWorkflowNodeOperation(db, cmd.projectId, runId, nodeId, 1);
     }
@@ -707,9 +804,14 @@ function startWorkflowRunInTransaction(
     return domainFailure("operation_failed", "workflow run vanished after insert");
   }
 
-  // Build and return the full run state
+  // Build and return the full run state (including note nodes)
   const opStates = loadNodeOperationStates(db, runId, cmd.nodeIds);
-  const runState = buildRunState(run, cmd.nodeIds, cmd.edges as OperationEdge[], opStates);
+  const runState = buildRunState(
+    run,
+    cmd.nodeIds,
+    cmd.edges as OperationEdge[],
+    opStates,
+  );
 
   return domainSuccess(runState);
 }
@@ -764,6 +866,29 @@ function advanceNodeRunInTransaction(
   }
 
   const { nodeIds, edges } = graph;
+
+  // Note nodes are not part of the execution DAG. If a note node somehow
+  // reaches the advance path, skip it — note nodes have placeholder operations
+  // that start as "succeeded" and never need advancing.
+  const noteCheck = db
+    .select()
+    .from(operationNodeRevisions)
+    .where(
+      and(
+        eq(operationNodeRevisions.operationId, cmd.completedNodeId),
+      ),
+    )
+    .get();
+  if (noteCheck?.category === "note") {
+    return domainSuccess({
+      runState: buildRunState(run, nodeIds, edges, loadNodeOperationStates(db, cmd.runId, nodeIds)),
+      newlyReadyNodes: [],
+      workflowStatus: computeWorkflowStatus(
+        evaluateDagReadiness(nodeIds, edges, loadNodeOperationStates(db, cmd.runId, nodeIds)),
+        findLeafNodes(nodeIds, edges),
+      ),
+    }, [], { reused: true });
+  }
 
   // Update the production operation state for the completed node
   const latestState = loadNodeOperationStates(db, cmd.runId, nodeIds).get(cmd.completedNodeId);
@@ -1035,4 +1160,70 @@ export function advanceNodeRun(
     if (error === aborted && failure) return failure;
     throw error;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Native audio+video tracking (E04)
+// ---------------------------------------------------------------------------
+
+/**
+ * Determine whether an operation kind represents native audio+video
+ * combined generation (H3 FL2VA/Ref2VA, Seedance text/reference, etc.).
+ *
+ * Native audio+video operations produce a single output that contains
+ * both video and audio streams. They are the opposite of legacy split
+ * pipelines (TTS + lipsync + video) which produce separate outputs for
+ * each modality.
+ *
+ * @param kind - The operation kind string from the node or operation key
+ * @returns true if this is a native audio+video combined generation
+ */
+export function isNativeAudioVideoKind(kind: string | null | undefined): boolean {
+  if (!kind) return false;
+  switch (kind) {
+    case "video.generate.native":
+    case "video.generate":
+      // video.generate covers both legacy (video-only) and native
+      // (audio+video) generation. The distinction is made by the
+      // deployment binding's capability snapshot and the presence
+      // of audio references.
+      return true;
+    case "audio.generate":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Check whether a production operation key corresponds to a native
+ * audio+video generation step. Used for run state tracking and output
+ * validation.
+ */
+export function isNativeAudioVideoOperation(operationType: string): boolean {
+  return (
+    operationType === "generate_media" ||
+    operationType === "repair_media"
+  );
+}
+
+/**
+ * Compute whether a workflow run has native audio+video output.
+ * A run has native AV output if any of its leaf operations are
+ * native audio+video generations.
+ *
+ * This is used by downstream systems (compose, deliver) to know
+ * whether the output already contains audio tracks or needs separate
+ * audio handling.
+ */
+export function computeRunHasNativeAudioVideo(
+  operationStates: Map<string, { state: string; attempt: number } | null>,
+  operationKinds: Map<string, string>,
+): boolean {
+  for (const [nodeId, op] of operationStates) {
+    if (!op || op.state !== "succeeded") continue;
+    const kind = operationKinds.get(nodeId);
+    if (kind && isNativeAudioVideoKind(kind)) return true;
+  }
+  return false;
 }

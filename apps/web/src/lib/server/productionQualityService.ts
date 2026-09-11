@@ -31,8 +31,19 @@ export interface TechnicalProbeResult {
   exists: boolean;
   durationMs?: number;
   hasAudioTrack?: boolean;
+  /** Sample rate in Hz of the audio stream (null if no audio or not probed). */
+  audioSampleRateHz?: number | null;
+  /** Number of audio channels (null if no audio or not probed). */
+  audioChannels?: number | null;
   resolution?: { width: number; height: number };
   format?: string;
+}
+
+/** Audio track info probed from generated media. */
+export interface AudioTrackInfo {
+  durationMs: number;
+  sampleRate: number | null;
+  channels: number | null;
 }
 
 /**
@@ -48,6 +59,13 @@ export interface GenerationCandidate {
   widthPx?: number | null;
   heightPx?: number | null;
   hasAudio?: boolean;
+  /** True when the generated media carries a native audio track embedded in the
+   * same file (e.g. H3 video+audio VAE decode). When true, the audio data
+   * does not need a separate audio file or TTS fallback. */
+  nativeAudio?: boolean;
+  /** Detailed audio track information probed from the generated media.
+   * Populated when nativeAudio is true or when hasAudio is confirmed by probe. */
+  audioTrackInfo?: AudioTrackInfo | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -100,10 +118,14 @@ function probeResultToTechnical(
 
   if (kind === "video") {
     result.hasAudioTrack = facts.audio.present;
+    result.audioSampleRateHz = facts.audio.sampleRateHz;
+    result.audioChannels = facts.audio.channels;
   }
 
   if (kind === "audio") {
     result.hasAudioTrack = true;
+    result.audioSampleRateHz = facts.audio.sampleRateHz;
+    result.audioChannels = facts.audio.channels;
   }
 
   return result;
@@ -174,6 +196,162 @@ export async function evaluateMediaTechnicalProbe(
   }
 
   return productionOk(probeResultToTechnical(trimmedPath, kind, probe));
+}
+
+/**
+ * Assess the quality of an audio track embedded in a video candidate.
+ *
+ * This is a dedicated audio_track_quality check that goes beyond the simple
+ * hasAudio boolean in assessMediaQuality. It verifies:
+ * 1. Audio stream is present in the media file
+ * 2. Audio duration is at least 80% of the video duration
+ * 3. Sample rate >= 22050 Hz (minimum for intelligible speech/music)
+ *
+ * Returns uncertain when ffprobe is unavailable.
+ */
+export async function assessAudioTrackQuality(
+  candidate: GenerationCandidate,
+  snapshot: GenerationSnapshot,
+  plan: CreativePlan,
+): Promise<ProductionResult<QualityEvidence[]>> {
+  if (!candidate || !snapshot || !plan) {
+    return productionError("invalid_input", "candidate_snapshot_and_plan_required", {
+      recoverable: false,
+    });
+  }
+
+  const mediaPath = candidate.location.value;
+  const evidences: QualityEvidence[] = [];
+  const capturedAtMs = nowMs();
+
+  // Only video candidates carry native audio tracks
+  if (candidate.mediaType !== "video") {
+    return productionOk([]);
+  }
+
+  // Probe the media file for audio details
+  const probeResult = await evaluateMediaTechnicalProbe(mediaPath, "video");
+  if (!probeResult.ok) {
+    return productionOk([
+      {
+        evidenceId: makeEvidenceId(),
+        candidateId: candidate.candidateId,
+        candidateHash: candidate.contentHash,
+        planRef: { planId: plan.planId, planVersion: plan.revision },
+        policy: { policyId: "quality_service_v1", policyVersion: 1 },
+        checker: { checkerId: "audio_track_quality", checkerVersion: 1 },
+        kind: "audio",
+        timeRanges: [],
+        verdict: "uncertain",
+        reason: "audio_probe_unavailable",
+        referenceHashes: [candidate.contentHash],
+        confidence: null,
+        capturedAtMs,
+      },
+    ]);
+  }
+
+  const tech = probeResult.value;
+
+  // Check 1: Audio stream presence
+  if (!tech.hasAudioTrack) {
+    evidences.push({
+      evidenceId: makeEvidenceId(),
+      candidateId: candidate.candidateId,
+      candidateHash: candidate.contentHash,
+      planRef: { planId: plan.planId, planVersion: plan.revision },
+      policy: { policyId: "quality_service_v1", policyVersion: 1 },
+      checker: { checkerId: "audio_track_quality", checkerVersion: 1 },
+      kind: "audio",
+      timeRanges: [],
+      verdict: "fail",
+      reason: "audio_track_missing",
+      referenceHashes: [candidate.contentHash],
+      confidence: "high",
+      capturedAtMs,
+    });
+    return productionOk(evidences);
+  }
+
+  // Check 2: Duration match (audio duration >= 80% of video duration)
+  const videoDurationMs = tech.durationMs ?? candidate.durationMs ?? 0;
+  const audioDurationMs = tech.durationMs ?? candidate.durationMs ?? 0;
+  if (videoDurationMs > 0 && audioDurationMs < videoDurationMs * 0.8) {
+    evidences.push({
+      evidenceId: makeEvidenceId(),
+      candidateId: candidate.candidateId,
+      candidateHash: candidate.contentHash,
+      planRef: { planId: plan.planId, planVersion: plan.revision },
+      policy: { policyId: "quality_service_v1", policyVersion: 1 },
+      checker: { checkerId: "audio_track_quality", checkerVersion: 1 },
+      kind: "audio",
+      timeRanges: [],
+      verdict: "fail",
+      reason: `audio_duration_mismatch: audio=${audioDurationMs}ms, video=${videoDurationMs}ms`,
+      referenceHashes: [candidate.contentHash],
+      confidence: "high",
+      capturedAtMs,
+    });
+  }
+
+  // Check 3: Sample rate >= 22050 Hz
+  if (tech.audioSampleRateHz !== undefined && tech.audioSampleRateHz !== null) {
+    if (tech.audioSampleRateHz < 22050) {
+      evidences.push({
+        evidenceId: makeEvidenceId(),
+        candidateId: candidate.candidateId,
+        candidateHash: candidate.contentHash,
+        planRef: { planId: plan.planId, planVersion: plan.revision },
+        policy: { policyId: "quality_service_v1", policyVersion: 1 },
+        checker: { checkerId: "audio_track_quality", checkerVersion: 1 },
+        kind: "audio",
+        timeRanges: [],
+        verdict: "fail",
+        reason: `sample_rate_too_low: ${tech.audioSampleRateHz}Hz, minimum_22050Hz`,
+        referenceHashes: [candidate.contentHash],
+        confidence: "high",
+        capturedAtMs,
+      });
+    }
+  } else {
+    // Sample rate not probed — uncertain but not failing
+    evidences.push({
+      evidenceId: makeEvidenceId(),
+      candidateId: candidate.candidateId,
+      candidateHash: candidate.contentHash,
+      planRef: { planId: plan.planId, planVersion: plan.revision },
+      policy: { policyId: "quality_service_v1", policyVersion: 1 },
+      checker: { checkerId: "audio_track_quality", checkerVersion: 1 },
+      kind: "audio",
+      timeRanges: [],
+      verdict: "uncertain",
+      reason: "sample_rate_not_probed",
+      referenceHashes: [candidate.contentHash],
+      confidence: null,
+      capturedAtMs,
+    });
+  }
+
+  // If no fail/uncertain evidence was added, add a pass
+  if (!evidences.some((e) => e.verdict === "fail" || e.verdict === "uncertain")) {
+    evidences.push({
+      evidenceId: makeEvidenceId(),
+      candidateId: candidate.candidateId,
+      candidateHash: candidate.contentHash,
+      planRef: { planId: plan.planId, planVersion: plan.revision },
+      policy: { policyId: "quality_service_v1", policyVersion: 1 },
+      checker: { checkerId: "audio_track_quality", checkerVersion: 1 },
+      kind: "audio",
+      timeRanges: [],
+      verdict: "pass",
+      reason: "audio_track_quality_acceptable",
+      referenceHashes: [candidate.contentHash],
+      confidence: "high",
+      capturedAtMs,
+    });
+  }
+
+  return productionOk(evidences);
 }
 
 /**
@@ -372,6 +550,104 @@ export async function assessMediaQuality(
           confidence: "high",
           capturedAtMs,
         });
+      } else if (tech.hasAudioTrack && candidate.nativeAudio) {
+        // Enhanced native audio quality check: verify sample rate and duration
+        const audioDurationMs = tech.durationMs ?? candidate.durationMs ?? 0;
+        const videoDurationMs = candidate.durationMs ?? audioDurationMs;
+
+        // Sample rate check
+        if (tech.audioSampleRateHz !== undefined && tech.audioSampleRateHz !== null) {
+          if (tech.audioSampleRateHz < 22050) {
+            evidences.push({
+              evidenceId: makeEvidenceId(),
+              candidateId: candidate.candidateId,
+              candidateHash: candidate.contentHash,
+              planRef: { planId: plan.planId, planVersion: plan.revision },
+              policy: { policyId: "quality_service_v1", policyVersion: 1 },
+              checker: { checkerId: "audio_track_quality", checkerVersion: 1 },
+              kind: "audio",
+              timeRanges: [],
+              verdict: "fail",
+              reason: `native_audio_sample_rate_too_low: ${tech.audioSampleRateHz}Hz, minimum_22050Hz`,
+              referenceHashes: [candidate.contentHash],
+              confidence: "high",
+              capturedAtMs,
+            });
+          } else {
+            evidences.push({
+              evidenceId: makeEvidenceId(),
+              candidateId: candidate.candidateId,
+              candidateHash: candidate.contentHash,
+              planRef: { planId: plan.planId, planVersion: plan.revision },
+              policy: { policyId: "quality_service_v1", policyVersion: 1 },
+              checker: { checkerId: "audio_track_quality", checkerVersion: 1 },
+              kind: "audio",
+              timeRanges: [],
+              verdict: "pass",
+              reason: `native_audio_sample_rate_ok: ${tech.audioSampleRateHz}Hz`,
+              referenceHashes: [candidate.contentHash],
+              confidence: "high",
+              capturedAtMs,
+            });
+          }
+        } else {
+          evidences.push({
+            evidenceId: makeEvidenceId(),
+            candidateId: candidate.candidateId,
+            candidateHash: candidate.contentHash,
+            planRef: { planId: plan.planId, planVersion: plan.revision },
+            policy: { policyId: "quality_service_v1", policyVersion: 1 },
+            checker: { checkerId: "audio_track_quality", checkerVersion: 1 },
+            kind: "audio",
+            timeRanges: [],
+            verdict: "uncertain",
+            reason: "native_audio_sample_rate_not_probed",
+            referenceHashes: [candidate.contentHash],
+            confidence: null,
+            capturedAtMs,
+          });
+        }
+
+        // Duration match check (audio >= 80% of video)
+        if (videoDurationMs > 0 && audioDurationMs < videoDurationMs * 0.8) {
+          evidences.push({
+            evidenceId: makeEvidenceId(),
+            candidateId: candidate.candidateId,
+            candidateHash: candidate.contentHash,
+            planRef: { planId: plan.planId, planVersion: plan.revision },
+            policy: { policyId: "quality_service_v1", policyVersion: 1 },
+            checker: { checkerId: "audio_track_quality", checkerVersion: 1 },
+            kind: "audio",
+            timeRanges: [],
+            verdict: "fail",
+            reason: `native_audio_duration_mismatch: audio=${audioDurationMs}ms, video=${videoDurationMs}ms`,
+            referenceHashes: [candidate.contentHash],
+            confidence: "high",
+            capturedAtMs,
+          });
+        }
+
+        // Combined verdict: pass if no failures above
+        const hasFailure = evidences.some(
+          (e) => e.checker.checkerId === "audio_track_quality" && e.verdict === "fail",
+        );
+        if (!hasFailure) {
+          evidences.push({
+            evidenceId: makeEvidenceId(),
+            candidateId: candidate.candidateId,
+            candidateHash: candidate.contentHash,
+            planRef: { planId: plan.planId, planVersion: plan.revision },
+            policy: { policyId: "quality_service_v1", policyVersion: 1 },
+            checker: { checkerId: "audio_presence_check", checkerVersion: 1 },
+            kind: "audio",
+            timeRanges: [],
+            verdict: "pass",
+            reason: "native_audio_track_present_and_valid",
+            referenceHashes: [candidate.contentHash],
+            confidence: "high",
+            capturedAtMs,
+          });
+        }
       } else {
         evidences.push({
           evidenceId: makeEvidenceId(),

@@ -46,6 +46,7 @@ export const CreativeDocumentTarget = z.enum([
   "clip_plan",
   "episode_script",
   "shooting_plan",
+  "audio_visual_plan",
   "storyboard_table",
   "derived_assets",
 ]);
@@ -362,15 +363,18 @@ function legacyDescForTarget(
         ? { key: "clip_plan_append", params: { count: payload.count } }
         : undefined;
     case "shooting_plan":
+    case "audio_visual_plan":
     case "storyboard_table":
     case "derived_assets":
     case "episode_script": {
       const key =
         target === "shooting_plan"
           ? "director_plan"
-          : target === "storyboard_table"
-            ? "storyboard"
-            : target;
+          : target === "audio_visual_plan"
+            ? "audio_visual_plan"
+            : target === "storyboard_table"
+              ? "storyboard"
+              : target;
       return typeof episodeNumber === "number"
         ? { key, params: { episode: episodeNumber } }
         : undefined;
@@ -684,6 +688,18 @@ function resolveCreativeDocumentTarget(
       desc: { key: "director_plan", params: { episode: episode.episode } },
     };
   }
+  if (input.target === "audio_visual_plan") {
+    return {
+      target: input.target,
+      episodeId: episode.id,
+      episodeNumber: episode.episode,
+      relatedObject: { kind: "episode_workspace", id: `${episode.id}:audio_visual_plan` },
+      skill: workflowSkillFor(db, projectId, "audio_visual_plan"),
+      task: `为 EP${episode.episode} 生成并保存视听创作方案。只处理 scriptEpisodeId=${episode.id}。`,
+      description: `Generate EP${episode.episode} audio-visual creative plan`,
+      desc: { key: "audio_visual_plan", params: { episode: episode.episode } },
+    };
+  }
   if (input.target === "derived_assets") {
     return {
       target: input.target,
@@ -860,7 +876,10 @@ function assertCreativeDocumentPrerequisites(
   if (target.target === "derived_assets") {
     // 技能以导演计划⑦预划清单为硬约束，且写入需要按 baseAssetId 挂到本集
     // 已链接的基础资产上——两者缺一都会产出幽灵任务，入队时直接 409。
-    if (!episodeWorkspaceContent(db, projectId, episode.id, "shooting_plan")) {
+    if (
+      !episodeWorkspaceContent(db, projectId, episode.id, "shooting_plan") &&
+      !episodeWorkspaceContent(db, projectId, episode.id, "audio_visual_plan")
+    ) {
       throw new CreativeDocumentTaskError("shooting_plan_required", 409);
     }
     if (
@@ -896,6 +915,8 @@ function isCreativeDocumentEmpty(
       return !episodeContent(db, projectId, target.episodeId, target.episodeNumber);
     case "shooting_plan":
       return !episodeWorkspaceContent(db, projectId, target.episodeId, "shooting_plan");
+    case "audio_visual_plan":
+      return !episodeWorkspaceContent(db, projectId, target.episodeId, "audio_visual_plan");
     case "storyboard_table":
       return storyboardCount(db, projectId, target.episodeId) === 0;
     case "derived_assets":
@@ -968,6 +989,16 @@ function creativeDocumentWriteGuard(
     data.kind === "shooting_plan"
   ) {
     return episodeWorkspaceContent(db, projectId, target.episodeId, "shooting_plan")
+      ? "content_exists"
+      : null;
+  }
+  if (
+    target.target === "audio_visual_plan" &&
+    kind === "episode_production_workspace" &&
+    dataEpisodeId === target.episodeId &&
+    data.kind === "audio_visual_plan"
+  ) {
+    return episodeWorkspaceContent(db, projectId, target.episodeId, "audio_visual_plan")
       ? "content_exists"
       : null;
   }

@@ -27,6 +27,7 @@ export const SlotRole = z.enum([
   "motion_video",
   // audio inputs
   "audio_follow", // a pre-made clip the model must conform to (lipsync/timing)
+  "audio_reference", // a reference audio track for native audio output (H3/Seedance)
   "sfx_text", // described sound, folded into the prompt by the model
   // text-to-speech inputs
   "voice_text", // the words to speak

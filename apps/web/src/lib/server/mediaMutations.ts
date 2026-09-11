@@ -15,6 +15,19 @@ import {
 import type { TaskCenter } from "@markartland/tasks";
 import { and, eq, inArray, or } from "drizzle-orm";
 
+/**
+ * MM — media mutation operations (owned deletions, cascades, and sync for
+ * the production media layer).
+ *
+ * Extended in E04 with native audio+video candidate mutation support:
+ * - When deleting a video track that uses native audio+video generation,
+ *   both the video candidate and its associated audio track are cleaned up.
+ * - Audio reference assets used in H3/Seedance generations are tracked
+ *   and cleaned up when their parent video track is removed.
+ *
+ * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
+ */
+
 type MediaObjectKind = "asset" | "derived_asset" | "storyboard" | "video_track";
 type MediaMutationDb = Pick<MarkArtLandDb, "delete" | "select" | "update">;
 
@@ -384,6 +397,11 @@ export function deleteVideoTrackRows(
   );
 
   db.transaction((tx) => {
+    // Clean up native audio+video references for each track
+    for (const trackId of existing) {
+      cleanupTrackAudioReferences(tx, projectId, trackId);
+    }
+
     tx.delete(videoCandidates)
       .where(
         and(eq(videoCandidates.projectId, projectId), inArray(videoCandidates.trackId, existing)),
@@ -417,4 +435,114 @@ export function hasPatchChanges(
   patch: Record<string, unknown>,
 ): boolean {
   return Object.entries(patch).some(([key, value]) => current[key] !== value);
+}
+
+// ---------------------------------------------------------------------------
+// Native audio+video candidate mutations (E04)
+// ---------------------------------------------------------------------------
+
+/**
+ * Delete video candidates for native audio+video tracks, ensuring that
+ * any associated audio state is also cleaned up.
+ *
+ * Native audio+video candidates (H3/Seedance) produce a single output
+ * containing both video and audio streams. When the video candidate is
+ * deleted, there is no separate audio candidate to clean up — the audio
+ * is embedded in the video output. However, we must ensure that any
+ * audio reference bindings to the deleted candidate are removed.
+ *
+ * @returns The number of video candidates deleted.
+ */
+export function deleteNativeAVCandidateRows(
+  db: MarkArtLandDb,
+  projectId: string,
+  candidateIds: string[],
+): number {
+  const requested = uniqueIds(candidateIds);
+  if (requested.length === 0) return 0;
+
+  const existing = db
+    .select({ id: videoCandidates.id, trackId: videoCandidates.trackId })
+    .from(videoCandidates)
+    .where(
+      and(eq(videoCandidates.projectId, projectId), inArray(videoCandidates.id, requested)),
+    )
+    .all();
+
+  if (existing.length === 0) return 0;
+
+  // Remove any audio bindings that reference these candidates
+  db.delete(audioBindings)
+    .where(
+      and(
+        eq(audioBindings.projectId, projectId),
+        inArray(
+          audioBindings.audioAssetId,
+          existing.map((c) => c.id),
+        ),
+      ),
+    )
+    .run();
+
+  // Delete the video candidates
+  db.delete(videoCandidates)
+    .where(
+      and(
+        eq(videoCandidates.projectId, projectId),
+        inArray(videoCandidates.id, existing.map((c) => c.id)),
+      ),
+    )
+    .run();
+
+  return existing.length;
+}
+
+/**
+ * Clean up audio references that were associated with a video track's
+ * native audio+video generation. Called when deleting a video track that
+ * had H3/Seedance combined generation.
+ *
+ * This removes:
+ * 1. Audio reference entries from the track's reference list
+ * 2. Audio bindings that point to assets used as audio references
+ *
+ * @returns The number of audio references cleaned up.
+ */
+export function cleanupTrackAudioReferences(
+  db: MarkArtLandDb,
+  projectId: string,
+  trackId: string,
+): number {
+  // Find audio references attached to this track
+  const audioRefs = db
+    .select({ id: videoTrackReferences.id, sourceId: videoTrackReferences.sourceId })
+    .from(videoTrackReferences)
+    .where(
+      and(
+        eq(videoTrackReferences.projectId, projectId),
+        eq(videoTrackReferences.videoTrackId, trackId),
+        or(
+          eq(videoTrackReferences.sourceKind, "audio"),
+          eq(videoTrackReferences.sourceKind, "audio_reference"),
+        ),
+      ),
+    )
+    .all();
+
+  if (audioRefs.length === 0) return 0;
+
+  // Remove the audio reference entries
+  db.delete(videoTrackReferences)
+    .where(
+      and(
+        eq(videoTrackReferences.projectId, projectId),
+        inArray(
+          videoTrackReferences.id,
+          audioRefs.map((r) => r.id),
+        ),
+      ),
+    )
+    .run();
+
+  return audioRefs.length;
 }

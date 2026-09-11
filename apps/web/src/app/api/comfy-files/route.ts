@@ -33,7 +33,8 @@ export async function GET() {
 
 const Body = z.object({
   name: z.string().min(1),
-  kind: z.enum(["image", "video"]),
+  /** kind reflects the primary media output: image, video (may include audio), or audio. */
+  kind: z.enum(["image", "video", "audio"]),
   json: z.string().min(2),
 });
 

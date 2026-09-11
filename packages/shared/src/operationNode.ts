@@ -3,7 +3,7 @@
  * system for model workflow definitions (D-001, D-002, D-005, D-015).
  *
  * This is the shared-type layer. It defines:
- * - Node classification (resource / operation / gate / group / workflow)
+ * - Node classification (resource / operation / gate / group / workflow / note)
  * - Kind / mode / executor / deployment separation (D-015)
  * - The JSON envelope schema (D-005)
  * - CapabilityVariantRevision (D-015)
@@ -29,6 +29,7 @@ export const OPERATION_NODE_CATEGORIES = [
   "resource",
   "gate",
   "group",
+  "note",
 ] as const;
 export type OperationNodeCategory = (typeof OPERATION_NODE_CATEGORIES)[number];
 
@@ -36,6 +37,8 @@ export const OPERATION_KINDS = [
   "text.generate",
   "image.generate",
   "video.generate",
+  "video.generate.native",
+  "audio.reference",
   "tts",
   "lipsync",
   "extract",
@@ -51,6 +54,19 @@ export const OPERATION_KINDS = [
   "human.handoff",
 ] as const;
 export type OperationKind = (typeof OPERATION_KINDS)[number];
+
+/**
+ * Operation kinds that are restricted to legacy/historical use only.
+ * New graphs, default templates, Agent skills and auto-repair MUST NOT
+ * create nodes with these kinds. They are retained for API compatibility
+ * with existing projects and historical data.
+ */
+export const LEGACY_ONLY_KINDS: readonly OperationKind[] = ["tts", "lipsync"];
+
+/** Check whether a given operation kind is restricted to legacy use. */
+export function isLegacyOnlyKind(kind: OperationKind): boolean {
+  return (LEGACY_ONLY_KINDS as readonly OperationKind[]).includes(kind);
+}
 
 /** Whether a node category carries an executable adapter. */
 export function isOperationCategoryExecutable(category: OperationNodeCategory): boolean {
@@ -111,6 +127,8 @@ export const OperationNodeSchema = z
     label: z.string().max(120).default(""),
     description: z.string().max(2000).default(""),
     ports: OperationPortsSchema.default([]),
+    /** When true, this node kind is restricted to legacy contexts only. */
+    legacyOnly: z.boolean().default(false),
     /** When present, node activation depends on context matching. */
     when: z.record(z.unknown()).nullable().default(null),
     /** maximum attempt count before the node is considered exhausted. */
@@ -359,9 +377,9 @@ export function validateNodeKindCategory(input: {
     }
     return productionOk(true);
   }
-  if (category === "resource" || category === "group") {
+  if (category === "resource" || category === "group" || category === "note") {
     if (kind !== null) {
-      return productionError("invalid_input", "resource/group nodes must not have a kind", {
+      return productionError("invalid_input", "resource/group/note nodes must not have a kind", {
         details: { category, kind },
       });
     }

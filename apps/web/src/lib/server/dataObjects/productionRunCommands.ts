@@ -402,6 +402,12 @@ export interface RegisterOperationInput {
   operationKey: OperationKey;
   taskId?: string | null;
   snapshotRef?: string | null;
+  /**
+   * When set, marks this operation as producing native combined audio+video
+   * output. Value: "audio_video" for H3/Seedance native output.
+   * NULL for legacy operations producing separate video and audio tracks.
+   */
+  nativeOutputKind?: string | null;
 }
 
 export function registerOperation(
@@ -475,6 +481,7 @@ export function registerOperation(
       taskId: input.taskId ?? null,
       snapshotRef: input.snapshotRef ?? null,
       outputRefs: [],
+      nativeOutputKind: input.nativeOutputKind ?? null,
       updatedAt: now(),
     })
     .run();

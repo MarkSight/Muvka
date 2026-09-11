@@ -1,21 +1,28 @@
 import { type MarkArtLandDb, comfyApiFiles } from "@markartland/db";
 import {
   type ComfyGraph,
+  type ComfyInjectValues,
   type ComfyWorkflowMapping,
   analyzeComfyWorkflow,
 } from "@markartland/providers";
+import type { GenerationMode } from "@markartland/shared";
+import type { PreparedInvocation } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { skillSource } from "./skills";
 
 /**
- * The "add ComfyUI workflow" skill. When a user uploads an API-format workflow,
- * this runs in the background: a deterministic structural pass detects the
- * injection points, then the default LLM (guided by the comfy-workflow-adaptation
- * skill) verifies and enriches the result — classifying kind, capacity, audio,
- * and art-style family. Deterministic structure is the source of truth; the LLM
- * is advisory enrichment, so the workflow still becomes usable if the LLM is
- * unavailable. Writes the file's status (adapting → ready | failed) for the UI.
+ * The "add ComfyUI workflow" skill / adapter layer. This module has two roles:
+ *
+ * 1. **Workflow adaptation** (existing): When a user uploads an API-format
+ *    workflow, a deterministic structural pass detects the injection points,
+ *    then the default LLM verifies and enriches the result. The workflow still
+ *    becomes usable if the LLM is unavailable.
+ *
+ * 2. **Operation adapter** (E04): Bridges between the generic operation system
+ *    (`PreparedInvocation` from `productionPromptCompiler` / `operationCompiler`)
+ *    and the ComfyUI-specific workflow injection (`applyWorkflowInputs`).
+ *    Handles native audio+video combined generation (H3 FL2VA / Ref2VA).
  */
 
 export interface ComfyAdaptMeta {
@@ -57,6 +64,219 @@ function heuristicMeta(mapping: ComfyWorkflowMapping, graph: ComfyGraph): ComfyA
 /** Analyze an uploaded API graph without touching the database or the file. */
 export function buildComfyAdaptMeta(graph: ComfyGraph): ComfyAdaptMeta {
   return heuristicMeta(analyzeComfyWorkflow(graph), graph);
+}
+
+// ---------------------------------------------------------------------------
+// E04 — Adapter: compiled operation → ComfyUI injection
+// ---------------------------------------------------------------------------
+
+/**
+ * Detect whether an operation represents a native audio+video combined generation
+ * (H3 FL2VA/Ref2VA). These produce stereo audio in the same latent pass and do
+ * not need a separate TTS / audio-generation step.
+ *
+ * @param mapping - The ComfyWorkflowMapping from the workflow probe
+ * @param mode - The generation mode from the operation
+ */
+export function isNativeAudioVideoOperation(
+  mapping: Pick<ComfyWorkflowMapping, "h3Task" | "generatesAudio">,
+  mode?: GenerationMode | string,
+): boolean {
+  // H3 workflows always produce native audio+video when they have a video output.
+  if (mapping.h3Task) return true;
+  // Seedance / other native audio+video providers are detected by mapping
+  if (mapping.generatesAudio === true) return true;
+  return false;
+}
+
+/**
+ * Convert the generation mode to an H3 task type string for injection.
+ * Returns "fl2va", "ref2va", or undefined for non-H3 workflows.
+ */
+export function h3TaskForMode(mode?: GenerationMode | string): "fl2va" | "ref2va" | undefined {
+  if (mode === "reference" || mode === "edit" || mode === "extend") return "ref2va";
+  return "fl2va";
+}
+
+/**
+ * Resolve material references from a PreparedInvocation into the ComfyUI inject
+ * structure. The materialRefs in PreparedInvocation are generic `Record<string, unknown>[]`,
+ * so we access fields by key string.
+ *
+ * Returns separate lists for images (ordered, capped by mapping), audio (H3 edge
+ * slots), motion videos (H3 video reference slots), and first/last frame images.
+ */
+export function resolveComfyMaterials(
+  materialRefs: Record<string, unknown>[],
+  mapping: ComfyWorkflowMapping,
+): {
+  firstFrame?: string;
+  lastFrame?: string;
+  /** identity + style images, appended in order, capped by refImageCapacity */
+  images: string[];
+  /** motion_video references for H3 Ref2VA */
+  motionVideos: string[];
+  /** audio_follow / audio_reference references for H3 Ref2VA */
+  audios: string[];
+  /** driving audio for classic LoadAudio workflows (not H3) */
+  drivingAudios: string[];
+} {
+  const isH3 = mapping.h3Task !== undefined;
+  let firstFrame: string | undefined;
+  let lastFrame: string | undefined;
+  const images: string[] = [];
+  const motionVideos: string[] = [];
+  const audios: string[] = [];
+  const drivingAudios: string[] = [];
+
+  for (const ref of materialRefs) {
+    const contentHash = typeof ref.contentHash === "string" ? ref.contentHash : undefined;
+    const materialId = typeof ref.materialId === "string" ? ref.materialId : undefined;
+    const value = contentHash ?? materialId;
+    const role = typeof ref.semanticRole === "string" ? ref.semanticRole : "";
+    if (!value) continue;
+
+    switch (role) {
+      case "first_frame":
+        firstFrame = value;
+        break;
+      case "last_frame":
+        lastFrame = value;
+        break;
+      case "identity":
+      case "style":
+        images.push(value);
+        break;
+      case "motion_reference":
+        motionVideos.push(value);
+        break;
+      case "audio_reference":
+        if (isH3) {
+          audios.push(value);
+        } else {
+          drivingAudios.push(value);
+        }
+        break;
+      default:
+        // Video references (not other roles)
+        if (role === "video_reference") {
+          motionVideos.push(value);
+          // Check for embedded audio track reference
+          const audioTrackRef = typeof ref.audioTrackRef === "string" ? ref.audioTrackRef : undefined;
+          if (audioTrackRef) audios.push(audioTrackRef);
+        }
+        break;
+    }
+  }
+
+  return { firstFrame, lastFrame, images, motionVideos, audios, drivingAudios };
+}
+
+/**
+ * Build the `ComfyInjectValues` from a compiled operation invocation, ready for
+ * `applyWorkflowInputs`. This bridges `PreparedInvocation` / `CompileInput`
+ * into the Comfy injection layer.
+ *
+ * @param invocation - The frozen PreparedInvocation from the operation compiler
+ * @param mapping - The ComfyWorkflowMapping from the workflow probe
+ * @param projectDimensions - Optional pixel dimensions (width, height)
+ * @returns ComfyInjectValues ready for applyWorkflowInputs
+ */
+export function prepareComfyInjectValues(
+  invocation: Pick<PreparedInvocation, "promptPayload" | "materialRefs" | "params">,
+  mapping: ComfyWorkflowMapping,
+  projectDimensions?: { width: number; height: number },
+): ComfyInjectValues {
+  const promptPayload = invocation.promptPayload ?? {};
+  const materialRefs = invocation.materialRefs ?? [];
+
+  // Resolve materials into the Comfy injection structure
+  const materials = resolveComfyMaterials(materialRefs, mapping);
+
+  // Build linkValues for H3 edge slots
+  const linkValues: Record<string, string[]> = {};
+  if (mapping.linkSlots && mapping.linkSlots.length > 0) {
+    // Fill frame slots
+    for (const slot of mapping.linkSlots) {
+      if (slot.role === "first_frame" && materials.firstFrame) {
+        linkValues[slot.field] = [materials.firstFrame];
+      } else if (slot.role === "last_frame" && materials.lastFrame) {
+        linkValues[slot.field] = [materials.lastFrame];
+      }
+    }
+
+    // Fill identity_ref image slots (appending style images after identity)
+    const refImageSlots = mapping.linkSlots.filter(
+      (s) => s.role === "identity_ref" && s.kind === "image",
+    );
+    if (refImageSlots.length > 0 && materials.images.length > 0) {
+      for (let i = 0; i < Math.min(materials.images.length, refImageSlots.length); i++) {
+        const slot = refImageSlots[i];
+        if (slot) linkValues[slot.field] = [materials.images[i] ?? ""];
+      }
+    }
+
+    // Fill motion_video slots
+    const motionSlots = mapping.linkSlots.filter((s) => s.role === "motion_video");
+    if (motionSlots.length > 0 && materials.motionVideos.length > 0) {
+      for (let i = 0; i < Math.min(materials.motionVideos.length, motionSlots.length); i++) {
+        const slot = motionSlots[i];
+        if (slot) linkValues[slot.field] = [materials.motionVideos[i] ?? ""];
+      }
+    }
+
+    // Fill audio_follow slots
+    const audioSlots = mapping.linkSlots.filter((s) => s.kind === "audio");
+    if (audioSlots.length > 0 && materials.audios.length > 0) {
+      for (let i = 0; i < Math.min(materials.audios.length, audioSlots.length); i++) {
+        const slot = audioSlots[i];
+        if (slot) linkValues[slot.field] = [materials.audios[i] ?? ""];
+      }
+    }
+  }
+
+  // Extract duration from params or promptPayload
+  const durationSec =
+    typeof invocation.params?.durationSec === "number"
+      ? invocation.params.durationSec
+      : typeof promptPayload.durationSec === "number"
+        ? promptPayload.durationSec
+        : undefined;
+
+  return {
+    prompt: String(promptPayload.prompt ?? ""),
+    negativePrompt: String(promptPayload.negative ?? ""),
+    // Classic LoadImage/audio paths (non-H3)
+    imageNames: materials.images,
+    audioNames: materials.drivingAudios,
+    // H3 edge slots
+    linkValues: Object.keys(linkValues).length > 0 ? linkValues : undefined,
+    // Duration converted to frames by applyWorkflowInputs
+    durationSec,
+    // Pixel size
+    width: projectDimensions?.width,
+    height: projectDimensions?.height,
+    // Seed from params
+    seed: typeof invocation.params?.seed === "number" ? (invocation.params.seed as number) : undefined,
+    // H3 weight dtype from params
+    h3WeightDType:
+      typeof invocation.params?.h3WeightDType === "string"
+        ? (invocation.params.h3WeightDType as ComfyInjectValues["h3WeightDType"])
+        : undefined,
+  };
+}
+
+/**
+ * Full adapter: takes a PreparedInvocation and a ComfyWorkflowMapping, returns
+ * the ComfyInjectValues ready for `applyWorkflowInputs`. This is the primary
+ * entry point for E04's operation-to-Comfy bridge.
+ */
+export function adaptOperationToComfy(
+  invocation: Pick<PreparedInvocation, "promptPayload" | "materialRefs" | "params">,
+  mapping: ComfyWorkflowMapping,
+  projectDimensions?: { width: number; height: number },
+): ComfyInjectValues {
+  return prepareComfyInjectValues(invocation, mapping, projectDimensions);
 }
 
 /** Pull the first JSON object out of an LLM reply (tolerates ``` fences / prose). */

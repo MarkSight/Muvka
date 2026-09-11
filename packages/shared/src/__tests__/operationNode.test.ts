@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   CapabilityVariantSchema,
   DeploymentBindingSchema,
+  LEGACY_ONLY_KINDS,
   OPERATION_KINDS,
   OPERATION_NODE_CATEGORIES,
   OperationNodeSchema,
   OperationPortSchema,
   OperationRevisionSchema,
   PreparedInvocationSchema,
+  isLegacyOnlyKind,
   isOperationCategoryExecutable,
   validateNodeKindCategory,
   validatePortUniqueness,
@@ -30,6 +32,7 @@ describe("OperationNode", () => {
     it("includes known operation kinds", () => {
       expect(OPERATION_KINDS).toContain("image.generate");
       expect(OPERATION_KINDS).toContain("video.generate");
+      expect(OPERATION_KINDS).toContain("video.generate.native");
       expect(OPERATION_KINDS).toContain("text.generate");
       expect(OPERATION_KINDS).toContain("tts");
       expect(OPERATION_KINDS).toContain("lipsync");
@@ -38,6 +41,40 @@ describe("OperationNode", () => {
       expect(OPERATION_KINDS).toContain("quality.check");
       expect(OPERATION_KINDS).toContain("export");
       expect(OPERATION_KINDS).toContain("human.handoff");
+    });
+  });
+
+  describe("LEGACY_ONLY_KINDS", () => {
+    it("contains legacy-only operation kinds", () => {
+      expect(LEGACY_ONLY_KINDS).toContain("tts");
+      expect(LEGACY_ONLY_KINDS).toContain("lipsync");
+    });
+
+    it("does not include native or modern operation kinds", () => {
+      expect(LEGACY_ONLY_KINDS).not.toContain("video.generate.native");
+      expect(LEGACY_ONLY_KINDS).not.toContain("video.generate");
+      expect(LEGACY_ONLY_KINDS).not.toContain("image.generate");
+      expect(LEGACY_ONLY_KINDS).not.toContain("text.generate");
+    });
+  });
+
+  describe("isLegacyOnlyKind", () => {
+    it("returns true for legacy kinds", () => {
+      expect(isLegacyOnlyKind("tts")).toBe(true);
+      expect(isLegacyOnlyKind("lipsync")).toBe(true);
+    });
+
+    it("returns false for native and modern kinds", () => {
+      expect(isLegacyOnlyKind("video.generate.native")).toBe(false);
+      expect(isLegacyOnlyKind("video.generate")).toBe(false);
+      expect(isLegacyOnlyKind("image.generate")).toBe(false);
+      expect(isLegacyOnlyKind("text.generate")).toBe(false);
+    });
+
+    it("returns false for quality check and export kinds", () => {
+      expect(isLegacyOnlyKind("assess.quality")).toBe(false);
+      expect(isLegacyOnlyKind("export")).toBe(false);
+      expect(isLegacyOnlyKind("quality.check")).toBe(false);
     });
   });
 

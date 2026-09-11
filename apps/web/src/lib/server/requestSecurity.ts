@@ -3,9 +3,52 @@ export const LOGIN_BODY_MAX_BYTES = 16 * 1024;
 export const LOGIN_ATTEMPT_LIMIT = 5;
 export const LOGIN_ATTEMPT_WINDOW_MS = 5 * 60 * 1000;
 
+/**
+ * Native audio+video upload limits (2026-09-11).
+ *
+ * These limits support the new audio+video workflow where models like H3 and
+ * Seedance 2.5 produce combined audio+video output and accept audio/video
+ * references as input. They are additive to API_MUTATION_MAX_BYTES — the
+ * multipart reader picks the applicable bound by endpoint.
+ *
+ * - Audio references (voice samples, BGM, SFX): up to 50 MB
+ * - Video references with audio tracks: up to 200 MB (longer reference clips)
+ * - Legacy mutations keep the 32 MB default
+ */
+export const AUDIO_REFERENCE_MAX_BYTES = 50 * 1024 * 1024;
+export const VIDEO_REFERENCE_MAX_BYTES = 200 * 1024 * 1024;
+
+/**
+ * Recognized media types for native audio+video reference uploads.
+ * These supplement the existing application/json and multipart/form-data
+ * content type checks in validateMutationMetadata.
+ */
+export const NATIVE_AUDIO_MIME_TYPES = [
+  "audio/mpeg",
+  "audio/wav",
+  "audio/ogg",
+  "audio/flac",
+  "audio/aac",
+  "audio/x-m4a",
+  "audio/mp4",
+] as const;
+
+export const NATIVE_VIDEO_MIME_TYPES = [
+  "video/mp4",
+  "video/webm",
+  "video/ogg",
+  "video/quicktime",
+  "video/x-matroska",
+] as const;
+
 export type RequestSecurityError = {
-  code: "invalid_host" | "invalid_origin" | "invalid_content_type" | "payload_too_large";
-  status: 400 | 403 | 413;
+  code:
+    | "invalid_host"
+    | "invalid_origin"
+    | "invalid_content_type"
+    | "payload_too_large"
+    | "invalid_media_type";
+  status: 400 | 403 | 413 | 415;
 };
 
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -181,6 +224,57 @@ export class RequestBodyError extends Error {
     readonly status: 400 | 413,
   ) {
     super(code);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Native audio+video media type validation (2026-09-11)
+// ---------------------------------------------------------------------------
+
+/**
+ * Validate that a MIME type is one of the allowed native audio types.
+ * Returns null when valid, or an error when rejected.
+ */
+export function validateNativeAudioMime(
+  mimeType: string,
+): RequestSecurityError | null {
+  const normalized = mimeType.toLowerCase().trim();
+  if ((NATIVE_AUDIO_MIME_TYPES as readonly string[]).includes(normalized)) return null;
+  return {
+    code: "invalid_media_type",
+    status: 415,
+  };
+}
+
+/**
+ * Validate that a MIME type is one of the allowed native video types
+ * (which may carry audio tracks).
+ */
+export function validateNativeVideoMime(
+  mimeType: string,
+): RequestSecurityError | null {
+  const normalized = mimeType.toLowerCase().trim();
+  if ((NATIVE_VIDEO_MIME_TYPES as readonly string[]).includes(normalized)) return null;
+  return {
+    code: "invalid_media_type",
+    status: 415,
+  };
+}
+
+/**
+ * Select the appropriate upload byte limit based on the media kind.
+ * - "audio" → AUDIO_REFERENCE_MAX_BYTES (50 MB)
+ * - "video" → VIDEO_REFERENCE_MAX_BYTES (200 MB)
+ * - default → API_MUTATION_MAX_BYTES (32 MB)
+ */
+export function maxBytesForMediaKind(mediaKind: string): number {
+  switch (mediaKind) {
+    case "audio":
+      return AUDIO_REFERENCE_MAX_BYTES;
+    case "video":
+      return VIDEO_REFERENCE_MAX_BYTES;
+    default:
+      return API_MUTATION_MAX_BYTES;
   }
 }
 

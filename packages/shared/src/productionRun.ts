@@ -192,6 +192,29 @@ export const RunEventTypeSchema = z.enum([
   "revision_committed",
   "budget_recorded",
   "deliverable_completed",
+  // --- Native audio+video workflow events (2026-09-11) ---
+  /**
+   * A native audio+video generation operation has been submitted to a provider.
+   * The payload contains model, mode, and reference details.
+   */
+  "native_generation_started",
+  /**
+   * A native media candidate has been produced by a combined audio+video model
+   * (H3 FL2VA/Ref2VA, Seedance 2.5). The payload references the candidate id
+   * and includes hasNativeAudio=true.
+   */
+  "native_candidate_generated",
+  /**
+   * Joint audio+video quality assessment of a native candidate. Replaces the
+   * legacy pattern of separate video quality + audio quality assessments.
+   */
+  "native_quality_assessed",
+  /**
+   * A plan revision that introduces or modifies native audio+video operations
+   * in the operation graph. Logged when the graph is first saved and on every
+   * edit that adds/removes native generation nodes.
+   */
+  "native_graph_committed",
 ]);
 export type RunEventType = z.infer<typeof RunEventTypeSchema>;
 
