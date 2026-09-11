@@ -1,7 +1,12 @@
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
-import { discoverProviderModels } from "../modelDiscovery.js";
+import {
+  MAX_DISCOVERED_MODELS,
+  MAX_DISCOVERED_MODEL_ID_LENGTH,
+  ModelDiscoveryError,
+  discoverProviderModels,
+} from "../modelDiscovery.js";
 
 const openaiCompatibleDef: ProviderDef = {
   id: "deepseek",
@@ -114,27 +119,120 @@ describe("discoverProviderModels", () => {
     });
   });
 
-  it("uses a configured baseUrl and falls back to static models when discovery fails", async () => {
+  it("uses a configured baseUrl and reports explicit failure on server errors (D-004)", async () => {
     const fetchFn: typeof fetch = async () => new Response("nope", { status: 500 });
 
-    const models = await discoverProviderModels(
-      openaiCompatibleDef,
-      {
-        ...config,
-        inputValues: { baseUrl: "http://127.0.0.1:1234/v1" },
-      },
-      "text",
-      fetchFn,
-    );
+    await expect(
+      discoverProviderModels(
+        openaiCompatibleDef,
+        {
+          ...config,
+          inputValues: { baseUrl: "http://127.0.0.1:1234/v1" },
+        },
+        "text",
+        fetchFn,
+      ),
+    ).rejects.toMatchObject({ code: "discovery_unreachable" });
+  });
 
-    expect(models).toEqual([
-      {
-        kind: "text",
-        name: "DeepSeek V4 Flash",
-        modelName: "deepseek-v4-flash",
-        source: "static",
-      },
-    ]);
+  it("never masks auth failures as a static listing (D-004)", async () => {
+    for (const status of [401, 403]) {
+      const fetchFn: typeof fetch = async () =>
+        new Response(JSON.stringify({ error: "nope" }), { status });
+      await expect(
+        discoverProviderModels(openaiCompatibleDef, config, "text", fetchFn),
+      ).rejects.toMatchObject({ code: "discovery_auth_failed" });
+    }
+  });
+
+  it("falls back to static models only when discovery is unsupported (404/405)", async () => {
+    for (const status of [404, 405]) {
+      const fetchFn: typeof fetch = async () => new Response("nope", { status });
+      const models = await discoverProviderModels(openaiCompatibleDef, config, "text", fetchFn);
+      expect(models).toEqual([
+        {
+          kind: "text",
+          name: "DeepSeek V4 Flash",
+          modelName: "deepseek-v4-flash",
+          source: "static",
+        },
+      ]);
+    }
+  });
+
+  it("reports failure on timeout, malformed JSON and missing data arrays (D-004)", async () => {
+    const timeout: typeof fetch = async () => {
+      throw new Error("The operation was aborted due to timeout");
+    };
+    await expect(
+      discoverProviderModels(openaiCompatibleDef, config, "text", timeout),
+    ).rejects.toMatchObject({ code: "discovery_unreachable" });
+
+    const malformed: typeof fetch = async () =>
+      new Response("<html>not json</html>", { status: 200 });
+    await expect(
+      discoverProviderModels(openaiCompatibleDef, config, "text", malformed),
+    ).rejects.toMatchObject({ code: "discovery_malformed_response" });
+
+    const wrongShape: typeof fetch = async () =>
+      new Response(JSON.stringify({ models: ["x"] }), { status: 200 });
+    await expect(
+      discoverProviderModels(openaiCompatibleDef, config, "text", wrongShape),
+    ).rejects.toMatchObject({ code: "discovery_malformed_response" });
+
+    const empty: typeof fetch = async () =>
+      new Response(JSON.stringify({ data: [] }), { status: 200 });
+    await expect(
+      discoverProviderModels(openaiCompatibleDef, config, "text", empty),
+    ).rejects.toMatchObject({ code: "discovery_empty_response" });
+  });
+
+  it("dedupes ids, drops oversized ids and caps the listing at 2000 (D-004)", async () => {
+    const data: { id: string }[] = [];
+    for (let index = 0; index < MAX_DISCOVERED_MODELS + 50; index++) {
+      data.push({ id: `model-${index}` });
+    }
+    data.push(
+      { id: "model-0" },
+      { id: "  model-1  " },
+      { id: "x".repeat(MAX_DISCOVERED_MODEL_ID_LENGTH + 1) },
+    );
+    const fetchFn: typeof fetch = async () =>
+      new Response(JSON.stringify({ data }), { status: 200 });
+
+    const models = await discoverProviderModels(openaiCompatibleDef, config, "text", fetchFn);
+    expect(models).toHaveLength(MAX_DISCOVERED_MODELS);
+    expect(new Set(models.map((model) => model.modelName)).size).toBe(MAX_DISCOVERED_MODELS);
+    expect(models.some((model) => model.modelName.length > MAX_DISCOVERED_MODEL_ID_LENGTH)).toBe(
+      false,
+    );
+  });
+
+  it("keeps known cross-modal models out of a text listing (D-004)", async () => {
+    const def: ProviderDef = {
+      ...openaiCompatibleDef,
+      models: [
+        ...openaiCompatibleDef.models,
+        {
+          kind: "image",
+          name: "Image maker",
+          modelName: "deepseek-v4-flash-image",
+          modes: ["text"],
+          aspectRatios: ["1:1"],
+          supportsNegativePrompt: false,
+          promptLanguage: "auto",
+          referenceStrengthSupported: false,
+        },
+      ],
+    };
+    const fetchFn: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({ data: [{ id: "deepseek-v4-flash-image" }, { id: "text-model" }] }),
+        { status: 200 },
+      );
+
+    const models = await discoverProviderModels(def, config, "text", fetchFn);
+    expect(models.map((model) => model.modelName)).toEqual(["text-model"]);
   });
 
   it("normalizes local OpenAI-compatible roots to the versioned API path", async () => {

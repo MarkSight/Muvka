@@ -28,7 +28,7 @@ export default function LoginPage() {
 
     setBusy(true);
     try {
-      await api("/api/auth/login", { method: "POST", json: { name, password } });
+      await api(`/api/auth/${tab}`, { method: "POST", json: { name, password } });
       completeLoginNavigation(window.location);
     } catch (err) {
       setError(err instanceof Error ? err.message : "error");

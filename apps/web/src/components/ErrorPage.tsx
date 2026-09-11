@@ -1,8 +1,8 @@
 "use client";
 
-import { RotateCcw, Home, RefreshCw } from "lucide-react";
-import Link from "next/link";
 import { useI18n } from "@/lib/i18n/provider";
+import { Home, RefreshCw, RotateCcw } from "lucide-react";
+import Link from "next/link";
 
 export function ErrorPage({
   error,
@@ -27,7 +27,11 @@ export function ErrorPage({
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => reset()} className="btn inline-flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => reset()}
+            className="btn inline-flex items-center gap-1.5"
+          >
             <RotateCcw className="h-4 w-4" />
             {t.error_retry}
           </button>
@@ -36,7 +40,11 @@ export function ErrorPage({
             {t.error_go_home}
           </Link>
           {showRefresh && (
-            <button type="button" onClick={() => window.location.reload()} className="btn-ghost inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="btn-ghost inline-flex items-center gap-1.5"
+            >
               <RefreshCw className="h-4 w-4" />
               {t.error_refresh}
             </button>

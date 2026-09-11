@@ -178,11 +178,42 @@ export type ProviderDef = Omit<z.infer<typeof ProviderDefSchema>, "models"> & {
 
 type ProviderInputDef = Pick<z.infer<typeof ProviderDefSchema>["inputs"][number], "key" | "type">;
 
+/** Host-side ceiling for a single provider input value (API keys, URLs). */
+export const PROVIDER_INPUT_VALUE_MAX_LENGTH = 4096;
+
+function declaredProviderInputKeys(def: { inputs: ProviderInputDef[] }): Set<string> {
+  return new Set(def.inputs.map((input) => input.key));
+}
+
+/**
+ * Validates a provider-connection submission against the provider's declared
+ * inputs: unknown keys are rejected (no smuggled fields), values are length
+ * capped, and URL inputs must be http(s) without embedded credentials
+ * (`user:pass@host`) or non-http schemes such as `javascript:`.
+ */
 export function providerInputValuesSchema(def: { inputs: ProviderInputDef[] }) {
+  const declared = declaredProviderInputKeys(def);
   const urlKeys = new Set(
     def.inputs.filter((input) => input.type === "url").map((input) => input.key),
   );
   return z.record(z.string()).superRefine((values, ctx) => {
+    for (const [key, value] of Object.entries(values)) {
+      if (!declared.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "Unknown input key",
+        });
+        continue;
+      }
+      if (value.length > PROVIDER_INPUT_VALUE_MAX_LENGTH) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "Value too long",
+        });
+      }
+    }
     for (const key of urlKeys) {
       const value = values[key];
       if (value === undefined) continue;
@@ -202,6 +233,30 @@ export function providerInputValuesSchema(def: { inputs: ProviderInputDef[] }) {
           code: z.ZodIssueCode.custom,
           path: [key],
           message: "URL must use http or https",
+        });
+        continue;
+      }
+      if (url.username || url.password) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "URL must not embed credentials",
+        });
+      }
+    }
+  });
+}
+
+/** Explicit clear action for connection inputs; keys must be declared by the provider. */
+export function providerClearKeysSchema(def: { inputs: ProviderInputDef[] }) {
+  const declared = declaredProviderInputKeys(def);
+  return z.array(z.string()).superRefine((keys, ctx) => {
+    for (const key of keys) {
+      if (!declared.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "Unknown input key",
         });
       }
     }

@@ -249,9 +249,7 @@ describe("Agent 归档集中行为契约", () => {
     writeChunk(
       projectId,
       "legacy.md",
-      archiveMarkdown(
-        "legacy body at ${isolated.root}/private/source.txt",
-      ),
+      archiveMarkdown("legacy body at ${isolated.root}/private/source.txt"),
     );
     seedSession(db, {
       id: "ses-compat",
@@ -295,7 +293,7 @@ describe("Agent 归档集中行为契约", () => {
     expect(exposed).not.toContain(".markartland/projects");
   });
 
-  it("拒绝路径穿越、symlink 逃逸、跨 project 引用与跨 project session 读取", () => {
+  it("拒绝路径穿越、symlink 逃逸、跨 project 引用与跨 project session 读取", (ctx) => {
     const { db } = makeDb();
     const projectId = "prj_archive_secure";
     const otherProjectId = "prj_archive_other";
@@ -307,7 +305,14 @@ describe("Agent 归档集中行为契约", () => {
     );
     const link = join(isolated.root, "projects", projectId, "chunks", "escape-link.md");
     mkdirSync(dirname(link), { recursive: true });
-    symlinkSync(other.full, link);
+    try {
+      symlinkSync(other.full, link);
+    } catch (error) {
+      // Windows without Admin/Developer Mode refuses symlinks; the traversal
+      // fixture cannot exist, so this case is skipped on such hosts.
+      if ((error as NodeJS.ErrnoException).code === "EPERM") return ctx.skip();
+      throw error;
+    }
 
     seedSession(db, {
       id: "ses-security",

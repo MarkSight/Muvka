@@ -18,7 +18,7 @@ describe("cachedModelDiscovery", () => {
     db = makeDb();
   });
 
-  it("reuses remote model discovery results until forced", async () => {
+  it("reuses remote model discovery results until the 15 minute TTL expires", async () => {
     let calls = 0;
     const discover = async () => {
       calls++;
@@ -32,6 +32,24 @@ describe("cachedModelDiscovery", () => {
 
     expect(calls).toBe(1);
     expect(models.map((model) => model.modelName)).toEqual(["qwen"]);
+
+    // Expire the cached payload by backdating it beyond the TTL.
+    const { settings } = await import("@markartland/db");
+    const { eq } = await import("drizzle-orm");
+    const row = db
+      .select()
+      .from(settings)
+      .where(eq(settings.key, "model_discovery:lmstudio:text:a"))
+      .get()!;
+    const payload = JSON.parse(row.value) as { updatedAt: number; models: unknown };
+    db.update(settings)
+      .set({
+        value: JSON.stringify({ ...payload, updatedAt: Date.now() - 16 * 60 * 1000 }),
+      })
+      .where(eq(settings.key, "model_discovery:lmstudio:text:a"))
+      .run();
+    await cachedModelDiscovery(db, "lmstudio:text:a", discover);
+    expect(calls).toBe(2);
   });
 
   it("refreshes cached remote models when forced", async () => {
@@ -91,8 +109,8 @@ describe("cachedModelDiscovery", () => {
       lastTestOk: null,
     });
 
-    const keyForA = modelDiscoveryCacheKey(def, configFor("a-key"), "text");
-    const keyForB = modelDiscoveryCacheKey(def, configFor("b-key"), "text");
+    const keyForA = modelDiscoveryCacheKey(def, configFor("a-key"), "text", "usr_a");
+    const keyForB = modelDiscoveryCacheKey(def, configFor("b-key"), "text", "usr_b");
     expect(keyForA).not.toBe(keyForB);
 
     const discoverA = async () => [
@@ -105,5 +123,67 @@ describe("cachedModelDiscovery", () => {
     const resultForB = await cachedModelDiscovery(db, keyForB, discoverB);
 
     expect(resultForB.map((model) => model.modelName)).toEqual(["b-model"]);
+  });
+
+  it("separates cache entries by scope even when two users share identical credentials (D-004)", async () => {
+    const def = BUILTIN_PROVIDERS.find((provider) => provider.id === "deepseek")!;
+    const config = (id: string): ProviderConfig => ({
+      id,
+      providerId: "deepseek",
+      enabled: true,
+      inputValues: { apiKey: "shared-key" },
+      enabledModels: [],
+      concurrency: null,
+      rateLimitPerMin: null,
+      lastTestAt: null,
+      lastTestOk: null,
+    });
+
+    const keyA = modelDiscoveryCacheKey(def, config("cfg_a"), "text", "usr_a");
+    const keyB = modelDiscoveryCacheKey(def, config("cfg_b"), "text", "usr_b");
+    const keySystem = modelDiscoveryCacheKey(def, config("cfg_sys"), "text", "system");
+    expect(new Set([keyA, keyB, keySystem]).size).toBe(3);
+
+    let calls = 0;
+    const discover = async () => {
+      calls++;
+      return [
+        { kind: "text" as const, name: "m", modelName: `m-${calls}`, source: "remote" as const },
+      ];
+    };
+    await cachedModelDiscovery(db, keyA, discover);
+    const forB = await cachedModelDiscovery(db, keyB, discover);
+    expect(forB[0]?.modelName).toBe("m-2");
+  });
+
+  it("re-requests discovery when the credential fingerprint changes (D-004)", async () => {
+    const def = BUILTIN_PROVIDERS.find((provider) => provider.id === "deepseek")!;
+    const config = (apiKey: string): ProviderConfig => ({
+      id: "cfg_rotate",
+      providerId: "deepseek",
+      enabled: true,
+      inputValues: { apiKey },
+      enabledModels: [],
+      concurrency: null,
+      rateLimitPerMin: null,
+      lastTestAt: null,
+      lastTestOk: null,
+    });
+
+    let calls = 0;
+    const discover = async () => {
+      calls++;
+      return [
+        { kind: "text" as const, name: "m", modelName: `m-${calls}`, source: "remote" as const },
+      ];
+    };
+
+    const before = modelDiscoveryCacheKey(def, config("key-1"), "text", "usr_a");
+    await cachedModelDiscovery(db, before, discover);
+    const after = modelDiscoveryCacheKey(def, config("key-2"), "text", "usr_a");
+    expect(after).not.toBe(before);
+    const rotated = await cachedModelDiscovery(db, after, discover);
+    expect(calls).toBe(2);
+    expect(rotated[0]?.modelName).toBe("m-2");
   });
 });

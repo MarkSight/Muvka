@@ -12,7 +12,8 @@
       "release",
       "**/*.app",
       "apps/desktop",
-      "tmp"
+      "tmp",
+      ".tmp"
     ]
   },
   "formatter": {

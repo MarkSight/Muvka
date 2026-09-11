@@ -1,6 +1,10 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
-import { cachedModelDiscovery, modelDiscoveryCacheKey } from "@/lib/server/modelDiscoveryCache";
+import {
+  cachedModelDiscovery,
+  discoveryFailureResponse,
+  modelDiscoveryCacheKey,
+} from "@/lib/server/modelDiscoveryCache";
 import { providerPolicyFetch } from "@/lib/server/outboundPolicy";
 import { configRowForScope } from "@/lib/server/providerConfigResolution";
 import { hydrateProviderConfig } from "@/lib/server/secrets";
@@ -26,12 +30,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ providerId: str
   const providerConfig = config
     ? { ...hydrateProviderConfig(config), lastTestAt: null, lastTestOk: null }
     : null;
-  const models = await cachedModelDiscovery(
-    db,
-    modelDiscoveryCacheKey(def, providerConfig, kind.data),
-    () => discoverProviderModels(def, providerConfig, kind.data, providerPolicyFetch),
-    { forceRefresh },
-  );
-
-  return NextResponse.json({ models });
+  try {
+    const models = await cachedModelDiscovery(
+      db,
+      modelDiscoveryCacheKey(def, providerConfig, kind.data, userId),
+      () => discoverProviderModels(def, providerConfig, kind.data, providerPolicyFetch),
+      { forceRefresh },
+    );
+    return NextResponse.json({ models });
+  } catch (error) {
+    return discoveryFailureResponse(error);
+  }
 }

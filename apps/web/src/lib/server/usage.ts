@@ -1,7 +1,7 @@
-import { type MarkArtLandDb, usageRecords } from "@markartland/db";
+import { type MarkArtLandDb, projects, usageRecords } from "@markartland/db";
 import { estimateTextCost, estimateUnitCost } from "@markartland/providers";
 import { newId, now } from "@markartland/shared";
-import { and, eq, gte } from "drizzle-orm";
+import { and, eq, gte, inArray } from "drizzle-orm";
 
 /**
  * Unified usage accounting. Every billable call — agent chat turns, task
@@ -99,17 +99,28 @@ export interface UsageTotals {
   cacheWriteTokens: number;
   totalTokens: number;
   costUsd: number;
+  /** Rows whose USD cost could not be estimated — must surface as UNKNOWN,
+   * never as a determined $0 (D-007). */
+  unknownCosts: number;
 }
 
 export interface UsageSummary {
   totals: UsageTotals;
   /** one bucket per UTC day, oldest first — feeds the dot-matrix viz */
   daily: { day: string; requests: number; totalTokens: number; costUsd: number }[];
-  byService: (UsageTotals & { serviceKind: string; units: number })[];
+  byService: (UsageTotals & { serviceKind: string; unit: string | null; units: number })[];
   byModel: (UsageTotals & { serviceKind: string; providerId: string; model: string })[];
 }
 
 const DAY_MS = 86_400_000;
+
+/** Platform display unit per service modality (D-007 unified rate scale). */
+const SERVICE_DISPLAY_UNITS: Record<string, string> = {
+  text: "token",
+  image: "image",
+  video: "second",
+  tts: "character",
+};
 
 function emptyTotals(): UsageTotals {
   return {
@@ -121,6 +132,7 @@ function emptyTotals(): UsageTotals {
     cacheWriteTokens: 0,
     totalTokens: 0,
     costUsd: 0,
+    unknownCosts: 0,
   };
 }
 
@@ -133,26 +145,50 @@ function accumulate(t: UsageTotals, row: typeof usageRecords.$inferSelect): void
   t.cacheWriteTokens += row.cacheWriteTokens;
   t.totalTokens += row.promptTokens + row.completionTokens + row.cacheWriteTokens;
   t.costUsd += row.costUsd;
+  if (row.costSource === "unknown") t.unknownCosts += 1;
 }
 
-/** Aggregate usage for a project (projectId set) or globally (projectId omitted). */
+/**
+ * Aggregate usage rows. Scope is exactly one of:
+ * - `projectId` — one specific project (owner verified by the caller);
+ * - `ownerId` — every project owned by that user;
+ * - neither — global/system-wide (admin-only, caller enforces).
+ */
 export function usageSummary(
   db: MarkArtLandDb,
-  opts: { projectId?: string; days?: number } = {},
+  opts: { projectId?: string; ownerId?: string; days?: number } = {},
 ): UsageSummary {
   const days = opts.days ?? 90;
   const since = now() - days * DAY_MS;
-  const where = opts.projectId
-    ? and(gte(usageRecords.createdAt, since), eq(usageRecords.projectId, opts.projectId))
-    : gte(usageRecords.createdAt, since);
-  const rows = db.select().from(usageRecords).where(where).all();
+  let ownedProjectIds: string[] | null = null;
+  if (opts.ownerId) {
+    ownedProjectIds = db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.userId, opts.ownerId), eq(projects.deletedAt, 0)))
+      .all()
+      .map((row) => row.id);
+  }
+  const scopeFilters = [
+    gte(usageRecords.createdAt, since),
+    ...(opts.projectId ? [eq(usageRecords.projectId, opts.projectId)] : []),
+    ...(ownedProjectIds ? [inArray(usageRecords.projectId, ownedProjectIds)] : []),
+  ];
+  const rows = db
+    .select()
+    .from(usageRecords)
+    .where(and(...scopeFilters))
+    .all();
 
   const totals = emptyTotals();
   const daily = new Map<
     string,
     { day: string; requests: number; totalTokens: number; costUsd: number }
   >();
-  const byService = new Map<string, UsageTotals & { serviceKind: string; units: number }>();
+  const byService = new Map<
+    string,
+    UsageTotals & { serviceKind: string; unit: string | null; units: number }
+  >();
   const byModel = new Map<
     string,
     UsageTotals & { serviceKind: string; providerId: string; model: string }
@@ -170,7 +206,11 @@ export function usageSummary(
 
     const s =
       byService.get(row.serviceKind) ??
-      Object.assign(emptyTotals(), { serviceKind: row.serviceKind, units: 0 });
+      Object.assign(emptyTotals(), {
+        serviceKind: row.serviceKind,
+        unit: SERVICE_DISPLAY_UNITS[row.serviceKind] ?? null,
+        units: 0,
+      });
     accumulate(s, row);
     s.units += row.units;
     byService.set(row.serviceKind, s);

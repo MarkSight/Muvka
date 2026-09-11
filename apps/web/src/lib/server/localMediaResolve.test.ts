@@ -14,6 +14,9 @@ const scratch = realpathSync(mkdtempSync(join(tmpdir(), "mal-media-")));
 const root = join(scratch, "data");
 const outside = join(scratch, "outside");
 let roots: string[] = [];
+// Windows without Admin/Developer Mode cannot create symlinks — the escape
+// link is the fixture for the traversal tests, which must skip on such hosts.
+let symlinksUnavailable = false;
 const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
 
 beforeAll(() => {
@@ -25,7 +28,12 @@ beforeAll(() => {
   writeFileSync(join(root, "storage", "videos", "empty.mp4"), "");
   writeFileSync(join(root, "projects", "prj_1", "uploads", "ref.png"), "ref");
   writeFileSync(join(outside, "secret.txt"), "secret");
-  symlinkSync(join(outside, "secret.txt"), join(root, "storage", "videos", "escape.mp4"));
+  try {
+    symlinkSync(join(outside, "secret.txt"), join(root, "storage", "videos", "escape.mp4"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EPERM") symlinksUnavailable = true;
+    else throw error;
+  }
   roots = [root];
 });
 afterAll(() => {

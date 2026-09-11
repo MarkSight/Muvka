@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-09-11
+
+### Added
+- API、计费与角色开发（分支 codex/api-billing-roles）：注册唯一性、Mark 初始化、旧库 additive 迁移（credit_ledger 不可变账本 + account_plans）
+- 连接输入 Zod 加固：未知键/超长/javascript:/URL 内凭证拒绝；显式 clearKeys 清除；必需字段合并校验；凭证变更作废测试判定；unknown 判定存 null
+- 模型发现失败语义：仅 404/405 静态回退，401/403/超时/畸形显式失败；发现缓存按 scope+configId+密钥指纹隔离，TTL 15 分钟；公开目录 /api/me/catalog（模型+积分价，无凭证）
+- 用户默认模型 owner personalModels：个人默认优先、显式 official、停用阻塞（connection_unavailable 不回退官方）；/api/me/model-defaults
+- 官方积分接线：文本 call/stream 与图片/视频/TTS dispatch 统一预占/结算；按实际张数/有效时长/字符计费；每 shot 独立幂等引用；缺 usage 保留预挂待核对；视频恢复按原凭证结算（video_candidates.billing_reference）
+- 商业管理 UI：用户分页与添加账户、账户调整（预填防清空、套餐额度填入、幂等重试）、套餐费率表单编辑与版本冲突保留草稿、待核对操作、账户订阅展示
+- 用量隔离：owner 汇总、scope=system 显式才全局、他人项目 404；每模态单位与 unknown 成本计数
+- 公开契约 publicCommerceContract（contractVersion=1）与支付订单引用预留（复用 ledger 唯一 reference）；设计文档写入支付清偿条件与同步失败条款
+
+### Changed
+- 设置弹窗收敛为单一 API 连接入口（admin 可切官方/个人，普通用户仅个人并隐藏管理页）
+- 凭证掩码按声明字段回显 URL 等非敏感值；草稿仅保存成功后清空；未保存禁测
+
+### Fixed
+- 连接测试陈旧结果竞态：测试前后比对保存快照，凭证变更不再被旧判定覆盖
+- biome ignore 增加 .tmp（便携工具目录）；promoLiteralBoundaries 文档路径对齐 docs/reference
+
 ## 2026-09-09
 
 ### Fixed

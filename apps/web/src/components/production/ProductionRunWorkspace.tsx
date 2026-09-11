@@ -1,28 +1,34 @@
 "use client";
 
-import { useI18n } from "@/lib/i18n/provider";
+import { ProductionWorkspace } from "@/components/production/ProductionWorkspace";
 import {
+  type PlanData,
+  type PlanSummaryData,
   createRun,
   fetchPlanSummary,
   fetchRunWithDecisions,
   fetchRuns,
   resolveDecision,
   submitAction,
-  type PlanData,
-  type PlanSummaryData,
 } from "@/lib/client/productionRuns";
-import { ProductionWorkspace } from "@/components/production/ProductionWorkspace";
+import { useI18n } from "@/lib/i18n/provider";
 import type { RunView } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
-function unwrap<T>(result: { ok: true; value: T } | { ok: false; message?: string; error: string }): T {
+function unwrap<T>(
+  result: { ok: true; value: T } | { ok: false; message?: string; error: string },
+): T {
   if (!result.ok) throw new Error(result.message ?? result.error);
   return result.value;
 }
 
-export function ProductionRunWorkspace(props: { projectId: string; planId?: string; runId?: string }) {
+export function ProductionRunWorkspace(props: {
+  projectId: string;
+  planId?: string;
+  runId?: string;
+}) {
   const { t } = useI18n();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -39,7 +45,10 @@ export function ProductionRunWorkspace(props: { projectId: string; planId?: stri
     props.runId ?? runs.data?.runs.find((run) => !props.planId || run.planId === props.planId)?.id;
   const run = useQuery({
     queryKey: ["productionRun", props.projectId, selectedRunId],
-    queryFn: async () => unwrap(await fetchRunWithDecisions(props.projectId, selectedRunId!)),
+    queryFn: async () => {
+      if (!selectedRunId) throw new Error("production_run_not_selected");
+      return unwrap(await fetchRunWithDecisions(props.projectId, selectedRunId));
+    },
     enabled: Boolean(selectedRunId),
     refetchInterval: selectedRunId ? 5_000 : false,
   });
@@ -51,7 +60,10 @@ export function ProductionRunWorkspace(props: { projectId: string; planId?: stri
   });
   const me = useQuery({
     queryKey: ["authMe"],
-    queryFn: () => fetch("/api/auth/me").then((response) => response.json() as Promise<{ user: { id: string } | null }>),
+    queryFn: () =>
+      fetch("/api/auth/me").then(
+        (response) => response.json() as Promise<{ user: { id: string } | null }>,
+      ),
     staleTime: 60_000,
   });
 
@@ -75,7 +87,8 @@ export function ProductionRunWorkspace(props: { projectId: string; planId?: stri
         .filter((deliverable) => deliverable.required)
         .map((deliverable) => deliverable.id);
       if (required.length === 0) throw new Error("creative plan has no required deliverable");
-      if (planData.summary.gaps.length > 0) throw new Error("creative plan has unresolved references");
+      if (planData.summary.gaps.length > 0)
+        throw new Error("creative plan has unresolved references");
       return unwrap(
         await createRun(props.projectId, {
           planId: planData.planId,
@@ -99,18 +112,27 @@ export function ProductionRunWorkspace(props: { projectId: string; planId?: stri
   const control = useMutation({
     mutationFn: async (action: "pause" | "resume" | "cancel") => {
       if (!runView) throw new Error("run is not available");
-      return unwrap(await submitAction(props.projectId, runView.runId, action, undefined, runView.revision));
+      return unwrap(
+        await submitAction(props.projectId, runView.runId, action, undefined, runView.revision),
+      );
     },
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["productionRun", props.projectId, selectedRunId] }),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({
+        queryKey: ["productionRun", props.projectId, selectedRunId],
+      }),
     onError: (cause: Error) => setError(cause.message),
   });
 
   const decision = useMutation({
-    mutationFn: async (input: { decisionId: string; resolution: "approved" | "revised" | "cancelled" }) => {
+    mutationFn: async (input: {
+      decisionId: string;
+      resolution: "approved" | "revised" | "cancelled";
+    }) => {
       if (!selectedRunId) throw new Error("run is not available");
       const source = run.data?.decisions.find((item) => item.decisionId === input.decisionId);
       const actorId = me.data?.user?.id;
-      if (!source || !actorId) throw new Error("authenticated user is required to resolve a decision");
+      if (!source || !actorId)
+        throw new Error("authenticated user is required to resolve a decision");
       return unwrap(
         await resolveDecision(props.projectId, selectedRunId, {
           decisionId: input.decisionId,
@@ -120,7 +142,10 @@ export function ProductionRunWorkspace(props: { projectId: string; planId?: stri
         }),
       );
     },
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["productionRun", props.projectId, selectedRunId] }),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({
+        queryKey: ["productionRun", props.projectId, selectedRunId],
+      }),
     onError: (cause: Error) => setError(cause.message),
   });
 
@@ -128,20 +153,35 @@ export function ProductionRunWorkspace(props: { projectId: string; planId?: stri
     return <p className="text-sm text-zinc-400">{t.loading}</p>;
   }
   if (error || run.error || plan.error) {
-    return <p className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{error ?? (run.error as Error | null)?.message ?? (plan.error as Error | null)?.message}</p>;
+    return (
+      <p className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+        {error ?? (run.error as Error | null)?.message ?? (plan.error as Error | null)?.message}
+      </p>
+    );
   }
   if (!runView && plan.isLoading) return <p className="text-sm text-zinc-400">{t.loading}</p>;
-  if (!runView && !planData) return <p className="text-sm text-zinc-400">{t.production_plan_missing}</p>;
+  if (!runView && !planData)
+    return <p className="text-sm text-zinc-400">{t.production_plan_missing}</p>;
 
   return (
     <div className="space-y-4" data-testid="production-run-workspace">
-      {activePlan ? <PlanHeader plan={activePlan.summary} planId={planData?.planId ?? runView?.planRef.planId ?? ""} onStart={() => start.mutate()} startPending={start.isPending} startDisabled={Boolean(!planData || activePlan.summary.gaps.length > 0)} /> : null}
+      {activePlan ? (
+        <PlanHeader
+          plan={activePlan.summary}
+          planId={planData?.planId ?? runView?.planRef.planId ?? ""}
+          onStart={() => start.mutate()}
+          startPending={start.isPending}
+          startDisabled={Boolean(!planData || activePlan.summary.gaps.length > 0)}
+        />
+      ) : null}
       {runView ? (
         <ProductionWorkspace
           view={runView}
           artifact={null}
           decisions={decisions}
-          onResolveDecision={(decisionId, resolution) => decision.mutate({ decisionId, resolution })}
+          onResolveDecision={(decisionId, resolution) =>
+            decision.mutate({ decisionId, resolution })
+          }
           onControl={(action) => control.mutate(action)}
         />
       ) : null}
@@ -176,9 +216,12 @@ function PlanHeader(props: {
         </button>
       </div>
       <p className="text-sm text-zinc-400">
-        {t.production_plan_counts}: {props.plan.counts.scenes} / {props.plan.counts.shots} / {props.plan.counts.deliverables}
+        {t.production_plan_counts}: {props.plan.counts.scenes} / {props.plan.counts.shots} /{" "}
+        {props.plan.counts.deliverables}
       </p>
-      {props.plan.gaps.length > 0 ? <p className="text-sm text-amber-300">{t.production_plan_gaps}</p> : null}
+      {props.plan.gaps.length > 0 ? (
+        <p className="text-sm text-amber-300">{t.production_plan_gaps}</p>
+      ) : null}
     </section>
   );
 }

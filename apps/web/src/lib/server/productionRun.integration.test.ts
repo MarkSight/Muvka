@@ -188,10 +188,28 @@ describe("production reconciler", () => {
     const { db, plan } = fixture();
     const started = start(db, "frozen-plan");
     if (!started.ok) throw new Error("start failed");
-    const ctx = createOperationContext({ projectId: "prj_run", actor: "user", source: "api", operationId: "frozen-plan" });
+    const ctx = createOperationContext({
+      projectId: "prj_run",
+      actor: "user",
+      source: "api",
+      operationId: "frozen-plan",
+    });
     const before = reconcileRun(db, ctx, started.value.run.id);
     if (!before.ok) throw new Error(before.message);
-    const patched = commitPlanPatch(db, { ...ctx, expectedVersion: 0 }, { patch: { patchId: "new-mode", planId: plan.planId, baseRevision: plan.revision, summary: "Change mode", ops: [{ op: "upsert_groups", groups: [{ ...plan.groups[0]!, mode: "text" }] }] }, requestId: "new-mode" });
+    const patched = commitPlanPatch(
+      db,
+      { ...ctx, expectedVersion: 0 },
+      {
+        patch: {
+          patchId: "new-mode",
+          planId: plan.planId,
+          baseRevision: plan.revision,
+          summary: "Change mode",
+          ops: [{ op: "upsert_groups", groups: [{ ...plan.groups[0]!, mode: "text" }] }],
+        },
+        requestId: "new-mode",
+      },
+    );
     expect(patched.ok, JSON.stringify(patched)).toBe(true);
     const after = reconcileRun(db, ctx, started.value.run.id);
     expect(after.ok && after.value.blocked).toEqual(before.value.blocked);
@@ -200,14 +218,31 @@ describe("production reconciler", () => {
     const { db } = fixture();
     const started = start(db, "exhaustion");
     if (!started.ok) throw new Error("start failed");
-    const ctx = createOperationContext({ projectId: "prj_run", actor: "worker", source: "task", operationId: "exhaustion" });
+    const ctx = createOperationContext({
+      projectId: "prj_run",
+      actor: "worker",
+      source: "task",
+      operationId: "exhaustion",
+    });
     const first = reconcileRun(db, ctx, started.value.run.id);
     if (!first.ok) throw new Error(first.message);
     const pending = first.value.enqueued[0]!;
-    expect(transitionOperation(db, started.value.run.id, "prj_run", pending.operationKey, pending.attempt, "exhausted").ok).toBe(true);
+    expect(
+      transitionOperation(
+        db,
+        started.value.run.id,
+        "prj_run",
+        pending.operationKey,
+        pending.attempt,
+        "exhausted",
+      ).ok,
+    ).toBe(true);
     const next = reconcileRun(db, ctx, started.value.run.id);
     expect(next.ok && next.value.enqueued).toEqual([]);
-    expect(next.ok && next.value.blocked).toContainEqual({ operationKey: pending.operationKey, reason: "attempts_exhausted" });
+    expect(next.ok && next.value.blocked).toContainEqual({
+      operationKey: pending.operationKey,
+      reason: "attempts_exhausted",
+    });
   });
   it("does not dispatch a committed outbox entry after pause", () => {
     const { db } = fixture();
@@ -533,5 +568,3 @@ describe("production reconciler", () => {
     expect(recoveringCenter.list("prj_run").some((row) => row.state === "cancelled")).toBe(true);
   });
 });
-
-

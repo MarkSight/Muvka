@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPreview } from "@/components/AdminPreview";
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
 import { ProjectChangeSubscriber } from "@/components/agent/ProjectChangeSubscriber";
@@ -210,6 +211,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
             </select>
 
             <ConnectionDots projectId={params.projectId} />
+            <AdminPreview />
           </aside>
           <main className="min-w-0 flex-1 overflow-y-auto p-6">
             <ContinueBanner projectId={params.projectId} entryStageId={scenario.entryStageId} />

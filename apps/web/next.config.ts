@@ -12,6 +12,13 @@ const extraDevOrigins = (process.env.MARKARTLAND_ALLOWED_HOSTS ?? "")
   .map((host) => `${host}:${process.env.MARKARTLAND_PORT || "4520"}`);
 
 const nextConfig: NextConfig = {
+  env: {
+    NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT:
+      process.env.MARKARTLAND_DEPLOYMENT === "local" ||
+      process.env.NEXT_PUBLIC_MARKARTLAND_EDITION === "trial"
+        ? "local"
+        : "server",
+  },
   allowedDevOrigins: ["127.0.0.1:4520", ...extraDevOrigins],
   compress: true,
   poweredByHeader: false,

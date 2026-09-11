@@ -757,6 +757,8 @@ export const videoCandidates = sqliteTable(
     origin: text("origin").notNull().default("generated"),
     sourceCandidateId: text("source_candidate_id"),
     sourceTrackId: text("source_track_id"),
+    /** Idempotent billing reference the dispatch reserved under (credit_ledger). */
+    billingReference: text("billing_reference"),
     createdAt: integer("created_at").notNull(),
   },
   (t) => [

@@ -11,6 +11,18 @@ export interface ConnectionStatus {
 }
 
 /**
+ * Stored `lastTestOk` verdict for a connection-test outcome. "unknown" is NOT
+ * "disconnected": an inconclusive probe (configured remote we deliberately
+ * don't ping) must persist as null — no verdict — never as a failure, or the
+ * settings UI and status lights would report a working connection as broken.
+ */
+export function storedTestOkForState(state: ConnectionState): boolean | null {
+  if (state === "connected") return true;
+  if (state === "disconnected") return false;
+  return null;
+}
+
+/**
  * Cheap reachability probe per transport. Local servers (LM Studio, ComfyUI)
  * get a real HTTP ping; remote API providers report "unknown" rather than
  * burning quota — a configured key is treated as good enough for the

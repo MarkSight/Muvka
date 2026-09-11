@@ -80,6 +80,7 @@ import { z } from "zod";
 import { compileAssetImagePrompt, isArtManualAssetType } from "./assetPrompt";
 import { auditOwner } from "./audit/auditOwner";
 import { runComfyJob } from "./comfyClient";
+import { withCreditCharge } from "./commerce";
 import { runCreativeDocumentGeneration } from "./creativeDocumentTasks";
 import {
   createAsset,
@@ -157,6 +158,7 @@ import {
 } from "./novelMemory";
 import { selectChapterEventsInStoryOrder } from "./novelOrdering";
 import { providerPolicyFetch } from "./outboundPolicy";
+import { ownerDefaultModelSource } from "./personalModels";
 import { executeProductionOperation, isProductionOperation } from "./productionOperations";
 import {
   createProductionWorkerServices,
@@ -477,10 +479,7 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
  * Each port is resolved from the server context once at startup; the
  * resulting bag is reused across all production_operation task executions.
  */
-export function buildProductionServices(
-  db: MarkArtLandDb,
-  projectId: string,
-): ProductionServices {
+export function buildProductionServices(db: MarkArtLandDb, projectId: string): ProductionServices {
   return createProductionWorkerServices(db, projectId);
 }
 
@@ -2406,7 +2405,7 @@ function parseModelSelection(raw?: string | null): {
  * docs/designs/2026-08-20-用户绑定LLM连接隔离.md) so one user's generation
  * never runs on another user's key.
  */
-function resolveJobProvider(
+export function resolveJobProvider(
   db: MarkArtLandDb,
   projectId: string,
   kind: "image" | "video" | "tts",
@@ -2417,6 +2416,16 @@ function resolveJobProvider(
     hydrateProviderConfig(entry.config),
   );
   const enabled = new Map(configs.map((c) => [c.providerId, c]));
+
+  // The owner's explicit default outranks everything below. When its source
+  // connection went away we must fail with a stable error rather than
+  // silently draining the paid official source (D-004).
+  const explicit = ownerDefaultModelSource(db, ownerId, kind);
+  if (explicit?.unavailable) {
+    throw new Error(
+      `connection_unavailable: the connection for your default ${kind} model is disabled or deleted — re-enable it or pick another default in Settings`,
+    );
+  }
 
   const candidates: ResolvedJobProvider[] = [];
   for (const def of BUILTIN_PROVIDERS) {
@@ -2436,6 +2445,16 @@ function resolveJobProvider(
   if (candidates.length === 0) {
     throw new Error(
       `No enabled ${kind} provider. Open Settings → Model Connections and enable one first.`,
+    );
+  }
+
+  if (explicit) {
+    const exact = candidates.find(
+      (c) => c.def.id === explicit.default.providerId && c.modelName === explicit.default.modelName,
+    );
+    if (exact) return { ...exact, workflowFileId: undefined };
+    throw new Error(
+      `connection_unavailable: your default ${kind} model is no longer served by its connection — pick another default in Settings`,
     );
   }
 
@@ -2571,6 +2590,61 @@ async function imageToInlineUrl(value: string): Promise<string> {
 
 /** Run a video job against a first-party per-vendor transport (Seedance/Hailuo/
  * Vidu/Wan): map the intent to that vendor's params and inline image refs. */
+/**
+ * The duration actually sent to the provider for one video dispatch: the
+ * intent's explicit value, else the model's declared default duration — never
+ * a zero-second free call (D-007).
+ */
+function effectiveVideoDurationSec(
+  resolved: ResolvedJobProvider,
+  intent: Pick<GenerationIntent, "durationSec">,
+): number {
+  const model = resolved.def.models.find(
+    (m): m is Extract<ModelDef, { kind: "video" }> =>
+      m.kind === "video" && m.modelName === resolved.modelName,
+  );
+  const durationSec = intent.durationSec ?? model?.durations[0] ?? 5;
+  if (!Number.isFinite(durationSec) || durationSec <= 0) {
+    throw new Error("video_duration_unknown: refusing a zero-usage free video call");
+  }
+  return durationSec;
+}
+
+/**
+ * Official-credit billing around one media dispatch (D-007/D-008): the quote
+ * (max units) is reserved before any provider traffic, success settles from
+ * the actual units, unknown outcomes keep the reservation pending for admin
+ * reconciliation, and only confirmed provider rejections release it. Personal
+ * connections and unlimited admins run uncharged. The request reference is
+ * stable per logical request (task + shot index), so a retried or recovered
+ * dispatch can never pay for the same work twice.
+ */
+async function billedMediaDispatch<T>(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  resolved: ResolvedJobProvider,
+  kind: "image" | "video" | "tts",
+  input: { requestRef: string; maxUnits: number; actualUnits: () => number | null },
+  execute: () => Promise<T>,
+): Promise<T> {
+  return withCreditCharge(
+    db,
+    {
+      projectId: task.projectId,
+      providerId: resolved.def.id,
+      model: resolved.modelName,
+      kind,
+      personal: !!resolved.config.userId,
+      requestId: input.requestRef,
+      maxUnits: input.maxUnits,
+      taskId: task.id,
+      configFingerprint: resolved.config.id,
+    },
+    execute,
+    input.actualUnits,
+  );
+}
+
 async function dispatchVendorVideo(
   resolved: ResolvedJobProvider,
   intent: GenerationIntent,
@@ -2685,7 +2759,7 @@ function materializeIntentForProvider(intent: GenerationIntent): GenerationInten
 type ImageTargetKind = GenerationTargetKind;
 
 /** One worker drives all four image targets — same job, different state rows. */
-async function runImageGeneration(
+export async function runImageGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
   targetKind: ImageTargetKind,
@@ -2750,13 +2824,14 @@ async function runImageGeneration(
     )
       ? onProviderSubmitted
       : undefined;
-    const resultUrl = await dispatchJob(
+    // One image per dispatch — the actual count settles the bill (D-007).
+    const resultUrl = await billedMediaDispatch(
       db,
+      task,
       resolved,
       "image",
-      intent,
-      signal,
-      releaseSchedulingSlot,
+      { requestRef: `image:${task.id}`, maxUnits: 1, actualUnits: () => 1 },
+      () => dispatchJob(db, resolved, "image", intent, signal, releaseSchedulingSlot),
     );
     target.finish(resultUrl);
     recordMediaCandidate(db, {
@@ -3019,7 +3094,7 @@ function storyboardReferenceMaterial(
 
 /* ── video generation ─────────────────────────────────────────────────── */
 
-async function runVideoGeneration(
+export async function runVideoGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
   signal?: AbortSignal,
@@ -3094,12 +3169,16 @@ async function runVideoGeneration(
     for (const shot of pendingShots) {
       if (signal?.aborted) throw new Error("cancelled");
       candidateId = newId("cnd");
+      // Each shot is its own billable request with a stable idempotent
+      // reference — one multi-shot task is never billed as a single charge.
+      const billingRef = `video:${task.id}:shot:${shot.index}`;
       createVideoGenerationCandidate(db, {
         id: candidateId,
         trackId,
         projectId: task.projectId,
         taskId: task.id,
         durationSec: shot.durationSec,
+        billingReference: billingRef,
       });
       const firstFrame = shotFrames[shot.index];
       const nextFrame = shotFrames[shot.index + 1];
@@ -3148,21 +3227,32 @@ async function runVideoGeneration(
         model: modelRef,
       });
       let remoteSubmitted = false;
-      const resultUrl = await dispatchJob(db, resolved, "video", intent, signal, (remoteJobId) => {
-        remoteSubmitted = true;
-        if (!candidateId) throw new Error("video_candidate_missing");
-        markVideoRemoteSubmitted(db, {
-          candidateId,
-          taskId: task.id,
-          providerId: resolved.def.id,
-          model: modelRef,
-          remoteJobId,
-          inputFingerprint,
-        });
-        if (shouldReleaseSchedulingSlotAfterProviderSubmission(resolved.def.id)) {
-          onProviderSubmitted?.(remoteJobId);
-        }
-      });
+      // Billing covers submit + download against the duration actually sent
+      // to the provider (defaulting to the model's declared duration).
+      const durationSec = effectiveVideoDurationSec(resolved, intent);
+      const resultUrl = await billedMediaDispatch(
+        db,
+        task,
+        resolved,
+        "video",
+        { requestRef: billingRef, maxUnits: durationSec, actualUnits: () => durationSec },
+        () =>
+          dispatchJob(db, resolved, "video", intent, signal, (remoteJobId) => {
+            remoteSubmitted = true;
+            if (!candidateId) throw new Error("video_candidate_missing");
+            markVideoRemoteSubmitted(db, {
+              candidateId,
+              taskId: task.id,
+              providerId: resolved.def.id,
+              model: modelRef,
+              remoteJobId,
+              inputFingerprint,
+            });
+            if (shouldReleaseSchedulingSlotAfterProviderSubmission(resolved.def.id)) {
+              onProviderSubmitted?.(remoteJobId);
+            }
+          }),
+      );
       completeVideoCandidate(db, candidateId, { filePath: resultUrl, remoteSubmitted });
       selectedCandidateId = candidateId;
       recordUnitUsage(db, {
@@ -3171,7 +3261,7 @@ async function runVideoGeneration(
         serviceKind: "video",
         providerId: resolved.def.id,
         model: resolved.modelName,
-        units: shot.durationSec,
+        units: durationSec,
       });
     }
     if (shotPlan.length > 1) {
@@ -3393,7 +3483,15 @@ async function runVideoLipsync(
     aspect: envelope.aspect,
     resolution: envelope.resolution,
   });
-  const resultUrl = await dispatchJob(db, resolved, "video", intent, signal, onProviderSubmitted);
+  const durationSec = effectiveVideoDurationSec(resolved, intent);
+  const resultUrl = await billedMediaDispatch(
+    db,
+    task,
+    resolved,
+    "video",
+    { requestRef: `lipsync:${task.id}`, maxUnits: durationSec, actualUnits: () => durationSec },
+    () => dispatchJob(db, resolved, "video", intent, signal, onProviderSubmitted),
+  );
   recordVideoLipsyncCandidate(db, {
     projectId: task.projectId,
     trackId,
@@ -3407,7 +3505,7 @@ async function runVideoLipsync(
     serviceKind: "video",
     providerId: resolved.def.id,
     model: resolved.modelName,
-    units: track.durationSec,
+    units: durationSec,
   });
 }
 
@@ -3889,7 +3987,7 @@ async function runVoiceBinding(db: MarkArtLandDb, task: TaskRow): Promise<void> 
  * voice. The result is stored locally and the storyboard's audio state machine
  * is driven generating → succeeded/failed.
  */
-async function runTtsGeneration(
+export async function runTtsGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
   signal?: AbortSignal,
@@ -3936,12 +4034,29 @@ async function runTtsGeneration(
       },
       providerPolicyFetch,
     );
-    const { bytes, contentType } = await transport.synthesize({
-      text,
-      voiceId,
-      model: resolved.modelName,
-    });
-    if (signal?.aborted) throw new Error("cancelled");
+    // Billed per character of the actually synthesized text; the local store
+    // stays inside the billing boundary so a failed write keeps the
+    // reservation pending instead of charging for lost audio.
+    const { bytes, contentType } = await billedMediaDispatch(
+      db,
+      task,
+      resolved,
+      "tts",
+      {
+        requestRef: `tts:${task.id}:${storyboardId}`,
+        maxUnits: text.length,
+        actualUnits: () => text.length,
+      },
+      async () => {
+        const synthesized = await transport.synthesize({
+          text,
+          voiceId,
+          model: resolved.modelName,
+        });
+        if (signal?.aborted) throw new Error("cancelled");
+        return synthesized;
+      },
+    );
     const filePath = storeBytes(db, bytes, "audio", contentType);
 
     transitionStoryboardAudio(

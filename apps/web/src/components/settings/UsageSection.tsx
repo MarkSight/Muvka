@@ -2,6 +2,7 @@
 
 import { formatCost, formatTokens } from "@/components/agent/AgentChatPanel";
 import { api } from "@/lib/api";
+import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -15,12 +16,14 @@ interface Totals {
   cacheWriteTokens: number;
   totalTokens: number;
   costUsd: number;
+  /** Rows whose USD cost is not estimable — shown as UNKNOWN, never $0. */
+  unknownCosts: number;
 }
 
 interface Summary {
   totals: Totals;
   daily: { day: string; requests: number; totalTokens: number; costUsd: number }[];
-  byService: (Totals & { serviceKind: string; units: number })[];
+  byService: (Totals & { serviceKind: string; unit: string | null; units: number })[];
   byModel: (Totals & { serviceKind: string; providerId: string; model: string })[];
 }
 
@@ -31,6 +34,11 @@ interface Summary {
  */
 export function UsageSection({ projectId }: { projectId: string }) {
   const { t } = useI18n();
+  const me = useQuery({
+    queryKey: ["me"],
+    queryFn: () => api<{ user: { role: string } | null }>("/api/auth/me"),
+  });
+  const isAdmin = me.data?.user?.role === "admin";
   return (
     <div className="space-y-6">
       <h2 className="text-base font-semibold text-white">{t.usage}</h2>
@@ -39,7 +47,11 @@ export function UsageSection({ projectId }: { projectId: string }) {
         url={`/api/usage?projectId=${projectId}&days=90`}
         queryKey={["usage", projectId]}
       />
-      <UsageScope title={t.usageGlobal} url="/api/usage?days=90" queryKey={["usage", "global"]} />
+      <UsageScope
+        title={t.usageGlobal}
+        url={isAdmin ? "/api/usage?scope=system&days=90" : "/api/usage?days=90"}
+        queryKey={["usage", isAdmin ? "system" : "own"]}
+      />
     </div>
   );
 }
@@ -53,7 +65,7 @@ function UsageScope({
   url: string;
   queryKey: (string | undefined)[];
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const query = useQuery({
     queryKey,
     queryFn: () => api<{ summary: Summary }>(url),
@@ -74,6 +86,9 @@ function UsageScope({
     { label: t.cacheHits, value: String(totals.cacheHits) },
     { label: t.tokens, value: formatTokens(totals.totalTokens) },
     { label: t.estCost, value: formatCost(totals.costUsd) },
+    ...(totals.unknownCosts > 0
+      ? [{ label: commerceText(locale, "stateUnknown"), value: String(totals.unknownCosts) }]
+      : []),
   ];
 
   return (
@@ -193,18 +208,33 @@ function ServiceRows({
   models,
 }: {
   label: string;
-  service: Totals & { serviceKind: string; units: number };
+  service: Totals & { serviceKind: string; unit: string | null; units: number };
   models: (Totals & { providerId: string; model: string })[];
 }) {
+  const { locale } = useI18n();
   return (
     <>
       <tr className="bg-surface/30">
-        <td className="px-3 py-1.5 font-medium text-zinc-200">{label}</td>
+        <td className="px-3 py-1.5 font-medium text-zinc-200">
+          {label}
+          {service.units > 0 && (
+            <span className="ml-1 text-[10px] text-zinc-500">
+              {service.units} {service.unit ?? ""}
+            </span>
+          )}
+        </td>
         <td className="px-3 py-1.5 text-zinc-400">{service.requests}</td>
         <td className="px-3 py-1.5 text-zinc-400">{formatTokens(service.promptTokens)}</td>
         <td className="px-3 py-1.5 text-zinc-400">{formatTokens(service.completionTokens)}</td>
         <td className="px-3 py-1.5 text-zinc-400">{formatTokens(service.cacheReadTokens)}</td>
-        <td className="px-3 py-1.5 text-zinc-300">{formatCost(service.costUsd)}</td>
+        <td className="px-3 py-1.5 text-zinc-300">
+          {formatCost(service.costUsd)}
+          {service.unknownCosts > 0 && (
+            <span className="ml-1 text-[10px] text-amber-400">
+              +{service.unknownCosts} {commerceText(locale, "stateUnknown")}
+            </span>
+          )}
+        </td>
       </tr>
       {models.map((m) => (
         <tr key={`${m.providerId}/${m.model}`}>

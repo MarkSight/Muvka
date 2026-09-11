@@ -2,9 +2,9 @@ import { requireSystemAdmin } from "@/lib/server/adminGuard";
 import { serverContext } from "@/lib/server/context";
 import { providerPolicyFetch } from "@/lib/server/outboundPolicy";
 import { configRowForScope } from "@/lib/server/providerConfigResolution";
-import { hydrateProviderConfig } from "@/lib/server/secrets";
+import { hydrateProviderConfig, providerInputValuesFingerprint } from "@/lib/server/secrets";
 import { providerConfigs } from "@markartland/db";
-import { BUILTIN_PROVIDERS, checkConnection } from "@markartland/providers";
+import { BUILTIN_PROVIDERS, checkConnection, storedTestOkForState } from "@markartland/providers";
 import { now } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
@@ -22,14 +22,20 @@ export async function POST(_req: Request, ctx: { params: Promise<{ providerId: s
   const config = configRowForScope(db, providerId, null);
   if (!config) return NextResponse.json({ error: "not_configured" }, { status: 400 });
 
+  // The probe runs against this saved snapshot; if the values change while it
+  // is in flight the verdict below is stale and must not be persisted.
+  const testedFingerprint = providerInputValuesFingerprint(config.inputValues);
   const status = await checkConnection(
     def,
     { ...hydrateProviderConfig(config), lastTestAt: null, lastTestOk: null },
     providerPolicyFetch,
   );
-  db.update(providerConfigs)
-    .set({ lastTestAt: now(), lastTestOk: status.state === "connected" })
-    .where(eq(providerConfigs.id, config.id))
-    .run();
+  const current = configRowForScope(db, providerId, null);
+  if (current && providerInputValuesFingerprint(current.inputValues) === testedFingerprint) {
+    db.update(providerConfigs)
+      .set({ lastTestAt: now(), lastTestOk: storedTestOkForState(status.state) })
+      .where(eq(providerConfigs.id, current.id))
+      .run();
+  }
   return NextResponse.json({ status });
 }

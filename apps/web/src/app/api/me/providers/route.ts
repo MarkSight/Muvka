@@ -1,6 +1,6 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
-import { maskedProviderInputValues } from "@/lib/server/secrets";
+import { maskedProviderInputValues, providerSetKeys } from "@/lib/server/secrets";
 import { eq, providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { NextResponse } from "next/server";
@@ -14,10 +14,13 @@ export async function GET() {
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const { db } = serverContext();
   const configs = db.select().from(providerConfigs).where(eq(providerConfigs.userId, userId)).all();
-  const safeConfigs = configs.map((c) => ({
-    ...c,
-    inputValues: maskedProviderInputValues(c),
-    setKeys: Object.keys(c.inputValues),
-  }));
+  const safeConfigs = configs.map((c) => {
+    const def = BUILTIN_PROVIDERS.find((p) => p.id === c.providerId);
+    return {
+      ...c,
+      inputValues: maskedProviderInputValues(c, def),
+      setKeys: providerSetKeys(c, def),
+    };
+  });
   return NextResponse.json({ providers: BUILTIN_PROVIDERS, configs: safeConfigs });
 }
