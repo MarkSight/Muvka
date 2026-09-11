@@ -49,10 +49,10 @@ export function AssetTagPanel({
 
   if (mode === "edit" && tags.length === 0) {
     return (
-      <div className="flex items-center gap-2 text-xs text-zinc-500">
-        <span>{t.noTags}</span>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
+        <span className="shrink-0 whitespace-nowrap">{t.noTags}</span>
         <input
-          className="input h-6 min-w-24 px-2 py-0.5 text-xs"
+          className="input h-6 w-20 min-w-0 px-1.5 py-0.5 text-xs transition-all focus:w-28"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -67,7 +67,7 @@ export function AssetTagPanel({
         />
         <button
           type="button"
-          className="btn-ghost h-6 px-2 text-xs"
+          className="btn-ghost h-6 shrink-0 px-1.5 text-xs"
           disabled={!draft.trim()}
           onClick={submitDraft}
         >
@@ -111,7 +111,7 @@ export function AssetTagPanel({
       {mode === "edit" && onAdd && (
         <>
           <input
-            className="input h-6 min-w-24 px-2 py-0.5 text-xs"
+            className="input h-6 w-20 min-w-0 px-1.5 py-0.5 text-xs transition-all focus:w-28"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -126,7 +126,7 @@ export function AssetTagPanel({
           />
           <button
             type="button"
-            className="btn-ghost h-6 px-2 text-xs"
+            className="btn-ghost h-6 shrink-0 px-1.5 text-xs"
             disabled={!draft.trim()}
             onClick={submitDraft}
           >
