@@ -17,15 +17,23 @@ export { formatTokens, formatCost } from "./AgentConversation";
  */
 export function AgentChatPanel({ projectId }: { projectId: string }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const context = useAgentSurfaceContext();
 
   useEffect(() => {
-    setOpen(localStorage.getItem("agentPanelOpen") !== "0");
+    try {
+      setOpen(localStorage.getItem("agentPanelOpen") === "1");
+    } catch {
+      setOpen(false);
+    }
   }, []);
   const toggle = (next: boolean) => {
     setOpen(next);
-    localStorage.setItem("agentPanelOpen", next ? "1" : "0");
+    try {
+      localStorage.setItem("agentPanelOpen", next ? "1" : "0");
+    } catch {
+      /* Session-only preference when storage is unavailable. */
+    }
   };
 
   if (!open) {
@@ -43,7 +51,7 @@ export function AgentChatPanel({ projectId }: { projectId: string }) {
   }
 
   return (
-    <aside className="flex h-screen w-[380px] shrink-0 flex-col border-l border-edge bg-panel">
+    <aside className="fixed inset-y-0 right-0 z-30 flex h-dvh w-[min(380px,100vw)] shrink-0 xl:static flex-col border-l border-edge bg-panel">
       <header className="flex items-center justify-between border-b border-edge px-3 py-2">
         <span className="text-sm font-semibold text-white">{t.agentPanel}</span>
         <button

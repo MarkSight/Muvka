@@ -29,7 +29,18 @@ export function WorkflowTodoPanel({
     queryFn: () => api<WorkflowTodoResult>(`/api/projects/${projectId}/workflow/todo`),
     staleTime: 15_000,
   });
-  const kinds = todo.data?.kinds ?? [];
+  const priority: WorkflowTodoKind[] = [
+    "storyboard_generation_failed",
+    "video_track_generation_failed",
+    "chapter_events_missing",
+    "script_episodes_missing",
+    "script_episode_storyboards_missing",
+    "storyboard_image_missing",
+    "video_track_candidate_missing",
+  ];
+  const kinds = [...(todo.data?.kinds ?? [])].sort(
+    (a, b) => priority.indexOf(a.kind) - priority.indexOf(b.kind),
+  );
   const hasItems = kinds.some((item) => item.count > 0);
   const label = (key: string) => (t as Record<string, string>)[key] ?? key;
 
@@ -46,6 +57,7 @@ export function WorkflowTodoPanel({
           </button>
         )}
       </div>
+      <p className="text-xs text-zinc-500">{t.uiTodoPriority}</p>
       {todo.isLoading ? (
         <div className="flex items-center justify-center py-8 text-zinc-500">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -85,9 +97,10 @@ export function WorkflowTodoPanel({
                     key={sample.id}
                     type="button"
                     className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-                    onClick={() =>
-                      router.push(sample.route.replace("/p/:projectId/", `/p/${projectId}/`))
-                    }
+                    onClick={() => {
+                      router.push(sample.route.replace("/p/:projectId/", `/p/${projectId}/`));
+                      onClose?.();
+                    }}
                   >
                     <span className="truncate">{sample.label ?? sample.id}</span>
                     <ArrowRight className="h-3 w-3 shrink-0" />

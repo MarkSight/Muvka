@@ -36,7 +36,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     return NextResponse.json({ error: "model_not_configured", kind: "image" }, { status: 409 });
   }
   const rows = db
-    .select({ id: storyboards.id, sceneNo: storyboards.sceneNo, order: storyboards.order })
+    .select({
+      id: storyboards.id,
+      sceneNo: storyboards.sceneNo,
+      order: storyboards.order,
+      scriptEpisodeId: storyboards.scriptEpisodeId,
+    })
     .from(storyboards)
     .where(
       and(eq(storyboards.projectId, projectId), inArray(storyboards.id, parsed.data.storyboardIds)),
@@ -52,7 +57,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       relatedObject: { kind: "storyboard", id: row.id },
       model,
       description: `Generate storyboard image: ${row.sceneNo}-${row.order + 1}`,
-      payload: { promptMode: parsed.data.promptMode },
+      payload: {
+        promptMode: parsed.data.promptMode,
+        scriptEpisodeId: row.scriptEpisodeId,
+        desc: { key: "storyboard_image", params: { scene: row.sceneNo, shot: row.order + 1 } },
+      },
     });
     if (!result.reused) {
       transitionStoryboardGeneration(

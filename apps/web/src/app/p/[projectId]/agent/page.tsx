@@ -1,6 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ConfirmDialog";
+import { formatRecordTime } from "@/components/TaskMetadata";
 import { AgentConversation, type AgentConversationApi } from "@/components/agent/AgentConversation";
 import { useAgentConversations } from "@/components/agent/useAgentConversations";
 import { api } from "@/lib/api";
@@ -57,7 +58,7 @@ function ConsoleRail({
   chat: AgentConversationApi | null;
   agentConversations: ReturnType<typeof useAgentConversations>;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { confirm, dialog } = useConfirm();
   const project = useQuery({
     queryKey: ["project", projectId],
@@ -121,6 +122,13 @@ function ConsoleRail({
                   onClick={() => selectSession(conversation.id)}
                 >
                   <span className="block truncate">{conversation.title}</span>
+                  <span className="block text-[10px] text-zinc-500">
+                    {formatRecordTime(
+                      conversation.lastMessageAt || conversation.updatedAt,
+                      locale,
+                      t.uiNotRecorded,
+                    )}
+                  </span>
                 </button>
                 <button
                   type="button"

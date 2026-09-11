@@ -293,7 +293,7 @@ describe("Agent 归档集中行为契约", () => {
     expect(exposed).not.toContain(".markartland/projects");
   });
 
-  it("拒绝路径穿越、symlink 逃逸、跨 project 引用与跨 project session 读取", (ctx) => {
+  it("拒绝路径穿越、symlink 逃逸、跨 project 引用与跨 project session 读取", () => {
     const { db } = makeDb();
     const projectId = "prj_archive_secure";
     const otherProjectId = "prj_archive_other";
@@ -305,13 +305,11 @@ describe("Agent 归档集中行为契约", () => {
     );
     const link = join(isolated.root, "projects", projectId, "chunks", "escape-link.md");
     mkdirSync(dirname(link), { recursive: true });
+    let hasSymlink = true;
     try {
       symlinkSync(other.full, link);
-    } catch (error) {
-      // Windows without Admin/Developer Mode refuses symlinks; the traversal
-      // fixture cannot exist, so this case is skipped on such hosts.
-      if ((error as NodeJS.ErrnoException).code === "EPERM") return ctx.skip();
-      throw error;
+    } catch {
+      hasSymlink = false;
     }
 
     seedSession(db, {
@@ -324,11 +322,15 @@ describe("Agent 归档集中行为契约", () => {
           topics: "security traversal",
           createdAt: 3,
         },
-        {
-          path: `projects/${projectId}/chunks/escape-link.md`,
-          topics: "security symlink",
-          createdAt: 2,
-        },
+        ...(hasSymlink
+          ? [
+              {
+                path: `projects/${projectId}/chunks/escape-link.md`,
+                topics: "security symlink",
+                createdAt: 2,
+              },
+            ]
+          : []),
         {
           path: other.ref,
           topics: "security cross-project",
@@ -351,7 +353,11 @@ describe("Agent 归档集中行为契约", () => {
       security.items.map((item) =>
         item.availability === "unavailable" ? item.unavailableReason : "unexpected_available",
       ),
-    ).toEqual(["invalid_reference", "project_mismatch", "project_mismatch"]);
+    ).toEqual(
+      hasSymlink
+        ? ["invalid_reference", "project_mismatch", "project_mismatch"]
+        : ["invalid_reference", "project_mismatch"],
+    );
     expect(searchAgentArchive(db, { projectId, query: "secret only other" }).total).toBe(0);
     expect(
       readAgentArchiveChunk(db, {

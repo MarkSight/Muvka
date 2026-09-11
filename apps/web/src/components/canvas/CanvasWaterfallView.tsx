@@ -1,7 +1,7 @@
 "use client";
 
 import { useI18n } from "@/lib/i18n/provider";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CanvasCard,
   type CanvasCardButtonState,
@@ -101,6 +101,16 @@ export function CanvasWaterfallView({
   const pendingBatchRef = useRef<Record<string, number>>({});
   const frameRef = useRef(0);
 
+  // Measure synchronously on mount so the first layout never sees width=0,
+  // which would collapse to a single column (D-021 column budget).
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setContainerWidth(el.clientWidth);
+    setViewportHeight(el.clientHeight);
+  }, []);
+
+  // ResizeObserver handles subsequent container-size changes (resize, zoom, etc.)
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;

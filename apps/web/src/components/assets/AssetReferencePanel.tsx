@@ -25,11 +25,13 @@ export interface AssetReferenceItem {
   videoTrackId: string | null;
   targetProjectId: string | null;
   order: number;
+  name?: string | null;
 }
 
 export interface EpisodeReferenceGroup {
   scriptEpisodeId: string | null;
   episodeNumber: number | null;
+  episodeName?: string | null;
   items: AssetReferenceItem[];
 }
 
@@ -142,16 +144,12 @@ export function AssetReferencePanel({
           ) : (
             (query.data?.byEpisode ?? []).map((group) => (
               <div key={group.scriptEpisodeId ?? "__none__"} className="space-y-1.5">
-                <div className="flex items-center gap-2 text-xs text-zinc-500">
-                  <span className="font-medium text-zinc-400">
+                <div className="flex items-center gap-2 text-xs text-zinc-400">
+                  <span className="font-medium text-white">
                     {t.assetRefSourceEpisode}
                     {group.episodeNumber != null ? ` ${group.episodeNumber}` : ""}
+                    {group.episodeName ? ` · ${group.episodeName}` : ""}
                   </span>
-                  {group.scriptEpisodeId && (
-                    <span className="font-mono text-[10px] text-zinc-600">
-                      {group.scriptEpisodeId}
-                    </span>
-                  )}
                 </div>
                 {group.items.map((item) => (
                   <ReferenceRow
@@ -207,13 +205,26 @@ function ReferenceRow({
   const { t } = useI18n();
   const sourceLabel = sourceLabels(item.source, t);
   const statusLabel = statusLabels(item.status, t);
+  const displayName =
+    item.name ??
+    (item.source === "episode"
+      ? item.episodeNumber != null
+        ? `${t.assetRefSourceEpisode} ${item.episodeNumber}`
+        : t.assetRefSourceEpisode
+      : item.source === "storyboard"
+        ? item.order != null
+          ? `镜 ${item.order}`
+          : t.assetRefSourceStoryboard
+        : item.order != null
+          ? `轨道 ${item.order}`
+          : t.assetRefSourceTrack);
 
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-md border border-edge bg-zinc-950/20 p-2 text-xs">
       <span className="chip bg-zinc-800 text-zinc-400">{sourceLabel}</span>
       <span className={`chip ${statusChips[item.status]}`}>{statusLabel}</span>
-      <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-zinc-500">
-        {item.storyboardId ?? item.videoTrackId ?? item.scriptEpisodeId ?? item.joinId}
+      <span className="min-w-0 flex-1 truncate font-medium text-zinc-300" title={displayName}>
+        {displayName}
       </span>
       {item.status === "active" || item.status === "unlinked_episode" ? (
         <button type="button" className="btn-ghost px-2 py-1 text-[11px]" onClick={onJump}>

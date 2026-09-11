@@ -13,6 +13,7 @@ const workspaceTabs = read("../components/WorkspaceTabs.tsx");
 const episodeWorkspaceEditor = read("../components/EpisodeWorkspaceEditor.tsx");
 const episodeScriptsPanel = read("../components/EpisodeScriptsPanel.tsx");
 const productionPage = read("./p/[projectId]/production/page.tsx");
+const lightbox = read("../components/MediaLightbox.tsx");
 const assetsPage = read("./p/[projectId]/assets/page.tsx");
 const assetCardProcessing = read("../components/AssetCardProcessing.tsx");
 const canvas = read("../components/canvas/InfiniteCanvas.tsx");
@@ -118,7 +119,8 @@ describe("script and production generated results", () => {
     // The storyboard shots now render as a structured table rather than a
     // result-surface panel; the track cards and the lightbox keep the role marks.
     expect(productionPage).toContain("panel result-surface result-structured flex gap-3 p-3");
-    expect(productionPage).toContain("panel result-surface result-structured relative z-10");
+    expect(productionPage).toContain("<SharedMediaLightbox");
+    expect(lightbox).toContain("panel result-surface result-structured");
   });
 
   it("preserves progressive loading and neutral controls", () => {
@@ -134,7 +136,8 @@ describe("asset and canvas generated results", () => {
       "panel result-surface result-structured flex min-w-0 items-stretch",
     );
     expect(assetCardProcessing).toContain('className="result-content text-xs"');
-    expect(assetsPage).toContain("panel result-surface result-structured relative z-10");
+    expect(assetsPage).toContain("<SharedMediaLightbox");
+    expect(lightbox).toContain("panel result-surface result-structured");
   });
 
   it("marks generated canvas nodes and final inline answers", () => {

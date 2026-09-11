@@ -3,13 +3,18 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const source = readFileSync(join(__dirname, "layout.tsx"), "utf8");
+const support = readFileSync(
+  join(__dirname, "../../../components/workflow/WorkspaceSupport.tsx"),
+  "utf8",
+);
 const tasksPage = readFileSync(join(__dirname, "tasks", "page.tsx"), "utf8");
 
 describe("project queue integration wiring", () => {
   it("keeps the existing change subscriber and adds one queue widget", () => {
     expect(source).toContain("<ProjectChangeSubscriber projectId={params.projectId} />");
-    expect(source).toContain("<GlobalQueueWidget projectId={params.projectId} />");
-    expect(source).toContain("<ResumeRecapBanner projectId={params.projectId} />");
+    expect(source).toContain("<WorkspaceSupport");
+    expect(support).toContain("<GlobalQueueWidget projectId={projectId} embedded />");
+    expect(support).toContain("<ResumeRecapBanner projectId={projectId} />");
     expect(source).toContain("useTaskNotifications(params.projectId)");
     expect(source).toContain("useDocumentBadge(params.projectId)");
   });

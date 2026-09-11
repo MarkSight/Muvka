@@ -1,5 +1,6 @@
 "use client";
 
+import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
 import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
@@ -89,6 +90,7 @@ export function SettingsModal({
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
+  const dialogRef = useModalDialog(open);
   const [section, setSection] = useState<Section>(projectId ? "project" : "connections");
   const me = useQuery({
     queryKey: ["me"],
@@ -134,6 +136,7 @@ export function SettingsModal({
         aria-label={t.close}
       />
       <dialog
+        ref={dialogRef}
         open
         className="panel relative z-10 flex h-[80vh] w-[860px] max-w-[95vw] overflow-hidden"
         aria-label={t.settings}

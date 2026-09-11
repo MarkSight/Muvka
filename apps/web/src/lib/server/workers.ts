@@ -44,6 +44,7 @@ import {
   isVendorVideoTransport,
   matchVoice,
   project,
+  providerBaseUrl,
   runAsyncJobTransport,
   runVendorVideoJob,
   specializeDefForModel,
@@ -2370,6 +2371,14 @@ interface ResolvedJobProvider {
   workflowFileId?: string;
 }
 
+/** `resolved.def` is already specialized for `modelName`, but its `models`
+ * array is untouched by specialization — this pulls back out the specific
+ * model def, so per-model endpoint overrides (e.g. ref2va's dedicated
+ * ComfyUI instance) can be honored when resolving the job's base URL. */
+function resolvedModel(resolved: ResolvedJobProvider) {
+  return resolved.def.models.find((candidate) => candidate.modelName === resolved.modelName);
+}
+
 /**
  * Parse a stored model reference into its parts. Handles the three forms the
  * UI can produce:
@@ -2708,13 +2717,13 @@ async function dispatchJob(
   if (isVendorVideoTransport(resolved.def.transport)) {
     const url = await dispatchVendorVideo(resolved, providerIntent, signal, onProviderSubmitted);
     return storeRemoteAsset(db, url, "videos", signal, [
-      new URL(resolved.config.inputValues.baseUrl || resolved.def.endpoints.baseUrl).origin,
+      new URL(providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved))).origin,
     ]);
   }
   const remoteUrl =
     resolved.def.transport === "comfyui"
       ? await runComfyJob(
-          resolved.config.inputValues.baseUrl || resolved.def.endpoints.baseUrl,
+          providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved)),
           resolveComfyWorkflow(db, kind, resolved.workflowFileId).json,
           providerIntent,
           signal,
@@ -2742,7 +2751,7 @@ async function dispatchJob(
   // Pull the result off the remote server into local object storage so previews
   // never depend on the provider staying up. Already-local paths pass through.
   return storeRemoteAsset(db, remoteUrl, kind === "video" ? "videos" : "images", signal, [
-    new URL(resolved.config.inputValues.baseUrl || resolved.def.endpoints.baseUrl).origin,
+    new URL(providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved))).origin,
   ]);
 }
 

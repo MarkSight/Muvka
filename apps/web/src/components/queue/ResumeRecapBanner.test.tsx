@@ -59,8 +59,12 @@ describe("ResumeRecapBanner", () => {
   });
 
   it("maps only known related object kinds to existing pages", () => {
-    expect(resolveTaskHref("p/1", { kind: "asset", id: "a" })).toBe("/p/p%2F1/assets");
-    expect(resolveTaskHref("p/1", { kind: "video_track", id: "t" })).toBe("/p/p%2F1/production");
+    expect(resolveTaskHref("p/1", { kind: "asset", id: "a" })).toBe(
+      "/p/p%2F1/assets?objectKind=asset&objectId=a",
+    );
+    expect(resolveTaskHref("p/1", { kind: "video_track", id: "t" })).toBe(
+      "/p/p%2F1/production?objectKind=video_track&objectId=t&focus=videoTrack%3At",
+    );
     expect(resolveTaskHref("p/1", { kind: "unknown", id: "x" })).toBe("/p/p%2F1/tasks");
     expect(resolveTaskHref("p/1", null)).toBe("/p/p%2F1/tasks");
   });
@@ -74,6 +78,8 @@ describe("ResumeRecapBanner", () => {
           scriptEpisodeId: "episode-3",
         },
       ),
-    ).toBe("/p/p%2F1/production?scriptEpisodeId=episode-3&focus=videoTrack%3Atrack-3");
+    ).toBe(
+      "/p/p%2F1/production?objectKind=video_track&objectId=track-3&scriptEpisodeId=episode-3&focus=videoTrack%3Atrack-3",
+    );
   });
 });

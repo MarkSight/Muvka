@@ -1,8 +1,10 @@
 "use client";
 
 import { StateChip } from "@/components/StateChip";
+import { TaskFailureDetails, TaskMetadata } from "@/components/TaskMetadata";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { taskDescription } from "@/lib/client/taskDescription";
+import { taskNavigationPath } from "@/lib/client/taskNavigation";
 import type { TaskRow } from "@/lib/client/taskQueueStore";
 import { taskStreamKey } from "@/lib/client/taskStreamKey";
 import { useI18n } from "@/lib/i18n/provider";
@@ -33,24 +35,10 @@ export interface QueueTaskCardProps {
   pendingAction?: QueueTaskAction;
 }
 
-const ROUTE_BY_RELATED_KIND: Readonly<Record<string, string>> = {
-  asset: "assets",
-  derived_asset: "assets",
-  storyboard: "production",
-  storyboard_image: "production",
-  video_track: "production",
-  novel: "novel",
-  chapter: "novel",
-  script_episode: "script",
-};
-
 export function getTaskNavigationPath(
-  task: Pick<QueueTask, "projectId" | "relatedObject">,
+  task: Pick<QueueTask, "projectId" | "relatedObject" | "payload">,
 ): string | null {
-  const kind = task.relatedObject?.kind;
-  const route = kind ? ROUTE_BY_RELATED_KIND[kind] : undefined;
-  if (!route) return null;
-  return `/p/${encodeURIComponent(task.projectId)}/${route}`;
+  return taskNavigationPath(task.projectId, task.relatedObject, task.payload);
 }
 
 export function formatTaskDuration(
@@ -143,15 +131,14 @@ export function QueueTaskCard({
             {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
           </span>
           <StateChip state={task.state} error={task.failureReason} showSpinner />
+          {duration !== null && <span className="ml-auto text-xs text-zinc-500">{duration}</span>}
         </div>
         <p className="line-clamp-2 text-sm text-zinc-200">{taskDescription(t, task)}</p>
-        {task.failureReason && (
-          <p className="line-clamp-2 text-xs text-red-400">{task.failureReason}</p>
-        )}
+        {task.failureReason && <TaskFailureDetails reason={task.failureReason} />}
         {stream && isStreaming(stream) && stream.text.length > 0 && (
           <StreamingTail text={stream.text} />
         )}
-        {duration !== null && <p className="text-xs text-zinc-500">{duration}</p>}
+        <TaskMetadata task={task} />
       </div>
 
       <div className="flex shrink-0 flex-wrap content-start justify-end gap-1">

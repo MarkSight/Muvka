@@ -15,6 +15,7 @@ import {
   inputContractFromModel,
   isVendorVideoTransport,
   project,
+  providerBaseUrl,
   runAsyncJobTransport,
   runVendorVideoJob,
   specializeDefForModel,
@@ -338,7 +339,7 @@ async function submitFrozenGeneration(
         { fetchImpl: providerPolicyFetch },
       );
       storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [
-        new URL(provider.config.inputValues.baseUrl || provider.def.endpoints.baseUrl).origin,
+        new URL(providerBaseUrl(provider.def, provider.config, provider.model)).origin,
       ]);
     } else if (provider.def.transport === "comfyui") {
       const workflow = db
@@ -349,7 +350,7 @@ async function submitFrozenGeneration(
         .get();
       if (!workflow) return fail("no ComfyUI video workflow is registered");
       const remote = await runComfyJob(
-        provider.config.inputValues.baseUrl || provider.def.endpoints.baseUrl,
+        providerBaseUrl(provider.def, provider.config, provider.model),
         workflow.json,
         intent,
         undefined,
@@ -378,7 +379,7 @@ async function submitFrozenGeneration(
         ...projected.payload,
       });
       storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [
-        new URL(provider.config.inputValues.baseUrl || provider.def.endpoints.baseUrl).origin,
+        new URL(providerBaseUrl(provider.def, provider.config, model)).origin,
       ]);
     } else {
       return fail("selected provider transport cannot execute production video generation", {

@@ -1,5 +1,7 @@
 "use client";
 
+import { MediaLightbox as SharedMediaLightbox } from "@/components/MediaLightbox";
+
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
 import { AssetDerivedRows, type DerivedAssetPreviewItem } from "@/components/AssetDerivedRows";
 import { AssetMentionText } from "@/components/AssetMentionText";
@@ -36,6 +38,7 @@ import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionH
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
 import { TrackModeSelector } from "@/components/workflow/TrackModeSelector";
+import { WorkspaceAuxiliary } from "@/components/workflow/WorkspaceSupport";
 import { useBatchedExpand } from "@/components/workflow/useBatchedExpand";
 import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
@@ -386,7 +389,9 @@ function ProductionPageBody() {
             ))}
           </div>
 
-          <ContinuityPanel projectId={projectId} episodeId={episodeId} />
+          <WorkspaceAuxiliary>
+            <ContinuityPanel key={episodeId} projectId={projectId} episodeId={episodeId} />
+          </WorkspaceAuxiliary>
 
           {active === "shooting_plan" && (
             <EpisodeWorkspaceEditor
@@ -420,36 +425,39 @@ function ProductionPageBody() {
           )}
           {active === "channel_variants" && <ChannelVariantMatrix projectId={projectId} />}
           {active === "delivery" && <DeliveryChecklist projectId={projectId} />}
-          <EpisodeRevisionHistory
-            projectId={projectId}
-            episodeId={episodeId}
-            labels={{
-              title: t.episodeRevisionHistory,
-              retention: (limit) => t.episodeRevisionRetention.replace("{limit}", String(limit)),
-              savePointName: t.episodeRevisionSavePointName,
-              createSavePoint: t.episodeRevisionCreateSavePoint,
-              loading: t.loading,
-              loadFailed: t.episodeRevisionLoadFailed,
-              automaticSnapshot: (version) =>
-                t.episodeRevisionAutomaticSnapshot.replace("{version}", String(version)),
-              restore: t.restore,
-              diffSummary: (changed, opaque) =>
-                t.episodeRevisionDiffSummary
-                  .replace("{changed}", String(changed))
-                  .replace("{opaque}", String(opaque)),
-              restoreFailed: t.episodeRevisionRestoreFailed,
-              nextPage: t.nextPage,
-              previousPage: t.previousPage,
-            }}
-            onConfirmRestore={() =>
-              confirm({
-                title: t.episodeRevisionRestoreTitle,
-                message: t.episodeRevisionRestoreConfirm,
-                confirmLabel: t.restore,
-                destructive: true,
-              })
-            }
-          />
+          <WorkspaceAuxiliary panel="context">
+            <EpisodeRevisionHistory
+              key={episodeId}
+              projectId={projectId}
+              episodeId={episodeId}
+              labels={{
+                title: t.episodeRevisionHistory,
+                retention: (limit) => t.episodeRevisionRetention.replace("{limit}", String(limit)),
+                savePointName: t.episodeRevisionSavePointName,
+                createSavePoint: t.episodeRevisionCreateSavePoint,
+                loading: t.loading,
+                loadFailed: t.episodeRevisionLoadFailed,
+                automaticSnapshot: (version) =>
+                  t.episodeRevisionAutomaticSnapshot.replace("{version}", String(version)),
+                restore: t.restore,
+                diffSummary: (changed, opaque) =>
+                  t.episodeRevisionDiffSummary
+                    .replace("{changed}", String(changed))
+                    .replace("{opaque}", String(opaque)),
+                restoreFailed: t.episodeRevisionRestoreFailed,
+                nextPage: t.nextPage,
+                previousPage: t.previousPage,
+              }}
+              onConfirmRestore={() =>
+                confirm({
+                  title: t.episodeRevisionRestoreTitle,
+                  message: t.episodeRevisionRestoreConfirm,
+                  confirmLabel: t.restore,
+                  destructive: true,
+                })
+              }
+            />
+          </WorkspaceAuxiliary>
           {revisionConfirmDialog}
         </>
       )}
@@ -488,6 +496,11 @@ function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   if (asset.type === "clip") return { kind: "video", src: asset.filePath };
   if (asset.type === "audio") return { kind: "audio", src: asset.filePath };
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
+}
+
+function parseAspectRatio(ratio: string): string {
+  const [w, h] = ratio.split(":").map(Number);
+  return w && h && w > 0 && h > 0 ? `${w} / ${h}` : "16 / 9";
 }
 
 function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
@@ -764,7 +777,7 @@ function EpisodeAssetsPanel({
                 {media.kind !== "audio" && (
                   <div
                     className="asset-preview-rail w-[42%] shrink-0 self-start overflow-hidden"
-                    style={{ aspectRatio: "16 / 9" }}
+                    style={{ aspectRatio: parseAspectRatio(assetRatio) }}
                   >
                     <MediaPreview
                       projectId={projectId}
@@ -2522,59 +2535,17 @@ function MediaLightbox({
   ratio,
   item,
   onClose,
-}: {
-  projectId: string;
-  ratio: string;
-  item: PreviewItem;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const itemRatio = item.ratio ?? ratio;
-  const previewSrc = item.kind === "image" ? resolveMediaSrc(projectId, item.src) : null;
+}: { projectId: string; ratio: string; item: PreviewItem; onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
-      <button
-        type="button"
-        className="absolute inset-0 h-full w-full bg-black/70"
-        onClick={onClose}
-        aria-label={t.close}
-      />
-      <div className="panel result-surface result-structured relative z-10 flex max-h-[90vh] w-auto max-w-3xl flex-col gap-3 p-4">
-        <button
-          type="button"
-          className="absolute right-3 top-3 text-zinc-400 hover:text-white"
-          onClick={onClose}
-          aria-label={t.close}
-        >
-          <X size={16} />
-        </button>
-        {item.title && <h3 className="truncate pr-6 font-medium text-white">{item.title}</h3>}
-        {previewSrc ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={previewSrc}
-            alt={item.title ?? t.previewLabel}
-            className="max-h-[72vh] max-w-[82vw] rounded-md border border-edge object-contain"
-          />
-        ) : (
-          <MediaPreview
-            projectId={projectId}
-            src={item.src}
-            kind={item.kind}
-            ratio={itemRatio}
-            state="succeeded"
-            fit="contain"
-            className="max-h-[65vh] max-w-[60vw]"
-          />
-        )}
-        {item.prompt && (
-          <p className="max-w-2xl whitespace-pre-wrap font-mono text-xs text-zinc-400">
-            <span className="font-sans text-zinc-300">{t.assetPromptLabel}</span>
-            {item.prompt}
-          </p>
-        )}
-      </div>
-    </div>
+    <SharedMediaLightbox
+      projectId={projectId}
+      src={item.src}
+      kind={item.kind}
+      ratio={item.ratio ?? ratio}
+      title={item.title}
+      prompt={item.prompt}
+      onClose={onClose}
+    />
   );
 }
 

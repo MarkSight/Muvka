@@ -7,6 +7,11 @@ import { useMemo } from "react";
 import { partitionCandidates, shouldRenderCandidateStrip } from "./mediaCandidateStripModel";
 
 export interface MediaCandidate {
+  prompt?: string | null;
+  model?: string | null;
+  remoteModel?: string | null;
+  remoteProviderId?: string | null;
+  generationSnapshotRef?: string | null;
   id: string;
   targetKind?: string;
   targetId?: string;

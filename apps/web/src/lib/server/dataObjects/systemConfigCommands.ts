@@ -64,11 +64,13 @@ export function upsertProviderConfig(
       : undefined;
     if (inputValues !== undefined) assertRequiredInputs(def, inputValues, patch.clearKeys);
     // A credential change voids the stored connection-test verdict — the old
-    // result must not keep validating the new values.
+    // result must not keep validating the new values. An enable toggle does
+    // the same: the verdict predates a state change the user just made.
     const credentialsChanged =
-      inputValues !== undefined &&
-      providerInputValuesFingerprint(hydrateProviderConfig({ inputValues }).inputValues) !==
-        beforeFingerprint;
+      (inputValues !== undefined &&
+        providerInputValuesFingerprint(hydrateProviderConfig({ inputValues }).inputValues) !==
+          beforeFingerprint) ||
+      patch.enabled !== undefined;
     db.update(providerConfigs)
       .set({
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),

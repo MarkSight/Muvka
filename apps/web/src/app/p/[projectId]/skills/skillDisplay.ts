@@ -162,3 +162,201 @@ export function skillExecutionLabel(execution: string, locale: Locale): string {
   if (locale === "ja") return execution === "subagent" ? "サブエージェント" : "コンテキスト注入";
   return execution;
 }
+
+/** Built-in package identifiers stay stable; only their display names change. */
+const PACKAGE_LABELS: Record<string, Record<Locale, string>> = {
+  "art-skills": { en: "Visual styles", zh: "美术风格", ja: "美術スタイル" },
+  "creative-techniques": { en: "Creative techniques", zh: "创作技法", ja: "創作技法" },
+  "engine-conventions": { en: "Engine conventions", zh: "引擎规范", ja: "エンジン規約" },
+  execution: { en: "Execution", zh: "执行能力", ja: "実行機能" },
+  "media-knowledge": { en: "Media knowledge", zh: "媒体知识", ja: "メディア知識" },
+  "novel-skills": { en: "Novel writing", zh: "小说创作", ja: "小説執筆" },
+  "story-skills": { en: "Storytelling", zh: "故事创作", ja: "物語制作" },
+};
+export function skillPackageLabel(id: string, locale: Locale): string {
+  return PACKAGE_LABELS[id]?.[locale] ?? id;
+}
+
+const SKILL_TITLES: Record<string, Record<Locale, string>> = {
+  "adaptation-strategy": { en: "Adaptation Strategy", zh: "改编策略", ja: "脚色方針" },
+  "agent-production-planning": {
+    en: "Production Planning Agent",
+    zh: "制作规划智能体",
+    ja: "制作計画エージェント",
+  },
+  "agent-production-supervision": {
+    en: "Production QC Agent",
+    zh: "制作质检智能体",
+    ja: "制作品質管理エージェント",
+  },
+  "agent-script-planning": {
+    en: "Script Planning Agent",
+    zh: "剧本规划智能体",
+    ja: "脚本計画エージェント",
+  },
+  "agent-script-supervision": {
+    en: "Script QC Agent",
+    zh: "剧本质检智能体",
+    ja: "脚本品質管理エージェント",
+  },
+  "asset-extraction": { en: "Asset Extraction", zh: "资产提取", ja: "アセット抽出" },
+  "chapter-event-extraction": {
+    en: "Chapter Event Extraction",
+    zh: "章节事件提取",
+    ja: "章イベント抽出",
+  },
+  "comfy-workflow-adaptation": {
+    en: "ComfyUI Workflow Adapter",
+    zh: "ComfyUI 工作流适配",
+    ja: "ComfyUI ワークフロー適応",
+  },
+  "derive-assets": { en: "Derive Assets", zh: "衍生资产", ja: "派生アセット" },
+  "director-plan": { en: "Director Plan", zh: "拍摄计划", ja: "撮影計画" },
+  "generate-assets": { en: "Generate Assets", zh: "生成资产", ja: "アセット生成" },
+  "genre-comedy-humor": {
+    en: "Genre: Comedy & Humor",
+    zh: "类型：喜剧幽默",
+    ja: "ジャンル：コメディ",
+  },
+  "genre-coming-of-age": {
+    en: "Genre: Coming of Age",
+    zh: "类型：青春成长",
+    ja: "ジャンル：青春成長",
+  },
+  "genre-family-warmth": {
+    en: "Genre: Family Warmth",
+    zh: "类型：家庭温情",
+    ja: "ジャンル：家族の温もり",
+  },
+  "genre-historical-epic": {
+    en: "Genre: Historical Epic",
+    zh: "类型：历史史诗",
+    ja: "ジャンル：歴史叙事詩",
+  },
+  "genre-horror-supernatural": {
+    en: "Genre: Horror & Supernatural",
+    zh: "类型：恐怖灵异",
+    ja: "ジャンル：ホラー・怪異",
+  },
+  "genre-hot-blooded-action": {
+    en: "Genre: Hot-Blooded Action",
+    zh: "类型：热血动作",
+    ja: "ジャンル：熱血アクション",
+  },
+  "genre-mystery-thriller": {
+    en: "Genre: Mystery & Thriller",
+    zh: "类型：悬疑惊悚",
+    ja: "ジャンル：サスペンス",
+  },
+  "genre-psychological-drama": {
+    en: "Genre: Psychological Drama",
+    zh: "类型：心理剧情",
+    ja: "ジャンル：心理ドラマ",
+  },
+  "genre-scifi-post-apocalypse": {
+    en: "Genre: Sci-Fi Apocalypse",
+    zh: "类型：科幻末世",
+    ja: "ジャンル：SF終末",
+  },
+  "genre-sweet-romance-novel": {
+    en: "Genre: Sweet Romance",
+    zh: "类型：甜宠言情",
+    ja: "ジャンル：スイートロマンス",
+  },
+  "genre-urban-workplace-drama": {
+    en: "Genre: Urban Workplace",
+    zh: "类型：都市职场",
+    ja: "ジャンル：都市職場ドラマ",
+  },
+  "genre-xianxia-fantasy": {
+    en: "Genre: Xianxia Fantasy",
+    zh: "类型：仙侠玄幻",
+    ja: "ジャンル：仙侠ファンタジー",
+  },
+  "novel-adaptation": { en: "Novel Adaptation", zh: "小说直接改编", ja: "小説直接脚色" },
+  "novel-chapter-outline": {
+    en: "Novel Chapter Outline",
+    zh: "分章大纲",
+    ja: "章構成アウトライン",
+  },
+  "novel-chapter-writing": { en: "Novel Chapter Writing", zh: "章节正文写作", ja: "章本文執筆" },
+  "novel-story-bible": { en: "Story Bible", zh: "故事设定库", ja: "ストーリー設定集" },
+  "original-script": { en: "Original Script", zh: "原创剧本", ja: "オリジナル脚本" },
+  "script-content": { en: "Script Content", zh: "剧本正文", ja: "脚本本文" },
+  "story-skeleton": { en: "Story Skeleton", zh: "故事骨架", ja: "ストーリー骨子" },
+  "storyboard-gen": { en: "Storyboard Gen", zh: "分镜生成", ja: "絵コンテ生成" },
+  "storyboard-panel": { en: "Storyboard Panel", zh: "分镜绘制", ja: "絵コンテ作画" },
+  "storyboard-prompt-techniques": {
+    en: "Storyboard Prompt Techniques",
+    zh: "分镜提示词技巧",
+    ja: "絵コンテプロンプト技法",
+  },
+  "storyboard-table-techniques": {
+    en: "Storyboard Table Techniques",
+    zh: "分镜表镜头技巧",
+    ja: "絵コンテ表技法",
+  },
+  "storyboard-table": { en: "Storyboard Table", zh: "分镜表拆解", ja: "絵コンテ表" },
+  "style-2-d-90s-japanese-anime": {
+    en: "Style: 90s Japanese Anime",
+    zh: "风格：90年代日漫",
+    ja: "スタイル：90年代日アニ",
+  },
+  "style-2-d-chinese-guofeng": {
+    en: "Style: Chinese Guofeng",
+    zh: "风格：2D 国风",
+    ja: "スタイル：2D 中国風",
+  },
+  "style-2-d-flat-design": {
+    en: "Style: Flat Design",
+    zh: "风格：2D 扁平",
+    ja: "スタイル：2D フラット",
+  },
+  "style-2-d-mature-urban-romance": {
+    en: "Style: Mature Romance",
+    zh: "风格：2D 成熟言情",
+    ja: "スタイル：2D 大人ロマンス",
+  },
+  "style-3-d-anime-render": {
+    en: "Style: 3D Anime Render",
+    zh: "风格：3D 动漫渲染",
+    ja: "スタイル：3D アニメリスペクト",
+  },
+  "style-3-d-chinese-traditional": {
+    en: "Style: 3D Traditional",
+    zh: "风格：3D 中式传统",
+    ja: "スタイル：3D 中国伝統",
+  },
+  "style-3-d-clay-stopmotion": {
+    en: "Style: Clay Stop-Motion",
+    zh: "风格：3D 黏土定格",
+    ja: "スタイル：3D クレイアニメ",
+  },
+  "style-3-d-guofeng-cyber": {
+    en: "Style: Guofeng Cyber",
+    zh: "风格：3D 国风赛博",
+    ja: "スタイル：3D サイバー中国風",
+  },
+  "style-control": { en: "Style Control", zh: "导演风格控制", ja: "スタイル統制" },
+  "style-realpeople-ancient-chinese": {
+    en: "Style: Ancient Chinese Live",
+    zh: "风格：真人古装国风",
+    ja: "スタイル：実写古代中国風",
+  },
+  "style-realpeople-modern-city": {
+    en: "Style: Modern City Live",
+    zh: "风格：真人现代都市",
+    ja: "スタイル：実写現代都市",
+  },
+  "style-realpeople-urban-modern": {
+    en: "Style: Urban Modern Live",
+    zh: "风格：真人都市摩登",
+    ja: "スタイル：実写アーバン",
+  },
+  "video-prompt": { en: "Video Prompt", zh: "视频提示词", ja: "動画プロンプト" },
+  "voice-binding": { en: "Voice Binding", zh: "配音绑定", ja: "音声バインド" },
+};
+
+export function skillItemTitle(name: string, locale: Locale): string {
+  return SKILL_TITLES[name]?.[locale] ?? name;
+}

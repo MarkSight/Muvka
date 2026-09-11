@@ -1,5 +1,7 @@
 "use client";
 
+import { MediaLightbox as SharedMediaLightbox } from "@/components/MediaLightbox";
+
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
 import {
   AssetDerivedRows,
@@ -48,9 +50,9 @@ import { useI18n } from "@/lib/i18n/provider";
 import { isActiveGenerationState } from "@markartland/shared/enums";
 import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Plus, X } from "lucide-react";
-import { useParams } from "next/navigation";
-import { type CSSProperties, useMemo, useState } from "react";
+import { Download, Loader2, Plus, X } from "lucide-react";
+import { useParams, useSearchParams } from "next/navigation";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { type EpisodeAssetLink, splitEpisodeAssetIds } from "./assetDefaultVisibilityModel";
 
 interface Asset {
@@ -100,6 +102,11 @@ function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   }
   if (asset.type === "audio") return { kind: "audio", src: asset.filePath };
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
+}
+
+function parseAspectRatio(ratio: string): string {
+  const [w, h] = ratio.split(":").map(Number);
+  return w && h && w > 0 && h > 0 ? `${w} / ${h}` : "16 / 9";
 }
 
 function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
@@ -169,18 +176,6 @@ const TYPES = [
 ] as const;
 type AssetType = (typeof TYPES)[number];
 
-/** 网格缩略图密度像素预算（D-021）：最小卡片宽度与每行数量上限。 */
-const ASSET_GRID_MIN_CARD_WIDTH = 144;
-const ASSET_GRID_MAX_PER_ROW = 6;
-
-/** auto-fill 自适应列数，并用 max-width 卡住每行上限。 */
-const assetGridStyle: CSSProperties = {
-  gridTemplateColumns: `repeat(auto-fill, minmax(${ASSET_GRID_MIN_CARD_WIDTH}px, 1fr))`,
-  maxWidth: `calc(${ASSET_GRID_MAX_PER_ROW} * ${ASSET_GRID_MIN_CARD_WIDTH}px + ${
-    ASSET_GRID_MAX_PER_ROW - 1
-  } * 0.75rem)`,
-};
-
 export default function AssetsPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
@@ -191,8 +186,22 @@ export default function AssetsPage() {
   const [keyword, setKeyword] = useState("");
   const [episodeFilter, setEpisodeFilter] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  const project = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () => api<{ project: { projectType: string } }>(`/api/projects/${projectId}`),
+  });
+  const projectType = project.data?.project.projectType ?? "comic_drama";
+  const visibleTypes = useMemo(() => {
+    if (projectType === "game_promo") {
+      return TYPES;
+    }
+    return TYPES.filter(
+      (type) => type !== "gameplay_clip" && type !== "card_art" && type !== "ui_capture",
+    );
+  }, [projectType]);
   const [preview, setPreview] = useState<AssetPreviewItem | null>(null);
   const [reference, setReference] = useState<{ assetId: string; assetKind: "asset" } | null>(null);
 
@@ -324,6 +333,41 @@ export default function AssetsPage() {
           a.description.toLowerCase().includes(kw)),
     );
   }, [data.data?.assets, typeFilter, tagFilter, keyword]);
+  const searchParams = useSearchParams();
+  const requestedId = searchParams.get("objectId");
+  const requestedKind = searchParams.get("objectKind");
+  const appliedTarget = useRef<string | null>(null);
+  const scrolledTarget = useRef<string | null>(null);
+  useEffect(() => {
+    if (!requestedId || !data.data || appliedTarget.current === `${requestedKind}:${requestedId}`)
+      return;
+    const baseId =
+      requestedKind === "derived_asset"
+        ? data.data.derivedAssets?.find((item) => item.id === requestedId)?.baseAssetId
+        : requestedId;
+    const asset = data.data.assets.find((item) => item.id === baseId);
+    if (!asset) return;
+    appliedTarget.current = `${requestedKind}:${requestedId}`;
+    const nextType = TYPES.find((type) => type === asset.type);
+    if (nextType) setTypeFilter(nextType);
+    setEpisodeFilter("");
+    setKeyword("");
+    setTagFilter([]);
+  }, [requestedId, requestedKind, data.data]);
+  useEffect(() => {
+    const target = `${requestedKind}:${requestedId}`;
+    if (!requestedId || scrolledTarget.current === target) return;
+    const baseId =
+      requestedKind === "derived_asset"
+        ? data.data?.derivedAssets?.find((item) => item.id === requestedId)?.baseAssetId
+        : requestedId;
+    if (data.data?.assets.find((asset) => asset.id === baseId)?.type !== typeFilter) return;
+    const element = document.getElementById(`asset-${baseId}`);
+    if (element) {
+      element.scrollIntoView({ block: "nearest" });
+      scrolledTarget.current = target;
+    }
+  }, [requestedId, requestedKind, typeFilter, data.data]);
   const derivedByBase = useMemo(() => {
     const map = new Map<string, DerivedAsset[]>();
     for (const d of data.data?.derivedAssets ?? []) {
@@ -404,14 +448,24 @@ export default function AssetsPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-lg font-semibold text-white">{t.assets}</h1>
-        <button type="button" className="btn" onClick={() => setCreateOpen(true)}>
-          <Plus size={14} />
-          {t.newAsset}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className={`btn-ghost text-xs ${showImport ? "bg-zinc-800 text-white" : ""}`}
+            onClick={() => setShowImport((prev) => !prev)}
+          >
+            <Download size={14} />
+            {t.importFromProject}
+          </button>
+          <button type="button" className="btn text-xs" onClick={() => setCreateOpen(true)}>
+            <Plus size={14} />
+            {t.newAsset}
+          </button>
+        </div>
       </div>
 
-      <div className="flex items-center gap-1 border-b border-edge">
-        {TYPES.map((type) => (
+      <div className="flex items-center gap-1 border-edge border-b">
+        {visibleTypes.map((type) => (
           <button
             type="button"
             key={type}
@@ -423,86 +477,89 @@ export default function AssetsPage() {
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          className="input h-8 px-2 py-1 text-sm"
-          value={episodeFilter ?? ""}
-          onChange={(event) => setEpisodeFilter(event.target.value || null)}
-          aria-label={t.allEpisodes}
-        >
-          <option value="">{t.allEpisodes}</option>
-          {(episodes.data?.episodes ?? []).map((ep) => (
-            <option key={ep.id} value={ep.id}>
-              EP{ep.episode} · {ep.name}
-            </option>
-          ))}
-        </select>
-        <input
-          className="input h-8 w-52 px-2 py-1 text-sm"
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-          placeholder={t.searchAssets}
-          aria-label={t.searchAssets}
-        />
-        {availableTags.length > 0 && (
-          <AssetTagPanel
-            mode="filter"
-            tags={availableTags}
-            selected={tagFilter}
-            onToggle={(tag) =>
-              setTagFilter((prev) =>
-                prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag],
-              )
-            }
-            onClear={() => setTagFilter([])}
-          />
-        )}
-      </div>
+      {showImport && (
+        <ImportRow projectId={projectId} ratio={ratio} onClose={() => setShowImport(false)} />
+      )}
 
-      <ImportRow projectId={projectId} ratio={ratio} />
-      <PromoUploadRow projectId={projectId} />
+      {/* Unified filter & batch actions toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            className="input h-8 px-2 py-1 text-sm"
+            value={episodeFilter ?? ""}
+            onChange={(event) => setEpisodeFilter(event.target.value || null)}
+            aria-label={t.allEpisodes}
+          >
+            <option value="">{t.allEpisodes}</option>
+            {(episodes.data?.episodes ?? []).map((ep) => (
+              <option key={ep.id} value={ep.id}>
+                EP{ep.episode} · {ep.name}
+              </option>
+            ))}
+          </select>
+          <input
+            className="input h-8 w-52 px-2 py-1 text-sm"
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            placeholder={t.searchAssets}
+            aria-label={t.searchAssets}
+          />
+          {availableTags.length > 0 && (
+            <AssetTagPanel
+              mode="filter"
+              tags={availableTags}
+              selected={tagFilter}
+              onToggle={(tag) =>
+                setTagFilter((prev) =>
+                  prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag],
+                )
+              }
+              onClear={() => setTagFilter([])}
+            />
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="btn-ghost text-xs"
+            disabled={selectableUngeneratedCount === 0}
+            onClick={selectAllUngenerated}
+          >
+            {t.selectAllUngenerated}
+            {selectableUngeneratedCount > 0 ? ` (${selectableUngeneratedCount})` : ""}
+          </button>
+          <button
+            type="button"
+            className="btn text-xs"
+            disabled={batchState.disabled}
+            onClick={generateSelected}
+          >
+            {batchState.busy && <Loader2 size={12} className="animate-spin" />}
+            {batchState.label}
+          </button>
+          {selected.size > 0 && (
+            <>
+              <span className="text-xs text-zinc-500">
+                {selected.size} {t.selectedCount}
+              </span>
+              <button
+                type="button"
+                className="btn-ghost text-xs"
+                onClick={() => setSelected(clearSelection())}
+              >
+                {t.clearSelection}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
 
       {operationMessage && (
         <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
           {operationMessage}
         </div>
       )}
-
-      {/* Batch controls */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className="btn-ghost text-xs"
-          disabled={selectableUngeneratedCount === 0}
-          onClick={selectAllUngenerated}
-        >
-          {t.selectAllUngenerated}
-          {selectableUngeneratedCount > 0 ? ` (${selectableUngeneratedCount})` : ""}
-        </button>
-        <button
-          type="button"
-          className="btn text-xs"
-          disabled={batchState.disabled}
-          onClick={generateSelected}
-        >
-          {batchState.busy && <Loader2 size={12} className="animate-spin" />}
-          {batchState.label}
-        </button>
-        {selected.size > 0 && (
-          <>
-            <span className="text-xs text-zinc-500">
-              {selected.size} {t.selectedCount}
-            </span>
-            <button
-              type="button"
-              className="btn-ghost text-xs"
-              onClick={() => setSelected(clearSelection())}
-            >
-              {t.clearSelection}
-            </button>
-          </>
-        )}
-      </div>
 
       {data.isLoading ? (
         <LoadingPanel label={t.loading} />
@@ -513,7 +570,7 @@ export default function AssetsPage() {
               {section.label && (
                 <h2 className="text-sm font-medium text-zinc-400">{section.label}</h2>
               )}
-              <div className="grid gap-3" style={assetGridStyle}>
+              <div className="grid grid-cols-2 gap-3">
                 {section.assets.map((asset) => (
                   <AssetCard
                     key={asset.id}
@@ -602,61 +659,17 @@ function AssetLightbox({
   projectId,
   preview,
   onClose,
-}: {
-  projectId: string;
-  preview: AssetPreviewItem;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const { media, ratio } = preview;
-  const previewSrc = media.kind === "image" ? resolveMediaSrc(projectId, media.src) : null;
+}: { projectId: string; preview: AssetPreviewItem; onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
-      <button
-        type="button"
-        className="absolute inset-0 h-full w-full bg-black/70"
-        onClick={onClose}
-        aria-label={t.close}
-      />
-      <div className="panel result-surface result-structured relative z-10 flex max-h-[90vh] w-auto max-w-3xl flex-col gap-3 p-4">
-        <button
-          type="button"
-          className="absolute right-3 top-3 text-zinc-400 hover:text-white"
-          onClick={onClose}
-          aria-label={t.close}
-        >
-          <X size={16} />
-        </button>
-        <h3 className="truncate pr-6 font-medium text-white">{preview.name}</h3>
-        {previewSrc ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={previewSrc}
-            alt={preview.name}
-            className="max-h-[72vh] max-w-[82vw] rounded-md border border-edge object-contain"
-          />
-        ) : (
-          media.src && (
-            <MediaPreview
-              projectId={projectId}
-              src={media.src}
-              kind={media.kind}
-              ratio={ratio}
-              state="succeeded"
-              alt={preview.name}
-              fit="contain"
-              className="max-h-[65vh] max-w-[60vw]"
-            />
-          )
-        )}
-        {preview.prompt && (
-          <p className="max-w-2xl whitespace-pre-wrap font-mono text-xs text-zinc-400">
-            <span className="font-sans text-zinc-300">{t.assetPromptLabel}</span>
-            {preview.prompt}
-          </p>
-        )}
-      </div>
-    </div>
+    <SharedMediaLightbox
+      projectId={projectId}
+      src={preview.media.src}
+      kind={preview.media.kind}
+      ratio={preview.ratio}
+      title={preview.name}
+      prompt={preview.prompt}
+      onClose={onClose}
+    />
   );
 }
 
@@ -674,7 +687,15 @@ function filterCrossProjectAssets(
 }
 
 /** Cross-project importer: filter source assets, select thumbnails, then reuse assets/import. */
-function ImportRow({ projectId, ratio }: { projectId: string; ratio: string }) {
+function ImportRow({
+  projectId,
+  ratio,
+  onClose,
+}: {
+  projectId: string;
+  ratio: string;
+  onClose?: () => void;
+}) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [sourceProjectId, setSourceProjectId] = useState("");
@@ -731,30 +752,42 @@ function ImportRow({ projectId, ratio }: { projectId: string; ratio: string }) {
   }
 
   return (
-    <section className="panel space-y-3 p-3" aria-label="cross-project-import">
+    <section className="panel space-y-3 p-3" aria-label={t.importFromProject}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-medium text-white">{t.importFromProject}</h2>
-          <p className="text-xs text-zinc-500">Select assets from another project</p>
+          <p className="text-xs text-zinc-500">{t.importSelectAssetsHint}</p>
         </div>
-        <select
-          className="input min-h-8 min-w-44 py-1 text-xs"
-          value={sourceProjectId}
-          onChange={(e) => {
-            setSourceProjectId(e.target.value);
-            setSelectedImportIds(new Set());
-            setImportTypeFilter("all");
-            setImportNameFilter("");
-          }}
-          aria-label={t.chooseProject}
-        >
-          <option value="">{others.length === 0 ? t.noOtherProjects : t.chooseProject}</option>
-          {others.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+        <div className="flex items-center gap-2">
+          <select
+            className="input min-h-8 min-w-44 py-1 text-xs"
+            value={sourceProjectId}
+            onChange={(e) => {
+              setSourceProjectId(e.target.value);
+              setSelectedImportIds(new Set());
+              setImportTypeFilter("all");
+              setImportNameFilter("");
+            }}
+            aria-label={t.chooseProject}
+          >
+            <option value="">{others.length === 0 ? t.noOtherProjects : t.chooseProject}</option>
+            {others.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          {onClose && (
+            <button
+              type="button"
+              className="btn-ghost p-1 text-zinc-400 hover:text-white"
+              onClick={onClose}
+              aria-label={t.close}
+            >
+              <X size={16} />
+            </button>
+          )}
+        </div>
       </div>
 
       {sourceProjectId !== "" && (
@@ -764,9 +797,9 @@ function ImportRow({ projectId, ratio }: { projectId: string; ratio: string }) {
               className="input min-h-8 py-1 text-xs"
               value={importTypeFilter}
               onChange={(event) => setImportTypeFilter(event.target.value as AssetType | "all")}
-              aria-label="Asset type"
+              aria-label={t.importTypeAria}
             >
-              <option value="all">All types</option>
+              <option value="all">{t.importAllTypes}</option>
               {TYPES.map((type) => (
                 <option key={type} value={type}>
                   {type}
@@ -777,8 +810,8 @@ function ImportRow({ projectId, ratio }: { projectId: string; ratio: string }) {
               className="input min-h-8 py-1 text-xs"
               value={importNameFilter}
               onChange={(event) => setImportNameFilter(event.target.value)}
-              placeholder="Filter by name"
-              aria-label="Asset name"
+              placeholder={t.importNameFilterPlaceholder}
+              aria-label={t.importNameFilterAria}
             />
             <button
               type="button"
@@ -809,7 +842,7 @@ function ImportRow({ projectId, ratio }: { projectId: string; ratio: string }) {
                       ratio={assetPreviewRatio(asset, ratio)}
                       state={asset.generationState}
                       alt={asset.name}
-                      className="h-28 w-full"
+                      className="w-full"
                     />
                     <input
                       type="checkbox"
@@ -829,137 +862,6 @@ function ImportRow({ projectId, ratio }: { projectId: string; ratio: string }) {
             )}
           </div>
         </>
-      )}
-    </section>
-  );
-}
-
-type PromoUploadType = "character" | "scene" | "prop";
-
-function PromoUploadRow({ projectId }: { projectId: string }) {
-  const { t } = useI18n();
-  const queryClient = useQueryClient();
-  const [files, setFiles] = useState<File[]>([]);
-  const [type, setType] = useState<PromoUploadType>("character");
-  const [sheetKind, setSheetKind] = useState<"single" | "three_view">("single");
-  const [created, setCreated] = useState<Array<{ id: string; name: string }>>([]);
-  const [rejected, setRejected] = useState<Array<{ name: string; reason: string }>>([]);
-
-  const uploadMut = useMutation({
-    mutationFn: async () => {
-      const form = new FormData();
-      for (const file of files) form.append("files", file, file.name);
-      form.set("type", type);
-      form.set("sheetKind", sheetKind);
-      const response = await fetch(`/api/projects/${projectId}/assets/upload`, {
-        method: "POST",
-        body: form,
-      });
-      const result = (await response.json()) as {
-        created?: Array<{ id: string; name: string }>;
-        rejected?: Array<{ name: string; reason: string }>;
-        error?: string;
-      };
-      if (!response.ok) throw new Error(result.error ?? `upload_failed_${response.status}`);
-      return result;
-    },
-    onSuccess: (result) => {
-      setCreated(result.created ?? []);
-      setRejected(result.rejected ?? []);
-      setFiles([]);
-      queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
-    },
-  });
-
-  function acceptFiles(next: FileList | null) {
-    if (!next) return;
-    setFiles(Array.from(next));
-    setCreated([]);
-    setRejected([]);
-  }
-
-  const labels = t as Record<string, string | undefined>;
-  const uploadLabel = labels.uploadReferenceImages ?? "Upload reference images";
-  const dropLabel = labels.dropReferenceImages ?? "Drop files here or choose files";
-  const threeViewLabel = labels.threeView ?? "This is a three-view sheet";
-  const createdLabel = labels.created ?? "Created";
-  const rejectedLabel = labels.rejected ?? "Rejected";
-
-  return (
-    <section className="panel space-y-3 p-3" aria-label={uploadLabel}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-medium text-white">{uploadLabel}</h2>
-        <div className="flex items-center gap-2">
-          <select
-            className="input min-h-8 py-1 text-xs"
-            value={type}
-            onChange={(event) => setType(event.target.value as PromoUploadType)}
-            aria-label={labels.assetType ?? "Asset type"}
-          >
-            <option value="character">{t.characters}</option>
-            <option value="scene">{t.scenes}</option>
-            <option value="prop">{t.props}</option>
-          </select>
-          <label className="flex items-center gap-1 text-xs text-zinc-400">
-            <input
-              type="checkbox"
-              checked={sheetKind === "three_view"}
-              onChange={(event) => setSheetKind(event.target.checked ? "three_view" : "single")}
-            />
-            {threeViewLabel}
-          </label>
-        </div>
-      </div>
-      <label
-        className="flex min-h-20 cursor-pointer items-center justify-center rounded-md border border-dashed border-edge px-3 py-4 text-center text-xs text-zinc-400 hover:border-accent"
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={(event) => {
-          event.preventDefault();
-          acceptFiles(event.dataTransfer.files);
-        }}
-      >
-        <input
-          className="sr-only"
-          type="file"
-          name="files"
-          multiple
-          accept="image/png,image/jpeg,image/webp"
-          onChange={(event) => acceptFiles(event.target.files)}
-        />
-        {files.length > 0 ? `${files.length} ${dropLabel}` : dropLabel}
-      </label>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-zinc-500">
-          {files.map((file) => file.name).join(", ") || t.empty}
-        </span>
-        <button
-          type="button"
-          className="btn"
-          disabled={uploadMut.isPending || files.length === 0}
-          onClick={() => uploadMut.mutate()}
-        >
-          {uploadMut.isPending ? t.generating : t.importAction}
-        </button>
-      </div>
-      {(created.length > 0 || rejected.length > 0) && (
-        <div className="grid gap-2 text-xs md:grid-cols-2">
-          <div className="rounded-md border border-emerald-500/20 bg-emerald-950/20 p-2">
-            <p className="mb-1 font-medium text-emerald-300">{createdLabel}</p>
-            {created.map((item) => (
-              <p key={item.id} className="text-zinc-300">
-                {item.name}
-              </p>
-            ))}
-          </div>
-          <div className="rounded-md border border-red-500/20 bg-red-950/20 p-2">
-            <p className="mb-1 font-medium text-red-300">{rejectedLabel}</p>
-            {rejected.map((item) => (
-              <p key={`${item.name}:${item.reason}`} className="text-zinc-300">
-                {item.name}: {item.reason}
-              </p>
-            ))}
-          </div>
-        </div>
       )}
     </section>
   );
@@ -1014,11 +916,14 @@ function AssetCard({
     : 0;
 
   return (
-    <div className="panel result-surface result-structured flex min-w-0 items-stretch gap-3 overflow-hidden p-3">
+    <div
+      id={`asset-${asset.id}`}
+      className="panel result-surface result-structured flex min-w-0 items-stretch gap-3 overflow-hidden p-3"
+    >
       {media.kind !== "audio" && (
         <div
           className="asset-preview-rail w-[42%] shrink-0 self-start overflow-hidden"
-          style={{ aspectRatio: "16 / 9" }}
+          style={{ aspectRatio: parseAspectRatio(ratio) }}
         >
           <MediaPreview
             projectId={projectId}

@@ -5,12 +5,12 @@ import { describe, expect, it } from "vitest";
 const source = readFileSync(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8");
 const importer = source.slice(
   source.indexOf("function ImportRow"),
-  source.indexOf("type PromoUploadType"),
+  source.indexOf("function AssetCard"),
 );
 
 describe("cross-project asset import UI", () => {
   it("filters source assets by project, type, and name", () => {
-    expect(importer).toContain('aria-label="cross-project-import"');
+    expect(importer).toContain("aria-label={t.importFromProject}");
     expect(importer).toContain("importTypeFilter");
     expect(importer).toContain("importNameFilter");
     expect(importer).toContain("filterCrossProjectAssets");

@@ -4,7 +4,12 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { skillDescription, skillExecutionLabel } from "./skillDisplay";
+import {
+  skillDescription,
+  skillExecutionLabel,
+  skillItemTitle,
+  skillPackageLabel,
+} from "./skillDisplay";
 import { isSkillToggleVisible, visibleSkillTreeChildren } from "./skillTree";
 
 interface SkillMeta {
@@ -214,7 +219,12 @@ export default function SkillsPage() {
 
   const normalizedFilter = filter.trim().toLowerCase();
   const skillByName = new Map((skills.data?.skills ?? []).map((skill) => [skill.name, skill]));
-  const visibleTree = filterSkillTree(skills.data?.tree ?? [], normalizedFilter, skillByName);
+  const visibleTree = filterSkillTree(
+    skills.data?.tree ?? [],
+    normalizedFilter,
+    skillByName,
+    locale,
+  );
   const selectedSkill = editing ? skillByName.get(editing) : undefined;
   const selectedDiagnostics = selectedSkill
     ? (diagnosticsBySkill.get(selectedSkill.name) ?? [])
@@ -222,6 +232,15 @@ export default function SkillsPage() {
 
   return (
     <div className="space-y-4">
+      {(toggle.isError ||
+        save.isError ||
+        saveResource.isError ||
+        deleteResource.isError ||
+        create.isError) && (
+        <p role="alert" className="text-sm text-red-300">
+          {t.operationFailed}
+        </p>
+      )}
       <div className="flex items-center justify-between gap-3">
         <h1 className="shrink-0 text-lg font-semibold text-white">{t.skills}</h1>
         <div className="flex min-w-0 flex-1 justify-end gap-2">
@@ -299,7 +318,7 @@ export default function SkillsPage() {
               filtering={normalizedFilter.length > 0}
               onSelect={selectTreeNode}
               onToggleExpanded={(nodeId) =>
-                setExpandedNodes((current) => {
+                setExpandedNodes((current: Set<string>) => {
                   const next = new Set(current);
                   if (next.has(nodeId)) next.delete(nodeId);
                   else next.add(nodeId);
@@ -347,7 +366,12 @@ export default function SkillsPage() {
                   </button>
                 </div>
               </div>
-              <SkillMetadata skill={selectedSkill} diagnostics={selectedDiagnostics} />
+              <details>
+                <summary className="cursor-pointer text-xs text-zinc-400">
+                  {t.uiTechnicalDetails}
+                </summary>
+                <SkillMetadata skill={selectedSkill} diagnostics={selectedDiagnostics} />
+              </details>
               <SkillResourcesPanel
                 resources={resources.data?.resources ?? []}
                 selectedPath={selectedResource}
@@ -371,15 +395,10 @@ export default function SkillsPage() {
           ) : selectedFilePath ? (
             <div className="space-y-2 text-sm">
               <h2 className="font-medium text-white">{selectedFilePath}</h2>
-              <p className="text-xs text-zinc-500">
-                This file is part of the skill package tree. Select a SKILL.md node to edit skill
-                instructions and managed resources.
-              </p>
+              <p className="text-xs text-zinc-500">{t.skillsFileTreeHint}</p>
             </div>
           ) : (
-            <p className="px-2 py-6 text-sm text-zinc-500">
-              Select a skill package or child skill.
-            </p>
+            <p className="px-2 py-6 text-sm text-zinc-500">{t.skillsFileTreeSelectPackage}</p>
           )}
         </div>
       </div>
@@ -391,13 +410,21 @@ function filterSkillTree(
   nodes: SkillTreeNode[],
   filter: string,
   skillByName: Map<string, SkillMeta>,
+  locale: "en" | "zh" | "ja",
 ): SkillTreeNode[] {
   if (!filter) return nodes;
   const out: SkillTreeNode[] = [];
   for (const node of nodes) {
     const skill = node.skillName ? skillByName.get(node.skillName) : undefined;
-    const children = filterSkillTree(node.children, filter, skillByName);
-    const text = [node.label, node.path, skill?.searchText, node.description]
+    const children = filterSkillTree(node.children, filter, skillByName, locale);
+    const text = [
+      node.label,
+      node.skillName ? skillItemTitle(node.skillName, locale) : undefined,
+      skillPackageLabel(node.label, locale),
+      node.path,
+      skill?.searchText,
+      node.description,
+    ]
       .filter(Boolean)
       .join("\n")
       .toLowerCase();
@@ -431,7 +458,7 @@ function SkillTree({
   togglePending: boolean;
   depth?: number;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return (
     <div className="space-y-0.5">
       {nodes.map((node) => {
@@ -472,10 +499,19 @@ function SkillTree({
               )}
               <button
                 type="button"
-                className="min-w-0 flex-1 truncate p-0 text-left"
+                className="min-w-0 flex-1 truncate p-0 text-left flex items-baseline gap-1.5"
                 onClick={() => onSelect(node)}
               >
-                {node.label}
+                {node.skillName ? (
+                  <>
+                    <span className="truncate">{skillItemTitle(node.skillName, locale)}</span>
+                    <span className="shrink-0 text-[10px] text-zinc-500 font-mono">
+                      {node.label}
+                    </span>
+                  </>
+                ) : (
+                  <span>{skillPackageLabel(node.label, locale)}</span>
+                )}
               </button>
               {showToggle && (
                 <input

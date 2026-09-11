@@ -74,7 +74,8 @@ describe("episode assets panel operations", () => {
     expect(panel).toContain("<AssetCardProcessing");
     expect(processingSource).toContain("t.assetDescriptionLabel");
     expect(processingSource).toContain("t.assetPromptLabel");
-    expect(processingSource).toContain("line-clamp-4");
+    expect(processingSource).toContain("<details");
+    expect(processingSource).toContain("max-h-36 overflow-y-auto");
     expect(panel).not.toContain('className="w-20 shrink-0"');
   });
 
@@ -124,10 +125,13 @@ describe("episode assets panel operations", () => {
   });
 
   it("regression: production asset lightbox crops full images in a ratio frame（2026-06-21）", () => {
-    expect(source).toContain("resolveMediaSrc(projectId, item.src)");
-    expect(source).toContain("<img");
-    expect(source).toContain('className="max-h-[72vh] max-w-[82vw]');
-    expect(source).toContain("t.assetPromptLabel");
-    expect(source).toContain("const itemRatio = item.ratio ?? ratio");
+    const lightbox = readFileSync(
+      fileURLToPath(new URL("../../../components/MediaLightbox.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(source).toContain("<SharedMediaLightbox");
+    expect(lightbox).toContain("resolveMediaSrc(projectId, src)");
+    expect(lightbox).toContain('className="h-full w-full object-contain"');
+    expect(lightbox).toContain("t.assetPromptLabel");
   });
 });

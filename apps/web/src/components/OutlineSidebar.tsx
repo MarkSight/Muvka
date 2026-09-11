@@ -59,6 +59,7 @@ export function OutlineSidebar({
                   chapter.id === activeChapterId ? "bg-accent/15 text-accent" : "text-zinc-300"
                 }`}
                 aria-current={chapter.id === activeChapterId ? "page" : undefined}
+                title={chapter.title}
                 onClick={() => onSelect?.(chapter.id)}
               >
                 {chapter.title}

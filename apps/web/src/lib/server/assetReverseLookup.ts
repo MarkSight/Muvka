@@ -38,11 +38,13 @@ export interface AssetReferenceItem {
   /** target asset's own projectId — used to surface a cross-project hint. */
   targetProjectId: string | null;
   order: number;
+  name?: string | null;
 }
 
 export interface EpisodeReferenceGroup {
   scriptEpisodeId: string | null;
   episodeNumber: number | null;
+  episodeName?: string | null;
   items: AssetReferenceItem[];
 }
 
@@ -111,6 +113,9 @@ export function resolveAssetReferences(
       continue;
     }
     const status = link.projectId !== target.projectId ? "cross_project" : "active";
+    const episodeName = episode.name
+      ? `EP${episode.episode} · ${episode.name}`
+      : `EP${episode.episode}`;
     items.push(
       item(
         link.id,
@@ -124,6 +129,7 @@ export function resolveAssetReferences(
         null,
         target.projectId,
         0,
+        episodeName,
       ),
     );
   }
@@ -162,6 +168,9 @@ export function resolveAssetReferences(
       );
       continue;
     }
+    const sbTitle = `第 ${storyboard.sceneNo || 1} 场 · 镜 ${storyboard.order}${
+      storyboard.subtitle ? ` · ${storyboard.subtitle}` : ""
+    }`;
     if (!storyboard.scriptEpisodeId) {
       items.push(
         item(
@@ -176,6 +185,7 @@ export function resolveAssetReferences(
           null,
           target.projectId,
           link.order,
+          sbTitle,
         ),
       );
       continue;
@@ -194,6 +204,7 @@ export function resolveAssetReferences(
         null,
         target.projectId,
         link.order,
+        sbTitle,
       ),
     );
   }
@@ -250,6 +261,7 @@ export function resolveAssetReferences(
       );
       continue;
     }
+    const trkTitle = `轨道 ${track.order}${track.prompt ? ` · ${track.prompt}` : ""}`;
     if (!track.scriptEpisodeId) {
       items.push(
         item(
@@ -264,6 +276,7 @@ export function resolveAssetReferences(
           track.id,
           target.projectId,
           link.order,
+          trkTitle,
         ),
       );
       continue;
@@ -282,6 +295,7 @@ export function resolveAssetReferences(
         track.id,
         target.projectId,
         link.order,
+        trkTitle,
       ),
     );
   }
@@ -293,6 +307,7 @@ export function resolveAssetReferences(
     ? db.select().from(scriptEpisodes).where(inArray(scriptEpisodes.id, groupEpisodeIds)).all()
     : [];
   const episodeNumberById = new Map(groupEpisodes.map((row) => [row.id, row.episode]));
+  const episodeNameById = new Map(groupEpisodes.map((row) => [row.id, row.name]));
 
   const groups = new Map<string, EpisodeReferenceGroup>();
   for (const it of items) {
@@ -304,6 +319,7 @@ export function resolveAssetReferences(
         episodeNumber: it.scriptEpisodeId
           ? (episodeNumberById.get(it.scriptEpisodeId) ?? null)
           : null,
+        episodeName: it.scriptEpisodeId ? (episodeNameById.get(it.scriptEpisodeId) ?? null) : null,
         items: [],
       };
       groups.set(key, group);
@@ -326,6 +342,7 @@ function item(
   videoTrackId: string | null,
   targetProjectId: string | null,
   order: number,
+  name?: string | null,
 ): AssetReferenceItem {
   return {
     joinId,
@@ -339,5 +356,6 @@ function item(
     videoTrackId,
     targetProjectId,
     order,
+    name: name ?? null,
   };
 }

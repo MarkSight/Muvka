@@ -55,7 +55,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         relatedObject: { kind: "asset", id: row.id },
         model,
         description: `Generate image: ${row.name}`,
-        payload: { promptMode: parsed.data.promptMode },
+        payload: {
+          promptMode: parsed.data.promptMode,
+          desc: { key: "asset_image", params: { name: row.name } },
+        },
       });
       if (!result.reused) {
         transitionAssetGeneration(
@@ -88,7 +91,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         relatedObject: { kind: "derived_asset", id: row.id },
         model,
         description: `Generate derived image: ${row.name}`,
-        payload: { promptMode: parsed.data.promptMode },
+        payload: {
+          promptMode: parsed.data.promptMode,
+          desc: { key: "derived_image", params: { name: row.name } },
+        },
       });
       if (!result.reused) {
         transitionAssetGeneration(

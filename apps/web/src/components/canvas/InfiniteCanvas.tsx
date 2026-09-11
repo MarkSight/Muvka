@@ -4,6 +4,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
+import { PromptSlotEditor } from "@/components/PromptSlotEditor";
 import { useAgentConversations } from "@/components/agent/useAgentConversations";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
@@ -50,8 +51,10 @@ import {
 // biome-ignore lint/style/useImportType: the current JSX test transform needs the React runtime value.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasAssetConnectionLabel } from "./CanvasAssetConnectionLabel";
+import { CanvasCandidateDetails } from "./CanvasCandidateDetails";
 import type { CanvasCardData } from "./CanvasCard";
 import { CanvasConnectPicker } from "./CanvasConnectPicker";
+import { CanvasGenerationControls } from "./CanvasGenerationControls";
 import { CanvasInspectorPanel } from "./CanvasInspectorPanel";
 import { CanvasShortcutOverlay } from "./CanvasShortcutOverlay";
 import { CanvasSnapGuides } from "./CanvasSnapGuides";
@@ -97,6 +100,7 @@ import {
   projectWaterfallItems,
 } from "./canvasViewModel";
 import { type CanvasViewPrefs, DEFAULT_VIEW_PREFS, parseViewPrefs } from "./canvasViewPreferences";
+import { bindCanvasWheel, fitCanvasBounds, wheelZoomFactor, zoomCanvasAt } from "./canvasViewport";
 import { groupWaterfallItems } from "./canvasWaterfallGrouping";
 
 /*
@@ -121,6 +125,7 @@ interface CanvasNode {
   subtitle?: string;
   prompt: string;
   name: string;
+  model?: string | null;
   baseAssetId?: string;
   state: string;
   media: { kind: MediaKind; src: string | null };
@@ -291,6 +296,7 @@ interface StoryboardAssetLink {
   order?: number;
 }
 interface TrackRow {
+  model?: string | null;
   id: string;
   order: number;
   prompt: string;
@@ -301,6 +307,9 @@ interface TrackRow {
   aspectSource?: TrackAspectSource | null;
 }
 interface CandidateRow {
+  remoteModel?: string | null;
+  remoteProviderId?: string | null;
+  generationSnapshotRef?: string | null;
   id: string;
   trackId: string;
   filePath: string | null;
@@ -310,6 +319,10 @@ interface CandidateRow {
 interface TrackStoryboardLink {
   videoTrackId: string;
   storyboardId: string;
+}
+
+function canGenerateCanvasNode(node: CanvasNode): boolean {
+  return node.kind !== "asset" || (node.assetType !== "clip" && node.assetType !== "audio");
 }
 
 function nodeTaskTarget(node: CanvasNode): { type: string; kind: string; id: string } {
@@ -487,8 +500,8 @@ export function InfiniteCanvas({
 
   const { nodes, edges } = useMemo(() => {
     const nodes: CanvasNode[] = [];
-    const candidateByTrack = new Map<string, CandidateRow>();
-    for (const c of tracksQ.data?.candidates ?? []) candidateByTrack.set(c.trackId, c);
+    const candidateById = new Map<string, CandidateRow>();
+    for (const c of tracksQ.data?.candidates ?? []) candidateById.set(c.id, c);
     const assetCandidates = groupMediaCandidates(assetsQ.data?.mediaCandidates ?? []);
     const storyboardCandidates = groupMediaCandidates(storyboards.data?.mediaCandidates ?? []);
     for (const a of assetsQ.data?.assets ?? []) {
@@ -557,7 +570,7 @@ export function InfiniteCanvas({
       });
     }
     for (const tr of tracksQ.data?.tracks ?? []) {
-      const cand = tr.selectedCandidateId ? candidateByTrack.get(tr.id) : undefined;
+      const cand = tr.selectedCandidateId ? candidateById.get(tr.selectedCandidateId) : undefined;
       const trackCandidates = (tracksQ.data?.candidates ?? [])
         .filter((candidate) => candidate.trackId === tr.id)
         .map((candidate) => ({ ...candidate, selected: tr.selectedCandidateId === candidate.id }));
@@ -576,6 +589,7 @@ export function InfiniteCanvas({
         prompt: tr.prompt,
         name: trName,
         state: tr.state,
+        model: tr.model,
         aspectRatio: tr.aspectRatio,
         aspectSource: tr.aspectSource,
         media: cand?.filePath
@@ -693,6 +707,16 @@ export function InfiniteCanvas({
     },
     [applyLocalState],
   );
+  const [closedInspector, setClosedInspector] = useState<string | null>(null);
+  const [nodeModels, setNodeModels] = useState<Record<string, string | null>>({});
+  const [authoringModels, setAuthoringModels] = useState<Record<string, string | null>>({});
+  const drafts = useRef<Record<string, { prompt: string; name: string }>>({});
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    nodeId: string | null;
+  } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
   const seeded = useRef(false);
@@ -700,9 +724,9 @@ export function InfiniteCanvas({
   /* ── waterfall view: mode/density/panel-width preference, filters, media
    * ratios ──────────────────────────────────────────────────────────────
    * View preferences are read from the same layout blob as positions/
-   * viewport (D-002) but persisted through a separate debounced writer
-   * (canvasLayoutPersistence.ts) so the existing positions/viewport saver
-   * above is never touched (D-030). Scene/kind/keyword filters are
+   * viewport (D-002) and share one serial debounced writer
+   * (canvasLayoutPersistence.ts), so position and preference patches cannot
+   * overwrite each other. Scene/kind/keyword filters are
    * intentionally NOT persisted (they're a transient browsing context).
    */
   const [viewPrefs, setViewPrefsState] = useState<CanvasViewPrefs>(() => parseViewPrefs(undefined));
@@ -736,6 +760,7 @@ export function InfiniteCanvas({
         }
       },
       liveMediaRatioKeys: () => liveMediaSrcKeysRef.current,
+      onError: () => setOperationMessage(t.canvasLayoutSaveFailed),
     });
   }
   const persistViewPatch = useCallback((patch: Record<string, unknown>) => {
@@ -872,11 +897,10 @@ export function InfiniteCanvas({
   if (!saverRef.current) {
     saverRef.current = new CanvasCheckpointSaver(
       history,
-      (state) =>
-        api(`/api/projects/${projectId}/canvas/${episodeId}`, {
-          method: "PUT",
-          json: { layout: { positions: state.positions, viewport: state.viewport } },
-        }),
+      async (state) => {
+        viewWriterRef.current?.queue({ positions: state.positions, viewport: state.viewport });
+        await viewWriterRef.current?.flush();
+      },
       (accepted) => {
         applyLocalState(accepted);
         setOperationMessage(t.canvasLayoutSaveFailed);
@@ -927,6 +951,7 @@ export function InfiniteCanvas({
       activePointerSession.current?.();
       activePointerSession.current = null;
       flushPersist();
+      void viewWriterRef.current?.flush().catch(() => {});
     },
     [flushPersist],
   );
@@ -967,6 +992,7 @@ export function InfiniteCanvas({
   const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || !e.isPrimary) return;
     setCreateMenu(null);
+    setContextMenu(null);
     // Shift-drag on empty space draws a marquee selection instead of panning.
     if (e.shiftKey) {
       const start = screenToWorld(e.clientX, e.clientY);
@@ -1002,7 +1028,7 @@ export function InfiniteCanvas({
     const start = { x: e.clientX, y: e.clientY };
     const base = { ...viewRef.current };
     const beforePan = localState();
-    setSelected(new Set());
+    let panMoved = false;
     let last = base;
     let frame = 0;
     const paint = () => {
@@ -1014,12 +1040,14 @@ export function InfiniteCanvas({
       if (frame) cancelAnimationFrame(frame);
       const state = recordLocalState(
         beforePan,
-        localState({ ...saved, ...overrides }, last, new Set()),
+        localState({ ...saved, ...overrides }, last, panMoved ? selected : new Set()),
       );
       persist(state);
     };
     beginPointerSession(e, {
       onMove: (ev) => {
+        if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) >= NODE_CLICK_MOVE_THRESHOLD)
+          panMoved = true;
         last = {
           ...base,
           x: base.x + (ev.clientX - start.x),
@@ -1028,7 +1056,10 @@ export function InfiniteCanvas({
         if (!frame) frame = requestAnimationFrame(paint);
       },
       onFinish: finishPan,
-      onCancel: finishPan,
+      onCancel: () => {
+        panMoved = true;
+        finishPan();
+      },
     });
   };
 
@@ -1063,6 +1094,7 @@ export function InfiniteCanvas({
     let lastScreen = startScreen;
     let moved = false;
     const finishClick = () => {
+      setClosedInspector(null);
       if (modifier) {
         const next = new Set(selected);
         if (next.has(id)) next.delete(id);
@@ -1108,7 +1140,7 @@ export function InfiniteCanvas({
           const next = { ...p };
           for (const [nid, origin] of origins) {
             let pos = { x: origin.x + dx, y: origin.y + dy };
-            if (snapEligible) {
+            if (snapEligible && !("altKey" in ev && ev.altKey)) {
               const draggedNode = nodeById.get(nid);
               if (draggedNode) {
                 const guides = computeSnapGuides(
@@ -1130,7 +1162,14 @@ export function InfiniteCanvas({
         });
       },
       onFinish: finishDrag,
-      onCancel: finishDrag,
+      onCancel: () => {
+        setSnapGuides([]);
+        if (moved) {
+          const merged = { ...beforeDrag.positions };
+          for (const [nid, pos] of latest) merged[nid] = pos;
+          persist(recordLocalState(beforeDrag, localState(merged)));
+        }
+      },
     });
   };
 
@@ -1222,40 +1261,58 @@ export function InfiniteCanvas({
     });
   };
 
-  const onWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (!contextMenu) return;
+    contextMenuRef.current?.focus();
+    const close = (event: PointerEvent) => {
+      if (!contextMenuRef.current?.contains(event.target as Node)) setContextMenu(null);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setContextMenu(null);
+      }
+    };
+    document.addEventListener("pointerdown", close, true);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("pointerdown", close, true);
+      document.removeEventListener("keydown", key, true);
+    };
+  }, [contextMenu]);
+  const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => {});
+  wheelHandlerRef.current = (event) => {
     const rect = surfaceRef.current?.getBoundingClientRect();
-    const sx = e.clientX - (rect?.left ?? 0);
-    const sy = e.clientY - (rect?.top ?? 0);
-    const v = viewRef.current;
-    const scale = Math.min(2, Math.max(0.2, v.scale * (1 - e.deltaY * 0.0012)));
-    const wx = (sx - v.x) / v.scale;
-    const wy = (sy - v.y) / v.scale;
-    setAndPersistView({ scale, x: sx - wx * scale, y: sy - wy * scale });
-  };
-
-  const fitView = () => {
-    if (nodes.length === 0) return setAndPersistView({ x: 0, y: 0, scale: 1 });
-    let minX = Number.POSITIVE_INFINITY;
-    let minY = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    let maxY = Number.NEGATIVE_INFINITY;
-    for (const n of nodes) {
-      const p = posOf(n.id);
-      const dimensions = nodeDimensions(n, ratio);
-      minX = Math.min(minX, p.x);
-      minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x + dimensions.width);
-      maxY = Math.max(maxY, p.y + dimensions.height);
-    }
-    const rect = surfaceRef.current?.getBoundingClientRect();
-    const cw = rect?.width ?? 800;
-    const ch = rect?.height ?? 600;
-    const scale = Math.min(
-      1,
-      Math.max(0.2, Math.min(cw / (maxX - minX + 80), ch / (maxY - minY + 80))),
+    if (!rect) return;
+    setContextMenu(null);
+    const next = zoomCanvasAt(
+      viewRef.current,
+      { x: event.clientX - rect.left, y: event.clientY - rect.top },
+      wheelZoomFactor(event.deltaY, event.deltaMode, rect.height),
     );
-    setAndPersistView({ scale, x: 40 - minX * scale, y: 40 - minY * scale });
+    const state = recordLocalState(localState(), localState(undefined, next), "viewport:wheel");
+    persist(state);
+  };
+  useEffect(() => {
+    if (viewPrefs.mode !== "graph" || !surfaceRef.current) return;
+    return bindCanvasWheel(surfaceRef.current, (event) => wheelHandlerRef.current(event));
+  }, [viewPrefs.mode]);
+  const fitView = () => {
+    const rect = surfaceRef.current?.getBoundingClientRect();
+    setAndPersistView(
+      fitCanvasBounds(
+        graphNodes.map((node) => boundsAt(node, posOf(node.id))),
+        rect?.width ?? 800,
+        rect?.height ?? 600,
+      ),
+    );
+  };
+  const zoomCenter = (factor: number) => {
+    const rect = surfaceRef.current?.getBoundingClientRect();
+    if (rect)
+      setAndPersistView(
+        zoomCanvasAt(viewRef.current, { x: rect.width / 2, y: rect.height / 2 }, factor),
+      );
   };
 
   /* ── auto-layout: switch arrangement / tidy ──────────────────────────── */
@@ -1275,27 +1332,60 @@ export function InfiniteCanvas({
     invalidateTaskSubmissionQueries(queryClient, projectId);
   };
 
+  const savePrompt = useMutation({
+    mutationFn: (input: { node: CanvasNode; prompt: string; name: string }) => {
+      const { node, prompt, name } = input;
+      if (node.kind === "asset")
+        return api(`/api/projects/${projectId}/assets/${node.refId}`, {
+          method: "PATCH",
+          json: { prompt, name },
+        });
+      if (node.kind === "derived")
+        return api(`/api/projects/${projectId}/assets/derived/${node.refId}`, {
+          method: "PATCH",
+          json: { prompt, name },
+        });
+      if (node.kind === "storyboard")
+        return api(`/api/projects/${projectId}/storyboards/${node.refId}`, {
+          method: "PATCH",
+          json: { visualPrompt: prompt },
+        });
+      return api(`/api/projects/${projectId}/tracks/${node.refId}`, {
+        method: "PATCH",
+        json: { prompt },
+      });
+    },
+    onSuccess: invalidate,
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
+
   const generateOne = useCallback(
-    (node: CanvasNode) => {
+    async (node: CanvasNode) => {
+      if (!canGenerateCanvasNode(node)) return;
+      const draft = drafts.current[node.id];
+      if (draft) {
+        await savePrompt.mutateAsync({ node, ...draft });
+        delete drafts.current[node.id];
+      }
       if (node.kind === "storyboard")
         return api(`/api/projects/${projectId}/storyboards/generate`, {
           method: "POST",
-          json: { storyboardIds: [node.refId] },
+          json: { storyboardIds: [node.refId], model: nodeModels[node.id] ?? null },
         });
       if (node.kind === "track")
         return api(`/api/projects/${projectId}/tracks/generate`, {
           method: "POST",
-          json: { trackIds: [node.refId] },
+          json: { trackIds: [node.refId], model: nodeModels[node.id] ?? null },
         });
       return api(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
         json:
           node.kind === "derived"
-            ? { assetIds: [], derivedAssetIds: [node.refId] }
-            : { assetIds: [node.refId] },
+            ? { assetIds: [], derivedAssetIds: [node.refId], model: nodeModels[node.id] ?? null }
+            : { assetIds: [node.refId], model: nodeModels[node.id] ?? null },
       });
     },
-    [projectId],
+    [projectId, nodeModels, savePrompt.mutateAsync],
   );
 
   const generate = useMutation({
@@ -1308,7 +1398,7 @@ export function InfiniteCanvas({
       const failures = await runSelectedGeneration(
         selected,
         nodeById,
-        (node) => isNodeGenerationTaskActive(taskRows, node),
+        (node) => !canGenerateCanvasNode(node) || isNodeGenerationTaskActive(taskRows, node),
         generateOne,
       );
       if (failures.length > 0) throw failures[0];
@@ -1327,6 +1417,12 @@ export function InfiniteCanvas({
   const regenerateFlow = resolveRegenerateFlow(undefined);
   const runGenerate = async (node: CanvasNode) => {
     if (
+      !canGenerateCanvasNode(node) ||
+      isNodeGenerationTaskActive(taskRows, node) ||
+      generate.isPending
+    )
+      return;
+    if (
       regenerateFlow === "legacy-confirm" &&
       nodeHasResult(node) &&
       !(await confirm(t.regenerateConfirm))
@@ -1343,12 +1439,24 @@ export function InfiniteCanvas({
   const generatePrompt = useMutation({
     mutationFn: async (node: CanvasNode) => {
       const request = buildPromptGenerationRequest(projectId, node);
-      return api(request.path, request.init);
+      return api(request.path, {
+        ...request.init,
+        json: { ...request.init.json, authoringModel: authoringModels[node.id] ?? null },
+      });
     },
     onSuccess: invalidate,
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const runGeneratePrompt = async (node: CanvasNode) => {
+    const draft = drafts.current[node.id];
+    if (draft) {
+      try {
+        await savePrompt.mutateAsync({ node, ...draft });
+        delete drafts.current[node.id];
+      } catch {
+        return;
+      }
+    }
     if (!(await confirmRegenerate(!!node.prompt.trim(), () => confirm(t.regenerateConfirm))))
       return;
     generatePrompt.mutate(node);
@@ -1391,7 +1499,15 @@ export function InfiniteCanvas({
     mutationFn: (input: { kind: NodeKind; id: string; instruction: string }) =>
       api(`/api/projects/${projectId}/canvas/edit`, {
         method: "POST",
-        json: { kind: input.kind, id: input.id, instruction: input.instruction },
+        json: {
+          kind: input.kind,
+          id: input.id,
+          instruction: input.instruction,
+          model:
+            nodeModels[
+              `${input.kind === "asset" ? "as" : input.kind === "derived" ? "da" : "sb"}:${input.id}`
+            ] ?? null,
+        },
       }),
     onSuccess: invalidate,
   });
@@ -1537,32 +1653,6 @@ export function InfiniteCanvas({
   const promoteVariation = useMutation({
     mutationFn: (derivedRefId: string) =>
       api(`/api/projects/${projectId}/assets/derived/${derivedRefId}/promote`, { method: "POST" }),
-    onSuccess: invalidate,
-  });
-
-  const savePrompt = useMutation({
-    mutationFn: (input: { node: CanvasNode; prompt: string; name: string }) => {
-      const { node, prompt, name } = input;
-      if (node.kind === "asset")
-        return api(`/api/projects/${projectId}/assets/${node.refId}`, {
-          method: "PATCH",
-          json: { prompt, name },
-        });
-      if (node.kind === "derived")
-        return api(`/api/projects/${projectId}/assets/derived/${node.refId}`, {
-          method: "PATCH",
-          json: { prompt, name },
-        });
-      if (node.kind === "storyboard")
-        return api(`/api/projects/${projectId}/storyboards/${node.refId}`, {
-          method: "PATCH",
-          json: { visualPrompt: prompt },
-        });
-      return api(`/api/projects/${projectId}/tracks/${node.refId}`, {
-        method: "PATCH",
-        json: { prompt },
-      });
-    },
     onSuccess: invalidate,
   });
 
@@ -1784,6 +1874,7 @@ export function InfiniteCanvas({
   const selectedGeneratableNodes = selectedList
     .map((id) => nodeById.get(id))
     .filter((node): node is CanvasNode => Boolean(node))
+    .filter(canGenerateCanvasNode)
     .filter((node) => !isNodeGenerationTaskActive(taskRows, node));
   const selectedGenerationActive =
     selected.size > 1 &&
@@ -1966,6 +2057,42 @@ export function InfiniteCanvas({
 
   const trailingActions = (
     <div className="flex items-center gap-2">
+      {viewPrefs.mode === "graph" && (
+        <>
+          <button
+            type="button"
+            className="btn-ghost px-2"
+            onClick={() => zoomCenter(1 / 1.2)}
+            aria-label={t.canvasZoomOut}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="btn-ghost px-1 text-xs"
+            onClick={() => zoomCenter(1 / view.scale)}
+          >
+            {Math.round(view.scale * 100)}%
+          </button>
+          <button
+            type="button"
+            className="btn-ghost px-2"
+            onClick={() => zoomCenter(1.2)}
+            aria-label={t.canvasZoomIn}
+          >
+            +
+          </button>
+        </>
+      )}
+      {soleNode && closedInspector === soleNode.id && (
+        <button
+          type="button"
+          className="btn-ghost text-xs"
+          onClick={() => setClosedInspector(null)}
+        >
+          {t.canvasEditNode}
+        </button>
+      )}
       <button
         type="button"
         className="btn-ghost bg-panel px-2 py-1.5 text-xs"
@@ -2062,7 +2189,7 @@ export function InfiniteCanvas({
         onFitView={onToolbarFit}
         trailingActions={trailingActions}
       />
-      <div className="relative flex flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="relative h-full min-w-0 flex-1 overflow-hidden">
           {viewPrefs.mode === "graph" && (
             <>
@@ -2080,9 +2207,32 @@ export function InfiniteCanvas({
               {/* pannable surface */}
               <div
                 ref={surfaceRef}
-                className="h-full w-full cursor-grab active:cursor-grabbing"
+                className="h-full w-full touch-none cursor-grab overscroll-none active:cursor-grabbing"
+                data-testid="canvas-surface"
                 onPointerDown={startPan}
-                onWheel={onWheel}
+                onContextMenu={(event) => {
+                  if (
+                    (event.target as Element).closest("input, textarea, [contenteditable='true']")
+                  )
+                    return;
+                  event.preventDefault();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const nodeId =
+                    (event.target as Element).closest<HTMLElement>("[data-canvas-node]")?.dataset
+                      .canvasNode ?? null;
+                  if (nodeId) {
+                    recordLocalState(
+                      localState(),
+                      localState(undefined, undefined, new Set([nodeId])),
+                    );
+                    setClosedInspector(null);
+                  }
+                  setContextMenu({
+                    x: Math.max(8, Math.min(rect.width - 220, event.clientX - rect.left)),
+                    y: Math.max(8, Math.min(rect.height - 260, event.clientY - rect.top)),
+                    nodeId,
+                  });
+                }}
               >
                 <div
                   ref={transformRef}
@@ -2195,6 +2345,7 @@ export function InfiniteCanvas({
                             : t.generateImage,
                       activeLabel: t.generating,
                       active: isNodeGenerationTaskActive(taskRows, node),
+                      disabled: !canGenerateCanvasNode(node),
                       submitting: generate.isPending,
                     });
                     const previewRatio = nodePreviewRatio(node, ratio);
@@ -2213,7 +2364,12 @@ export function InfiniteCanvas({
                               ? "border-sky-400 ring-1 ring-sky-400/60"
                               : "border-edge"
                         }`}
-                        style={{ left: p.x, top: p.y, width: dimensions.width }}
+                        style={{
+                          left: p.x,
+                          top: p.y,
+                          width: dimensions.width,
+                          height: dimensions.height,
+                        }}
                         onPointerDown={(event) => startDrag(event, node.id)}
                         onDragStart={(event) => event.preventDefault()}
                         onMouseEnter={() => setHoveredId(node.id)}
@@ -2438,6 +2594,93 @@ export function InfiniteCanvas({
             </div>
           )}
         </div>
+        {contextMenu && (
+          <div
+            ref={contextMenuRef}
+            role="menu"
+            tabIndex={-1}
+            data-testid="canvas-context-menu"
+            className="absolute z-40 flex w-52 flex-col gap-1 rounded-lg border border-edge bg-panel p-2 shadow-xl"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+          >
+            <button
+              role="menuitem"
+              type="button"
+              className="btn-ghost justify-start text-xs"
+              onClick={() => {
+                fitView();
+                setContextMenu(null);
+              }}
+            >
+              {t.fitView}
+            </button>
+            <button
+              role="menuitem"
+              type="button"
+              className="btn-ghost justify-start text-xs"
+              onClick={() => {
+                arrange(layoutMode);
+                setContextMenu(null);
+              }}
+            >
+              {t.arrangeByType}
+            </button>
+            {contextMenu.nodeId && (
+              <>
+                <button
+                  role="menuitem"
+                  type="button"
+                  className="btn-ghost justify-start text-xs"
+                  onClick={() => {
+                    setClosedInspector(null);
+                    setContextMenu(null);
+                  }}
+                >
+                  {t.canvasEditNode}
+                </button>
+                <button
+                  role="menuitem"
+                  type="button"
+                  className="btn-ghost justify-start text-xs"
+                  disabled={busy}
+                  onClick={() => {
+                    const node = nodeById.get(contextMenu.nodeId ?? "");
+                    if (node) void runGenerate(node);
+                    setContextMenu(null);
+                  }}
+                >
+                  {t.regenerate}
+                </button>
+                <button
+                  role="menuitem"
+                  type="button"
+                  className="btn-ghost justify-start text-xs text-red-400"
+                  disabled={busy}
+                  onClick={() => {
+                    void removeSelected();
+                    setContextMenu(null);
+                  }}
+                >
+                  {t.delete}
+                </button>
+              </>
+            )}
+            {!contextMenu.nodeId && (
+              <button
+                role="menuitem"
+                type="button"
+                className="btn-ghost justify-start text-xs"
+                disabled={busy}
+                onClick={() => {
+                  createStoryboard.mutate();
+                  setContextMenu(null);
+                }}
+              >
+                {t.newStoryboard}
+              </button>
+            )}
+          </div>
+        )}
         {shortcutOpen && (
           <CanvasShortcutOverlay
             labels={{
@@ -2453,10 +2696,26 @@ export function InfiniteCanvas({
         )}
 
         {/* inspector */}
-        {soleNode && (
+        {soleNode && closedInspector !== soleNode.id && (
           <CanvasInspectorPanel width={viewPrefs.inspectorWidth} onWidthChange={setInspectorWidth}>
             <Inspector
               key={soleNode.id}
+              draft={drafts.current[soleNode.id]}
+              onDraft={(draft) => {
+                drafts.current[soleNode.id] = draft;
+              }}
+              model={
+                Object.prototype.hasOwnProperty.call(nodeModels, soleNode.id)
+                  ? (nodeModels[soleNode.id] ?? null)
+                  : (soleNode.model ?? null)
+              }
+              onModel={(model) =>
+                setNodeModels((previous) => ({ ...previous, [soleNode.id]: model }))
+              }
+              authoringModel={authoringModels[soleNode.id] ?? null}
+              onAuthoringModel={(model) =>
+                setAuthoringModels((previous) => ({ ...previous, [soleNode.id]: model }))
+              }
               node={soleNode}
               edges={nodeEdges}
               nodeById={nodeById}
@@ -2483,9 +2742,7 @@ export function InfiniteCanvas({
               }
               audioSubmitting={generateAudio.isPending}
               editSubmitting={editImage.isPending}
-              onClose={() =>
-                recordLocalState(localState(), localState(undefined, undefined, new Set()))
-              }
+              onClose={() => setClosedInspector(soleNode.id)}
               onGenerate={() => runGenerate(soleNode)}
               onGeneratePrompt={() => runGeneratePrompt(soleNode)}
               onGenerateAudio={() => generateAudio.mutate(soleNode.refId)}
@@ -2497,7 +2754,10 @@ export function InfiniteCanvas({
               onPromote={() => promoteVariation.mutate(soleNode.refId)}
               onDelete={removeSelected}
               onUnlink={(payload) => unlink.mutate(payload)}
-              onSave={(prompt, name) => savePrompt.mutate({ node: soleNode, prompt, name })}
+              onSave={async (prompt, name) => {
+                await savePrompt.mutateAsync({ node: soleNode, prompt, name });
+                delete drafts.current[soleNode.id];
+              }}
               onPreview={() =>
                 soleNode.media.src &&
                 setLightbox({
@@ -2615,6 +2875,12 @@ interface ViewState {
 }
 
 function Inspector({
+  draft,
+  onDraft,
+  model,
+  onModel,
+  authoringModel,
+  onAuthoringModel,
   node,
   edges,
   nodeById,
@@ -2644,6 +2910,12 @@ function Inspector({
   onEdit,
   onSelectCandidate,
 }: {
+  draft?: { prompt: string; name: string };
+  onDraft: (draft: { prompt: string; name: string }) => void;
+  model: string | null;
+  onModel: (model: string | null) => void;
+  authoringModel: string | null;
+  onAuthoringModel: (model: string | null) => void;
   node: CanvasNode;
   edges: Edge[];
   nodeById: Map<string, CanvasNode>;
@@ -2667,15 +2939,44 @@ function Inspector({
   variationCount: number;
   onDelete: () => void;
   onUnlink: (payload: Record<string, unknown>) => void;
-  onSave: (prompt: string, name: string) => void;
+  onSave: (prompt: string, name: string) => Promise<void>;
   onPreview: () => void;
   onGenerateAudio: () => void;
   onEdit: (instruction: string) => void;
   onSelectCandidate: (candidateId: string) => void;
 }) {
   const { t } = useI18n();
-  const [name, setName] = useState(node.name);
-  const [prompt, setPrompt] = useState(node.prompt);
+  const [name, setNameState] = useState(draft?.name ?? node.name);
+  const [prompt, setPromptState] = useState(draft?.prompt ?? node.prompt);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const baseline = useRef({ name: node.name, prompt: node.prompt });
+  const setName = (value: string) => {
+    setNameState(value);
+    onDraft({ name: value, prompt });
+  };
+  const setPrompt = (value: string) => {
+    setPromptState(value);
+    onDraft({ name, prompt: value });
+  };
+  useEffect(() => {
+    if (prompt === baseline.current.prompt) setPromptState(node.prompt);
+    if (name === baseline.current.name) setNameState(node.name);
+    baseline.current = { name: node.name, prompt: node.prompt };
+  }, [node.prompt, node.name, prompt, name]);
+  const saveThen = async (action?: () => void) => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSave(prompt, name);
+      action?.();
+    } catch (error) {
+      setSaveError(taskSubmissionErrorMessage(error, t));
+    } finally {
+      setSaving(false);
+    }
+  };
   const [instruction, setInstruction] = useState("");
   const editableName = node.kind === "asset" || node.kind === "derived";
   const dirty = prompt !== node.prompt || (editableName && name !== node.name);
@@ -2692,7 +2993,7 @@ function Inspector({
     activeLabel: t.generating,
     active: generationActive,
     submitting: generationSubmitting,
-    disabled: busy,
+    disabled: busy || !canGenerateCanvasNode(node),
   });
   const editState = taskButtonState({
     label: t.applyEdit,
@@ -2717,7 +3018,7 @@ function Inspector({
   });
 
   return (
-    <div className="absolute right-0 top-0 z-30 flex h-full w-72 flex-col gap-3 overflow-y-auto border-l border-edge bg-panel p-3 shadow-lg">
+    <div className="flex w-full min-w-0 flex-col gap-3 p-3">
       <div className="flex items-center gap-2">
         <NodeKindDot kind={node.kind} />
         {node.index && (
@@ -2770,6 +3071,27 @@ function Inspector({
         />
       )}
 
+      {canGenerateCanvasNode(node) && (
+        <CanvasGenerationControls
+          projectId={projectId}
+          nodeKind={node.kind}
+          nodeId={node.refId}
+          model={model}
+          onModel={onModel}
+          authoringModel={authoringModel}
+          onAuthoringModel={onAuthoringModel}
+        />
+      )}
+      <CanvasCandidateDetails
+        candidates={node.candidates ?? []}
+        prompt={prompt}
+        onApply={setPrompt}
+      />
+      {saveError && (
+        <p role="alert" className="text-xs text-red-400">
+          {saveError}
+        </p>
+      )}
       {editableName && (
         <label className="block space-y-1">
           <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.nameLabel}</span>
@@ -2788,12 +3110,18 @@ function Inspector({
           onChange={setPrompt}
         />
       </div>
+      <details>
+        <summary className="cursor-pointer text-xs text-zinc-400">
+          {t.canvasStructuredPrompt}
+        </summary>
+        <PromptSlotEditor text={prompt} onApply={setPrompt} />
+      </details>
       <div className="flex gap-2">
         <button
           type="button"
           className="btn flex-1 justify-center text-xs"
-          disabled={busy || !dirty}
-          onClick={() => onSave(prompt, name)}
+          disabled={busy || saving || !dirty}
+          onClick={() => void saveThen()}
         >
           {t.save}
         </button>
@@ -2828,8 +3156,8 @@ function Inspector({
         <button
           type="button"
           className="btn-ghost bg-surface px-2 py-1.5 text-xs"
-          disabled={generateState.disabled}
-          onClick={onGenerate}
+          disabled={generateState.disabled || saving}
+          onClick={() => void saveThen(onGenerate)}
         >
           {generateState.busy ? (
             <Loader2 size={13} className="animate-spin" />
@@ -2849,7 +3177,7 @@ function Inspector({
           <button
             type="button"
             className="btn-ghost bg-surface px-2 py-1.5 text-xs"
-            disabled={promptState.disabled}
+            disabled={promptState.disabled || saving}
             onClick={onGeneratePrompt}
           >
             {promptState.busy ? (

@@ -22,6 +22,7 @@ export const QUEUE_PANEL_PAGE_SIZE = 30;
 
 type GlobalQueueWidgetProps = {
   projectId: string;
+  embedded?: boolean;
 };
 
 type BatchRetryResponse = {
@@ -35,7 +36,7 @@ function interpolate(template: string, values: Record<string, number>): string {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? `{${key}}`));
 }
 
-export function GlobalQueueWidget({ projectId }: GlobalQueueWidgetProps) {
+export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWidgetProps) {
   const { t } = useI18n();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -127,8 +128,8 @@ export function GlobalQueueWidget({ projectId }: GlobalQueueWidgetProps) {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-40">
-      {!expanded ? (
+    <div className={embedded ? "min-w-0" : "fixed bottom-4 right-4 z-40"}>
+      {!expanded && !embedded ? (
         <button
           type="button"
           className="panel flex items-center gap-2 rounded-full border border-edge px-4 py-3 text-sm text-white shadow-xl"
@@ -146,7 +147,11 @@ export function GlobalQueueWidget({ projectId }: GlobalQueueWidgetProps) {
         </button>
       ) : (
         <section
-          className="panel w-[min(34rem,calc(100vw-2rem))] overflow-hidden shadow-2xl"
+          className={
+            embedded
+              ? "min-w-0"
+              : "panel w-[min(34rem,calc(100vw-2rem))] overflow-hidden shadow-2xl"
+          }
           aria-label={t.queueTitle}
         >
           <div className="flex items-center justify-between gap-3 border-b border-edge p-3">
@@ -160,6 +165,7 @@ export function GlobalQueueWidget({ projectId }: GlobalQueueWidgetProps) {
             <button
               type="button"
               className="btn-ghost px-2 py-1 text-xs"
+              hidden={embedded}
               aria-expanded
               aria-label={t.close}
               onClick={() => setExpanded(false)}

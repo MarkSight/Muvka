@@ -45,6 +45,44 @@ describe("system config commands", () => {
     expect(row.enabled).toBe(true);
     expect(row.concurrency).toBe(2);
   });
+  it.each([null, "usr_test"])(
+    "regression: 修改连接后旧检测失效，调度配置保留检测（2026-09-11，%s）",
+    (owner) => {
+      const db = makeDb();
+      if (owner)
+        db.insert(users)
+          .values({ id: owner, name: owner, passwordHash: "h", locale: "zh", createdAt: 1 })
+          .run();
+      const provider = BUILTIN_PROVIDERS.find((row) => row.id === "lmstudio")!;
+      upsertProviderConfig(db, provider, { enabled: false }, owner);
+      const row = db.select().from(providerConfigs).get()!;
+      const mark = () =>
+        db
+          .update(providerConfigs)
+          .set({ lastTestOk: true, lastTestAt: 1000 })
+          .where(eq(providerConfigs.id, row.id))
+          .run();
+      mark();
+      upsertProviderConfig(db, provider, { concurrency: 2 }, owner);
+      expect(db.select().from(providerConfigs).get()?.lastTestOk).toBe(true);
+      upsertProviderConfig(
+        db,
+        provider,
+        { inputValues: { baseUrl: "http://localhost:9999" } },
+        owner,
+      );
+      expect(db.select().from(providerConfigs).get()).toMatchObject({
+        lastTestOk: null,
+        lastTestAt: null,
+      });
+      mark();
+      upsertProviderConfig(db, provider, { enabled: true }, owner);
+      expect(db.select().from(providerConfigs).get()).toMatchObject({
+        lastTestOk: null,
+        lastTestAt: null,
+      });
+    },
+  );
   it("upserts one global binding per slot", () => {
     const db = makeDb();
     upsertGlobalModelBinding(db, {

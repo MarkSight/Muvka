@@ -205,7 +205,41 @@ export function MarkdownEditor({
           </div>
         </div>
         {displayContent.trim() ? (
-          <MarkdownView content={displayContent} />
+          <>
+            {(() => {
+              const headingMatches = Array.from(displayContent.matchAll(/^(#{1,3})\s+(.+)$/gm))
+                .map((m) => {
+                  const levelStr = m[1] ?? "";
+                  const textStr = (m[2] ?? "").trim();
+                  return {
+                    level: levelStr.length,
+                    text: textStr,
+                    id: textStr.toLowerCase().replace(/\s+/g, "-"),
+                  };
+                })
+                .filter((h) => h.text.length > 0);
+              if (headingMatches.length < 2) return null;
+              return (
+                <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded bg-surface/50 p-1.5 text-xs text-zinc-400">
+                  <span className="text-zinc-500 font-medium px-1">{t.uiJumpToHeading}:</span>
+                  {headingMatches.slice(0, 8).map((h) => (
+                    <button
+                      key={h.id + h.text}
+                      type="button"
+                      className="rounded px-1.5 py-0.5 hover:bg-surface hover:text-zinc-200 transition-colors truncate max-w-[140px]"
+                      onClick={() => {
+                        const el = document.getElementById(h.id);
+                        el?.scrollIntoView({ behavior: "smooth" });
+                      }}
+                    >
+                      {h.text}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
+            <MarkdownView content={displayContent} />
+          </>
         ) : (
           <p className="text-sm text-zinc-500">
             {t.empty} - {t.clickToEdit}
