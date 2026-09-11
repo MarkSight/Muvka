@@ -64,142 +64,78 @@ export function computeSnapGuides(
   if (!validBounds(dragged) || !Number.isFinite(scale) || scale <= 0) return [];
   const threshold = SNAP_THRESHOLD_SCREEN_PX / scale;
   const validOthers = others.filter((node) => node.id !== dragged.id && validBounds(node));
-  let selected: { guide: SnapGuide; distance: number } | null = null;
+  const best: { selected: { guide: SnapGuide; distance: number } | null } = { selected: null };
   const right = dragged.x + dragged.width;
   const bottom = dragged.y + dragged.height;
-  const centerX = dragged.x + dragged.width / 2;
-  const centerY = dragged.y + dragged.height / 2;
 
+  const considerAxis = (
+    axis: "x" | "y",
+    target: number,
+    offset: number,
+    kind: SnapKind,
+    other: NodeBounds,
+  ) => {
+    const actual = dragged[axis] + offset;
+    const distance = Math.abs(actual - target);
+    if (distance > threshold) return;
+    const position = { x: dragged.x, y: dragged.y, [axis]: target - offset };
+    best.selected = candidate(
+      best.selected,
+      {
+        kind,
+        from:
+          axis === "x"
+            ? { x: target, y: Math.min(dragged.y, other.y) }
+            : { x: Math.min(dragged.x, other.x), y: target },
+        to:
+          axis === "x"
+            ? { x: target, y: Math.max(bottom, other.y + other.height) }
+            : { x: Math.max(right, other.x + other.width), y: target },
+        snapPosition: position,
+      },
+      distance,
+    );
+  };
   for (const other of validOthers) {
-    const otherRight = other.x + other.width;
-    const otherBottom = other.y + other.height;
-    const otherCenterX = other.x + other.width / 2;
-    const otherCenterY = other.y + other.height / 2;
-    const edgeX: [number, number][] = [
-      [dragged.x, other.x],
-      [dragged.x, otherRight - dragged.width],
-      [right, otherRight - dragged.width],
-      [right, other.x - dragged.width],
-    ];
-    const edgeY: [number, number][] = [
-      [dragged.y, other.y],
-      [dragged.y, otherBottom - dragged.height],
-      [bottom, otherBottom - dragged.height],
-      [bottom, other.y - dragged.height],
-    ];
-    for (const [actual, snapped] of edgeX) {
-      const distance = Math.abs(actual - snapped);
-      if (distance <= threshold)
-        selected = candidate(
-          selected,
-          {
-            kind: "edge",
-            from: { x: snapped, y: Math.min(dragged.y, other.y) },
-            to: { x: snapped, y: Math.max(bottom, otherBottom) },
-            snapPosition: { x: snapped, y: dragged.y },
-          },
-          distance,
-        );
+    for (const target of [other.x, other.x + other.width]) {
+      for (const offset of [0, dragged.width]) considerAxis("x", target, offset, "edge", other);
     }
-    for (const [actual, snapped] of edgeY) {
-      const distance = Math.abs(actual - snapped);
-      if (distance <= threshold)
-        selected = candidate(
-          selected,
-          {
-            kind: "edge",
-            from: { x: Math.min(dragged.x, other.x), y: snapped },
-            to: { x: Math.max(right, otherRight), y: snapped },
-            snapPosition: { x: dragged.x, y: snapped },
-          },
-          distance,
-        );
+    for (const target of [other.y, other.y + other.height]) {
+      for (const offset of [0, dragged.height]) considerAxis("y", target, offset, "edge", other);
     }
-    const anchorX: [number, number][] = [
-      [centerX, otherCenterX],
-      [dragged.x, other.x],
-      [right, otherRight],
-    ];
-    const anchorY: [number, number][] = [
-      [centerY, otherCenterY],
-      [dragged.y, other.y],
-      [bottom, otherBottom],
-    ];
-    for (const [actual, snapped] of anchorX) {
-      const distance = Math.abs(actual - snapped);
-      if (distance <= threshold)
-        selected = candidate(
-          selected,
-          {
-            kind: "anchor",
-            from: { x: snapped, y: Math.min(dragged.y, other.y) },
-            to: { x: snapped, y: Math.max(bottom, otherBottom) },
-            snapPosition: { x: snapped - dragged.width / 2, y: dragged.y },
-          },
-          distance,
-        );
-    }
-    for (const [actual, snapped] of anchorY) {
-      const distance = Math.abs(actual - snapped);
-      if (distance <= threshold)
-        selected = candidate(
-          selected,
-          {
-            kind: "anchor",
-            from: { x: Math.min(dragged.x, other.x), y: snapped },
-            to: { x: Math.max(right, otherRight), y: snapped },
-            snapPosition: { x: dragged.x, y: snapped - dragged.height / 2 },
-          },
-          distance,
-        );
-    }
+    considerAxis("x", other.x + other.width / 2, dragged.width / 2, "anchor", other);
+    considerAxis("y", other.y + other.height / 2, dragged.height / 2, "anchor", other);
   }
-
-  if (!selected) {
-    for (let i = 0; i < validOthers.length && !selected; i += 1) {
-      for (let j = i + 1; j < validOthers.length && !selected; j += 1) {
-        const first = validOthers[i];
-        const second = validOthers[j];
-        if (!first || !second) continue;
-        const horizontal: [NodeBounds, NodeBounds] =
-          first.x <= second.x ? [first, second] : [second, first];
-        const gapX = horizontal[1].x - (horizontal[0].x + horizontal[0].width);
-        const desiredX = horizontal[0].x + horizontal[0].width + gapX;
-        const distanceX = Math.abs(dragged.x - desiredX);
-        if (gapX >= 0 && distanceX <= threshold) {
-          selected = {
-            guide: {
-              kind: "gap",
-              from: { x: desiredX, y: Math.min(first.y, second.y) },
-              to: { x: desiredX, y: Math.max(first.y + first.height, second.y + second.height) },
-              label: String(Math.round(gapX)),
-              snapPosition: { x: desiredX, y: dragged.y },
-            },
-            distance: distanceX,
-          };
+  // Extend an existing interval on either side, or center a node inside it.
+  for (let i = 0; i < validOthers.length; i++) {
+    for (let j = i + 1; j < validOthers.length; j++) {
+      const a = validOthers[i];
+      const b = validOthers[j];
+      if (!a || !b) continue;
+      for (const axis of ["x", "y"] as const) {
+        const size = axis === "x" ? "width" : "height";
+        const [first, second] = a[axis] <= b[axis] ? [a, b] : [b, a];
+        const gap = second[axis] - first[axis] - first[size];
+        if (gap < 0) continue;
+        for (const target of [
+          first[axis] - gap - dragged[size],
+          second[axis] + second[size] + gap,
+        ]) {
+          considerAxis(axis, target, 0, "gap", second);
         }
-        const vertical: [NodeBounds, NodeBounds] =
-          first.y <= second.y ? [first, second] : [second, first];
-        const gapY = vertical[1].y - (vertical[0].y + vertical[0].height);
-        const desiredY = vertical[0].y + vertical[0].height + gapY;
-        const distanceY = Math.abs(dragged.y - desiredY);
-        if (!selected && gapY >= 0 && distanceY <= threshold) {
-          selected = {
-            guide: {
-              kind: "gap",
-              from: { x: Math.min(first.x, second.x), y: desiredY },
-              to: { x: Math.max(first.x + first.width, second.x + second.width), y: desiredY },
-              label: String(Math.round(gapY)),
-              snapPosition: { x: dragged.x, y: desiredY },
-            },
-            distance: distanceY,
-          };
-        }
+        if (gap >= dragged[size])
+          considerAxis(
+            axis,
+            first[axis] + first[size] + (gap - dragged[size]) / 2,
+            0,
+            "gap",
+            second,
+          );
       }
     }
   }
 
-  return selected ? [selected.guide] : [];
+  return best.selected ? [best.selected.guide] : [];
 }
 
 export function resolveEndpointBinding(

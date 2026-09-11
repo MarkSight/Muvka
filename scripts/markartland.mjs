@@ -581,6 +581,7 @@ async function startWeb() {
   ensureRuntimeWebBuild();
   const runtime = await launchRuntime();
   console.log(`Web app is ready at ${runtime.origin}`);
+  openSystemBrowser(runtime.origin);
   if (!runtime.child) return;
   const cleanup = () => stopRuntime(runtime, "launcher_exit").finally(() => process.exit());
   installShellExitCleanup(cleanup);

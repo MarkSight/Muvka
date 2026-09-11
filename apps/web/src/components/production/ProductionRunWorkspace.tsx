@@ -45,10 +45,7 @@ export function ProductionRunWorkspace(props: {
     props.runId ?? runs.data?.runs.find((run) => !props.planId || run.planId === props.planId)?.id;
   const run = useQuery({
     queryKey: ["productionRun", props.projectId, selectedRunId],
-    queryFn: async () => {
-      if (!selectedRunId) throw new Error("Missing runId");
-      return unwrap(await fetchRunWithDecisions(props.projectId, selectedRunId));
-    },
+    queryFn: async () => unwrap(await fetchRunWithDecisions(props.projectId, selectedRunId ?? "")),
     enabled: Boolean(selectedRunId),
     refetchInterval: selectedRunId ? 5_000 : false,
   });

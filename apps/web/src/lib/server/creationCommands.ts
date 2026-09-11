@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { projects, scriptWorkspaces, type MarkArtLandDb } from "@markartland/db";
+import { type MarkArtLandDb, projects, scriptWorkspaces } from "@markartland/db";
 import {
   type CreativePlan,
   type PlanScenario,
-  validateCreativePlan,
   newId,
   now,
+  validateCreativePlan,
 } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
+import { commitProductionPlanProposal } from "./creativeDocumentTasks";
 import {
   type DomainResult,
   type OperationContext,
@@ -15,7 +16,6 @@ import {
   domainSuccess,
 } from "./dataObjects/contracts";
 import { createProject } from "./dataObjects/projectCommands";
-import { commitProductionPlanProposal } from "./creativeDocumentTasks";
 import { validatePlanWithRegistry } from "./productionScenarioRegistry";
 
 const DEFAULT_CONTENT_LOCALE = "zh-CN";
@@ -183,7 +183,10 @@ function readRequestRecord(
     .select()
     .from(scriptWorkspaces)
     .where(
-      and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, PLAN_WORKSPACE_KIND)),
+      and(
+        eq(scriptWorkspaces.projectId, projectId),
+        eq(scriptWorkspaces.kind, PLAN_WORKSPACE_KIND),
+      ),
     )
     .get();
   if (!workspace || typeof workspace.structured !== "object" || workspace.structured === null) {
@@ -268,8 +271,8 @@ export function createPlanForProject(
       existing.plan.brief.idea === input.brief.trim() &&
       existing.plan.story !== undefined &&
       (existing.plan.scenario !== "ad_series" ||
-        "productName" in existing.plan.story &&
-          existing.plan.story.productName === (input.title?.trim() || "未命名产品"));
+        ("productName" in existing.plan.story &&
+          existing.plan.story.productName === (input.title?.trim() || "未命名产品")));
     if (!same) {
       return domainFailure("version_conflict", "same requestId was already used for another plan");
     }
@@ -289,7 +292,10 @@ export function createPlanForProject(
     .select({ structured: scriptWorkspaces.structured })
     .from(scriptWorkspaces)
     .where(
-      and(eq(scriptWorkspaces.projectId, input.projectId), eq(scriptWorkspaces.kind, PLAN_WORKSPACE_KIND)),
+      and(
+        eq(scriptWorkspaces.projectId, input.projectId),
+        eq(scriptWorkspaces.kind, PLAN_WORKSPACE_KIND),
+      ),
     )
     .get();
   if (currentWorkspace?.structured && typeof currentWorkspace.structured === "object") {
@@ -361,7 +367,10 @@ export function createProjectWithPlan(
     );
   }
 
-  const name = input.title?.trim() || input.brief.trim().split(/\r?\n/, 1)[0]?.slice(0, 80) || "New Production";
+  const name =
+    input.title?.trim() ||
+    input.brief.trim().split(/\r?\n/, 1)[0]?.slice(0, 80) ||
+    "New Production";
   const projectResult = createProject(db, context, {
     userId: input.userId,
     name,
@@ -369,14 +378,18 @@ export function createProjectWithPlan(
     intro: input.brief.trim(),
   });
   if (!projectResult.ok) return projectResult;
-  const planResult = createPlanForProject(db, { ...context, projectId: projectResult.value.id }, {
-    projectId: projectResult.value.id,
-    scenario: input.scenario,
-    brief: input.brief,
-    title: input.title,
-    contentLocale: input.contentLocale,
-    requestId: input.requestId,
-  });
+  const planResult = createPlanForProject(
+    db,
+    { ...context, projectId: projectResult.value.id },
+    {
+      projectId: projectResult.value.id,
+      scenario: input.scenario,
+      brief: input.brief,
+      title: input.title,
+      contentLocale: input.contentLocale,
+      requestId: input.requestId,
+    },
+  );
   if (!planResult.ok) return planResult;
   return domainSuccess(
     {

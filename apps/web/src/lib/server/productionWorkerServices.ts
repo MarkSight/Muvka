@@ -1,13 +1,36 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
-import { materializeForProvider, type MarkArtLandDb, assets, comfyApiFiles, derivedAssets } from "@markartland/db";
+import {
+  type MarkArtLandDb,
+  assets,
+  comfyApiFiles,
+  derivedAssets,
+  materializeForProvider,
+} from "@markartland/db";
+import {
+  BUILTIN_PROVIDERS,
+  type VendorVideoTransport,
+  type VideoJobParams,
+  createAsyncJobTransport,
+  inputContractFromModel,
+  isVendorVideoTransport,
+  project,
+  providerBaseUrl,
+  runAsyncJobTransport,
+  runVendorVideoJob,
+  specializeDefForModel,
+} from "@markartland/providers";
 import {
   type ArtifactRef,
+  ArtifactRefSchema,
   type CapabilityProfile,
   type CreativePlan,
   type GeneratedMedia,
+  GeneratedMediaSchema,
   type GenerationIntent,
+  GenerationIntentSchema,
   type GenerationSnapshot,
+  GenerationSnapshotSchema,
   type MaterialManifest,
   type MaterialRef,
   type PlanSlice,
@@ -18,39 +41,25 @@ import {
   productionOk,
   validateCreativePlan,
   validateMaterialManifest,
-  GenerationIntentSchema,
-  ArtifactRefSchema,
-  GeneratedMediaSchema,
-  GenerationSnapshotSchema,
 } from "@markartland/shared";
-import {
-  BUILTIN_PROVIDERS,
-  createAsyncJobTransport,
-  inputContractFromModel,
-  isVendorVideoTransport,
-  project,
-  providerBaseUrl,
-  runAsyncJobTransport,
-  runVendorVideoJob,
-  specializeDefForModel,
-  type VendorVideoTransport,
-  type VideoJobParams,
-} from "@markartland/providers";
 import { and, desc, eq } from "drizzle-orm";
-import { commitPlanPatch, readCreativePlanRevision } from "./dataObjects/creativePlanCommands";
-import { computeInvalidation } from "./productionPlanProjector";
-import { planMaterials } from "./productionMaterialPlanner";
-import { prepareMaterial } from "./productionMaterialService";
-import { assessMediaQuality, type GenerationCandidate } from "./productionQualityService";
-import { proposeRepair } from "./productionRepairPlanner";
-import { buildDeliveryTimeline, type PlannedTimeline } from "./productionTimeline";
-import { renderDelivery } from "./productionRender";
-import { providerPolicyFetch } from "./outboundPolicy";
-import { resolveOwnerIdForProject, enabledProviderConfigsForOwner } from "./providerConfigResolution";
-import { hydrateProviderConfig } from "./secrets";
-import { storeRemoteAsset } from "./storage";
 import { runComfyJob } from "./comfyClient";
 import type { OperationActor, OperationSource } from "./dataObjects/contracts";
+import { commitPlanPatch, readCreativePlanRevision } from "./dataObjects/creativePlanCommands";
+import { providerPolicyFetch } from "./outboundPolicy";
+import { planMaterials } from "./productionMaterialPlanner";
+import { prepareMaterial } from "./productionMaterialService";
+import { computeInvalidation } from "./productionPlanProjector";
+import { type GenerationCandidate, assessMediaQuality } from "./productionQualityService";
+import { renderDelivery } from "./productionRender";
+import { proposeRepair } from "./productionRepairPlanner";
+import { type PlannedTimeline, buildDeliveryTimeline } from "./productionTimeline";
+import {
+  enabledProviderConfigsForOwner,
+  resolveOwnerIdForProject,
+} from "./providerConfigResolution";
+import { hydrateProviderConfig } from "./secrets";
+import { storeRemoteAsset } from "./storage";
 
 /** Runtime-only data carried beside a frozen production snapshot. */
 export interface ProductionExecutionSnapshot {
@@ -100,10 +109,14 @@ function planFor(
 ): ProductionResult<CreativePlan> {
   const result = readCreativePlanRevision(db, projectId, ref);
   if (!result.ok) {
-    return productionError("reference_unavailable", "frozen creative plan revision is unavailable", {
-      recoverable: false,
-      details: { projectId, planId: ref.planId, revision: ref.revision, reason: result.message },
-    });
+    return productionError(
+      "reference_unavailable",
+      "frozen creative plan revision is unavailable",
+      {
+        recoverable: false,
+        details: { projectId, planId: ref.planId, revision: ref.revision, reason: result.message },
+      },
+    );
   }
   return productionOk(result.value.plan);
 }
@@ -145,7 +158,12 @@ function manifestForGroup(plan: CreativePlan, groupId: string): MaterialManifest
       order: 0,
     });
   }
-  return { manifestId: `manifest_${plan.planId}_${plan.revision}_${groupId}`, planId: plan.planId, planRevision: plan.revision, materials };
+  return {
+    manifestId: `manifest_${plan.planId}_${plan.revision}_${groupId}`,
+    planId: plan.planId,
+    planRevision: plan.revision,
+    materials,
+  };
 }
 
 function sliceForGroup(plan: CreativePlan, groupId: string): PlanSlice {
@@ -182,20 +200,31 @@ function sliceForGroup(plan: CreativePlan, groupId: string): PlanSlice {
 
 function assetLocation(db: MarkArtLandDb, projectId: string, assetId: string): string | null {
   const asset = db
-    .select({ generatedImagePath: assets.generatedImagePath, referenceImagePath: assets.referenceImagePath, filePath: assets.filePath })
+    .select({
+      generatedImagePath: assets.generatedImagePath,
+      referenceImagePath: assets.referenceImagePath,
+      filePath: assets.filePath,
+    })
     .from(assets)
     .where(and(eq(assets.projectId, projectId), eq(assets.id, assetId)))
     .get();
   if (asset) return asset.generatedImagePath ?? asset.referenceImagePath ?? asset.filePath ?? null;
   const derived = db
-    .select({ generatedImagePath: derivedAssets.generatedImagePath, referenceImagePath: derivedAssets.referenceImagePath })
+    .select({
+      generatedImagePath: derivedAssets.generatedImagePath,
+      referenceImagePath: derivedAssets.referenceImagePath,
+    })
     .from(derivedAssets)
     .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, assetId)))
     .get();
   return derived?.generatedImagePath ?? derived?.referenceImagePath ?? null;
 }
 
-function materialLocations(db: MarkArtLandDb, projectId: string, snapshot: GenerationSnapshot): ProductionResult<Record<string, string>> {
+function materialLocations(
+  db: MarkArtLandDb,
+  projectId: string,
+  snapshot: GenerationSnapshot,
+): ProductionResult<Record<string, string>> {
   const locations: Record<string, string> = {};
   for (const reference of snapshot.references) {
     const path = assetLocation(db, projectId, reference.materialId);
@@ -207,7 +236,9 @@ function materialLocations(db: MarkArtLandDb, projectId: string, snapshot: Gener
   return productionOk(locations);
 }
 
-function roleForSnapshot(role: string): "identity_ref" | "first_frame" | "last_frame" | "reference_video" | "reference_audio" {
+function roleForSnapshot(
+  role: string,
+): "identity_ref" | "first_frame" | "last_frame" | "reference_video" | "reference_audio" {
   if (role === "first_frame") return "first_frame";
   if (role === "last_frame") return "last_frame";
   if (role === "motion_reference") return "reference_video";
@@ -219,11 +250,19 @@ function resolveVideoProvider(db: MarkArtLandDb, projectId: string, profile: Cap
   const ownerId = resolveOwnerIdForProject(db, projectId);
   const configs = enabledProviderConfigsForOwner(db, ownerId);
   for (const entry of configs) {
-    const definition = BUILTIN_PROVIDERS.find((candidate) => candidate.id === entry.config.providerId);
+    const definition = BUILTIN_PROVIDERS.find(
+      (candidate) => candidate.id === entry.config.providerId,
+    );
     if (!definition) continue;
-    const model = definition.models.find((candidate) => candidate.kind === "video" && candidate.modelName === profile.modelId);
+    const model = definition.models.find(
+      (candidate) => candidate.kind === "video" && candidate.modelName === profile.modelId,
+    );
     if (!model) continue;
-    return { def: specializeDefForModel(definition, profile.modelId), config: hydrateProviderConfig(entry.config), model };
+    return {
+      def: specializeDefForModel(definition, profile.modelId),
+      config: hydrateProviderConfig(entry.config),
+      model,
+    };
   }
   return null;
 }
@@ -235,13 +274,18 @@ async function submitFrozenGeneration(
 ): Promise<ProductionResult<{ outcome: { state: "succeeded"; media: GeneratedMedia } }>> {
   const snapshot = GenerationSnapshotSchema.safeParse(input.snapshot);
   const profile = input.profile;
-  if (!snapshot.success || !profile) return fail("generation snapshot or capability profile is unavailable");
+  if (!snapshot.success || !profile)
+    return fail("generation snapshot or capability profile is unavailable");
   const locationResult = input.materialLocations
     ? productionOk(input.materialLocations)
     : materialLocations(db, projectId, snapshot.data);
   if (!locationResult.ok) return locationResult;
   const provider = resolveVideoProvider(db, projectId, profile);
-  if (!provider) return fail("no enabled provider matches the frozen capability profile", { profileId: profile.profileId, modelId: profile.modelId });
+  if (!provider)
+    return fail("no enabled provider matches the frozen capability profile", {
+      profileId: profile.profileId,
+      modelId: profile.modelId,
+    });
   const material = snapshot.data.references.map((reference) => ({
     role: roleForSnapshot(reference.semanticRole),
     value: locationResult.value[reference.materialId] ?? "",
@@ -252,13 +296,25 @@ async function submitFrozenGeneration(
     material,
     request: { maxByRole: {}, wantsVoice: snapshot.data.parameters.generateAudio },
     aspect: snapshot.data.parameters.aspectRatio,
-    durationSec: snapshot.data.parameters.providerDurationSec && snapshot.data.parameters.providerDurationSec > 0 ? snapshot.data.parameters.providerDurationSec : Math.max(1, Math.round(snapshot.data.parameters.targetDurationMs / 1000)),
+    durationSec:
+      snapshot.data.parameters.providerDurationSec &&
+      snapshot.data.parameters.providerDurationSec > 0
+        ? snapshot.data.parameters.providerDurationSec
+        : Math.max(1, Math.round(snapshot.data.parameters.targetDurationMs / 1000)),
     resolution: snapshot.data.parameters.resolution,
     mode: snapshot.data.mode,
     planRef: snapshot.data.planRef,
     groupId: snapshot.data.groupId,
   });
-  if (!intentResult.success) return productionError("invalid_input", "frozen generation snapshot cannot become a provider intent", { recoverable: false, details: { issues: intentResult.error.issues.map((issue) => issue.message) } });
+  if (!intentResult.success)
+    return productionError(
+      "invalid_input",
+      "frozen generation snapshot cannot become a provider intent",
+      {
+        recoverable: false,
+        details: { issues: intentResult.error.issues.map((issue) => issue.message) },
+      },
+    );
   const intent = intentResult.data;
   try {
     let storedPath: string;
@@ -267,30 +323,68 @@ async function submitFrozenGeneration(
         modelName: provider.model.modelName,
         prompt: snapshot.data.prompt.final,
         ...(snapshot.data.prompt.negative ? { negativePrompt: snapshot.data.prompt.negative } : {}),
-        firstFrame: material.find((item) => item.role === "first_frame")?.value ?? material[0]?.value,
+        firstFrame:
+          material.find((item) => item.role === "first_frame")?.value ?? material[0]?.value,
         lastFrame: material.find((item) => item.role === "last_frame")?.value,
         durationSec: intent.durationSec ?? 5,
         resolution: intent.resolution ?? "720p",
         aspect: intent.aspect ?? "16:9",
         generateAudio: snapshot.data.parameters.generateAudio,
       };
-      const remote = await runVendorVideoJob(provider.def.transport as VendorVideoTransport, provider.def, { ...provider.config, lastTestAt: null, lastTestOk: null }, params, { fetchImpl: providerPolicyFetch });
-      storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [new URL(providerBaseUrl(provider.def, provider.config, provider.model)).origin]);
+      const remote = await runVendorVideoJob(
+        provider.def.transport as VendorVideoTransport,
+        provider.def,
+        { ...provider.config, lastTestAt: null, lastTestOk: null },
+        params,
+        { fetchImpl: providerPolicyFetch },
+      );
+      storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [
+        new URL(providerBaseUrl(provider.def, provider.config, provider.model)).origin,
+      ]);
     } else if (provider.def.transport === "comfyui") {
-      const workflow = db.select({ json: comfyApiFiles.json }).from(comfyApiFiles).where(eq(comfyApiFiles.kind, "video")).orderBy(desc(comfyApiFiles.createdAt)).get();
+      const workflow = db
+        .select({ json: comfyApiFiles.json })
+        .from(comfyApiFiles)
+        .where(eq(comfyApiFiles.kind, "video"))
+        .orderBy(desc(comfyApiFiles.createdAt))
+        .get();
       if (!workflow) return fail("no ComfyUI video workflow is registered");
-      const remote = await runComfyJob(providerBaseUrl(provider.def, provider.config, provider.model), workflow.json, intent, undefined);
+      const remote = await runComfyJob(
+        providerBaseUrl(provider.def, provider.config, provider.model),
+        workflow.json,
+        intent,
+        undefined,
+      );
       storedPath = remote;
     } else if (provider.def.transport === "generic_async_job") {
-      const model = provider.def.models.find((candidate) => candidate.kind === "video" && candidate.modelName === provider.model.modelName);
+      const model = provider.def.models.find(
+        (candidate) =>
+          candidate.kind === "video" && candidate.modelName === provider.model.modelName,
+      );
       if (!model) return fail("frozen provider model is not declared");
       const projected = project(intent, inputContractFromModel(model));
-      if (!projected.feasible) return productionError("reference_unavailable", "frozen intent is not supported by the selected provider", { recoverable: false, details: { gaps: projected.gaps } });
-      const transport = createAsyncJobTransport({ ...provider.def, models: [model] }, { ...provider.config, lastTestAt: null, lastTestOk: null }, providerPolicyFetch);
-      const remote = await runAsyncJobTransport(transport, { model: provider.model.modelName, ...projected.payload });
-      storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [new URL(providerBaseUrl(provider.def, provider.config, model)).origin]);
+      if (!projected.feasible)
+        return productionError(
+          "reference_unavailable",
+          "frozen intent is not supported by the selected provider",
+          { recoverable: false, details: { gaps: projected.gaps } },
+        );
+      const transport = createAsyncJobTransport(
+        { ...provider.def, models: [model] },
+        { ...provider.config, lastTestAt: null, lastTestOk: null },
+        providerPolicyFetch,
+      );
+      const remote = await runAsyncJobTransport(transport, {
+        model: provider.model.modelName,
+        ...projected.payload,
+      });
+      storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [
+        new URL(providerBaseUrl(provider.def, provider.config, model)).origin,
+      ]);
     } else {
-      return fail("selected provider transport cannot execute production video generation", { transport: provider.def.transport });
+      return fail("selected provider transport cannot execute production video generation", {
+        transport: provider.def.transport,
+      });
     }
     const localPath = materializeForProvider(storedPath);
     let contentHash: string;
@@ -298,7 +392,9 @@ async function submitFrozenGeneration(
       const bytes = await readFile(localPath);
       contentHash = createHash("sha256").update(bytes).digest("hex");
     } catch {
-      return fail("provider result was not persisted as a readable local media file", { location: storedPath });
+      return fail("provider result was not persisted as a readable local media file", {
+        location: storedPath,
+      });
     }
     const media: GeneratedMedia = GeneratedMediaSchema.parse({
       candidateId: `cnd_${snapshot.data.snapshotId}`,
@@ -313,29 +409,82 @@ async function submitFrozenGeneration(
     });
     return productionOk({ outcome: { state: "succeeded", media } });
   } catch (error) {
-    return fail("provider generation failed", { error: error instanceof Error ? error.message : String(error) });
+    return fail("provider generation failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 
-export function createProductionWorkerServices(db: MarkArtLandDb, projectId: string): ProductionServices {
+export function createProductionWorkerServices(
+  db: MarkArtLandDb,
+  projectId: string,
+): ProductionServices {
   return {
     // Planning is a separate C command/agent entrypoint. Keeping this port
     // explicit prevents E from turning an absent planner into a fake patch.
-    planSkillRunner: async () => productionError("reference_unavailable", "production planning skill is not available in the worker runtime", { recoverable: true }),
+    planSkillRunner: async () =>
+      productionError(
+        "reference_unavailable",
+        "production planning skill is not available in the worker runtime",
+        { recoverable: true },
+      ),
     commitPlan: async (input) => {
-      const before = readCreativePlanRevision(db, projectId, { planId: input.patch.planId, revision: input.patch.baseRevision });
-      if (!before.ok) return productionError("reference_unavailable", "plan revision for commit is unavailable", { recoverable: false, details: { reason: before.message } });
-      const committed = commitPlanPatch(db, { projectId, actor: input.actor as OperationActor, source: "task" as OperationSource, operationId: `production:${input.patch.patchId}` }, { patch: input.patch, requestId: input.patch.patchId });
-      if (!committed.ok) return productionError(committed.code === "version_conflict" ? "stale_revision" : "invalid_input", committed.message, { recoverable: committed.retryable ?? false, details: (committed.details ?? {}) as Record<string, unknown> });
-      return productionOk({ planId: committed.value.plan.planId, revision: committed.value.revision, invalidated: computeInvalidation(before.value.plan, committed.value.plan) });
+      const before = readCreativePlanRevision(db, projectId, {
+        planId: input.patch.planId,
+        revision: input.patch.baseRevision,
+      });
+      if (!before.ok)
+        return productionError("reference_unavailable", "plan revision for commit is unavailable", {
+          recoverable: false,
+          details: { reason: before.message },
+        });
+      const committed = commitPlanPatch(
+        db,
+        {
+          projectId,
+          actor: input.actor as OperationActor,
+          source: "task" as OperationSource,
+          operationId: `production:${input.patch.patchId}`,
+        },
+        { patch: input.patch, requestId: input.patch.patchId },
+      );
+      if (!committed.ok)
+        return productionError(
+          committed.code === "version_conflict" ? "stale_revision" : "invalid_input",
+          committed.message,
+          {
+            recoverable: committed.retryable ?? false,
+            details: (committed.details ?? {}) as Record<string, unknown>,
+          },
+        );
+      return productionOk({
+        planId: committed.value.plan.planId,
+        revision: committed.value.revision,
+        invalidated: computeInvalidation(before.value.plan, committed.value.plan),
+      });
     },
     prepareMaterials: async (input) => {
       const planResult = planFor(db, projectId, input.planRef);
       if (!planResult.ok) return planResult;
       const manifest = manifestForGroup(planResult.value, input.groupId);
-      const prepared = prepareMaterial({ operationKey: `prepare_materials:${input.groupId}`, attempt: 1, state: "registered", inputHash: manifest.manifestId, taskId: null, remoteHandle: null, outputRefs: [], updatedAtMs: Date.now() }, planResult.value, manifest);
+      const prepared = prepareMaterial(
+        {
+          operationKey: `prepare_materials:${input.groupId}`,
+          attempt: 1,
+          state: "registered",
+          inputHash: manifest.manifestId,
+          taskId: null,
+          remoteHandle: null,
+          outputRefs: [],
+          updatedAtMs: Date.now(),
+        },
+        planResult.value,
+        manifest,
+      );
       if (!prepared.ok) return prepared;
-      const gaps = prepared.value.requestedMaterials.filter((item) => !item.anchorId).map((item) => ({ semanticRole: item.semanticRole, subjectId: null, reason: item.prompt }));
+      const gaps = prepared.value.requestedMaterials
+        .filter((item) => !item.anchorId)
+        .map((item) => ({ semanticRole: item.semanticRole, subjectId: null, reason: item.prompt }));
       if (gaps.length > 0 && input.profile === null) return productionOk({ status: "gaps", gaps });
       const checked = validateMaterialManifest(manifest);
       if (!checked.ok) return checked;
@@ -347,7 +496,13 @@ export function createProductionWorkerServices(db: MarkArtLandDb, projectId: str
       if (!planResult.ok) return planResult;
       const slice = extended.slice ?? sliceForGroup(planResult.value, input.groupId);
       const { compileGenerationRequest } = await import("@markartland/providers");
-      const compiled = compileGenerationRequest({ planSlice: slice, manifest: input.manifest, profile: input.profile, planRef: input.planRef, groupId: input.groupId });
+      const compiled = compileGenerationRequest({
+        planSlice: slice,
+        manifest: input.manifest,
+        profile: input.profile,
+        planRef: input.planRef,
+        groupId: input.groupId,
+      });
       if (!compiled.ok) return compiled;
       return productionOk({ snapshot: compiled.value.snapshot });
     },
@@ -355,19 +510,51 @@ export function createProductionWorkerServices(db: MarkArtLandDb, projectId: str
     assessQuality: async (input) => {
       const extended = input as AssessInput;
       const snapshot = GenerationSnapshotSchema.safeParse(input.snapshot);
-      if (!snapshot.success) return productionError("invalid_input", "quality assessment requires a valid frozen generation snapshot", { recoverable: false, details: { issues: snapshot.error.issues.map((issue) => issue.message) } });
+      if (!snapshot.success)
+        return productionError(
+          "invalid_input",
+          "quality assessment requires a valid frozen generation snapshot",
+          {
+            recoverable: false,
+            details: { issues: snapshot.error.issues.map((issue) => issue.message) },
+          },
+        );
       const media = GeneratedMediaSchema.safeParse(input.media);
-      if (!media.success) return productionError("reference_unavailable", "quality assessment requires persisted generated media", { recoverable: true, details: { issues: media.error.issues.map((issue) => issue.message) } });
-      const planResult = extended.plan ? productionOk(extended.plan) : planFor(db, projectId, snapshot.data.planRef);
+      if (!media.success)
+        return productionError(
+          "reference_unavailable",
+          "quality assessment requires persisted generated media",
+          {
+            recoverable: true,
+            details: { issues: media.error.issues.map((issue) => issue.message) },
+          },
+        );
+      const planResult = extended.plan
+        ? productionOk(extended.plan)
+        : planFor(db, projectId, snapshot.data.planRef);
       if (!planResult.ok) return planResult;
-      return assessMediaQuality(snapshot.data, media.data as GenerationCandidate, planResult.value).then((result) => result.ok ? productionOk({ evidences: result.value }) : result);
+      return assessMediaQuality(
+        snapshot.data,
+        media.data as GenerationCandidate,
+        planResult.value,
+      ).then((result) => (result.ok ? productionOk({ evidences: result.value }) : result));
     },
     planRepair: async (input) => {
       const snapshot = GenerationSnapshotSchema.safeParse(input.snapshot);
-      if (!snapshot.success) return productionError("invalid_input", "repair planning requires a valid frozen generation snapshot", { recoverable: false, details: {} });
+      if (!snapshot.success)
+        return productionError(
+          "invalid_input",
+          "repair planning requires a valid frozen generation snapshot",
+          { recoverable: false, details: {} },
+        );
       const planResult = planFor(db, projectId, snapshot.data.planRef);
       if (!planResult.ok) return planResult;
-      const proposal = proposeRepair(input.evidences, planResult.value, input.budgetView, input.attempt);
+      const proposal = proposeRepair(
+        input.evidences,
+        planResult.value,
+        input.budgetView,
+        input.attempt,
+      );
       return proposal.ok ? productionOk({ proposal: proposal.value }) : proposal;
     },
     renderTimeline: async (input) => {
@@ -376,22 +563,38 @@ export function createProductionWorkerServices(db: MarkArtLandDb, projectId: str
       if (extended.plan) {
         plan = extended.plan;
       } else {
-        const result = planFor(db, projectId, { planId: input.planRef.planId, revision: input.planRef.revision });
+        const result = planFor(db, projectId, {
+          planId: input.planRef.planId,
+          revision: input.planRef.revision,
+        });
         if (!result.ok) return result as ProductionResult<{ artifact: ArtifactRef }>;
         plan = result.value;
       }
-      if (!extended.plannedTimeline || !extended.mediaSelections) return productionError("reference_unavailable", "compose_timeline requires a frozen planned timeline and media selections", { recoverable: true, details: {} });
-      const rendered = await renderDelivery(extended.plannedTimeline, extended.mediaSelections, plan);
+      if (!extended.plannedTimeline || !extended.mediaSelections)
+        return productionError(
+          "reference_unavailable",
+          "compose_timeline requires a frozen planned timeline and media selections",
+          { recoverable: true, details: {} },
+        );
+      const rendered = await renderDelivery(
+        extended.plannedTimeline,
+        extended.mediaSelections,
+        plan,
+      );
       return rendered.ok ? productionOk({ artifact: rendered.value }) : rendered;
     },
   };
 }
 
-export function parseProductionSnapshot(value: string | null | undefined): ProductionExecutionSnapshot | undefined {
+export function parseProductionSnapshot(
+  value: string | null | undefined,
+): ProductionExecutionSnapshot | undefined {
   if (!value) return undefined;
   try {
     const parsed: unknown = JSON.parse(value);
-    return parsed && typeof parsed === "object" ? (parsed as ProductionExecutionSnapshot) : undefined;
+    return parsed && typeof parsed === "object"
+      ? (parsed as ProductionExecutionSnapshot)
+      : undefined;
   } catch {
     return undefined;
   }

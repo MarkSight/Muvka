@@ -458,10 +458,7 @@ export function findUnknownBindingTaskTypes(bindings: ScenarioCapabilityBinding[
 /**
  * Check if an object id is known, considering both builtin and custom objects.
  */
-function isKnownObjectId(
-  id: string,
-  customObjects?: readonly CreativeObjectCapability[],
-): boolean {
+function isKnownObjectId(id: string, customObjects?: readonly CreativeObjectCapability[]): boolean {
   if (CREATIVE_OBJECT_IDS.has(id)) return true;
   if (customObjects?.some((obj) => obj.id === id)) return true;
   return false;

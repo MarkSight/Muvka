@@ -1,7 +1,7 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
-import { createOperationContext } from "@/lib/server/dataObjects/contracts";
 import { createProjectWithPlan } from "@/lib/server/creationCommands";
+import { createOperationContext } from "@/lib/server/dataObjects/contracts";
 import { RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
 import { PlanScenarioSchema } from "@markartland/shared";
 import { NextResponse } from "next/server";

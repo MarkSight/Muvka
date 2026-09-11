@@ -1,11 +1,11 @@
 import { serverContext } from "@/lib/server/context";
+import { readCreativePlanSummary } from "@/lib/server/creativePlanReadModel";
 import { createOperationContext } from "@/lib/server/dataObjects/contracts";
 import {
   commitPlanPatch,
   previewPlanPatch,
   readCreativePlan,
 } from "@/lib/server/dataObjects/creativePlanCommands";
-import { readCreativePlanSummary } from "@/lib/server/creativePlanReadModel";
 import { requireProject } from "@/lib/server/guard";
 import { RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
 import { PlanPatchSchema } from "@markartland/shared";
@@ -23,12 +23,7 @@ const Body = z
   .strict();
 
 function failure(error: { code: string; message: string; retryable?: boolean; details?: unknown }) {
-  const status =
-    error.code === "not_found"
-      ? 404
-      : error.code === "version_conflict"
-        ? 409
-        : 400;
+  const status = error.code === "not_found" ? 404 : error.code === "version_conflict" ? 409 : 400;
   return NextResponse.json(
     {
       error: error.code,
@@ -63,7 +58,10 @@ export async function POST(request: Request, context: Params) {
     return result.ok ? NextResponse.json({ preview: result.value }) : failure(result);
   }
   if (!parsed.data.requestId) {
-    return NextResponse.json({ error: "invalid_input", message: "requestId is required" }, { status: 400 });
+    return NextResponse.json(
+      { error: "invalid_input", message: "requestId is required" },
+      { status: 400 },
+    );
   }
 
   const result = commitPlanPatch(

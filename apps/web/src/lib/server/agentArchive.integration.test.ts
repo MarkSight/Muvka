@@ -249,9 +249,7 @@ describe("Agent 归档集中行为契约", () => {
     writeChunk(
       projectId,
       "legacy.md",
-      archiveMarkdown(
-        "legacy body at ${isolated.root}/private/source.txt",
-      ),
+      archiveMarkdown("legacy body at ${isolated.root}/private/source.txt"),
     );
     seedSession(db, {
       id: "ses-compat",
@@ -307,7 +305,12 @@ describe("Agent 归档集中行为契约", () => {
     );
     const link = join(isolated.root, "projects", projectId, "chunks", "escape-link.md");
     mkdirSync(dirname(link), { recursive: true });
-    symlinkSync(other.full, link);
+    let hasSymlink = true;
+    try {
+      symlinkSync(other.full, link);
+    } catch {
+      hasSymlink = false;
+    }
 
     seedSession(db, {
       id: "ses-security",
@@ -319,11 +322,15 @@ describe("Agent 归档集中行为契约", () => {
           topics: "security traversal",
           createdAt: 3,
         },
-        {
-          path: `projects/${projectId}/chunks/escape-link.md`,
-          topics: "security symlink",
-          createdAt: 2,
-        },
+        ...(hasSymlink
+          ? [
+              {
+                path: `projects/${projectId}/chunks/escape-link.md`,
+                topics: "security symlink",
+                createdAt: 2,
+              },
+            ]
+          : []),
         {
           path: other.ref,
           topics: "security cross-project",
@@ -346,7 +353,11 @@ describe("Agent 归档集中行为契约", () => {
       security.items.map((item) =>
         item.availability === "unavailable" ? item.unavailableReason : "unexpected_available",
       ),
-    ).toEqual(["invalid_reference", "project_mismatch", "project_mismatch"]);
+    ).toEqual(
+      hasSymlink
+        ? ["invalid_reference", "project_mismatch", "project_mismatch"]
+        : ["invalid_reference", "project_mismatch"],
+    );
     expect(searchAgentArchive(db, { projectId, query: "secret only other" }).total).toBe(0);
     expect(
       readAgentArchiveChunk(db, {

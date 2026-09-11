@@ -44,7 +44,15 @@ export function parseOperationKey(operationKey: string): OperationKeyParts | nul
   const parts = operationKey.split("::");
   if (parts.length !== 5) return null;
   const planRevision = Number(parts[1]);
-  if (!parts[0] || !parts[2] || !parts[3] || !parts[4] || !Number.isInteger(planRevision) || planRevision < 0) return null;
+  if (
+    !parts[0] ||
+    !parts[2] ||
+    !parts[3] ||
+    !parts[4] ||
+    !Number.isInteger(planRevision) ||
+    planRevision < 0
+  )
+    return null;
   return {
     runId: parts[0],
     planRevision,
@@ -112,7 +120,14 @@ async function handleLegacyService(
     const result = await services.planSkillRunner({
       kind: "plan",
       planRef,
-      slice: snapshot.slice ?? { goal: "", shotIds: [], groupIds: [], anchorIds: [], factIds: [], contextNotes: "" },
+      slice: snapshot.slice ?? {
+        goal: "",
+        shotIds: [],
+        groupIds: [],
+        anchorIds: [],
+        factIds: [],
+        contextNotes: "",
+      },
       allowedTools: [],
     });
     if (!result.ok) return result;
@@ -120,43 +135,99 @@ async function handleLegacyService(
   }
   if (operationType === "commitPlan") {
     const result = await services.commitPlan({
-      patch: (snapshot as { patch?: unknown }).patch as Parameters<ProductionServices["commitPlan"]>[0]["patch"],
+      patch: (snapshot as { patch?: unknown }).patch as Parameters<
+        ProductionServices["commitPlan"]
+      >[0]["patch"],
       actor: "worker",
     });
     if (!result.ok) return result;
     return productionOk({ outputs: result.value as unknown as Record<string, unknown> });
   }
   if (operationType === "prepareMaterials") {
-    const result = await services.prepareMaterials({ planRef, groupId: parts.targetId, profile: snapshot.profile ?? null });
+    const result = await services.prepareMaterials({
+      planRef,
+      groupId: parts.targetId,
+      profile: snapshot.profile ?? null,
+    });
     if (!result.ok) return result;
     return productionOk({ outputs: result.value as unknown as Record<string, unknown> });
   }
   if (operationType === "compileRequest") {
-    const result = await services.compileRequest({ planRef, groupId: parts.targetId, manifest: snapshot.manifest ?? ({} as never), profile: snapshot.profile ?? ({} as never), ...(snapshot.slice ? { slice: snapshot.slice } : {}) } as Parameters<ProductionServices["compileRequest"]>[0]);
+    const result = await services.compileRequest({
+      planRef,
+      groupId: parts.targetId,
+      manifest: snapshot.manifest ?? ({} as never),
+      profile: snapshot.profile ?? ({} as never),
+      ...(snapshot.slice ? { slice: snapshot.slice } : {}),
+    } as Parameters<ProductionServices["compileRequest"]>[0]);
     if (!result.ok) return result;
-    return productionOk({ outputs: { snapshot: result.value.snapshot }, nextOperations: ["generate_media"] });
+    return productionOk({
+      outputs: { snapshot: result.value.snapshot },
+      nextOperations: ["generate_media"],
+    });
   }
   if (operationType === "submitGeneration") {
     const generationSnapshot = snapshot.generationSnapshot ?? snapshot;
-    const result = await services.submitGeneration({ snapshot: generationSnapshot as Parameters<ProductionServices["submitGeneration"]>[0]["snapshot"], profile: snapshot.profile } as Parameters<ProductionServices["submitGeneration"]>[0]);
+    const result = await services.submitGeneration({
+      snapshot: generationSnapshot as Parameters<
+        ProductionServices["submitGeneration"]
+      >[0]["snapshot"],
+      profile: snapshot.profile,
+    } as Parameters<ProductionServices["submitGeneration"]>[0]);
     if (!result.ok) return result;
-    return productionOk({ outputs: { outcome: result.value.outcome }, nextOperations: ["assess_quality"] });
+    return productionOk({
+      outputs: { outcome: result.value.outcome },
+      nextOperations: ["assess_quality"],
+    });
   }
   if (operationType === "assessQuality") {
     const generationSnapshot = snapshot.generationSnapshot ?? snapshot;
     const media = snapshot.media ?? snapshot.outcome?.media ?? ({} as never);
-    const result = await services.assessQuality({ snapshot: generationSnapshot as Parameters<ProductionServices["assessQuality"]>[0]["snapshot"], media, ...(snapshot.plan ? { plan: snapshot.plan } : {}) } as Parameters<ProductionServices["assessQuality"]>[0]);
+    const result = await services.assessQuality({
+      snapshot: generationSnapshot as Parameters<
+        ProductionServices["assessQuality"]
+      >[0]["snapshot"],
+      media,
+      ...(snapshot.plan ? { plan: snapshot.plan } : {}),
+    } as Parameters<ProductionServices["assessQuality"]>[0]);
     if (!result.ok) return result;
     return productionOk({ outputs: { evidences: result.value.evidences } });
   }
   if (operationType === "planRepair") {
     const generationSnapshot = snapshot.generationSnapshot ?? snapshot;
-    const result = await services.planRepair({ snapshot: generationSnapshot as Parameters<ProductionServices["planRepair"]>[0]["snapshot"], evidences: snapshot.evidences ?? ([] as never), attempt: operation.attempt, budgetView: snapshot.budgetView ?? ({} as never) });
+    const result = await services.planRepair({
+      snapshot: generationSnapshot as Parameters<ProductionServices["planRepair"]>[0]["snapshot"],
+      evidences: snapshot.evidences ?? ([] as never),
+      attempt: operation.attempt,
+      budgetView: snapshot.budgetView ?? ({} as never),
+    });
     if (!result.ok) return result;
-    return productionOk({ outputs: { proposal: result.value.proposal }, nextOperations: ["repair_media"] });
+    return productionOk({
+      outputs: { proposal: result.value.proposal },
+      nextOperations: ["repair_media"],
+    });
   }
-  const timeline = snapshot.plannedTimeline ?? ({ deliverableId: parts.targetId, fps: { num: 30, den: 1 }, totalDurationMs: 1, items: [], missingSelections: [] } as never);
-  const result = await services.renderTimeline({ planRef, timeline: { timelineId: timeline.deliverableId, revision: parts.planRevision, fps: timeline.fps, durationMs: timeline.totalDurationMs }, plannedTimeline: timeline, mediaSelections: snapshot.mediaSelections, plan: snapshot.plan } as Parameters<ProductionServices["renderTimeline"]>[0]);
+  const timeline =
+    snapshot.plannedTimeline ??
+    ({
+      deliverableId: parts.targetId,
+      fps: { num: 30, den: 1 },
+      totalDurationMs: 1,
+      items: [],
+      missingSelections: [],
+    } as never);
+  const result = await services.renderTimeline({
+    planRef,
+    timeline: {
+      timelineId: timeline.deliverableId,
+      revision: parts.planRevision,
+      fps: timeline.fps,
+      durationMs: timeline.totalDurationMs,
+    },
+    plannedTimeline: timeline,
+    mediaSelections: snapshot.mediaSelections,
+    plan: snapshot.plan,
+  } as Parameters<ProductionServices["renderTimeline"]>[0]);
   if (!result.ok) return result;
   return productionOk({ outputs: { artifact: result.value.artifact } });
 }
@@ -174,9 +245,10 @@ async function handlePrepareMaterials(
   });
   if (!result.ok) return result;
   return productionOk({
-    outputs: result.value.status === "ready"
-      ? { status: "ready", manifest: result.value.manifest }
-      : { status: "gaps", gaps: result.value.gaps },
+    outputs:
+      result.value.status === "ready"
+        ? { status: "ready", manifest: result.value.manifest }
+        : { status: "gaps", gaps: result.value.gaps },
   });
 }
 
@@ -189,10 +261,14 @@ async function handleGenerateMedia(
   const manifest = snapshot.manifest;
   const profile = snapshot.profile;
   if (!manifest || !profile) {
-    return productionError("reference_unavailable", "generate_media requires the frozen material manifest and capability profile", {
-      recoverable: true,
-      details: { operationKey: operation.operationKey },
-    });
+    return productionError(
+      "reference_unavailable",
+      "generate_media requires the frozen material manifest and capability profile",
+      {
+        recoverable: true,
+        details: { operationKey: operation.operationKey },
+      },
+    );
   }
   const planRef = planRefFromParts(parts, snapshot);
   const compiled = await services.compileRequest({
@@ -212,7 +288,9 @@ async function handleGenerateMedia(
     outputs: {
       snapshot: compiled.value.snapshot,
       outcome: generated.value.outcome,
-      ...(generated.value.outcome.state === "succeeded" ? { media: generated.value.outcome.media } : {}),
+      ...(generated.value.outcome.state === "succeeded"
+        ? { media: generated.value.outcome.media }
+        : {}),
     },
   });
 }
@@ -226,17 +304,25 @@ async function handleAssessQuality(
   const generationSnapshot = snapshot.generationSnapshot ?? snapshot;
   const parsedSnapshot = GenerationSnapshotSchema.safeParse(generationSnapshot);
   if (!parsedSnapshot.success) {
-    return productionError("invalid_input", "assess_quality requires a valid frozen generation snapshot", {
-      recoverable: false,
-      details: { issues: parsedSnapshot.error.issues.map((issue) => issue.message) },
-    });
+    return productionError(
+      "invalid_input",
+      "assess_quality requires a valid frozen generation snapshot",
+      {
+        recoverable: false,
+        details: { issues: parsedSnapshot.error.issues.map((issue) => issue.message) },
+      },
+    );
   }
   const media = snapshot.media ?? snapshot.candidate ?? snapshot.outcome?.media;
   if (!media) {
-    return productionError("reference_unavailable", "assess_quality requires the persisted generated media from generate_media", {
-      recoverable: true,
-      details: { operationKey: operation.operationKey },
-    });
+    return productionError(
+      "reference_unavailable",
+      "assess_quality requires the persisted generated media from generate_media",
+      {
+        recoverable: true,
+        details: { operationKey: operation.operationKey },
+      },
+    );
   }
   const result = await services.assessQuality({
     snapshot: parsedSnapshot.data,
@@ -256,10 +342,14 @@ async function handleRepairMedia(
   const generationSnapshot = snapshot.generationSnapshot ?? snapshot;
   const parsedSnapshot = GenerationSnapshotSchema.safeParse(generationSnapshot);
   if (!parsedSnapshot.success || !snapshot.evidences || !snapshot.budgetView) {
-    return productionError("reference_unavailable", "repair_media requires frozen snapshot, quality evidence and budget view", {
-      recoverable: true,
-      details: { operationKey: operation.operationKey },
-    });
+    return productionError(
+      "reference_unavailable",
+      "repair_media requires frozen snapshot, quality evidence and budget view",
+      {
+        recoverable: true,
+        details: { operationKey: operation.operationKey },
+      },
+    );
   }
   const result = await services.planRepair({
     snapshot: parsedSnapshot.data,
@@ -278,10 +368,14 @@ async function handleComposeTimeline(
 ): Promise<ProductionResult<OperationResult>> {
   const snapshot = snapshotOf(operation);
   if (!snapshot.plannedTimeline || !snapshot.mediaSelections || !snapshot.plan) {
-    return productionError("reference_unavailable", "compose_timeline requires frozen timeline, media selections and plan", {
-      recoverable: true,
-      details: { operationKey: operation.operationKey },
-    });
+    return productionError(
+      "reference_unavailable",
+      "compose_timeline requires frozen timeline, media selections and plan",
+      {
+        recoverable: true,
+        details: { operationKey: operation.operationKey },
+      },
+    );
   }
   const result = await services.renderTimeline({
     planRef: planRefFromParts(parts, snapshot),
@@ -305,13 +399,21 @@ async function handleDeliverArtifact(
   const artifact = snapshotOf(operation).artifact;
   const parsed = ArtifactRefSchema.safeParse(artifact);
   if (!parsed.success) {
-    return productionError("reference_unavailable", "deliver_artifact requires the composed artifact from compose_timeline", {
-      recoverable: true,
-      details: { operationKey: operation.operationKey },
-    });
+    return productionError(
+      "reference_unavailable",
+      "deliver_artifact requires the composed artifact from compose_timeline",
+      {
+        recoverable: true,
+        details: { operationKey: operation.operationKey },
+      },
+    );
   }
   if (parsed.data.location.kind !== "local_path") {
-    return productionError("reference_unavailable", "deliver_artifact cannot complete from a remote-only artifact", { recoverable: true, details: {} });
+    return productionError(
+      "reference_unavailable",
+      "deliver_artifact cannot complete from a remote-only artifact",
+      { recoverable: true, details: {} },
+    );
   }
   try {
     const file = await stat(parsed.data.location.value);
@@ -319,7 +421,10 @@ async function handleDeliverArtifact(
   } catch (error) {
     return productionError("reference_unavailable", "composed artifact is not available on disk", {
       recoverable: true,
-      details: { location: parsed.data.location.value, error: error instanceof Error ? error.message : String(error) },
+      details: {
+        location: parsed.data.location.value,
+        error: error instanceof Error ? error.message : String(error),
+      },
     });
   }
   return productionOk({ outputs: { artifact: parsed.data } });
@@ -352,13 +457,22 @@ export async function executeProductionOperation(
     });
   }
   if (!isProductionOperation(parts.operationType)) {
-    return productionError("invalid_input", `Unknown production operation type: ${parts.operationType}`, {
-      recoverable: false,
-      details: { operationKey: operation.operationKey, operationType: parts.operationType },
-    });
+    return productionError(
+      "invalid_input",
+      `Unknown production operation type: ${parts.operationType}`,
+      {
+        recoverable: false,
+        details: { operationKey: operation.operationKey, operationType: parts.operationType },
+      },
+    );
   }
   if ((CANONICAL_OPERATION_TYPES as readonly string[]).includes(parts.operationType)) {
     return HANDLER_MAP[parts.operationType as OperationType](operation, parts, services);
   }
-  return handleLegacyService(operation, parts, services, parts.operationType as LegacyOperationType);
+  return handleLegacyService(
+    operation,
+    parts,
+    services,
+    parts.operationType as LegacyOperationType,
+  );
 }
