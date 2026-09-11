@@ -343,9 +343,10 @@ function ProjectsPage() {
             {t.settings}
           </button>
         </nav>
+        <AdminPreview />
         <button
           type="button"
-          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
+          className="mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
           onClick={logout}
           disabled={loggingOut}
         >
@@ -791,9 +792,6 @@ function ProjectsPage() {
         </div>
       )}
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-      <div className="fixed bottom-4 left-4">
-        <AdminPreview />
-      </div>
     </div>
   );
 }

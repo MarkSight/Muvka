@@ -126,7 +126,6 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     <AgentSurfaceProvider projectId={params.projectId}>
       <GenerationStreamProvider projectId={params.projectId}>
         <ProjectChangeSubscriber projectId={params.projectId} />
-        <AdminPreview />
         <WorkspaceSupport
           key={params.projectId}
           projectId={params.projectId}
@@ -216,6 +215,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
               </select>
 
               <ConnectionDots projectId={params.projectId} />
+              <AdminPreview />
             </aside>
             <main className="min-w-0 flex-1 overflow-y-auto p-3 pb-20 sm:p-6 sm:pb-20">
               {children}
