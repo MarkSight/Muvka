@@ -4,6 +4,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
+import { TaskFailureDetails, TaskMetadata, formatTaskModel } from "@/components/TaskMetadata";
 import { useBatchActionSummary } from "@/components/queue/BatchActionSummary";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
@@ -11,6 +12,7 @@ import { isStreaming, useGenerationStream } from "@/lib/client/generationStream"
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { useSelection } from "@/lib/client/selection";
 import { taskDescription } from "@/lib/client/taskDescription";
+import { taskNavigationPath } from "@/lib/client/taskNavigation";
 import {
   formatTaskStreamItem,
   isTaskUnfinished,
@@ -20,6 +22,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import type { TaskType } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Square } from "lucide-react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Fragment, useMemo, useState } from "react";
 
@@ -33,8 +36,8 @@ interface TaskRow {
   failureReason: string | null;
   retryCount: number;
   createdAt: number;
+  payload?: Record<string, unknown>;
   relatedObject: { kind: string; id: string } | null;
-  thumbnailPath?: string | null;
   endTime: number | null;
 }
 
@@ -42,6 +45,7 @@ export default function TasksPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
+  const [filter, setFilter] = useState("all");
 
   const tasks = useQuery({
     queryKey: ["tasks", projectId],
@@ -109,17 +113,43 @@ export default function TasksPage() {
           </button>
         )}
       </div>
+      <div className="flex flex-wrap gap-2">
+        {[
+          ["all", t.queueTabAll],
+          ["active", t.uiActiveTasks],
+          ["failed", t.queueTabFailed],
+          ["succeeded", t.queueTabCompleted],
+          ["cancelled", t.state_cancelled],
+        ].map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={filter === value}
+            className={filter === value ? "btn text-xs" : "btn-ghost text-xs"}
+            onClick={() => setFilter(value ?? "all")}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {(tasks.isError || retry.isError || cancelTask.isError || cancelAll.isError) && (
+        <p role="alert" className="text-sm text-red-300">
+          {t.operationFailed}
+        </p>
+      )}
       <div className="panel overflow-x-auto">
         <FailedBatchActions projectId={projectId} tasks={failedTasks} selection={failedSelection} />
         <table className="w-full min-w-[800px] text-left text-xs">
           <thead className="text-zinc-500">
             <tr>
               <th className="w-8 px-3 py-2" />
-              <th className="px-3 py-2 font-medium">{t.taskType}</th>
+              <th className="min-w-[110px] whitespace-nowrap px-3 py-2 font-medium">
+                {t.taskType}
+              </th>
               <th className="px-3 py-2 font-medium">{t.taskDescription}</th>
               <th className="w-40 whitespace-nowrap px-3 py-2 font-medium">{t.taskModel}</th>
               <th className="w-24 whitespace-nowrap px-3 py-2 font-medium">{t.taskState}</th>
-              <th className="w-24 whitespace-nowrap px-3 py-2 font-medium">{t.taskStart}</th>
+              <th className="w-24 whitespace-nowrap px-3 py-2 font-medium">{t.uiDetails}</th>
               <th className="w-28 px-3 py-2 font-medium" />
             </tr>
           </thead>
@@ -131,75 +161,96 @@ export default function TasksPage() {
                 </td>
               </tr>
             )}
-            {tasks.data?.tasks.map((task) => (
-              <Fragment key={task.id}>
+            {tasks.data?.tasks
+              .filter(
+                (task) =>
+                  filter === "all" ||
+                  (filter === "active" ? isUnfinished(task) : task.state === filter),
+              )
+              .map((task) => (
+                <Fragment key={task.id}>
+                  <tr>
+                    <td className="px-3 py-2">
+                      {task.state === "failed" && (
+                        <input
+                          type="checkbox"
+                          aria-label={`${t.queueRetry}: ${taskDescription(t, task) || task.type}`}
+                          checked={failedSelection.selected.has(task.id)}
+                          onChange={() => failedSelection.toggle(task.id)}
+                        />
+                      )}
+                    </td>
+                    <td className="min-w-[110px] whitespace-nowrap px-3 py-2 text-zinc-400">
+                      {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
+                    </td>
+                    <td className="px-3 py-2 text-zinc-200">
+                      {taskDescription(t, task)}
+                      {task.failureReason && <TaskFailureDetails reason={task.failureReason} />}
+                    </td>
+                    <td className="max-w-40 px-3 py-2 text-zinc-400">
+                      <span className="block truncate" title={task.model ?? undefined}>
+                        {formatTaskModel(task.model)}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <StateChip state={task.state} />
+                      {task.retryCount > 0 && (
+                        <span className="ml-1 text-zinc-500">×{task.retryCount + 1}</span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-zinc-500">
+                      <TaskMetadata task={task} />
+                    </td>
+                    <td className="w-28 px-3 py-2 text-right">
+                      {isUnfinished(task) && (
+                        <button
+                          type="button"
+                          className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
+                          disabled={cancelTask.isPending}
+                          onClick={() => cancelTask.mutate(task.id)}
+                        >
+                          {cancelTask.isPending && cancelTask.variables === task.id ? (
+                            <Loader2 size={11} className="animate-spin" />
+                          ) : (
+                            <Square size={11} />
+                          )}
+                          {t.stop}
+                        </button>
+                      )}
+                      {task.state === "failed" && (
+                        <button
+                          type="button"
+                          className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
+                          disabled={retry.isPending}
+                          onClick={() => retry.mutate(task.id)}
+                        >
+                          {retry.isPending && retry.variables === task.id && (
+                            <Loader2 size={11} className="animate-spin" />
+                          )}
+                          {t.retry}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                  <TaskLiveStream projectId={projectId} task={task} />
+                </Fragment>
+              ))}
+            {!tasks.isLoading &&
+              (tasks.data?.tasks.length ?? 0) > 0 &&
+              !tasks.data?.tasks.some(
+                (task) =>
+                  filter === "all" ||
+                  (filter === "active" ? isUnfinished(task) : task.state === filter),
+              ) && (
                 <tr>
-                  <td className="px-3 py-2">
-                    {task.state === "failed" && (
-                      <input
-                        type="checkbox"
-                        aria-label={`${t.queueRetry}: ${taskDescription(t, task) || task.type}`}
-                        checked={failedSelection.selected.has(task.id)}
-                        onChange={() => failedSelection.toggle(task.id)}
-                      />
-                    )}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-zinc-400">
-                    {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
-                  </td>
-                  <td className="px-3 py-2 text-zinc-200">
-                    {taskDescription(t, task)}
-                    {task.failureReason && (
-                      <span className="block text-red-400">{task.failureReason}</span>
-                    )}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-zinc-400">{task.model ?? "—"}</td>
-                  <td className="whitespace-nowrap px-3 py-2">
-                    <StateChip state={task.state} />
-                    {task.retryCount > 0 && (
-                      <span className="ml-1 text-zinc-500">×{task.retryCount + 1}</span>
-                    )}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-zinc-500">
-                    {task.startTime ? new Date(task.startTime).toLocaleTimeString() : "—"}
-                  </td>
-                  <td className="w-28 px-3 py-2 text-right">
-                    {isUnfinished(task) && (
-                      <button
-                        type="button"
-                        className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
-                        disabled={cancelTask.isPending}
-                        onClick={() => cancelTask.mutate(task.id)}
-                      >
-                        {cancelTask.isPending && cancelTask.variables === task.id ? (
-                          <Loader2 size={11} className="animate-spin" />
-                        ) : (
-                          <Square size={11} />
-                        )}
-                        {t.stop}
-                      </button>
-                    )}
-                    {task.state === "failed" && (
-                      <button
-                        type="button"
-                        className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
-                        disabled={retry.isPending}
-                        onClick={() => retry.mutate(task.id)}
-                      >
-                        {retry.isPending && retry.variables === task.id && (
-                          <Loader2 size={11} className="animate-spin" />
-                        )}
-                        {t.retry}
-                      </button>
-                    )}
+                  <td colSpan={7} className="p-6 text-center text-zinc-500">
+                    {t.uiNoMatchingTasks}
                   </td>
                 </tr>
-                <TaskLiveStream projectId={projectId} task={task} />
-              </Fragment>
-            ))}
+              )}
             {!tasks.isLoading && tasks.data?.tasks.length === 0 && (
               <tr>
-                <td colSpan={6} className="p-3">
+                <td colSpan={7} className="p-3">
                   <EmptyState
                     spec={{
                       variant: "action",
@@ -247,6 +298,7 @@ function FailedBatchActions({
   const { confirm, dialog } = useConfirm();
   const selectedIds = selectedTasks.map((task) => task.id);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   if (tasks.length === 0) return null;
 
@@ -259,12 +311,15 @@ function FailedBatchActions({
     });
     if (!approved) return;
     setBusy(true);
+    setFailed(false);
     try {
       await api(`/api/projects/${projectId}/tasks`, {
         method: "POST",
         json: { action: "retry_batch", taskIds: selectedIds },
       });
       await invalidateTasksQuery(queryClient, projectId);
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
     }
@@ -294,6 +349,11 @@ function FailedBatchActions({
         {t.queueRetrySelected}
       </button>
       <span className="text-zinc-500">{summary.loading ? t.loading : ""}</span>
+      {failed && (
+        <p role="alert" className="text-red-300">
+          {t.operationFailed}
+        </p>
+      )}
       {dialog}
     </div>
   );
@@ -309,7 +369,7 @@ function TaskLiveStream({ projectId, task }: { projectId: string; task: TaskRow 
   if (!stream || !isStreaming(stream)) return null;
   return (
     <tr>
-      <td colSpan={6} className="px-3 pb-3">
+      <td colSpan={7} className="px-3 pb-3">
         <div className="max-h-48 overflow-y-auto rounded border border-edge bg-surface p-2">
           {stream.items.length > 0 ? (
             <StreamingItemList

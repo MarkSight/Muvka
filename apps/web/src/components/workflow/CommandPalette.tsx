@@ -46,7 +46,45 @@ export function CommandPalette({
   const groups =
     response?.projectId === projectId && response.query === query.trim() ? response.groups : [];
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups]);
-  const displayItems = query.trim().length < MIN_QUERY_LENGTH ? recentItems : items;
+
+  const defaultShortcuts: CommandPaletteRecentItem[] = useMemo(
+    () => [
+      { id: "shortcut-novel", title: t.novel, subtitle: "/novel", route: "/p/:projectId/novel" },
+      {
+        id: "shortcut-script",
+        title: t.script,
+        subtitle: "/script",
+        route: "/p/:projectId/script",
+      },
+      {
+        id: "shortcut-production",
+        title: t.production,
+        subtitle: "/production",
+        route: "/p/:projectId/production",
+      },
+      {
+        id: "shortcut-canvas",
+        title: t.canvas,
+        subtitle: "/canvas",
+        route: "/p/:projectId/canvas",
+      },
+      {
+        id: "shortcut-assets",
+        title: t.assets,
+        subtitle: "/assets",
+        route: "/p/:projectId/assets",
+      },
+      { id: "shortcut-tasks", title: t.tasks, subtitle: "/tasks", route: "/p/:projectId/tasks" },
+    ],
+    [t],
+  );
+
+  const displayItems =
+    query.trim().length < MIN_QUERY_LENGTH
+      ? recentItems.length > 0
+        ? recentItems
+        : defaultShortcuts
+      : items;
 
   useEffect(() => {
     if (!open) return;
@@ -167,10 +205,12 @@ export function CommandPalette({
           ) : query.trim().length < MIN_QUERY_LENGTH ? (
             <>
               <p className="px-3 pb-2 pt-1 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                {text("workflowGuideCommandPaletteRecent", "Recent")}
+                {recentItems.length
+                  ? text("workflowGuideCommandPaletteRecent", "Recent")
+                  : text("workflowGuideCommandPaletteQuickNav", "Quick Navigation")}
               </p>
-              {recentItems.length ? (
-                recentItems.map((item, index) => (
+              {displayItems.length ? (
+                displayItems.map((item, index) => (
                   <SearchResultButton
                     key={item.id}
                     item={item}

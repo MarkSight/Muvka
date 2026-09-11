@@ -6,6 +6,7 @@ import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { continuityFindingLabel, groupContinuityFindings } from "./continuityPresentation";
 
 type Policy = "manual" | "none" | "inherit_previous_output";
 type Enforcement = "off" | "warn" | "block_deterministic";
@@ -149,6 +150,11 @@ export function ContinuityPanel({
         </button>
       </div>
 
+      {(saveSettings.isError || createBinding.isError || deleteBinding.isError) && (
+        <p role="alert" className="text-sm text-red-300">
+          {t.operationFailed}
+        </p>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-xs text-zinc-400">
           {t.continuityEpisodePolicy}
@@ -257,21 +263,31 @@ export function ContinuityPanel({
         {result.status === "pass" ? (
           <p className="text-xs text-emerald-300">{t.continuityAllChecksPassed}</p>
         ) : (
-          result.items.map((item) => (
-            <div
-              key={`${item.code}-${item.shotId ?? ""}-${item.trackId ?? ""}`}
-              className="rounded border border-edge p-2 text-xs"
-            >
+          groupContinuityFindings(result.items).map(({ key, item, items }) => (
+            <div key={key} className="rounded border border-edge p-2 text-xs">
               <div className="flex items-center gap-2">
                 <span className={`chip ${STATUS_CLASS[item.status]}`}>
                   {t[STATUS_LABEL[item.status]]}
                 </span>
-                <code className="text-zinc-400">{item.code}</code>
+                <span className="text-zinc-400">
+                  {t.uiContinuityObjects}: {items.length}
+                </span>
               </div>
-              <p className="mt-1 text-zinc-200">{item.reason}</p>
-              <p className="mt-1 text-zinc-400">
-                {t.continuityRemediationLabel}: {item.remediation}
-              </p>
+              <p className="mt-1 text-zinc-200">{continuityFindingLabel(t, item.code)}</p>
+              <details className="mt-2">
+                <summary className="cursor-pointer text-zinc-400">{t.uiTechnicalDetails}</summary>
+                <ul className="mt-2 max-h-48 space-y-2 overflow-y-auto break-words">
+                  {items.map((finding, index) => (
+                    <li key={`${finding.shotId ?? ""}:${finding.trackId ?? ""}:${index}`}>
+                      <code>{finding.code}</code> · {finding.shotId ?? finding.trackId ?? "—"}
+                      <p>{finding.reason}</p>
+                      <p>
+                        {t.continuityRemediationLabel}: {finding.remediation}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </details>
             </div>
           ))
         )}

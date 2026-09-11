@@ -29,6 +29,7 @@ import {
   inputContractFromModel,
   isVendorVideoTransport,
   project,
+  providerBaseUrl,
   runAsyncJobTransport,
   runVendorVideoJob,
   specializeDefForModel,
@@ -274,11 +275,11 @@ async function submitFrozenGeneration(
         generateAudio: snapshot.data.parameters.generateAudio,
       };
       const remote = await runVendorVideoJob(provider.def.transport as VendorVideoTransport, provider.def, { ...provider.config, lastTestAt: null, lastTestOk: null }, params, { fetchImpl: providerPolicyFetch });
-      storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [new URL(provider.config.inputValues.baseUrl || provider.def.endpoints.baseUrl).origin]);
+      storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [new URL(providerBaseUrl(provider.def, provider.config, provider.model)).origin]);
     } else if (provider.def.transport === "comfyui") {
       const workflow = db.select({ json: comfyApiFiles.json }).from(comfyApiFiles).where(eq(comfyApiFiles.kind, "video")).orderBy(desc(comfyApiFiles.createdAt)).get();
       if (!workflow) return fail("no ComfyUI video workflow is registered");
-      const remote = await runComfyJob(provider.config.inputValues.baseUrl || provider.def.endpoints.baseUrl, workflow.json, intent, undefined);
+      const remote = await runComfyJob(providerBaseUrl(provider.def, provider.config, provider.model), workflow.json, intent, undefined);
       storedPath = remote;
     } else if (provider.def.transport === "generic_async_job") {
       const model = provider.def.models.find((candidate) => candidate.kind === "video" && candidate.modelName === provider.model.modelName);
@@ -287,7 +288,7 @@ async function submitFrozenGeneration(
       if (!projected.feasible) return productionError("reference_unavailable", "frozen intent is not supported by the selected provider", { recoverable: false, details: { gaps: projected.gaps } });
       const transport = createAsyncJobTransport({ ...provider.def, models: [model] }, { ...provider.config, lastTestAt: null, lastTestOk: null }, providerPolicyFetch);
       const remote = await runAsyncJobTransport(transport, { model: provider.model.modelName, ...projected.payload });
-      storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [new URL(provider.config.inputValues.baseUrl || provider.def.endpoints.baseUrl).origin]);
+      storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [new URL(providerBaseUrl(provider.def, provider.config, model)).origin]);
     } else {
       return fail("selected provider transport cannot execute production video generation", { transport: provider.def.transport });
     }

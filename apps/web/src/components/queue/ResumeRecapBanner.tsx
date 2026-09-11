@@ -3,22 +3,13 @@
 import { StateChip } from "@/components/StateChip";
 import { computeRecap, readLastSeenAt, writeLastSeenAt } from "@/lib/client/queueResumeRecap";
 import { taskDescription } from "@/lib/client/taskDescription";
+import { taskNavigationPath } from "@/lib/client/taskNavigation";
 import { useTaskQueue } from "@/lib/client/taskQueueStore";
 import { useI18n } from "@/lib/i18n/provider";
 import Link from "next/link";
 import React, { useEffect, useMemo, useState } from "react";
 
 type RelatedObject = { kind: string; id: string } | null;
-type TaskDestination = "tasks" | "production" | "assets";
-
-const TASK_DESTINATION_BY_KIND: Readonly<Record<string, Exclude<TaskDestination, "tasks">>> = {
-  asset: "assets",
-  derived_asset: "assets",
-  script_episode: "production",
-  storyboard: "production",
-  video_track: "production",
-};
-
 function interpolate(template: string, values: Record<string, number>): string {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? `{${key}}`));
 }
@@ -29,20 +20,10 @@ export function resolveTaskHref(
   relatedObject: RelatedObject,
   payload?: Record<string, unknown>,
 ): string {
-  if (relatedObject?.kind === "video_track") {
-    const scriptEpisodeId =
-      typeof payload?.scriptEpisodeId === "string" ? payload.scriptEpisodeId : null;
-    if (scriptEpisodeId) {
-      const query = new URLSearchParams({
-        scriptEpisodeId,
-        focus: `videoTrack:${relatedObject.id}`,
-      });
-      return `/p/${encodeURIComponent(projectId)}/production?${query.toString()}`;
-    }
-  }
-  const destination: TaskDestination =
-    (relatedObject && TASK_DESTINATION_BY_KIND[relatedObject.kind]) ?? "tasks";
-  return `/p/${encodeURIComponent(projectId)}/${destination}`;
+  return (
+    taskNavigationPath(projectId, relatedObject, payload) ??
+    `/p/${encodeURIComponent(projectId)}/tasks`
+  );
 }
 
 export function ResumeRecapBanner({ projectId }: { projectId: string }) {

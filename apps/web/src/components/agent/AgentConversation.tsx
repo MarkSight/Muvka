@@ -731,7 +731,29 @@ function ChatSession({
           {context?.generationContext && (
             <GenerationContextPanel view={context.generationContext} />
           )}
-          {messages.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
+          {messages.length === 0 && (
+            <div className="rounded-lg border border-edge bg-surface/40 p-4 text-left">
+              <p className="text-sm font-medium text-white">{t.uiAgentWelcomeHeading}</p>
+              <p className="mt-1 text-xs text-zinc-400">{t.uiAgentWelcomeDescription}</p>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {[
+                  t.uiStarterStoryBible,
+                  t.uiStarterChapterOutline,
+                  t.uiStarterReviewContinuity,
+                  t.uiStarterShootingPlan,
+                ].map((starter) => (
+                  <button
+                    key={starter}
+                    type="button"
+                    className="chip hover:border-accent hover:text-white transition-colors text-xs py-1"
+                    onClick={() => setInput(starter)}
+                  >
+                    {starter}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {messages.map((message, i) => (
             <MessageView
               key={message.id}

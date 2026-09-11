@@ -165,10 +165,12 @@ export function AssetCardProcessing({
         </div>
       ) : (
         asset.prompt && (
-          <p className="line-clamp-4 font-mono text-[11px] text-zinc-500">
-            <span className="font-sans font-medium text-zinc-400">{t.assetPromptLabel}</span>
-            {asset.prompt}
-          </p>
+          <details className="text-xs text-zinc-500">
+            <summary className="cursor-pointer">{t.assetPromptLabel}</summary>
+            <p className="mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap break-words">
+              {asset.prompt}
+            </p>
+          </details>
         )
       )}
 

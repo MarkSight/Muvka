@@ -31,14 +31,14 @@ describe("FeedbackStack", () => {
     expect(renderToStaticMarkup(<FeedbackStack />)).toBe("");
   });
 
-  it("keeps the stack above modal layers without intercepting the page", () => {
+  it("keeps feedback above the helper launcher and below modal layers", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./FeedbackStack.tsx", import.meta.url)),
       "utf8",
     );
     expect(source).toContain("pointer-events-none");
-    expect(source).toContain("bottom-4 right-4");
-    expect(source).toContain("z-[2147483000]");
+    expect(source).toContain("bottom-16 right-4");
+    expect(source).toContain("z-40");
     expect(source).toContain("entry.dismissAt");
   });
 });

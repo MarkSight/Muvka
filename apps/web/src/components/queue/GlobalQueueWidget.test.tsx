@@ -35,9 +35,11 @@ describe("GlobalQueueWidget queue card contract", () => {
   });
 
   it("navigates only to known project-local destinations", () => {
-    expect(getTaskNavigationPath(task())).toBe("/p/project-1/production");
+    expect(getTaskNavigationPath(task())).toBe(
+      "/p/project-1/production?objectKind=video_track&objectId=track-1&focus=videoTrack%3Atrack-1",
+    );
     expect(getTaskNavigationPath(task({ relatedObject: { kind: "asset", id: "asset-1" } }))).toBe(
-      "/p/project-1/assets",
+      "/p/project-1/assets?objectKind=asset&objectId=asset-1",
     );
     expect(getTaskNavigationPath(task({ relatedObject: { kind: "unknown", id: "x" } }))).toBeNull();
   });

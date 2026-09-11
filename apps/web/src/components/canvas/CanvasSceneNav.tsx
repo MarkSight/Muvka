@@ -39,6 +39,7 @@ export function CanvasSceneNav({ items, activeKey, onJump }: CanvasSceneNavProps
           data-testid="canvas-scene-nav-item"
           data-active={item.key === activeKey}
           aria-current={item.key === activeKey ? "true" : undefined}
+          title={`${item.label} (${item.count})`}
           className={`flex items-center justify-between gap-2 rounded px-2 py-1 text-left ${
             item.key === activeKey ? "bg-accent/20 text-accent" : "text-zinc-300 hover:bg-surface"
           }`}

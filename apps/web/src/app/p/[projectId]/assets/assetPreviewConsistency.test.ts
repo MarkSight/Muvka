@@ -9,33 +9,20 @@ describe("assets media preview consistency", () => {
     "utf8",
   );
 
-  it("shows lightbox images without a project-ratio preview frame", () => {
-    const lightbox = source.slice(
-      source.indexOf("function AssetLightbox"),
-      source.indexOf("/** Compact single-row cross-project importer"),
-    );
+  const sharedLightbox = readFileSync(
+    fileURLToPath(new URL("../../../../components/MediaLightbox.tsx", import.meta.url)), "utf8",
+  );
 
-    expect(lightbox).toContain("resolveMediaSrc(projectId, media.src)");
-    expect(lightbox).toContain("preview.name");
+  it("delegates image and video previews to the shared uncropped viewport", () => {
+    const lightbox = source.slice(source.indexOf("function AssetLightbox"), source.indexOf("/** Compact single-row cross-project importer"));
+    expect(lightbox).toContain("<SharedMediaLightbox");
     expect(lightbox).toContain("preview.prompt");
-    expect(lightbox).toContain("t.assetPromptLabel");
-    expect(lightbox).toContain("<img");
-    expect(lightbox).toContain('className="max-h-[72vh] max-w-[82vw]');
-    expect(lightbox).not.toContain(
-      'ratio={ratio}\n            state="succeeded"\n            alt={asset.name}\n            fit="contain"',
-    );
-  });
-
-  it("keeps the shared MediaPreview for lightbox videos", () => {
-    const lightbox = source.slice(
-      source.indexOf("function AssetLightbox"),
-      source.indexOf("/** Compact single-row cross-project importer"),
-    );
-
-    expect(lightbox).toContain("<MediaPreview");
-    expect(lightbox).toContain("kind={media.kind}");
-    expect(lightbox).toContain("ratio={ratio}");
-    expect(lightbox).toContain('fit="contain"');
+    expect(lightbox).toContain("preview.name");
+    expect(sharedLightbox).toContain("resolveMediaSrc(projectId, src)");
+    expect(sharedLightbox).toContain('className="h-full w-full object-contain"');
+    expect(sharedLightbox).toContain("<MediaPreview");
+    expect(sharedLightbox).toContain('fit="contain"');
+    expect(sharedLightbox).toContain("<details");
   });
 
   it("passes the preview item into the asset lightbox", () => {
@@ -97,7 +84,8 @@ describe("assets media preview consistency", () => {
     expect(card).toContain("<AssetCardProcessing");
     expect(processingSource).toContain("t.assetDescriptionLabel");
     expect(processingSource).toContain("t.assetPromptLabel");
-    expect(processingSource).toContain("line-clamp-4");
+    expect(processingSource).toContain("<details");
+    expect(processingSource).toContain("max-h-36 overflow-y-auto");
     expect(processingSource).not.toContain("line-clamp-2");
   });
 

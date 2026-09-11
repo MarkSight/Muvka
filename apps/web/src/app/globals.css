@@ -242,3 +242,7 @@ table.compact-table th {
   color: rgb(var(--result-text));
   font-family: var(--font-ui);
 }
+
+/* The assistant owns secondary content without occupying the editing surface. */
+.support-continuity-slot:not(:empty) + .support-continuity-empty { display: none; }
+[hidden] { display: none !important; }

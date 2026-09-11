@@ -5,8 +5,7 @@ const source = readFileSync(new URL("./layout.tsx", import.meta.url), "utf8");
 
 describe("project layout workflow mounting", () => {
   it("mounts workflow guidance without replacing scenario entry routing", () => {
-    expect(source).toContain("<ContinueBanner");
-    expect(source).toContain("<WorkflowTodoPanel");
+    expect(source).toContain("<WorkspaceSupport");
     expect(source).toContain("<CommandPalette");
     expect(source).toContain("scenario.entryStageId");
   });

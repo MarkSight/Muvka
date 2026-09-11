@@ -61,7 +61,7 @@ export function MediaPreview({
   state,
   alt,
   className = "",
-  fit = "cover",
+  fit = "contain",
   onClick,
   onNaturalSize,
 }: {
@@ -73,9 +73,9 @@ export function MediaPreview({
   alt?: string;
   className?: string;
   /**
-   * How the media fills the project-ratio frame. "cover" (default) scales the
+   * How the media fills the project-ratio frame. "cover" scales the
    * image up and crops it so the frame is fully filled with no empty borders;
-   * "contain" shows the whole image letterboxed.
+   * "contain" (default) shows the whole image letterboxed.
    */
   fit?: "contain" | "cover";
   /** when set on an image, the thumbnail becomes clickable (e.g. open a lightbox) */
@@ -183,26 +183,34 @@ export function MediaPreview({
           />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
-          // biome-ignore lint/a11y/useKeyWithClickEvents: thumbnail zoom is a convenience; the asset card stays keyboard-operable
-          <img
-            src={mediaUrl}
-            alt={alt ?? ""}
-            // Grids (assets, production, canvas) can hold dozens of full-res
-            // images. Lazy + async decode keeps offscreen thumbnails from all
-            // downloading and decoding on the main thread at once.
-            loading="lazy"
-            decoding="async"
-            className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : ""}`}
-            onLoad={(event) => {
-              handleLoad();
-              reportNaturalSize(
-                event.currentTarget.naturalWidth,
-                event.currentTarget.naturalHeight,
-              );
-            }}
-            onError={handleError}
-            onClick={onClick}
-          />
+          <>
+            <img
+              src={mediaUrl}
+              alt={alt ?? ""}
+              // Grids (assets, production, canvas) can hold dozens of full-res
+              // images. Lazy + async decode keeps offscreen thumbnails from all
+              // downloading and decoding on the main thread at once.
+              loading="lazy"
+              decoding="async"
+              className={`absolute inset-0 h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : ""}`}
+              onLoad={(event) => {
+                handleLoad();
+                reportNaturalSize(
+                  event.currentTarget.naturalWidth,
+                  event.currentTarget.naturalHeight,
+                );
+              }}
+              onError={handleError}
+            />
+            {onClick && (
+              <button
+                type="button"
+                className="absolute inset-0 cursor-zoom-in rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                aria-label={`${t.previewLabel}: ${alt ?? ""}`}
+                onClick={onClick}
+              />
+            )}
+          </>
         )
       ) : renderMode === "failure" ? (
         // No <img>/<video> is mounted here on purpose: a failed generation

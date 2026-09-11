@@ -75,7 +75,7 @@ describe("project stage progressive loading", () => {
       'import { LoadingPanel } from "@/components/StageLoadingShell"',
     );
     expect(tasksPageSource).toContain("<LoadingPanel label={t.loading}");
-    expect(tasksPageSource).toContain("colSpan={6}");
+    expect(tasksPageSource).toContain("colSpan={7}");
   });
 
   it("uses the shared loading panel for agent history startup", () => {

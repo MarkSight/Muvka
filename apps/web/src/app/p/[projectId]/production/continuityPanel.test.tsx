@@ -170,7 +170,10 @@ describe("Production 连贯性闭环集中验证", () => {
 
   it("Production 页面保留真实 panel 接线 tripwire", () => {
     const source = readFileSync(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8");
-    expect(source).toContain("<ContinuityPanel projectId={projectId} episodeId={episodeId} />");
+    expect(source).toContain("<WorkspaceAuxiliary>");
+    expect(source).toContain(
+      "<ContinuityPanel key={episodeId} projectId={projectId} episodeId={episodeId} />",
+    );
     expect(source).toContain('from "./continuityPanelActions"');
     expect(source).toContain("invalidateEpisodeTrackGeneration(queryClient, projectId, episodeId)");
     expect(source).toContain("await retryContinuityConfirmationFailures(");

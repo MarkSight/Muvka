@@ -45,6 +45,9 @@ export function upsertProviderConfig(
       .set({
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
         ...(inputValues ? { inputValues } : {}),
+        ...(patch.inputValues !== undefined || patch.enabled !== undefined
+          ? { lastTestAt: null, lastTestOk: null }
+          : {}),
         ...(patch.enabledModels ? { enabledModels: patch.enabledModels } : {}),
         ...(patch.concurrency !== undefined ? { concurrency: patch.concurrency } : {}),
         ...(patch.rateLimitPerMin !== undefined ? { rateLimitPerMin: patch.rateLimitPerMin } : {}),

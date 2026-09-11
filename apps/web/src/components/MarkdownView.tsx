@@ -16,17 +16,42 @@ export const MarkdownView = memo(function MarkdownView({ content }: { content: s
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          h1: ({ children }) => (
-            <h1 className="border-b border-edge pb-1 text-lg font-semibold text-white">
-              {children}
-            </h1>
-          ),
-          h2: ({ children }) => (
-            <h2 className="mt-4 text-base font-semibold text-white">{children}</h2>
-          ),
-          h3: ({ children }) => (
-            <h3 className="mt-3 text-sm font-semibold text-white">{children}</h3>
-          ),
+          h1: ({ children }) => {
+            const id =
+              typeof children === "string"
+                ? children.toLowerCase().replace(/\s+/g, "-")
+                : undefined;
+            return (
+              <h1
+                id={id}
+                className="border-b border-edge pb-1 text-lg font-semibold text-white scroll-mt-4"
+              >
+                {children}
+              </h1>
+            );
+          },
+          h2: ({ children }) => {
+            const id =
+              typeof children === "string"
+                ? children.toLowerCase().replace(/\s+/g, "-")
+                : undefined;
+            return (
+              <h2 id={id} className="mt-4 text-base font-semibold text-white scroll-mt-4">
+                {children}
+              </h2>
+            );
+          },
+          h3: ({ children }) => {
+            const id =
+              typeof children === "string"
+                ? children.toLowerCase().replace(/\s+/g, "-")
+                : undefined;
+            return (
+              <h3 id={id} className="mt-3 text-sm font-semibold text-white scroll-mt-4">
+                {children}
+              </h3>
+            );
+          },
           h4: ({ children }) => (
             <h4 className="mt-2 text-sm font-medium text-zinc-100">{children}</h4>
           ),

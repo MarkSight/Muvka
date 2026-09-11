@@ -1,5 +1,6 @@
 "use client";
 
+import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import {
@@ -35,10 +36,12 @@ import { PersonaSection } from "./PersonaSection";
 import { ScenariosSection } from "./ScenariosSection";
 import { SkillRoutesSection } from "./SkillRoutesSection";
 import { UsageSection } from "./UsageSection";
+import { connectionPresentation } from "./connectionPresentation";
 import {
   modelDisplayName,
   modelKindLabel,
   providerDescription,
+  providerInputLabel,
   providerInputPlaceholder,
 } from "./modelDisplay";
 import { pickerValueToStoredTextModel, storedTextModelToPickerValue } from "./modelPickerState";
@@ -85,6 +88,7 @@ export function SettingsModal({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const dialogRef = useModalDialog(open);
   const [section, setSection] = useState<Section>(projectId ? "project" : "myConnections");
   const me = useQuery({
     queryKey: ["me"],
@@ -113,19 +117,14 @@ export function SettingsModal({
   const activeSection = sections.some((item) => item.id === section) ? section : "myConnections";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <button
-        type="button"
-        className="absolute inset-0 h-full w-full bg-black/60"
-        onClick={onClose}
-        aria-label={t.close}
-      />
-      <dialog
-        open
-        className="panel relative z-10 flex h-[80vh] w-[860px] max-w-[95vw] overflow-hidden"
-        aria-label={t.settings}
-      >
-        <nav className="w-44 shrink-0 space-y-1 border-r border-edge bg-surface/50 p-3">
+    <dialog
+      ref={dialogRef}
+      onCancel={onClose}
+      aria-label={t.settings}
+      className="panel m-auto h-[88dvh] w-[960px] max-w-[96vw] overflow-hidden p-0 backdrop:bg-black/60"
+    >
+      <div className="flex h-full min-h-0">
+        <nav className="w-32 shrink-0 space-y-1 overflow-y-auto border-r border-edge bg-surface/50 p-2 sm:w-44 sm:p-3">
           <div className="mb-2 flex items-center justify-between px-2">
             <span className="text-sm font-semibold text-white">{t.settings}</span>
           </div>
@@ -145,7 +144,7 @@ export function SettingsModal({
             </button>
           ))}
         </nav>
-        <div className="relative flex-1 overflow-y-auto p-5">
+        <div className="relative min-w-0 flex-1 overflow-y-auto p-3 pt-10 pb-20 sm:p-5 sm:pt-10 sm:pb-24">
           <button
             type="button"
             className="absolute right-4 top-4 text-zinc-500 hover:text-white"
@@ -165,8 +164,8 @@ export function SettingsModal({
           {activeSection === "storage" && <StorageSection />}
           {activeSection === "usage" && projectId && <UsageSection projectId={projectId} />}
         </div>
-      </dialog>
-    </div>
+      </div>
+    </dialog>
   );
 }
 
@@ -417,7 +416,13 @@ function ConnectionsPanel({
   const save = useMutation({
     mutationFn: ({ providerId, body }: { providerId: string; body: unknown }) =>
       api(`${apiBase}/${providerId}`, { method: "PUT", json: body }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [queryKeyPrefix] }),
+    onSuccess: (_, { providerId, body }) => {
+      if (body && typeof body === "object" && "inputValues" in body)
+        setDrafts((prev) => ({ ...prev, [providerId]: {} }));
+      setTestResult((prev) => ({ ...prev, [providerId]: "unknown" }));
+      queryClient.invalidateQueries({ queryKey: [queryKeyPrefix] });
+      queryClient.invalidateQueries({ queryKey: ["connections"] });
+    },
   });
 
   const test = useMutation({
@@ -437,46 +442,76 @@ function ConnectionsPanel({
   return (
     <div className="space-y-3">
       <h2 className="text-base font-semibold text-white">{title}</h2>
+      <p className="text-xs text-zinc-500">{t.uiConnectionHint}</p>
+      {data.isLoading && <output>{t.loading}</output>}
+      {(data.isError || save.isError || test.isError) && (
+        <p role="alert" className="text-sm text-red-300">
+          {t.operationFailed}
+        </p>
+      )}
       <div className="divide-y divide-edge rounded-md border border-edge">
         {data.data?.providers.map((provider) => {
           const config = configFor(provider.id);
           const draft = drafts[provider.id] ?? {};
           const isOpen = expanded === provider.id;
-          const state = testResult[provider.id];
+          const status = connectionPresentation(config, testResult[provider.id], t);
           return (
             <div key={provider.id}>
               {/* Compact row: name + small description on the same line */}
               <div className="flex w-full items-center gap-3 px-3 py-2 hover:bg-surface/60">
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
+                  aria-expanded={isOpen}
                   onClick={() => setExpanded(isOpen ? null : provider.id)}
                 >
                   <span className="text-sm font-medium text-white">{provider.name}</span>
                   <span className="min-w-0 flex-1 truncate text-xs text-zinc-500">
                     {providerDescription(provider.id, provider.description, t)}
                   </span>
-                  {state && (
+                  <span className="flex w-full flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
                     <span
-                      className={`chip ${state === "connected" ? "bg-emerald-900 text-emerald-300" : state === "disconnected" ? "bg-red-900 text-red-300" : "bg-zinc-800 text-zinc-400"}`}
+                      className={`chip py-0 text-[10px] ${
+                        config && config.setKeys.length > 0
+                          ? "bg-zinc-800 text-zinc-300"
+                          : "bg-zinc-900 text-zinc-500 border border-edge"
+                      }`}
                     >
-                      {state === "connected"
-                        ? t.connected
-                        : state === "disconnected"
-                          ? t.disconnected
-                          : "?"}
+                      {status.configuration}
                     </span>
-                  )}
+                    <span
+                      className={`chip py-0 text-[10px] ${
+                        status.connected
+                          ? "bg-emerald-950/60 text-emerald-300 border border-emerald-800/50"
+                          : status.test === t.disconnected
+                            ? "bg-red-950/60 text-red-300 border border-red-800/50"
+                            : "bg-zinc-800/60 text-zinc-400"
+                      }`}
+                    >
+                      {status.test}
+                    </span>
+                    <span
+                      className={`chip py-0 text-[10px] ${
+                        config?.enabled
+                          ? "bg-sky-950/50 text-sky-300 border border-sky-800/50"
+                          : "bg-zinc-800/40 text-zinc-500"
+                      }`}
+                    >
+                      {status.enabled}
+                    </span>
+                  </span>
                 </button>
                 <label className="flex shrink-0 items-center gap-1.5 text-xs text-zinc-400">
                   <input
                     type="checkbox"
+                    disabled={save.isPending}
+                    aria-label={`${provider.name}: ${t.enabled}`}
                     checked={config?.enabled ?? false}
                     onChange={(e) =>
                       save.mutate({ providerId: provider.id, body: { enabled: e.target.checked } })
                     }
                   />
-                  {t.enabled}
+                  {status.enabled}
                 </label>
               </div>
 
@@ -486,7 +521,9 @@ function ConnectionsPanel({
                     {provider.inputs.map((input) => (
                       <input
                         key={input.key}
-                        className="input w-60"
+                        className="input w-full min-w-0 sm:w-60"
+                        aria-label={providerInputLabel(input.key, input.label, t)}
+                        disabled={save.isPending}
                         type={input.type === "password" ? "password" : "text"}
                         {...providerInputAttributes(provider.id, input)}
                         placeholder={
@@ -514,7 +551,6 @@ function ConnectionsPanel({
                       disabled={Object.keys(draft).length === 0 || save.isPending}
                       onClick={() => {
                         save.mutate({ providerId: provider.id, body: { inputValues: draft } });
-                        setDrafts((prev) => ({ ...prev, [provider.id]: {} }));
                       }}
                     >
                       {t.save}
@@ -522,7 +558,8 @@ function ConnectionsPanel({
                     <button
                       type="button"
                       className="btn-ghost"
-                      disabled={test.isPending}
+                      disabled={test.isPending || save.isPending || Object.keys(draft).length > 0}
+                      title={Object.keys(draft).length > 0 ? t.uiSaveBeforeTest : undefined}
                       onClick={() => test.mutate(provider.id)}
                     >
                       {t.test}
