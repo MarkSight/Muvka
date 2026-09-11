@@ -103,7 +103,7 @@ describe("D-091 literal and identifier boundaries", () => {
     );
     expect(ltx).toMatchObject({ frameStep: 8, dimensionMultiple: 32 });
 
-    const mapping = readRepoFile("docs/LTX_TIER_MAPPING.md");
+    const mapping = readRepoFile("docs/reference/LTX_TIER_MAPPING.md");
     const rows = mapping
       .split("\n")
       .filter((line) => line.startsWith('{"tier"'))

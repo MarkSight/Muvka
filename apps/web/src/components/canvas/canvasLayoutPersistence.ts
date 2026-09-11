@@ -13,11 +13,11 @@ export type LayoutWriteOutcome = { ok: true } | { ok: false; conflict: boolean }
 export interface LayoutWriterDeps {
   /** reads the current server-side layout blob */
   read: () => Promise<Record<string, unknown>>;
-  /** writes a full blob; must resolve (never throw) with an outcome so the
-   *  writer can distinguish a version conflict from any other failure */
+  /** writes a full blob and reports whether the server rejected its version */
   write: (blob: Record<string, unknown>) => Promise<LayoutWriteOutcome>;
   /** debounce delay in ms; defaults to 600 (matches the existing position/viewport saver) */
   delayMs?: number;
+  onError?: () => void;
   /** if provided, `mediaRatios` in the outgoing blob is pruned to these keys before every write */
   liveMediaRatioKeys?: () => string[];
 }
@@ -46,66 +46,53 @@ function withPrunedMediaRatios(
 
 /**
  * Creates a debounced layout writer (L9): a normal write merges the pending
- * patch onto the last-known blob and sends it once; a 409 re-reads, re-merges
- * onto the fresh blob, and retries exactly once — a second conflict (or any
- * non-conflict failure) is given up on silently, keeping the in-memory state
- * (never throws, never surfaces a blocking error to the caller).
+ * patch onto the current server blob and sends it once; a 409 re-reads,
+ * re-merges onto the fresh blob, and retries exactly once. Any failure is
+ * re-queued and reported to the caller so the UI can surface a non-blocking
+ * save error while preserving the in-memory state.
  */
 export function createLayoutWriter(deps: LayoutWriterDeps): LayoutWriter {
   const delayMs = deps.delayMs ?? DEFAULT_DELAY_MS;
   let pendingPatch: Record<string, unknown> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let lastKnownBlob: Record<string, unknown> | null = null;
-  let inFlight: Promise<void> | null = null;
-
-  const runWrite = async (): Promise<void> => {
+  let tail: Promise<void> = Promise.resolve();
+  const runWrite = async () => {
     const patch = pendingPatch;
     pendingPatch = null;
     if (!patch) return;
-
-    const base = lastKnownBlob ?? (await deps.read());
-    const nextBlob = withPrunedMediaRatios(mergeLayoutBlob(base, patch), deps.liveMediaRatioKeys);
-    const first = await deps.write(nextBlob);
-    if (first.ok) {
-      lastKnownBlob = nextBlob;
-      return;
+    try {
+      // Always re-read: another canvas write may have changed positions or preferences.
+      const base = await deps.read();
+      const next = withPrunedMediaRatios(mergeLayoutBlob(base, patch), deps.liveMediaRatioKeys);
+      let result = await deps.write(next);
+      if (!result.ok && result.conflict) {
+        const fresh = await deps.read();
+        result = await deps.write(
+          withPrunedMediaRatios(mergeLayoutBlob(fresh, patch), deps.liveMediaRatioKeys),
+        );
+      }
+      if (!result.ok) throw new Error("canvas_layout_save_failed");
+    } catch (error) {
+      pendingPatch = pendingPatch ? mergeLayoutBlob(patch, pendingPatch) : patch;
+      deps.onError?.();
+      throw error;
     }
-    if (!first.conflict) {
-      // L9-c: non-conflict failure — silently give up, matching today's behavior.
-      lastKnownBlob = nextBlob;
-      return;
-    }
-
-    // L9-b: version conflict — re-read, re-merge onto the fresh blob, retry once.
-    const fresh = await deps.read();
-    const retryBlob = withPrunedMediaRatios(mergeLayoutBlob(fresh, patch), deps.liveMediaRatioKeys);
-    const second = await deps.write(retryBlob);
-    // Whether the retry succeeds or conflicts again, keep the best-known
-    // in-memory state and never throw — a second conflict is not retried.
-    lastKnownBlob = retryBlob;
-    void second;
   };
-
-  const scheduleFlush = () => {
+  const flush = (): Promise<void> => {
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = undefined;
-      inFlight = runWrite().finally(() => {
-        inFlight = null;
-      });
-    }, delayMs);
+    timer = undefined;
+    const next = tail.then(runWrite, runWrite);
+    tail = next.catch(() => {});
+    return next;
   };
-
   return {
-    queue(patch: Record<string, unknown>) {
+    queue(patch) {
       pendingPatch = pendingPatch ? mergeLayoutBlob(pendingPatch, patch) : patch;
-      scheduleFlush();
-    },
-    async flush() {
       clearTimeout(timer);
-      timer = undefined;
-      if (inFlight) await inFlight;
-      await runWrite();
+      timer = setTimeout(() => {
+        void flush().catch(() => {});
+      }, delayMs);
     },
+    flush,
   };
 }

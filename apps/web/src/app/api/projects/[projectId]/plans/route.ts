@@ -1,9 +1,9 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { createPlanForProject } from "@/lib/server/creationCommands";
+import { readCreativePlanSummary } from "@/lib/server/creativePlanReadModel";
 import { createOperationContext } from "@/lib/server/dataObjects/contracts";
 import { readCreativePlan } from "@/lib/server/dataObjects/creativePlanCommands";
-import { readCreativePlanSummary } from "@/lib/server/creativePlanReadModel";
-import { createPlanForProject } from "@/lib/server/creationCommands";
 import { requireProject } from "@/lib/server/guard";
 import { RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
 import { PlanScenarioSchema } from "@markartland/shared";
@@ -102,16 +102,16 @@ export async function POST(request: Request, context: Params) {
     { projectId, ...parsed.data },
   );
   if (!result.ok) return failure(result);
-const summaryResult = readCreativePlanSummary(db, projectId);
-      return NextResponse.json(
-        {
-          projectId,
-          planId: result.value.plan.planId,
-          revision: result.value.revision,
-          scenario: result.value.plan.scenario,
-          reused: result.value.reused,
-          summary: summaryResult.ok ? summaryResult.value : null,
-        },
-        { status: result.reused ? 200 : 201 },
-      );
+  const summaryResult = readCreativePlanSummary(db, projectId);
+  return NextResponse.json(
+    {
+      projectId,
+      planId: result.value.plan.planId,
+      revision: result.value.revision,
+      scenario: result.value.plan.scenario,
+      reused: result.value.reused,
+      summary: summaryResult.ok ? summaryResult.value : null,
+    },
+    { status: result.reused ? 200 : 201 },
+  );
 }

@@ -180,7 +180,15 @@ export async function fetchRuns(
 export async function fetchPlanSummary(
   projectId: string,
   planId?: string,
-): Promise<ClientResponse<{ projectId: string; planId: string; revision: number; scenario: PlanData["scenario"]; summary: PlanSummaryData }>> {
+): Promise<
+  ClientResponse<{
+    projectId: string;
+    planId: string;
+    revision: number;
+    scenario: PlanData["scenario"];
+    summary: PlanSummaryData;
+  }>
+> {
   const query = planId ? `?planId=${encodeURIComponent(planId)}` : "";
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/plans${query}`);
 }
@@ -225,7 +233,11 @@ export async function submitAction(
   const url = apiUrl(projectId, runId, "actions");
   return apiFetch(url, {
     method: "POST",
-    body: JSON.stringify({ action, reason, ...(expectedRevision === undefined ? {} : { expectedRevision }) }),
+    body: JSON.stringify({
+      action,
+      reason,
+      ...(expectedRevision === undefined ? {} : { expectedRevision }),
+    }),
   });
 }
 
@@ -245,7 +257,14 @@ export async function commitPlanPatch(
   projectId: string,
   patch: PlanPatch,
   requestId: string,
-): Promise<ClientResponse<{ planId: string; revision: number; reused: boolean; summary: PlanSummaryData | null }>> {
+): Promise<
+  ClientResponse<{
+    planId: string;
+    revision: number;
+    reused: boolean;
+    summary: PlanSummaryData | null;
+  }>
+> {
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/plans/patch`, {
     method: "POST",
     body: JSON.stringify({ mode: "commit", patch, requestId }),

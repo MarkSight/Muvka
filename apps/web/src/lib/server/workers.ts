@@ -477,10 +477,7 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
  * Each port is resolved from the server context once at startup; the
  * resulting bag is reused across all production_operation task executions.
  */
-export function buildProductionServices(
-  db: MarkArtLandDb,
-  projectId: string,
-): ProductionServices {
+export function buildProductionServices(db: MarkArtLandDb, projectId: string): ProductionServices {
   return createProductionWorkerServices(db, projectId);
 }
 

@@ -281,10 +281,10 @@ describe("B1–B10 source tripwires (interactions with no pure-function equivale
     expect(infiniteCanvasSource).toContain('data-testid="canvas-track-column-16-9"');
   });
 
-  it("B8: the existing positions/viewport CanvasCheckpointSaver is untouched and separate from the new view-prefs writer", () => {
+  it("B8: checkpoint 与偏好复用串行布局写入 owner（2026-09-11）", () => {
     expect(infiniteCanvasSource).toContain("saverRef.current = new CanvasCheckpointSaver(");
     expect(infiniteCanvasSource).toContain(
-      "json: { layout: { positions: state.positions, viewport: state.viewport } }",
+      "viewWriterRef.current?.queue({ positions: state.positions, viewport: state.viewport });",
     );
     expect(infiniteCanvasSource).toContain("viewWriterRef.current = createLayoutWriter({");
   });

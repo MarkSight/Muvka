@@ -1,31 +1,24 @@
 "use client";
 
 import { useI18n } from "@/lib/i18n/provider";
-import { useCallback, useRef } from "react";
+import { GripHorizontal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { beginCanvasPointerSession } from "./canvasPointerSession";
 import { DEFAULT_INSPECTOR_WIDTH, INSPECTOR_WIDTH_RANGE } from "./canvasViewModel";
-
-/*
- * Resizable outer shell around the existing (unmodified) Inspector content
- * (D-014). This component owns only the drag/keyboard resize interaction; it
- * never touches Inspector's internals and never calls a mutation itself.
- */
 
 const [MIN_WIDTH, MAX_WIDTH] = INSPECTOR_WIDTH_RANGE;
 const KEYBOARD_STEP = 16;
-
-/** exported so the resize behavior is directly unit-testable without simulating pointer events */
 export function clampInspectorWidth(value: number): number {
-  return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, value));
+  return Math.min(
+    MAX_WIDTH,
+    Math.max(MIN_WIDTH, Number.isFinite(value) ? value : DEFAULT_INSPECTOR_WIDTH),
+  );
 }
-const clampWidth = clampInspectorWidth;
-
 export interface CanvasInspectorPanelProps {
   width: number;
-  /** called once per interaction (pointer up / keyboard step / double-click reset), not per pixel */
   onWidthChange: (width: number) => void;
   children: React.ReactNode;
 }
-
 export function CanvasInspectorPanel({
   width,
   onWidthChange,
@@ -33,58 +26,80 @@ export function CanvasInspectorPanel({
 }: CanvasInspectorPanelProps) {
   const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement | null>(null);
-
-  const beginDrag = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      const startX = event.clientX;
-      const startWidth = width;
-      const panel = panelRef.current;
-      let latest = startWidth;
-      let frame = 0;
-      const paint = () => {
-        frame = 0;
-        if (panel) panel.style.width = `${latest}px`;
-      };
-      const onMove = (moveEvent: PointerEvent) => {
-        // The handle sits on the left edge, so dragging left (negative dx) grows the panel.
-        const dx = moveEvent.clientX - startX;
-        latest = clampWidth(startWidth - dx);
-        if (!frame) frame = requestAnimationFrame(paint);
-      };
-      const onUp = () => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        if (frame) cancelAnimationFrame(frame);
-        onWidthChange(latest);
-      };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-    },
-    [width, onWidthChange],
-  );
-
-  const onKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        onWidthChange(clampWidth(width + KEYBOARD_STEP));
-      } else if (event.key === "ArrowRight") {
-        event.preventDefault();
-        onWidthChange(clampWidth(width - KEYBOARD_STEP));
-      }
-    },
-    [width, onWidthChange],
-  );
-
+  const session = useRef<(() => void) | null>(null);
+  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
+  useEffect(() => () => session.current?.(), []);
+  const begin = (event: React.PointerEvent<HTMLElement>, resize: boolean) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    session.current?.();
+    const panel = panelRef.current;
+    const parent = panel?.parentElement;
+    if (!panel || !parent) return;
+    const rect = panel.getBoundingClientRect();
+    const bounds = parent.getBoundingClientRect();
+    const start = { x: event.clientX, y: event.clientY };
+    if (resize) setPosition({ x: rect.left - bounds.left, y: rect.top - bounds.top });
+    let latest = width;
+    const finish = () => {
+      if (resize) onWidthChange(latest);
+    };
+    session.current = beginCanvasPointerSession({
+      target: event.currentTarget,
+      pointerId: event.pointerId,
+      onMove: (move) => {
+        if (resize) {
+          latest = clampInspectorWidth(width + move.clientX - start.x);
+          panel.style.width = `${latest}px`;
+        } else {
+          setPosition({
+            x: Math.max(
+              0,
+              Math.min(
+                Math.max(0, bounds.width - rect.width),
+                rect.left - bounds.left + move.clientX - start.x,
+              ),
+            ),
+            y: Math.max(
+              0,
+              Math.min(
+                Math.max(0, bounds.height - rect.height),
+                rect.top - bounds.top + move.clientY - start.y,
+              ),
+            ),
+          });
+        }
+      },
+      onFinish: finish,
+      onCancel: finish,
+    });
+  };
   return (
     <div
       ref={panelRef}
       data-testid="canvas-inspector-panel"
-      className="relative flex h-full shrink-0 flex-col overflow-hidden border-l border-edge bg-panel"
-      style={{ width }}
+      className="absolute z-30 flex max-h-[calc(100%-1.5rem)] max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border border-edge bg-panel shadow-2xl"
+      style={{
+        width,
+        left: position
+          ? Math.min(
+              position.x,
+              Math.max(0, (panelRef.current?.parentElement?.clientWidth ?? width) - width),
+            )
+          : undefined,
+        right: position ? undefined : 12,
+        top: position?.y ?? 12,
+      }}
     >
+      <button
+        type="button"
+        className="flex shrink-0 cursor-move touch-none items-center justify-center border-b border-edge py-1 text-zinc-500"
+        aria-label={t.canvasMovePanel}
+        onPointerDown={(event) => begin(event, false)}
+      >
+        <GripHorizontal size={16} />
+      </button>
+      <div className="min-h-0 w-full overflow-y-auto">{children}</div>
       <div
         data-testid="canvas-inspector-resize-handle"
         role="separator"
@@ -94,12 +109,20 @@ export function CanvasInspectorPanel({
         aria-valuemin={MIN_WIDTH}
         aria-valuemax={MAX_WIDTH}
         tabIndex={0}
-        className="absolute left-0 top-0 z-10 h-full w-1.5 cursor-col-resize touch-none hover:bg-accent/40"
-        onPointerDown={beginDrag}
-        onKeyDown={onKeyDown}
+        className="absolute right-0 top-6 z-10 h-[calc(100%-1.5rem)] w-1.5 cursor-col-resize touch-none hover:bg-accent/40"
+        onPointerDown={(event) => begin(event, true)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            onWidthChange(
+              clampInspectorWidth(
+                width + (event.key === "ArrowRight" ? KEYBOARD_STEP : -KEYBOARD_STEP),
+              ),
+            );
+          }
+        }}
         onDoubleClick={() => onWidthChange(DEFAULT_INSPECTOR_WIDTH)}
       />
-      <div className="h-full w-full overflow-y-auto">{children}</div>
     </div>
   );
 }

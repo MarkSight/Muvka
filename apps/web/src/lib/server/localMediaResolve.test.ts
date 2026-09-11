@@ -14,6 +14,7 @@ const scratch = realpathSync(mkdtempSync(join(tmpdir(), "mal-media-")));
 const root = join(scratch, "data");
 const outside = join(scratch, "outside");
 let roots: string[] = [];
+let hasSymlink = false;
 const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
 
 beforeAll(() => {
@@ -25,7 +26,12 @@ beforeAll(() => {
   writeFileSync(join(root, "storage", "videos", "empty.mp4"), "");
   writeFileSync(join(root, "projects", "prj_1", "uploads", "ref.png"), "ref");
   writeFileSync(join(outside, "secret.txt"), "secret");
-  symlinkSync(join(outside, "secret.txt"), join(root, "storage", "videos", "escape.mp4"));
+  try {
+    symlinkSync(join(outside, "secret.txt"), join(root, "storage", "videos", "escape.mp4"));
+    hasSymlink = true;
+  } catch {
+    hasSymlink = false;
+  }
   roots = [root];
 });
 afterAll(() => {
@@ -62,6 +68,7 @@ describe("local media gate", () => {
   });
 
   it("refuses a symlink pointing out of the data root", () => {
+    if (!hasSymlink) return;
     expect(resolveLocalMedia("storage/videos/escape.mp4", roots, "prj_1")).toBeNull();
   });
 

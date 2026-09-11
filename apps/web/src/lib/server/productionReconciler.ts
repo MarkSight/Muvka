@@ -91,13 +91,25 @@ export function expectedOperationsForPlan(input: {
       planRevision: input.planRevision,
       targetId: deliverable.id,
       operationType: "compose_timeline",
-      inputHash: operationInputHash({ planRevision: input.planRevision, deliverableId: deliverable.id }),
+      inputHash: operationInputHash({
+        planRevision: input.planRevision,
+        deliverableId: deliverable.id,
+      }),
     };
     expected.push({
       key: compose,
-      dependsOn: expected.filter((operation) => operation.key.operationType === "assess_quality" && groups.some((group) => group.id === operation.key.targetId)).map((operation) => operationKeyString(operation.key)),
+      dependsOn: expected
+        .filter(
+          (operation) =>
+            operation.key.operationType === "assess_quality" &&
+            groups.some((group) => group.id === operation.key.targetId),
+        )
+        .map((operation) => operationKeyString(operation.key)),
     });
-    expected.push({ key: { ...compose, operationType: "deliver_artifact" }, dependsOn: [operationKeyString(compose)] });
+    expected.push({
+      key: { ...compose, operationType: "deliver_artifact" },
+      dependsOn: [operationKeyString(compose)],
+    });
   }
   return expected;
 }
@@ -185,12 +197,17 @@ export function reconcileRun(
     });
   }
 
-  const planRead = readCreativePlanRevision(db, run.projectId, { planId: run.planId, revision: run.planRevision });
+  const planRead = readCreativePlanRevision(db, run.projectId, {
+    planId: run.planId,
+    revision: run.planRevision,
+  });
   if (!planRead.ok) {
     return domainFailure("not_found", "run plan is not readable");
   }
   const plan = planRead.value.plan;
-  const deliverables = plan.deliverables.filter((item) => run.expectedDeliverables.includes(item.id));
+  const deliverables = plan.deliverables.filter((item) =>
+    run.expectedDeliverables.includes(item.id),
+  );
   const requiredShots = new Set(deliverables.flatMap((item) => item.requiredShotIds));
   const expected = expectedOperationsForPlan({
     runId: run.id,
@@ -221,7 +238,9 @@ export function reconcileRun(
     succeededKeys,
     inFlightKeys,
     blockedByDecision: new Set<string>(),
-    exhaustedKeys: new Set(opRows.filter((row) => row.state === "exhausted").map((row) => row.operationKey)),
+    exhaustedKeys: new Set(
+      opRows.filter((row) => row.state === "exhausted").map((row) => row.operationKey),
+    ),
   });
 
   const outcome: ReconcileOutcome = {

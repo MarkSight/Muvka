@@ -131,9 +131,9 @@ describe("agent presentation transcript", () => {
         turnId: "turn-approval",
         toolCallId: "call-1",
         toolName: "write_project_state",
-expiresAt: 1783245600000,
-	      },
-	    });
+        expiresAt: 1783245600000,
+      },
+    });
 
     expect(transcript.turn?.state).toBe("waiting_input");
     expect(transcript.messages.at(-1)?.parts).toEqual([
