@@ -37,9 +37,7 @@ export function AdminPreview() {
       <button
         type="button"
         className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
-          previewing
-            ? "bg-amber-500/10 text-amber-300"
-            : "text-zinc-400 hover:text-zinc-200"
+          previewing ? "bg-amber-500/10 text-amber-300" : "text-zinc-400 hover:text-zinc-200"
         } disabled:opacity-50`}
         disabled={toggle.isPending}
         onClick={() => toggle.mutate()}
