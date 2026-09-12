@@ -18,3 +18,4 @@ export * from "./modelDiscovery.js";
 export * from "./referenceUploads.js";
 export * from "./productionProfiles.js";
 export * from "./productionPromptCompiler.js";
+export * from "./profileResolver.js";

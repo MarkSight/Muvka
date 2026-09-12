@@ -124,26 +124,27 @@ export async function PUT(
 
   const { db } = serverContext();
   try {
-    db.$client.transaction(() => {
-      upsertProviderConfig(db, provider, parsed.data);
+    db.$client
+      .transaction(() => {
+        upsertProviderConfig(db, provider, parsed.data);
 
-      // Persist native AV mode configuration alongside the existing config.
-      if (parsed.data.nativeAvModes !== undefined) {
-        const existingConfig = db.$client
-          .prepare("SELECT input_values FROM provider_configs WHERE provider_id = ?")
-          .get(providerId) as { input_values: string | null } | undefined;
+        // Persist native AV mode configuration alongside the existing config.
+        if (parsed.data.nativeAvModes !== undefined) {
+          const existingConfig = db.$client
+            .prepare("SELECT input_values FROM provider_configs WHERE provider_id = ?")
+            .get(providerId) as { input_values: string | null } | undefined;
 
-        const currentInputValues = existingConfig?.input_values
-          ? JSON.parse(existingConfig.input_values)
-          : {};
-        currentInputValues.__nativeAvModes = parsed.data.nativeAvModes;
+          const currentInputValues = existingConfig?.input_values
+            ? JSON.parse(existingConfig.input_values)
+            : {};
+          currentInputValues.__nativeAvModes = parsed.data.nativeAvModes;
 
-        db.$client.prepare("UPDATE provider_configs SET input_values = ? WHERE provider_id = ?").run(
-          JSON.stringify(currentInputValues),
-          providerId,
-        );
-      }
-    }).immediate();
+          db.$client
+            .prepare("UPDATE provider_configs SET input_values = ? WHERE provider_id = ?")
+            .run(JSON.stringify(currentInputValues), providerId);
+        }
+      })
+      .immediate();
   } catch (error) {
     if (error instanceof MissingRequiredProviderInputs) {
       return NextResponse.json(

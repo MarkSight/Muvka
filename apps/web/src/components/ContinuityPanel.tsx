@@ -165,7 +165,10 @@ export function ContinuityPanel({
           <select
             className="input w-full"
             value={policy}
-            onChange={(event) => { setIsEditing(true); setPolicy(event.target.value as Policy); }}
+            onChange={(event) => {
+              setIsEditing(true);
+              setPolicy(event.target.value as Policy);
+            }}
           >
             <option value="manual">{t.continuityPolicyManual}</option>
             <option value="none">{t.continuityPolicyNone}</option>
@@ -179,7 +182,10 @@ export function ContinuityPanel({
           <select
             className="input w-full"
             value={enforcement}
-            onChange={(event) => { setIsEditing(true); setEnforcement(event.target.value as Enforcement); }}
+            onChange={(event) => {
+              setIsEditing(true);
+              setEnforcement(event.target.value as Enforcement);
+            }}
           >
             <option value="off">{t.continuityEnforcementOff}</option>
             <option value="warn">{t.continuityEnforcementWarn}</option>

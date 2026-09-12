@@ -80,41 +80,43 @@ export async function postPromoBatchAction(action: PromoBatchAction, _req: Reque
   let retriedTaskIds: string[] = [];
   let replayedTaskIds: string[] = [];
   let needsRun = false;
-  db.$client.transaction(() => {
-    const terminalFailure = current.state === "completed_with_failures";
-    if (terminalFailure) {
-      db.update(promoBatchRuns)
-        .set({ stopRequested: false, state: "pending", updatedAt: Date.now() })
-        .where(and(eq(promoBatchRuns.projectId, projectId), eq(promoBatchRuns.id, batchId)))
-        .run();
-    }
-
-    const failed = taskCenter
-      .list(projectId, ["failed"])
-      .filter((task) => task.payload?.batchId === batchId);
-    retriedTaskIds = [];
-    for (const task of failed) {
-      if (taskCenter.retry(task.id)) retriedTaskIds.push(task.id);
-    }
-    replayedTaskIds = terminalFailure
-      ? replayPromoBatchHandoffs(db, taskCenter, projectId, batchId)
-      : [];
-    needsRun = retriedTaskIds.length > 0 || replayedTaskIds.length > 0;
-    const latest = findBatch(db, projectId, batchId);
-    if (needsRun) {
-      if (latest?.state !== "completed_with_failures" && !terminalFailure) {
+  db.$client
+    .transaction(() => {
+      const terminalFailure = current.state === "completed_with_failures";
+      if (terminalFailure) {
         db.update(promoBatchRuns)
           .set({ stopRequested: false, state: "pending", updatedAt: Date.now() })
           .where(and(eq(promoBatchRuns.projectId, projectId), eq(promoBatchRuns.id, batchId)))
           .run();
       }
-    } else if (terminalFailure) {
-      db.update(promoBatchRuns)
-        .set({ stopRequested: false, state: "completed_with_failures", updatedAt: Date.now() })
-        .where(and(eq(promoBatchRuns.projectId, projectId), eq(promoBatchRuns.id, batchId)))
-        .run();
-    }
-  }).immediate();
+
+      const failed = taskCenter
+        .list(projectId, ["failed"])
+        .filter((task) => task.payload?.batchId === batchId);
+      retriedTaskIds = [];
+      for (const task of failed) {
+        if (taskCenter.retry(task.id)) retriedTaskIds.push(task.id);
+      }
+      replayedTaskIds = terminalFailure
+        ? replayPromoBatchHandoffs(db, taskCenter, projectId, batchId)
+        : [];
+      needsRun = retriedTaskIds.length > 0 || replayedTaskIds.length > 0;
+      const latest = findBatch(db, projectId, batchId);
+      if (needsRun) {
+        if (latest?.state !== "completed_with_failures" && !terminalFailure) {
+          db.update(promoBatchRuns)
+            .set({ stopRequested: false, state: "pending", updatedAt: Date.now() })
+            .where(and(eq(promoBatchRuns.projectId, projectId), eq(promoBatchRuns.id, batchId)))
+            .run();
+        }
+      } else if (terminalFailure) {
+        db.update(promoBatchRuns)
+          .set({ stopRequested: false, state: "completed_with_failures", updatedAt: Date.now() })
+          .where(and(eq(promoBatchRuns.projectId, projectId), eq(promoBatchRuns.id, batchId)))
+          .run();
+      }
+    })
+    .immediate();
   const batch = findBatch(db, projectId, batchId);
   return NextResponse.json({
     batch,

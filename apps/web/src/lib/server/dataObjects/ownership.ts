@@ -174,7 +174,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       {
         kind: "migration",
         path: "apps/web/src/lib/server/storageMigration.ts",
-        reason: "Storage migration rewrites persisted asset file references after a Data Root move.",
+        reason:
+          "Storage migration rewrites persisted asset file references after a Data Root move.",
       },
     ],
     temporaryDirectWriters: [],
@@ -229,7 +230,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       {
         kind: "migration",
         path: "apps/web/src/lib/server/storageMigration.ts",
-        reason: "Storage migration rewrites persisted asset file references after a Data Root move.",
+        reason:
+          "Storage migration rewrites persisted asset file references after a Data Root move.",
       },
     ],
     temporaryDirectWriters: [],

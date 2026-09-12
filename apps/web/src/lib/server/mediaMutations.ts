@@ -489,7 +489,10 @@ export function deleteNativeAVCandidateRows(
       .where(
         and(
           eq(videoCandidates.projectId, projectId),
-          inArray(videoCandidates.id, existing.map((c) => c.id)),
+          inArray(
+            videoCandidates.id,
+            existing.map((c) => c.id),
+          ),
         ),
       )
       .run();

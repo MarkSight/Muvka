@@ -568,7 +568,8 @@ export async function assessMediaQuality(
         // Enhanced native audio quality check: verify sample rate and duration
         // Uses per-stream audio duration when available (native AV containers);
         // falls back to container/candidate duration when per-stream info is absent.
-        const audioDurationMs = tech.audioDurationMs ?? tech.durationMs ?? candidate.durationMs ?? 0;
+        const audioDurationMs =
+          tech.audioDurationMs ?? tech.durationMs ?? candidate.durationMs ?? 0;
         const videoDurationMs = candidate.durationMs ?? tech.durationMs ?? 0;
 
         // Sample rate check

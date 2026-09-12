@@ -147,9 +147,15 @@ export default function TasksPage() {
                 {t.taskType}
               </th>
               <th className="px-3 py-2 font-medium">{t.taskDescription}</th>
-              <th className="truncate overflow-hidden w-40 whitespace-nowrap px-3 py-2 font-medium">{t.taskModel}</th>
-              <th className="truncate overflow-hidden w-24 whitespace-nowrap px-3 py-2 font-medium">{t.taskState}</th>
-              <th className="truncate overflow-hidden w-24 whitespace-nowrap px-3 py-2 font-medium">{t.uiDetails}</th>
+              <th className="truncate overflow-hidden w-40 whitespace-nowrap px-3 py-2 font-medium">
+                {t.taskModel}
+              </th>
+              <th className="truncate overflow-hidden w-24 whitespace-nowrap px-3 py-2 font-medium">
+                {t.taskState}
+              </th>
+              <th className="truncate overflow-hidden w-24 whitespace-nowrap px-3 py-2 font-medium">
+                {t.uiDetails}
+              </th>
               <th className="w-28 px-3 py-2 font-medium" />
             </tr>
           </thead>

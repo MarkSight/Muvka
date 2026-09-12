@@ -460,7 +460,10 @@ export function canonicalSnapshotJson(value: unknown): string {
     .filter((key) => !SECRET_KEY_PATTERN.test(key))
     .sort();
   const body = keys
-    .map((key) => `${JSON.stringify(key)}:${canonicalSnapshotJson((value as Record<string, unknown>)[key])}`)
+    .map(
+      (key) =>
+        `${JSON.stringify(key)}:${canonicalSnapshotJson((value as Record<string, unknown>)[key])}`,
+    )
     .join(",");
   return `{${body}}`;
 }

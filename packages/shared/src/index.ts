@@ -20,6 +20,8 @@ export * from "./provider.js";
 export * from "./contract.js";
 export * from "./generationIntent.js";
 export * from "./creationScope.js";
+export * from "./generationRecipe.js";
+export * from "./generationCapabilities.js";
 export * from "./library.js";
 export * from "./id.js";
 export * from "./tagged.js";

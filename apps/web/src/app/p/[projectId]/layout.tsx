@@ -295,7 +295,9 @@ function ConnectionDots({ projectId }: { projectId: string }) {
         return (
           <span key={key} className="flex items-center gap-1" title={title}>
             <ConnectionDot busy={busy} color={color} />
-            <span className="whitespace-nowrap text-[10px] text-zinc-500 truncate max-w-[100px]">{label}</span>
+            <span className="whitespace-nowrap text-[10px] text-zinc-500 truncate max-w-[100px]">
+              {label}
+            </span>
           </span>
         );
       })}
