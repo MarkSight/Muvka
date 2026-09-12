@@ -48,8 +48,10 @@ export async function GET(
   }
 
   const { db } = serverContext();
-  const config = db
-    .prepare("SELECT enabled, enabled_models, concurrency, rate_limit_per_min, input_values FROM provider_configs WHERE provider_id = ?")
+  const config = db.$client
+    .prepare(
+      "SELECT enabled, enabled_models, concurrency, rate_limit_per_min, input_values FROM provider_configs WHERE provider_id = ?",
+    )
     .get(providerId) as
     | {
         enabled: number;
@@ -62,8 +64,12 @@ export async function GET(
 
   return NextResponse.json({
     id: provider.id,
-    label: provider.label,
-    kind: provider.kind,
+    label: provider.name,
+    // ProviderDef has no scalar `kind` — a provider's models can mix kinds
+    // (e.g. "comfyui" ships both image and video models). Best-effort first
+    // model's kind for display; native-AV gating below uses `transport`
+    // instead, which is unambiguous.
+    kind: provider.models[0]?.kind ?? null,
     builtin: true,
     enabled: config ? Boolean(config.enabled) : false,
     enabledModels: config?.enabled_models ? JSON.parse(config.enabled_models) : [],
@@ -71,10 +77,12 @@ export async function GET(
     rateLimitPerMin: config?.rate_limit_per_min ?? null,
     inputValues: config?.input_values ? JSON.parse(config.input_values) : {},
     // Expose native AV capability — derived from provider metadata and config
-    nativeAvCapable: provider.kind === "video" || provider.kind === "comfyui",
-    nativeAvModes: provider.kind === "video" || provider.kind === "comfyui"
-      ? (["fl2va", "ref2va"] satisfies NativeAvMode[])
-      : [],
+    nativeAvCapable:
+      provider.transport === "comfyui" || provider.models.some((m) => m.kind === "video"),
+    nativeAvModes:
+      provider.transport === "comfyui" || provider.models.some((m) => m.kind === "video")
+        ? (["fl2va", "ref2va"] satisfies NativeAvMode[])
+        : [],
   });
 }
 
@@ -103,9 +111,12 @@ export async function PUT(
 
   // Validate nativeAvModes against provider capability
   if (parsed.data.nativeAvModes && parsed.data.nativeAvModes.length > 0) {
-    if (provider.kind !== "video" && provider.kind !== "comfyui") {
+    if (provider.transport !== "comfyui" && !provider.models.some((m) => m.kind === "video")) {
       return NextResponse.json(
-        { error: "native_av_not_supported", detail: `${provider.kind} provider does not support native AV modes` },
+        {
+          error: "native_av_not_supported",
+          detail: `${provider.id} provider does not support native AV modes`,
+        },
         { status: 400 },
       );
     }
@@ -126,7 +137,7 @@ export async function PUT(
 
   // Persist native AV mode configuration alongside the existing config.
   if (parsed.data.nativeAvModes !== undefined) {
-    const existingConfig = db
+    const existingConfig = db.$client
       .prepare("SELECT input_values FROM provider_configs WHERE provider_id = ?")
       .get(providerId) as { input_values: string | null } | undefined;
 
@@ -135,10 +146,9 @@ export async function PUT(
       : {};
     currentInputValues.__nativeAvModes = parsed.data.nativeAvModes;
 
-    db.prepare("UPDATE provider_configs SET input_values = ? WHERE provider_id = ?").run(
-      JSON.stringify(currentInputValues),
-      providerId,
-    );
+    db.$client
+      .prepare("UPDATE provider_configs SET input_values = ? WHERE provider_id = ?")
+      .run(JSON.stringify(currentInputValues), providerId);
   }
   return NextResponse.json({ ok: true });
 }

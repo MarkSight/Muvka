@@ -268,7 +268,7 @@ export function resolveMaterialInputs(
  *
  * Returns material refs that represent:
  * - Standalone audio clips (semanticRole === "audio_reference")
- * - Video references that carry an audio track (audioTrackRef != null)
+ * - A video reference's own audio track (semanticRole === "video_reference_audio_track")
  *
  * This is used by H3/Seedance compilers that need to wire audio inputs
  * into provider payloads separately from image/video inputs.
@@ -279,8 +279,7 @@ export function resolveMaterialInputs(
 export function resolveAudioMaterialRefs(materialRefs: MaterialRef[]): MaterialRef[] {
   return materialRefs.filter(
     (ref) =>
-      ref.semanticRole === "audio_reference" ||
-      (ref.semanticRole === "video_reference" && ref.audioTrackRef != null),
+      ref.semanticRole === "audio_reference" || ref.semanticRole === "video_reference_audio_track",
   );
 }
 
@@ -356,12 +355,12 @@ export function generateFingerprint(input: FingerprintInput): string {
 
   // Collect audio reference material hashes for fingerprint coverage.
   // These are extracted from materialRefs entries with semanticRole
-  // "audio_reference" or video references with audioTrackRef populated.
+  // "audio_reference" or "video_reference_audio_track".
   const audioRefHashes = (input.materialRefs ?? [])
     .filter(
       (ref) =>
         ref.semanticRole === "audio_reference" ||
-        (ref.semanticRole === "video_reference" && ref.audioTrackRef),
+        ref.semanticRole === "video_reference_audio_track",
     )
     .map((ref) => ref.contentHash ?? "")
     .filter((h): h is string => h.length > 0);

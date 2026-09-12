@@ -235,9 +235,7 @@ export class RequestBodyError extends Error {
  * Validate that a MIME type is one of the allowed native audio types.
  * Returns null when valid, or an error when rejected.
  */
-export function validateNativeAudioMime(
-  mimeType: string,
-): RequestSecurityError | null {
+export function validateNativeAudioMime(mimeType: string): RequestSecurityError | null {
   const normalized = mimeType.toLowerCase().trim();
   if ((NATIVE_AUDIO_MIME_TYPES as readonly string[]).includes(normalized)) return null;
   return {
@@ -250,9 +248,7 @@ export function validateNativeAudioMime(
  * Validate that a MIME type is one of the allowed native video types
  * (which may carry audio tracks).
  */
-export function validateNativeVideoMime(
-  mimeType: string,
-): RequestSecurityError | null {
+export function validateNativeVideoMime(mimeType: string): RequestSecurityError | null {
   const normalized = mimeType.toLowerCase().trim();
   if ((NATIVE_VIDEO_MIME_TYPES as readonly string[]).includes(normalized)) return null;
   return {

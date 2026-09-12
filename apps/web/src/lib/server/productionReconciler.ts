@@ -5,9 +5,10 @@ import {
   productionRuns,
 } from "@markartland/db";
 import {
-  isLegacyOnlyKind,
   LEGACY_ONLY_KINDS,
+  type OperationKey,
   type OperationKind,
+  isLegacyOnlyKind,
   operationInputHash,
   operationKeyString,
 } from "@markartland/shared";
@@ -375,9 +376,7 @@ export function reconcileRun(
       const registered = registerOperation(txDb, run, {
         operationKey: spec.key,
         nativeOutputKind:
-          schemaVersion >= 2 && spec.key.operationType === "generate_media"
-            ? "audio_video"
-            : null,
+          schemaVersion >= 2 && spec.key.operationType === "generate_media" ? "audio_video" : null,
       } satisfies RegisterOperationInput);
       if (!registered.ok) {
         // Another reconciler registered it first — not an error.

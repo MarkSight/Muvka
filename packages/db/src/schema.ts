@@ -1563,7 +1563,7 @@ export const usageRecords = sqliteTable(
 export const comfyApiFiles = sqliteTable("comfy_api_files", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
-  kind: text("kind").notNull(), // image | video
+  kind: text("kind").notNull(), // image | video | audio
   json: text("json").notNull(),
   /** background adaptation lifecycle: adapting | ready | failed */
   status: text("status").notNull().default("ready"),
@@ -1804,6 +1804,8 @@ export const operationNodeRevisions = sqliteTable(
     ports: text("ports", { mode: "json" }).notNull().$type<unknown[]>().default([]),
     /** Max attempts before node is exhausted. */
     maxAttempts: integer("max_attempts").notNull().default(3),
+    /** True for TTS/lipsync nodes kept only for pre-existing graphs (D-…). */
+    legacyOnly: integer("legacy_only", { mode: "boolean" }).notNull().default(false),
     /** When condition for conditional activation (JSON). */
     when: text("when_condition", { mode: "json" })
       .$type<Record<string, unknown> | null>()

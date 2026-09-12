@@ -583,7 +583,14 @@ export function buildCoreTools(): ToolDef<any>[] {
       parameters: z.object({
         operationId: z.string().describe("The operation node id in the operation graph"),
         mode: z
-          .enum(["h3_fl2va", "h3_ref2va", "seedance_text", "seedance_reference", "seedance_edit", "seedance_extend"])
+          .enum([
+            "h3_fl2va",
+            "h3_ref2va",
+            "seedance_text",
+            "seedance_reference",
+            "seedance_edit",
+            "seedance_extend",
+          ])
           .describe("Native audio+video generation mode"),
         deploymentId: z.string().describe("Deployment binding id (e.g. h3.local.comfy.fl2va)"),
         description: z.string().default(""),

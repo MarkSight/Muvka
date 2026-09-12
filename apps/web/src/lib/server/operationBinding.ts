@@ -16,9 +16,9 @@ import type { ProductionResult } from "@markartland/shared/creativePlan";
 import { productionError, productionOk } from "@markartland/shared/creativePlan";
 import {
   type DeploymentBinding,
-  isLegacyOnlyKind,
-  type OperationKind,
   OPERATION_KINDS,
+  type OperationKind,
+  isLegacyOnlyKind,
 } from "@markartland/shared/operationNode";
 import { DeploymentBindingSchema } from "@markartland/shared/operationNode";
 

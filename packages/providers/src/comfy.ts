@@ -1471,7 +1471,7 @@ export interface ComfyOutputWithAudio extends ComfyOutputRef {
  */
 function hasAudioOutput(nodeOut: unknown): boolean {
   if (nodeOut == null || typeof nodeOut !== "object") return false;
-  const arr = (nodeOut as Record<string, unknown>)["audio"];
+  const arr = (nodeOut as Record<string, unknown>).audio;
   return Array.isArray(arr) && arr.length > 0;
 }
 

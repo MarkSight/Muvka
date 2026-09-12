@@ -59,6 +59,9 @@ export const TASK_TERMINAL_EFFECT_POLICIES = {
   image_flow_generation: { failed: "image_flow_fail", cancelled: "image_flow_cancel" },
   video_prompt_generation: { failed: "track_fail", cancelled: "video_cancel" },
   video_generation: { failed: "track_fail", cancelled: "video_cancel" },
+  // Disabled at every entrypoint until the reconciler/dispatch worker exists
+  // (see taskCapabilities.ts) — no row of this type can exist yet.
+  native_av_generation: NO_TERMINAL_EFFECTS,
   video_lipsync: NO_TERMINAL_EFFECTS,
   video_composite: NO_TERMINAL_EFFECTS,
   delivery_gate_check: NO_TERMINAL_EFFECTS,

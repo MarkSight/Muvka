@@ -374,9 +374,7 @@ export interface SeedanceProbeEvidence {
  * @returns An object with the modes currently available, the effective max
  *   duration, and the reference limits from the baseline contract.
  */
-export function seedanceCapabilitySnapshot(
-  probe: SeedanceProbeEvidence,
-): {
+export function seedanceCapabilitySnapshot(probe: SeedanceProbeEvidence): {
   modes: readonly GenerationMode[];
   maxDurationMs: number;
   maxImages: number;

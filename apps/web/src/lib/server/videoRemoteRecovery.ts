@@ -35,7 +35,7 @@ import {
 } from "@markartland/providers";
 import type { ProviderConfig } from "@markartland/shared";
 import { newId, now } from "@markartland/shared";
-import { desc, inArray, isNotNull } from "drizzle-orm";
+import { desc, inArray, isNotNull, isNull } from "drizzle-orm";
 import { pollComfyJobResult } from "./comfyClient";
 import { settleRecoveredRequest } from "./commerce";
 import { transitionTrackGeneration } from "./dataObjects/generationStateTransitions";
@@ -60,13 +60,7 @@ const RECOVERY_INTERVAL_MS = 30_000;
  * Jobs from these providers must have their audio track validated
  * during recovery.
  */
-const NATIVE_AUDIO_VIDEO_PROVIDERS = new Set([
-  "minimax",
-  "h3",
-  "seedance",
-  "byteplus",
-  "ark",
-]);
+const NATIVE_AUDIO_VIDEO_PROVIDERS = new Set(["minimax", "h3", "seedance", "byteplus", "ark"]);
 
 /**
  * Submission-unknown timeout in milliseconds. If a candidate has been
@@ -328,8 +322,7 @@ export async function recoverVideoRemoteResults(
       // For submission_unknown, only include if timeout has elapsed
       if (row.state === "submission_unknown") {
         return (
-          row.lastPolledAt != null &&
-          row.lastPolledAt + SUBMISSION_UNKNOWN_TIMEOUT_MS <= timestamp
+          row.lastPolledAt != null && row.lastPolledAt + SUBMISSION_UNKNOWN_TIMEOUT_MS <= timestamp
         );
       }
       return row.recoverAfter == null || row.recoverAfter <= timestamp;
@@ -342,17 +335,13 @@ export async function recoverVideoRemoteResults(
     .select()
     .from(videoCandidates)
     .where(
-      and(
-        isNull(videoCandidates.remoteJobId),
-        eq(videoCandidates.state, "submission_unknown"),
-      ),
+      and(isNull(videoCandidates.remoteJobId), eq(videoCandidates.state, "submission_unknown")),
     )
     .all()
     .filter((row) => {
       // Only include if timeout has elapsed since last poll
       return (
-        row.lastPolledAt != null &&
-        row.lastPolledAt + SUBMISSION_UNKNOWN_TIMEOUT_MS <= timestamp
+        row.lastPolledAt != null && row.lastPolledAt + SUBMISSION_UNKNOWN_TIMEOUT_MS <= timestamp
       );
     })
     .slice(0, options.limit ?? 10);
@@ -704,7 +693,11 @@ async function storeRemoteAssetWithAudioValidation(
   // file has an audio stream. This catches cases where the provider
   // returned video-only output despite being capable of audio.
   try {
-    const { audioValidated, audioMissing } = await validateAudioTrack(filePath, candidateId, timestamp);
+    const { audioValidated, audioMissing } = await validateAudioTrack(
+      filePath,
+      candidateId,
+      timestamp,
+    );
     return { filePath, audioValidated, audioMissing };
   } catch {
     // Validation failure is non-fatal — the video is still stored.

@@ -50,6 +50,7 @@ import {
 import {
   type DeploymentBinding,
   DeploymentBindingSchema,
+  LEGACY_ONLY_KINDS,
   OPERATION_KINDS,
   OPERATION_NODE_CATEGORIES,
   type OperationKind,
@@ -60,7 +61,6 @@ import {
   OperationRevisionSchema,
   type WorkflowDefinitionRevision,
   isLegacyOnlyKind,
-  LEGACY_ONLY_KINDS,
   validateNodeKindCategory,
   validatePortUniqueness,
 } from "@markartland/shared/operationNode";
@@ -206,6 +206,7 @@ function nodeFromRow(row: typeof operationNodeRevisions.$inferSelect): Operation
     ports: row.ports,
     when: row.when,
     maxAttempts: row.maxAttempts,
+    legacyOnly: row.legacyOnly,
   });
 }
 function edgesFor(db: QueryDb, projectId: string, workflowId: string): OperationEdge[] {
@@ -360,8 +361,7 @@ function addOperationCommand(
   if (cmd.kind && isLegacyOnlyKind(cmd.kind) && !cmd.legacyOnly) {
     return productionError(
       "invalid_input",
-      `Operation kind "${cmd.kind}" is restricted to legacy/historical use. ` +
-        "New graphs must not create TTS or lipsync nodes. Use native audio+video generation instead.",
+      `Operation kind "${cmd.kind}" is restricted to legacy/historical use. New graphs must not create TTS or lipsync nodes. Use native audio+video generation instead.`,
     );
   }
 

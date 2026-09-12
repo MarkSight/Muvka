@@ -194,6 +194,26 @@ const TASK_CAPABILITIES = {
     agentCreatable: true,
     legacyDrain: false,
   },
+  // The 视听创作方案 node graph (`create_native_av_task`) is declared end-to-end
+  // (enum member, agent tool, i18n) but the actual dispatch path — reconciler
+  // enqueue, prepared-invocation snapshotting, H3/Seedance provider adapters —
+  // is still PENDING backlog (epic-04-graph-scheduler.md T-E04-F01-025/026).
+  // Stays closed at every entrypoint, same as `production_operation`, until
+  // that worker exists — opening it before then would let the agent tool
+  // create rows no worker will ever pick up (the exact silent-hang shape
+  // workerCoverage.test.ts guards against).
+  native_av_generation: {
+    type: "native_av_generation",
+    modelKind: "video",
+    stage: "video",
+    availability: "disabled",
+    creatableEntrypoints: [],
+    agentCreatable: false,
+    legacyDrain: false,
+    disabledReason:
+      "Native audio+video generation has no execution worker in this build yet — the graph reconciler and H3/Seedance dispatch wiring (T-E04-F01-025/026) is still pending.",
+    noWorker: true,
+  },
   video_lipsync: {
     type: "video_lipsync",
     modelKind: "video",

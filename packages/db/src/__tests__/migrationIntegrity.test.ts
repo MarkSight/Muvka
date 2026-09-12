@@ -89,10 +89,14 @@ describe("migration integrity", () => {
     // 20260826: idx 7 追加 storyboards.blocking（多模态创作工作台对标优化 D-002）。
     // 20260905: idx 8 追加 assets/derived_assets/storyboards.prompt_status（提示词生成
     // 与媒体生成原子化，见 docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）。
+    // 20260912: idx 9 补跑迟到的 db generate——视听创作方案（ON 操作节点图）落地时
+    // 遗漏了这一步，schema.ts 早已声明 operation_edges/operation_node_revisions/
+    // production_runs 等表，迁移目录却从未追上；一并带上 legacy_only 列与
+    // media_candidates.has_native_audio 等派生列。
     // 文件名由 drizzle-kit 随机生成，断言只锁数字前缀，不锁具体名字。
-    expect(sqlFiles).toHaveLength(9);
-    expect(journal.entries).toHaveLength(9);
-    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(sqlFiles).toHaveLength(10);
+    expect(journal.entries).toHaveLength(10);
+    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
       "0001_promo_pipeline",
@@ -103,12 +107,14 @@ describe("migration integrity", () => {
       journal.entries[6]!.tag,
       journal.entries[7]!.tag,
       journal.entries[8]!.tag,
+      journal.entries[9]!.tag,
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);
     expect(journal.entries[6]?.tag).toMatch(/^0006_/);
     expect(journal.entries[7]?.tag).toMatch(/^0007_/);
     expect(journal.entries[8]?.tag).toMatch(/^0008_/);
+    expect(journal.entries[9]?.tag).toMatch(/^0009_/);
   });
 
   it("promo pipeline schema includes nullable fallback columns and one project-scoped batch table", () => {

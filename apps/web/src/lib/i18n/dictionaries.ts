@@ -1744,7 +1744,6 @@ const en = {
 
   // Task types
   taskType_native_av_generation: "Native audio+video generation",
-  taskType_production_operation: "Production operation",
   taskType_material_prepare: "Material preparation",
   taskType_gate_check: "Gate check",
 };
@@ -3446,7 +3445,6 @@ const zh: Dict = {
 
   // Task types
   taskType_native_av_generation: "原生音画生成",
-  taskType_production_operation: "生产操作",
   taskType_material_prepare: "素材准备",
   taskType_gate_check: "门检查",
 };
@@ -5194,7 +5192,6 @@ const ja: Dict = {
 
   // Task types
   taskType_native_av_generation: "ネイティブAV生成",
-  taskType_production_operation: "制作操作",
   taskType_material_prepare: "素材準備",
   taskType_gate_check: "ゲートチェック",
 };

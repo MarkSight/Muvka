@@ -41,6 +41,7 @@ export const TaskType = z.enum([
   "image_flow_generation",
   "video_prompt_generation",
   "video_generation",
+  "native_av_generation",
   "video_lipsync",
   "video_composite",
   "delivery_gate_check",

@@ -10,6 +10,8 @@ export interface AsyncJobResult {
   state: "running" | "succeeded" | "failed";
   resultUrl?: string;
   error?: string;
+  /** Set when the completed job's media carries its own native audio track. */
+  hasNativeAudio?: boolean;
 }
 
 export interface AsyncJobTransport {

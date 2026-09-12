@@ -17,13 +17,14 @@ import {
 
 describe("OperationNode", () => {
   describe("OPERATION_NODE_CATEGORIES", () => {
-    it("has five node categories", () => {
+    it("has six node categories", () => {
       expect(OPERATION_NODE_CATEGORIES).toEqual([
         "workflow",
         "operation",
         "resource",
         "gate",
         "group",
+        "note",
       ]);
     });
   });

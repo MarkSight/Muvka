@@ -28,6 +28,7 @@ function makeNode(overrides: Partial<OperationNode> = {}): OperationNode {
     ports: [],
     when: null,
     maxAttempts: 3,
+    legacyOnly: false,
   };
   return { ...base, ...overrides };
 }
@@ -85,7 +86,7 @@ describe("compileOperation", () => {
       expect(invocation.attemptId).toBe("att_01");
       expect(invocation.fingerprint).toMatch(/^fp_/);
       expect(invocation.semanticRevisionHash).toBe("sem_hash_abc123");
-      expect(invocation.schemaVersion).toBe(1);
+      expect(invocation.schemaVersion).toBe(3);
       expect(invocation.createdAtMs).toBeGreaterThan(0);
     }
   });

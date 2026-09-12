@@ -169,7 +169,7 @@ export function upsertGlobalModelBinding(
 
 export function createComfyWorkflowFile(
   db: MarkArtLandDb,
-  input: { name: string; kind: "image" | "video"; json: string },
+  input: { name: string; kind: "image" | "video" | "audio"; json: string },
 ) {
   const row = { id: newId("cwf"), ...input, status: "adapting", createdAt: now() };
   db.insert(comfyApiFiles).values(row).run();

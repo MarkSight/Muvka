@@ -334,13 +334,12 @@ async function handleAssessQuality(
 
   // When the outcome was generated_with_audio, mark the media with nativeAudio
   // so the quality service performs enhanced native audio quality checks.
-  const isNativeAudio = snapshot.nativeAudio === true ||
-    (snapshot.outcome?.state === "generated_with_audio");
+  const isNativeAudio = snapshot.outcome?.state === "generated_with_audio";
 
   const result = await services.assessQuality({
     snapshot: parsedSnapshot.data,
     media: {
-      ...(media as Record<string, unknown>),
+      ...(media as unknown as Record<string, unknown>),
       ...(isNativeAudio ? { nativeAudio: true } : {}),
     },
     ...(snapshot.plan ? { plan: snapshot.plan } : {}),

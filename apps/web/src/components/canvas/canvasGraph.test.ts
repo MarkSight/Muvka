@@ -48,7 +48,7 @@ describe("canvas graph contract", () => {
   it("offers only compatible downstream node types on an empty drop", () => {
     expect(compatibleCreateKinds("asset")).toEqual(["derived", "storyboard"]);
     expect(compatibleCreateKinds("derived")).toEqual(["storyboard"]);
-    expect(compatibleCreateKinds("storyboard")).toEqual(["track"]);
+    expect(compatibleCreateKinds("storyboard")).toEqual(["track", "operation"]);
     expect(compatibleCreateKinds("track")).toEqual([]);
   });
 
