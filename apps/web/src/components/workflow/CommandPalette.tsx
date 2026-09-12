@@ -155,7 +155,7 @@ export function CommandPalette({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  }, [open, displayItems, selectedIndex, navigate, projectId, onOpenChange]);
 
   function navigate(item: WorkflowSearchItem | CommandPaletteRecentItem) {
     onNavigate?.(item);

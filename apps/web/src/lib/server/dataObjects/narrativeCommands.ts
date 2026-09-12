@@ -1,4 +1,5 @@
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   chapterEvents,
   chapters,
@@ -138,7 +139,7 @@ function projectIdFrom(context: OperationContext): string | null {
   return context.projectId?.trim() || null;
 }
 
-function ownedNovel(db: MarkArtLandDb, projectId: string, novelId: string) {
+function ownedNovel(db: MarkArtLandDb | DbTransaction, projectId: string, novelId: string) {
   return db
     .select()
     .from(novels)
@@ -146,7 +147,7 @@ function ownedNovel(db: MarkArtLandDb, projectId: string, novelId: string) {
     .get();
 }
 
-export function createNovel(db: MarkArtLandDb, context: OperationContext, input: NovelInput) {
+export function createNovel(db: MarkArtLandDb | DbTransaction, context: OperationContext, input: NovelInput) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const row = {
@@ -176,7 +177,7 @@ export function createNovel(db: MarkArtLandDb, context: OperationContext, input:
 }
 
 export function updateNovel(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   novelId: string,
   patch: Partial<Omit<NovelInput, "id">>,
@@ -292,7 +293,7 @@ export function replaceChapters(
 }
 
 export function appendChapters(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   novelId: string,
   inputs: ChapterInput[],
@@ -352,7 +353,7 @@ export function deleteReplaceableChapters(
 }
 
 export function updateChapter(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   chapterId: string,
   patch: Partial<typeof chapters.$inferInsert>,
@@ -553,21 +554,21 @@ export function replaceEpisodeOutlines(
 }
 
 export function upsertCharacterBio(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   row: typeof characterBios.$inferInsert,
 ) {
   return upsertCollectionRow(db, context, characterBios, row, "character_bios");
 }
 export function upsertWorldbuilding(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   row: typeof worldbuilding.$inferInsert,
 ) {
   return upsertCollectionRow(db, context, worldbuilding, row, "worldbuilding");
 }
 export function upsertEpisodeOutline(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   row: typeof episodeOutlines.$inferInsert,
 ) {
@@ -584,7 +585,7 @@ export function deleteEpisodeOutlines(db: MarkArtLandDb, context: OperationConte
 }
 
 function upsertCollectionRow<T extends { id: string; projectId: string }>(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   table: any,
   row: T,

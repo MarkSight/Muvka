@@ -286,11 +286,19 @@ function ProductionPageBody() {
   // Incoming = actively streaming AND not yet matched to a known EP id.
   // (Keys keyed by real id will be picked up by EpisodeWorkspaceEditor once the
   // user selects that EP; keys with ep#N / surface have no direct owner yet.)
-  const incomingShootingPlans = allShootingPlanStreams.filter(
-    (s) => isStreaming(s) && !knownEpisodeIds.has(s.key.replace("shooting_plan:", "")),
+  const incomingShootingPlans = useMemo(
+    () =>
+      allShootingPlanStreams.filter(
+        (s) => isStreaming(s) && !knownEpisodeIds.has(s.key.replace("shooting_plan:", "")),
+      ),
+    [allShootingPlanStreams, knownEpisodeIds],
   );
-  const incomingStoryboards = allStoryboardStreams.filter(
-    (s) => isStreaming(s) && !knownEpisodeIds.has(s.key.replace("storyboard:", "")),
+  const incomingStoryboards = useMemo(
+    () =>
+      allStoryboardStreams.filter(
+        (s) => isStreaming(s) && !knownEpisodeIds.has(s.key.replace("storyboard:", "")),
+      ),
+    [allStoryboardStreams, knownEpisodeIds],
   );
 
   const unifiedPlanId = searchParams.get("planId");
@@ -1182,15 +1190,15 @@ function EpisodeStoryboardTable({
             aria-label={t.selectAllRows}
           />
         </th>
-        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.storyboardPanel}</th>
-        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.storyboardScene}</th>
-        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.duration}</th>
-        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.shotSize}</th>
-        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.cameraMovement}</th>
+<th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.storyboardPanel}</th>
+	        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.storyboardScene}</th>
+	        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.duration}</th>
+	        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.shotSize}</th>
+	        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.cameraMovement}</th>
         <th className="px-2 py-2 font-medium">{t.visualPrompt}</th>
         <th className="px-2 py-2 font-medium">{t.dialogue}</th>
-        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.assets}</th>
-        <th className="whitespace-nowrap px-2 py-2 font-medium">{t.status}</th>
+<th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.assets}</th>
+	        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.status}</th>
         <th className="px-2 py-2 font-medium" />
       </tr>
     </thead>
@@ -1375,10 +1383,10 @@ function EpisodeStoryboardTable({
                       </td>
                       <td className="px-2 py-2">
                         <div className="space-y-2">
-                          <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                          <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-xs"
                               disabled={promptState.disabled}
                               onClick={() => runPrompt(row)}
                             >
@@ -1387,7 +1395,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-xs"
                               onClick={() =>
                                 setPreviewStoryboardId(
                                   previewStoryboardId === row.id ? null : row.id,
@@ -1398,7 +1406,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-xs"
                               disabled={imageState.disabled}
                               onClick={() => runImages([row.id])}
                             >
@@ -1407,7 +1415,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-xs"
                               disabled={audioState.disabled}
                               title={row.subtitle?.trim() ? undefined : t.empty}
                               onClick={() => runAudio([row.id])}
@@ -1747,7 +1755,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
-  const tracks = data.data?.tracks ?? [];
+  const tracks = useMemo(() => data.data?.tracks ?? [], [data.data?.tracks]);
   const assetCatalog = buildAssetMentionCatalog(
     assetsQ.data?.assets ?? [],
     assetsQ.data?.derivedAssets ?? [],
@@ -1794,7 +1802,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const selectedVideoIds = tracks
     .filter((tr) => selected.has(tr.id) && tr.prompt && !trackBusy(tr))
     .map((tr) => tr.id);
-  const trackById = new Map(tracks.map((tr) => [tr.id, tr]));
+  const trackById = useMemo(() => new Map(tracks.map((tr) => [tr.id, tr])), [tracks]);
   // D-012: with a selection, the batch download is that selection; without
   // one it is the whole episode. Either way only tracks that really have a
   // finished take are counted, so the button's number is what lands on disk.
@@ -2569,7 +2577,7 @@ function AssetRefChips({
             key={`${link.assetKind ?? "asset"}:${link.assetId}`}
             text={`@[asset:${link.assetId}]`}
             catalog={catalog}
-            className="whitespace-nowrap"
+            className="truncate whitespace-nowrap"
           />
         ))}
     </div>

@@ -13,7 +13,7 @@ import { useDocumentBadge } from "@/lib/client/documentBadge";
 import { GenerationStreamProvider } from "@/lib/client/generationStream";
 import { projectStagePrimaryWarmupTarget, projectWarmupTargets } from "@/lib/client/projectWarmup";
 import { useTaskNotifications } from "@/lib/client/taskNotifications";
-import { LOCALES } from "@/lib/i18n/dictionaries";
+import { LOCALES, type Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
 import { type Scenario, getScenario } from "@/lib/scenarios/registry";
@@ -205,7 +205,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
                 className="input mt-2 py-1 text-xs"
                 aria-label={t.language}
                 value={locale}
-                onChange={(e) => setLocale(e.target.value as never)}
+                onChange={(e) => setLocale(e.target.value as Locale)}
               >
                 {LOCALES.map((l) => (
                   <option key={l.value} value={l.value}>
@@ -295,7 +295,7 @@ function ConnectionDots({ projectId }: { projectId: string }) {
         return (
           <span key={key} className="flex items-center gap-1" title={title}>
             <ConnectionDot busy={busy} color={color} />
-            <span className="whitespace-nowrap text-[10px] text-zinc-500">{label}</span>
+            <span className="whitespace-nowrap text-[10px] text-zinc-500 truncate max-w-[100px]">{label}</span>
           </span>
         );
       })}

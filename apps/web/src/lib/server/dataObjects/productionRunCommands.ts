@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   productionBudgetEvents,
   productionEvents,
@@ -11,6 +12,7 @@ import {
   type BudgetEvent,
   type ControlRunInput,
   type GenerationMode,
+  type OperationAttemptState,
   type OperationKey,
   type RunEvent,
   type RunEventType,
@@ -102,7 +104,7 @@ function RunEventSchema_parse(row: typeof productionEvents.$inferSelect): RunEve
 // ---------------------------------------------------------------------------
 
 export function appendRunEvent(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   input: {
     runId: string;
     projectId: string;
@@ -294,7 +296,7 @@ export function startProductionRun(
 // ---------------------------------------------------------------------------
 
 export function controlRun(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   input: unknown,
 ): DomainResult<{ run: RunRow }> {
@@ -369,7 +371,7 @@ export function controlRun(
 // ---------------------------------------------------------------------------
 
 /** Stop scheduling before TaskCenter cancellation observers can wake recovery. */
-export function cancelProjectProductionRuns(db: MarkArtLandDb, projectId: string): void {
+export function cancelProjectProductionRuns(db: MarkArtLandDb | DbTransaction, projectId: string): void {
   for (const run of db
     .select()
     .from(productionRuns)
@@ -391,7 +393,7 @@ export function cancelProjectProductionRuns(db: MarkArtLandDb, projectId: string
 }
 
 /** Called only by the authorized project purge transaction. */
-export function purgeProjectProductionRuns(db: MarkArtLandDb, projectId: string): void {
+export function purgeProjectProductionRuns(db: MarkArtLandDb | DbTransaction, projectId: string): void {
   db.delete(productionBudgetEvents).where(eq(productionBudgetEvents.projectId, projectId)).run();
   db.delete(productionEvents).where(eq(productionEvents.projectId, projectId)).run();
   db.delete(productionOperations).where(eq(productionOperations.projectId, projectId)).run();
@@ -438,7 +440,7 @@ export function registerOperation(
       ? {
           operationKey: existing.operationKey,
           attempt: existing.attempt,
-          state: existing.state as never,
+          state: existing.state as OperationAttemptState,
           inputHash: existing.inputHash,
           taskId: existing.taskId,
           remoteHandle: existing.remoteHandle,
@@ -770,7 +772,7 @@ export function completeProductionOperation(
  * cap decisions remain in productionBudget.ts; this function only persists
  * the already-decided immutable voucher. */
 export function appendProductionBudgetEvent(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   input: {
     projectId: string;
     event: BudgetEvent;

@@ -5,6 +5,7 @@ import {
   productionRuns,
 } from "@markartland/db";
 import {
+  type GenerationMode,
   isLegacyOnlyKind,
   LEGACY_ONLY_KINDS,
   type OperationKind,
@@ -135,14 +136,14 @@ export function expectedOperationsForPlan(input: {
       runId: input.runId,
       planRevision: input.planRevision,
       groupId: group.id,
-      mode: group.mode as never,
-      operationType: "prepare_materials",
-    });
-    const generate = groupOperationKey({
-      runId: input.runId,
-      planRevision: input.planRevision,
-      groupId: group.id,
-      mode: group.mode as never,
+mode: group.mode as GenerationMode,
+	      operationType: "prepare_materials",
+	    });
+	    const generate = groupOperationKey({
+	      runId: input.runId,
+	      planRevision: input.planRevision,
+	      groupId: group.id,
+	      mode: group.mode as GenerationMode,
       operationType: "generate_media",
     });
     expected.push({ key: prepare, dependsOn: [] });

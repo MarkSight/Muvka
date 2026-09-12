@@ -171,6 +171,11 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
         reason:
           "Startup recovery restores only transcript-evidenced legacy asset images that still exist under Data Root.",
       },
+      {
+        kind: "migration",
+        path: "apps/web/src/lib/server/storageMigration.ts",
+        reason: "Storage migration rewrites persisted asset file references after a Data Root move.",
+      },
     ],
     temporaryDirectWriters: [],
   },
@@ -220,6 +225,11 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
         kind: "maintenance",
         path: "apps/web/src/lib/server/storyboardsMaintenance.ts",
         reason: "Storyboard maintenance rewires video-track relations after duplicate row repair.",
+      },
+      {
+        kind: "migration",
+        path: "apps/web/src/lib/server/storageMigration.ts",
+        reason: "Storage migration rewrites persisted asset file references after a Data Root move.",
       },
     ],
     temporaryDirectWriters: [],
@@ -508,7 +518,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     ],
     commandOwner: "apps/web/src/lib/server/dataObjects/operationCommands.ts",
     queryOwner: "apps/web/src/lib/server/operationReadModel.ts",
-    adapters: ["apps/web/src/app/api/projects/[projectId]/workflows"],
+    adapters: ["apps/web/src/app/api/projects/[projectId]/workflow"],
     writePolicy: "owner_only",
     writeExceptions: [purgeException],
     temporaryDirectWriters: [],

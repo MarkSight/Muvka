@@ -1,4 +1,5 @@
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   assets,
   derivedAssets,
@@ -25,7 +26,7 @@ import {
 } from "./contracts";
 import { transitionTrackGeneration } from "./generationStateTransitions";
 
-type RelationDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
+type RelationDb = MarkArtLandDb | DbTransaction;
 type TransactionalRelationDb = RelationDb & {
   transaction<T>(callback: (tx: RelationDb) => T): T;
 };

@@ -161,7 +161,7 @@ export function SettingsModal({
             </button>
           ))}
         </nav>
-        <div className="relative flex-1 overflow-y-auto p-5">
+        <div className="relative min-w-0 flex-1 overflow-y-auto p-5">
           <button
             type="button"
             className="absolute right-4 top-4 text-zinc-500 hover:text-white"

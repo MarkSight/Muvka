@@ -1,4 +1,4 @@
-import { type MarkArtLandDb, productionBudgetEvents, productionRuns } from "@markartland/db";
+import { type DbTransaction, type MarkArtLandDb, productionBudgetEvents, productionRuns } from "@markartland/db";
 import {
   type BudgetAmount,
   type BudgetEvent,
@@ -92,7 +92,7 @@ function eventToContract(row: typeof productionBudgetEvents.$inferSelect): Budge
   };
 }
 
-function ownedRun(db: MarkArtLandDb, context: OperationContext, runId: string) {
+function ownedRun(db: MarkArtLandDb | DbTransaction, context: OperationContext, runId: string) {
   const projectId = context.projectId?.trim();
   if (!projectId)
     return { error: domainFailure("invalid_input", "projectId is required") } as const;
@@ -105,7 +105,7 @@ function ownedRun(db: MarkArtLandDb, context: OperationContext, runId: string) {
   return { run } as const;
 }
 
-function readEvents(db: MarkArtLandDb, runId: string): BudgetEvent[] {
+function readEvents(db: MarkArtLandDb | DbTransaction, runId: string): BudgetEvent[] {
   // `created_at` is millisecond precision and event ids are random.  Sorting
   // by those two fields lets two same-millisecond vouchers change accounting
   // order after a restart.  SQLite's rowid is the durable insertion sequence
@@ -215,7 +215,7 @@ function appendBudgetEvent(
   // two distinct reservation keys could both pass the same authorization check
   // before either voucher became visible, overselling the persisted boundary.
   const committed = db.transaction((tx): CommitResult => {
-    const txDb = tx as unknown as MarkArtLandDb;
+    const txDb = tx;
     const existing = txDb
       .select()
       .from(productionBudgetEvents)

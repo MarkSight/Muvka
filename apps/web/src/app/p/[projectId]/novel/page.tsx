@@ -711,25 +711,25 @@ function BibleSheet({
                 id={`bible-${key}`}
                 minRows={wide ? 3 : 2}
                 charsPerLine={wide ? 118 : 56}
-                className="mt-1 flex-1 text-sm"
-                value={typeof draft[key] === "string" ? (draft[key] as string) : ""}
-                onChange={(e) => setField(key, e.target.value)}
-              />
-            </label>
-          ))}
-          {LIST_SECTIONS.map(([key, labelKey]) => (
-            <label
-              key={key}
-              htmlFor={`bible-${key}`}
-              className="flex h-full flex-col text-xs text-zinc-400 sm:col-span-2"
-            >
-              {t[labelKey as keyof typeof t]}{" "}
-              <span className="text-zinc-600">({t.biblePerLine})</span>
-              <AutoGrowTextarea
-                id={`bible-${key}`}
-                minRows={2}
-                charsPerLine={118}
-                className="mt-1 flex-1 text-sm"
+className="mt-1 min-w-0 flex-1 text-sm"
+	                value={typeof draft[key] === "string" ? (draft[key] as string) : ""}
+	                onChange={(e) => setField(key, e.target.value)}
+	              />
+	            </label>
+	          ))}
+	          {LIST_SECTIONS.map(([key, labelKey]) => (
+	            <label
+	              key={key}
+	              htmlFor={`bible-${key}`}
+	              className="flex h-full flex-col text-xs text-zinc-400 sm:col-span-2"
+	            >
+	              {t[labelKey as keyof typeof t]}{" "}
+	              <span className="text-zinc-600">({t.biblePerLine})</span>
+	              <AutoGrowTextarea
+	                id={`bible-${key}`}
+	                minRows={2}
+	                charsPerLine={118}
+	                className="mt-1 min-w-0 flex-1 text-sm"
                 value={Array.isArray(draft[key]) ? (draft[key] as string[]).join("\n") : ""}
                 onChange={(e) => setField(key, e.target.value.split("\n").filter(Boolean))}
               />
@@ -749,13 +749,13 @@ function BibleSheet({
                 <div key={i} className="space-y-2 rounded border border-edge p-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <input
-                      className="input flex-1"
-                      placeholder={t.charName}
-                      value={String(c.name ?? "")}
-                      onChange={(e) => updateChar(i, "name", e.target.value)}
-                    />
-                    <input
-                      className="input flex-1"
+className="input min-w-0 flex-1"
+	                    placeholder={t.charName}
+	                    value={String(c.name ?? "")}
+	                    onChange={(e) => updateChar(i, "name", e.target.value)}
+	                  />
+	                  <input
+	                    className="input min-w-0 flex-1"
                       placeholder={t.charRole}
                       value={String(c.role ?? "")}
                       onChange={(e) => updateChar(i, "role", e.target.value)}

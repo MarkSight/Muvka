@@ -14,7 +14,7 @@ export function validatePromoAssetUpload(input: {
   bytes: number;
 }): { ok: true } | { ok: false; code: "unsupported_media_type" | "file_too_large" } {
   const allowed = PROMO_UPLOAD_MIME_TYPES[input.type as PromoUploadAssetType];
-  if (!allowed || !allowed.includes(input.mimeType as never)) {
+  if (!allowed || !(allowed as readonly string[]).includes(input.mimeType)) {
     return { ok: false, code: "unsupported_media_type" };
   }
   if (input.type === "gameplay_clip" && input.bytes > PROMO_GAMEPLAY_VIDEO_MAX_BYTES) {

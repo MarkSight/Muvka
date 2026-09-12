@@ -207,7 +207,7 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
         <ul className="space-y-1">
           {blocking.actors.map((actor) => (
             <li key={actor.id} className="flex items-center gap-2 text-xs text-zinc-300">
-              <span className="flex-1">{actor.label}</span>
+              <span className="min-w-0 flex-1 truncate">{actor.label}</span>
               <span>
                 ({actor.x.toFixed(1)}, {actor.y.toFixed(1)})
               </span>

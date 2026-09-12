@@ -6,6 +6,7 @@ import { dataRoot } from "./dataRoot.js";
 import * as schema from "./schema.js";
 
 export type MarkArtLandDb = ReturnType<typeof createDb>;
+export type DbTransaction = Parameters<Parameters<MarkArtLandDb["transaction"]>[0]>[0];
 
 export function createDb(dbPath?: string) {
   const path = dbPath ?? join(dataRoot(), "markartland.sqlite");

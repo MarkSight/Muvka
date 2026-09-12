@@ -1,4 +1,5 @@
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   agentDecisionCandidates,
   agentSessions,
@@ -188,7 +189,7 @@ function traceWrite(
 }
 
 export function createDecisionCandidate(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   input: CreateDecisionCandidateInput,
 ): DomainResult<DecisionCandidate> {

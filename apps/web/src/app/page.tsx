@@ -26,7 +26,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LogOut, RotateCcw, Settings, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactElement, cloneElement, useEffect, useId, useState } from "react";
+import { type ReactElement, cloneElement, useEffect, useId, useMemo, useState } from "react";
 
 interface Project {
   id: string;
@@ -154,10 +154,17 @@ function ProjectsPage() {
     queryFn: () => api<{ scenarios: ScenarioSummaryDto[] }>("/api/scenarios"),
     enabled: !!me.data?.user,
   });
-  const publishedScenarios = (scenarios.data?.scenarios ?? []).filter((s) => s.published);
-  const selectable = publishedScenarios.filter((s) => s.available);
-  const templateScenarios = (scenarios.data?.scenarios ?? []).filter(
-    (s) => !s.published && s.available,
+  const publishedScenarios = useMemo(
+    () => (scenarios.data?.scenarios ?? []).filter((s) => s.published),
+    [scenarios.data?.scenarios],
+  );
+  const selectable = useMemo(
+    () => publishedScenarios.filter((s) => s.available),
+    [publishedScenarios],
+  );
+  const templateScenarios = useMemo(
+    () => (scenarios.data?.scenarios ?? []).filter((s) => !s.published && s.available),
+    [scenarios.data?.scenarios],
   );
 
   // Keep the selection valid as the list loads/changes: prefer comic_drama,
@@ -186,7 +193,10 @@ function ProjectsPage() {
    * enforces this too (`project_brief_required`); blocking here just avoids
    * handing the user a dead project.
    */
-  const selectedScenario = scenarios.data?.scenarios.find((s) => s.id === projectType);
+  const selectedScenario = useMemo(
+    () => scenarios.data?.scenarios.find((s) => s.id === projectType),
+    [scenarios.data?.scenarios, projectType],
+  );
   const briefRequired = selectedScenario ? scenarioSourceKind(selectedScenario) === "brief" : false;
 
   /** Landing stage for a project's scenario (deleted/custom types → novel). */

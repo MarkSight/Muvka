@@ -1379,12 +1379,12 @@ export function InfiniteCanvas({
   };
 
   /* ── actions ──────────────────────────────────────────────────────────── */
-  const invalidate = () => {
+  const invalidate = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["canvas-storyboards", projectId, episodeId] });
     queryClient.invalidateQueries({ queryKey: ["canvas-assets", projectId, episodeId] });
     queryClient.invalidateQueries({ queryKey: ["canvas-tracks", projectId, episodeId] });
     invalidateTaskSubmissionQueries(queryClient, projectId);
-  };
+  }, [projectId, episodeId, queryClient]);
 
   const savePrompt = useMutation({
     mutationFn: (input: { node: CanvasNode; prompt: string; name: string }) => {
