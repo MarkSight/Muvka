@@ -527,13 +527,47 @@ function timestamp() {
   )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 }
 
-async function ask(question) {
-  const rl = createInterface({ input, output });
-  try {
-    return (await rl.question(question)).trim();
-  } finally {
-    rl.close();
+// One classic-events readline session for the whole launcher. Lines that
+// arrive between two questions (fast typists, piped/automated input) are
+// queued instead of dropped — readline/promises' question() loses them, which
+// used to strand the menu mid-flow.
+let menuReadlineInstance = null;
+const queuedMenuLines = [];
+let menuLineWaiter = null;
+function menuReadline() {
+  if (!menuReadlineInstance) {
+    menuReadlineInstance = createInterface({ input, output });
+    menuReadlineInstance.on("line", (line) => {
+      if (menuLineWaiter) {
+        const resolve = menuLineWaiter;
+        menuLineWaiter = null;
+        resolve(line);
+      } else {
+        queuedMenuLines.push(line);
+      }
+    });
+    menuReadlineInstance.on("close", () => {
+      if (menuLineWaiter) {
+        const resolve = menuLineWaiter;
+        menuLineWaiter = null;
+        resolve(null);
+      }
+    });
   }
+  return menuReadlineInstance;
+}
+
+async function ask(question) {
+  menuReadline();
+  output.write(question);
+  const line =
+    queuedMenuLines.length > 0
+      ? queuedMenuLines.shift()
+      : await new Promise((resolve) => {
+          menuLineWaiter = resolve;
+        });
+  if (line === null) throw new Error("stdin_closed");
+  return line.trim();
 }
 
 async function askCommitMessage(defaultMessage) {
@@ -1022,17 +1056,43 @@ async function releaseVersion(tagArg) {
   console.log(`Pushed ${tag}. Release CI/CD will run from the tag.`);
 }
 
+/**
+ * Run one menu action with full failure containment (一键脚本失败处理).
+ * A failed action reports the error and returns instead of propagating, so
+ * the interactive menu loop always survives — a bad install, a git conflict
+ * or a network failure must never kill the launcher session.
+ */
+export async function runMenuAction(action, { log = console.log, error = console.error } = {}) {
+  try {
+    await action();
+    return { ok: true };
+  } catch (thrown) {
+    const message = thrown instanceof Error ? thrown.message : String(thrown);
+    error("");
+    error(`ERROR: ${message}`);
+    error("操作失败，已返回主菜单。可重试该选项，或先执行「1. 安装或修复依赖」后重试。");
+    return { ok: false, message };
+  }
+}
+
 async function menu() {
   while (true) {
     printMenu();
-    const choice = await ask("\n请选择：");
+    let choice;
+    try {
+      choice = await ask("\n请选择：");
+    } catch {
+      // stdin ended (closed pipe / terminal hangup) — nothing left to read.
+      return;
+    }
+    if (input.readableEnded) return;
     const item = MENU.find(([key]) => key === choice);
     if (!item) {
       console.log("未知选项。");
       continue;
     }
     if (!item[2]) return;
-    await item[2]();
+    await runMenuAction(item[2]);
     console.log("");
   }
 }

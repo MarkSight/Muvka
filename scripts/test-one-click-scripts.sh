@@ -47,7 +47,17 @@ assert_executable "$ROOT_DIR/scripts/markartland.mjs"
 
 assert_contains "$ROOT_DIR/markartland.command" "scripts/markartland.mjs"
 assert_contains "$ROOT_DIR/markartland.cmd" "scripts\\markartland.mjs"
-assert_contains "$ROOT_DIR/scripts/markartland.mjs" "main has local changes and is behind origin/main"
+
+# Failure containment (一键脚本失败处理): the interactive menu must survive
+# any failed action, and the double-click window must stay open afterwards.
+assert_contains "$ROOT_DIR/scripts/markartland.mjs" "runMenuAction"
+assert_contains "$ROOT_DIR/scripts/markartland.mjs" "操作失败，已返回主菜单"
+assert_contains "$ROOT_DIR/markartland.cmd" "pause"
+assert_contains "$ROOT_DIR/markartland.command" "press any key"
+if grep -Eq '^set -[A-Za-z]*e' "$ROOT_DIR/markartland.command"; then
+  fail "markartland.command must not use set -e: a failed node run would close the window before the pause"
+fi
+assert_contains "$ROOT_DIR/scripts/markartland.mjs" "Uncommitted changes were auto-committed so pull-main can proceed safely"
 assert_contains "$ROOT_DIR/scripts/markartland.mjs" "git rebase --continue"
 assert_contains "$ROOT_DIR/scripts/markartland.mjs" "rebase in progress"
 assert_contains "$ROOT_DIR/.gitattributes" "/CHANGELOG.md merge=markartland-document"
