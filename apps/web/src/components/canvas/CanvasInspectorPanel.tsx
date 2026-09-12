@@ -99,7 +99,7 @@ export function CanvasInspectorPanel({
       >
         <GripHorizontal size={16} />
       </button>
-      <div className="min-h-0 w-full overflow-y-auto">{children}</div>
+      <div className="min-h-0 flex-1 w-full overflow-y-auto">{children}</div>
       <div
         data-testid="canvas-inspector-resize-handle"
         role="separator"

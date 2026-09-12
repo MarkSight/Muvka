@@ -1,7 +1,7 @@
 "use client";
 
 import { api } from "@/lib/api";
-import { LOCALES } from "@/lib/i18n/dictionaries";
+import { LOCALES, type Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { useState } from "react";
 import { completeLoginNavigation } from "./navigation";
@@ -50,7 +50,7 @@ export default function LoginPage() {
           <select
             className="input w-auto py-1"
             value={locale}
-            onChange={(e) => setLocale(e.target.value as never)}
+            onChange={(e) => setLocale(e.target.value as Locale)}
           >
             {LOCALES.map((l) => (
               <option key={l.value} value={l.value}>

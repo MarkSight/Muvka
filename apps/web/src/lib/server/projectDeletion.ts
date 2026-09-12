@@ -108,16 +108,18 @@ export function moveProjectToTrash(
   purgeMediaKinds: ProjectMediaKind[],
 ): ProjectDeletionPreview {
   const timestamp = now();
-  cancelProjectProductionRuns(db, projectId);
+  db.transaction((tx) => {
+    cancelProjectProductionRuns(tx, projectId);
+    tx.update(projects)
+      .set({
+        deletedAt: timestamp,
+        purgeMediaKinds: normalizeMediaKinds(purgeMediaKinds),
+        updatedAt: timestamp,
+      })
+      .where(and(eq(projects.id, projectId), eq(projects.deletedAt, 0)))
+      .run();
+  });
   taskCenter.cancelAll(projectId);
-  db.update(projects)
-    .set({
-      deletedAt: timestamp,
-      purgeMediaKinds: normalizeMediaKinds(purgeMediaKinds),
-      updatedAt: timestamp,
-    })
-    .where(and(eq(projects.id, projectId), eq(projects.deletedAt, 0)))
-    .run();
   console.info("[project-deletion] moved_to_trash", { projectId, purgeMediaKinds });
   return previewProjectDeletion(db, projectId);
 }
@@ -146,10 +148,10 @@ export function purgeProject(
   );
   const auxiliaryRefs = collectProjectAuxiliaryFileRefs(db, projectId);
 
-  cancelProjectProductionRuns(db, projectId);
   taskCenter.cancelAll(projectId);
   db.transaction((tx) => {
-    purgeProjectProductionRuns(tx as unknown as MarkArtLandDb, projectId);
+    cancelProjectProductionRuns(tx, projectId);
+    purgeProjectProductionRuns(tx, projectId);
     deleteProjectRows(tx, projectId);
   });
 

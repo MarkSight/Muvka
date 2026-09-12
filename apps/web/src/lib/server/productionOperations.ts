@@ -10,14 +10,20 @@ import { stat } from "node:fs/promises";
 import {
   ArtifactRefSchema,
   GenerationSnapshotSchema,
+  type BudgetView,
+  type CapabilityProfile,
+  type GeneratedMedia,
+  type MaterialManifest,
   type OperationRecord,
   type OperationType,
   type ProductionResult,
   type ProductionServices,
+  type QualityEvidence,
   productionError,
   productionOk,
 } from "@markartland/shared";
 import type { ProductionExecutionSnapshot } from "./productionWorkerServices";
+import type { PlannedTimeline } from "./productionTimeline";
 
 export interface OperationResult {
   outputs: Record<string, unknown>;
@@ -156,8 +162,8 @@ async function handleLegacyService(
     const result = await services.compileRequest({
       planRef,
       groupId: parts.targetId,
-      manifest: snapshot.manifest ?? ({} as never),
-      profile: snapshot.profile ?? ({} as never),
+      manifest: snapshot.manifest ?? { manifestId: "", materials: [] } as MaterialManifest,
+      profile: snapshot.profile ?? {} as CapabilityProfile,
       ...(snapshot.slice ? { slice: snapshot.slice } : {}),
     } as Parameters<ProductionServices["compileRequest"]>[0]);
     if (!result.ok) return result;
@@ -182,7 +188,7 @@ async function handleLegacyService(
   }
   if (operationType === "assessQuality") {
     const generationSnapshot = snapshot.generationSnapshot ?? snapshot;
-    const media = snapshot.media ?? snapshot.outcome?.media ?? ({} as never);
+    const media = snapshot.media ?? snapshot.outcome?.media ?? {} as GeneratedMedia;
     const result = await services.assessQuality({
       snapshot: generationSnapshot as Parameters<
         ProductionServices["assessQuality"]
@@ -197,9 +203,9 @@ async function handleLegacyService(
     const generationSnapshot = snapshot.generationSnapshot ?? snapshot;
     const result = await services.planRepair({
       snapshot: generationSnapshot as Parameters<ProductionServices["planRepair"]>[0]["snapshot"],
-      evidences: snapshot.evidences ?? ([] as never),
+      evidences: snapshot.evidences ?? [] as QualityEvidence[],
       attempt: operation.attempt,
-      budgetView: snapshot.budgetView ?? ({} as never),
+      budgetView: snapshot.budgetView ?? {} as BudgetView,
     });
     if (!result.ok) return result;
     return productionOk({
@@ -215,7 +221,8 @@ async function handleLegacyService(
       totalDurationMs: 1,
       items: [],
       missingSelections: [],
-    } as never);
+      spec: { widthPx: 0, heightPx: 0, container: "mp4" },
+    } as PlannedTimeline);
   const result = await services.renderTimeline({
     planRef,
     timeline: {
@@ -292,7 +299,7 @@ async function handleGenerateMedia(
     outputs: {
       snapshot: compiled.value.snapshot,
       outcome,
-      ...(terminalStates.includes(outcome.state as never)
+      ...((terminalStates as readonly string[]).includes(outcome.state)
         ? {
             media: (outcome as { media: unknown }).media,
             nativeAudio: outcome.state === "generated_with_audio",

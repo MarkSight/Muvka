@@ -1,4 +1,5 @@
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   episodeProductionWorkspaces,
   projects,
@@ -68,7 +69,7 @@ function sameStructured(
   return next === undefined || JSON.stringify(current) === JSON.stringify(next);
 }
 
-function projectExists(db: MarkArtLandDb, projectId: string): boolean {
+function projectExists(db: MarkArtLandDb | DbTransaction, projectId: string): boolean {
   return Boolean(
     db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get(),
   );
@@ -159,7 +160,7 @@ export function saveScriptWorkspace(
 }
 
 export function saveScriptEpisode(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   input: SaveScriptEpisodeInput,
 ): DomainResult<typeof scriptEpisodes.$inferSelect> {

@@ -280,7 +280,7 @@ export async function extractDecisionCandidatesFromPersistedTurn(
   let batch: DecisionExtractionResult & { changes: ProjectChange[] };
   try {
     batch = db.transaction((tx) => {
-      const transactionalDb = tx as unknown as MarkArtLandDb;
+      const transactionalDb = tx;
       const candidates: DecisionCandidate[] = [];
       const changes: ProjectChange[] = [];
       let reusedCount = 0;

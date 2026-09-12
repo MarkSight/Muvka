@@ -1,5 +1,5 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { authSessions, settings, users } from "@markartland/db";
+import { type MarkArtLandDb, authSessions, settings, users } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { and, eq, gt, lt, or } from "drizzle-orm";
 import { cookies } from "next/headers";
@@ -207,9 +207,10 @@ export function revokeSessionToken(token: string): void {
 }
 
 /** Revoke every active session for a user (e.g. after password change). */
-export function revokeAllUserSessions(userId: string): void {
-  const { db } = serverContext();
-  db.update(authSessions)
+export function revokeAllUserSessions(userId: string, db?: MarkArtLandDb): void {
+  const resolvedDb = db ?? serverContext().db;
+  resolvedDb
+    .update(authSessions)
     .set({ revokedAt: now() })
     .where(and(eq(authSessions.userId, userId), eq(authSessions.revokedAt, 0)))
     .run();
@@ -218,11 +219,15 @@ export function revokeAllUserSessions(userId: string): void {
 /** Change password for the given user; revokes all existing sessions. */
 export function changeUserPassword(userId: string, newPassword: string): void {
   const { db } = serverContext();
-  db.update(users)
-    .set({ passwordHash: hashPassword(newPassword) })
-    .where(eq(users.id, userId))
-    .run();
-  revokeAllUserSessions(userId);
+  db.$client
+    .transaction(() => {
+      db.update(users)
+        .set({ passwordHash: hashPassword(newPassword) })
+        .where(eq(users.id, userId))
+        .run();
+      revokeAllUserSessions(userId, db);
+    })
+    .immediate();
 }
 
 export async function setSession(userId: string): Promise<void> {

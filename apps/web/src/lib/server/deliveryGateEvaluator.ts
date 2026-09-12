@@ -354,7 +354,7 @@ export async function evaluateAndRecordDeliveryGate(
 
   try {
     return db.transaction((tx) => {
-      const transactionalDb = tx as unknown as MarkArtLandDb;
+      const transactionalDb = tx;
       for (const check of planned) {
         const recorded = recordDeliveryGateResult(
           transactionalDb,

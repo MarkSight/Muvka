@@ -143,13 +143,13 @@ export default function TasksPage() {
           <thead className="text-zinc-500">
             <tr>
               <th className="w-8 px-3 py-2" />
-              <th className="min-w-[110px] whitespace-nowrap px-3 py-2 font-medium">
+              <th className="truncate overflow-hidden min-w-[110px] whitespace-nowrap px-3 py-2 font-medium">
                 {t.taskType}
               </th>
               <th className="px-3 py-2 font-medium">{t.taskDescription}</th>
-              <th className="w-40 whitespace-nowrap px-3 py-2 font-medium">{t.taskModel}</th>
-              <th className="w-24 whitespace-nowrap px-3 py-2 font-medium">{t.taskState}</th>
-              <th className="w-24 whitespace-nowrap px-3 py-2 font-medium">{t.uiDetails}</th>
+              <th className="truncate overflow-hidden w-40 whitespace-nowrap px-3 py-2 font-medium">{t.taskModel}</th>
+              <th className="truncate overflow-hidden w-24 whitespace-nowrap px-3 py-2 font-medium">{t.taskState}</th>
+              <th className="truncate overflow-hidden w-24 whitespace-nowrap px-3 py-2 font-medium">{t.uiDetails}</th>
               <th className="w-28 px-3 py-2 font-medium" />
             </tr>
           </thead>
@@ -180,7 +180,7 @@ export default function TasksPage() {
                         />
                       )}
                     </td>
-                    <td className="min-w-[110px] whitespace-nowrap px-3 py-2 text-zinc-400">
+                    <td className="truncate min-w-[110px] whitespace-nowrap px-3 py-2 text-zinc-400">
                       {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
                     </td>
                     <td className="px-3 py-2 text-zinc-200">
@@ -192,13 +192,13 @@ export default function TasksPage() {
                         {formatTaskModel(task.model)}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2">
+                    <td className="truncate whitespace-nowrap px-3 py-2">
                       <StateChip state={task.state} />
                       {task.retryCount > 0 && (
                         <span className="ml-1 text-zinc-500">×{task.retryCount + 1}</span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2 text-zinc-500">
+                    <td className="truncate whitespace-nowrap px-3 py-2 text-zinc-500">
                       <TaskMetadata task={task} />
                     </td>
                     <td className="w-28 px-3 py-2 text-right">

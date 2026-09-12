@@ -13,7 +13,7 @@ import { useDocumentBadge } from "@/lib/client/documentBadge";
 import { GenerationStreamProvider } from "@/lib/client/generationStream";
 import { projectStagePrimaryWarmupTarget, projectWarmupTargets } from "@/lib/client/projectWarmup";
 import { useTaskNotifications } from "@/lib/client/taskNotifications";
-import { LOCALES } from "@/lib/i18n/dictionaries";
+import { LOCALES, type Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
 import { type Scenario, getScenario } from "@/lib/scenarios/registry";
@@ -126,7 +126,6 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     <AgentSurfaceProvider projectId={params.projectId}>
       <GenerationStreamProvider projectId={params.projectId}>
         <ProjectChangeSubscriber projectId={params.projectId} />
-        <AdminPreview />
         <WorkspaceSupport
           key={params.projectId}
           projectId={params.projectId}
@@ -172,7 +171,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
                     }`}
                   >
                     <Icon size={15} />
-                    <span className="whitespace-nowrap">{label}</span>
+                    <span className="truncate overflow-hidden whitespace-nowrap">{label}</span>
                   </Link>
                 ))}
               </nav>
@@ -206,7 +205,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
                 className="input mt-2 py-1 text-xs"
                 aria-label={t.language}
                 value={locale}
-                onChange={(e) => setLocale(e.target.value as never)}
+                onChange={(e) => setLocale(e.target.value as Locale)}
               >
                 {LOCALES.map((l) => (
                   <option key={l.value} value={l.value}>
@@ -216,6 +215,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
               </select>
 
               <ConnectionDots projectId={params.projectId} />
+              <AdminPreview />
             </aside>
             <main className="min-w-0 flex-1 overflow-y-auto p-3 pb-20 sm:p-6 sm:pb-20">
               {children}
@@ -271,7 +271,7 @@ function ConnectionDots({ projectId }: { projectId: string }) {
   const busyKinds = busyKindsFromTasks(tasks.data?.tasks ?? []);
 
   return (
-    <div className="mt-2 flex items-center gap-2 px-2">
+    <div className="mt-2 flex flex-wrap items-center gap-2 px-2">
       {connectionEntries(locale, t).map(({ key, label }) => {
         const conn = status.data?.connections[key] ?? null;
         const busy = busyKinds.has(key) || isActivityBusy(key);
@@ -295,7 +295,7 @@ function ConnectionDots({ projectId }: { projectId: string }) {
         return (
           <span key={key} className="flex items-center gap-1" title={title}>
             <ConnectionDot busy={busy} color={color} />
-            <span className="whitespace-nowrap text-[10px] text-zinc-500">{label}</span>
+            <span className="whitespace-nowrap text-[10px] text-zinc-500 truncate max-w-[100px]">{label}</span>
           </span>
         );
       })}

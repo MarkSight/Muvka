@@ -11,8 +11,7 @@ import {
   ToolRegistry,
   buildAgentToolRegistry,
 } from "@markartland/agent";
-import {
-  agentSessions,
+import { type DbTransaction, type MarkArtLandDb, agentSessions,
   assets,
   chapterEvents,
   chapters,
@@ -208,7 +207,8 @@ export function agentSessionRegistryIdentity(): object {
   return sessions;
 }
 
-type Db = ReturnType<typeof serverContext>["db"];
+type Db = MarkArtLandDb;
+type TransactionDb = MarkArtLandDb | DbTransaction;
 type ScriptEpisodeRow = typeof scriptEpisodes.$inferSelect;
 type AgentSessionRow = typeof agentSessions.$inferSelect;
 
@@ -217,7 +217,7 @@ const DEFAULT_CONVERSATION_TITLE = "新对话";
 
 /** Resolve a script episode from { scriptEpisodeId | id | episode | name }. */
 function resolveEpisode(
-  db: Db,
+  db: TransactionDb,
   projectId: string,
   ref: Record<string, unknown> | undefined,
 ): ScriptEpisodeRow | undefined {
@@ -287,7 +287,7 @@ function resolveCaptureEpisode(
 
 /** Resolve Agent addressing, then delegate one script episode write to its owner. */
 function saveAgentScriptEpisode(
-  db: Db,
+  db: TransactionDb,
   projectId: string,
   data: Record<string, unknown>,
 ): ScriptEpisodeRow {
@@ -857,14 +857,14 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                 };
                 if (existing) {
                   updateNovel(
-                    tx as unknown as Db,
+                    tx,
                     { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
                     id,
                     values,
                   );
                 } else {
                   createNovel(
-                    tx as unknown as Db,
+                    tx,
                     { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
                     { id, ...values, createdAt: timestamp },
                   );
@@ -1196,7 +1196,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
               }
               const episodes = Array.isArray(data.episodes) ? data.episodes : [data];
               const saved = (episodes as Record<string, unknown>[]).map((ep) =>
-                saveAgentScriptEpisode(tx as unknown as Db, projectId, ep),
+                saveAgentScriptEpisode(tx, projectId, ep),
               );
               return projectChangeResult(
                 saved.map((row) =>
@@ -1496,7 +1496,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                     : [];
                 const written = existing
                   ? updateTrack(
-                      tx as unknown as Db,
+                      tx,
                       { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
                       id,
                       {
@@ -1509,7 +1509,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                       },
                     )
                   : createTrack(
-                      tx as unknown as Db,
+                      tx,
                       { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
                       {
                         id,
@@ -1525,7 +1525,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                 if (!written.ok) return { error: written.code };
                 if (storyboardIds.length > 0) {
                   const related = replaceTrackStoryboards(
-                    tx as unknown as Db,
+                    tx,
                     { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
                     id,
                     storyboardIds,
@@ -2083,14 +2083,14 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                 if (!values.novelId) return { error: "chapters require novelId" };
                 if (existing)
                   updateChapter(
-                    tx as unknown as Db,
+                    tx,
                     { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
                     chapterId,
                     values,
                   );
                 else
                   appendChapters(
-                    tx as unknown as Db,
+                    tx,
                     { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
                     values.novelId,
                     [{ id: chapterId, ...values }],
@@ -2241,7 +2241,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                   bio: String(row.bio ?? existing?.bio ?? ""),
                 };
                 upsertCharacterBio(
-                  tx as unknown as Db,
+                  tx,
                   { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
                   { id, ...values },
                 );
@@ -2363,7 +2363,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                   updatedAt: timestamp,
                 };
                 upsertWorldbuilding(
-                  tx as unknown as Db,
+                  tx,
                   { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
                   { id, ...values },
                 );
@@ -2487,7 +2487,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                   durationSec: Number(row.durationSec ?? existing?.durationSec ?? 0),
                 };
                 upsertEpisodeOutline(
-                  tx as unknown as Db,
+                  tx,
                   { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
                   { id, ...values },
                 );

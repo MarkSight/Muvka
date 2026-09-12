@@ -1,4 +1,5 @@
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   deliveryGateResults,
   deliveryGateRuns,
@@ -114,7 +115,7 @@ function isFailure(value: string | DomainFailure): value is DomainFailure {
   return typeof value !== "string";
 }
 
-function projectExists(db: MarkArtLandDb, projectId: string): boolean {
+function projectExists(db: MarkArtLandDb | DbTransaction, projectId: string): boolean {
   return Boolean(
     db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get(),
   );
@@ -141,7 +142,7 @@ function isJsonCompatible(value: unknown): boolean {
   }
 }
 
-function ownedRun(db: MarkArtLandDb, projectId: string, gateRunId: string) {
+function ownedRun(db: MarkArtLandDb | DbTransaction, projectId: string, gateRunId: string) {
   return db
     .select()
     .from(deliveryGateRuns)
@@ -246,7 +247,7 @@ export function createOrReuseDeliveryGateRun(
 
 /** Named check rows are immutable and idempotent by run/source/id. */
 export function recordDeliveryGateResult(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   gateRunId: string,
   input: RecordDeliveryGateResultInput,
@@ -331,7 +332,7 @@ export function recordDeliveryGateResult(
 }
 
 export function setDeliveryGateRunStatus(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   gateRunId: string,
   status: DeliveryGateRunStatus,
@@ -467,7 +468,7 @@ export function recordManualDeliveryGateDecision(
 }
 
 export function listDeliveryGateResults(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   gateRunId: string,
 ): DomainResult<DeliveryGateResult[]> {

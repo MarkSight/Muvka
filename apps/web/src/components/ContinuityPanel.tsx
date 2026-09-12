@@ -65,6 +65,7 @@ export function ContinuityPanel({
   const { confirm, dialog } = useConfirm();
   const key = ["continuity", projectId, episodeId] as const;
   const auditKey = ["continuity-audit", projectId, episodeId] as const;
+  const [isEditing, setIsEditing] = useState(false);
   const [policy, setPolicy] = useState<Policy>("manual");
   const [enforcement, setEnforcement] = useState<Enforcement>("warn");
   const [characterAssetId, setCharacterAssetId] = useState("");
@@ -85,10 +86,10 @@ export function ContinuityPanel({
   });
 
   useEffect(() => {
-    if (!continuity.data) return;
+    if (!continuity.data || isEditing) return;
     setPolicy(continuity.data.continuity.policy);
     setEnforcement(continuity.data.continuity.enforcement);
-  }, [continuity.data]);
+  }, [continuity.data, isEditing]);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: key });
@@ -100,7 +101,10 @@ export function ContinuityPanel({
         method: "PATCH",
         json: { policy, enforcement, expectedVersion: continuity.data?.continuity.version ?? 0 },
       }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setIsEditing(false);
+      refresh();
+    },
   });
   const createBinding = useMutation({
     mutationFn: () =>
@@ -161,7 +165,7 @@ export function ContinuityPanel({
           <select
             className="input w-full"
             value={policy}
-            onChange={(event) => setPolicy(event.target.value as Policy)}
+            onChange={(event) => { setIsEditing(true); setPolicy(event.target.value as Policy); }}
           >
             <option value="manual">{t.continuityPolicyManual}</option>
             <option value="none">{t.continuityPolicyNone}</option>
@@ -175,7 +179,7 @@ export function ContinuityPanel({
           <select
             className="input w-full"
             value={enforcement}
-            onChange={(event) => setEnforcement(event.target.value as Enforcement)}
+            onChange={(event) => { setIsEditing(true); setEnforcement(event.target.value as Enforcement); }}
           >
             <option value="off">{t.continuityEnforcementOff}</option>
             <option value="warn">{t.continuityEnforcementWarn}</option>

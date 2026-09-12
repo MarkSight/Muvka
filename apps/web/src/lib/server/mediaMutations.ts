@@ -1,4 +1,5 @@
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   assets,
   audioBindings,
@@ -469,31 +470,30 @@ export function deleteNativeAVCandidateRows(
 
   if (existing.length === 0) return 0;
 
-  // Remove any audio bindings that reference these candidates
-  db.delete(audioBindings)
-    .where(
-      and(
-        eq(audioBindings.projectId, projectId),
-        inArray(
-          audioBindings.audioAssetId,
-          existing.map((c) => c.id),
+  db.transaction((tx) => {
+    // Remove any audio bindings that reference these candidates
+    tx.delete(audioBindings)
+      .where(
+        and(
+          eq(audioBindings.projectId, projectId),
+          inArray(
+            audioBindings.audioAssetId,
+            existing.map((c) => c.id),
+          ),
         ),
-      ),
-    )
-    .run();
+      )
+      .run();
 
-  // Delete the video candidates
-  db.delete(videoCandidates)
-    .where(
-      and(
-        eq(videoCandidates.projectId, projectId),
-        inArray(
-          videoCandidates.id,
-          existing.map((c) => c.id),
+    // Delete the video candidates
+    tx.delete(videoCandidates)
+      .where(
+        and(
+          eq(videoCandidates.projectId, projectId),
+          inArray(videoCandidates.id, existing.map((c) => c.id)),
         ),
-      ),
-    )
-    .run();
+      )
+      .run();
+  });
 
   return existing.length;
 }
@@ -510,7 +510,7 @@ export function deleteNativeAVCandidateRows(
  * @returns The number of audio references cleaned up.
  */
 export function cleanupTrackAudioReferences(
-  db: Pick<MarkArtLandDb, "select" | "delete">,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   trackId: string,
 ): number {

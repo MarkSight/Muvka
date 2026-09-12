@@ -21,6 +21,7 @@ import {
   registryEnv,
   resolveGhCommand,
   resolvePnpmCommand,
+  runMenuAction,
   sqlitePrebuildCommand,
   stageWorkspaceChanges,
   terminateProcessTree,
@@ -418,6 +419,45 @@ test("keeps pnpm spawn attached on Windows because taskkill owns tree cleanup", 
     shell: false,
     detached: false,
   });
+});
+
+test("a failed menu action reports and returns instead of exiting the menu", async () => {
+  const lines = [];
+  const outcome = await runMenuAction(
+    () => {
+      throw new Error("git conflict");
+    },
+    { log: (line) => lines.push(String(line)), error: (line) => lines.push(String(line)) },
+  );
+
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.message, /git conflict/);
+  assert.ok(lines.some((line) => line.includes("ERROR: git conflict")));
+  assert.ok(lines.some((line) => line.includes("已返回主菜单")));
+});
+
+test("a successful menu action reports ok and runs exactly once", async () => {
+  let runs = 0;
+  const lines = [];
+  const outcome = await runMenuAction(
+    () => {
+      runs += 1;
+    },
+    { log: (line) => lines.push(String(line)), error: (line) => lines.push(String(line)) },
+  );
+
+  assert.deepEqual(outcome, { ok: true });
+  assert.equal(runs, 1);
+  assert.equal(lines.length, 0);
+});
+
+test("non-Error throwaways are stringified into the menu report", async () => {
+  const outcome = await runMenuAction(() => {
+    throw "plain string failure";
+  });
+
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.message, "plain string failure");
 });
 
 test("registers SIGHUP cleanup on macOS without killing the menu process", () => {

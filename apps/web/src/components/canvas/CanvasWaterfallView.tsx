@@ -264,7 +264,7 @@ export function CanvasWaterfallView({
       <div
         ref={scrollRef}
         data-testid="canvas-waterfall-scroll"
-        className="relative h-full flex-1 overflow-y-auto"
+        className="relative h-full flex-1 overflow-y-auto overflow-x-hidden"
         onScroll={onScroll}
       >
         <div className="relative" style={{ height: layout.totalHeight }}>

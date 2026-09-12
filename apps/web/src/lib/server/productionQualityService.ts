@@ -35,6 +35,11 @@ export interface TechnicalProbeResult {
   audioSampleRateHz?: number | null;
   /** Number of audio channels (null if no audio or not probed). */
   audioChannels?: number | null;
+  /** Audio stream duration in ms, probed per-stream for native AV containers.
+   *  When the container carries both video and audio, the audio stream may be
+   *  shorter than the overall container duration (e.g., 5 s of audio in a 10 s
+   *  video). Falls back to undefined when per-stream probing is unavailable. */
+  audioDurationMs?: number;
   resolution?: { width: number; height: number };
   format?: string;
 }
@@ -120,12 +125,19 @@ function probeResultToTechnical(
     result.hasAudioTrack = facts.audio.present;
     result.audioSampleRateHz = facts.audio.sampleRateHz;
     result.audioChannels = facts.audio.channels;
+    if (facts.audio.present) {
+      const audioStream = facts.streams.find((stream) => stream.kind === "audio");
+      if (audioStream?.durationSec != null) {
+        result.audioDurationMs = Math.round(audioStream.durationSec * 1000);
+      }
+    }
   }
 
   if (kind === "audio") {
     result.hasAudioTrack = true;
     result.audioSampleRateHz = facts.audio.sampleRateHz;
     result.audioChannels = facts.audio.channels;
+    result.audioDurationMs = durationMs;
   }
 
   return result;
@@ -274,8 +286,10 @@ export async function assessAudioTrackQuality(
   }
 
   // Check 2: Duration match (audio duration >= 80% of video duration)
+  // Uses per-stream audio duration when available (native AV containers);
+  // falls back to container duration for backward compatibility.
   const videoDurationMs = tech.durationMs ?? candidate.durationMs ?? 0;
-  const audioDurationMs = tech.durationMs ?? candidate.durationMs ?? 0;
+  const audioDurationMs = tech.audioDurationMs ?? tech.durationMs ?? candidate.durationMs ?? 0;
   if (videoDurationMs > 0 && audioDurationMs < videoDurationMs * 0.8) {
     evidences.push({
       evidenceId: makeEvidenceId(),
@@ -552,8 +566,10 @@ export async function assessMediaQuality(
         });
       } else if (tech.hasAudioTrack && candidate.nativeAudio) {
         // Enhanced native audio quality check: verify sample rate and duration
-        const audioDurationMs = tech.durationMs ?? candidate.durationMs ?? 0;
-        const videoDurationMs = candidate.durationMs ?? audioDurationMs;
+        // Uses per-stream audio duration when available (native AV containers);
+        // falls back to container/candidate duration when per-stream info is absent.
+        const audioDurationMs = tech.audioDurationMs ?? tech.durationMs ?? candidate.durationMs ?? 0;
+        const videoDurationMs = candidate.durationMs ?? tech.durationMs ?? 0;
 
         // Sample rate check
         if (tech.audioSampleRateHz !== undefined && tech.audioSampleRateHz !== null) {

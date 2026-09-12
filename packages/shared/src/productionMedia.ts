@@ -228,7 +228,7 @@ export function validateCapabilityProfile(input: unknown): ProductionResult<Capa
 // Mode/material legality — illegal mixtures are rejected, never repaired
 // ---------------------------------------------------------------------------
 
-const FRAME_ROLES = new Set(["first_frame", "last_frame"] as const);
+const FRAME_ROLES: Set<string> = new Set(["first_frame", "last_frame"] as const);
 
 /**
  * Domain-level mode/material compatibility. Provider-specific rules (e.g.
@@ -249,7 +249,7 @@ export function checkModeMaterialCompatibility(
     (m) => m.semanticRole === "motion_reference" && m.modality === "video",
   );
   const genericMediaRefs = materials.filter(
-    (m) => m.modality !== "text" && !FRAME_ROLES.has(m.semanticRole as never),
+    (m) => m.modality !== "text" && !FRAME_ROLES.has(m.semanticRole),
   );
 
   switch (mode) {
@@ -354,7 +354,7 @@ export function checkModeMaterialCompatibility(
       break;
   }
 
-  const frameMaterials = materials.filter((m) => FRAME_ROLES.has(m.semanticRole as never));
+  const frameMaterials = materials.filter((m) => FRAME_ROLES.has(m.semanticRole));
   if (mode === "first_last" && frameMaterials.length !== 2) {
     return productionError("invalid_input", "first_last mode carries exactly two frames", {
       details: { mode, frameCount: frameMaterials.length },
@@ -460,7 +460,7 @@ export function canonicalSnapshotJson(value: unknown): string {
     .filter((key) => !SECRET_KEY_PATTERN.test(key))
     .sort();
   const body = keys
-    .map((key) => `${JSON.stringify(key)}:${canonicalSnapshotJson((value as never)[key])}`)
+    .map((key) => `${JSON.stringify(key)}:${canonicalSnapshotJson((value as Record<string, unknown>)[key])}`)
     .join(",");
   return `{${body}}`;
 }
