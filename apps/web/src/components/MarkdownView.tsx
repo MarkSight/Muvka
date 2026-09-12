@@ -12,7 +12,7 @@ import remarkGfm from "remark-gfm";
  */
 export const MarkdownView = memo(function MarkdownView({ content }: { content: string }) {
   return (
-    <div className="markdown-view result-content space-y-3 text-sm leading-relaxed">
+    <div className="markdown-view result-content space-y-3 text-sm leading-relaxed break-words overflow-x-hidden">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{

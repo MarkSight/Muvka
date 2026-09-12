@@ -84,7 +84,7 @@ export function AssetTagPanel({
         return (
           <span
             key={tag}
-            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
+            className={`inline-flex max-w-[12rem] items-center gap-1 truncate rounded-full border px-2 py-0.5 text-xs ${
               active ? "border-accent bg-accent/15 text-accent" : "border-edge text-zinc-300"
             }`}
           >

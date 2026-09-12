@@ -171,7 +171,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
                     }`}
                   >
                     <Icon size={15} />
-                    <span className="whitespace-nowrap">{label}</span>
+                    <span className="truncate overflow-hidden whitespace-nowrap">{label}</span>
                   </Link>
                 ))}
               </nav>
@@ -271,7 +271,7 @@ function ConnectionDots({ projectId }: { projectId: string }) {
   const busyKinds = busyKindsFromTasks(tasks.data?.tasks ?? []);
 
   return (
-    <div className="mt-2 flex items-center gap-2 px-2">
+    <div className="mt-2 flex flex-wrap items-center gap-2 px-2">
       {connectionEntries(locale, t).map(({ key, label }) => {
         const conn = status.data?.connections[key] ?? null;
         const busy = busyKinds.has(key) || isActivityBusy(key);

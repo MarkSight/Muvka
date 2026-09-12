@@ -124,7 +124,7 @@ export function AssetCardProcessing({
       </div>
 
       {asset.description && (
-        <p className="result-content text-xs">
+        <p className="break-words result-content text-xs">
           <span className="font-medium text-zinc-300">{t.assetDescriptionLabel}</span>
           {asset.description}
         </p>
@@ -174,7 +174,7 @@ export function AssetCardProcessing({
         )
       )}
 
-      {asset.errorReason && <p className="text-xs text-red-400">{asset.errorReason}</p>}
+      {asset.errorReason && <p className="break-words text-xs text-red-400">{asset.errorReason}</p>}
     </>
   );
 }

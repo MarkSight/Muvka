@@ -109,9 +109,22 @@ export function ProductionRunWorkspace(props: {
 
   const control = useMutation({
     mutationFn: async (action: "pause" | "resume" | "cancel") => {
-      if (!runView) throw new Error("run is not available");
+      // Read latest run data from cache to avoid stale closures over runView
+      const latestRun = queryClient.getQueryData<{ view: RunView }>([
+        "productionRun",
+        props.projectId,
+        selectedRunId,
+      ]);
+      const latestView = latestRun?.view ?? runView;
+      if (!latestView) throw new Error("run is not available");
       return unwrap(
-        await submitAction(props.projectId, runView.runId, action, undefined, runView.revision),
+        await submitAction(
+          props.projectId,
+          latestView.runId,
+          action,
+          undefined,
+          latestView.revision,
+        ),
       );
     },
     onSuccess: () =>
@@ -127,8 +140,17 @@ export function ProductionRunWorkspace(props: {
       resolution: "approved" | "revised" | "cancelled";
     }) => {
       if (!selectedRunId) throw new Error("run is not available");
-      const source = run.data?.decisions.find((item) => item.decisionId === input.decisionId);
-      const actorId = me.data?.user?.id;
+      // Read latest data from cache to avoid stale closures over run.data / me.data
+      const latestRunData = queryClient.getQueryData<{
+        decisions: {
+          decisionId: string;
+          snapshotHash: string;
+        }[];
+      }>(["productionRun", props.projectId, selectedRunId]);
+      const latestMe = queryClient.getQueryData<{ user: { id: string } | null }>(["authMe"]);
+      const decisions = latestRunData?.decisions ?? run.data?.decisions ?? [];
+      const source = decisions.find((item) => item.decisionId === input.decisionId);
+      const actorId = latestMe?.user?.id ?? me.data?.user?.id;
       if (!source || !actorId)
         throw new Error("authenticated user is required to resolve a decision");
       return unwrap(
@@ -177,6 +199,7 @@ export function ProductionRunWorkspace(props: {
           view={runView}
           artifact={null}
           decisions={decisions}
+          controlPending={control.isPending}
           onResolveDecision={(decisionId, resolution) =>
             decision.mutate({ decisionId, resolution })
           }

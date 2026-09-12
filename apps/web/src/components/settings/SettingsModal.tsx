@@ -90,7 +90,7 @@ export function SettingsModal({
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
-  const dialogRef = useModalDialog(open);
+  const dialogRef = useModalDialog(open, onClose);
   const [section, setSection] = useState<Section>(projectId ? "project" : "connections");
   const me = useQuery({
     queryKey: ["me"],

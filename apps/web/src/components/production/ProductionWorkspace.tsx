@@ -46,11 +46,12 @@ export function ProductionWorkspace(props: {
   view: RunView | null;
   artifact: ProductionArtifact | null;
   decisions: ProductionDecision[];
+  controlPending?: boolean;
   onResolveDecision: (decisionId: string, resolution: "approved" | "revised" | "cancelled") => void;
   onControl: (action: "pause" | "resume" | "cancel") => void;
 }) {
   const { t } = useI18n();
-  const { view, artifact, decisions, onResolveDecision, onControl } = props;
+  const { view, artifact, decisions, controlPending = false, onResolveDecision, onControl } = props;
 
   if (!view) {
     return (
@@ -130,7 +131,7 @@ export function ProductionWorkspace(props: {
         <h2>{t.production_controls_title}</h2>
         <div className="production-controls-actions">
           {view.status === "running" ? (
-            <button type="button" onClick={() => onControl("pause")}>
+            <button type="button" disabled={controlPending} onClick={() => onControl("pause")}>
               {t.production_control_pause}
             </button>
           ) : null}
@@ -138,13 +139,14 @@ export function ProductionWorkspace(props: {
             <button
               type="button"
               className="production-primary-action"
+              disabled={controlPending}
               onClick={() => onControl("resume")}
             >
               {t.production_control_resume}
             </button>
           ) : null}
           {view.status === "running" || view.status === "paused" ? (
-            <button type="button" onClick={() => onControl("cancel")}>
+            <button type="button" disabled={controlPending} onClick={() => onControl("cancel")}>
               {t.production_control_cancel}
             </button>
           ) : null}
