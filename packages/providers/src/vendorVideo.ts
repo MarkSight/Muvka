@@ -62,6 +62,8 @@ export interface VendorPollResult {
   state: "running" | "succeeded" | "failed" | "cancelled" | "expired";
   resultUrl?: string;
   error?: string;
+  /** Set when the completed job's media carries its own native audio track. */
+  hasNativeAudio?: boolean;
 }
 
 /**
@@ -398,9 +400,7 @@ export function buildSeedanceBody(p: VideoJobParams): Record<string, unknown> {
     // Source video for edit/extend mode: the video being edited or extended,
     // distinct from reference videos (style/motion references). Only emitted
     // when explicitly set by the compiler (capability snapshot confirmed).
-    ...(mode === "edit" || mode === "extend"
-      ? { source_video: { url: p.sourceVideo } }
-      : {}),
+    ...(mode === "edit" || mode === "extend" ? { source_video: { url: p.sourceVideo } } : {}),
     ratio: p.aspect,
     duration: p.durationSec,
     resolution: p.resolution,
@@ -957,9 +957,7 @@ function parseSeedanceErrorBody(body: string): SeedanceApiError | undefined {
     const errorObj = (parsed.error as Record<string, unknown> | undefined) ?? parsed;
     const code = typeof errorObj.code === "string" ? errorObj.code : undefined;
     const message =
-      typeof errorObj.message === "string"
-        ? errorObj.message
-        : String(errorObj.message ?? body);
+      typeof errorObj.message === "string" ? errorObj.message : String(errorObj.message ?? body);
     if (code || message !== body) {
       return new SeedanceApiError(message, code, message);
     }
@@ -1012,9 +1010,7 @@ export async function probeSeedanceCapability(
   pollConfig: SeedancePollConfig = {},
 ): Promise<{
   accountAccessible: boolean;
-  verifiedModes: Array<
-    "text" | "reference" | "edit" | "extend" | "first" | "last" | "first_last"
-  >;
+  verifiedModes: Array<"text" | "reference" | "edit" | "extend" | "first" | "last" | "first_last">;
   maxObservedDurationSec: number;
   error?: string;
 }> {

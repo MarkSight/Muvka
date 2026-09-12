@@ -252,7 +252,7 @@ export function checkModeMaterialCompatibility(
     (m) => m.modality !== "text" && !FRAME_ROLES.has(m.semanticRole),
   );
 
-switch (mode) {
+  switch (mode) {
     case "text":
       if (materials.some((m) => m.modality !== "text")) {
         return productionError("invalid_input", "text mode must not carry media references", {
@@ -278,54 +278,52 @@ switch (mode) {
         );
       }
       break;
-	    case "first":
-	      if (firstFrames.length !== 1 || lastFrames.length > 0 || genericMediaRefs.length > 0) {
-	        return productionError("invalid_input", "first mode needs exactly one first frame", {
-	          details: {
-	            mode,
-	            firstFrames: firstFrames.length,
-	            lastFrames: lastFrames.length,
-	            genericMediaRefs: genericMediaRefs.length,
-	          },
-	        });
-	      }
-	      break;
-	    case "last":
-	      if (lastFrames.length !== 1 || firstFrames.length > 0 || genericMediaRefs.length > 0) {
-	        return productionError("invalid_input", "last mode needs exactly one last frame", {
-	          details: {
-	            mode,
-	            firstFrames: firstFrames.length,
-	            lastFrames: lastFrames.length,
-	            genericMediaRefs: genericMediaRefs.length,
-	          },
-	        });
-	      }
-	      break;
-	    case "first_last":
-	      if (firstFrames.length !== 1 || lastFrames.length !== 1 || genericMediaRefs.length > 0) {
-	        return productionError(
-	          "invalid_input",
-	          "first_last mode needs exactly one first and one last frame",
-	          {
-	            details: {
-	              mode,
-	              firstFrames: firstFrames.length,
-	              lastFrames: lastFrames.length,
-	              genericMediaRefs: genericMediaRefs.length,
-	            },
-	          },
-	        );
-	      }
-	      break;
-case "reference":
-    case "ref2va":
-      if (firstFrames.length > 0 || lastFrames.length > 0) {
+    case "first":
+      if (firstFrames.length !== 1 || lastFrames.length > 0 || genericMediaRefs.length > 0) {
+        return productionError("invalid_input", "first mode needs exactly one first frame", {
+          details: {
+            mode,
+            firstFrames: firstFrames.length,
+            lastFrames: lastFrames.length,
+            genericMediaRefs: genericMediaRefs.length,
+          },
+        });
+      }
+      break;
+    case "last":
+      if (lastFrames.length !== 1 || firstFrames.length > 0 || genericMediaRefs.length > 0) {
+        return productionError("invalid_input", "last mode needs exactly one last frame", {
+          details: {
+            mode,
+            firstFrames: firstFrames.length,
+            lastFrames: lastFrames.length,
+            genericMediaRefs: genericMediaRefs.length,
+          },
+        });
+      }
+      break;
+    case "first_last":
+      if (firstFrames.length !== 1 || lastFrames.length !== 1 || genericMediaRefs.length > 0) {
         return productionError(
           "invalid_input",
-          `${mode} mode must not carry frame references`,
-          { details: { mode } },
+          "first_last mode needs exactly one first and one last frame",
+          {
+            details: {
+              mode,
+              firstFrames: firstFrames.length,
+              lastFrames: lastFrames.length,
+              genericMediaRefs: genericMediaRefs.length,
+            },
+          },
         );
+      }
+      break;
+    case "reference":
+    case "ref2va":
+      if (firstFrames.length > 0 || lastFrames.length > 0) {
+        return productionError("invalid_input", `${mode} mode must not carry frame references`, {
+          details: { mode },
+        });
       }
       if (!materials.some((m) => m.modality !== "text")) {
         return productionError(
@@ -462,7 +460,10 @@ export function canonicalSnapshotJson(value: unknown): string {
     .filter((key) => !SECRET_KEY_PATTERN.test(key))
     .sort();
   const body = keys
-    .map((key) => `${JSON.stringify(key)}:${canonicalSnapshotJson((value as Record<string, unknown>)[key])}`)
+    .map(
+      (key) =>
+        `${JSON.stringify(key)}:${canonicalSnapshotJson((value as Record<string, unknown>)[key])}`,
+    )
     .join(",");
   return `{${body}}`;
 }
@@ -596,7 +597,10 @@ export type GenerationOutcome = z.infer<typeof GenerationOutcomeSchema>;
 /** Type-guard helpers so E/C consumers never string-compare states ad hoc. */
 export function isOutcomeTerminal(
   outcome: GenerationOutcome,
-): outcome is Extract<GenerationOutcome, { state: "succeeded" | "generated_with_audio" | "failed" }> {
+): outcome is Extract<
+  GenerationOutcome,
+  { state: "succeeded" | "generated_with_audio" | "failed" }
+> {
   return (
     outcome.state === "succeeded" ||
     outcome.state === "generated_with_audio" ||

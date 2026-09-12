@@ -635,7 +635,12 @@ describe("extractComfyOutput + comfyViewUrl — read the result file", () => {
 
   it("reads the output node's media ref", () => {
     const ref = extractComfyOutput(history, "prompt-1", "110");
-    expect(ref).toEqual({ filename: "OUT_00001.mp4", subfolder: "", type: "output" });
+    expect(ref).toEqual({
+      filename: "OUT_00001.mp4",
+      subfolder: "",
+      type: "output",
+      hasNativeAudio: false,
+    });
   });
 
   it("builds a /view url", () => {

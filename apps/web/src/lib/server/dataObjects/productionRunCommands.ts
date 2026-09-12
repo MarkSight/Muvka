@@ -371,7 +371,10 @@ export function controlRun(
 // ---------------------------------------------------------------------------
 
 /** Stop scheduling before TaskCenter cancellation observers can wake recovery. */
-export function cancelProjectProductionRuns(db: MarkArtLandDb | DbTransaction, projectId: string): void {
+export function cancelProjectProductionRuns(
+  db: MarkArtLandDb | DbTransaction,
+  projectId: string,
+): void {
   for (const run of db
     .select()
     .from(productionRuns)
@@ -393,7 +396,10 @@ export function cancelProjectProductionRuns(db: MarkArtLandDb | DbTransaction, p
 }
 
 /** Called only by the authorized project purge transaction. */
-export function purgeProjectProductionRuns(db: MarkArtLandDb | DbTransaction, projectId: string): void {
+export function purgeProjectProductionRuns(
+  db: MarkArtLandDb | DbTransaction,
+  projectId: string,
+): void {
   db.delete(productionBudgetEvents).where(eq(productionBudgetEvents.projectId, projectId)).run();
   db.delete(productionEvents).where(eq(productionEvents.projectId, projectId)).run();
   db.delete(productionOperations).where(eq(productionOperations.projectId, projectId)).run();

@@ -147,7 +147,11 @@ function ownedNovel(db: MarkArtLandDb | DbTransaction, projectId: string, novelI
     .get();
 }
 
-export function createNovel(db: MarkArtLandDb | DbTransaction, context: OperationContext, input: NovelInput) {
+export function createNovel(
+  db: MarkArtLandDb | DbTransaction,
+  context: OperationContext,
+  input: NovelInput,
+) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const row = {

@@ -221,9 +221,7 @@ function PlanHeader(props: {
   // Use creative plan title (视听创作方案) for new-style plans; fall back to
   // production_plan_title for backward compatibility with 导演计划.
   const planKind = "kind" in props.plan ? (props.plan as { kind?: string }).kind : undefined;
-  const planTitle = planKind === "creative_plan"
-    ? t.creativePlanTitle
-    : t.production_plan_title;
+  const planTitle = planKind === "creative_plan" ? t.creativePlanTitle : t.production_plan_title;
   return (
     <section className="panel space-y-2 p-4" aria-label={planTitle}>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -250,10 +248,13 @@ function PlanHeader(props: {
         <p className="text-sm text-amber-300">{t.production_plan_gaps}</p>
       ) : null}
       {/* Show operation kind summary for 视听创作方案 */}
-      {planKind === "creative_plan" && "operationKinds" in props.plan && (props.plan as { operationKinds?: Record<string, number> }).operationKinds ? (
+      {planKind === "creative_plan" &&
+      "operationKinds" in props.plan &&
+      (props.plan as { operationKinds?: Record<string, number> }).operationKinds ? (
         <div className="mt-2 flex flex-wrap gap-1">
           {CREATIVE_PLAN_OPERATION_KINDS.map((opKind) => {
-            const operationKinds = (props.plan as { operationKinds?: Record<string, number> }).operationKinds ?? {};
+            const operationKinds =
+              (props.plan as { operationKinds?: Record<string, number> }).operationKinds ?? {};
             const count = operationKinds[opKind] ?? 0;
             if (count === 0) return null;
             return (

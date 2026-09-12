@@ -80,14 +80,17 @@ export function ProductionWorkspace(props: {
       </div>
 
       {/* 视听创作方案 workflow stages (T-E06-F01-037) */}
-      {"workflowStages" in view && Array.isArray(view.workflowStages) && view.workflowStages.length > 0 ? (
-        <section
-          className="production-stages"
-          aria-label={t.creativePlanStagesTitle}
-        >
+      {"workflowStages" in view &&
+      Array.isArray(view.workflowStages) &&
+      view.workflowStages.length > 0 ? (
+        <section className="production-stages" aria-label={t.creativePlanStagesTitle}>
           <h2>{t.creativePlanStagesTitle}</h2>
           <div className="production-stages-grid">
-            {(view as RunView & { workflowStages: { kind: string; status: string; progress?: string }[] }).workflowStages.map((stage) => (
+            {(
+              view as RunView & {
+                workflowStages: { kind: string; status: string; progress?: string }[];
+              }
+            ).workflowStages.map((stage) => (
               <div
                 key={stage.kind}
                 className={`production-stage-chip ${
@@ -103,7 +106,9 @@ export function ProductionWorkspace(props: {
                 data-stage-status={stage.status}
               >
                 <span className="production-stage-label">
-                  {t[CREATIVE_PLAN_STAGES[stage.kind as CreativePlanOperationKind] as keyof typeof t] ?? stage.kind}
+                  {t[
+                    CREATIVE_PLAN_STAGES[stage.kind as CreativePlanOperationKind] as keyof typeof t
+                  ] ?? stage.kind}
                 </span>
                 {stage.status === "running" ? (
                   <span className="production-stage-progress">{stage.progress ?? ""}</span>

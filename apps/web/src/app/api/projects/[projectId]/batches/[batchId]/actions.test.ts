@@ -71,6 +71,9 @@ describe("promo batch actions", () => {
           }),
         }),
       }),
+      $client: {
+        transaction: (fn: () => void) => ({ immediate: () => fn() }),
+      },
     };
     mocks.serverContext.mockReturnValue({
       db,

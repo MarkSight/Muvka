@@ -465,9 +465,7 @@ export function deleteNativeAVCandidateRows(
   const existing = db
     .select({ id: videoCandidates.id, trackId: videoCandidates.trackId })
     .from(videoCandidates)
-    .where(
-      and(eq(videoCandidates.projectId, projectId), inArray(videoCandidates.id, requested)),
-    )
+    .where(and(eq(videoCandidates.projectId, projectId), inArray(videoCandidates.id, requested)))
     .all();
 
   if (existing.length === 0) return 0;
@@ -491,7 +489,10 @@ export function deleteNativeAVCandidateRows(
       .where(
         and(
           eq(videoCandidates.projectId, projectId),
-          inArray(videoCandidates.id, existing.map((c) => c.id)),
+          inArray(
+            videoCandidates.id,
+            existing.map((c) => c.id),
+          ),
         ),
       )
       .run();

@@ -138,13 +138,7 @@ export type ListOperationAttemptsInput = z.infer<typeof ListOperationAttemptsInp
  * Legacy-only types (tts_generation, video_lipsync, voice_binding) retain
  * their existing kind values but are marked legacyOnly in new graph schemas.
  */
-export const CREATIVE_PLAN_CATEGORIES = [
-  "resource",
-  "operation",
-  "gate",
-  "group",
-  "note",
-] as const;
+export const CREATIVE_PLAN_CATEGORIES = ["resource", "operation", "gate", "group", "note"] as const;
 export type CreativePlanCategory = (typeof CREATIVE_PLAN_CATEGORIES)[number];
 
 /** Operation sub-kinds for "operation" category nodes. */

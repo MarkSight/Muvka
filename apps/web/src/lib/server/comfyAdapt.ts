@@ -162,7 +162,8 @@ export function resolveComfyMaterials(
         if (role === "video_reference") {
           motionVideos.push(value);
           // Check for embedded audio track reference
-          const audioTrackRef = typeof ref.audioTrackRef === "string" ? ref.audioTrackRef : undefined;
+          const audioTrackRef =
+            typeof ref.audioTrackRef === "string" ? ref.audioTrackRef : undefined;
           if (audioTrackRef) audios.push(audioTrackRef);
         }
         break;
@@ -257,7 +258,8 @@ export function prepareComfyInjectValues(
     width: projectDimensions?.width,
     height: projectDimensions?.height,
     // Seed from params
-    seed: typeof invocation.params?.seed === "number" ? (invocation.params.seed as number) : undefined,
+    seed:
+      typeof invocation.params?.seed === "number" ? (invocation.params.seed as number) : undefined,
     // H3 weight dtype from params
     h3WeightDType:
       typeof invocation.params?.h3WeightDType === "string"

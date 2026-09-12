@@ -26,7 +26,15 @@ export type CanvasNodeKind =
   | "group"
   | "note";
 
-export type CanvasCreateNodeKind = "derived" | "storyboard" | "track" | "resource" | "operation" | "gate" | "group" | "note";
+export type CanvasCreateNodeKind =
+  | "derived"
+  | "storyboard"
+  | "track"
+  | "resource"
+  | "operation"
+  | "gate"
+  | "group"
+  | "note";
 
 export interface CanvasPoint {
   x: number;
@@ -84,8 +92,20 @@ export function edgeKindColor(toKind: CanvasNodeKind): string {
 
 export function nodePortCapabilities(kind: CanvasNodeKind) {
   return {
-    input: kind === "derived" || kind === "storyboard" || kind === "track" || kind === "operation" || kind === "gate" || kind === "group",
-    output: kind === "asset" || kind === "derived" || kind === "storyboard" || kind === "resource" || kind === "operation" || kind === "gate",
+    input:
+      kind === "derived" ||
+      kind === "storyboard" ||
+      kind === "track" ||
+      kind === "operation" ||
+      kind === "gate" ||
+      kind === "group",
+    output:
+      kind === "asset" ||
+      kind === "derived" ||
+      kind === "storyboard" ||
+      kind === "resource" ||
+      kind === "operation" ||
+      kind === "gate",
   };
 }
 
@@ -95,7 +115,7 @@ export function compatibleCreateKinds(kind: CanvasNodeKind): CanvasCreateNodeKin
   if (kind === "storyboard") return ["track", "operation"];
   if (kind === "resource") return ["operation"];
   if (kind === "operation") return ["operation", "gate"];
-  if (kind === "gate") return ["operation", "deliver"];
+  if (kind === "gate") return ["operation"];
   if (kind === "group") return ["resource", "operation", "gate", "note"];
   return [];
 }

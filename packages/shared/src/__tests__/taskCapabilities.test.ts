@@ -34,6 +34,7 @@ describe("task capabilities", () => {
       image_flow_generation: "image",
       video_prompt_generation: "video",
       video_generation: "video",
+      native_av_generation: "video",
       video_lipsync: "video",
       video_composite: null,
       delivery_gate_check: null,
@@ -147,5 +148,19 @@ describe("task capabilities", () => {
           "Export is not available in this build yet; use the video tracks workspace until delivery export is wired.",
       },
     });
+  });
+
+  it("keeps native_av_generation closed until the graph scheduler wiring lands (E04)", () => {
+    const capability = taskCapability("native_av_generation");
+    expect(capability.availability).toBe("disabled");
+    expect(capability.creatableEntrypoints).toEqual([]);
+    expect(capability.agentCreatable).toBe(false);
+    expect(capability.noWorker).toBe(true);
+    for (const entrypoint of ["page_route", "agent_tool", "worker_internal"] as const) {
+      expect(assertTaskCreatable({ type: "native_av_generation", entrypoint })).toMatchObject({
+        ok: false,
+        error: { code: "disabled_task_type" },
+      });
+    }
   });
 });

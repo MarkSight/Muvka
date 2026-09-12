@@ -716,17 +716,14 @@ function startWorkflowRunInTransaction(
   // Build a map of node category from the latest revisions
   const nodeCategoryMap = new Map<string, { category: string }>();
   for (const node of nodes) {
-    if (!latest.has(node.operationId)) continue;
-    const latestNode = latest.get(node.operationId)!;
+    const latestNode = latest.get(node.operationId);
+    if (!latestNode) continue;
     if (!nodeCategoryMap.has(node.operationId)) {
       nodeCategoryMap.set(node.operationId, { category: latestNode.category });
     }
   }
 
-  const [executableNodeIds, noteNodeIds] = separateNoteNodes(
-    cmd.nodeIds,
-    nodeCategoryMap,
-  );
+  const [executableNodeIds, noteNodeIds] = separateNoteNodes(cmd.nodeIds, nodeCategoryMap);
 
   // For DAG validation, use executable node IDs only
   if (!detectCycle(executableNodeIds, cmd.edges).valid)
@@ -806,12 +803,7 @@ function startWorkflowRunInTransaction(
 
   // Build and return the full run state (including note nodes)
   const opStates = loadNodeOperationStates(db, runId, cmd.nodeIds);
-  const runState = buildRunState(
-    run,
-    cmd.nodeIds,
-    cmd.edges as OperationEdge[],
-    opStates,
-  );
+  const runState = buildRunState(run, cmd.nodeIds, cmd.edges as OperationEdge[], opStates);
 
   return domainSuccess(runState);
 }
@@ -873,21 +865,26 @@ function advanceNodeRunInTransaction(
   const noteCheck = db
     .select()
     .from(operationNodeRevisions)
-    .where(
-      and(
-        eq(operationNodeRevisions.operationId, cmd.completedNodeId),
-      ),
-    )
+    .where(and(eq(operationNodeRevisions.operationId, cmd.completedNodeId)))
     .get();
   if (noteCheck?.category === "note") {
-    return domainSuccess({
-      runState: buildRunState(run, nodeIds, edges, loadNodeOperationStates(db, cmd.runId, nodeIds)),
-      newlyReadyNodes: [],
-      workflowStatus: computeWorkflowStatus(
-        evaluateDagReadiness(nodeIds, edges, loadNodeOperationStates(db, cmd.runId, nodeIds)),
-        findLeafNodes(nodeIds, edges),
-      ),
-    }, [], { reused: true });
+    return domainSuccess(
+      {
+        runState: buildRunState(
+          run,
+          nodeIds,
+          edges,
+          loadNodeOperationStates(db, cmd.runId, nodeIds),
+        ),
+        newlyReadyNodes: [],
+        workflowStatus: computeWorkflowStatus(
+          evaluateDagReadiness(nodeIds, edges, loadNodeOperationStates(db, cmd.runId, nodeIds)),
+          findLeafNodes(nodeIds, edges),
+        ),
+      },
+      [],
+      { reused: true },
+    );
   }
 
   // Update the production operation state for the completed node
@@ -1201,10 +1198,7 @@ export function isNativeAudioVideoKind(kind: string | null | undefined): boolean
  * validation.
  */
 export function isNativeAudioVideoOperation(operationType: string): boolean {
-  return (
-    operationType === "generate_media" ||
-    operationType === "repair_media"
-  );
+  return operationType === "generate_media" || operationType === "repair_media";
 }
 
 /**

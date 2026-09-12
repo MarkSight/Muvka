@@ -64,6 +64,13 @@
       "when": 1788612573172,
       "tag": "0008_fantastic_toro",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1789193216026,
+      "tag": "0009_big_gladiator",
+      "breakpoints": true
     }
   ]
 }

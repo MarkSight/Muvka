@@ -11,7 +11,10 @@ import {
   ToolRegistry,
   buildAgentToolRegistry,
 } from "@markartland/agent";
-import { type DbTransaction, type MarkArtLandDb, agentSessions,
+import {
+  type DbTransaction,
+  type MarkArtLandDb,
+  agentSessions,
   assets,
   chapterEvents,
   chapters,

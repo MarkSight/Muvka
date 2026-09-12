@@ -1,9 +1,9 @@
 import { stat } from "node:fs/promises";
 import type { CreativePlan, ProductionResult } from "@markartland/shared";
 import { productionError, productionOk } from "@markartland/shared";
+import { probeDeliveryMedia } from "./deliveryMediaProbe";
 import { evaluateMediaTechnicalProbe } from "./productionQualityService";
 import type { GenerationCandidate } from "./productionQualityService";
-import { probeDeliveryMedia } from "./deliveryMediaProbe";
 
 /**
  * H-02 — Audio production service.
@@ -154,9 +154,7 @@ async function hasNativeAudio(candidate: GenerationCandidate): Promise<boolean> 
  * prepareAudio flow), this function also returns sample rate and channel
  * count for quality assessment.
  */
-export async function detectNativeAudio(
-  candidate: GenerationCandidate,
-): Promise<{
+export async function detectNativeAudio(candidate: GenerationCandidate): Promise<{
   hasAudio: boolean;
   audioTrackInfo: { durationMs: number; sampleRate: number | null; channels: number | null } | null;
 }> {
@@ -263,9 +261,7 @@ export async function extractAudioTrack(
  *
  * Returns pass/fail/uncertain with specific reasons.
  */
-export async function assessAudioQuality(
-  candidate: GenerationCandidate,
-): Promise<{
+export async function assessAudioQuality(candidate: GenerationCandidate): Promise<{
   pass: boolean;
   uncertain: boolean;
   reasons: string[];
@@ -339,16 +335,12 @@ export async function assessAudioQuality(
   // Check 2: Duration matches video (allowing 20% tolerance)
   const videoDurationMs = candidate.durationMs ?? durationMs;
   if (durationMs < videoDurationMs * 0.8) {
-    reasons.push(
-      `audio_duration_too_short: audio=${durationMs}ms, video=${videoDurationMs}ms`,
-    );
+    reasons.push(`audio_duration_too_short: audio=${durationMs}ms, video=${videoDurationMs}ms`);
   }
 
   // Check 3: Sample rate >= 22050 Hz
   if (sampleRate !== null && sampleRate < 22050) {
-    reasons.push(
-      `sample_rate_too_low: ${sampleRate}Hz, minimum_22050Hz`,
-    );
+    reasons.push(`sample_rate_too_low: ${sampleRate}Hz, minimum_22050Hz`);
   }
 
   const pass = reasons.length === 0;
@@ -414,7 +406,7 @@ export async function prepareAudio(
   // In native-audio mode, we skip TTS/voice fallback entirely.
   let isNativeAudioWorkflow = false;
   for (const vc of videoCandidates) {
-    if ((vc as Record<string, unknown>).nativeAudio === true) {
+    if (await hasNativeAudio(vc)) {
       isNativeAudioWorkflow = true;
       break;
     }

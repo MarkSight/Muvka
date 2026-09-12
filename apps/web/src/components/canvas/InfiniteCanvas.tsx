@@ -97,6 +97,7 @@ import {
   UNGROUPED_SCENE,
   type WaterfallDensity,
   type WaterfallEdgeInput,
+  type WaterfallItemKind,
   projectWaterfallItems,
 } from "./canvasViewModel";
 import { type CanvasViewPrefs, DEFAULT_VIEW_PREFS, parseViewPrefs } from "./canvasViewPreferences";
@@ -366,8 +367,7 @@ function nodeTaskTarget(node: CanvasNode): { type: string; kind: string; id: str
   }
   if (node.kind === "resource")
     return { type: "material_prepare", kind: "production_material", id: node.refId };
-  if (node.kind === "gate")
-    return { type: "gate_check", kind: "production_gate", id: node.refId };
+  if (node.kind === "gate") return { type: "gate_check", kind: "production_gate", id: node.refId };
   return { type: "video_generation", kind: "video_track", id: node.refId };
 }
 
@@ -883,19 +883,27 @@ export function InfiniteCanvas({
   const waterfallItems = useMemo(
     () =>
       projectWaterfallItems(
-        nodes.map((n) => ({
-          id: n.id,
-          kind: n.kind,
-          baseAssetId: n.baseAssetId,
-          sceneNo: n.sceneNo,
-          order: n.orderIndex,
-          createdAt: n.createdAt,
-          name: n.name,
-          title: n.title,
-          subtitle: n.subtitle,
-          prompt: n.prompt,
-          assetType: n.assetType,
-        })),
+        nodes
+          .filter(
+            (n): n is typeof n & { kind: WaterfallItemKind } =>
+              n.kind === "asset" ||
+              n.kind === "derived" ||
+              n.kind === "storyboard" ||
+              n.kind === "track",
+          )
+          .map((n) => ({
+            id: n.id,
+            kind: n.kind,
+            baseAssetId: n.baseAssetId,
+            sceneNo: n.sceneNo,
+            order: n.orderIndex,
+            createdAt: n.createdAt,
+            name: n.name,
+            title: n.title,
+            subtitle: n.subtitle,
+            prompt: n.prompt,
+            assetType: n.assetType,
+          })),
         ratio,
       ),
     [nodes, ratio],
@@ -905,7 +913,16 @@ export function InfiniteCanvas({
     [edges],
   );
   const waterfallFilter = useMemo(
-    () => ({ scenes: filterScenes, kinds: filterKinds, keyword }),
+    () => ({
+      scenes: filterScenes,
+      kinds: filterKinds
+        ? filterKinds.filter(
+            (k): k is WaterfallItemKind =>
+              k === "asset" || k === "derived" || k === "storyboard" || k === "track",
+          )
+        : null,
+      keyword,
+    }),
     [filterScenes, filterKinds, keyword],
   );
   const waterfallGroups = useMemo(
@@ -2467,7 +2484,9 @@ export function InfiniteCanvas({
                         node.kind === "track"
                           ? t.generateVideo
                           : node.kind === "operation"
-                            ? (node.hasNativeAudio ? t.generateNativeAV : t.generateOperation)
+                            ? node.hasNativeAudio
+                              ? t.generateNativeAV
+                              : t.generateOperation
                             : node.kind === "resource"
                               ? t.prepareMaterial
                               : node.kind === "gate"

@@ -167,8 +167,14 @@ export function ModelPicker({
     // For native audio+video kind, show mode options instead of raw model names.
     if (kind === "native_av") {
       const providerId = selectedProvider?.id ?? "";
-      const isH3 = providerId.includes("hailuo") || providerId.includes("minimax") || providerId.includes("comfy");
-      const isSeedance = providerId.includes("seedance") || providerId.includes("volcengine") || providerId.includes("ark");
+      const isH3 =
+        providerId.includes("hailuo") ||
+        providerId.includes("minimax") ||
+        providerId.includes("comfy");
+      const isSeedance =
+        providerId.includes("seedance") ||
+        providerId.includes("volcengine") ||
+        providerId.includes("ark");
       const modes = isSeedance ? SEEDANCE_MODES : isH3 ? H3_MODES : [];
       return modes.map((mode) => ({
         label: t[mode.labelKey],
@@ -242,7 +248,8 @@ export function ModelPicker({
         {level2.length === 0 && <option value="">—</option>}
         {level2.map((m) => (
           <option key={m.value} value={m.value}>
-            {(m as { hasNativeAudio?: boolean }).hasNativeAudio ? "♫ " : ""}{m.label}
+            {(m as { hasNativeAudio?: boolean }).hasNativeAudio ? "♫ " : ""}
+            {m.label}
           </option>
         ))}
       </select>

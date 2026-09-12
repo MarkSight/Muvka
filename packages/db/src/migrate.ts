@@ -749,6 +749,40 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
         .run(promptStatusHash, promptStatusEntry.when);
     }
   }
+
+  // 2026-09-12: idx 9 catches up schema.ts to the 视听创作方案 (operation-node
+  // graph) tables — operation_edges/operation_node_revisions/production_runs
+  // etc. — plus a handful of derived columns (media_candidates.has_native_audio,
+  // video_candidates/video_tracks remote-job/snapshot refs). A database that
+  // already carries this shape (e.g. a rebuilt fixture whose migration history
+  // was reset) must not have drizzle's migrator re-attempt the CREATE TABLE /
+  // ALTER TABLE ADD COLUMN statements.
+  const operationGraphEntry = journal.entries.find((entry) => entry.idx === 9);
+  const operationGraphSchemaPresent =
+    tableExists(db, "operation_command_receipts") &&
+    tableExists(db, "operation_edges") &&
+    tableExists(db, "operation_node_revisions") &&
+    tableExists(db, "production_budget_events") &&
+    tableExists(db, "production_events") &&
+    tableExists(db, "production_operations") &&
+    tableExists(db, "production_runs") &&
+    tableExists(db, "workflow_definitions") &&
+    columnExists(db, "media_candidates", "has_native_audio") &&
+    columnExists(db, "video_tracks", "remote_job_id");
+  if (operationGraphEntry && operationGraphSchemaPresent) {
+    const operationGraphSqlPath = join(folder, `${operationGraphEntry.tag}.sql`);
+    const operationGraphHash = createHash("sha256")
+      .update(readFileSync(operationGraphSqlPath, "utf8"))
+      .digest("hex");
+    const operationGraphAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(operationGraphHash) as { hash: string } | undefined;
+    if (!operationGraphAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(operationGraphHash, operationGraphEntry.when);
+    }
+  }
 }
 
 /**

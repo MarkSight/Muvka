@@ -1190,15 +1190,29 @@ function EpisodeStoryboardTable({
             aria-label={t.selectAllRows}
           />
         </th>
-<th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.storyboardPanel}</th>
-	        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.storyboardScene}</th>
-	        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.duration}</th>
-	        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.shotSize}</th>
-	        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.cameraMovement}</th>
+        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
+          {t.storyboardPanel}
+        </th>
+        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
+          {t.storyboardScene}
+        </th>
+        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
+          {t.duration}
+        </th>
+        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
+          {t.shotSize}
+        </th>
+        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
+          {t.cameraMovement}
+        </th>
         <th className="px-2 py-2 font-medium">{t.visualPrompt}</th>
         <th className="px-2 py-2 font-medium">{t.dialogue}</th>
-<th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.assets}</th>
-	        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">{t.status}</th>
+        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
+          {t.assets}
+        </th>
+        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
+          {t.status}
+        </th>
         <th className="px-2 py-2 font-medium" />
       </tr>
     </thead>

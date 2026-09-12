@@ -12,6 +12,7 @@ import type {
 import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { sql } from "drizzle-orm";
 import {
+  type AnySQLiteColumn,
   check,
   index,
   integer,
@@ -79,6 +80,140 @@ export const projects = sqliteTable(
     updatedAt: integer("updated_at").notNull(),
   },
   (t) => [index("projects_user_idx").on(t.userId)],
+);
+
+/**
+ * The single ownership boundary for direct creation. A private scope belongs to
+ * one user; a project scope mirrors one real project. The id is not an access
+ * token — server commands still authorize the user/project on every operation.
+ */
+export const creationScopes = sqliteTable(
+  "creation_scopes",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").notNull(),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    projectId: text("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    check("creation_scopes_kind_check", sql`${t.kind} IN ('private','project')`),
+    check(
+      "creation_scopes_owner_check",
+      sql`(${t.kind} = 'private' AND ${t.projectId} IS NULL) OR (${t.kind} = 'project' AND ${t.projectId} IS NOT NULL)`,
+    ),
+    uniqueIndex("creation_scopes_private_user_unique")
+      .on(t.ownerUserId)
+      .where(sql`${t.kind} = 'private'`),
+    uniqueIndex("creation_scopes_project_unique").on(t.projectId).where(sql`${t.kind} = 'project'`),
+    index("creation_scopes_owner_idx").on(t.ownerUserId, t.kind),
+  ],
+);
+
+/** Creation history is intentionally separate from project Agent transcripts. */
+export const creationThreads = sqliteTable(
+  "creation_threads",
+  {
+    id: text("id").primaryKey(),
+    scopeId: text("scope_id")
+      .notNull()
+      .references(() => creationScopes.id, { onDelete: "cascade" }),
+    title: text("title").notNull().default(""),
+    titleSource: text("title_source").notNull().default("auto"),
+    forkedFromThreadId: text("forked_from_thread_id").references(
+      (): AnySQLiteColumn => creationThreads.id,
+      { onDelete: "set null" },
+    ),
+    favorite: integer("favorite", { mode: "boolean" }).notNull().default(false),
+    deletedAt: integer("deleted_at").notNull().default(0),
+    lastSubmittedAt: integer("last_submitted_at").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    check("creation_threads_title_source_check", sql`${t.titleSource} IN ('auto','user')`),
+    index("creation_threads_scope_activity_idx").on(t.scopeId, t.lastSubmittedAt, t.id),
+    index("creation_threads_scope_deleted_idx").on(t.scopeId, t.deletedAt),
+  ],
+);
+
+/** Immutable, user-owned metadata for one Data Root media payload. */
+export const mediaAssetVersions = sqliteTable(
+  "media_asset_versions",
+  {
+    id: text("id").primaryKey(),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    dataRef: text("data_ref").notNull(),
+    sha256: text("sha256").notNull(),
+    byteLength: integer("byte_length").notNull(),
+    mediaKind: text("media_kind").notNull(),
+    mediaType: text("media_type").notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    durationMs: integer("duration_ms"),
+    fps: real("fps"),
+    audioCodec: text("audio_codec"),
+    audioSampleRateHz: integer("audio_sample_rate_hz"),
+    audioChannels: integer("audio_channels"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("media_asset_versions_owner_hash_unique").on(
+      t.ownerUserId,
+      t.sha256,
+      t.byteLength,
+      t.mediaType,
+    ),
+    index("media_asset_versions_owner_created_idx").on(t.ownerUserId, t.createdAt, t.id),
+    index("media_asset_versions_data_ref_idx").on(t.dataRef),
+    check("media_asset_versions_kind_check", sql`${t.mediaKind} IN ('image','video','audio')`),
+    check("media_asset_versions_byte_length_check", sql`${t.byteLength} >= 0`),
+    check(
+      "media_asset_versions_dimensions_check",
+      sql`(${t.width} IS NULL OR ${t.width} > 0) AND (${t.height} IS NULL OR ${t.height} > 0)`,
+    ),
+    check(
+      "media_asset_versions_time_check",
+      sql`(${t.durationMs} IS NULL OR ${t.durationMs} >= 0) AND (${t.fps} IS NULL OR ${t.fps} > 0)`,
+    ),
+    check(
+      "media_asset_versions_audio_check",
+      sql`(${t.audioSampleRateHz} IS NULL OR ${t.audioSampleRateHz} > 0) AND (${t.audioChannels} IS NULL OR ${t.audioChannels} > 0)`,
+    ),
+  ],
+);
+
+/** Visibility/organization is a relation; copying to a project never copies bytes. */
+export const mediaAssetMemberships = sqliteTable(
+  "media_asset_memberships",
+  {
+    id: text("id").primaryKey(),
+    scopeId: text("scope_id")
+      .notNull()
+      .references(() => creationScopes.id, { onDelete: "cascade" }),
+    mediaVersionId: text("media_version_id")
+      .notNull()
+      .references(() => mediaAssetVersions.id, { onDelete: "restrict" }),
+    sourceKind: text("source_kind").notNull(),
+    sourceId: text("source_id").notNull(),
+    state: text("state").notNull().default("active"),
+    createdAt: integer("created_at").notNull(),
+    removedAt: integer("removed_at"),
+  },
+  (t) => [
+    uniqueIndex("media_asset_memberships_scope_version_unique").on(t.scopeId, t.mediaVersionId),
+    index("media_asset_memberships_scope_state_idx").on(t.scopeId, t.state, t.createdAt, t.id),
+    index("media_asset_memberships_version_idx").on(t.mediaVersionId, t.state),
+    check("media_asset_memberships_state_check", sql`${t.state} IN ('active','removed')`),
+    check(
+      "media_asset_memberships_removed_check",
+      sql`(${t.state} = 'active' AND ${t.removedAt} IS NULL) OR (${t.state} = 'removed' AND ${t.removedAt} IS NOT NULL)`,
+    ),
+  ],
 );
 
 export const settings = sqliteTable("settings", {
@@ -1563,7 +1698,7 @@ export const usageRecords = sqliteTable(
 export const comfyApiFiles = sqliteTable("comfy_api_files", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
-  kind: text("kind").notNull(), // image | video
+  kind: text("kind").notNull(), // image | video | audio
   json: text("json").notNull(),
   /** background adaptation lifecycle: adapting | ready | failed */
   status: text("status").notNull().default("ready"),
@@ -1804,6 +1939,8 @@ export const operationNodeRevisions = sqliteTable(
     ports: text("ports", { mode: "json" }).notNull().$type<unknown[]>().default([]),
     /** Max attempts before node is exhausted. */
     maxAttempts: integer("max_attempts").notNull().default(3),
+    /** True for TTS/lipsync nodes kept only for pre-existing graphs (D-…). */
+    legacyOnly: integer("legacy_only", { mode: "boolean" }).notNull().default(false),
     /** When condition for conditional activation (JSON). */
     when: text("when_condition", { mode: "json" })
       .$type<Record<string, unknown> | null>()

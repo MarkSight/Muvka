@@ -57,7 +57,7 @@ describe("project — payload shaping (parity with reference impl)", () => {
         ],
         durationSec: 5,
         resolution: "720p",
-        request: { maxByRole: {}, wantsVoice: true },
+        request: { maxByRole: {}, wantsVoice: true, wantsNativeAudio: false },
       }),
       seedanceMultiImage,
     );
@@ -97,7 +97,7 @@ describe("project — user request is a ceiling", () => {
           { role: "identity_ref", value: "b.png" },
           { role: "identity_ref", value: "c.png" },
         ],
-        request: { maxByRole: { identity_ref: 1 }, wantsVoice: false },
+        request: { maxByRole: { identity_ref: 1 }, wantsVoice: false, wantsNativeAudio: false },
       }),
       seedanceMultiImage, // capacity 4
     );
@@ -165,7 +165,7 @@ describe("evaluateFit — cannot / can / preferred", () => {
     const f = evaluateFit(
       intent({
         material: [{ role: "first_frame", value: "k.png" }],
-        request: { maxByRole: {}, wantsVoice: true },
+        request: { maxByRole: {}, wantsVoice: true, wantsNativeAudio: false },
       }),
       candidate({ input: firstFrameVideo }),
     );

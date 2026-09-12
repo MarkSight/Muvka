@@ -38,6 +38,7 @@ export const OPERATION_KINDS = [
   "image.generate",
   "video.generate",
   "video.generate.native",
+  "audio.generate",
   "audio.reference",
   "tts",
   "lipsync",

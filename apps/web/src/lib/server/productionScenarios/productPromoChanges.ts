@@ -356,7 +356,16 @@ export const productPromoChangesModule: ScenarioProductionModule = {
   ): ProductionResult<{
     groups: Array<{
       groupId: string;
-      mode: "text" | "first" | "last" | "first_last" | "reference" | "edit" | "extend";
+      mode:
+        | "text"
+        | "first"
+        | "last"
+        | "first_last"
+        | "reference"
+        | "edit"
+        | "extend"
+        | "fl2va"
+        | "ref2va";
       requiresTrustedMedia: boolean;
       requiredAnchorIds: string[];
       notes: string[];

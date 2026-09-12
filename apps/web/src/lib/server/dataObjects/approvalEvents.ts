@@ -11,7 +11,7 @@
  * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
  */
 
-import { approvalEvents, type MarkArtLandDb } from "@markartland/db";
+import { type MarkArtLandDb, approvalEvents } from "@markartland/db";
 import { and, desc, eq, gte } from "drizzle-orm";
 import type { DomainResult } from "./contracts";
 import { domainFailure, domainSuccess } from "./contracts";
@@ -97,9 +97,8 @@ export function getNativeOperationApproval(
     .limit(1)
     .all();
 
-  if (events.length === 0) return domainSuccess(null);
-
   const event = events[0];
+  if (!event) return domainSuccess(null);
   return domainSuccess({
     requestId: event.requestId,
     toolName: event.toolName,

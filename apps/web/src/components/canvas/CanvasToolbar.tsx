@@ -3,7 +3,8 @@
 import { useI18n } from "@/lib/i18n/provider";
 import { LayoutGrid, Maximize, Search } from "lucide-react";
 import { useState } from "react";
-import type { CanvasViewMode, WaterfallDensity, WaterfallItemKind } from "./canvasViewModel";
+import type { CanvasNodeKind } from "./canvasGraph";
+import type { CanvasViewMode, WaterfallDensity } from "./canvasViewModel";
 
 /*
  * Toolbar: view switch, scene/type filters, keyword search, density, tidy,
@@ -20,7 +21,7 @@ export interface CanvasSceneOption {
 }
 
 export interface CanvasKindOption {
-  kind: WaterfallItemKind;
+  kind: CanvasNodeKind;
   label: string;
 }
 
@@ -33,8 +34,8 @@ export interface CanvasToolbarProps {
   onScenesChange: (scenes: number[] | null) => void;
   kindOptions: CanvasKindOption[];
   /** null = no kind filter applied */
-  selectedKinds: WaterfallItemKind[] | null;
-  onKindsChange: (kinds: WaterfallItemKind[] | null) => void;
+  selectedKinds: CanvasNodeKind[] | null;
+  onKindsChange: (kinds: CanvasNodeKind[] | null) => void;
   keyword: string;
   onKeywordChange: (keyword: string) => void;
   density: WaterfallDensity;

@@ -206,7 +206,9 @@ function h3ReferenceSections(planSlice: PlanSlice, selected: readonly MaterialRe
   const detailedDescription = [
     `[Shot] ${planSlice.goal}${planSlice.contextNotes ? `\nContext: ${planSlice.contextNotes}` : ""}`,
     subjectIds ? `\nSubject identifiers (S# stable across the plan):\n${subjectIds}` : "",
-    dialogue ? `\nDialogue (preserve verbatim in original language, do not translate):\n${dialogue}` : "",
+    dialogue
+      ? `\nDialogue (preserve verbatim in original language, do not translate):\n${dialogue}`
+      : "",
   ]
     .filter(Boolean)
     .join("");

@@ -25,11 +25,11 @@ import {
   OPERATION_PORT_MEDIA_TYPES,
   type OperationKind,
   type OperationNode,
+  type OperationNodeCategory,
   OperationNodeSchema,
   type OperationPort,
   validateNodeKindCategory,
   validatePortUniqueness,
-  type OperationNodeCategory,
 } from "./operationNode.js";
 
 // ---------------------------------------------------------------------------
