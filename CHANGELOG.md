@@ -5,6 +5,9 @@
 ### Added
 - 系统设置新增官方 `@ai-sdk/minimax@3.0.30` MiniMax M3 文本 provider：复用现有 API 连接、连接测试和静态模型发现，使用官方 Anthropic-compatible endpoint；首页图片/视频生成继续只走现有 ComfyUI workflow，后台已有 `hailuo-minimax` 云视频配置与 adapter 保持不变。
 
+### Fixed
+- 修复生产启动复用旧 `.next` 构建导致系统设置看不到已注册 provider 的问题，构建版本不一致时自动重建（[fixlog](docs/fixlog/2026-09-13-后台构建产物陈旧导致provider不可见.md)）。
+
 ## 2026-09-12
 
 ### Improved

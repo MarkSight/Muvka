@@ -10,6 +10,7 @@ import {
   cleanupStaleInstallArtifacts,
   commitPatchVersionBump,
   dropOwnVersionBumpCommit,
+  hasCurrentRuntimeWebBuild,
   hasRuntimeWebBuild,
   installShellExitCleanup,
   isRegistryNetworkFailure,
@@ -293,6 +294,73 @@ test("reuses an existing production Web build even when sources change", async (
   );
   assert.equal(hasRuntimeWebBuild({ rootDir }), true);
   assert.equal(hasRuntimeWebBuild({ rootDir: join(rootDir, "missing") }), false);
+});
+
+test("regression: Git checkout 中缺少构建新鲜度标记时不复用生产构建（2026-09-13）", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-stale-"));
+  const buildDir = join(rootDir, "apps", "web", ".next");
+  const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
+  await mkdir(buildDir, { recursive: true });
+  await mkdir(runtimeBinDir, { recursive: true });
+  await mkdir(join(rootDir, ".git"), { recursive: true });
+  await writeFile(join(buildDir, "BUILD_ID"), "old-build\n");
+  await writeFile(join(runtimeBinDir, "next"), "#!/usr/bin/env node\n");
+
+  assert.equal(hasRuntimeWebBuild({ rootDir }), true);
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
+});
+
+test("regression: 构建标记与当前 HEAD 匹配且工作区 clean 才复用（2026-09-13）", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-current-"));
+  const buildDir = join(rootDir, "apps", "web", ".next");
+  const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
+  await mkdir(buildDir, { recursive: true });
+  await mkdir(runtimeBinDir, { recursive: true });
+  await writeFile(join(rootDir, "package.json"), '{"name":"runtime-build-test"}\n');
+  await writeFile(join(rootDir, ".gitignore"), ".next/\nnode_modules/\n");
+  await writeFile(join(rootDir, "page.tsx"), "export default function Page() { return null; }\n");
+  await writeFile(join(buildDir, "BUILD_ID"), "current-build\n");
+  await writeFile(join(runtimeBinDir, "next"), "#!/usr/bin/env node\n");
+
+  const init = spawnSync("git", ["init"], { cwd: rootDir, encoding: "utf8" });
+  assert.equal(init.status, 0, init.stderr);
+  for (const args of [
+    ["config", "user.name", "Runtime Build Test"],
+    ["config", "user.email", "runtime-build@example.invalid"],
+    ["add", ".gitignore", "package.json", "page.tsx"],
+    ["commit", "-m", "base"],
+  ]) {
+    const result = spawnSync("git", args, { cwd: rootDir, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: rootDir, encoding: "utf8" });
+  assert.equal(head.status, 0, head.stderr);
+  await writeFile(
+    join(buildDir, "markartland-build.json"),
+    `${JSON.stringify({ version: 1, gitHead: head.stdout.trim(), workingTree: "clean" })}\n`,
+  );
+
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
+  await writeFile(
+    join(rootDir, "page.tsx"),
+    "export default function Page() { return <main />; }\n",
+  );
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
+});
+
+test("regression: 无 Git 的便携构建保留复用能力且拒绝未知 marker 版本（2026-09-13）", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-portable-"));
+  const buildDir = join(rootDir, "apps", "web", ".next");
+  const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
+  await mkdir(buildDir, { recursive: true });
+  await mkdir(runtimeBinDir, { recursive: true });
+  await writeFile(join(buildDir, "BUILD_ID"), "portable-build\n");
+  await writeFile(join(runtimeBinDir, "next"), "#!/usr/bin/env node\n");
+  await writeFile(join(buildDir, "markartland-build.json"), '{"version":1}\n');
+
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
+  await writeFile(join(buildDir, "markartland-build.json"), '{"version":2}\n');
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
 });
 
 test("regression: does not reuse a production build when its Web runtime dependency is missing (20260816)", async () => {

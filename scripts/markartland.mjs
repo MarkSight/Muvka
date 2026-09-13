@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve, win32 } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
@@ -266,6 +266,49 @@ export function hasRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
   return hasRuntimeWebBuildMarker({ rootDir }) && hasRuntimeWebDependency({ rootDir });
 }
 
+export function hasCurrentRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
+  if (!hasRuntimeWebBuild({ rootDir })) return false;
+
+  const metadataPath = join(rootDir, "apps", "web", ".next", "markartland-build.json");
+  if (!existsSync(metadataPath)) return !existsSync(join(rootDir, ".git"));
+
+  let metadata;
+  try {
+    metadata = JSON.parse(readFileSync(metadataPath, "utf8"));
+  } catch {
+    return false;
+  }
+
+  if (metadata?.version !== 1) return false;
+
+  const gitState = currentGitBuildState(rootDir);
+  if (!gitState) return !existsSync(join(rootDir, ".git"));
+
+  return (
+    typeof metadata.gitHead === "string" &&
+    metadata.gitHead === gitState.head &&
+    metadata.workingTree === "clean" &&
+    gitState.workingTree === "clean"
+  );
+}
+
+function currentGitBuildState(rootDir) {
+  const head = gitOutput(rootDir, ["rev-parse", "HEAD"]);
+  const status = gitOutput(rootDir, ["status", "--porcelain", "--untracked-files=all"]);
+  if (head === null || status === null) return null;
+  return { head, workingTree: status ? "dirty" : "clean" };
+}
+
+function gitOutput(cwd, args) {
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (result.error || result.status !== 0) return null;
+  return result.stdout.trim();
+}
+
 function hasRuntimeWebBuildMarker({ rootDir = ROOT_DIR } = {}) {
   return existsSync(join(rootDir, "apps", "web", ".next", "BUILD_ID"));
 }
@@ -282,16 +325,20 @@ export function runtimeWebBuildArgs() {
 }
 
 function ensureRuntimeWebBuild() {
-  if (hasRuntimeWebBuild()) {
+  if (hasCurrentRuntimeWebBuild()) {
     console.log("Reusing the existing production Web build.");
     return;
   }
-  if (hasRuntimeWebBuildMarker()) {
+  if (hasRuntimeWebBuildMarker() && !hasRuntimeWebDependency()) {
     throw new Error(
       "Production Web build exists, but the Web runtime dependency is incomplete. Choose option 1 to repair dependencies.",
     );
   }
-  console.log("Production Web build is missing; building it once before startup.");
+  if (hasRuntimeWebBuildMarker()) {
+    console.log("Production Web build is stale; rebuilding it before startup.");
+  } else {
+    console.log("Production Web build is missing; building it once before startup.");
+  }
   pnpm(runtimeWebBuildArgs());
 }
 
