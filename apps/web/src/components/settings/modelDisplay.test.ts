@@ -13,6 +13,7 @@ describe("settings model display i18n", () => {
     const t = DICTIONARIES.zh;
 
     expect(providerDescription("comfyui", "", t)).toContain("ComfyUI");
+    expect(providerDescription("minimax", "", t)).toContain("MiniMax");
     expect(providerInputLabel("apiKey", "API Key", t)).toBe("API 密钥");
     expect(providerInputPlaceholder("apiKey", "API Key", true, t)).toBe("API 密钥（已设置）");
   });

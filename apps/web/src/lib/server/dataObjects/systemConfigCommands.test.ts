@@ -12,6 +12,7 @@ import {
 } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { describe, expect, it } from "vitest";
+import { hydrateProviderConfig } from "../secrets";
 import {
   MissingRequiredProviderInputs,
   createComfyWorkflowFile,
@@ -32,6 +33,25 @@ function makeDb() {
 }
 
 describe("system config commands", () => {
+  it("saves official MiniMax credentials through the system provider contract", () => {
+    const db = makeDb();
+    const provider = BUILTIN_PROVIDERS.find((row) => row.id === "minimax")!;
+
+    upsertProviderConfig(db, provider, {
+      enabled: true,
+      inputValues: { apiKey: "minimax-system-key" },
+    });
+
+    const row = db
+      .select()
+      .from(providerConfigs)
+      .where(eq(providerConfigs.providerId, provider.id))
+      .get()!;
+    expect(row.enabled).toBe(true);
+    expect(hydrateProviderConfig(row).inputValues).toEqual({ apiKey: "minimax-system-key" });
+    expect(provider.endpoints.baseUrl).toBe("https://api.minimax.io/anthropic/v1");
+  });
+
   it("upserts provider config and preserves binding repair", () => {
     const db = makeDb();
     const provider = BUILTIN_PROVIDERS.find((row) => row.id === "generic-video")!;

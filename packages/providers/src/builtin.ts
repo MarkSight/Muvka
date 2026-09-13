@@ -90,6 +90,36 @@ export const BUILTIN_PROVIDERS = [
     ],
   },
   {
+    // Official MiniMax M-series text API via @ai-sdk/minimax. This is a
+    // separate text provider from the existing Hailuo video adapter below.
+    id: "minimax",
+    version: "1.0",
+    defaultConcurrency: 4,
+    defaultRateLimitPerMin: 0,
+    name: "MiniMax",
+    description: "MiniMax M-series language models through the official API",
+    transport: "minimax",
+    inputs: [apiKeyInput, baseUrlInput("https://api.minimax.io/anthropic/v1")],
+    endpoints: {
+      baseUrl: "https://api.minimax.io/anthropic/v1",
+      submitPath: "",
+      pollPath: "",
+      authHeader: "x-api-key",
+      authPrefix: "",
+    },
+    models: [
+      {
+        kind: "text",
+        name: "MiniMax M3",
+        modelName: "minimax-m3",
+        supportsThinking: true,
+        contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
+        maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
+        supportsPromptCache: false,
+      },
+    ],
+  },
+  {
     id: "deepseek",
     version: "1.0",
     defaultConcurrency: 4,

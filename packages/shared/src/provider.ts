@@ -25,6 +25,7 @@ export const MAX_GENERATED_MEDIA_BYTES = 512 * 1024 * 1024;
 export const TransportKind = z.enum([
   "openai_compatible",
   "anthropic",
+  "minimax",
   "openai_image",
   "generic_async_job",
   "generic_tts",

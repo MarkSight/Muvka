@@ -76,6 +76,33 @@ describe("discoverProviderModels", () => {
     );
   });
 
+  it("uses the official MiniMax static model declaration without probing /models", async () => {
+    const minimax = BUILTIN_PROVIDERS.find((provider) => provider.id === "minimax");
+    if (!minimax) throw new Error("missing minimax provider");
+    let called = false;
+    const models = await discoverProviderModels(
+      minimax,
+      {
+        ...config,
+        providerId: minimax.id,
+      },
+      "text",
+      (async () => {
+        called = true;
+        throw new Error("MiniMax discovery is static");
+      }) as typeof fetch,
+    );
+    expect(called).toBe(false);
+    expect(models).toEqual([
+      {
+        kind: "text",
+        name: "MiniMax M3",
+        modelName: "minimax-m3",
+        source: "static",
+      },
+    ]);
+  });
+
   it("keeps each built-in text model within its declared generation capability", () => {
     const textModels = BUILTIN_PROVIDERS.flatMap((provider) =>
       provider.models

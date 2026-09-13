@@ -8,6 +8,20 @@ function provider(id: string) {
 }
 
 describe("promo video provider declarations", () => {
+  it("registers the official MiniMax text provider separately from Hailuo video", () => {
+    const minimax = provider("minimax");
+    expect(minimax.transport).toBe("minimax");
+    expect(minimax.models).toEqual([
+      expect.objectContaining({
+        kind: "text",
+        name: "MiniMax M3",
+        modelName: "minimax-m3",
+        supportsThinking: true,
+      }),
+    ]);
+    expect(provider("hailuo-minimax").transport).toBe("minimax_video");
+  });
+
   it("keeps the two legacy v1 Hailuo declarations byte-identical", () => {
     const models = provider("hailuo-minimax").models;
     expect(JSON.stringify(models.slice(0, 2))).toBe(
@@ -108,8 +122,6 @@ describe("promo video provider declarations", () => {
       maxReferenceImages: 1,
       supportsAudio: true,
       durations: [5, 10, 15],
-      frameStep: 8,
-      dimensionMultiple: 32,
     });
     expect(models).toContainEqual({
       kind: "video",

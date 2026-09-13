@@ -85,6 +85,7 @@ export async function checkConnection(
       return ping(`${baseUrl}/v1/models`, headers);
     }
     case "anthropic":
+    case "minimax":
       return config.inputValues.apiKey
         ? { ...base, state: "unknown", detail: "key configured" }
         : { ...base, state: "disconnected", detail: "no API key" };

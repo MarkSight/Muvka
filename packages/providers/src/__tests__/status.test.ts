@@ -75,6 +75,25 @@ describe("checkConnection", () => {
     expect(status.detail).toBe("no base URL");
   });
 
+  it("treats official MiniMax as configured without spending a remote request", async () => {
+    const minimax = BUILTIN_PROVIDERS.find((provider) => provider.id === "minimax") as ProviderDef;
+    let called = false;
+    const status = await checkConnection(
+      minimax,
+      config({ providerId: minimax.id, inputValues: { apiKey: "secret" } }),
+      (async () => {
+        called = true;
+        throw new Error("should not probe remote MiniMax");
+      }) as typeof fetch,
+    );
+    expect(status).toMatchObject({
+      providerId: "minimax",
+      state: "unknown",
+      detail: "key configured",
+    });
+    expect(called).toBe(false);
+  });
+
   it("still reports openai_compatible and comfyui via a real ping (regression)", async () => {
     const openaiDef: ProviderDef = {
       id: "test-openai",

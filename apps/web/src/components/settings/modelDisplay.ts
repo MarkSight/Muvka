@@ -3,6 +3,7 @@ import type { Dict } from "../../lib/i18n/dictionaries";
 const PROVIDER_DESCRIPTION_KEYS: Record<string, keyof Dict> = {
   "openai-compatible": "providerDesc_openai_compatible",
   anthropic: "providerDesc_anthropic",
+  minimax: "providerDesc_minimax",
   deepseek: "providerDesc_deepseek",
   kimi: "providerDesc_kimi",
   openrouter: "providerDesc_openrouter",

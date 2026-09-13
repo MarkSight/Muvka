@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.0",
+    "@ai-sdk/minimax": "^3.0.30",
     "@ai-sdk/openai-compatible": "^3.0.0",
     "@markartland/shared": "workspace:*",
     "ai": "^7.0.0",

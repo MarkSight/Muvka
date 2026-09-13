@@ -51,6 +51,47 @@ const providerConfig: ProviderConfig = {
   lastTestOk: null,
 };
 
+const minimaxProviderDef: ProviderDef = {
+  id: "minimax",
+  version: "1.0",
+  name: "MiniMax",
+  description: "",
+  transport: "minimax",
+  defaultConcurrency: 4,
+  defaultRateLimitPerMin: 0,
+  inputs: [],
+  endpoints: {
+    baseUrl: "https://api.minimax.io/anthropic/v1",
+    submitPath: "",
+    pollPath: "",
+    authHeader: "x-api-key",
+    authPrefix: "",
+  },
+  models: [
+    {
+      kind: "text",
+      name: "MiniMax M3",
+      modelName: "minimax-m3",
+      supportsThinking: true,
+      contextWindow: 1000,
+      maxOutputTokens: 100,
+      supportsPromptCache: false,
+    },
+  ],
+};
+
+const minimaxProviderConfig: ProviderConfig = {
+  id: "cfg_minimax",
+  providerId: "minimax",
+  enabled: true,
+  concurrency: null,
+  rateLimitPerMin: null,
+  inputValues: { apiKey: "minimax-secret" },
+  enabledModels: [],
+  lastTestAt: null,
+  lastTestOk: null,
+};
+
 const response = JSON.stringify({
   id: "chatcmpl_test",
   object: "chat.completion",
@@ -187,5 +228,46 @@ describe("openai-compatible vision transport", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("official MiniMax text transport", () => {
+  it("uses the official Anthropic-compatible endpoint and headers", async () => {
+    const captured: { url?: string; headers?: Headers; body?: string } = {};
+    const fetchImpl: typeof fetch = async (url, init) => {
+      captured.url = String(url);
+      captured.headers = new Headers(init?.headers);
+      captured.body = String(init?.body);
+      return Response.json({
+        id: "msg_minimax_test",
+        type: "message",
+        role: "assistant",
+        model: "minimax-m3",
+        content: [{ type: "text", text: "ok" }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      });
+    };
+
+    const result = await generateText({
+      model: resolveTextModel(minimaxProviderDef, minimaxProviderConfig, "minimax-m3", fetchImpl),
+      prompt: "hello",
+      maxOutputTokens: 32,
+    });
+
+    expect(result.text).toBe("ok");
+    expect(captured.url).toBe("https://api.minimax.io/anthropic/v1/messages");
+    expect(captured.headers?.get("x-api-key")).toBe("minimax-secret");
+    expect(captured.headers?.get("anthropic-version")).toBe("2023-06-01");
+    expect(JSON.parse(captured.body ?? "")).toMatchObject({
+      model: "minimax-m3",
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: "hello" }],
+        },
+      ],
+    });
   });
 });

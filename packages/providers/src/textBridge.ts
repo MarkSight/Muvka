@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { createAnthropic } from "@ai-sdk/anthropic";
+import { createMiniMax } from "@ai-sdk/minimax";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import type { LanguageModel } from "ai";
@@ -135,6 +136,14 @@ export function resolveTextModel(
         ...(fetchImpl ? { fetch: fetchImpl } : {}),
       });
       return anthropic(modelName);
+    }
+    case "minimax": {
+      const minimax = createMiniMax({
+        apiKey,
+        ...(baseUrl ? { baseURL: baseUrl } : {}),
+        ...(fetchImpl ? { fetch: fetchImpl } : {}),
+      });
+      return minimax(modelName);
     }
     case "openai_compatible": {
       if (!baseUrl) throw new Error(`Provider ${def.id} requires a base URL`);

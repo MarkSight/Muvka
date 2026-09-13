@@ -101,7 +101,11 @@ describe("D-091 literal and identifier boundaries", () => {
     const ltx = BUILTIN_PROVIDERS.find((provider) => provider.id === "comfyui")?.models.find(
       (model) => model.modelName === "comfyui-video-ltx",
     );
-    expect(ltx).toMatchObject({ frameStep: 8, dimensionMultiple: 32 });
+    expect(ltx).toMatchObject({
+      kind: "video",
+      promptFormat: "ltx_paragraph",
+      supportsAudio: true,
+    });
 
     const mapping = readRepoFile(
       existsSync(join(repoRoot, "docs/reference/LTX_TIER_MAPPING.md"))

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-09-13
+
+### Added
+- 系统设置新增官方 `@ai-sdk/minimax@3.0.30` MiniMax M3 文本 provider：复用现有 API 连接、连接测试和静态模型发现，使用官方 Anthropic-compatible endpoint；首页图片/视频生成继续只走现有 ComfyUI workflow，后台已有 `hailuo-minimax` 云视频配置与 adapter 保持不变。
+
 ## 2026-09-12
 
 ### Improved

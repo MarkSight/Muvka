@@ -64,6 +64,7 @@ describe("i18n dictionaries", () => {
       expect(dict.refreshModels).toBeTruthy();
       expect(dict.videoProgress).toBeTruthy();
       expect(dict.providerDesc_openai_compatible).toBeTruthy();
+      expect(dict.providerDesc_minimax).toBeTruthy();
       expect(dict.inputApiKey).toBeTruthy();
       expect(dict.inputSet).toBeTruthy();
       expect(dict.modelLabel_custom).toBeTruthy();
