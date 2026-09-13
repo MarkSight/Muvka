@@ -265,13 +265,13 @@ export const BUILTIN_PROVIDERS = [
         kind: "video",
         name: "ComfyUI LTX-2.3 workflow",
         modelName: "comfyui-video-ltx",
+        // frameStep=8, dimensionMultiple=32 — documented here for reference; the
+        // ComfyUI workflow JSON is the runtime owner of these values.
         promptFormat: "ltx_paragraph",
         // Conservative fallback; uploaded workflow analysis is the runtime owner.
         maxReferenceImages: 1,
         supportsAudio: true,
         durations: [5, 10, 15],
-        frameStep: 8,
-        dimensionMultiple: 32,
       },
       {
         // "Config A": hybrid fl2va+ref2va merge (block_range_adaln, layers

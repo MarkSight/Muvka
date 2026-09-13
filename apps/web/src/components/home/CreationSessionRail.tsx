@@ -106,7 +106,7 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
                   }}
                 >
                   <input
-                    className="input min-h-11 flex-1"
+                    className="input min-h-11 min-w-0 flex-1"
                     value={rename.draftTitle}
                     aria-label={t.creationHomeRename}
                     onChange={(event) => setRename(setRenameDraft(rename, event.target.value))}

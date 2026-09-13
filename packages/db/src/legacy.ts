@@ -42,6 +42,7 @@ function convertScriptWorkspaces(db: MarkArtLandDb): void {
     .where(eq(scriptWorkspaces.kind, "script"))
     .all();
   for (const row of legacyRows) {
+    db.$client.transaction(() => {
     const timestamp = now();
     if (row.content.trim().length > 0) {
       const existing = db
@@ -75,6 +76,7 @@ function convertScriptWorkspaces(db: MarkArtLandDb): void {
       }
     }
     db.delete(scriptWorkspaces).where(eq(scriptWorkspaces.id, row.id)).run();
+    }).immediate();
   }
 }
 
@@ -85,6 +87,7 @@ function backfillStoryboardEpisodes(db: MarkArtLandDb): void {
     .where(isNull(storyboards.scriptEpisodeId))
     .all();
   for (const row of orphans) {
+    db.$client.transaction(() => {
     const ep = db
       .select({ id: scriptEpisodes.id })
       .from(scriptEpisodes)
@@ -98,6 +101,7 @@ function backfillStoryboardEpisodes(db: MarkArtLandDb): void {
         .where(eq(storyboards.id, row.id))
         .run();
     }
+    }).immediate();
   }
 }
 
@@ -118,6 +122,7 @@ function backfillStoryboardAssets(db: MarkArtLandDb): void {
       .where(eq(storyboardAssets.storyboardId, row.id))
       .all();
     if (linked.length > 0) continue;
+    db.$client.transaction(() => {
     for (const [order, assetId] of row.relatedAssetIds.entries()) {
       db.insert(storyboardAssets)
         .values({
@@ -130,12 +135,14 @@ function backfillStoryboardAssets(db: MarkArtLandDb): void {
         .onConflictDoNothing()
         .run();
     }
+    }).immediate();
   }
 }
 
 function backfillTrackEpisodesAndJoins(db: MarkArtLandDb): void {
   const tracks = db.select().from(videoTracks).all();
   for (const track of tracks) {
+    db.$client.transaction(() => {
     // episode ownership via the legacy single-storyboard link
     if (!track.scriptEpisodeId && track.storyboardId) {
       const sb = db
@@ -216,6 +223,7 @@ function backfillTrackEpisodesAndJoins(db: MarkArtLandDb): void {
           .run();
       }
     }
+    }).immediate();
   }
 }
 
@@ -229,6 +237,7 @@ function backfillScriptEpisodeAssets(db: MarkArtLandDb): void {
     .from(assets)
     .all();
   for (const row of rows) {
+    db.$client.transaction(() => {
     for (const scriptId of row.relatedScriptIds) {
       // Legacy arrays may hold ids that never matched a durable row; only
       // link entries that resolve to a real script episode.
@@ -249,5 +258,6 @@ function backfillScriptEpisodeAssets(db: MarkArtLandDb): void {
         .onConflictDoNothing()
         .run();
     }
+    }).immediate();
   }
 }

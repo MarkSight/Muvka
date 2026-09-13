@@ -10,6 +10,9 @@
 - 新建会话与语言可访问性（浏览器验收修复）：新建按钮改为开始本地空草稿，首个有效提交才创建服务端 thread，避免放弃草稿产生孤儿空会话；删除当前会话会退回空草稿；三语言切换同步 `<html lang>` 为 en/zh-CN/ja，避免读屏器按错误语言朗读
 - 浏览器验收与规格行收口：新增隔离 Data Root 的系统 Chrome + axe 首页 Harness，覆盖四档布局、移动抽屉与焦点、会话刷新恢复、三语言、浅深主题、项目作用域及长提示词；修复深色会话空态对比度，并将能力动态增加的规格 chips 固定为单行横向轨道，44px 提交按钮始终留在行末
 
+### Fixed
+- 启动器优先使用项目声明的 Corepack pnpm，并在生产 Web 构建前编译 workspace 依赖，修复全局 pnpm 或陈旧 dist 导致的启动失败；详见 `docs/fixlog/2026-09-12-启动失败修复.md`。
+
 ### Added
 - 首页响应式壳 CreationHomeShell（T-E06-F01-031）：四档视口布局（≥1440 为 248px 完整会话栏 + minmax(640px,1fr) 中栏；1024–1439 与 768–1023 均为 232px 完整会话栏，右侧检查器保持 360px overlay；<768 无常驻栏、16px 边距、56px 顶栏、历史/资产互斥抽屉）。像素几何归 creationHome.css media query，档位/互斥状态归 viewportModel + sessionRailModel 纯函数，无散落的 window 宽度判断
 - 左侧 creation session rail CreationSessionRail（T-E06-F05-035）：新建/受控搜索/inline 重命名（空或未变不提交 PATCH）/收藏切换/软删二次确认/游标加载更多；项目会话显示 projectId 尾 4 位徽标、私人会话显示锁标（aria 三语言）；全部按钮真实 button、44px 触控、focus-visible 用 accent token、Escape 关抽屉；Rail 纯 props 驱动不 fetch 不读 transcript，Shell 用 react-query 调 /api/creation/threads?limit=30

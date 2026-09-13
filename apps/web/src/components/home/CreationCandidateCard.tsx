@@ -20,6 +20,7 @@
 
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
+import { useMemo } from "react";
 import {
   Archive,
   Copy,
@@ -112,6 +113,11 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
     height: output.height,
   });
 
+  const actionsByKind = useMemo(
+    () => new Map(output.actions.map((a) => [a.kind, a])),
+    [output.actions],
+  );
+
   return (
     <li
       className="creation-candidate-card"
@@ -162,7 +168,7 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
             | ((output: TimelineOutputView, request: TimelineRequestView) => void)
             | undefined;
           if (!callback) return null;
-          const action = output.actions.find((entry) => entry.kind === def.kind);
+          const action = actionsByKind.get(def.kind);
           if (!action) return null;
           const reason = action.disabledReasonKey
             ? translateTimelineKey(t, action.disabledReasonKey)

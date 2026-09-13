@@ -183,22 +183,28 @@ export function resolvePnpmCommand(
   args,
   { platform = process.platform, env = process.env, commandWorks: works = commandWorks } = {},
 ) {
-  for (const candidate of commandCandidates("pnpm", platform, env)) {
-    if (
-      works(candidate.command, [...candidate.argsPrefix, "--version"], { shell: candidate.shell })
-    ) {
-      return [candidate.command, [...candidate.argsPrefix, ...args], { shell: candidate.shell }];
-    }
-  }
+  // The repository declares a package-manager version in package.json. Let
+  // Corepack read that declaration before considering a global pnpm shim;
+  // otherwise a newer global pnpm can recreate node_modules during startup
+  // and leave the Web runtime without its Next executable.
   for (const candidate of commandCandidates("corepack", platform, env)) {
     if (
-      works(candidate.command, [...candidate.argsPrefix, "--version"], { shell: candidate.shell })
+      works(candidate.command, [...candidate.argsPrefix, "pnpm", "--version"], {
+        shell: candidate.shell,
+      })
     ) {
       return [
         candidate.command,
         [...candidate.argsPrefix, "pnpm", ...args],
         { shell: candidate.shell },
       ];
+    }
+  }
+  for (const candidate of commandCandidates("pnpm", platform, env)) {
+    if (
+      works(candidate.command, [...candidate.argsPrefix, "--version"], { shell: candidate.shell })
+    ) {
+      return [candidate.command, [...candidate.argsPrefix, ...args], { shell: candidate.shell }];
     }
   }
   throw new Error("pnpm is required. Install pnpm or enable Corepack.");
@@ -268,6 +274,13 @@ function hasRuntimeWebDependency({ rootDir = ROOT_DIR } = {}) {
   return existsSync(join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin", "next"));
 }
 
+export function runtimeWebBuildArgs() {
+  // Include workspace dependencies so source changes in shared/db/agent/etc.
+  // are compiled before Next consumes their package exports. A Web-only build
+  // can otherwise reuse stale dist declarations and fail during type checking.
+  return ["--filter", "@markartland/web...", "build"];
+}
+
 function ensureRuntimeWebBuild() {
   if (hasRuntimeWebBuild()) {
     console.log("Reusing the existing production Web build.");
@@ -279,7 +292,7 @@ function ensureRuntimeWebBuild() {
     );
   }
   console.log("Production Web build is missing; building it once before startup.");
-  pnpm(["--filter", "@markartland/web", "build"]);
+  pnpm(runtimeWebBuildArgs());
 }
 
 function removeInstallPath(path) {

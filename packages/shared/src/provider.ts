@@ -95,6 +95,7 @@ export const VideoModelDefSchema = z.object({
   supportsMultiKeyframe: z.boolean().default(false),
   durations: z.array(z.number()).default([5]),
   resolutions: z.array(z.string()).default([DEFAULT_RESOLUTION]),
+  aspectRatios: z.array(z.string()).default(["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]),
   supportsNegativePrompt: z.boolean().default(false),
   promptLanguage: z.enum(["auto", "en", "zh"]).default("auto"),
   referenceStrengthSupported: z.boolean().default(false),

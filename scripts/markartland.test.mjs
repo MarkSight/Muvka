@@ -22,6 +22,7 @@ import {
   resolveGhCommand,
   resolvePnpmCommand,
   runMenuAction,
+  runtimeWebBuildArgs,
   sqlitePrebuildCommand,
   stageWorkspaceChanges,
   terminateProcessTree,
@@ -52,7 +53,7 @@ test("uses corepack.cmd on Windows when pnpm is missing", () => {
     env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
     commandWorks: (command, args, options) =>
       command === "C:\\Windows\\System32\\cmd.exe" &&
-      args.join(" ") === "/d /s /c corepack --version" &&
+      args.join(" ") === "/d /s /c corepack pnpm --version" &&
       options.shell === false,
   });
 
@@ -61,6 +62,56 @@ test("uses corepack.cmd on Windows when pnpm is missing", () => {
     ["/d", "/s", "/c", "corepack", "pnpm", "install"],
     { shell: false },
   ]);
+});
+
+// Fixlog: docs/fixlog/2026-09-12-启动失败修复.md
+test("regression: 启动构建优先使用项目固定的 Corepack pnpm（2026-09-12）", () => {
+  const result = resolvePnpmCommand(["--filter", "@markartland/web", "build"], {
+    platform: "win32",
+    env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+    commandWorks: (command, args, options) =>
+      command === "C:\\Windows\\System32\\cmd.exe" &&
+      options.shell === false &&
+      (args.join(" ") === "/d /s /c corepack pnpm --version" ||
+        args.join(" ") === "/d /s /c pnpm --version"),
+  });
+
+  assert.deepEqual(result, [
+    "C:\\Windows\\System32\\cmd.exe",
+    ["/d", "/s", "/c", "corepack", "pnpm", "--filter", "@markartland/web", "build"],
+    { shell: false },
+  ]);
+});
+
+// Fixlog: docs/fixlog/2026-09-12-启动失败修复.md
+test("regression: Corepack pnpm 保留启动构建参数（2026-09-12）", () => {
+  const result = resolvePnpmCommand(["--filter", "@markartland/web", "build"], {
+    platform: "linux",
+    commandWorks: (command, args) => command === "corepack" && args.join(" ") === "pnpm --version",
+  });
+
+  assert.deepEqual(result, [
+    "corepack",
+    ["pnpm", "--filter", "@markartland/web", "build"],
+    { shell: false },
+  ]);
+});
+
+// Fixlog: docs/fixlog/2026-09-12-启动失败修复.md
+test("regression: 启动构建先编译 Web 的 workspace 依赖（2026-09-12）", () => {
+  assert.deepEqual(runtimeWebBuildArgs(), ["--filter", "@markartland/web...", "build"]);
+});
+
+// Fixlog: docs/fixlog/2026-09-12-启动失败修复.md
+test("regression: pnpm 缺失时明确失败（2026-09-12）", () => {
+  assert.throws(
+    () =>
+      resolvePnpmCommand(["build"], {
+        platform: "linux",
+        commandWorks: () => false,
+      }),
+    /pnpm is required.*Corepack/,
+  );
 });
 
 test("keeps direct process execution on macOS and Linux", () => {

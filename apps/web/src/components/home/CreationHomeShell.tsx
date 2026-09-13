@@ -52,6 +52,7 @@ import {
   submitGeneration,
   validateGenerationDraft,
 } from "@/lib/client/creationHomeClient";
+import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import type {
   CreationScopeSelection,
@@ -182,6 +183,7 @@ export function CreationHomeShell({
   const [archivePreview, setArchivePreview] = useState<MediaArchivePreview | null>(null);
   const [archivePending, setArchivePending] = useState(false);
   const [archiveError, setArchiveError] = useState(false);
+  const [operationMessage, setOperationMessage] = useState<string | null>(null);
 
   const me = useQuery({
     queryKey: ["me"],
@@ -193,7 +195,7 @@ export function CreationHomeShell({
   // Same entry contract as the previous `/` page: anonymous visitors land on
   // the login screen instead of staring at permanently failing queries.
   useEffect(() => {
-    if (me.data && !me.data.user) router.push("/login");
+    if (me.data && !me.data.user) { router.push("/login"); }
   }, [me.data, router]);
 
   const threadsQuery = useInfiniteQuery({
@@ -287,12 +289,13 @@ export function CreationHomeShell({
     threadId: activeThreadId,
     projectId: pickerProjectId,
   });
+  const canFetchAssets = !!me.data?.user && assetTab !== null && pickerUrl !== null;
   const assetsQuery = useInfiniteQuery({
     queryKey: ["creationAssets", pickerTab, pickerProjectId, activeThreadId],
     queryFn: ({ pageParam }) => {
-      // The enabled gate below guarantees assetTab is non-null here.
+      if (!assetTab) throw new Error("assetTab should not be null when enabled");
       return listCreationAssets({
-        tab: assetTab as "session" | "private" | "project",
+        tab: assetTab,
         threadId: activeThreadId,
         projectId: pickerProjectId,
         cursor: pageParam || null,
@@ -300,7 +303,7 @@ export function CreationHomeShell({
     },
     initialPageParam: "",
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-    enabled: !!me.data?.user && assetTab !== null && pickerUrl !== null,
+    enabled: canFetchAssets,
   });
 
   const pickerItems = useMemo<AssetPickerItem[]>(
@@ -425,6 +428,7 @@ export function CreationHomeShell({
         json: { title: input.title },
       }),
     onSuccess: invalidateThreads,
+    onError: (err) => setOperationMessage(taskSubmissionErrorMessage(err, t)),
   });
 
   const favoriteThread = useMutation({
@@ -434,6 +438,7 @@ export function CreationHomeShell({
         json: { favorite: input.favorite },
       }),
     onSuccess: invalidateThreads,
+    onError: (err) => setOperationMessage(taskSubmissionErrorMessage(err, t)),
   });
 
   const deleteThread = useMutation({
@@ -441,7 +446,7 @@ export function CreationHomeShell({
       api(`/api/creation/threads/${threadId}`, { method: "DELETE" }),
     onSuccess: (_data, deletedThreadId) => {
       setPendingDeleteId(null);
-      invalidateThreads();
+      void invalidateThreads().catch(() => {});
       if (activeThreadId === deletedThreadId) {
         setActiveThreadId(null);
         setDraftRecipe(initialGenerationRecipe());
@@ -454,6 +459,10 @@ export function CreationHomeShell({
           writeLastOpenedThreadId(window.localStorage, meUserId, null);
         }
       }
+    },
+    onError: (err) => {
+      setPendingDeleteId(null);
+      setOperationMessage(taskSubmissionErrorMessage(err, t));
     },
   });
 
@@ -504,7 +513,7 @@ export function CreationHomeShell({
           }
           return;
         }
-        invalidateThreads();
+        void invalidateThreads().catch(() => {});
         openThread(threadId);
       } catch {
         setSubmitError("failed");
@@ -519,16 +528,20 @@ export function CreationHomeShell({
   // While the draft is illegal (e.g. the very first video draft), the spec bar
   // still renders the real matrix for the draft's modality (D-009) so the
   // user can steer into a legal combination instead of a degenerate fallback.
-  const composerCapability = validateResult
-    ? validateResult.valid
-      ? (validateResult.capabilities[0] ?? null)
-      : // Illegal draft: render the real matrix for the draft's OWN modality
-        // only. Cross-modality fallbacks (a video profile on an image draft)
-        // manufacture a nonsense modality conflict and disable submit.
-        (validateResult.allCapabilities.find(
-          (entry) => entry.modality === validateResult.normalizedRecipe?.modality,
-        ) ?? null)
-    : null;
+  const composerCapability = useMemo(
+    () =>
+      validateResult
+        ? validateResult.valid
+          ? (validateResult.capabilities[0] ?? null)
+          : // Illegal draft: render the real matrix for the draft's OWN modality
+            // only. Cross-modality fallbacks (a video profile on an image draft)
+            // manufacture a nonsense modality conflict and disable submit.
+            (validateResult.allCapabilities.find(
+              (entry) => entry.modality === validateResult.normalizedRecipe?.modality,
+            ) ?? null)
+        : null,
+    [validateResult],
+  );
   const validateConflicts = validateResult && !validateResult.valid ? validateResult.conflicts : [];
 
   // --- Picker/timeline → composer reference wiring (T036/T037) ---------------
@@ -676,7 +689,7 @@ export function CreationHomeShell({
           requests={timelineRequests}
           hasMore={timelineQuery.hasNextPage ?? false}
           loadMorePending={timelineQuery.isFetchingNextPage}
-          onLoadMore={() => void timelineQuery.fetchNextPage()}
+          onLoadMore={() => void timelineQuery.fetchNextPage().catch(() => {})}
           onUseAsReference={handleUseOutputAsReference}
           onArchive={handleArchiveCandidate}
         />
@@ -709,7 +722,7 @@ export function CreationHomeShell({
           loading={assetsQuery.isPending}
           hasMore={assetsQuery.hasNextPage ?? false}
           loadMorePending={assetsQuery.isFetchingNextPage}
-          onLoadMore={() => void assetsQuery.fetchNextPage()}
+          onLoadMore={() => void assetsQuery.fetchNextPage().catch(() => {})}
           threadId={activeThreadId}
           availableProjects={pickerProjects}
           selectedProjectId={pickerProjectId}
@@ -747,6 +760,23 @@ export function CreationHomeShell({
   const inspectorToggleLabel = drawers.assetsOpen
     ? t.creationHomeCloseAssets
     : t.creationHomeOpenAssets;
+
+  if (me.isError) {
+    return (
+      <div className="creation-shell flex items-center justify-center">
+        <div className="text-center">
+          <p className="text-red-400">{t.errNetwork ?? "Failed to load user."}</p>
+          <button
+            type="button"
+            className="mt-3 rounded px-4 py-2 text-sm text-white bg-indigo-600 hover:bg-indigo-500"
+            onClick={() => me.refetch()}
+          >
+            {t.retry ?? "Retry"}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -827,12 +857,17 @@ export function CreationHomeShell({
           deletePending={deleteThread.isPending}
           hasMore={threadsQuery.hasNextPage ?? false}
           loadMorePending={threadsQuery.isFetchingNextPage}
-          onLoadMore={() => void threadsQuery.fetchNextPage()}
+          onLoadMore={() => void threadsQuery.fetchNextPage().catch(() => {})}
         />
       </aside>
 
       {/* Grid row 2, column 2 (>=768): hero + composer / timeline. */}
       <main className="creation-center">
+        {operationMessage && (
+          <div className="mx-4 mt-3 rounded-md border border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+            {operationMessage}
+          </div>
+        )}
         <div className="creation-center-inner">{centralContent}</div>
       </main>
 
