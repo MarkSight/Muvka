@@ -20,12 +20,12 @@
  * 4-tier composer bbox fixture: desktop ≥1440 / laptop ≥1024 / tablet ≥768 / mobile <768.
  */
 
-import { describe, it, expect, vi } from "vitest";
+import { CreationHomeShell } from "@/components/home/CreationHomeShell";
+import { I18nProvider } from "@/lib/i18n/provider";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { I18nProvider } from "@/lib/i18n/provider";
-import { CreationHomeShell } from "@/components/home/CreationHomeShell";
+import { describe, expect, it, vi } from "vitest";
 
 // ---------------------------------------------------------------------------
 // Mock Next.js modules that depend on a running Next.js server.
@@ -68,6 +68,10 @@ function renderShell(tier: "desktop" | "laptop" | "tablet" | "mobile" = "desktop
       </QueryClientProvider>
     </I18nProvider>,
   );
+}
+
+function topbarMarkup(html: string): string {
+  return html.match(/<header class="creation-topbar">[\s\S]*?<\/header>/)?.[0] ?? "";
 }
 
 // ---------------------------------------------------------------------------
@@ -152,7 +156,8 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
 describe("D-002 — left sidebar order", () => {
   it("renders the rail aside element", () => {
     const html = renderShell();
-    expect(html).toContain('class="creation-rail flex flex-col overflow-hidden"');
+    expect(html).toContain('data-testid="app-sidebar"');
+    expect(html).toContain("creation-rail");
   });
 
   it("renders the new-session button inside the rail", () => {
@@ -225,7 +230,7 @@ describe("D-003 — no global controls in desktop right-top [KNOWN-FAILURES]", (
     // loading/pending state of the connections query, renders each provider
     // name followed by "Not configured" (t.notConfigured).
     // After D-003 the status indicator moves to the left sidebar bottom.
-    expect(html).not.toContain("Not configured");
+    expect(topbarMarkup(html)).not.toContain("Not configured");
   });
 
   it("desktop right-top must NOT contain connection status labels [will FAIL until D-003]", () => {
@@ -233,7 +238,7 @@ describe("D-003 — no global controls in desktop right-top [KNOWN-FAILURES]", (
     // The connection status renders model-kind labels (Text / Image / Video /
     // Voice). They currently appear in the topbar and must move to the sidebar.
     // Use the first entry "Text" with its title attribute pattern.
-    expect(html).not.toContain('title="Text: Not configured"');
+    expect(topbarMarkup(html)).not.toContain('title="Text: Not configured"');
   });
 
   it("desktop right-top must NOT contain Projects top-bar link [will FAIL until D-003]", () => {

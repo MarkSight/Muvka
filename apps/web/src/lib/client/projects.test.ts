@@ -59,11 +59,11 @@ describe("projectListHref", () => {
   });
 
   it("returns /projects for search mode without query", () => {
-    expect(projectListHref({ mode: "search" })).toBe("/projects");
+    expect(projectListHref({ mode: "search" })).toBe("/projects?search=1");
   });
 
   it("returns /projects for search mode with empty query", () => {
-    expect(projectListHref({ mode: "search", query: "" })).toBe("/projects");
+    expect(projectListHref({ mode: "search", query: "" })).toBe("/projects?search=1");
   });
 
   it("URL-encodes special characters in search queries", () => {
@@ -79,7 +79,7 @@ describe("projectListHref", () => {
 
   it("does not collapse whitespace-only queries (URLSearchParams encodes space as +)", () => {
     const href = projectListHref({ mode: "search", query: "   " });
-    expect(href).toBe("/projects?q=+++");
+    expect(href).toBe("/projects?search=1");
   });
 
   it("returns /projects?create=1 for create mode", () => {

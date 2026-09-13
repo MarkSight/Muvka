@@ -451,7 +451,9 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
   it("renders aspect and resolution chip selects for image modality", () => {
     const imageRecipe = makeImageRecipe();
     const html = renderToStaticMarkup(
-      <GenerationComposer {...composerProps({ recipe: imageRecipe, capability: IMAGE_PROJECTION })} />,
+      <GenerationComposer
+        {...composerProps({ recipe: imageRecipe, capability: IMAGE_PROJECTION })}
+      />,
     );
     expect(html).toContain('aria-label="Aspect"');
     expect(html).toContain('aria-label="Resolution"');
@@ -466,4 +468,3 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     expect(html).toContain('min="0"');
   });
 });
-

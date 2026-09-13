@@ -1,12 +1,17 @@
 "use client";
 
-import { api } from "@/lib/api";
-import { useI18n } from "@/lib/i18n/provider";
-import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
-import { useCurrentUser } from "@/lib/client/currentUser";
-import { projectSummariesKey, projectTypeDisplayName } from "@/lib/client/projects";
-import { AppSidebar } from "@/components/shell/AppSidebar";
+import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { AccountDock } from "@/components/shell/AccountDock";
+import { AppSidebar } from "@/components/shell/AppSidebar";
+import { api } from "@/lib/api";
+import { useCurrentUser } from "@/lib/client/currentUser";
+import {
+  invalidateProjectSummaries,
+  projectSummariesQueryOptions,
+  projectTypeDisplayName,
+} from "@/lib/client/projects";
+import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
+import { useI18n } from "@/lib/i18n/provider";
 import {
   type ScenarioSummaryDto,
   scenarioDisplayDescription,
@@ -28,8 +33,16 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, Trash2, X } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { type ReactElement, cloneElement, useEffect, useId, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  type ReactElement,
+  cloneElement,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 interface Project {
   id: string;
@@ -106,8 +119,13 @@ function getProjectCreateDefaults(projectType: string): ProjectCreateDefaults {
 function ProjectsPage() {
   const { t } = useI18n();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
-  const [showCreate, setShowCreate] = useState(false);
+  const [showCreate, setShowCreate] = useState(() => searchParams.get("create") === "1");
+  const [projectQuery, setProjectQuery] = useState(
+    () => searchParams.get("q")?.slice(0, 200) ?? "",
+  );
+  const projectSearchRef = useRef<HTMLInputElement>(null);
   const [projectType, setProjectType] = useState(DEFAULT_SCENARIO_ID);
   const [name, setName] = useState("");
   const [intro, setIntro] = useState("");
@@ -140,11 +158,22 @@ function ProjectsPage() {
     if (meData && !meData.user) router.push("/login");
   }, [meData, router]);
 
-  const projects = useQuery({
-    queryKey: projectSummariesKey,
-    queryFn: () => api<{ projects: Project[]; trashedProjects: Project[] }>("/api/projects"),
-    enabled: !!meData?.user,
-  });
+  const projects = useQuery({ ...projectSummariesQueryOptions(), enabled: !!meData?.user });
+
+  useEffect(() => {
+    if (searchParams.get("search") === "1" || searchParams.has("q")) {
+      projectSearchRef.current?.focus();
+    }
+  }, [searchParams]);
+
+  const visibleProjects = useMemo(() => {
+    const query = projectQuery.trim().toLocaleLowerCase();
+    const rows = (projects.data?.projects ?? []) as Project[];
+    if (!query) return rows;
+    return rows.filter((project) =>
+      `${project.name} ${project.intro} ${project.genre}`.toLocaleLowerCase().includes(query),
+    );
+  }, [projectQuery, projects.data?.projects]);
 
   // Admin-configured scenario list. Published+available scenarios are creatable;
   // unpublished objectized templates are visible as locked previews only.
@@ -220,7 +249,7 @@ function ProjectsPage() {
         },
       }),
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void invalidateProjectSummaries(queryClient);
       setShowCreate(false);
       setProjectType(DEFAULT_SCENARIO_ID);
       setName("");
@@ -249,7 +278,7 @@ function ProjectsPage() {
         json: { mediaKinds: input.mediaKinds },
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void invalidateProjectSummaries(queryClient);
       closeDeleteDialog();
     },
     onError: (error) => {
@@ -266,7 +295,7 @@ function ProjectsPage() {
       }),
     onSuccess: (data) => {
       setReleasedBytes(data.releasedBytes);
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void invalidateProjectSummaries(queryClient);
       setDeleteProject(null);
       setDeletePreview(null);
       setSelectedMediaKinds([]);
@@ -282,7 +311,7 @@ function ProjectsPage() {
       api(`/api/projects/${projectId}/restore`, {
         method: "POST",
       }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+    onSuccess: () => invalidateProjectSummaries(queryClient),
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to restore project";
       useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-restore" });
@@ -361,7 +390,7 @@ function ProjectsPage() {
         primaryAction={null}
         search={null}
         navigation={null}
-        status={null}
+        status={<ConnectionStatusLight />}
         account={<AccountDock />}
       />
       <main className="min-w-0 flex-1 overflow-y-auto p-8">
@@ -636,6 +665,19 @@ function ProjectsPage() {
             </div>
           )}
 
+          <label className="block">
+            <span className="sr-only">{t.creationScopeSearchProjects}</span>
+            <input
+              ref={projectSearchRef}
+              type="search"
+              className="input w-full"
+              value={projectQuery}
+              placeholder={t.creationScopeSearchProjects}
+              aria-label={t.creationScopeSearchProjects}
+              onChange={(event) => setProjectQuery(event.target.value.slice(0, 200))}
+            />
+          </label>
+
           {(projects.data?.trashedProjects.length ?? 0) > 0 && (
             <section className="space-y-2">
               <h2 className="text-sm font-medium text-zinc-300">{t.projectTrash}</h2>
@@ -672,7 +714,7 @@ function ProjectsPage() {
           )}
 
           <div className="grid grid-cols-2 gap-4">
-            {projects.data?.projects.map((project) => (
+            {visibleProjects.map((project) => (
               <div key={project.id} className="panel relative p-0 text-left hover:border-accent">
                 <Link
                   href={`/p/${project.id}/${entryStageFor(project.projectType)}`}
@@ -680,8 +722,12 @@ function ProjectsPage() {
                 >
                   <h2 className="font-medium text-white">{project.name}</h2>
                   <p className="mt-1 text-sm text-zinc-400">
-                    {projectTypeDisplayName(project.projectType, t as Record<string, string | undefined>)}
-                    {" · "}{project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
+                    {projectTypeDisplayName(
+                      project.projectType,
+                      t as Record<string, string | undefined>,
+                    )}
+                    {" · "}
+                    {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
                     {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
                   </p>
                 </Link>
@@ -699,7 +745,7 @@ function ProjectsPage() {
                 </button>
               </div>
             ))}
-            {projects.data?.projects.length === 0 && (
+            {visibleProjects.length === 0 && (
               <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>
             )}
           </div>
@@ -807,7 +853,7 @@ function ProjectsPage() {
           </div>
         </div>
       )}
-      </div>
+    </div>
   );
 }
 

@@ -140,9 +140,7 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
         {...timelineProps({
           requests: [
             request({
-              outputs: [
-                output("out_1", { state: "ready", ordinal: 2, mediaVersionId: null }),
-              ],
+              outputs: [output("out_1", { state: "ready", ordinal: 2, mediaVersionId: null })],
             }),
           ],
         })}
@@ -201,9 +199,7 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
-          requests: [
-            request({ outputs: [output("out_1"), output("out_2", { ordinal: 1 })] }),
-          ],
+          requests: [request({ outputs: [output("out_1"), output("out_2", { ordinal: 1 })] })],
         })}
       />,
     );
@@ -258,9 +254,7 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
         {...timelineProps({
           requests: [
             request({
-              outputs: [
-                output("out_1", { state: "ready", mediaVersionId: null }),
-              ],
+              outputs: [output("out_1", { state: "ready", mediaVersionId: null })],
             }),
           ],
         })}
@@ -278,9 +272,7 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
         {...timelineProps({
           requests: [
             request({
-              outputs: [
-                output("out_1", { state: "materializing", mediaVersionId: null }),
-              ],
+              outputs: [output("out_1", { state: "materializing", mediaVersionId: null })],
             }),
           ],
         })}

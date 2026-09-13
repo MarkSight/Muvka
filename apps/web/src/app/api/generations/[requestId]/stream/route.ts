@@ -38,7 +38,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ requestId: stri
   if (!access.ok) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const lastEventIdHeader = req.headers.get("last-event-id");
-  const parsedLastEventId = lastEventIdHeader === null ? 0 : Number(lastEventIdHeader);
+  // Native EventSource sends Last-Event-ID on automatic reconnect. Our bounded
+  // reconnect creates a fresh source, so it carries the same opaque cursor in
+  // the query string; the authenticated route remains the source of truth.
+  const lastEventIdQuery = new URL(req.url).searchParams.get("lastEventId");
+  const parsedLastEventId = Number(lastEventIdHeader ?? lastEventIdQuery ?? 0);
   const resumeAfterSeq =
     Number.isSafeInteger(parsedLastEventId) && parsedLastEventId >= 0 ? parsedLastEventId : 0;
 

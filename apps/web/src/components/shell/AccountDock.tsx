@@ -1,17 +1,16 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
-import { useCurrentUser, clearCurrentUserCache } from "@/lib/client/currentUser";
-import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { AdminPreview } from "@/components/AdminPreview";
 import { SettingsModal } from "@/components/settings/SettingsModal";
-import { useTheme } from "@/lib/theme/provider";
-import { useI18n } from "@/lib/i18n/provider";
+import { clearCurrentUserCache, useCurrentUser } from "@/lib/client/currentUser";
 import { LOCALES } from "@/lib/i18n/dictionaries";
-import { LogOut, Moon, Sun, Settings, User } from "lucide-react";
 import type { Locale } from "@/lib/i18n/dictionaries";
+import { useI18n } from "@/lib/i18n/provider";
+import { useTheme } from "@/lib/theme/provider";
+import { useQueryClient } from "@tanstack/react-query";
+import { LogOut, Moon, Settings, Sun } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 
 export function AccountDock() {
   const router = useRouter();
@@ -51,43 +50,35 @@ export function AccountDock() {
   const handleLogout = async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
-    } catch { /* server unreachable — clear local state anyway */ }
+    } catch {
+      /* server unreachable — clear local state anyway */
+    }
     clearCurrentUserCache(queryClient);
+    // Project, thread and asset keys are intentionally shared between pages;
+    // clearing the whole client prevents one account flashing another user's
+    // cached data after logout/login in the same renderer process.
+    queryClient.clear();
     router.replace("/login");
   };
 
   // Loading state
   if (isLoading) {
     return (
-      <div className="space-y-2">
-        <ConnectionStatusLight />
-        <div className="flex items-center gap-2 px-2 py-1.5">
-          <div className="h-6 w-6 animate-pulse rounded-full bg-zinc-700" />
-          <div className="h-3 w-20 animate-pulse rounded bg-zinc-700" />
-        </div>
+      <div className="flex items-center gap-2 px-2 py-1.5" aria-label={t.accountLoading}>
+        <div className="h-6 w-6 animate-pulse rounded-full bg-zinc-700" />
+        <div className="h-3 w-20 animate-pulse rounded bg-zinc-700" />
       </div>
     );
   }
 
   // Error state
   if (isError || !user) {
-    return (
-      <div className="space-y-2">
-        <ConnectionStatusLight />
-        <div className="px-2 text-xs text-zinc-500">
-          {"Not signed in"}
-        </div>
-      </div>
-    );
+    return <div className="px-2 text-xs text-zinc-500">{t.notSignedIn}</div>;
   }
 
   const initials = user.name?.slice(0, 2) ?? "??";
-  const previewLabel = user.preview ? "preview" : null;
-
   return (
-    <div className="space-y-2">
-      <ConnectionStatusLight />
-
+    <div>
       {/* Account trigger */}
       <div className="relative">
         <button
@@ -97,17 +88,17 @@ export function AccountDock() {
           onClick={() => setMenuOpen(!menuOpen)}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          aria-label="Account"
+          aria-label={t.account}
         >
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-700 text-xs font-medium text-zinc-300">
             {initials}
           </span>
           <span className="flex-1 truncate text-left">{user.name}</span>
           {user.role && user.role !== "user" && (
-            <span className="text-[10px] uppercase text-zinc-500">{user.role}</span>
+            <span className="text-[10px] uppercase text-zinc-400">{user.role}</span>
           )}
           {user.preview && (
-            <span className="text-[10px] uppercase text-amber-400">preview</span>
+            <span className="text-[10px] uppercase text-amber-400">{t.previewMode}</span>
           )}
         </button>
 
@@ -117,14 +108,14 @@ export function AccountDock() {
             ref={menuRef}
             className="popover absolute bottom-full left-0 mb-1 w-56"
             role="menu"
-            aria-label="Account menu"
+            aria-label={t.accountMenu}
           >
             {/* User info header */}
             <div className="border-b border-edge px-3 py-2">
               <p className="text-sm font-medium text-white">{user.name}</p>
               <p className="text-xs text-zinc-500">
-                {user.role === "admin" ? "Admin" : "Member"}
-                {user.preview ? " (preview)" : ""}
+                {user.role === "admin" ? t.admin : t.member}
+                {user.preview ? ` (${t.previewMode})` : ""}
               </p>
             </div>
 
@@ -134,7 +125,10 @@ export function AccountDock() {
               type="button"
               className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800/60 hover:text-white"
               role="menuitem"
-              onClick={() => { setSettingsOpen(true); setMenuOpen(false); }}
+              onClick={() => {
+                setSettingsOpen(true);
+                setMenuOpen(false);
+              }}
             >
               <Settings size={15} aria-hidden="true" />
               {t.settings}
@@ -144,9 +138,16 @@ export function AccountDock() {
               type="button"
               className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800/60 hover:text-white"
               role="menuitem"
-              onClick={() => { toggleTheme(); setMenuOpen(false); }}
+              onClick={() => {
+                toggleTheme();
+                setMenuOpen(false);
+              }}
             >
-              {theme === "dark" ? <Moon size={15} aria-hidden="true" /> : <Sun size={15} aria-hidden="true" />}
+              {theme === "dark" ? (
+                <Moon size={15} aria-hidden="true" />
+              ) : (
+                <Sun size={15} aria-hidden="true" />
+              )}
               {t.theme}
               <span className="ml-auto text-[10px] text-zinc-500">
                 {theme === "dark" ? t.themeDark : t.themeLight}
@@ -163,7 +164,9 @@ export function AccountDock() {
                   aria-label={t.language}
                 >
                   {LOCALES.map((l) => (
-                    <option key={l.value} value={l.value}>{l.label}</option>
+                    <option key={l.value} value={l.value}>
+                      {l.label}
+                    </option>
                   ))}
                 </select>
               </label>

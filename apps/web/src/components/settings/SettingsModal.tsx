@@ -2,9 +2,9 @@
 
 import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
+import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
-import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import {
   DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE,
   PROMO_EXPORT_FILENAME_TEMPLATE_STORAGE_KEY,
@@ -244,7 +244,9 @@ function ProjectSection({ projectId }: { projectId: string }) {
     },
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to save project settings";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-project-save" });
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-project-save" });
     },
   });
 
@@ -514,7 +516,9 @@ function ConnectionsPanel({
     onError: (error, providerId) => {
       setTestResult((prev) => ({ ...prev, [providerId]: "disconnected" }));
       const message = error instanceof Error ? error.message : "Connection test failed";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: `settings-test-${providerId}` });
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: `settings-test-${providerId}` });
     },
   });
 
@@ -814,7 +818,9 @@ function ComfyFilesManager() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to import workflow";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-comfy-add" });
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-comfy-add" });
     },
   });
 
@@ -823,7 +829,9 @@ function ComfyFilesManager() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to remove workflow";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-comfy-remove" });
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-comfy-remove" });
     },
   });
 
@@ -984,7 +992,9 @@ function ServicesSection() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["bindings"] }),
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to save binding";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-binding-save" });
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-binding-save" });
     },
   });
 
@@ -1001,7 +1011,9 @@ function ServicesSection() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["agent-settings"] }),
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to save sub-agent model";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-subagent-save" });
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-subagent-save" });
     },
   });
 
@@ -1109,7 +1121,9 @@ function StorageSection() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["storage"] }),
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to save storage root";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-storage-root" });
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-storage-root" });
     },
   });
 
@@ -1123,7 +1137,9 @@ function StorageSection() {
     },
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to clear storage";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-storage-clear" });
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-storage-clear" });
     },
   });
 

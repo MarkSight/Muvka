@@ -301,7 +301,9 @@ export function timelineStateKey(state: string): string {
  * shell polls the timeline at a fast interval while any of these are open). */
 const ACTIVE_REQUEST_STATES = new Set(["accepted", "queued", "running"]);
 
-export function hasActiveTimelineRequest(rows: readonly Pick<TimelineRequestRow, "state">[]): boolean {
+export function hasActiveTimelineRequest(
+  rows: readonly Pick<TimelineRequestRow, "state">[],
+): boolean {
   return rows.some((row) => ACTIVE_REQUEST_STATES.has(row.state));
 }
 

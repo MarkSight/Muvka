@@ -1,177 +1,208 @@
+// @vitest-environment node
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * T-E04-F03-017 route-level contract tests for the scope-aware upload.
- *
- * The route validates count/MIME/size and returns file metadata without
- * Data Root persistence (future integration). Only the cookie-session guard
- * is stubbed — the route handler runs real validation logic.
- */
+const mocks = vi.hoisted(() => ({
+  currentUserId: vi.fn(),
+  serverContext: vi.fn(),
+  resolveCreationScope: vi.fn(),
+  ensureScopeMembership: vi.fn(),
+  materializeMediaVersion: vi.fn(),
+  requireProject: vi.fn(),
+  discardStoredFile: vi.fn(),
+  storeBytes: vi.fn(),
+}));
 
-const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
+vi.mock("@/lib/server/context", () => ({ serverContext: mocks.serverContext }));
+vi.mock("@/lib/server/dataObjects/creationThreadCommands", () => ({
+  resolveCreationScope: mocks.resolveCreationScope,
+}));
+vi.mock("@/lib/server/dataObjects/mediaVersionCommands", () => ({
+  ensureScopeMembership: mocks.ensureScopeMembership,
+  materializeMediaVersion: mocks.materializeMediaVersion,
+}));
+vi.mock("@/lib/server/guard", () => ({ requireProject: mocks.requireProject }));
+vi.mock("@/lib/server/storage", () => ({
+  discardStoredFile: mocks.discardStoredFile,
+  storeBytes: mocks.storeBytes,
+}));
 
 const { POST } = await import("./route");
+const { matchesDeclaredMediaType } = await import("@/lib/server/mediaSignature");
 
-const UPLOAD_URL = "http://localhost/api/creation/assets/upload";
-
-function toNextRequest(body: BodyInit, headers?: Record<string, string>): Request {
-  return new Request(UPLOAD_URL, {
+function uploadRequest(files: File[], fields: Record<string, string> = {}): Request {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) form.set(key, value);
+  for (const file of files) form.append("files", file);
+  return new Request("http://localhost/api/creation/assets/upload", {
     method: "POST",
-    headers: { ...headers },
-    body,
+    body: form,
   });
 }
 
-function multipartRequest(files: File[]): Request {
-  const form = new FormData();
-  for (const file of files) form.append("files", file);
-  return toNextRequest(form);
+function bytesFile(bytes: number[], name: string, type: string): File {
+  return new File([new Uint8Array(bytes)], name, { type });
 }
+
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const MP4 = [0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d];
+const MP3 = [0x49, 0x44, 0x33, 4, 0, 0];
 
 describe("POST /api/creation/assets/upload", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.currentUserId.mockResolvedValue("usr_1");
+    mocks.serverContext.mockReturnValue({ db: { marker: "db" } });
+    mocks.resolveCreationScope.mockReturnValue({
+      ok: true,
+      value: { id: "scs_private", kind: "private", projectId: null },
+      changes: [],
+    });
+    mocks.requireProject.mockResolvedValue({ id: "prj_1" });
+    mocks.storeBytes.mockReturnValue("data:storage/images/obj.png");
+    mocks.materializeMediaVersion.mockReturnValue({ id: "mdv_1", reused: false });
+    mocks.ensureScopeMembership.mockReturnValue({
+      ok: true,
+      membershipId: "mam_1",
+      reused: false,
+    });
   });
 
-  it("accepts valid image, video and audio files and returns version metadata", async () => {
-    const files = [
-      new File(["png-data"], "photo.png", { type: "image/png" }),
-      new File(["mp4-data"], "clip.mp4", { type: "video/mp4" }),
-      new File(["mp3-data"], "voice.mp3", { type: "audio/mp3" }),
-    ];
-    const response = await POST(multipartRequest(files));
+  it("materializes valid image, video and audio files into the selected scope", async () => {
+    const response = await POST(
+      uploadRequest([
+        bytesFile(PNG, "photo.png", "image/png"),
+        bytesFile(MP4, "clip.mp4", "video/mp4"),
+        bytesFile(MP3, "voice.mp3", "audio/mpeg"),
+      ]),
+    );
+
     expect(response.status).toBe(200);
-
-    const body = (await response.json()) as { versions: unknown[] };
-    expect(body.versions).toHaveLength(3);
-    for (const version of body.versions) {
-      const v = version as { id: string; name: string; size: number; type: string };
-      expect(v).toHaveProperty("id");
-      expect(v).toHaveProperty("name");
-      expect(v).toHaveProperty("size");
-      expect(v).toHaveProperty("type");
-      expect(typeof v.id).toBe("string");
-      expect(v.id).toMatch(/^v_\d+_[a-z0-9]+$/);
-    }
-    // Verify specific metadata
-    const [png, mp4, mp3] = body.versions as Array<{
-      id: string;
-      name: string;
-      size: number;
-      type: string;
-    }>;
-    expect(png.name).toBe("photo.png");
-    expect(png.type).toBe("image/png");
-    expect(mp4.name).toBe("clip.mp4");
-    expect(mp4.type).toBe("video/mp4");
-    expect(mp3.name).toBe("voice.mp3");
-    expect(mp3.type).toBe("audio/mp3");
-  });
-
-  it("rejects an empty file list with 400", async () => {
-    const form = new FormData();
-    const response = await POST(toNextRequest(form));
-    expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toBe("invalid_file_count");
-  });
-
-  it("rejects more than 10 files with 400", async () => {
-    const files = Array.from(
-      { length: 11 },
-      (_, i) => new File([String(i)], `f${i}.png`, { type: "image/png" }),
-    );
-    const response = await POST(multipartRequest(files));
-    expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toBe("too_many_files");
-  });
-
-  it("rejects unsupported MIME types with a per-file error", async () => {
-    const files = [
-      new File(["ok"], "good.png", { type: "image/png" }),
-      new File(["bad"], "doc.pdf", { type: "application/pdf" }),
-      new File(["bad2"], "text.txt", { type: "text/plain" }),
-    ];
-    const response = await POST(multipartRequest(files));
-    expect(response.status).toBe(200);
-
-    const body = (await response.json()) as { versions: Array<{ error?: string; name: string }> };
-    expect(body.versions).toHaveLength(3);
-
-    const good = body.versions[0]!;
-    expect(good).not.toHaveProperty("error");
-    expect(good).toHaveProperty("id");
-
-    const pdf = body.versions[1]!;
-    expect(pdf.error).toBe("unsupported_mime");
-    expect(pdf.name).toBe("doc.pdf");
-
-    const txt = body.versions[2]!;
-    expect(txt.error).toBe("unsupported_mime");
-    expect(txt.name).toBe("text.txt");
-  });
-
-  it("rejects oversized files with a per-file error", async () => {
-    // Video > 500MB
-    const bigVideo = new File(
-      [new Uint8Array(501 * 1024 * 1024 + 1)],
-      "huge.mp4",
-      { type: "video/mp4" },
-    );
-    // Image > 50MB
-    const bigImage = new File(
-      [new Uint8Array(51 * 1024 * 1024 + 1)],
-      "huge.png",
-      { type: "image/png" },
-    );
-    // Audio > 50MB
-    const bigAudio = new File(
-      [new Uint8Array(51 * 1024 * 1024 + 1)],
-      "huge.mp3",
-      { type: "audio/mp3" },
-    );
-
-    const response = await POST(multipartRequest([bigVideo, bigImage, bigAudio]));
-    expect(response.status).toBe(200);
-
-    const body = (await response.json()) as { versions: Array<{ error?: string; name: string }> };
-    expect(body.versions).toHaveLength(3);
-
-    for (const version of body.versions) {
-      expect(version.error).toBe("file_too_large");
-    }
-    expect(body.versions[0]!.name).toBe("huge.mp4");
-    expect(body.versions[1]!.name).toBe("huge.png");
-    expect(body.versions[2]!.name).toBe("huge.mp3");
-  });
-
-  it("rejects a valid file within size limits", async () => {
-    // Small video (1MB) — within 500MB limit
-    const smallVideo = new File(
-      [new Uint8Array(1024 * 1024)],
-      "small.mp4",
-      { type: "video/mp4" },
-    );
-    const response = await POST(multipartRequest([smallVideo]));
-    expect(response.status).toBe(200);
-
     const body = (await response.json()) as {
-      versions: Array<{ id?: string; error?: string; name: string }>;
+      versions: Array<{ id?: string; mediaKind?: string }>;
     };
-    expect(body.versions).toHaveLength(1);
-    expect(body.versions[0]!).toHaveProperty("id");
-    expect(body.versions[0]!).not.toHaveProperty("error");
+    expect(body.versions).toHaveLength(3);
+    expect(body.versions.map((item) => item.mediaKind)).toEqual(["image", "video", "audio"]);
+    expect(mocks.materializeMediaVersion).toHaveBeenCalledTimes(3);
+    expect(mocks.ensureScopeMembership).toHaveBeenCalledTimes(3);
   });
 
-  it("returns 401 without a session", async () => {
+  it("resolves project scope only after the shared project guard succeeds", async () => {
+    const response = await POST(
+      uploadRequest([bytesFile(PNG, "photo.png", "image/png")], {
+        scopeKind: "project",
+        projectId: "prj_1",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.requireProject).toHaveBeenCalledWith("prj_1");
+    expect(mocks.resolveCreationScope).toHaveBeenCalledWith(expect.anything(), "usr_1", {
+      kind: "project",
+      projectId: "prj_1",
+    });
+
+    mocks.requireProject.mockResolvedValue(null);
+    expect(
+      (
+        await POST(
+          uploadRequest([bytesFile(PNG, "photo.png", "image/png")], {
+            scopeKind: "project",
+            projectId: "prj_1",
+          }),
+        )
+      ).status,
+    ).toBe(404);
+  });
+
+  it("rejects empty, excessive and malformed scope input", async () => {
+    expect(await (await POST(uploadRequest([]))).json()).toEqual({ error: "invalid_file_count" });
+
+    expect(
+      await (
+        await POST(
+          uploadRequest(
+            Array.from({ length: 11 }, (_, index) => bytesFile(PNG, `${index}.png`, "image/png")),
+          ),
+        )
+      ).json(),
+    ).toEqual({ error: "too_many_files" });
+
+    expect(
+      await (
+        await POST(
+          uploadRequest([bytesFile(PNG, "photo.png", "image/png")], { scopeKind: "project" }),
+        )
+      ).json(),
+    ).toEqual({ error: "invalid_scope" });
+  });
+
+  it("returns per-file failures for MIME, signature, size and filename", async () => {
+    const oversized = bytesFile(MP4, "huge.mp4", "video/mp4");
+    Object.defineProperty(oversized, "size", { value: 500 * 1024 * 1024 + 1 });
+
+    const form = new FormData();
+    form.append("files", bytesFile([1, 2, 3], "doc.pdf", "application/pdf"));
+    form.append("files", bytesFile([1, 2, 3], "fake.png", "image/png"));
+    form.append("files", oversized);
+    form.append("files", bytesFile(PNG, "../escape.png", "image/png"));
+
+    // Use a bare request with mocked formData to preserve the file.size override
+    // (native Request.formData() would recompute size from serialized bytes)
+    const request = new Request("http://localhost/api/creation/assets/upload", {
+      method: "POST",
+    });
+    vi.spyOn(request, "formData").mockResolvedValue(form);
+
+    const response = await POST(request);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { versions: Array<{ error: string }> };
+    expect(body.versions.map((item) => item.error)).toEqual([
+      "unsupported_mime",
+      "spoofed_mime",
+      "file_too_large",
+      "invalid_filename",
+    ]);
+    expect(mocks.storeBytes).not.toHaveBeenCalled();
+  });
+
+  it("deduplicates immutable versions and discards the redundant staged object", async () => {
+    mocks.materializeMediaVersion.mockReturnValue({ id: "mdv_existing", reused: true });
+
+    const body = (await (
+      await POST(uploadRequest([bytesFile(PNG, "photo.png", "image/png")]))
+    ).json()) as { versions: Array<{ id: string; reused: boolean }> };
+    expect(body.versions[0]).toMatchObject({ id: "mdv_existing", reused: true });
+    expect(mocks.discardStoredFile).toHaveBeenCalledWith("data:storage/images/obj.png");
+  });
+
+  it("cleans staged bytes when materialization fails", async () => {
+    mocks.materializeMediaVersion.mockImplementation(() => {
+      throw new Error("db failed");
+    });
+
+    const body = (await (
+      await POST(uploadRequest([bytesFile(PNG, "photo.png", "image/png")]))
+    ).json()) as { versions: Array<{ error: string }> };
+    expect(body.versions[0]).toEqual({ error: "storage_error", name: "photo.png" });
+    expect(mocks.discardStoredFile).toHaveBeenCalled();
+  });
+
+  it("checks authentication before parsing the body", async () => {
     mocks.currentUserId.mockResolvedValue(null);
-    const files = [new File(["data"], "test.png", { type: "image/png" })];
-    const response = await POST(multipartRequest(files));
+    const response = await POST(
+      new Request("http://localhost/api/creation/assets/upload", { method: "POST" }),
+    );
     expect(response.status).toBe(401);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toBe("unauthorized");
+  });
+});
+
+describe("matchesDeclaredMediaType", () => {
+  it("accepts representative signatures and rejects a spoofed declaration", () => {
+    expect(matchesDeclaredMediaType(new Uint8Array(PNG), "image/png")).toBe(true);
+    expect(matchesDeclaredMediaType(new Uint8Array(MP4), "video/mp4")).toBe(true);
+    expect(matchesDeclaredMediaType(new Uint8Array(MP3), "audio/mpeg")).toBe(true);
+    expect(matchesDeclaredMediaType(new Uint8Array([1, 2, 3]), "image/png")).toBe(false);
   });
 });

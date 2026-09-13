@@ -1,4 +1,4 @@
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { type MarkArtLandDb, createDb, runMigrations, users } from "@markartland/db";
 import { describe, expect, it, vi } from "vitest";
 
@@ -22,9 +22,7 @@ vi.mock("@/lib/server/context", () => ({
 import { GET } from "./route";
 
 // stream → [requestId] → generations → api → app → src → web → apps → 根：8 层。
-const DRIZZLE_DIR = fileURLToPath(
-  new URL("../../../../../../../../packages/db/drizzle", import.meta.url),
-);
+const DRIZZLE_DIR = resolve(process.cwd(), "../../packages/db/drizzle");
 
 const T0 = 1_700_000_000_000;
 
@@ -85,7 +83,7 @@ describe("creation generation stream API (T029)", () => {
     db.$client.close();
   });
 
-  it("resumes strictly after Last-Event-ID without replaying acknowledged events", async () => {
+  it("resumes strictly after the query cursor without replaying acknowledged events", async () => {
     const db = createDb(":memory:");
     runMigrations(db, DRIZZLE_DIR);
     db.insert(users).values({ id: "usr_1", name: "Alice", passwordHash: "h", createdAt: T0 }).run();
@@ -106,9 +104,7 @@ describe("creation generation stream API (T029)", () => {
     hoisted.holder.user = Promise.resolve("usr_1");
 
     const response = await GET(
-      new Request("http://localhost/api/generations/gr1/stream", {
-        headers: { "last-event-id": "2" },
-      }),
+      new Request("http://localhost/api/generations/gr1/stream?lastEventId=2"),
       { params: Promise.resolve({ requestId: "gr1" }) },
     );
     const body = await readSse(response);

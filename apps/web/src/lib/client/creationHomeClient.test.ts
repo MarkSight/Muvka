@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { requestJson } from "@/lib/api";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   commitMediaArchive,
   createCreationThread,
@@ -41,7 +41,7 @@ describe("validateGenerationDraft", () => {
     mockRequestJson.mockResolvedValue({ ok: true, data });
 
     const result = await validateGenerationDraft({
-      scope: { kind: "session", sessionId: "sess_1" },
+      scope: { kind: "private" },
       recipe: { modality: "video" } as never,
     });
 
@@ -60,7 +60,7 @@ describe("validateGenerationDraft", () => {
 
     await expect(
       validateGenerationDraft({
-        scope: { kind: "session", sessionId: "sess_1" },
+        scope: { kind: "private" },
         recipe: { modality: "video" } as never,
       }),
     ).rejects.toThrow("validate_failed_422");
@@ -205,10 +205,7 @@ describe("createCreationThread", () => {
       data: { thread: { id: "thr_42" } },
     });
 
-    const result = await createCreationThread({
-      kind: "session",
-      sessionId: "sess_1",
-    });
+    const result = await createCreationThread({ kind: "private" });
     expect(result).toEqual({ id: "thr_42" });
   });
 
@@ -218,9 +215,9 @@ describe("createCreationThread", () => {
       failure: { status: 500, body: null },
     });
 
-    await expect(
-      createCreationThread({ kind: "session", sessionId: "sess_1" }),
-    ).rejects.toThrow("create_thread_failed_500");
+    await expect(createCreationThread({ kind: "private" })).rejects.toThrow(
+      "create_thread_failed_500",
+    );
   });
 });
 
@@ -240,15 +237,9 @@ describe("listCreationAssets", () => {
     });
 
     expect(result).toBe(page);
-    expect(mockRequestJson).toHaveBeenCalledWith(
-      expect.stringContaining("/api/creation/assets?"),
-    );
-    expect(mockRequestJson).toHaveBeenCalledWith(
-      expect.stringContaining("tab=session"),
-    );
-    expect(mockRequestJson).toHaveBeenCalledWith(
-      expect.stringContaining("threadId=thr_1"),
-    );
+    expect(mockRequestJson).toHaveBeenCalledWith(expect.stringContaining("/api/creation/assets?"));
+    expect(mockRequestJson).toHaveBeenCalledWith(expect.stringContaining("tab=session"));
+    expect(mockRequestJson).toHaveBeenCalledWith(expect.stringContaining("threadId=thr_1"));
   });
 
   it("throws on failure", async () => {
@@ -257,9 +248,7 @@ describe("listCreationAssets", () => {
       failure: { status: 404, body: null },
     });
 
-    await expect(
-      listCreationAssets({ tab: "session" }),
-    ).rejects.toThrow("assets_failed_404");
+    await expect(listCreationAssets({ tab: "session" })).rejects.toThrow("assets_failed_404");
   });
 });
 
@@ -287,7 +276,7 @@ describe("fetchCreationTimelineRequests", () => {
 
     await fetchCreationTimelineRequests("thr_1", "cursor_abc", 10);
 
-    const calledUrl = mockRequestJson.mock.calls[0][0] as string;
+    const calledUrl = mockRequestJson.mock.calls[0]![0] as string;
     expect(calledUrl).toContain("cursor=cursor_abc");
     expect(calledUrl).toContain("limit=10");
     expect(calledUrl).toContain("requests=1");
@@ -299,9 +288,7 @@ describe("fetchCreationTimelineRequests", () => {
       failure: { status: 404, body: null },
     });
 
-    await expect(
-      fetchCreationTimelineRequests("thr_1"),
-    ).rejects.toThrow("timeline_failed_404");
+    await expect(fetchCreationTimelineRequests("thr_1")).rejects.toThrow("timeline_failed_404");
   });
 });
 
@@ -335,9 +322,7 @@ describe("previewMediaArchive", () => {
       data: {},
     });
 
-    await expect(
-      previewMediaArchive("mv_1", "pj_1"),
-    ).rejects.toThrow("archive_preview_failed_200");
+    await expect(previewMediaArchive("mv_1", "pj_1")).rejects.toThrow("archive_preview_failed_200");
   });
 
   it("throws on HTTP failure", async () => {
@@ -346,9 +331,7 @@ describe("previewMediaArchive", () => {
       failure: { status: 404, body: null },
     });
 
-    await expect(
-      previewMediaArchive("mv_1", "pj_1"),
-    ).rejects.toThrow("archive_preview_failed_404");
+    await expect(previewMediaArchive("mv_1", "pj_1")).rejects.toThrow("archive_preview_failed_404");
   });
 });
 
@@ -381,9 +364,7 @@ describe("commitMediaArchive", () => {
       data: {},
     });
 
-    await expect(
-      commitMediaArchive("mv_1", "pj_1"),
-    ).rejects.toThrow("archive_commit_failed_200");
+    await expect(commitMediaArchive("mv_1", "pj_1")).rejects.toThrow("archive_commit_failed_200");
   });
 
   it("throws on HTTP failure", async () => {
@@ -392,8 +373,6 @@ describe("commitMediaArchive", () => {
       failure: { status: 409, body: null },
     });
 
-    await expect(
-      commitMediaArchive("mv_1", "pj_1"),
-    ).rejects.toThrow("archive_commit_failed_409");
+    await expect(commitMediaArchive("mv_1", "pj_1")).rejects.toThrow("archive_commit_failed_409");
   });
 });

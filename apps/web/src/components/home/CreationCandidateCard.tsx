@@ -21,7 +21,6 @@
 
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
-import { useCallback, useMemo, useRef } from "react";
 import {
   Archive,
   Copy,
@@ -33,6 +32,7 @@ import {
   Scissors,
   Sparkles,
 } from "lucide-react";
+import { useCallback, useMemo, useRef } from "react";
 import type {
   TimelineActionKind,
   TimelineOutputView,
@@ -114,8 +114,7 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
   const { t } = useI18n();
   const { output, request } = props;
   const ready = output.state === "ready";
-  const hasVersion =
-    typeof output.mediaVersionId === "string" && output.mediaVersionId !== "";
+  const hasVersion = typeof output.mediaVersionId === "string" && output.mediaVersionId !== "";
   const canShowMedia = ready && hasVersion;
   const failed =
     output.state === "failed" || output.state === "quarantined" || output.state === "deleted";
@@ -151,7 +150,7 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
     }
   }, []);
 
-  const mediaUrl = canShowMedia ? mediaVersionUrl(output.mediaVersionId!) : null;
+  const mediaUrl = canShowMedia ? mediaVersionUrl(output.mediaVersionId as string) : null;
 
   return (
     <li
@@ -191,7 +190,6 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
             />
           )}
           {mediaKind === "video" && mediaUrl && (
-            // biome-ignore lint/a11y/useMediaCaption: generated video has no captions
             <video
               ref={videoRef}
               src={mediaUrl}

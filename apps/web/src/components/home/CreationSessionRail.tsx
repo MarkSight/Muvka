@@ -47,6 +47,53 @@ export interface CreationSessionRailProps {
   hasMore: boolean;
   loadMorePending: boolean;
   onLoadMore: () => void;
+  /** Shared AppSidebar supplies these fixed slots when true. */
+  hideHeader?: boolean;
+}
+
+export function CreationSessionPrimaryAction(props: {
+  onNewThread: () => void;
+  pending: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      className="btn-ghost min-h-11 w-full justify-start gap-2 px-3"
+      onClick={props.onNewThread}
+      disabled={props.pending}
+      aria-label={t.creationHomeNewSession}
+      title={t.creationHomeNewSession}
+    >
+      <Plus size={16} aria-hidden="true" />
+      <span className="truncate" data-rail-collapsible>
+        {t.creationHomeNewSession}
+      </span>
+    </button>
+  );
+}
+
+export function CreationSessionSearch(props: {
+  query: string;
+  onQueryChange: (query: string) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="flex min-h-11 items-center gap-1.5 rounded-md border border-edge bg-surface px-2.5 focus-within:border-accent"
+      data-rail-collapsible
+    >
+      <Search size={14} aria-hidden="true" className="shrink-0 text-zinc-500" />
+      <input
+        type="search"
+        className="w-full min-w-0 bg-transparent text-sm text-zinc-200 outline-none placeholder:text-zinc-500"
+        value={props.query}
+        placeholder={t.creationHomeSearchPlaceholder}
+        aria-label={t.creationHomeSearchPlaceholder}
+        onChange={(event) => props.onQueryChange(event.target.value)}
+      />
+    </div>
+  );
 }
 
 export function CreationSessionRail(props: CreationSessionRailProps) {
@@ -61,35 +108,15 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-col gap-2 p-2.5">
-        <button
-          type="button"
-          className="btn-ghost min-h-11 w-full justify-start gap-2 px-3"
-          onClick={props.onNewThread}
-          disabled={props.newThreadPending}
-          aria-label={t.creationHomeNewSession}
-          title={t.creationHomeNewSession}
-        >
-          <Plus size={16} aria-hidden="true" />
-          <span className="truncate" data-rail-collapsible>
-            {t.creationHomeNewSession}
-          </span>
-        </button>
-        <div
-          className="flex min-h-11 items-center gap-1.5 rounded-md border border-edge bg-surface px-2.5 focus-within:border-accent"
-          data-rail-collapsible
-        >
-          <Search size={14} aria-hidden="true" className="shrink-0 text-zinc-500" />
-          <input
-            type="search"
-            className="w-full min-w-0 bg-transparent text-sm text-zinc-200 outline-none placeholder:text-zinc-500"
-            value={props.query}
-            placeholder={t.creationHomeSearchPlaceholder}
-            aria-label={t.creationHomeSearchPlaceholder}
-            onChange={(event) => props.onQueryChange(event.target.value)}
+      {!props.hideHeader && (
+        <div className="flex flex-col gap-2 p-2.5">
+          <CreationSessionPrimaryAction
+            onNewThread={props.onNewThread}
+            pending={props.newThreadPending}
           />
+          <CreationSessionSearch query={props.query} onQueryChange={props.onQueryChange} />
         </div>
-      </div>
+      )}
 
       <ul className="flex min-h-0 flex-1 list-none flex-col gap-0.5 overflow-y-auto p-2 pt-0">
         {props.items.map((item) => {

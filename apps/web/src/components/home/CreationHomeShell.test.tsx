@@ -75,7 +75,7 @@ describe("CreationHomeShell (desktop default render)", () => {
     // 20260912 grid regression: the workspace must never land in the rail's
     // column — the rail precedes the center in document order.
     const html = renderShell();
-    expect(html.indexOf('class="creation-rail flex flex-col overflow-hidden"')).toBeLessThan(
+    expect(html.indexOf('data-testid="app-sidebar"')).toBeLessThan(
       html.indexOf('class="creation-center"'),
     );
   });

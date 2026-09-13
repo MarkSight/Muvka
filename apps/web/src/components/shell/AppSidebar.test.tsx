@@ -10,8 +10,8 @@
  * - className override
  */
 
-import { describe, it, expect, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { AppSidebar } from "./AppSidebar";
 
@@ -27,7 +27,11 @@ describe("AppSidebar", () => {
         brand="Brand"
         primaryAction="New Session"
         search={<input type="search" placeholder="Search..." />}
-        navigation={<ul><li>Item 1</li></ul>}
+        navigation={
+          <ul>
+            <li>Item 1</li>
+          </ul>
+        }
         status="Connected"
         account="User"
         {...overrides}
@@ -43,9 +47,7 @@ describe("AppSidebar", () => {
     renderSidebar();
 
     const aside = screen.getByTestId("app-sidebar");
-    const testIds = Array.from(aside.children).map(
-      (el) => el.getAttribute("data-testid"),
-    );
+    const testIds = Array.from(aside.children).map((el) => el.getAttribute("data-testid"));
 
     expect(testIds).toEqual([
       "sidebar-brand",
@@ -157,17 +159,25 @@ describe("AppSidebar", () => {
     expect(aside.className).toContain("custom-sidebar-test");
   });
 
+  it("supports container sizing and accessibility state for embedded shells", () => {
+    renderSidebar({
+      layout: "container",
+      ariaLabel: "Creation sessions",
+      ariaHidden: true,
+      inert: true,
+    });
+    const aside = screen.getByTestId("app-sidebar");
+    expect(aside.className).toContain("h-full");
+    expect(aside.className).toContain("w-full");
+    expect(aside).toHaveAttribute("aria-label", "Creation sessions");
+    expect(aside).toHaveAttribute("aria-hidden", "true");
+    expect(aside).toHaveAttribute("inert");
+  });
+
   it("does not crash when className is omitted", () => {
     expect(() => {
       render(
-        <AppSidebar
-          brand="B"
-          primaryAction="A"
-          search="S"
-          navigation="N"
-          status="S"
-          account="A"
-        />
+        <AppSidebar brand="B" primaryAction="A" search="S" navigation="N" status="S" account="A" />,
       );
     }).not.toThrow();
   });
@@ -180,12 +190,24 @@ describe("AppSidebar", () => {
     expect(() => {
       render(
         <AppSidebar
-          brand={<div><img alt="Logo" /> Product</div>}
+          brand={
+            <div>
+              <img alt="Logo" /> Product
+            </div>
+          }
           primaryAction={<button type="button">New</button>}
           search={<input type="text" placeholder="Find" />}
-          navigation={<nav><a href="/">Home</a></nav>}
+          navigation={
+            <nav>
+              <a href="/">Home</a>
+            </nav>
+          }
           status={<span className="text-green-400">Online</span>}
-          account={<div><img alt="Avatar" /> Admin</div>}
+          account={
+            <div>
+              <img alt="Avatar" /> Admin
+            </div>
+          }
         />,
       );
     }).not.toThrow();

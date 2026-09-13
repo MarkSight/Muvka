@@ -20,10 +20,10 @@ import {
   invalidateTaskSubmissionQueries,
   taskSubmissionErrorMessage,
 } from "@/lib/client/taskSubmission";
+import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
-import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import type { TrackAspectSource } from "@/lib/server/trackAspect";
 import { useChat } from "@ai-sdk/react";
 import { isActiveGenerationState } from "@markartland/shared/enums";
@@ -1703,7 +1703,9 @@ export function InfiniteCanvas({
     onSuccess: invalidate,
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to create asset";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "canvas-create-asset" });
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "canvas-create-asset" });
     },
   });
 
@@ -1716,7 +1718,9 @@ export function InfiniteCanvas({
     onSuccess: invalidate,
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to create storyboard";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "canvas-create-storyboard" });
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "canvas-create-storyboard" });
     },
   });
 
@@ -1806,7 +1810,9 @@ export function InfiniteCanvas({
     },
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to delete nodes";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "canvas-delete-nodes" });
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "canvas-delete-nodes" });
     },
   });
 

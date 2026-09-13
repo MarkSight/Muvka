@@ -542,12 +542,7 @@ export function upsertNovelMemory(
     if (current)
       tx.update(novelMemory)
         .set(row)
-        .where(
-          and(
-            eq(novelMemory.id, current.id),
-            eq(novelMemory.version, current.version),
-          ),
-        )
+        .where(and(eq(novelMemory.id, current.id), eq(novelMemory.version, current.version)))
         .run();
     else tx.insert(novelMemory).values(row).run();
     return domainSuccess(row, [projectChange("novel_memory", { projectId })]);

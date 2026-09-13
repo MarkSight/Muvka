@@ -11,16 +11,16 @@
  * - ID token refresh cache cleanup
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  currentUserQueryOptions,
-  clearCurrentUserCache,
-  useCurrentUser,
   type CurrentUserDto,
   type CurrentUserResponse,
+  clearCurrentUserCache,
+  currentUserQueryOptions,
+  useCurrentUser,
 } from "./currentUser";
 
 /* ------------------------------------------------------------------ */
@@ -62,13 +62,10 @@ function mockFetch(response: {
   body: CurrentUserResponse | null;
 }): void {
   globalThis.fetch = vi.fn().mockResolvedValue(
-    new Response(
-      response.body !== null ? JSON.stringify(response.body) : null,
-      {
-        status: response.status,
-        headers: { "Content-Type": "application/json" },
-      },
-    ),
+    new Response(response.body !== null ? JSON.stringify(response.body) : null, {
+      status: response.status,
+      headers: { "Content-Type": "application/json" },
+    }),
   );
 }
 

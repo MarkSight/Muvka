@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "./dictionaries";
 
@@ -173,37 +173,37 @@ describe("i18n dictionaries", () => {
 
   it("keeps client UI CJK copy inside the dictionary file", () => {
     const production = readFileSync(
-      fileURLToPath(new URL("../../app/p/[projectId]/production/page.tsx", import.meta.url)),
+      resolve(process.cwd(), "src/app/p/[projectId]/production/page.tsx"),
       "utf8",
     );
     const connectionIndicators = readFileSync(
-      fileURLToPath(new URL("../client/connectionIndicators.ts", import.meta.url)),
+      resolve(process.cwd(), "src/lib/client/connectionIndicators.ts"),
       "utf8",
     );
     const connectionStatusLight = readFileSync(
-      fileURLToPath(new URL("../../components/ConnectionStatusLight.tsx", import.meta.url)),
+      resolve(process.cwd(), "src/components/ConnectionStatusLight.tsx"),
       "utf8",
     );
     const blockingEditor = readFileSync(
-      fileURLToPath(new URL("../../components/BlockingEditor.tsx", import.meta.url)),
+      resolve(process.cwd(), "src/components/BlockingEditor.tsx"),
       "utf8",
     );
     // Pages/components migrated to full i18n in 2026-09-05-i18n全量审查修复:
     // any literal CJK copy here is a regression back to hardcoding.
     const promoBatchPage = readFileSync(
-      fileURLToPath(new URL("../../app/p/[projectId]/promo_batch/page.tsx", import.meta.url)),
+      resolve(process.cwd(), "src/app/p/[projectId]/promo_batch/page.tsx"),
       "utf8",
     );
     const deliveryPage = readFileSync(
-      fileURLToPath(new URL("../../app/p/[projectId]/delivery/page.tsx", import.meta.url)),
+      resolve(process.cwd(), "src/app/p/[projectId]/delivery/page.tsx"),
       "utf8",
     );
     const clipPlanTable = readFileSync(
-      fileURLToPath(new URL("../../components/promo/ClipPlanTable.tsx", import.meta.url)),
+      resolve(process.cwd(), "src/components/promo/ClipPlanTable.tsx"),
       "utf8",
     );
     const promoPlanningFlow = readFileSync(
-      fileURLToPath(new URL("../../components/promo/PromoPlanningFlow.tsx", import.meta.url)),
+      resolve(process.cwd(), "src/components/promo/PromoPlanningFlow.tsx"),
       "utf8",
     );
 

@@ -84,9 +84,8 @@ export function projectListHref(options: {
     case "browse":
       return "/projects";
     case "search": {
-      const q = (query ?? "").slice(0, 200);
-      if (!q) return "/projects";
-      const params = new URLSearchParams({ q });
+      const q = (query ?? "").trim().slice(0, 200);
+      const params = new URLSearchParams(q ? { q } : { search: "1" });
       return `/projects?${params.toString()}`;
     }
     case "create":

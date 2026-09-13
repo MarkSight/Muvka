@@ -58,9 +58,7 @@ export default function ErrorPage({
               </div>
             )}
             {error.stack && (
-              <pre className="whitespace-pre-wrap break-all text-zinc-400">
-                {error.stack}
-              </pre>
+              <pre className="whitespace-pre-wrap break-all text-zinc-400">{error.stack}</pre>
             )}
           </div>
         )}

@@ -1,9 +1,9 @@
 "use client";
 
+import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { I18nProvider } from "@/lib/i18n/provider";
 import { ThemeProvider } from "@/lib/theme/provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useState } from "react";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { FeedbackProvider } from "./feedback/FeedbackProvider";

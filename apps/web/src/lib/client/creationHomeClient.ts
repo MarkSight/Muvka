@@ -44,10 +44,10 @@ export async function validateGenerationDraft(input: {
   threadId?: string;
   recipe: GenerationRecipe;
 }): Promise<GenerationValidateResult> {
-  const result = await requestJson<GenerationValidateResult>(
-    "/api/generations/validate",
-    { method: "POST", json: input },
-  );
+  const result = await requestJson<GenerationValidateResult>("/api/generations/validate", {
+    method: "POST",
+    json: input,
+  });
   if (!result.ok) throw new Error(`validate_failed_${result.failure.status}`);
   return result.data;
 }
@@ -124,10 +124,10 @@ export async function submitGeneration(input: {
 
 /** C-001: creates the uncommitted thread for the chosen draft scope. */
 export async function createCreationThread(scope: CreationScopeSelection): Promise<{ id: string }> {
-  const result = await requestJson<{ thread: { id: string } }>(
-    "/api/creation/threads",
-    { method: "POST", json: { scope } },
-  );
+  const result = await requestJson<{ thread: { id: string } }>("/api/creation/threads", {
+    method: "POST",
+    json: { scope },
+  });
   if (!result.ok) throw new Error(`create_thread_failed_${result.failure.status}`);
   return { id: result.data.thread.id };
 }
@@ -168,9 +168,7 @@ export async function listCreationAssets(input: {
   if (input.projectId) params.set("projectId", input.projectId);
   if (input.cursor) params.set("cursor", input.cursor);
   params.set("limit", String(input.limit ?? 40));
-  const result = await requestJson<CreationAssetPage>(
-    `/api/creation/assets?${params.toString()}`,
-  );
+  const result = await requestJson<CreationAssetPage>(`/api/creation/assets?${params.toString()}`);
   if (!result.ok) throw new Error(`assets_failed_${result.failure.status}`);
   return result.data;
 }
@@ -256,7 +254,7 @@ export async function previewMediaArchive(
     { method: "POST", json: { targetProjectId } },
   );
   if (!result.ok) throw new Error(`archive_preview_failed_${result.failure.status}`);
-  if (!result.data.preview) throw new Error(`archive_preview_failed_200`);
+  if (!result.data.preview) throw new Error("archive_preview_failed_200");
   return result.data.preview;
 }
 
@@ -270,6 +268,6 @@ export async function commitMediaArchive(
     { method: "POST", json: { targetProjectId, confirm: true } },
   );
   if (!result.ok) throw new Error(`archive_commit_failed_${result.failure.status}`);
-  if (!result.data.commit) throw new Error(`archive_commit_failed_200`);
+  if (!result.data.commit) throw new Error("archive_commit_failed_200");
   return result.data.commit;
 }

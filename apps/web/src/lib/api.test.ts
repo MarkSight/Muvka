@@ -150,10 +150,7 @@ describe("requestJson", () => {
   // ── 404 response ─────────────────────────────────────────────────────
 
   it("returns not_found failure on 404", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
-    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
 
     const result = await requestJson("/api/not-exist");
     expect(result.ok).toBe(false);
@@ -244,10 +241,7 @@ describe("requestJson", () => {
 
   it("does not throw and returns failure on AbortError", async () => {
     const abortError = new DOMException("The operation was aborted", "AbortError");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockRejectedValue(abortError),
-    );
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortError));
 
     // Should NOT throw — treat as intentional cancel.
     await expect(requestJson("/api/test")).resolves.not.toThrow();
@@ -263,10 +257,7 @@ describe("requestJson", () => {
   // ── Network unreachable (fetch throws) ───────────────────────────────
 
   it("returns network failure when fetch throws", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
-    );
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
 
     const result = await requestJson("/api/test");
     expect(result.ok).toBe(false);
@@ -279,12 +270,7 @@ describe("requestJson", () => {
   // ── Invalid JSON body (2xx) ──────────────────────────────────────────
 
   it("returns failure when 2xx body is not valid JSON", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response("not-json", { status: 200 }),
-      ),
-    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("not-json", { status: 200 })));
 
     const result = await requestJson("/api/test");
     expect(result.ok).toBe(false);
@@ -299,9 +285,7 @@ describe("requestJson", () => {
   it("returns failure with original status when non-2xx body is not valid JSON", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(
-        new Response("internal error", { status: 500 }),
-      ),
+      vi.fn().mockResolvedValue(new Response("internal error", { status: 500 })),
     );
 
     const result = await requestJson("/api/test");
@@ -315,25 +299,22 @@ describe("requestJson", () => {
   // ── GET request sends no body ────────────────────────────────────────
 
   it("sends a GET request when no json payload is provided", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ ok: true }), { status: 200 }),
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     await requestJson("/api/test");
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/test",
-      expect.objectContaining({ method: "GET" }),
-    );
+    expect(fetchMock).toHaveBeenCalledWith("/api/test", expect.objectContaining({ method: "GET" }));
   });
 
   // ── POST sends JSON body ─────────────────────────────────────────────
 
   it("sends a POST with JSON body when json payload is provided", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ ok: true }), { status: 200 }),
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     await requestJson("/api/test", {

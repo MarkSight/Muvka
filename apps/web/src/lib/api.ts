@@ -38,9 +38,7 @@ export type HttpFailure<E = unknown> = {
 };
 
 /** Discriminated union covering both success and structured failure paths. */
-export type Result<T, E = unknown> =
-  | { ok: true; data: T }
-  | { ok: false; failure: HttpFailure<E> };
+export type Result<T, E = unknown> = { ok: true; data: T } | { ok: false; failure: HttpFailure<E> };
 
 /**
  * Categories of HTTP failures — plain string constants so callers can switch

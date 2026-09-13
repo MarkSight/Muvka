@@ -89,20 +89,17 @@ const StoryboardRowInputSchemaBase = z
  * `associateAssetsIds` to the canonical `associatedAssetsIds` so the base
  * schema only needs to know about the canonical name.
  */
-export const StoryboardRowInputSchema = z.preprocess(
-  (input) => {
-    if (typeof input === "object" && input !== null) {
-      const data = { ...(input as Record<string, unknown>) };
-      if ("associateAssetsIds" in data && !("associatedAssetsIds" in data)) {
-        data.associatedAssetsIds = data.associateAssetsIds;
-        delete data.associateAssetsIds;
-      }
-      return data;
+export const StoryboardRowInputSchema = z.preprocess((input) => {
+  if (typeof input === "object" && input !== null) {
+    const data = { ...(input as Record<string, unknown>) };
+    if ("associateAssetsIds" in data && !("associatedAssetsIds" in data)) {
+      data.associatedAssetsIds = data.associateAssetsIds;
+      data.associateAssetsIds = undefined;
     }
-    return input;
-  },
-  StoryboardRowInputSchemaBase,
-);
+    return data;
+  }
+  return input;
+}, StoryboardRowInputSchemaBase);
 
 export type StoryboardRowInput = z.infer<typeof StoryboardRowInputSchemaBase>;
 

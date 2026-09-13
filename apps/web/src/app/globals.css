@@ -309,12 +309,24 @@ table.compact-table th {
 }
 
 /* ── z-index tokens ───────────────────────────────────── D-013 unified */
-.z-content { z-index: 10; }
-.z-sticky { z-index: 20; }
-.z-overlay { z-index: 30; }
-.z-drawer { z-index: 40; }
-.z-menu { z-index: 50; }
-.z-modal { z-index: 60; }
+.z-content {
+  z-index: 10;
+}
+.z-sticky {
+  z-index: 20;
+}
+.z-overlay {
+  z-index: 30;
+}
+.z-drawer {
+  z-index: 40;
+}
+.z-menu {
+  z-index: 50;
+}
+.z-modal {
+  z-index: 60;
+}
 
 /* The assistant owns secondary content without occupying the editing surface. */
 .support-continuity-slot:not(:empty) + .support-continuity-empty {

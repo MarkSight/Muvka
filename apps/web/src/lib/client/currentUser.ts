@@ -6,7 +6,7 @@
  * replaced by D-016 consolidation.
  */
 
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
 
 /**
  * CurrentUserDto — complete user profile from /api/auth/me.

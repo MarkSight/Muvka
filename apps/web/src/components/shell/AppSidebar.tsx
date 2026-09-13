@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 // Six named slots for the sidebar
 export interface AppSidebarProps {
@@ -18,15 +18,36 @@ export interface AppSidebarProps {
   account: ReactNode;
   /** Optional className override */
   className?: string;
+  /** Embedded shells own their grid width/height; standalone pages use viewport sizing. */
+  layout?: "viewport" | "container";
+  ariaLabel?: string;
+  ariaHidden?: boolean;
+  inert?: boolean;
 }
 
 export function AppSidebar(props: AppSidebarProps) {
-  const { brand, primaryAction, search, navigation, status, account, className } = props;
+  const {
+    brand,
+    primaryAction,
+    search,
+    navigation,
+    status,
+    account,
+    className,
+    layout = "viewport",
+    ariaLabel,
+    ariaHidden,
+    inert,
+  } = props;
+  const sizing = layout === "viewport" ? "h-screen w-52 lg:w-60" : "h-full w-full";
 
   return (
     <aside
-      className={`flex h-screen w-52 shrink-0 flex-col overflow-hidden border-r border-edge bg-panel lg:w-60 ${className ?? ""}`}
+      className={`flex ${sizing} shrink-0 flex-col overflow-hidden border-r border-edge bg-panel ${className ?? ""}`}
       data-testid="app-sidebar"
+      aria-label={ariaLabel}
+      aria-hidden={ariaHidden}
+      inert={inert}
     >
       {/* Brand */}
       <div className="shrink-0 p-3 pb-2" data-testid="sidebar-brand">

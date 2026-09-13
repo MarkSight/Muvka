@@ -1,238 +1,194 @@
-/**
- * SSE consumer for generation request streams.
- * Subscribes to /api/generations/stream with Last-Event-ID
- * recovery. Events invalidate the creation timeline query. Poll is
- * only used as recovery fallback after SSE disconnect.
- *
- * D-011: Active request subscribes to existing SSE stream. Save
- * Last-Event-ID for reconnection. Deduplicate events. Backoff/retry.
- * 401 triggers identity expired. Events invalidate/patch timeline
- * query. Poll is only for recovery fallback.
- */
-
 import type { QueryClient } from "@tanstack/react-query";
 
-/** Connection states exposed to consumers for UI feedback (e.g. connection indicators). */
+/** Browser projection over the existing per-request generation SSE route. */
 export type StreamState = "connecting" | "connected" | "disconnected" | "error";
 
-/** Server-sent event shapes the stream may deliver. */
-export interface StreamEvent {
-  type: "candidate" | "completed" | "failed" | "progress";
-  requestId: string;
-  attemptId?: string;
-  outputId?: string;
-  timestamp: number;
-}
-
-const BASE_URL = "/api/generations/stream";
+const EVENT_TYPES = [
+  "created",
+  "accepted",
+  "dispatching",
+  "queued",
+  "running",
+  "candidate",
+  "late_result",
+  "partial",
+  "completed",
+  "failed",
+  "cancelled",
+] as const;
+const TERMINAL_TYPES = new Set<string>(["completed", "failed", "cancelled"]);
 const MAX_RECONNECT_ATTEMPTS = 5;
-const BASE_RECONNECT_DELAY_MS = 1000;
+const BASE_RECONNECT_DELAY_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 
 export class GenerationStreamClient {
-  private eventSource: EventSource | null = null;
-  private queryClient: QueryClient;
-  private activeRequestIds: Set<string> = new Set();
-  private lastEventIds: Map<string, string> = new Map();
-  /** SSE event IDs already processed, used to skip duplicate events after reconnect. */
-  private processedEventIds: Set<string> = new Set();
-  private reconnectAttempts = 0;
-  private stateListeners: Set<(state: StreamState) => void> = new Set();
+  private readonly sources = new Map<string, EventSource>();
+  private readonly activeRequestIds = new Set<string>();
+  private readonly connectedRequestIds = new Set<string>();
+  private readonly lastEventIds = new Map<string, string>();
+  private readonly processedEventIds = new Set<string>();
+  private readonly reconnectAttempts = new Map<string, number>();
+  private readonly reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly stateListeners = new Set<(state: StreamState) => void>();
+  private readonly identityExpiredListeners = new Set<() => void>();
   private _state: StreamState = "disconnected";
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private identityExpiredListeners: Set<() => void> = new Set();
 
-  constructor(queryClient: QueryClient) {
-    this.queryClient = queryClient;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Public state
-  // ---------------------------------------------------------------------------
+  constructor(private readonly queryClient: QueryClient) {}
 
   get state(): StreamState {
     return this._state;
   }
 
-  /** Listen for connection state changes. Returns an unsubscribe function. */
-  onStateChange(fn: (state: StreamState) => void): () => void {
-    this.stateListeners.add(fn);
-    return () => this.stateListeners.delete(fn);
+  onStateChange(listener: (state: StreamState) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
   }
 
-  /**
-   * Register a callback for when the server signals that the current identity
-   * is expired (e.g. via a `401` response or a named `identity_expired` SSE
-   * event). Returns an unsubscribe function.
-   */
-  onIdentityExpired(fn: () => void): () => void {
-    this.identityExpiredListeners.add(fn);
-    return () => this.identityExpiredListeners.delete(fn);
+  onIdentityExpired(listener: () => void): () => void {
+    this.identityExpiredListeners.add(listener);
+    return () => this.identityExpiredListeners.delete(listener);
   }
 
-  // ---------------------------------------------------------------------------
-  // Subscription management
-  // ---------------------------------------------------------------------------
-
-  /** Subscribe to stream updates for a given request. */
   subscribe(requestId: string): void {
-    if (this.activeRequestIds.has(requestId)) return;
+    if (!requestId || this.activeRequestIds.has(requestId)) return;
     this.activeRequestIds.add(requestId);
-    this.connect();
+    this.connect(requestId);
   }
 
-  /** Unsubscribe from stream updates for a given request. */
   unsubscribe(requestId: string): void {
     this.activeRequestIds.delete(requestId);
-    if (this.activeRequestIds.size === 0) {
-      this.disconnect();
+    this.closeSource(requestId);
+    this.clearReconnectTimer(requestId);
+    this.reconnectAttempts.delete(requestId);
+    this.refreshAggregateState();
+  }
+
+  private connect(requestId: string): void {
+    if (!this.activeRequestIds.has(requestId) || this.sources.has(requestId)) return;
+    const cursor = this.lastEventIds.get(requestId);
+    const query = cursor ? `?lastEventId=${encodeURIComponent(cursor)}` : "";
+    const source = new EventSource(
+      `/api/generations/${encodeURIComponent(requestId)}/stream${query}`,
+    );
+    this.sources.set(requestId, source);
+    this.refreshAggregateState();
+
+    source.onopen = () => {
+      this.reconnectAttempts.set(requestId, 0);
+      this.connectedRequestIds.add(requestId);
+      this.refreshAggregateState();
+    };
+
+    for (const type of EVENT_TYPES) {
+      source.addEventListener(type, (event) => {
+        this.handleEvent(requestId, type, event as MessageEvent);
+      });
     }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Internal state
-  // ---------------------------------------------------------------------------
-
-  private setState(state: StreamState): void {
-    this._state = state;
-    this.stateListeners.forEach((fn) => fn(state));
-  }
-
-  // ---------------------------------------------------------------------------
-  // Connection lifecycle
-  // ---------------------------------------------------------------------------
-
-  private connect(): void {
-    // Already connected or connecting
-    if (this.eventSource) return;
-
-    // Collect the most recent lastEventId across all active requests
-    const ids = Array.from(this.lastEventIds.values()).filter(Boolean);
-    const lastEventId = ids.length > 0 ? ids[ids.length - 1] : undefined;
-    const url = lastEventId
-      ? `${BASE_URL}?lastEventId=${encodeURIComponent(lastEventId)}`
-      : BASE_URL;
-
-    this.setState("connecting");
-    this.eventSource = new EventSource(url);
-
-    this.eventSource.onopen = () => {
-      this.setState("connected");
-      this.reconnectAttempts = 0;
-    };
-
-    this.eventSource.onmessage = (event: MessageEvent) => {
-      try {
-        const data = JSON.parse(event.data) as StreamEvent;
-
-        // Deduplicate: if the SSE event carries an ID we've already seen, skip
-        if (event.lastEventId && this.processedEventIds.has(event.lastEventId)) {
-          return;
-        }
-        if (event.lastEventId) {
-          this.processedEventIds.add(event.lastEventId);
-        }
-
-        // Track the last event ID per request for reconnection recovery
-        if (event.lastEventId) {
-          this.lastEventIds.set(data.requestId, event.lastEventId);
-        }
-
-        this.handleEvent(data);
-      } catch {
-        // Ignore malformed payloads
-      }
-    };
-
-    // Listen for a named SSE event signalling identity expiration
-    this.eventSource.addEventListener("identity_expired", () => {
-      this.disconnect();
-      this.identityExpiredListeners.forEach((fn) => fn());
+    // Compatibility with proxies that strip the event field.
+    source.onmessage = (event) => this.handleEvent(requestId, "running", event);
+    source.addEventListener("identity_expired", () => {
+      this.activeRequestIds.delete(requestId);
+      this.closeSource(requestId);
+      for (const listener of this.identityExpiredListeners) listener();
       this.setState("error");
     });
-
-    this.eventSource.onerror = () => {
-      this.disconnect();
-      this.scheduleReconnect();
+    source.onerror = () => {
+      this.closeSource(requestId);
+      this.scheduleReconnect(requestId);
     };
   }
 
-  private disconnect(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    this.eventSource?.close();
-    this.eventSource = null;
-    this.setState("disconnected");
-  }
+  private handleEvent(requestId: string, type: string, event: MessageEvent): void {
+    const eventId = event.lastEventId;
+    const dedupeKey = eventId ? `${requestId}:${eventId}` : "";
+    if (dedupeKey && this.processedEventIds.has(dedupeKey)) return;
+    if (dedupeKey) this.processedEventIds.add(dedupeKey);
+    if (eventId) this.lastEventIds.set(requestId, eventId);
 
-  // ---------------------------------------------------------------------------
-  // Reconnect with exponential backoff
-  // ---------------------------------------------------------------------------
-
-  private scheduleReconnect(): void {
-    if (this.reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-      this.reconnectAttempts++;
-      const delay = Math.min(
-        BASE_RECONNECT_DELAY_MS * Math.pow(2, this.reconnectAttempts),
-        MAX_RECONNECT_DELAY_MS,
-      );
-      this.reconnectTimer = setTimeout(() => this.connect(), delay);
-      this.setState("disconnected");
-    } else {
-      this.setState("error");
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Event handling
-  // ---------------------------------------------------------------------------
-
-  private handleEvent(event: StreamEvent): void {
-    // Invalidate the timeline query so any active useQuery will refetch and
-    // pick up the new state. Broad invalidation because we don't know which
-    // threadId(s) the current view cares about.
     this.queryClient.invalidateQueries({
       queryKey: ["creationTimeline"],
       refetchType: "active",
     });
+    if (TERMINAL_TYPES.has(type)) {
+      this.activeRequestIds.delete(requestId);
+      this.closeSource(requestId);
+      this.clearReconnectTimer(requestId);
+      this.refreshAggregateState();
+    }
   }
 
-  // ---------------------------------------------------------------------------
-  // Teardown
-  // ---------------------------------------------------------------------------
+  private scheduleReconnect(requestId: string): void {
+    if (!this.activeRequestIds.has(requestId)) {
+      this.refreshAggregateState();
+      return;
+    }
+    const attempts = this.reconnectAttempts.get(requestId) ?? 0;
+    if (attempts >= MAX_RECONNECT_ATTEMPTS) {
+      this.setState("error");
+      return;
+    }
+    const nextAttempt = attempts + 1;
+    this.reconnectAttempts.set(requestId, nextAttempt);
+    const delay = Math.min(BASE_RECONNECT_DELAY_MS * 2 ** nextAttempt, MAX_RECONNECT_DELAY_MS);
+    this.clearReconnectTimer(requestId);
+    this.reconnectTimers.set(
+      requestId,
+      setTimeout(() => {
+        this.reconnectTimers.delete(requestId);
+        this.connect(requestId);
+      }, delay),
+    );
+    this.setState("disconnected");
+  }
 
-  /** Clean up all subscriptions, listeners, and disconnect. */
+  private closeSource(requestId: string): void {
+    this.sources.get(requestId)?.close();
+    this.sources.delete(requestId);
+    this.connectedRequestIds.delete(requestId);
+  }
+
+  private clearReconnectTimer(requestId: string): void {
+    const timer = this.reconnectTimers.get(requestId);
+    if (timer) clearTimeout(timer);
+    this.reconnectTimers.delete(requestId);
+  }
+
+  private refreshAggregateState(): void {
+    if (this.activeRequestIds.size === 0) {
+      this.setState("disconnected");
+      return;
+    }
+    const allConnected = [...this.activeRequestIds].every((id) => this.connectedRequestIds.has(id));
+    this.setState(allConnected ? "connected" : "connecting");
+  }
+
+  private setState(state: StreamState): void {
+    if (state === this._state) return;
+    this._state = state;
+    for (const listener of this.stateListeners) listener(state);
+  }
+
   destroy(): void {
+    for (const requestId of this.sources.keys()) this.closeSource(requestId);
+    for (const requestId of this.reconnectTimers.keys()) this.clearReconnectTimer(requestId);
     this.activeRequestIds.clear();
+    this.connectedRequestIds.clear();
     this.lastEventIds.clear();
     this.processedEventIds.clear();
+    this.reconnectAttempts.clear();
     this.stateListeners.clear();
     this.identityExpiredListeners.clear();
-    this.disconnect();
+    this._state = "disconnected";
   }
 }
-
-// ---------------------------------------------------------------------------
-// Singleton accessors
-// ---------------------------------------------------------------------------
 
 let globalStreamClient: GenerationStreamClient | null = null;
 
-/**
- * Get or create the singleton GenerationStreamClient.
- * Must be called after the QueryClient is available (e.g. inside a React
- * component or hook).
- */
 export function getGenerationStreamClient(queryClient: QueryClient): GenerationStreamClient {
-  if (!globalStreamClient) {
-    globalStreamClient = new GenerationStreamClient(queryClient);
-  }
+  if (!globalStreamClient) globalStreamClient = new GenerationStreamClient(queryClient);
   return globalStreamClient;
 }
 
-/** Destroy the singleton (e.g. on app unmount or test teardown). */
 export function resetGenerationStreamClient(): void {
   globalStreamClient?.destroy();
   globalStreamClient = null;

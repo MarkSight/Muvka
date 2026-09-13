@@ -14,10 +14,7 @@ export function GET(request: Request) {
   }
   const actual = Buffer.from(actualToken ?? "");
   const expected = Buffer.from(expectedToken);
-  if (
-    actual.length !== expected.length ||
-    !timingSafeEqual(actual, expected)
-  ) {
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
     return NextResponse.json({ error: "runtime_identity_required" }, { status: 403 });
   }
   return NextResponse.json({

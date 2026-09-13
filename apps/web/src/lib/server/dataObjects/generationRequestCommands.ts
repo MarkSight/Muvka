@@ -556,7 +556,10 @@ function outputsByRequestId(
       durationMs: mediaAssetVersions.durationMs,
     })
     .from(generationRequestOutputs)
-    .leftJoin(mediaAssetVersions, eq(mediaAssetVersions.id, generationRequestOutputs.mediaVersionId))
+    .leftJoin(
+      mediaAssetVersions,
+      eq(mediaAssetVersions.id, generationRequestOutputs.mediaVersionId),
+    )
     .where(inArray(generationRequestOutputs.requestId, [...requestIds]))
     .orderBy(generationRequestOutputs.ordinal)
     .all();

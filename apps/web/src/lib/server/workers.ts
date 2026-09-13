@@ -755,7 +755,13 @@ async function runDeliveryTimelineComposite(
     };
     db.transaction((tx) => {
       tx.insert(mediaCandidates).values(candidate).run();
-      const result = completeDeliveryTimeline(tx, context, payload.timelineId, task.id, candidate.id);
+      const result = completeDeliveryTimeline(
+        tx,
+        context,
+        payload.timelineId,
+        task.id,
+        candidate.id,
+      );
       if (!result.ok) throw new DeliveryTimelineWorkerError("timeline_complete_failed");
     });
   } catch (error) {
@@ -3592,7 +3598,10 @@ const CREATION_INPUT_ROLE_TO_SLOT_ROLE: Record<GenerationRecipe["inputs"][number
  * already use. Works for both modalities, unlike `compileCreationVideoParams`
  * (vendor-only).
  */
-function compileCreationGenerationIntent(db: MarkArtLandDb, recipe: GenerationRecipe): GenerationIntent {
+function compileCreationGenerationIntent(
+  db: MarkArtLandDb,
+  recipe: GenerationRecipe,
+): GenerationIntent {
   const material: { role: string; value: string }[] = [];
   for (const input of recipe.inputs) {
     const version = db
@@ -3893,7 +3902,12 @@ export async function runCreationGeneration(
     try {
       const pinnedModelName =
         typeof attempt.wireSummary?.modelName === "string" ? attempt.wireSummary.modelName : null;
-      const resolved = resolveJobProviderForOwner(db, ownerUserId, recipe.modality, pinnedModelName);
+      const resolved = resolveJobProviderForOwner(
+        db,
+        ownerUserId,
+        recipe.modality,
+        pinnedModelName,
+      );
       const intent = compileCreationGenerationIntent(db, recipe);
       transitionGenerationAttempt(db, attempt.id, { state: "polling" });
       const resultPath = await dispatchJob(

@@ -1,6 +1,6 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { AccountDock } from "./AccountDock";
 
@@ -11,7 +11,10 @@ const mockClearCurrentUserCache = vi.hoisted(() => vi.fn());
 const mockToggleTheme = vi.hoisted(() => vi.fn());
 const mockSetLocale = vi.hoisted(() => vi.fn());
 const mockUseCurrentUser = vi.hoisted(() => vi.fn());
-const mockUseQueryClient = vi.hoisted(() => vi.fn(() => ({ removeQueries: vi.fn() })));
+const mockQueryClientClear = vi.hoisted(() => vi.fn());
+const mockUseQueryClient = vi.hoisted(() =>
+  vi.fn(() => ({ removeQueries: vi.fn(), clear: mockQueryClientClear })),
+);
 const mockFetch = vi.hoisted(() => vi.fn());
 
 // ── Module mocks ──────────────────────────────────────────────────────────
@@ -46,16 +49,13 @@ vi.mock("@/lib/i18n/provider", () => ({
       notSignedIn: "Not signed in",
       account: "Account",
       accountMenu: "Account menu",
+      accountLoading: "Loading account",
       admin: "Admin",
       member: "Member",
       previewMode: "preview",
     },
     setLocale: mockSetLocale,
   }),
-}));
-
-vi.mock("@/components/ConnectionStatusLight", () => ({
-  ConnectionStatusLight: () => <div data-testid="connection-status-light" />,
 }));
 
 vi.mock("@/components/AdminPreview", () => ({
@@ -69,7 +69,16 @@ vi.mock("@/components/settings/SettingsModal", () => ({
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-function mockUser(overrides: Partial<{ id: string; name: string; role: string; locale: string; canPreview: boolean; preview: boolean }> = {}) {
+function mockUser(
+  overrides: Partial<{
+    id: string;
+    name: string;
+    role: string;
+    locale: string;
+    canPreview: boolean;
+    preview: boolean;
+  }> = {},
+) {
   return {
     id: "usr_1",
     name: "Alice",
@@ -81,11 +90,13 @@ function mockUser(overrides: Partial<{ id: string; name: string; role: string; l
   };
 }
 
-function mockUseCurrentUserReturn(overrides: {
-  isLoading?: boolean;
-  isError?: boolean;
-  data?: { user: ReturnType<typeof mockUser> | null } | undefined;
-} = {}) {
+function mockUseCurrentUserReturn(
+  overrides: {
+    isLoading?: boolean;
+    isError?: boolean;
+    data?: { user: ReturnType<typeof mockUser> | null } | undefined;
+  } = {},
+) {
   const defaults = {
     isLoading: false,
     isError: false,
@@ -121,14 +132,16 @@ describe("AccountDock", () => {
   });
 
   describe("state: loading", () => {
-    it("shows ConnectionStatusLight and pulse animation when loading", () => {
+    it("shows the account skeleton without owning connection status", () => {
       mockUseCurrentUser.mockReturnValue(
         mockUseCurrentUserReturn({ isLoading: true, data: undefined }),
       );
       render(<AccountDock />);
 
-      expect(screen.getByTestId("connection-status-light")).toBeInTheDocument();
-      expect(screen.getByTestId("connection-status-light")).toBeVisible();
+      expect(screen.getByLabelText("Loading account")).toBeInTheDocument();
+      expect(
+        screen.getByLabelText("Loading account").querySelectorAll(".animate-pulse"),
+      ).toHaveLength(2);
     });
   });
 
@@ -140,13 +153,10 @@ describe("AccountDock", () => {
       render(<AccountDock />);
 
       expect(screen.getByText("Not signed in")).toBeInTheDocument();
-      expect(screen.getByTestId("connection-status-light")).toBeInTheDocument();
     });
 
     it('shows "Not signed in" when user is null (session expired)', () => {
-      mockUseCurrentUser.mockReturnValue(
-        mockUseCurrentUserReturn({ data: { user: null } }),
-      );
+      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn({ data: { user: null } }));
       render(<AccountDock />);
 
       expect(screen.getByText("Not signed in")).toBeInTheDocument();
@@ -297,6 +307,7 @@ describe("AccountDock", () => {
       await vi.waitFor(() => {
         expect(mockFetch).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
         expect(mockClearCurrentUserCache).toHaveBeenCalled();
+        expect(mockQueryClientClear).toHaveBeenCalled();
         expect(mockRouterReplace).toHaveBeenCalledWith("/login");
       });
     });

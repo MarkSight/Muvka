@@ -19,8 +19,7 @@ export async function PATCH(req: Request, ctx: Params) {
   // so applyStoryboardEdit only needs to handle associatedAssetsIds.
   const patch = {
     ...parsed.data,
-    ...("associateAssetsIds" in parsed.data &&
-    !("associatedAssetsIds" in parsed.data)
+    ...("associateAssetsIds" in parsed.data && !("associatedAssetsIds" in parsed.data)
       ? { associatedAssetsIds: parsed.data.associateAssetsIds }
       : {}),
   };

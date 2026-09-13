@@ -110,7 +110,8 @@ describe("CreationScopeShelf uncommitted state (D-003)", () => {
 
   it("offers the secondary actions and the draft-kept notice", () => {
     const html = renderToStaticMarkup(<CreationScopeShelf {...shelfProps()} />);
-    expect((html.match(/href="\/projects"/g) ?? []).length).toBe(2);
+    expect(html).toContain('href="/projects?search=1"');
+    expect(html).toContain('href="/projects"');
     expect(html).toContain("Search projects");
     expect(html).toContain("All projects");
     expect(html).toContain("New project");

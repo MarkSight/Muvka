@@ -33,12 +33,16 @@ import "./creationHome.css";
  * the default CreationAssetInspector + AssetPicker composition when absent.
  */
 
+import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { GenerationComposer } from "@/components/generation/GenerationComposer";
 import {
   initialGenerationRecipe,
   withRecipeInputs,
 } from "@/components/generation/creationComposerModel";
+import { AccountDock } from "@/components/shell/AccountDock";
+import { AppSidebar } from "@/components/shell/AppSidebar";
 import { api } from "@/lib/api";
+import { type StreamState, getGenerationStreamClient } from "@/lib/client/creationGenerationStream";
 import {
   type CreationRequestSummaryRow,
   type GenerationValidateResult,
@@ -51,7 +55,9 @@ import {
   submitGeneration,
   validateGenerationDraft,
 } from "@/lib/client/creationHomeClient";
-import { projectTypeDisplayName } from "@/lib/client/projects";
+import { clearCurrentUserCache, currentUserQueryOptions } from "@/lib/client/currentUser";
+import { type DeriveOperation, createDerivation } from "@/lib/client/generationDeriveClient";
+import { projectSummariesQueryOptions, projectTypeDisplayName } from "@/lib/client/projects";
 import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import type {
@@ -62,14 +68,18 @@ import type {
 } from "@markartland/shared";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AtSign, PanelLeft, PanelRight, Upload } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { AssetPicker } from "./AssetPicker";
 import { CreationAssetInspector } from "./CreationAssetInspector";
 import { CreationScopeShelf } from "./CreationScopeShelf";
-import { CreationSessionRail } from "./CreationSessionRail";
+import {
+  CreationSessionPrimaryAction,
+  CreationSessionRail,
+  CreationSessionSearch,
+} from "./CreationSessionRail";
 import { CreationTimeline } from "./CreationTimeline";
-import { AccountDock } from "@/components/shell/AccountDock";
 import { CreationWorkspace } from "./CreationWorkspace";
 import {
   type AssetPickerItem,
@@ -117,15 +127,6 @@ interface CreationThreadSummary {
   lastSubmittedAt: number;
   deletedAt: number;
   favorite: boolean;
-}
-
-/** Fields the scope shelf needs from the `GET /api/projects` DTO (T034). */
-interface ProjectSummaryRow {
-  id: string;
-  name: string;
-  projectType: string;
-  updatedAt: number;
-  deletedAt: number;
 }
 
 const THREADS_QUERY_KEY = "creationThreads";
@@ -187,18 +188,18 @@ export function CreationHomeShell({
   const [archivePending, setArchivePending] = useState(false);
   const [archiveError, setArchiveError] = useState(false);
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  const [generationStreamState, setGenerationStreamState] = useState<StreamState>("disconnected");
 
-  const me = useQuery({
-    queryKey: ["me"],
-    queryFn: () => api<{ user: { id: string; name: string } | null }>("/api/auth/me"),
-  });
+  const me = useQuery(currentUserQueryOptions());
   /** Owner of the persisted last-opened-thread key (refresh restore, D-005). */
   const meUserId = me.data?.user?.id ?? null;
 
   // Same entry contract as the previous `/` page: anonymous visitors land on
   // the login screen instead of staring at permanently failing queries.
   useEffect(() => {
-    if (me.data && !me.data.user) { router.push("/login"); }
+    if (me.data && !me.data.user) {
+      router.push("/login");
+    }
   }, [me.data, router]);
 
   const threadsQuery = useInfiniteQuery({
@@ -226,28 +227,28 @@ export function CreationHomeShell({
     [threadItems, searchQuery],
   );
 
-// --- Refresh restore (D-002/D-005, 20260912 浏览器实测修复) ---------------
-	  // The last opened thread id is persisted per user; on boot the stored id is
-	  // restored once the session list has loaded and still shows it.
-	  // The server list is the restore truth — only the thread id comes from
-	  // storage, request content is always re-fetched from the API.
-	  //
-	  // Note: this effect does NOT use a one-shot `restoreAttemptedRef` guard.
-	  // The earlier guard (`restoreAttemptedRef.current = true` before the
-	  // restore succeeded) caused a permanent skip when threadItems hadn't
-	  // loaded the target thread yet — e.g. on SSR hydration where the first
-	  // data set doesn't include the thread, or when the thread is on a later
-	  // cursor page.  Without the ref, the effect retries naturally on every
-	  // dependency change until restore succeeds (the `if (activeThreadId)`
-	  // guard below prevents overwriting a session once it is restored).
-	  useEffect(() => {
-	    if (!meUserId || threadsQuery.isPending) return; // 列表尚未可见，不猜。
-	    if (activeThreadId) return; // 已经在某个会话里（如刚提交），不打断。
-	    if (typeof window === "undefined") return;
-	    const stored = readLastOpenedThreadId(window.localStorage, meUserId);
-	    const restorable = restorableThreadId(stored, threadItems);
-	    if (restorable) setActiveThreadId(restorable);
-	  }, [meUserId, threadsQuery.isPending, threadItems, activeThreadId]);
+  // --- Refresh restore (D-002/D-005, 20260912 浏览器实测修复) ---------------
+  // The last opened thread id is persisted per user; on boot the stored id is
+  // restored once the session list has loaded and still shows it.
+  // The server list is the restore truth — only the thread id comes from
+  // storage, request content is always re-fetched from the API.
+  //
+  // Note: this effect does NOT use a one-shot `restoreAttemptedRef` guard.
+  // The earlier guard (`restoreAttemptedRef.current = true` before the
+  // restore succeeded) caused a permanent skip when threadItems hadn't
+  // loaded the target thread yet — e.g. on SSR hydration where the first
+  // data set doesn't include the thread, or when the thread is on a later
+  // cursor page.  Without the ref, the effect retries naturally on every
+  // dependency change until restore succeeds (the `if (activeThreadId)`
+  // guard below prevents overwriting a session once it is restored).
+  useEffect(() => {
+    if (!meUserId || threadsQuery.isPending) return; // 列表尚未可见，不猜。
+    if (activeThreadId) return; // 已经在某个会话里（如刚提交），不打断。
+    if (typeof window === "undefined") return;
+    const stored = readLastOpenedThreadId(window.localStorage, meUserId);
+    const restorable = restorableThreadId(stored, threadItems);
+    if (restorable) setActiveThreadId(restorable);
+  }, [meUserId, threadsQuery.isPending, threadItems, activeThreadId]);
 
   useEffect(() => {
     if (!meUserId || !activeThreadId || typeof window === "undefined") return;
@@ -256,8 +257,7 @@ export function CreationHomeShell({
 
   // D-003 shelf cards: recent projects; trashed rows never reach the shelf.
   const projectsQuery = useQuery({
-    queryKey: ["creationHomeProjects"],
-    queryFn: () => api<{ projects: ProjectSummaryRow[] }>("/api/projects"),
+    ...projectSummariesQueryOptions(),
     enabled: !!me.data?.user,
   });
 
@@ -273,7 +273,7 @@ export function CreationHomeShell({
           latestActivityAt: row.updatedAt,
           accessible: true,
         })),
-    [projectsQuery.data],
+    [projectsQuery.data, t],
   );
 
   // T-E04-F03-017: upload transport state managed in the shell, injected into
@@ -285,35 +285,40 @@ export function CreationHomeShell({
    * The route validates count/MIME/size server-side and returns version
    * metadata. A future integration will persist to Data Root storage.
    */
-  const handleUpload = useCallback(async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    setUploadPending(true);
-    try {
-      const formData = new FormData();
-      for (let i = 0; i < fileList.length; i++) {
-        formData.append("files", fileList[i]!);
+  const handleUpload = useCallback(
+    async (fileList: FileList | null) => {
+      if (!fileList || fileList.length === 0) return;
+      setUploadPending(true);
+      try {
+        const formData = new FormData();
+        for (let i = 0; i < fileList.length; i++) {
+          formData.append("files", fileList[i] as File);
+        }
+        formData.set("scopeKind", draftScope.kind);
+        if (draftScope.kind === "project") formData.set("projectId", draftScope.projectId);
+        const res = await fetch("/api/creation/assets/upload", {
+          method: "POST",
+          body: formData,
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          setOperationMessage(body.error ?? `upload_failed_${res.status}`);
+          return;
+        }
+        const data = (await res.json()) as { versions: unknown[] };
+        const successful = data.versions.filter((v) => !(v as { error?: string }).error).length;
+        // Uploaded media is immediately visible in its authoritative membership
+        // tab; no local shadow list is created.
+        await queryClient.invalidateQueries({ queryKey: ["creationAssets"] });
+        setOperationMessage(`Uploaded ${successful} file(s)`);
+      } catch {
+        setOperationMessage("upload_network_error");
+      } finally {
+        setUploadPending(false);
       }
-      const res = await fetch("/api/creation/assets/upload", {
-        method: "POST",
-        body: formData,
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        setOperationMessage(body.error ?? `upload_failed_${res.status}`);
-        return;
-      }
-      const data = (await res.json()) as { versions: unknown[] };
-      // TODO: on success, refresh the active asset tab so uploaded versions
-      // appear in the list. For now the metadata is returned but not rendered.
-      setOperationMessage(
-        `Uploaded ${data.versions.filter((v) => !(v as { error?: string }).error).length} file(s)`,
-      );
-    } catch {
-      setOperationMessage("upload_network_error");
-    } finally {
-      setUploadPending(false);
-    }
-  }, []);
+    },
+    [draftScope, queryClient],
+  );
 
   // T036: the picker/inspector only need id+name; authorization happens
   // server-side on every assets fetch (D-004 统一 404).
@@ -325,8 +330,7 @@ export function CreationHomeShell({
   // --- C-007 asset pages for the picker (T-E06-F06-036) ---------------------
   // "upload" never fetches (transport is injected, no upload API here);
   // "session"/"project" fetch only once their required scope param exists.
-  const assetTab: "session" | "private" | "project" | null =
-    pickerTab === "upload" ? null : pickerTab;
+  const assetTab = pickerTab === "upload" ? null : pickerTab;
   const pickerUrl = pickerAssetsUrl(pickerTab, {
     threadId: activeThreadId,
     projectId: pickerProjectId,
@@ -387,7 +391,11 @@ export function CreationHomeShell({
     enabled: !!me.data?.user && !!activeThreadId,
     refetchInterval: (query) => {
       const firstPage = query.state.data?.pages[0];
-      return firstPage && hasActiveTimelineRequest(firstPage.requests.items) ? 2500 : false;
+      return firstPage &&
+        hasActiveTimelineRequest(firstPage.requests.items) &&
+        generationStreamState !== "connected"
+        ? 2500
+        : false;
     },
   });
 
@@ -401,6 +409,31 @@ export function CreationHomeShell({
   );
 
   const timelineRequests = useMemo(() => timelineRequestViewModels(timelineRows), [timelineRows]);
+
+  useEffect(() => {
+    if (typeof EventSource === "undefined") return;
+    const activeIds = timelineRequests
+      .filter((request) => ["accepted", "queued", "running"].includes(request.state))
+      .map((request) => request.id);
+    if (activeIds.length === 0) {
+      setGenerationStreamState("disconnected");
+      return;
+    }
+    const stream = getGenerationStreamClient(queryClient);
+    const removeStateListener = stream.onStateChange(setGenerationStreamState);
+    const removeIdentityListener = stream.onIdentityExpired(() => {
+      clearCurrentUserCache(queryClient);
+      queryClient.clear();
+      router.replace("/login");
+    });
+    for (const requestId of activeIds) stream.subscribe(requestId);
+    setGenerationStreamState(stream.state);
+    return () => {
+      removeStateListener();
+      removeIdentityListener();
+      for (const requestId of activeIds) stream.unsubscribe(requestId);
+    };
+  }, [queryClient, router, timelineRequests]);
 
   // D-004: the committed session's immutable scope, derived from the thread
   // list DTO for the read-only chip.
@@ -441,13 +474,16 @@ export function CreationHomeShell({
    * thread-selection event without intercepting it; internal state is
    * always updated regardless.
    */
-  const openThread = useCallback((threadId: string) => {
-    setActiveThreadId(threadId);
-    onThreadSelect?.(threadId);
-    setDrawers((current) =>
-      current.historyOpen ? resolveExclusiveDrawer(current, "history", false) : current,
-    );
-  }, [onThreadSelect]);
+  const openThread = useCallback(
+    (threadId: string) => {
+      setActiveThreadId(threadId);
+      onThreadSelect?.(threadId);
+      setDrawers((current) =>
+        current.historyOpen ? resolveExclusiveDrawer(current, "history", false) : current,
+      );
+    },
+    [onThreadSelect],
+  );
 
   /**
    * D-002/D-005: "New session" starts a local draft. The authoritative thread
@@ -648,6 +684,55 @@ export function CreationHomeShell({
     openDrawer("assets", true);
   }, []);
 
+  // T-E04-F05-019: variant/extend/regenerate derive actions from a candidate
+  // card — each creates a new generation request linked to the source via
+  // parentRequestId and sourceCandidateId (D-011 lineage).
+  const handleDeriveAction = useCallback(
+    async (
+      output: TimelineOutputView,
+      _request: TimelineRequestView,
+      operation: DeriveOperation,
+    ) => {
+      const candidateId = output.mediaVersionId ?? output.id;
+      if (!candidateId) return;
+      try {
+        const result = await createDerivation({
+          sourceCandidateId: candidateId,
+          operation,
+        });
+        // Refresh the timeline to show the new derived request.
+        void queryClient.invalidateQueries({
+          queryKey: ["creationTimeline", result.threadId],
+        });
+        setOperationMessage(`Derive ${operation} created: ${result.requestId}`);
+      } catch (err) {
+        setOperationMessage(err instanceof Error ? err.message : `derive_${operation}_failed`);
+      }
+    },
+    [queryClient],
+  );
+
+  const handleVariant = useCallback(
+    (output: TimelineOutputView, request: TimelineRequestView) => {
+      void handleDeriveAction(output, request, "variant");
+    },
+    [handleDeriveAction],
+  );
+
+  const handleExtend = useCallback(
+    (output: TimelineOutputView, request: TimelineRequestView) => {
+      void handleDeriveAction(output, request, "extend");
+    },
+    [handleDeriveAction],
+  );
+
+  const handleRegenerate = useCallback(
+    (output: TimelineOutputView, request: TimelineRequestView) => {
+      void handleDeriveAction(output, request, "regenerate");
+    },
+    [handleDeriveAction],
+  );
+
   // --- C-008 archive preview/commit (T-E06-F08-038) --------------------------
   const handleArchivePreview = useCallback(async (versionId: string, projectId: string) => {
     setArchivePending(true);
@@ -752,6 +837,9 @@ export function CreationHomeShell({
           onLoadMore={() => void timelineQuery.fetchNextPage().catch(() => {})}
           onUseAsReference={handleUseOutputAsReference}
           onArchive={handleArchiveCandidate}
+          onVariant={handleVariant}
+          onExtend={handleExtend}
+          onRegenerate={handleRegenerate}
         />
       }
     />
@@ -881,14 +969,27 @@ export function CreationHomeShell({
 
       {/* Grid row 2, column 1: the persistent session rail must precede the
           center main — auto-placement fills columns in DOM order (D-011). */}
-      <aside
-        className="creation-rail flex flex-col overflow-hidden"
-        aria-label={t.creationHomeSessionRail}
-        aria-hidden={!railVisible}
+      <AppSidebar
+        layout="container"
+        className="creation-rail"
+        ariaLabel={t.creationHomeSessionRail}
+        ariaHidden={!railVisible}
         inert={!railVisible}
-      >
-        <div className="flex-1 min-h-0">
+        brand={
+          <div className="space-y-1">
+            <Link href="/" className="block truncate text-sm font-semibold text-white">
+              {t.appName}
+            </Link>
+            <Link href="/projects" className="btn-ghost min-h-9 w-full justify-start px-2 text-xs">
+              {t.projects}
+            </Link>
+          </div>
+        }
+        primaryAction={<CreationSessionPrimaryAction onNewThread={startNewDraft} pending={false} />}
+        search={<CreationSessionSearch query={searchQuery} onQueryChange={setSearchQuery} />}
+        navigation={
           <CreationSessionRail
+            hideHeader
             items={railItems}
             query={searchQuery}
             onQueryChange={setSearchQuery}
@@ -909,11 +1010,10 @@ export function CreationHomeShell({
             loadMorePending={threadsQuery.isFetchingNextPage}
             onLoadMore={() => void threadsQuery.fetchNextPage().catch(() => {})}
           />
-        </div>
-        <div className="shrink-0 border-t border-edge">
-          <AccountDock />
-        </div>
-      </aside>
+        }
+        status={<ConnectionStatusLight />}
+        account={<AccountDock />}
+      />
 
       {/* Grid row 2, column 2 (>=768): hero + composer / timeline. */}
       <main className="creation-center">
@@ -944,7 +1044,6 @@ export function CreationHomeShell({
           />
         </>
       )}
-
-      </div>
+    </div>
   );
 }

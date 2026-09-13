@@ -85,11 +85,7 @@ export function resolveExclusiveDrawer(
 ): DrawerState {
   if (!open) {
     const key =
-      drawer === "history"
-        ? "historyOpen"
-        : drawer === "assets"
-          ? "assetsOpen"
-          : "accountOpen";
+      drawer === "history" ? "historyOpen" : drawer === "assets" ? "assetsOpen" : "accountOpen";
     return { ...state, [key]: false };
   }
   return {
