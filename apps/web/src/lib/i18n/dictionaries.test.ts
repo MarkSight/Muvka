@@ -176,7 +176,11 @@ describe("i18n dictionaries", () => {
       "utf8",
     );
     const connectionIndicators = readFileSync(
-      fileURLToPath(new URL("../../app/p/[projectId]/connectionIndicators.ts", import.meta.url)),
+      fileURLToPath(new URL("../client/connectionIndicators.ts", import.meta.url)),
+      "utf8",
+    );
+    const connectionStatusLight = readFileSync(
+      fileURLToPath(new URL("../../components/ConnectionStatusLight.tsx", import.meta.url)),
       "utf8",
     );
     const blockingEditor = readFileSync(
@@ -203,7 +207,7 @@ describe("i18n dictionaries", () => {
     );
 
     expect(
-      `${production}\n${connectionIndicators}\n${blockingEditor}\n${promoBatchPage}\n${deliveryPage}\n${clipPlanTable}\n${promoPlanningFlow}`,
+      `${production}\n${connectionIndicators}\n${connectionStatusLight}\n${blockingEditor}\n${promoBatchPage}\n${deliveryPage}\n${clipPlanTable}\n${promoPlanningFlow}`,
     ).not.toMatch(/"[^"]*[\u4e00-\u9fffぁ-んァ-ン][^"]*"|'[^']*[\u4e00-\u9fffぁ-んァ-ン][^']*'/);
   });
 

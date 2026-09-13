@@ -297,6 +297,14 @@ export function timelineStateKey(state: string): string {
   }
 }
 
+/** Request states that still have work in flight (no live-push yet — the
+ * shell polls the timeline at a fast interval while any of these are open). */
+const ACTIVE_REQUEST_STATES = new Set(["accepted", "queued", "running"]);
+
+export function hasActiveTimelineRequest(rows: readonly Pick<TimelineRequestRow, "state">[]): boolean {
+  return rows.some((row) => ACTIVE_REQUEST_STATES.has(row.state));
+}
+
 /** Maps a candidate state to its i18n key (same unknown-state fallback). */
 export function timelineCandidateStateKey(state: string): string {
   switch (state) {

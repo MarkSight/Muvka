@@ -40,10 +40,12 @@ interface VideoRecipeOverrides {
   resolution?: string;
 }
 
+const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-i2v:cwf_mty9pwrasxnp71d1";
+
 /**
- * 768P only exists in the MiniMax H3 family (Vidu declares 540p/720p/1080p,
- * Seedance 480p/720p/1080p), and H3 output audio is ALWAYS on. Flipping
- * audioIntent to "silent" therefore leaves no legal profile anywhere in the
+ * 768P is the local ComfyUI MiniMax H3 Config A deployment's resolution, and
+ * its output audio is ALWAYS on (native H3 audio+video). Flipping audioIntent
+ * to "silent" therefore leaves no legal profile anywhere in the (local-only)
  * registry while still producing the audio_output_unsupported conflict.
  */
 function videoRecipe(overrides: VideoRecipeOverrides = {}) {
@@ -99,7 +101,7 @@ beforeEach(() => {
 });
 
 describe("POST /api/generations/validate", () => {
-  it("validates a legal H3 recipe and projects the MiniMax-H3 capability", async () => {
+  it("validates a legal H3 recipe and projects the local ComfyUI Config A capability", async () => {
     const response = await post({ scope: { kind: "private" }, recipe: videoRecipe() });
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
@@ -110,7 +112,9 @@ describe("POST /api/generations/validate", () => {
     };
     expect(body.valid).toBe(true);
     expect(body.normalizedRecipe.output.video.audioIntent).toBe("native");
-    expect(body.capabilities.map((capability) => capability.modelName)).toContain("MiniMax-H3");
+    expect(body.capabilities.map((capability) => capability.modelName)).toContain(
+      COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME,
+    );
     // D-009: no silent degradation — validate never invents adjustments.
     expect(body.automaticAdjustments).toEqual([]);
   });
@@ -130,10 +134,11 @@ describe("POST /api/generations/validate", () => {
     };
     expect(body.valid).toBe(false);
     expect(body.conflicts.map((conflict) => conflict.code)).toContain("audio_output_unsupported");
-    // Every registry profile is rejected, and the flat list is deduped.
-    expect(body.profileConflicts).toHaveLength(6);
+    // Every registry profile is rejected (1 image + 2 video), and the flat
+    // list is deduped.
+    expect(body.profileConflicts).toHaveLength(3);
     const h3 = body.profileConflicts.find((entry) =>
-      entry.profileRef.startsWith("hailuo-minimax:MiniMax-H3:"),
+      entry.profileRef.startsWith(`comfyui:${COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME}:`),
     );
     expect(h3?.conflicts.map((conflict) => conflict.code)).toContain("audio_output_unsupported");
     const flatKeys = body.conflicts.map(
@@ -142,8 +147,11 @@ describe("POST /api/generations/validate", () => {
     expect(new Set(flatKeys).size).toBe(flatKeys.length);
     // D-009: the real capability matrix ships even on the invalid branch so
     // the spec bar can bootstrap out of an illegal default draft.
-    expect(body.allCapabilities.map((capability) => capability.modelName)).toContain("MiniMax-H3");
-    expect(body.allCapabilities.every((capability) => capability.modality === "video")).toBe(true);
+    expect(body.allCapabilities.map((capability) => capability.modelName)).toContain(
+      COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME,
+    );
+    expect(body.allCapabilities.some((capability) => capability.modality === "video")).toBe(true);
+    expect(body.allCapabilities.some((capability) => capability.modality === "image")).toBe(true);
   });
 
   it("leaves zero persisted rows when the same request is replayed", async () => {
@@ -188,7 +196,7 @@ describe("POST /api/generations/validate", () => {
       expect(body.valid).toBe(false);
       expect(body.conflicts[0]?.code).toBe("recipe_incomplete");
       expect(body.allCapabilities.map((capability) => capability.modelName)).toContain(
-        "MiniMax-H3",
+        COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME,
       );
     }
 

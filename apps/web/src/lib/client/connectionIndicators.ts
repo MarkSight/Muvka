@@ -1,5 +1,13 @@
 import { type ModelKind, modelKindForTask } from "@markartland/shared";
-import { DICTIONARIES, type Dict, type Locale } from "../../../lib/i18n/dictionaries";
+import { DICTIONARIES, type Dict, type Locale } from "../i18n/dictionaries";
+
+/**
+ * Shared logic behind the connection status light (ConnectionStatusLight):
+ * which model kinds to show, and which of them currently have a task in
+ * flight. Used by both the project workspace sidebar and the creation home
+ * top bar (2026-09-13) — one indicator, reused everywhere instead of
+ * reimplemented per surface.
+ */
 
 interface TaskLike {
   type: string;

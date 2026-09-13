@@ -4,14 +4,13 @@ import {
   type GenerationRequestFailure,
   createGenerationRequest,
 } from "@/lib/server/dataObjects/generationRequestCommands";
+import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { creationGenerationTaskInput } from "@/lib/server/taskSubmission";
 import { type MarkArtLandDb, tasks } from "@markartland/db";
 import {
+  COMFYUI_LOCAL_GENERATION_PROFILES,
   type GenerationProviderAvailabilityInput,
-  MINIMAX_GENERATION_PROFILES,
-  SEEDANCE_GENERATION_PROFILES,
-  VIDU_Q3_GENERATION_PROFILES,
 } from "@markartland/providers";
 import type { GenerationCapabilityProfile } from "@markartland/shared";
 import type { CreateTaskInput, TaskCenter, TaskRow } from "@markartland/tasks";
@@ -36,26 +35,34 @@ import { z } from "zod";
  * reads as 409 — never a silent overwrite (D-024).
  */
 
-const GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] = [
-  ...MINIMAX_GENERATION_PROFILES,
-  ...VIDU_Q3_GENERATION_PROFILES,
-  ...SEEDANCE_GENERATION_PROFILES,
-];
+// 2026-09-13: the composer connects ONLY to this deployment's local ComfyUI
+// (MiniMax H3 Config A, load-balanced across 3 GPUs) — the cloud vendor
+// profiles (hailuo-minimax/vidu/seedance) have no configured connection here
+// and are intentionally not offered; see COMFYUI_LOCAL_GENERATION_PROFILES.
+const GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] =
+  COMFYUI_LOCAL_GENERATION_PROFILES;
 
 /**
- * Placeholder availability: every registry provider starts "connected".
- *
- * Account-health wiring belongs to the runtime-configuration owner (provider
- * connections/health, D-017). An EMPTY array cannot be used meanwhile: the
- * resolver rejects every profile without an availability entry
- * (`provider_connection_missing`), so no submission could ever leave
- * "accepted" and the 200 contract would be unreachable. The registry-derived
- * neutral entries keep resolution deterministic and mark the exact seam where
- * the runtime owner plugs live health state in.
+ * Real availability, scoped to the signed-in user's own tier (personal →
+ * system fallback — same precedence as every other job dispatch, see
+ * docs/designs/2026-08-20-用户绑定LLM连接隔离.md). A registry provider is
+ * "connected" only when it actually has an enabled provider_configs row for
+ * this user — replaces the old always-"connected" placeholder, which used to
+ * let an unconfigured cloud profile outrank (and then fail behind) the real
+ * local connection.
  */
-function placeholderAvailability(): GenerationProviderAvailabilityInput[] {
+function resolveAvailability(
+  db: MarkArtLandDb,
+  userId: string,
+): GenerationProviderAvailabilityInput[] {
+  const enabled = new Set(
+    enabledProviderConfigsForOwner(db, userId).map((entry) => entry.config.providerId),
+  );
   return [...new Set(GENERATION_PROFILE_REGISTRY.map((profile) => profile.providerId))].map(
-    (providerId) => ({ providerId, state: "connected" as const }),
+    (providerId) => ({
+      providerId,
+      state: enabled.has(providerId) ? ("connected" as const) : ("unavailable" as const),
+    }),
   );
 }
 
@@ -143,7 +150,7 @@ export async function POST(req: Request) {
     clientRequestId: parsed.data.requestId,
     recipe: parsed.data.recipe,
     capabilityProfiles: GENERATION_PROFILE_REGISTRY,
-    availability: placeholderAvailability(),
+    availability: resolveAvailability(db, userId),
   });
   if (!outcome.ok) return failureResponse(outcome);
 

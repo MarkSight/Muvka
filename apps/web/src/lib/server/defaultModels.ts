@@ -105,14 +105,30 @@ export function defaultModelRefForKind(
   projectId: string,
   kind: ModelKind,
 ): string | null {
-  // The project owner's explicit default model (personal or official source)
+  return defaultModelRefForOwner(db, resolveOwnerIdForProject(db, projectId), kind, projectId);
+}
+
+/**
+ * Same resolution as {@link defaultModelRefForKind}, for callers with no
+ * project to derive the owner from (e.g. the creation-home top bar's
+ * connection light, private-scope generation) — the binding itself is
+ * global-only regardless, so only the provider-config tier needs an owner.
+ */
+export function defaultModelRefForOwner(
+  db: MarkArtLandDb,
+  ownerId: string | null,
+  kind: ModelKind,
+  // Only threaded through to `defaultTextModelName`'s own project-scoped
+  // extra fallback (audit/skill wiring); omit for a project-less caller.
+  projectIdForTextFallback?: string,
+): string | null {
+  // The owner's explicit default model (personal or official source)
   // outranks the global chain for every kind (personalModels is the owner).
-  const ownerId = resolveOwnerIdForProject(db, projectId);
   const explicit = ownerDefaultModelSource(db, ownerId, kind);
   if (explicit) return explicit.ref;
 
-  if (kind === "text") {
-    const textModel = defaultTextModelName(db, projectId);
+  if (kind === "text" && projectIdForTextFallback !== undefined) {
+    const textModel = defaultTextModelName(db, projectIdForTextFallback);
     if (textModel) return textModel;
   }
   const bindings = db

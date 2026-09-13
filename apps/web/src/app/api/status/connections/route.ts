@@ -1,7 +1,7 @@
 import { currentUserId } from "@/lib/server/auth";
 import { type ConnectionModelKind, providerForModelRef } from "@/lib/server/connectionStatus";
 import { serverContext } from "@/lib/server/context";
-import { defaultModelRefForKind } from "@/lib/server/defaultModels";
+import { defaultModelRefForKind, defaultModelRefForOwner } from "@/lib/server/defaultModels";
 import { cachedConnectionSnapshot } from "@/lib/server/healthCache";
 import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
 import { BUILTIN_PROVIDERS, type ConnectionStatus } from "@markartland/providers";
@@ -26,7 +26,12 @@ export async function GET(req: Request) {
   const result: Record<string, ConnectionStatus | null> = {};
 
   for (const kind of kinds) {
-    const modelRef = projectId ? defaultModelRefForKind(db, projectId, kind) : null;
+    // The default binding is global regardless of project (2026-08-20 范围收
+    // 缩) — a caller with no project (creation home) still gets the REAL
+    // default, not an arbitrary "first enabled provider" guess.
+    const modelRef = projectId
+      ? defaultModelRefForKind(db, projectId, kind)
+      : defaultModelRefForOwner(db, userId, kind);
     const provider = providerForModelRef(
       kind as ConnectionModelKind,
       modelRef,

@@ -19,6 +19,13 @@ const projectLayoutSource = readFileSync(
   fileURLToPath(new URL("./layout.tsx", import.meta.url)),
   "utf8",
 );
+// The tasks-polling query moved into the shared ConnectionStatusLight
+// (2026-09-13, reused on the creation home top bar too) — same query key,
+// same staleness contract, just no longer inlined in this page's layout.
+const connectionStatusLightSource = readFileSync(
+  fileURLToPath(new URL("../../../components/ConnectionStatusLight.tsx", import.meta.url)),
+  "utf8",
+);
 const tasksPageSource = readFileSync(
   fileURLToPath(new URL("./tasks/page.tsx", import.meta.url)),
   "utf8",
@@ -66,8 +73,9 @@ describe("project stage progressive loading", () => {
     // invalidated while unmounted refetches the moment its stage is reopened.
     expect(appProvidersSource).toContain("refetchOnMount: true");
     expect(appProvidersSource).not.toContain("refetchOnMount: false");
-    expect(projectLayoutSource).toContain('queryKey: ["tasks", projectId]');
+    expect(connectionStatusLightSource).toContain('queryKey: ["tasks", projectId ?? null]');
     expect(projectLayoutSource).not.toContain('queryKey: ["active-tasks", projectId]');
+    expect(connectionStatusLightSource).not.toContain('queryKey: ["active-tasks"');
   });
 
   it("keeps the tasks table shell visible while task rows load", () => {

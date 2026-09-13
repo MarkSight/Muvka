@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DICTIONARIES } from "../../../lib/i18n/dictionaries";
+import { DICTIONARIES } from "../i18n/dictionaries";
 import { busyKindsFromTasks, connectionEntries } from "./connectionIndicators";
 
 describe("connection indicators", () => {

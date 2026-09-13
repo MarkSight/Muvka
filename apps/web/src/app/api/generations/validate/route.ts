@@ -4,9 +4,7 @@ import { getCreationThreadForUser } from "@/lib/server/dataObjects/creationThrea
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import {
-  MINIMAX_GENERATION_PROFILES,
-  SEEDANCE_GENERATION_PROFILES,
-  VIDU_Q3_GENERATION_PROFILES,
+  COMFYUI_LOCAL_GENERATION_PROFILES,
   resolveGenerationProfile,
 } from "@markartland/providers";
 import {
@@ -32,11 +30,12 @@ import { z } from "zod";
  * (D-009: 未经确认不静默降级), so `automaticAdjustments` is always empty.
  */
 
-const GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] = [
-  ...MINIMAX_GENERATION_PROFILES,
-  ...VIDU_Q3_GENERATION_PROFILES,
-  ...SEEDANCE_GENERATION_PROFILES,
-];
+// 2026-09-13: the composer connects ONLY to this deployment's local ComfyUI
+// (MiniMax H3 Config A, load-balanced across 3 GPUs) — the cloud vendor
+// profiles (hailuo-minimax/vidu/seedance) have no configured connection here
+// and are intentionally not offered; see COMFYUI_LOCAL_GENERATION_PROFILES.
+const GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] =
+  COMFYUI_LOCAL_GENERATION_PROFILES;
 
 const ValidateBodySchema = z
   .object({

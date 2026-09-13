@@ -29,6 +29,7 @@ const {
   mediaAssetMemberships,
   mediaAssetVersions,
   projects,
+  providerConfigs,
   tasks,
   users,
 } = await import("@markartland/db");
@@ -69,6 +70,21 @@ db.insert(projects)
     { id: "prj_2", userId: "usr_2", name: "Foreign Project", createdAt: 2, updatedAt: 2 },
   ])
   .run();
+// The registry now points only at the local ComfyUI connection (2026-09-13) —
+// a submission needs a real enabled provider_configs row, like production.
+db.insert(providerConfigs)
+  .values([
+    {
+      id: "pcf_test_comfyui",
+      providerId: "comfyui",
+      userId: null,
+      enabled: true,
+      inputValues: { baseUrl: "http://127.0.0.1:8188" },
+    },
+  ])
+  .run();
+
+const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-i2v:cwf_mty9pwrasxnp71d1";
 
 const THREADS_URL = "http://localhost/api/creation/threads";
 const GENERATIONS_URL = "http://localhost/api/generations";
@@ -260,8 +276,8 @@ describe("私人提交端到端（D-002/D-022/D-024）", () => {
     const submitted = await submitViaApi(threadId, "req-e2e-private-1", videoRecipe());
     expect(submitted.reused).toBe(false);
     expect(submitted.chosenProfile).toMatchObject({
-      providerId: "hailuo-minimax",
-      modelName: "MiniMax-H3",
+      providerId: "comfyui",
+      modelName: COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME,
     });
 
     // 私人零项目创建：projects 表行数不变。

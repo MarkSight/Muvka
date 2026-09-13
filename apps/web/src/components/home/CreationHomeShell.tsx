@@ -33,6 +33,7 @@ import "./creationHome.css";
  * the default CreationAssetInspector + AssetPicker composition when absent.
  */
 
+import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { GenerationComposer } from "@/components/generation/GenerationComposer";
 import {
   initialGenerationRecipe,
@@ -84,7 +85,11 @@ import {
 import { findAssetVersionById } from "./creationAssetInspectorModel";
 import type { ScopeShelfProject } from "./creationScopeShelfModel";
 import type { TimelineOutputView, TimelineRequestView } from "./creationTimelineModel";
-import { aggregateTimeline, appendTimelinePage } from "./creationTimelineModel";
+import {
+  appendTimelinePage,
+  hasActiveTimelineRequest,
+  timelineRequestViewModels,
+} from "./creationTimelineModel";
 import {
   type DrawerId,
   type DrawerState,
@@ -328,8 +333,12 @@ export function CreationHomeShell({
   );
 
   // --- C-003 request digests for the timeline (T-E06-F07-037) ---------------
-  // Output rows have no read endpoint yet — the aggregation runs with empty
-  // output rows today and picks them up unchanged once that owner lands.
+  // Each row already carries its own `outputs` (joined server-side, 2026-09-13
+  // — local ComfyUI generation wiring), so the view models are built directly
+  // from the fetched rows. There is no live-push yet (the SSE stream route
+  // exists but nothing here subscribes to it), so a request that's still
+  // dispatching/polling is picked up by a fast poll instead of going stale
+  // until the next full page load.
   const timelineQuery = useInfiniteQuery({
     queryKey: ["creationTimeline", activeThreadId],
     queryFn: ({ pageParam }) => {
@@ -339,6 +348,10 @@ export function CreationHomeShell({
     initialPageParam: "",
     getNextPageParam: (lastPage) => lastPage.requests.nextCursor ?? undefined,
     enabled: !!me.data?.user && !!activeThreadId,
+    refetchInterval: (query) => {
+      const firstPage = query.state.data?.pages[0];
+      return firstPage && hasActiveTimelineRequest(firstPage.requests.items) ? 2500 : false;
+    },
   });
 
   const timelineRows = useMemo<CreationRequestSummaryRow[]>(
@@ -350,7 +363,7 @@ export function CreationHomeShell({
     [timelineQuery.data],
   );
 
-  const timelineRequests = useMemo(() => aggregateTimeline(timelineRows, []), [timelineRows]);
+  const timelineRequests = useMemo(() => timelineRequestViewModels(timelineRows), [timelineRows]);
 
   // D-004: the committed session's immutable scope, derived from the thread
   // list DTO for the read-only chip.
@@ -489,6 +502,25 @@ export function CreationHomeShell({
     [draftScope, activeThreadId],
   );
 
+  // D-017: the first legal profile from the validate precheck drives the UI.
+  // While the draft is illegal (e.g. the very first video draft), the spec bar
+  // still renders the real matrix for the draft's modality (D-009) so the
+  // user can steer into a legal combination instead of a degenerate fallback.
+  const composerCapability = useMemo(
+    () =>
+      validateResult
+        ? validateResult.valid
+          ? (validateResult.capabilities[0] ?? null)
+          : // Illegal draft: render the real matrix for the draft's OWN modality
+            // only. Cross-modality fallbacks (a video profile on an image draft)
+            // manufacture a nonsense modality conflict and disable submit.
+            (validateResult.allCapabilities.find(
+              (entry) => entry.modality === validateResult.normalizedRecipe?.modality,
+            ) ?? null)
+        : null,
+    [validateResult],
+  );
+
   /**
    * D-002 #6 first-submission closure: create the thread for the chosen draft
    * scope (uncommitted sessions only), freeze the request via POST
@@ -514,34 +546,25 @@ export function CreationHomeShell({
           return;
         }
         void invalidateThreads().catch(() => {});
+        // The submit only changes `activeThreadId` (and therefore refetches
+        // the timeline) on the FIRST submission of a session — every later
+        // send in the same thread reused the same query key and would
+        // otherwise sit stale until the next poll tick or reload.
+        void queryClient.invalidateQueries({ queryKey: ["creationTimeline", threadId] });
         openThread(threadId);
+        // Sent: clear the composer for the next turn, same as a chat input —
+        // otherwise the prompt/references from the just-submitted request
+        // linger and look like the send silently did nothing.
+        setDraftRecipe(initialGenerationRecipe(recipe.modality, composerCapability));
       } catch {
         setSubmitError("failed");
       } finally {
         setSubmitPending(false);
       }
     },
-    [activeThreadId, draftScope, invalidateThreads, openThread],
+    [activeThreadId, composerCapability, draftScope, invalidateThreads, openThread, queryClient],
   );
 
-  // D-017: the first legal profile from the validate precheck drives the UI.
-  // While the draft is illegal (e.g. the very first video draft), the spec bar
-  // still renders the real matrix for the draft's modality (D-009) so the
-  // user can steer into a legal combination instead of a degenerate fallback.
-  const composerCapability = useMemo(
-    () =>
-      validateResult
-        ? validateResult.valid
-          ? (validateResult.capabilities[0] ?? null)
-          : // Illegal draft: render the real matrix for the draft's OWN modality
-            // only. Cross-modality fallbacks (a video profile on an image draft)
-            // manufacture a nonsense modality conflict and disable submit.
-            (validateResult.allCapabilities.find(
-              (entry) => entry.modality === validateResult.normalizedRecipe?.modality,
-            ) ?? null)
-        : null,
-    [validateResult],
-  );
   const validateConflicts = validateResult && !validateResult.valid ? validateResult.conflicts : [];
 
   // --- Picker/timeline → composer reference wiring (T036/T037) ---------------
@@ -804,7 +827,8 @@ export function CreationHomeShell({
           </button>
         )}
         <span className="creation-topbar-title">{t.appName}</span>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-3">
+          <ConnectionStatusLight />
           {/* D-001: project management stays reachable from the home top bar. */}
           <Link href="/projects" className="creation-topbar-link" title={t.projects}>
             {t.projects}

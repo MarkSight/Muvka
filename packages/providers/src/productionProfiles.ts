@@ -957,3 +957,149 @@ export const SEEDANCE_GENERATION_PROFILES: readonly GenerationCapabilityProfile[
   SEEDANCE_2_0_GENERATION_PROFILE,
   SEEDANCE_2_5_GENERATION_PROFILE,
 ];
+
+// ---------------------------------------------------------------------------
+// Local ComfyUI (MiniMax H3 Config A) — creation-home generation profiles
+// ---------------------------------------------------------------------------
+//
+// 2026-09-13: the creation-home composer previously offered ONLY the three
+// cloud vendor profiles above, none of which had a configured connection —
+// every image/video submission failed with capability_conflict or
+// provider_unavailable. This is the SAME local ComfyUI deployment the legacy
+// project production pages already dispatch to via `resolveJobProvider` +
+// `dispatchJob` (apps/web/src/lib/server/workers.ts) — not a new transport,
+// not the separate/unfinished `comfyui_local` admission scaffold above (that
+// is a different in-progress feature — a real node/workflow probe gate — and
+// is left untouched here).
+//
+// `modelName` intentionally carries a `:<comfyApiFileId>` suffix (the SAME
+// convention `model_bindings` already uses, see workers.ts `parseModelSelection`)
+// so the frozen attempt pins one exact registered ComfyUI workflow — never an
+// ambiguous "most recently uploaded workflow of this kind" fallback. If the
+// workflow is ever re-registered in Settings → ComfyUI, its id changes and
+// these constants must be updated to match (identical caveat to model_bindings).
+
+export const COMFYUI_GENERATION_PROVIDER_ID = "comfyui";
+const COMFYUI_LOCAL_CHANNEL = "local_comfyui_workflow";
+const COMFYUI_LOCAL_ENDPOINT = "local://comfyui/workflow";
+const COMFYUI_LOCAL_RESPONSE_CONTRACT = "comfyui_local_dispatch";
+
+/** Registered `comfy_api_files` ids this deployment currently pins to. */
+export const COMFYUI_LOCAL_WORKFLOW_IDS = {
+  image: "cwf_1a73ca980d0b8ad2d6d0",
+  h3ConfigAI2v: "cwf_mty9pwrasxnp71d1",
+  h3ConfigARef2va: "cwf_mty9pwrbd4tyepn9",
+} as const;
+
+/** Image modality has no duration axis — every mode still needs a structurally
+ * valid (but functionally unused, see validateGenerationRecipeCapability) entry. */
+const COMFYUI_IMAGE_DUMMY_RESOLUTION_DURATIONS = [{ resolution: "auto", durationsSec: [1] }];
+
+function comfyuiImageMode(
+  mode: "text" | "first" | "last",
+): GenerationCapabilityProfile["modes"][number] {
+  const inputs =
+    mode === "text"
+      ? []
+      : mode === "first"
+        ? [{ role: "first_frame" as const, min: 0, max: 1 }]
+        : [{ role: "last_frame" as const, min: 0, max: 1 }];
+  return {
+    mode,
+    endpoint: COMFYUI_LOCAL_ENDPOINT,
+    inputs,
+    maxMixedInputs: 1,
+    aspect: { kind: "adaptive", values: [] },
+    resolutionDurations: COMFYUI_IMAGE_DUMMY_RESOLUTION_DURATIONS,
+    audioOutput: "none",
+    frameRatePolicies: ["provider_native"],
+    economyMode: false,
+  };
+}
+
+/** Local ComfyUI image workflow — text-to-image, optionally first/last-frame conditioned. */
+export const COMFYUI_IMAGE_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-image:${COMFYUI_LOCAL_WORKFLOW_IDS.image}`,
+    profileVersion: "2026-09-comfyui-image",
+    modality: "image",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [comfyuiImageMode("text"), comfyuiImageMode("first"), comfyuiImageMode("last")],
+  });
+
+const H3_CONFIG_A_DURATIONS_SEC = Array.from({ length: 12 }, (_, index) => index + 4); // 4..15
+const H3_CONFIG_A_RESOLUTION_DURATIONS = [
+  { resolution: "768P", durationsSec: H3_CONFIG_A_DURATIONS_SEC },
+  { resolution: "2K", durationsSec: H3_CONFIG_A_DURATIONS_SEC },
+];
+// H3 always renders audio+video in one pass (native, not an optional add-on) —
+// see comfyAdapt.ts `isNativeAudioVideoOperation`.
+const H3_CONFIG_A_AUDIO_OUTPUT = "always" as const;
+
+/** MiniMax H3 Config A, image-to-video: text or a single first-frame reference. */
+export const COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-minimax-h3-configa-i2v:${COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v}`,
+    profileVersion: "2026-09-comfyui-h3-configa-i2v",
+    modality: "video",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "text",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [],
+        maxMixedInputs: 0,
+        aspect: { kind: "adaptive_or_fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+        resolutionDurations: H3_CONFIG_A_RESOLUTION_DURATIONS,
+        audioOutput: H3_CONFIG_A_AUDIO_OUTPUT,
+        frameRatePolicies: ["provider_native", "24fps"],
+        economyMode: false,
+      },
+      {
+        mode: "first",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [{ role: "first_frame", min: 1, max: 1 }],
+        maxMixedInputs: 1,
+        aspect: { kind: "adaptive_or_fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+        resolutionDurations: H3_CONFIG_A_RESOLUTION_DURATIONS,
+        audioOutput: H3_CONFIG_A_AUDIO_OUTPUT,
+        frameRatePolicies: ["provider_native", "24fps"],
+        economyMode: false,
+      },
+    ],
+  });
+
+/** MiniMax H3 Config A, reference-conditioned: up to 9 identity/style images. */
+export const COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-minimax-h3-configa-ref2va:${COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigARef2va}`,
+    profileVersion: "2026-09-comfyui-h3-configa-ref2va",
+    modality: "video",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "reference",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [{ role: "reference_image", min: 1, max: 9 }],
+        maxMixedInputs: 9,
+        aspect: { kind: "adaptive_or_fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+        resolutionDurations: H3_CONFIG_A_RESOLUTION_DURATIONS,
+        audioOutput: H3_CONFIG_A_AUDIO_OUTPUT,
+        frameRatePolicies: ["provider_native", "24fps"],
+        economyMode: false,
+      },
+    ],
+  });
+
+/** All local-ComfyUI generation profiles for the creation-home resolver registry. */
+export const COMFYUI_LOCAL_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
+  COMFYUI_IMAGE_GENERATION_PROFILE,
+  COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE,
+  COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE,
+];

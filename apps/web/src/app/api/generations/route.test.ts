@@ -28,6 +28,7 @@ const {
   generationRequests,
   mediaAssetMemberships,
   mediaAssetVersions,
+  providerConfigs,
   tasks,
   users,
 } = await import("@markartland/db");
@@ -41,11 +42,27 @@ const { createCreationThread, patchCreationThread, resolveCreationScope } = awai
   "@/lib/server/dataObjects/creationThreadCommands"
 );
 
+const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-i2v:cwf_mty9pwrasxnp71d1";
+
 runMigrations(db);
 db.insert(users)
   .values([
     { id: "usr_1", name: "creator", passwordHash: "test-only", createdAt: 1 },
     { id: "usr_2", name: "someone-else", passwordHash: "test-only", createdAt: 2 },
+  ])
+  .run();
+// The registry now points only at the local ComfyUI connection (2026-09-13,
+// discarding the unconfigured cloud vendor profiles) — a submission needs a
+// real enabled provider_configs row, exactly like production.
+db.insert(providerConfigs)
+  .values([
+    {
+      id: "pcf_test_comfyui",
+      providerId: "comfyui",
+      userId: null,
+      enabled: true,
+      inputValues: { baseUrl: "http://127.0.0.1:8188" },
+    },
   ])
   .run();
 
@@ -146,8 +163,8 @@ describe("POST /api/generations", () => {
     expect(body.reused).toBe(false);
     expect(body.threadId).toBe(threadId);
     expect(body.chosenProfile).toMatchObject({
-      providerId: "hailuo-minimax",
-      modelName: "MiniMax-H3",
+      providerId: "comfyui",
+      modelName: COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME,
     });
     expect(body.normalizedRecipe.output.video.audioIntent).toBe("native");
     expect(Array.isArray(body.resolverTrace)).toBe(true);
@@ -242,9 +259,10 @@ describe("POST /api/generations", () => {
     };
     expect(body.error).toBe("capability_conflict");
     // The resolver's failure shape is forwarded verbatim: per-profileRef detail
-    // over the full frozen registry, all six profiles rejected.
+    // over the full frozen (local-only) registry, all three profiles rejected
+    // (1 image + 2 video).
     expect(body.conflicts.ok).toBe(false);
-    expect(body.conflicts.conflicts).toHaveLength(6);
+    expect(body.conflicts.conflicts).toHaveLength(3);
     const codes = body.conflicts.conflicts.flatMap((entry) =>
       entry.conflicts.map((conflict) => conflict.code),
     );

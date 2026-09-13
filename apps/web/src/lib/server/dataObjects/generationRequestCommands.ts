@@ -17,7 +17,7 @@ import {
 } from "@markartland/providers";
 import type { GenerationCapabilityProfile, GenerationRecipe } from "@markartland/shared";
 import { canonicalGenerationRecipe, newId, normalizeGenerationRecipe } from "@markartland/shared";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { type CreationThreadDto, touchThreadOnSubmission } from "./creationThreadCommands.js";
 
 /**
@@ -500,17 +500,72 @@ export function listGenerationEvents(
 // Timeline reads: requests of one thread, paginated (D-005/C-003)
 // ---------------------------------------------------------------------------
 
+export interface GenerationRequestOutputDto {
+  id: string;
+  requestId: string;
+  ordinal: number;
+  state: string;
+  hasNativeAudio: boolean;
+  lateResult: boolean;
+  mediaVersionId: string | null;
+  errorReason: string | null;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  mediaKind: string | null;
+}
+
 export interface GenerationRequestSummaryDto {
   id: string;
   state: string;
   modality: string;
   promptText: string;
   createdAt: number;
+  parentRequestId: string | null;
+  operation: string | null;
+  outputs: GenerationRequestOutputDto[];
 }
 
 export interface GenerationRequestListPage {
   items: GenerationRequestSummaryDto[];
   nextCursor: string | null;
+}
+
+/** Every output row for a page of requests, joined with its media version's
+ * technical metadata (width/height/durationMs) — the timeline card needs
+ * these to render a candidate without a second round-trip per output. */
+function outputsByRequestId(
+  db: MarkArtLandDb,
+  requestIds: readonly string[],
+): Map<string, GenerationRequestOutputDto[]> {
+  const byRequest = new Map<string, GenerationRequestOutputDto[]>();
+  if (requestIds.length === 0) return byRequest;
+  const rows = db
+    .select({
+      id: generationRequestOutputs.id,
+      requestId: generationRequestOutputs.requestId,
+      ordinal: generationRequestOutputs.ordinal,
+      state: generationRequestOutputs.state,
+      hasNativeAudio: generationRequestOutputs.hasNativeAudio,
+      lateResult: generationRequestOutputs.lateResult,
+      mediaVersionId: generationRequestOutputs.mediaVersionId,
+      errorReason: generationRequestOutputs.errorReason,
+      mediaKind: generationRequestOutputs.mediaKind,
+      width: mediaAssetVersions.width,
+      height: mediaAssetVersions.height,
+      durationMs: mediaAssetVersions.durationMs,
+    })
+    .from(generationRequestOutputs)
+    .leftJoin(mediaAssetVersions, eq(mediaAssetVersions.id, generationRequestOutputs.mediaVersionId))
+    .where(inArray(generationRequestOutputs.requestId, [...requestIds]))
+    .orderBy(generationRequestOutputs.ordinal)
+    .all();
+  for (const row of rows) {
+    const list = byRequest.get(row.requestId) ?? [];
+    list.push(row);
+    byRequest.set(row.requestId, list);
+  }
+  return byRequest;
 }
 
 function decodeRequestCursor(cursor: string): { createdAt: number; id: string } | null {
@@ -549,6 +604,8 @@ export function listGenerationRequestsForThread(
       modality: generationRequests.modality,
       promptText: generationRequests.promptText,
       createdAt: generationRequests.createdAt,
+      parentRequestId: generationRequests.parentRequestId,
+      operation: generationRequests.operation,
     })
     .from(generationRequests)
     .where(and(...conditions))
@@ -556,7 +613,18 @@ export function listGenerationRequestsForThread(
     .limit(limit + 1)
     .all();
   const hasMore = rows.length > limit;
-  const page = hasMore ? rows.slice(0, limit) : rows;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  // Candidate outputs (mediaVersionId/errorReason/state, width/height/duration
+  // via the media version join) — without this the timeline can only ever
+  // show the request's own state label, never the actual generated result.
+  const outputs = outputsByRequestId(
+    db,
+    pageRows.map((row) => row.id),
+  );
+  const page: GenerationRequestSummaryDto[] = pageRows.map((row) => ({
+    ...row,
+    outputs: outputs.get(row.id) ?? [],
+  }));
   const last = page[page.length - 1];
   return {
     ok: true,

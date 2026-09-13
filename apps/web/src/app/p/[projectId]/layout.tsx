@@ -1,6 +1,7 @@
 "use client";
 
 import { AdminPreview } from "@/components/AdminPreview";
+import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
 import { ProjectChangeSubscriber } from "@/components/agent/ProjectChangeSubscriber";
@@ -8,7 +9,6 @@ import { SettingsModal } from "@/components/settings/SettingsModal";
 import { CommandPalette } from "@/components/workflow/CommandPalette";
 import { WorkspaceSupport } from "@/components/workflow/WorkspaceSupport";
 import { api } from "@/lib/api";
-import { activitySnapshot, isActivityBusy, subscribeActivity } from "@/lib/client/activity";
 import { useDocumentBadge } from "@/lib/client/documentBadge";
 import { GenerationStreamProvider } from "@/lib/client/generationStream";
 import { projectStagePrimaryWarmupTarget, projectWarmupTargets } from "@/lib/client/projectWarmup";
@@ -22,13 +22,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Home, ListChecks, Moon, Search, Settings, Sun } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { busyKindsFromTasks, connectionEntries } from "./connectionIndicators";
-
-interface ConnectionStatus {
-  providerName: string;
-  state: "connected" | "disconnected" | "unknown";
-}
+import { useEffect, useMemo, useState } from "react";
 
 export default function ProjectLayout({ children }: { children: React.ReactNode }) {
   const { t, locale, setLocale } = useI18n();
@@ -244,77 +238,5 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
 
 /** Small system connection indicators under the language setting. */
 function ConnectionDots({ projectId }: { projectId: string }) {
-  const { t, locale } = useI18n();
-  const queryClient = useQueryClient();
-  const activity = useSyncExternalStore(subscribeActivity, activitySnapshot, activitySnapshot);
-  const hasLocalActivity = Object.values(activity).some((count) => count > 0);
-  const status = useQuery({
-    queryKey: ["connections", projectId],
-    queryFn: () =>
-      api<{ connections: Record<string, ConnectionStatus | null> }>(
-        `/api/status/connections?projectId=${projectId}`,
-      ),
-    refetchInterval: hasLocalActivity ? 12000 : 30000,
-  });
-  const tasks = useQuery({
-    queryKey: ["tasks", projectId],
-    queryFn: () =>
-      api<{ tasks: { type: string; state: string }[] }>(`/api/projects/${projectId}/tasks`),
-    refetchInterval: (query) =>
-      busyKindsFromTasks(query.state.data?.tasks ?? []).size > 0 || hasLocalActivity ? 1500 : 15000,
-  });
-  // `activity` is an event signal: each change must trigger a task refresh.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: activity intentionally triggers the effect without being read.
-  useEffect(() => {
-    queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
-  }, [activity, projectId, queryClient]);
-  const busyKinds = busyKindsFromTasks(tasks.data?.tasks ?? []);
-
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 px-2">
-      {connectionEntries(locale, t).map(({ key, label }) => {
-        const conn = status.data?.connections[key] ?? null;
-        const busy = busyKinds.has(key) || isActivityBusy(key);
-        const color =
-          conn?.state === "connected"
-            ? "bg-emerald-500"
-            : conn?.state === "disconnected"
-              ? "bg-red-500"
-              : conn?.state === "unknown"
-                ? "bg-amber-500"
-                : "bg-zinc-700";
-        const title = conn
-          ? `${label}: ${conn.providerName} — ${
-              conn.state === "connected"
-                ? t.connected
-                : conn.state === "disconnected"
-                  ? t.disconnected
-                  : "?"
-            }`
-          : `${label}: ${t.notConfigured}`;
-        return (
-          <span key={key} className="flex items-center gap-1" title={title}>
-            <ConnectionDot busy={busy} color={color} />
-            <span className="whitespace-nowrap text-[10px] text-zinc-500 truncate max-w-[100px]">
-              {label}
-            </span>
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
- * Bottom-left activity light. It spins while real backend work is in flight —
- * any task that is pending/running, or a generation request still mid-POST —
- * and settles to a static dot once everything finishes, fails, or is cancelled.
- * Driven by the shared task queue, so it reflects every generation surface.
- */
-function ConnectionDot({ busy, color }: { busy: boolean; color: string }) {
-  return busy ? (
-    <span className="inline-block h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-2 border-emerald-500/30 border-t-emerald-400" />
-  ) : (
-    <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${color}`} />
-  );
+  return <ConnectionStatusLight projectId={projectId} className="mt-2 px-2" />;
 }

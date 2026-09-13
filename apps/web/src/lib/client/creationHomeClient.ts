@@ -171,6 +171,22 @@ export async function listCreationAssets(input: {
   return (await res.json()) as CreationAssetPage;
 }
 
+/** One output row nested in a `?requests=1` request summary (C-003). */
+export interface CreationRequestOutputRow {
+  id: string;
+  requestId: string;
+  ordinal: number;
+  state: string;
+  hasNativeAudio: boolean;
+  lateResult: boolean;
+  mediaVersionId: string | null;
+  errorReason: string | null;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  mediaKind: string | null;
+}
+
 /** One `?requests=1` request summary row (C-003 thread detail digest). */
 export interface CreationRequestSummaryRow {
   id: string;
@@ -178,6 +194,9 @@ export interface CreationRequestSummaryRow {
   modality: string;
   promptText: string;
   createdAt: number;
+  parentRequestId: string | null;
+  operation: string | null;
+  outputs: CreationRequestOutputRow[];
 }
 
 export interface CreationTimelinePage {

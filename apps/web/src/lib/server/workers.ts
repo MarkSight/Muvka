@@ -2418,9 +2418,14 @@ function resolvedModel(resolved: ResolvedJobProvider) {
 /**
  * Parse a stored model reference into its parts. Handles the three forms the
  * UI can produce:
- *   "seedance-2-0"                  → a plain model name
- *   "comfyui::comfyui-image:cwf_1"  → a provider-prefixed ref (project default)
- *   "comfyui-image:cwf_1"           → a ComfyUI workflow ref (binding row)
+ *   "seedance-2-0"                        → a plain model name
+ *   "comfyui::comfyui-image:cwf_1"        → a provider-prefixed ref (project default)
+ *   "comfyui-image:cwf_1"                 → a ComfyUI workflow ref (binding row)
+ *   "comfyui-minimax-h3-configa-i2v:cwf_1" → a NAMED ComfyUI model pinned to one
+ *                                            registered workflow (not just the two
+ *                                            generic "comfyui-image"/"comfyui-video"
+ *                                            placeholders — any declared comfyui
+ *                                            model can carry a workflow-id suffix)
  * For ComfyUI it pulls out the workflow file id and the canonical model name.
  */
 function parseModelSelection(raw?: string | null): {
@@ -2436,9 +2441,9 @@ function parseModelSelection(raw?: string | null): {
     providerId = raw.slice(0, sep) || undefined;
     rest = raw.slice(sep + 2);
   }
-  const comfy = rest.match(/^comfyui-(image|video):(.+)$/);
+  const comfy = rest.match(/^(comfyui-[a-z0-9-]+):(.+)$/);
   if (comfy) {
-    return { providerId: "comfyui", modelName: `comfyui-${comfy[1]}`, workflowFileId: comfy[2] };
+    return { providerId: "comfyui", modelName: comfy[1], workflowFileId: comfy[2] };
   }
   return { providerId, modelName: rest };
 }
@@ -2456,7 +2461,20 @@ export function resolveJobProvider(
   kind: "image" | "video" | "tts",
   modelRef?: string | null,
 ): ResolvedJobProvider {
-  const ownerId = resolveOwnerIdForProject(db, projectId);
+  return resolveJobProviderForOwner(db, resolveOwnerIdForProject(db, projectId), kind, modelRef);
+}
+
+/**
+ * Same resolution as {@link resolveJobProvider}, for callers that already
+ * have the owner id (e.g. a private creation-home scope has no project row to
+ * derive it from — see `runCreationGeneration`).
+ */
+export function resolveJobProviderForOwner(
+  db: MarkArtLandDb,
+  ownerId: string | null,
+  kind: "image" | "video" | "tts",
+  modelRef?: string | null,
+): ResolvedJobProvider {
   const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) =>
     hydrateProviderConfig(entry.config),
   );
@@ -2741,7 +2759,15 @@ async function dispatchVendorVideo(
   );
 }
 
-async function dispatchJob(
+/**
+ * Run one generation against whichever transport the resolved provider uses
+ * (local ComfyUI workflow, vendor REST poll, or generic async-job HTTP API)
+ * and materialize the result into local object storage. Exported so any
+ * caller with its own request/attempt bookkeeping (e.g. the creation-home
+ * worker below) can dispatch through the exact same connection the legacy
+ * project pages use, instead of re-implementing per-transport submission.
+ */
+export async function dispatchJob(
   db: MarkArtLandDb,
   resolved: ResolvedJobProvider,
   kind: "image" | "video",
@@ -3522,6 +3548,13 @@ function videoMediaTypeForRef(ref: string): string {
   return "video/mp4";
 }
 
+function imageMediaTypeForRef(ref: string): string {
+  const lower = ref.toLowerCase();
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  return "image/png";
+}
+
 /** Creation recipe modes are wire modes except request-level lineage ones. */
 const CREATION_WIRE_MODE: Record<GenerationRecipe["mode"], VideoJobParams["mode"] | undefined> = {
   text: "text",
@@ -3535,6 +3568,59 @@ const CREATION_WIRE_MODE: Record<GenerationRecipe["mode"], VideoJobParams["mode"
   // recipe), not a vendor wire mode: the inputs carry the generation.
   regenerate: undefined,
 };
+
+/** Recipe input roles (GenerationInputRole) → GenerationIntent material roles
+ * (SlotRole) — the local ComfyUI dispatch path speaks SlotRole directly (see
+ * comfyClient.ts), while the frozen recipe still speaks GenerationInputRole. */
+const CREATION_INPUT_ROLE_TO_SLOT_ROLE: Record<GenerationRecipe["inputs"][number]["role"], string> =
+  {
+    first_frame: "first_frame",
+    last_frame: "last_frame",
+    reference_image: "identity_ref",
+    reference_video: "motion_video",
+    reference_audio: "audio_reference",
+    // Edit/extend are not offered by the local ComfyUI profiles today (see
+    // COMFYUI_LOCAL_GENERATION_PROFILES) — this mapping only exists so a
+    // structurally valid recipe never throws on an unreached branch.
+    edit_target: "identity_ref",
+  };
+
+/**
+ * Compile the frozen recipe into a `GenerationIntent` for the LOCAL ComfyUI
+ * dispatch path (resolveJobProviderForOwner + dispatchJob) — the same intent
+ * shape and the same materialization the legacy project image/video workers
+ * already use. Works for both modalities, unlike `compileCreationVideoParams`
+ * (vendor-only).
+ */
+function compileCreationGenerationIntent(db: MarkArtLandDb, recipe: GenerationRecipe): GenerationIntent {
+  const material: { role: string; value: string }[] = [];
+  for (const input of recipe.inputs) {
+    const version = db
+      .select({ dataRef: mediaAssetVersions.dataRef })
+      .from(mediaAssetVersions)
+      .where(eq(mediaAssetVersions.id, input.mediaVersionId))
+      .get();
+    if (!version) {
+      throw new CreationGenerationPermanentError(
+        "input_version_missing",
+        `generation input media version is gone: ${input.mediaVersionId}`,
+      );
+    }
+    material.push({
+      role: CREATION_INPUT_ROLE_TO_SLOT_ROLE[input.role],
+      value: materializeForProvider(version.dataRef),
+    });
+  }
+  const output = recipe.modality === "video" ? recipe.output.video : recipe.output.image;
+  return GenerationIntentSchema.parse({
+    modality: recipe.modality,
+    content: { text: recipe.prompt.text, negative: recipe.prompt.negative },
+    material,
+    aspect: "aspect" in output && output.aspect !== "adaptive" ? output.aspect : null,
+    durationSec: recipe.modality === "video" ? recipe.output.video.durationSec : null,
+    resolution: output.resolution,
+  });
+}
 
 /**
  * Compile the frozen recipe into vendor params: mode passes through, inputs
@@ -3795,15 +3881,72 @@ export async function runCreationGeneration(
     }
   };
 
-  // Image modality: the image dispatch owner is still the project image
-  // pipeline (runImageGeneration + mediaCandidates), which cannot serve a
-  // private scope (projectId "") yet. Until T028 merges this worker with that
-  // owner, image requests fail fast through the SAME attempt/output/event
-  // machinery — never silently.
   const recipe: GenerationRecipe = GenerationRecipeSchema.parse(request.recipe);
+
+  // Local ComfyUI dispatch (image AND video): the same connection the legacy
+  // project pages already use (resolveJobProviderForOwner + dispatchJob, see
+  // workers.ts above) — not the vendor REST poll machinery below, which only
+  // ever serves cloud providers. This is the ONLY dispatch path currently
+  // wired for image (the vendor path never supported image at all).
+  if (attempt.providerId === "comfyui") {
+    transitionGenerationAttempt(db, attempt.id, { state: "dispatching" });
+    try {
+      const pinnedModelName =
+        typeof attempt.wireSummary?.modelName === "string" ? attempt.wireSummary.modelName : null;
+      const resolved = resolveJobProviderForOwner(db, ownerUserId, recipe.modality, pinnedModelName);
+      const intent = compileCreationGenerationIntent(db, recipe);
+      transitionGenerationAttempt(db, attempt.id, { state: "polling" });
+      const resultPath = await dispatchJob(
+        db,
+        resolved,
+        recipe.modality,
+        intent,
+        signal,
+        options.onProviderSubmitted,
+      );
+      if (recipe.modality === "video") {
+        await materializeOutput(resultPath, [], false, true);
+      } else {
+        const bytes = await readFile(materializeForProvider(resultPath));
+        const version = materializeMediaVersion(db, {
+          ownerUserId,
+          dataRef: resultPath,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          byteLength: bytes.byteLength,
+          mediaKind: "image",
+          mediaType: bytes.length > 0 ? imageMediaTypeForRef(resultPath) : "image/png",
+        });
+        const complete = completeGenerationOutput(db, {
+          requestId: request.id,
+          attemptId: attempt.id,
+          ordinal: 0,
+          mediaVersionId: version.id,
+          hasNativeAudio: false,
+          lateResult: false,
+        });
+        if (!complete.ok && complete.kind !== "output_terminal") {
+          throw new CreationGenerationPermanentError(
+            "output_not_completable",
+            `generation output could not be completed: ${complete.kind}`,
+          );
+        }
+      }
+      transitionGenerationAttempt(db, attempt.id, { state: "succeeded" });
+      settleGenerationRequestOutputs(db, request.id);
+      return;
+    } catch (error) {
+      if (error instanceof CreationGenerationPermanentError) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      failAttempt("local_dispatch_failed", message);
+      throw new CreationGenerationPermanentError("local_dispatch_failed", message);
+    }
+  }
+
+  // Image modality: only the local ComfyUI path above serves image today —
+  // the vendor REST poll machinery below never supported it.
   if (recipe.modality === "image") {
     const message =
-      "image_dispatch_not_wired: creation-home image dispatch merges with the image worker owner in T028";
+      "image_dispatch_not_wired: no local ComfyUI image connection is configured, and no cloud image provider is wired into creation-home yet";
     transitionGenerationAttempt(db, attempt.id, { state: "dispatching" });
     failAttempt("image_dispatch_not_wired", message);
     throw new CreationGenerationPermanentError("image_dispatch_not_wired", message);
