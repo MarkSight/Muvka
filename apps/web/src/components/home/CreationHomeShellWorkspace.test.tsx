@@ -53,7 +53,7 @@ describe("CreationHomeShell default workspace wiring (T-E06-F02-032)", () => {
     expect(html).toContain('data-generation-submit="true"');
     expect(html).toContain("Generate");
     expect(html).toContain('aria-label="Prompt"');
-    expect(html).toContain('aria-pressed="true" data-modality-tab="image"');
+    expect(html).toContain('aria-pressed="true" data-modality-tab="video"');
     // 20260912: the glass card frame carries the upload/reference quick actions.
     expect(html).toContain('aria-label="Upload asset"');
     expect(html).toContain('aria-label="Add reference"');

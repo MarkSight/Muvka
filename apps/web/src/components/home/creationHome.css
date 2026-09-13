@@ -479,13 +479,25 @@
 /* D-009: the chip a conflict invalidates is outlined, never boxed away. */
 .generation-composer-chip[data-conflict="true"] select,
 .generation-composer-chip[data-conflict="true"] .generation-composer-select-trigger,
-.generation-composer-chip[data-conflict="true"] input {
+.generation-composer-chip[data-conflict="true"] input,
+.generation-composer-chip[data-conflict="true"].generation-composer-chip-count {
   border-color: rgb(var(--color-accent));
   box-shadow: 0 0 0 1px rgb(var(--color-accent) / 0.6);
 }
 
 .generation-composer-chip-select {
   position: relative;
+}
+
+.generation-composer-chip-select select {
+  padding-right: 28px;
+}
+
+.generation-composer-chip-select svg {
+  position: absolute;
+  right: 10px;
+  pointer-events: none;
+  color: rgb(var(--color-zinc-400));
 }
 
 .generation-composer-select-trigger svg {

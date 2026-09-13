@@ -486,8 +486,30 @@ describe("newGenerationRequestId (C-005 idempotency key)", () => {
 });
 
 describe("initialGenerationRecipe / retargetRecipeModality", () => {
-  it("defaults to an image/text draft with generic output fallbacks", () => {
+  it("defaults to a video/text draft matching primary provider (MiniMax) fallbacks", () => {
     const recipe = initialGenerationRecipe();
+    expect(recipe).toEqual({
+      modality: "video",
+      mode: "text",
+      prompt: { text: "" },
+      inputs: [],
+      controls: { promptEnhancement: false },
+      selection: { policy: "auto" },
+      output: {
+        video: {
+          durationSec: 5,
+          aspect: "16:9",
+          resolution: "768P",
+          frameRatePolicy: "provider_native",
+          audioIntent: "native",
+          format: "mp4",
+        },
+      },
+    });
+  });
+
+  it("builds image/text draft when image modality is explicitly requested", () => {
+    const recipe = initialGenerationRecipe("image");
     expect(recipe).toEqual({
       modality: "image",
       mode: "text",
@@ -529,7 +551,7 @@ describe("initialGenerationRecipe / retargetRecipeModality", () => {
     expect(video.controls).toEqual({ promptEnhancement: true, seed: 7 });
     expect(video.inputs).toHaveLength(1);
     expect(videoOutputOf(video).format).toBe("mp4");
-    expect(videoOutputOf(video).audioIntent).toBe("silent");
+    expect(videoOutputOf(video).audioIntent).toBe("native");
   });
 
   it("is identity when the modality is unchanged", () => {

@@ -447,4 +447,23 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     expect(html).toContain("disabled");
     expect(html).toContain('data-generation-submit="true"');
   });
+
+  it("renders aspect and resolution chip selects for image modality", () => {
+    const imageRecipe = makeImageRecipe();
+    const html = renderToStaticMarkup(
+      <GenerationComposer {...composerProps({ recipe: imageRecipe, capability: IMAGE_PROJECTION })} />,
+    );
+    expect(html).toContain('aria-label="Aspect"');
+    expect(html).toContain('aria-label="Resolution"');
+    expect(html).toContain('aria-label="Image count"');
+  });
+
+  it("clamps seed input with max bounds 4294967295", () => {
+    const html = renderToStaticMarkup(
+      <GenerationComposer {...composerProps({ recipe: makeVideoRecipe() })} />,
+    );
+    expect(html).toContain('max="4294967295"');
+    expect(html).toContain('min="0"');
+  });
 });
+

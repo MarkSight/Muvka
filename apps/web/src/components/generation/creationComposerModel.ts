@@ -267,13 +267,31 @@ export function suggestedRecipeFix(
   return conformToModeCapability(recipe, modeCapability, false);
 }
 
-function conformToModeCapability(
+export function conformToModeCapability(
   recipe: GenerationRecipe,
   modeCapability: UiModeCapability,
   modeChanged: boolean,
 ): SuggestedRecipeFix {
   if (recipe.modality === "image") {
-    return { recipe, changed: modeChanged };
+    const img = recipe.output.image;
+    const aspects = aspectOptionsFor(modeCapability);
+    const aspect = aspects.includes(img.aspect) ? img.aspect : (aspects[0] ?? img.aspect);
+    const resolutions = resolutionOptionsFor(modeCapability);
+    const resolution = resolutions.includes(img.resolution)
+      ? img.resolution
+      : (resolutions[0] ?? img.resolution);
+    const candidate: GenerationRecipe = {
+      ...recipe,
+      output: {
+        image: {
+          ...img,
+          aspect,
+          resolution,
+        },
+      },
+    };
+    const changed = modeChanged || aspect !== img.aspect || resolution !== img.resolution;
+    return changed ? { recipe: candidate, changed } : { recipe, changed: false };
   }
   const video = recipe.output.video;
   const aspects = aspectOptionsFor(modeCapability);
@@ -484,7 +502,8 @@ export function newGenerationRequestId(random: () => string = () => crypto.rando
  */
 const FALLBACK_IMAGE_ASPECT = "1:1";
 const FALLBACK_IMAGE_RESOLUTION = "1024x1024";
-const FALLBACK_VIDEO_RESOLUTION = "720p";
+const FALLBACK_VIDEO_ASPECT = "16:9";
+const FALLBACK_VIDEO_RESOLUTION = "768P";
 const FALLBACK_VIDEO_DURATION_SEC = 5;
 
 function projectionForModality(
@@ -515,28 +534,48 @@ export function outputForModality(
   const scoped = projectionForModality(projection, modality);
   const modeCapability = scoped?.modes[0] ?? null;
   if (modality === "image") {
+    const aspects = modeCapability ? aspectOptionsFor(modeCapability) : [FALLBACK_IMAGE_ASPECT];
+    const aspect = aspects.includes(FALLBACK_IMAGE_ASPECT)
+      ? FALLBACK_IMAGE_ASPECT
+      : (aspects[0] ?? FALLBACK_IMAGE_ASPECT);
+    const resolutions = modeCapability
+      ? resolutionOptionsFor(modeCapability)
+      : [FALLBACK_IMAGE_RESOLUTION];
+    const resolution = resolutions.includes(FALLBACK_IMAGE_RESOLUTION)
+      ? FALLBACK_IMAGE_RESOLUTION
+      : (resolutions[0] ?? FALLBACK_IMAGE_RESOLUTION);
     return {
       image: {
         count: 1,
-        aspect:
-          modeCapability && modeCapability.aspect.kind === "fixed"
-            ? (modeCapability.aspect.values[0] ?? FALLBACK_IMAGE_ASPECT)
-            : FALLBACK_IMAGE_ASPECT,
-        resolution: modeCapability?.resolutionDurations[0]?.resolution ?? FALLBACK_IMAGE_RESOLUTION,
+        aspect,
+        resolution,
         format: "png",
       },
     };
   }
-  const audio = audioControlState(modeCapability?.audioOutput ?? "none", "silent");
+  const audio = audioControlState(modeCapability?.audioOutput ?? "always", "native");
+  const aspects = modeCapability ? aspectOptionsFor(modeCapability) : [FALLBACK_VIDEO_ASPECT];
+  const aspect = aspects.includes(FALLBACK_VIDEO_ASPECT)
+    ? FALLBACK_VIDEO_ASPECT
+    : (aspects[0] ?? FALLBACK_VIDEO_ASPECT);
+  const resolutions = modeCapability
+    ? resolutionOptionsFor(modeCapability)
+    : [FALLBACK_VIDEO_RESOLUTION];
+  const resolution = resolutions.includes(FALLBACK_VIDEO_RESOLUTION)
+    ? FALLBACK_VIDEO_RESOLUTION
+    : (resolutions[0] ?? FALLBACK_VIDEO_RESOLUTION);
+  const resolutionEntry =
+    modeCapability?.resolutionDurations.find((entry) => entry.resolution === resolution) ??
+    modeCapability?.resolutionDurations[0];
+  const durations = resolutionEntry?.durationsSec ?? [FALLBACK_VIDEO_DURATION_SEC];
+  const durationSec = durations.includes(FALLBACK_VIDEO_DURATION_SEC)
+    ? FALLBACK_VIDEO_DURATION_SEC
+    : (durations[0] ?? FALLBACK_VIDEO_DURATION_SEC);
   return {
     video: {
-      durationSec:
-        modeCapability?.resolutionDurations[0]?.durationsSec[0] ?? FALLBACK_VIDEO_DURATION_SEC,
-      aspect:
-        modeCapability && modeCapability.aspect.kind === "fixed"
-          ? (modeCapability.aspect.values[0] ?? "adaptive")
-          : "adaptive",
-      resolution: modeCapability?.resolutionDurations[0]?.resolution ?? FALLBACK_VIDEO_RESOLUTION,
+      durationSec,
+      aspect,
+      resolution,
       frameRatePolicy: modeCapability?.frameRatePolicies[0] ?? "provider_native",
       audioIntent: audio.intent,
       format: "mp4",
@@ -544,9 +583,9 @@ export function outputForModality(
   };
 }
 
-/** D-002 #1: the empty-state draft defaults to image/text with no references. */
+/** D-002 #1: the empty-state draft defaults to video/text with MiniMax-matching defaults. */
 export function initialGenerationRecipe(
-  modality: GenerationModality = "image",
+  modality: GenerationModality = "video",
   projection: UiCapabilityProjection | null = null,
 ): GenerationRecipe {
   const scoped = projectionForModality(projection, modality);

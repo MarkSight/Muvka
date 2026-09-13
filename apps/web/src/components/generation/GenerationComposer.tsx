@@ -49,6 +49,7 @@ import {
   buildGenerationSummary,
   conflictFieldKeys,
   conflictedReferenceKeys,
+  conformToModeCapability,
   durationOptionsFor,
   localCapabilityConflicts,
   mergeComposerConflicts,
@@ -405,9 +406,19 @@ export function GenerationComposer(props: GenerationComposerProps) {
               capability?.modes.map((mode) => mode.mode) ?? [],
               recipe.mode,
             ).map((mode) => ({ value: mode, label: mode }))}
-            onChange={(mode) =>
-              props.onRecipeChange(withRecipeMode(recipe, mode as GenerationRecipe["mode"]))
-            }
+            onChange={(mode) => {
+              const nextMode = mode as GenerationRecipe["mode"];
+              const updated = withRecipeMode(recipe, nextMode);
+              if (capability) {
+                const targetModeCap = capability.modes.find((m) => m.mode === nextMode);
+                if (targetModeCap) {
+                  const fixed = conformToModeCapability(updated, targetModeCap, true);
+                  props.onRecipeChange(fixed.recipe);
+                  return;
+                }
+              }
+              props.onRecipeChange(updated);
+            }}
           />
 
           <ComposerChipSelect
@@ -484,9 +495,18 @@ export function GenerationComposer(props: GenerationComposerProps) {
                   modeCapability ? resolutionOptionsFor(modeCapability) : [],
                   video.resolution,
                 ).map((resolution) => ({ value: resolution, label: resolution }))}
-                onChange={(resolution) =>
-                  props.onRecipeChange(withVideoOutput(recipe, { resolution }))
-                }
+                onChange={(resolution) => {
+                  const nextDurations = modeCapability
+                    ? durationOptionsFor(modeCapability, resolution)
+                    : [];
+                  const nextDuration =
+                    nextDurations.length > 0 && !nextDurations.includes(video.durationSec)
+                      ? nextDurations[0]
+                      : video.durationSec;
+                  props.onRecipeChange(
+                    withVideoOutput(recipe, { resolution, durationSec: nextDuration }),
+                  );
+                }}
               />
             </>
           )}
@@ -526,30 +546,63 @@ export function GenerationComposer(props: GenerationComposerProps) {
           )}
 
           {recipe.modality === "image" && (
-            <label
-              className="generation-composer-chip generation-composer-chip-count"
-              data-chip="count"
-              data-conflict={chipConflict("count")}
-            >
-              <span className="sr-only">{t.generationComposerCountLabel}</span>
-              <span className="generation-composer-chip-prefix" aria-hidden="true">
-                ×
-              </span>
-              <input
-                type="number"
-                min={1}
-                max={8}
-                aria-label={t.generationComposerCountLabel}
-                value={recipe.output.image.count}
-                onChange={(event) => {
-                  const count = Number.parseInt(event.target.value, 10);
-                  if (!Number.isFinite(count)) return;
-                  props.onRecipeChange(
-                    withImageOutput(recipe, { count: Math.min(8, Math.max(1, count)) }),
-                  );
-                }}
+            <>
+              <ComposerChipSelect
+                ariaLabel={t.generationComposerAspectLabel}
+                chip="aspect"
+                conflict={chipConflict("aspect")}
+                value={recipe.output.image.aspect}
+                options={optionsWithCurrent(
+                  modeCapability
+                    ? aspectOptionsFor(modeCapability)
+                    : ["1:1", "16:9", "9:16", "4:3", "3:4"],
+                  recipe.output.image.aspect,
+                ).map((aspect) => ({
+                  value: aspect,
+                  label: aspect,
+                }))}
+                onChange={(aspect) => props.onRecipeChange(withImageOutput(recipe, { aspect }))}
               />
-            </label>
+              <ComposerChipSelect
+                ariaLabel={t.generationComposerResolutionLabel}
+                chip="resolution"
+                conflict={chipConflict("resolution")}
+                value={recipe.output.image.resolution}
+                options={optionsWithCurrent(
+                  modeCapability
+                    ? resolutionOptionsFor(modeCapability)
+                    : ["1024x1024", "768x768", "1280x720", "720x1280"],
+                  recipe.output.image.resolution,
+                ).map((resolution) => ({ value: resolution, label: resolution }))}
+                onChange={(resolution) =>
+                  props.onRecipeChange(withImageOutput(recipe, { resolution }))
+                }
+              />
+              <label
+                className="generation-composer-chip generation-composer-chip-count"
+                data-chip="count"
+                data-conflict={chipConflict("count")}
+              >
+                <span className="sr-only">{t.generationComposerCountLabel}</span>
+                <span className="generation-composer-chip-prefix" aria-hidden="true">
+                  ×
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  aria-label={t.generationComposerCountLabel}
+                  value={recipe.output.image.count}
+                  onChange={(event) => {
+                    const count = Number.parseInt(event.target.value, 10);
+                    if (!Number.isFinite(count)) return;
+                    props.onRecipeChange(
+                      withImageOutput(recipe, { count: Math.min(8, Math.max(1, count)) }),
+                    );
+                  }}
+                />
+              </label>
+            </>
           )}
         </div>
 
@@ -567,16 +620,21 @@ export function GenerationComposer(props: GenerationComposerProps) {
               <input
                 type="number"
                 min={0}
+                max={4294967295}
                 aria-label={t.generationComposerSeedLabel}
                 placeholder={t.generationComposerSeedPlaceholder}
                 value={recipe.controls.seed ?? ""}
                 onChange={(event) => {
                   const raw = event.target.value.trim();
-                  const seed = raw === "" ? undefined : Number.parseInt(raw, 10);
+                  const parsed = raw === "" ? undefined : Number.parseInt(raw, 10);
+                  const seed =
+                    parsed !== undefined && Number.isFinite(parsed)
+                      ? Math.min(4294967295, Math.max(0, parsed))
+                      : undefined;
                   props.onRecipeChange(
                     withRecipeControls(recipe, {
                       ...recipe.controls,
-                      seed: seed !== undefined && Number.isFinite(seed) ? seed : undefined,
+                      seed,
                     }),
                   );
                 }}
