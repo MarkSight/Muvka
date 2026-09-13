@@ -9,6 +9,13 @@ interface I18nValue {
   setLocale: (locale: Locale) => void;
 }
 
+/** Browser document language contract used by assistive technologies. */
+export const HTML_LANG_BY_LOCALE: Record<Locale, string> = {
+  en: "en",
+  zh: "zh-CN",
+  ja: "ja",
+};
+
 const I18nContext = createContext<I18nValue>({
   locale: "en",
   t: DICTIONARIES.en,
@@ -22,6 +29,10 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     const saved = window.localStorage.getItem("mal_locale") as Locale | null;
     if (saved && DICTIONARIES[saved]) setLocaleState(saved);
   }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = HTML_LANG_BY_LOCALE[locale];
+  }, [locale]);
 
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);

@@ -59,6 +59,9 @@ export const TASK_TERMINAL_EFFECT_POLICIES = {
   image_flow_generation: { failed: "image_flow_fail", cancelled: "image_flow_cancel" },
   video_prompt_generation: { failed: "track_fail", cancelled: "video_cancel" },
   video_generation: { failed: "track_fail", cancelled: "video_cancel" },
+  // Creation-home requests own their request/attempt state machine inside the
+  // worker; the task terminal state must not write it a second time.
+  creation_generation: NO_TERMINAL_EFFECTS,
   // Disabled at every entrypoint until the reconciler/dispatch worker exists
   // (see taskCapabilities.ts) — no row of this type can exist yet.
   native_av_generation: NO_TERMINAL_EFFECTS,

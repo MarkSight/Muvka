@@ -30,21 +30,21 @@ describe("providerBaseUrl", () => {
   });
 
   it("splices the ref2va model's own port onto the connection's configured host, rather than using either alone", () => {
-    const modelName = "comfyui-minimax-h3-ref2va";
+    const modelName = "comfyui-minimax-h3-configa-ref2va";
     const def = specializeDefForModel(comfyDef, modelName);
     const model = def.models.find((m) => m.modelName === modelName);
     const cfg = config({ inputValues: { baseUrl: "http://192.0.2.10:8188" } });
     // Neither the connection's own baseUrl (wrong instance — no ref2va model
     // loaded there) nor the model's literal localhost placeholder (unreachable
     // from a client that isn't the deploy box itself) is correct here.
-    expect(providerBaseUrl(def, cfg, model)).toBe("http://192.0.2.10:8189");
+    expect(providerBaseUrl(def, cfg, model)).toBe("http://192.0.2.10:8191");
   });
 
   it("falls back to the model's own baseUrl literally when the connection has no configured baseUrl", () => {
-    const modelName = "comfyui-minimax-h3-ref2va";
+    const modelName = "comfyui-minimax-h3-configa-ref2va";
     const def = specializeDefForModel(comfyDef, modelName);
     const model = def.models.find((m) => m.modelName === modelName);
     const cfg = config({ inputValues: {} });
-    expect(providerBaseUrl(def, cfg, model)).toBe("http://127.0.0.1:8189");
+    expect(providerBaseUrl(def, cfg, model)).toBe("http://127.0.0.1:8191");
   });
 });

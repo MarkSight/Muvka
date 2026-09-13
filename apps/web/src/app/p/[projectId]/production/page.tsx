@@ -1397,10 +1397,10 @@ function EpisodeStoryboardTable({
                       </td>
                       <td className="px-2 py-2">
                         <div className="space-y-2">
-                          <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
+                          <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                             <button
                               type="button"
-                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
                               disabled={promptState.disabled}
                               onClick={() => runPrompt(row)}
                             >
@@ -1409,7 +1409,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
                               onClick={() =>
                                 setPreviewStoryboardId(
                                   previewStoryboardId === row.id ? null : row.id,
@@ -1420,7 +1420,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
                               disabled={imageState.disabled}
                               onClick={() => runImages([row.id])}
                             >
@@ -1429,7 +1429,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
                               disabled={audioState.disabled}
                               title={row.subtitle?.trim() ? undefined : t.empty}
                               onClick={() => runAudio([row.id])}

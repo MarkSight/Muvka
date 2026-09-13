@@ -34,6 +34,7 @@ describe("task capabilities", () => {
       image_flow_generation: "image",
       video_prompt_generation: "video",
       video_generation: "video",
+      creation_generation: null,
       native_av_generation: "video",
       video_lipsync: "video",
       video_composite: null,

@@ -1,0 +1,676 @@
+/**
+ * Generation composer model (首页会话式生成与项目选择 D-009/D-016/D-017, T-E06-F03-033).
+ *
+ * Pure logic only. Everything the composer shows or enables derives from the
+ * standard `GenerationRecipe` plus the UI capability projection
+ * (`projectGenerationCapabilityForUi` output) — the component never branches
+ * on provider names and never fetches:
+ *   - immediate feedback is computed locally by rebuilding the
+ *     `GenerationCapabilityProfile` shape from the projection and running the
+ *     shared `validateGenerationRecipeCapability` (the single validation
+ *     owner, D-017);
+ *   - the remote `POST /api/generations/validate` call is owned by the parent
+ *     (Shell) and only triggered through the debounced `onValidateRequest`
+ *     callback; its conflicts flow back in via props.
+ *
+ * D-009: invalid selections are never silently dropped — the model only
+ * *proposes* fixes; applying them is a user action in the component.
+ */
+
+import {
+  type CreationGenerationMode,
+  type GenerationAudioOutputPolicy,
+  type GenerationCapabilityConflict,
+  type GenerationCapabilityProfile,
+  type GenerationInputRole,
+  type GenerationModality,
+  type GenerationRecipe,
+  type GenerationRecipeInput,
+  GenerationRecipeSchema,
+  type projectGenerationCapabilityForUi,
+  validateGenerationRecipeCapability,
+} from "@markartland/shared";
+
+/** UI capability projection consumed by the composer (D-017 / T-E05-F02-027). */
+export type UiCapabilityProjection = ReturnType<typeof projectGenerationCapabilityForUi>;
+export type UiModeCapability = UiCapabilityProjection["modes"][number];
+
+/** Modality-narrowed recipe shapes (the shared recipe is a discriminated union). */
+export type ImageGenerationRecipe = Extract<GenerationRecipe, { modality: "image" }>;
+export type VideoGenerationRecipe = Extract<GenerationRecipe, { modality: "video" }>;
+
+/**
+ * D-002/D-009: the composer requests a remote validate pass 300ms after the
+ * draft stops changing. The component uses `setTimeout(VALIDATION_DEBOUNCE_MS)`;
+ * this predicate keeps the threshold itself unit-testable.
+ */
+export const VALIDATION_DEBOUNCE_MS = 300;
+
+export function isValidationDebounceElapsed(
+  elapsedMs: number,
+  delayMs: number = VALIDATION_DEBOUNCE_MS,
+): boolean {
+  return elapsedMs >= delayMs;
+}
+
+/**
+ * Rebuilds the shared `GenerationCapabilityProfile` from the UI projection so
+ * the local precheck runs the exact same validation owner as the validate API
+ * and the submit resolver. `endpoint`/`channel`/`responseContract` never
+ * participate in capability decisions — they are filled with a marker value
+ * so the strict schema accepts the shape.
+ */
+export function capabilityProjectionToValidationProfile(
+  projection: UiCapabilityProjection,
+): GenerationCapabilityProfile {
+  return {
+    providerId: projection.providerId,
+    modelName: projection.modelName,
+    profileVersion: projection.profileRef.split(":")[2] || "ui-projection",
+    modality: projection.modality,
+    channel: "ui-projection",
+    modes: projection.modes.map((mode) => ({
+      mode: mode.mode,
+      endpoint: "ui-projection",
+      inputs: mode.inputRoles.map((entry) => ({
+        role: entry.role,
+        min: entry.min,
+        max: entry.max,
+      })),
+      maxMixedInputs: mode.maxMixedInputs,
+      aspect: { kind: mode.aspect.kind, values: [...mode.aspect.values] },
+      resolutionDurations: mode.resolutionDurations.map((entry) => ({
+        resolution: entry.resolution,
+        durationsSec: [...entry.durationsSec],
+      })),
+      audioOutput: mode.audioOutput,
+      frameRatePolicies: [...mode.frameRatePolicies],
+      economyMode: mode.economyMode,
+    })),
+    responseContract: "ui-projection",
+  };
+}
+
+/**
+ * Local, instant capability feedback (D-009 first layer). Structural problems
+ * of the *draft* are reported separately by `draftIssues` — the shared
+ * validator throws on structurally invalid recipes, so those are swallowed
+ * here and surfaced through the structural list instead.
+ */
+export function localCapabilityConflicts(
+  recipe: GenerationRecipe,
+  projection: UiCapabilityProjection,
+): GenerationCapabilityConflict[] {
+  try {
+    return validateGenerationRecipeCapability({
+      recipe,
+      profile: capabilityProjectionToValidationProfile(projection),
+    });
+  } catch {
+    return [];
+  }
+}
+
+export interface ComposerDraftIssue {
+  path: readonly (string | number)[];
+  messageKey: string;
+}
+
+/**
+ * Structurally invalid *draft* states (e.g. prompt cleared with no references,
+ * mode switched to `first` without a first-frame input). Returns the zod issue
+ * paths plus the shared message keys so the composer can render field-level
+ * problems before the recipe would be rejected at submit time.
+ */
+export function draftIssues(recipe: GenerationRecipe): ComposerDraftIssue[] {
+  const parsed = GenerationRecipeSchema.safeParse(recipe);
+  if (parsed.success) return [];
+  return parsed.error.issues.map((issue) => ({
+    path: issue.path as (string | number)[],
+    messageKey: issue.message,
+  }));
+}
+
+/** Dedupes local + remote conflicts by (code, path); local wins on ties. */
+export function mergeComposerConflicts(
+  local: readonly GenerationCapabilityConflict[],
+  remote: readonly GenerationCapabilityConflict[],
+): GenerationCapabilityConflict[] {
+  const seen = new Set<string>();
+  const merged: GenerationCapabilityConflict[] = [];
+  for (const conflict of [...local, ...remote]) {
+    const key = `${conflict.code}:${conflict.path.join("|")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(conflict);
+  }
+  return merged;
+}
+
+/**
+ * D-009 L-006 audio semantics. `none` hides the control entirely (the recipe
+ * keeps whatever the user chose — the conflict panel explains the problem);
+ * `always` locks native output with the "原生音画" note; `optional` offers
+ * the silent/native choice. The recipe is only ever changed by user action.
+ */
+export type AudioControlState =
+  | { kind: "hidden"; intent: "silent" }
+  | { kind: "choice"; intent: "silent" | "native" }
+  | { kind: "locked-native"; intent: "native" };
+
+export function audioControlState(
+  policy: GenerationAudioOutputPolicy,
+  current: "silent" | "native",
+): AudioControlState {
+  if (policy === "none") return { kind: "hidden", intent: "silent" };
+  if (policy === "always") return { kind: "locked-native", intent: "native" };
+  return { kind: "choice", intent: current === "native" ? "native" : "silent" };
+}
+
+/** Stable identity of a reference: same version under the same role is one input. */
+export function referenceInputKey(
+  input: Pick<GenerationRecipeInput, "mediaVersionId" | "role">,
+): string {
+  return `${input.mediaVersionId}:${input.role}`;
+}
+
+/** Reindexes ordinals to 0..n-1 preserving the given (display) order. */
+export function renumberReferenceInputs(
+  inputs: readonly GenerationRecipeInput[],
+): GenerationRecipeInput[] {
+  return inputs.map((input, index) =>
+    input.ordinal === index ? input : { ...input, ordinal: index },
+  );
+}
+
+/**
+ * D-014/D-002 #2: moves the reference at `ordinal` one slot up (-1) or down
+ * (+1) among ordinal-sorted peers. Edge moves return the renormalized list
+ * unchanged so the tray can always round-trip through onRecipeChange.
+ */
+export function moveReferenceInput(
+  inputs: readonly GenerationRecipeInput[],
+  ordinal: number,
+  delta: -1 | 1,
+): GenerationRecipeInput[] {
+  const ordered = [...inputs].sort((a, b) => a.ordinal - b.ordinal);
+  const index = ordered.findIndex((input) => input.ordinal === ordinal);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= ordered.length) return renumberReferenceInputs(ordered);
+  const current = ordered[index];
+  const neighbor = ordered[target];
+  if (!current || !neighbor) return renumberReferenceInputs(ordered);
+  const moved = [...ordered];
+  moved[index] = neighbor;
+  moved[target] = current;
+  return renumberReferenceInputs(moved);
+}
+
+/** Removes references by identity key and renumbers the survivors. */
+export function removeReferenceInputs(
+  inputs: readonly GenerationRecipeInput[],
+  keys: readonly string[] | ReadonlySet<string>,
+): GenerationRecipeInput[] {
+  const doomed = keys instanceof Set ? keys : new Set(keys);
+  const kept = inputs
+    .filter((input) => !doomed.has(referenceInputKey(input)))
+    .sort((a, b) => a.ordinal - b.ordinal);
+  return renumberReferenceInputs(kept);
+}
+
+/**
+ * D-009: references whose *role* is not allowed by the resolved mode are the
+ * ones a confirmed removal may drop (paths look like ["inputs", ordinal,
+ * "role"]). Quantity/duration conflicts stay visible without proposing
+ * removals — the user decides which reference to drop by hand.
+ */
+export function conflictedReferenceKeys(
+  recipe: GenerationRecipe,
+  conflicts: readonly GenerationCapabilityConflict[],
+): string[] {
+  const ordinals = new Set<number>();
+  for (const conflict of conflicts) {
+    if (conflict.code !== "input_role_unsupported") continue;
+    const ordinal = conflict.path[1];
+    if (typeof ordinal === "number") ordinals.add(ordinal);
+  }
+  if (ordinals.size === 0) return [];
+  const keys: string[] = [];
+  for (const input of recipe.inputs) {
+    if (ordinals.has(input.ordinal)) keys.push(referenceInputKey(input));
+  }
+  return keys;
+}
+
+/**
+ * D-009 suggested fix: conforms output controls (aspect/resolution/duration/
+ * frame rate/audio intent/economy) to the first allowed values — and switches
+ * to the first supported mode when the current mode is gone. Returns the
+ * candidate unchanged (changed=false) when nothing needs repair; applying it
+ * is always an explicit user action.
+ */
+export interface SuggestedRecipeFix {
+  recipe: GenerationRecipe;
+  changed: boolean;
+}
+
+export function suggestedRecipeFix(
+  recipe: GenerationRecipe,
+  projection: UiCapabilityProjection,
+): SuggestedRecipeFix {
+  const modeCapability = projection.modes.find((mode) => mode.mode === recipe.mode) ?? null;
+  if (!modeCapability) {
+    const fallbackMode = projection.modes[0];
+    if (!fallbackMode) return { recipe, changed: false };
+    return conformToModeCapability({ ...recipe, mode: fallbackMode.mode }, fallbackMode, true);
+  }
+  return conformToModeCapability(recipe, modeCapability, false);
+}
+
+function conformToModeCapability(
+  recipe: GenerationRecipe,
+  modeCapability: UiModeCapability,
+  modeChanged: boolean,
+): SuggestedRecipeFix {
+  if (recipe.modality === "image") {
+    return { recipe, changed: modeChanged };
+  }
+  const video = recipe.output.video;
+  const aspects = aspectOptionsFor(modeCapability);
+  const aspect = aspects.includes(video.aspect) ? video.aspect : (aspects[0] ?? video.aspect);
+  const resolutionEntry =
+    modeCapability.resolutionDurations.find((entry) => entry.resolution === video.resolution) ??
+    modeCapability.resolutionDurations[0];
+  const resolution = resolutionEntry?.resolution ?? video.resolution;
+  const durations = resolutionEntry?.durationsSec ?? [];
+  const durationSec = durations.includes(video.durationSec)
+    ? video.durationSec
+    : (durations[0] ?? video.durationSec);
+  const frameRatePolicy = modeCapability.frameRatePolicies.includes(video.frameRatePolicy)
+    ? video.frameRatePolicy
+    : (modeCapability.frameRatePolicies[0] ?? video.frameRatePolicy);
+  const audio = audioControlState(modeCapability.audioOutput, video.audioIntent);
+  const economyMode =
+    recipe.controls.economyMode && !modeCapability.economyMode
+      ? false
+      : recipe.controls.economyMode;
+  const candidate: GenerationRecipe = {
+    ...recipe,
+    output: {
+      video: {
+        ...video,
+        aspect,
+        resolution,
+        durationSec,
+        frameRatePolicy,
+        audioIntent: audio.intent,
+      },
+    },
+    controls: { ...recipe.controls, economyMode },
+  };
+  const changed =
+    modeChanged ||
+    aspect !== video.aspect ||
+    resolution !== video.resolution ||
+    durationSec !== video.durationSec ||
+    frameRatePolicy !== video.frameRatePolicy ||
+    audio.intent !== video.audioIntent ||
+    economyMode !== recipe.controls.economyMode;
+  // Nothing to repair: hand back the untouched original object.
+  return changed ? { recipe: candidate, changed } : { recipe, changed: false };
+}
+
+/** Select options for the aspect control per the mode's aspect policy. */
+export function aspectOptionsFor(modeCapability: UiModeCapability): string[] {
+  switch (modeCapability.aspect.kind) {
+    case "fixed":
+      return [...modeCapability.aspect.values];
+    case "adaptive":
+    case "input_derived":
+      return ["adaptive"];
+    case "adaptive_or_fixed":
+      return ["adaptive", ...modeCapability.aspect.values];
+  }
+}
+
+/**
+ * 20260912 重设计：spec chips inline-hint helpers (D-009 presentation layer).
+ * Pure mappings so the composer stays a props-driven renderer: which draft
+ * problems are visible where, and which spec chip a conflict points at.
+ */
+
+/**
+ * The untouched "nothing entered yet" draft: empty prompt and no references.
+ * The pristine state is the resting state of the card — its implied
+ * "prompt required" complaint is carried by the placeholder, never rendered
+ * as an error box (空草稿无报错).
+ */
+export function isPristineDraft(recipe: GenerationRecipe): boolean {
+  return recipe.prompt.text.trim() === "" && recipe.inputs.length === 0;
+}
+
+/**
+ * Structural draft problems that render in the inline hint. Identical to
+ * `draftIssues` except that the pristine empty draft hides the
+ * `generation_prompt_or_input_required` complaint; every other structural
+ * problem (e.g. a stale mode) stays visible in any state.
+ */
+export function visibleDraftIssues(recipe: GenerationRecipe): ComposerDraftIssue[] {
+  const issues = draftIssues(recipe);
+  if (!isPristineDraft(recipe)) return issues;
+  return issues.filter((issue) => issue.messageKey !== "generation_prompt_or_input_required");
+}
+
+/** Field keys a conflict can highlight on the spec chip row. */
+export type ComposerConflictField =
+  | "mode"
+  | "selection"
+  | "aspect"
+  | "resolution"
+  | "duration"
+  | "audio"
+  | "count"
+  | "prompt"
+  | "inputs";
+
+/**
+ * Capability conflicts that render in the inline hint. The pristine empty
+ * draft is the resting state — the validate API answers it with the
+ * `recipe_incomplete` complaint, which is implied by the placeholder and
+ * never renders as an error there (空草稿无报错). Every other conflict (local
+ * or remote) stays visible in any state.
+ */
+export function visibleComposerConflicts(
+  recipe: GenerationRecipe,
+  conflicts: readonly GenerationCapabilityConflict[],
+): GenerationCapabilityConflict[] {
+  if (!isPristineDraft(recipe)) return [...conflicts];
+  // `recipe_incomplete` is emitted by the validate API for the empty draft
+  // (wire contract in app/api/generations/validate) but is deliberately not a
+  // shared capability code — compare on the wire string.
+  return conflicts.filter((conflict) => (conflict.code as string) !== "recipe_incomplete");
+}
+
+/**
+ * Maps a conflict's zod-style path onto the spec chip it invalidates, so the
+ * row can outline the exact chip instead of boxing the whole card. Unknown
+ * paths map to nothing (never a wrong chip).
+ */
+export function conflictFieldKeys(
+  conflicts: readonly GenerationCapabilityConflict[],
+): Set<ComposerConflictField> {
+  const fields = new Set<ComposerConflictField>();
+  for (const conflict of conflicts) {
+    const parts = conflict.path.map((segment) => String(segment));
+    let field: ComposerConflictField | null = null;
+    if (parts.includes("mode")) field = "mode";
+    else if (parts[0] === "selection") field = "selection";
+    else if (parts.includes("aspect")) field = "aspect";
+    else if (parts.includes("resolution")) field = "resolution";
+    else if (parts.includes("durationSec")) field = "duration";
+    else if (parts.includes("audioIntent")) field = "audio";
+    else if (parts.includes("count")) field = "count";
+    else if (parts.includes("prompt")) field = "prompt";
+    else if (parts[0] === "inputs") field = "inputs";
+    if (field) fields.add(field);
+  }
+  return fields;
+}
+
+/**
+ * D-009 "非法控件不隐藏问题": the currently selected value always stays
+ * selectable in a `<select>` (appended when disallowed) so the invalid choice
+ * remains visible next to its field-level conflict.
+ */
+export function optionsWithCurrent(options: readonly string[], current: string): string[] {
+  return options.includes(current) ? [...options] : [...options, current];
+}
+
+export function resolutionOptionsFor(modeCapability: UiModeCapability): string[] {
+  return modeCapability.resolutionDurations.map((entry) => entry.resolution);
+}
+
+/** Allowed durations for a resolution; falls back to the first listed resolution. */
+export function durationOptionsFor(modeCapability: UiModeCapability, resolution: string): number[] {
+  const entry =
+    modeCapability.resolutionDurations.find((candidate) => candidate.resolution === resolution) ??
+    modeCapability.resolutionDurations[0];
+  return entry ? [...entry.durationsSec] : [];
+}
+
+export interface GenerationSummary {
+  modality: GenerationModality;
+  mode: string;
+  selectionPolicy: "auto" | "pinned";
+  pinnedModel: string | null;
+  outputSpec: string;
+  audioIntent: "silent" | "native" | null;
+  referenceCount: number;
+}
+
+/** D-002 #5: the pre-submit "expected result" summary, derived from the recipe. */
+export function buildGenerationSummary(recipe: GenerationRecipe): GenerationSummary {
+  const outputSpec =
+    recipe.modality === "image"
+      ? `${recipe.output.image.count} × ${recipe.output.image.aspect} · ${recipe.output.image.resolution}`
+      : `${recipe.output.video.durationSec}s · ${recipe.output.video.aspect} · ${recipe.output.video.resolution}`;
+  return {
+    modality: recipe.modality,
+    mode: recipe.mode,
+    selectionPolicy: recipe.selection.policy,
+    pinnedModel:
+      recipe.selection.policy === "pinned"
+        ? `${recipe.selection.providerId}:${recipe.selection.modelName}`
+        : null,
+    outputSpec,
+    audioIntent: recipe.modality === "video" ? recipe.output.video.audioIntent : null,
+    referenceCount: recipe.inputs.length,
+  };
+}
+
+/**
+ * Client request id for `POST /api/generations` (C-005 idempotency key).
+ * Injectable for deterministic tests; production uses `crypto.randomUUID()`.
+ */
+export function newGenerationRequestId(random: () => string = () => crypto.randomUUID()): string {
+  return random();
+}
+
+/*
+ * Generic, provider-agnostic fallbacks used only when no capability projection
+ * exists yet (e.g. the very first draft before the first validate round-trip).
+ * They describe formats, not provider capabilities — every real constraint
+ * comes from props.capability (D-017, "不复制 capability 常量").
+ */
+const FALLBACK_IMAGE_ASPECT = "1:1";
+const FALLBACK_IMAGE_RESOLUTION = "1024x1024";
+const FALLBACK_VIDEO_RESOLUTION = "720p";
+const FALLBACK_VIDEO_DURATION_SEC = 5;
+
+function projectionForModality(
+  projection: UiCapabilityProjection | null,
+  modality: GenerationModality,
+): UiCapabilityProjection | null {
+  return projection && projection.modality === modality ? projection : null;
+}
+
+function defaultModeFor(projection: UiCapabilityProjection | null, preferred: string): string {
+  if (projection?.modes.some((mode) => mode.mode === preferred)) return preferred;
+  return projection?.modes[0]?.mode ?? "text";
+}
+
+/** Builds the output block for a modality from the capability (or fallbacks). */
+export function outputForModality(
+  modality: "image",
+  projection: UiCapabilityProjection | null,
+): ImageGenerationRecipe["output"];
+export function outputForModality(
+  modality: "video",
+  projection: UiCapabilityProjection | null,
+): VideoGenerationRecipe["output"];
+export function outputForModality(
+  modality: GenerationModality,
+  projection: UiCapabilityProjection | null,
+): GenerationRecipe["output"] {
+  const scoped = projectionForModality(projection, modality);
+  const modeCapability = scoped?.modes[0] ?? null;
+  if (modality === "image") {
+    return {
+      image: {
+        count: 1,
+        aspect:
+          modeCapability && modeCapability.aspect.kind === "fixed"
+            ? (modeCapability.aspect.values[0] ?? FALLBACK_IMAGE_ASPECT)
+            : FALLBACK_IMAGE_ASPECT,
+        resolution: modeCapability?.resolutionDurations[0]?.resolution ?? FALLBACK_IMAGE_RESOLUTION,
+        format: "png",
+      },
+    };
+  }
+  const audio = audioControlState(modeCapability?.audioOutput ?? "none", "silent");
+  return {
+    video: {
+      durationSec:
+        modeCapability?.resolutionDurations[0]?.durationsSec[0] ?? FALLBACK_VIDEO_DURATION_SEC,
+      aspect:
+        modeCapability && modeCapability.aspect.kind === "fixed"
+          ? (modeCapability.aspect.values[0] ?? "adaptive")
+          : "adaptive",
+      resolution: modeCapability?.resolutionDurations[0]?.resolution ?? FALLBACK_VIDEO_RESOLUTION,
+      frameRatePolicy: modeCapability?.frameRatePolicies[0] ?? "provider_native",
+      audioIntent: audio.intent,
+      format: "mp4",
+    },
+  };
+}
+
+/** D-002 #1: the empty-state draft defaults to image/text with no references. */
+export function initialGenerationRecipe(
+  modality: GenerationModality = "image",
+  projection: UiCapabilityProjection | null = null,
+): GenerationRecipe {
+  const scoped = projectionForModality(projection, modality);
+  const mode = defaultModeFor(scoped, "text") as CreationGenerationMode;
+  if (modality === "image") {
+    return {
+      modality: "image",
+      mode,
+      prompt: { text: "" },
+      inputs: [],
+      controls: { promptEnhancement: false },
+      selection: { policy: "auto" },
+      output: outputForModality("image", projection),
+    };
+  }
+  return {
+    modality: "video",
+    mode,
+    prompt: { text: "" },
+    inputs: [],
+    controls: { promptEnhancement: false },
+    selection: { policy: "auto" },
+    output: outputForModality("video", projection),
+  };
+}
+
+/**
+ * Modality tab switch: prompt, controls, selection and references carry over;
+ * the output block is rebuilt for the new modality and the mode falls back to
+ * the first supported one. References that the new modality forbids surface
+ * as conflicts (with a confirmed-removal flow) — they are never dropped here.
+ */
+export function retargetRecipeModality(
+  recipe: GenerationRecipe,
+  modality: GenerationModality,
+  projection: UiCapabilityProjection | null,
+): GenerationRecipe {
+  if (recipe.modality === modality) return recipe;
+  const scoped = projectionForModality(projection, modality);
+  const mode = defaultModeFor(scoped, recipe.mode) as CreationGenerationMode;
+  if (modality === "image") {
+    return {
+      modality: "image",
+      mode,
+      prompt: recipe.prompt,
+      inputs: recipe.inputs,
+      controls: recipe.controls,
+      selection: recipe.selection,
+      output: outputForModality("image", projection),
+    };
+  }
+  return {
+    modality: "video",
+    mode,
+    prompt: recipe.prompt,
+    inputs: recipe.inputs,
+    controls: recipe.controls,
+    selection: recipe.selection,
+    output: outputForModality("video", projection),
+  };
+}
+
+/* --- Controlled-update helpers ------------------------------------------- */
+
+/**
+ * The shared `GenerationRecipe` is a discriminated union; spreading it raw in
+ * the component would collapse the union into a non-discriminatable object.
+ * These helpers narrow on the modality so every controlled update returns a
+ * proper `GenerationRecipe`.
+ */
+
+/** Replaces the reference list (already renumbered by the tray helpers). */
+export function withRecipeInputs(
+  recipe: GenerationRecipe,
+  inputs: GenerationRecipeInput[],
+): GenerationRecipe {
+  if (recipe.modality === "image") return { ...recipe, inputs };
+  return { ...recipe, inputs };
+}
+
+/** Replaces the prompt text, preserving the (optional) negative prompt. */
+export function withPromptText(recipe: GenerationRecipe, text: string): GenerationRecipe {
+  if (recipe.modality === "image") return { ...recipe, prompt: { ...recipe.prompt, text } };
+  return { ...recipe, prompt: { ...recipe.prompt, text } };
+}
+
+export function withRecipeMode(
+  recipe: GenerationRecipe,
+  mode: CreationGenerationMode,
+): GenerationRecipe {
+  if (recipe.modality === "image") return { ...recipe, mode };
+  return { ...recipe, mode };
+}
+
+export function withRecipeControls(
+  recipe: GenerationRecipe,
+  controls: GenerationRecipe["controls"],
+): GenerationRecipe {
+  if (recipe.modality === "image") return { ...recipe, controls };
+  return { ...recipe, controls };
+}
+
+export function withRecipeSelection(
+  recipe: GenerationRecipe,
+  selection: GenerationRecipe["selection"],
+): GenerationRecipe {
+  if (recipe.modality === "image") return { ...recipe, selection };
+  return { ...recipe, selection };
+}
+
+/** Patches the video output block; image recipes pass through untouched. */
+export function withVideoOutput(
+  recipe: GenerationRecipe,
+  patch: Partial<VideoGenerationRecipe["output"]["video"]>,
+): GenerationRecipe {
+  if (recipe.modality !== "video") return recipe;
+  return { ...recipe, output: { video: { ...recipe.output.video, ...patch } } };
+}
+
+/** Patches the image output block; video recipes pass through untouched. */
+export function withImageOutput(
+  recipe: GenerationRecipe,
+  patch: Partial<ImageGenerationRecipe["output"]["image"]>,
+): GenerationRecipe {
+  if (recipe.modality !== "image") return recipe;
+  return { ...recipe, output: { image: { ...recipe.output.image, ...patch } } };
+}

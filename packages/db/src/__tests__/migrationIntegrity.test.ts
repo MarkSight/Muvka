@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDb, ensureSecuritySchema, projects, runMigrations } from "../index.js";
+import { ensureOperationNodeSchema, ensureProductionRunSchema } from "../migrations.js";
 
 /**
  * 迁移完整性守护（20260706-schema压平与迁移基线化）。
@@ -93,10 +94,15 @@ describe("migration integrity", () => {
     // 遗漏了这一步，schema.ts 早已声明 operation_edges/operation_node_revisions/
     // production_runs 等表，迁移目录却从未追上；一并带上 legacy_only 列与
     // media_candidates.has_native_audio 等派生列。
+    // 20260912: idx 10 落地首页会话式生成与项目选择——creation_scopes/
+    // creation_threads/media_asset_versions/media_asset_memberships 与
+    // generation_requests/inputs/attempts/outputs/events 血缘五表。
+    // tasks/media_candidates.scope_id 投影合并进 idx 10，避免同一未发布能力
+    // 产生第二份九千行 schema snapshot（D-022，projectId 兼容列保留）。
     // 文件名由 drizzle-kit 随机生成，断言只锁数字前缀，不锁具体名字。
-    expect(sqlFiles).toHaveLength(10);
-    expect(journal.entries).toHaveLength(10);
-    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(sqlFiles).toHaveLength(11);
+    expect(journal.entries).toHaveLength(11);
+    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
       "0001_promo_pipeline",
@@ -108,6 +114,7 @@ describe("migration integrity", () => {
       journal.entries[7]!.tag,
       journal.entries[8]!.tag,
       journal.entries[9]!.tag,
+      journal.entries[10]!.tag,
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);
@@ -115,6 +122,7 @@ describe("migration integrity", () => {
     expect(journal.entries[7]?.tag).toMatch(/^0007_/);
     expect(journal.entries[8]?.tag).toMatch(/^0008_/);
     expect(journal.entries[9]?.tag).toMatch(/^0009_/);
+    expect(journal.entries[10]?.tag).toMatch(/^0010_/);
   });
 
   it("promo pipeline schema includes nullable fallback columns and one project-scoped batch table", () => {
@@ -172,6 +180,123 @@ describe("migration integrity", () => {
         )
         .get(),
     ).toBeDefined();
+  });
+
+  it("regression: 兼容表先于 0009 存在时补齐结构并登记迁移而不重建旧表（2026-09-12）", () => {
+    const db = createDb(":memory:");
+    runMigrations(db, migrationsBefore("_big_gladiator"));
+    db.$client.exec(`
+      INSERT INTO users (id, name, password_hash, role, locale, created_at)
+      VALUES ('legacy-user', 'legacy', 'hash', 'user', 'zh-CN', 1);
+      INSERT INTO projects (id, user_id, name, created_at, updated_at)
+      VALUES ('legacy-project', 'legacy-user', '旧项目', 2, 2);
+    `);
+
+    // Reproduce the shipped legacy state: compatibility hooks created the
+    // operation/production tables before Drizzle knew about migration 0009.
+    ensureProductionRunSchema(db);
+    ensureOperationNodeSchema(db);
+    db.$client.exec(`
+      DROP INDEX operation_command_receipts_request_unique;
+      CREATE UNIQUE INDEX legacy_operation_receipt_unique
+        ON operation_command_receipts(project_id, request_id);
+      DROP INDEX production_budget_events_event_key_unique;
+      CREATE UNIQUE INDEX legacy_budget_event_unique
+        ON production_budget_events(event_key);
+    `);
+    db.$client.exec(`
+      INSERT INTO production_runs (
+        id, project_id, scenario, plan_id, plan_revision, request_id,
+        request_hash, created_at, updated_at
+      ) VALUES (
+        'legacy-run', 'legacy-project', 'comic_drama', 'legacy-plan', 1,
+        'legacy-request', 'legacy-hash', 3, 3
+      );
+      INSERT INTO production_operations (
+        id, project_id, run_id, operation_key, input_hash, updated_at
+      ) VALUES (
+        'legacy-operation', 'legacy-project', 'legacy-run', 'legacy-key',
+        'legacy-input', 4
+      );
+      INSERT INTO workflow_definitions (
+        id, project_id, label, created_at, updated_at
+      ) VALUES ('legacy-workflow', 'legacy-project', '旧工作流', 5, 5);
+      INSERT INTO operation_node_revisions (
+        id, operation_id, workflow_id, project_id, revision, category, created_at
+      ) VALUES (
+        'legacy-node', 'legacy-operation', 'legacy-workflow', 'legacy-project',
+        1, 'generation', 6
+      );
+      INSERT INTO operation_command_receipts (
+        project_id, request_id, command, request_hash, result, created_at
+      ) VALUES (
+        'legacy-project', 'legacy-command', 'start', 'legacy-command-hash', '{}', 7
+      );
+    `);
+    expect(() => runMigrations(db, drizzleDir)).not.toThrow();
+
+    expect(
+      db.$client.prepare("SELECT name FROM projects WHERE id = 'legacy-project'").pluck().get(),
+    ).toBe("旧项目");
+    for (const [table, column] of [
+      ["operation_node_revisions", "legacy_only"],
+      ["production_operations", "native_output_kind"],
+      ["media_candidates", "has_native_audio"],
+      ["video_candidates", "billing_reference"],
+      ["video_tracks", "remote_job_id"],
+    ] as const) {
+      expect(
+        db.$client
+          .prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`)
+          .get(column),
+      ).toBeDefined();
+    }
+    const operationGraphEntry = loadJournal().entries.find((entry) => entry.idx === 9)!;
+    const operationGraphHash = createHash("sha256")
+      .update(readFileSync(join(drizzleDir, `${operationGraphEntry.tag}.sql`), "utf8"))
+      .digest("hex");
+    expect(
+      db.$client
+        .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+        .get(operationGraphHash),
+    ).toBeDefined();
+    expect(
+      db.$client
+        .prepare("SELECT label FROM workflow_definitions WHERE id = ?")
+        .pluck()
+        .get("legacy-workflow"),
+    ).toBe("旧工作流");
+    expect(
+      db.$client
+        .prepare("SELECT operation_key FROM production_operations WHERE id = ?")
+        .pluck()
+        .get("legacy-operation"),
+    ).toBe("legacy-key");
+
+    // Inline UNIQUE constraints in old compatibility tables use SQLite
+    // auto-indexes. Reconciliation must recognize those keys and must not add
+    // a second named index over the same columns.
+    const uniqueIndexCount = (table: string, columns: readonly string[]): number => {
+      const indexes = db.$client.prepare(`PRAGMA index_list("${table}")`).all() as Array<{
+        name: string;
+        unique: number;
+      }>;
+      return indexes.filter((index) => {
+        if (index.unique !== 1) return false;
+        const indexedColumns = db.$client
+          .prepare(`PRAGMA index_info("${index.name}")`)
+          .all() as Array<{ name: string; seqno: number }>;
+        return (
+          indexedColumns.length === columns.length &&
+          indexedColumns
+            .sort((left, right) => left.seqno - right.seqno)
+            .every((candidate, position) => candidate.name === columns[position])
+        );
+      }).length;
+    };
+    expect(uniqueIndexCount("operation_command_receipts", ["project_id", "request_id"])).toBe(1);
+    expect(uniqueIndexCount("production_budget_events", ["event_key"])).toBe(1);
+    db.$client.close();
   });
 
   it("旧 video_tracks 行升级后保留既有字段值，新增字段仍为空回退", () => {

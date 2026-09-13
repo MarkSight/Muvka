@@ -41,6 +41,12 @@ export const TaskType = z.enum([
   "image_flow_generation",
   "video_prompt_generation",
   "video_generation",
+  // Creation-home generation (首页会话式生成与项目选择 D-007/D-022): one task
+  // type drives both modalities from the frozen generation request/attempt —
+  // private and project scopes share this queue with the legacy project path.
+  // Created server-side by the generations API (worker_internal), never by a
+  // page route or agent tool.
+  "creation_generation",
   "native_av_generation",
   "video_lipsync",
   "video_composite",

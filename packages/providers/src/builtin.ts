@@ -274,22 +274,39 @@ export const BUILTIN_PROVIDERS = [
         dimensionMultiple: 32,
       },
       {
-        // Local MiniMax H3 full-reference (Ref2VA) workflow. Runs on the
-        // dedicated ref2va ComfyUI instance (separate GPU/process from the
-        // fl2va instance the other comfyui-video* entries above target), so
-        // it overrides only baseUrl and inherits the provider's /prompt and
-        // /history/{id} endpoints. Durations/resolutions match the official
-        // H3 API contract (v2/video_generation): 4-15 integer seconds,
-        // 768P|2K (no 1080P on H3 — that belongs to H3-Max).
+        // "Config A": hybrid fl2va+ref2va merge (block_range_adaln, layers
+        // 25-49) + turbo v4-step600 LoRA + SageAttention2 + SigmaShift
+        // (video 12.0 / audio 3.0), euler/beta/10 steps. Chosen 2026-09-11
+        // after a head-to-head against the old per-checkpoint fl2va/ref2va
+        // split and against a Sol-H3-attention variant (Config C) — Config A
+        // won on speed, stability and audio quality; see
+        // docs/deploy/2026-09-12-h3-inference-acceleration-research.md.
+        // Runs on two dedicated GPUs (not GPU0's production fl2va instance)
+        // behind comfy_gateway.py, a least-busy load-balancing reverse proxy
+        // in front of both — hence the distinct baseUrl. GPU0 stays
+        // untouched until Config A proves stable in production.
         kind: "video",
-        name: "ComfyUI MiniMax H3 (reference)",
-        modelName: "comfyui-minimax-h3-ref2va",
+        name: "ComfyUI MiniMax H3 Config A (image-to-video)",
+        modelName: "comfyui-minimax-h3-configa-i2v",
+        promptFormat: "first_frame",
+        maxReferenceImages: 1,
+        supportsAudio: true,
+        durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        resolutions: ["768P", "2K"],
+        endpoints: { baseUrl: "http://127.0.0.1:8191" },
+      },
+      {
+        // Config A, reference-conditioned variant — see the i2v entry above
+        // for the full rationale. Same two-GPU load-balanced backend.
+        kind: "video",
+        name: "ComfyUI MiniMax H3 Config A (reference)",
+        modelName: "comfyui-minimax-h3-configa-ref2va",
         promptFormat: "minimax_h3_reference",
         maxReferenceImages: 9,
         supportsAudio: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         resolutions: ["768P", "2K"],
-        endpoints: { baseUrl: "http://127.0.0.1:8189" },
+        endpoints: { baseUrl: "http://127.0.0.1:8191" },
       },
     ],
   },
@@ -665,7 +682,12 @@ export const BUILTIN_PROVIDERS = [
       {
         kind: "video",
         name: "Vidu Q3 Turbo",
-        modelName: "ViduQ3-turbo",
+        // wire id 官方全小写（platform.vidu.com 端点页，2026-09-12 核实）；原混用
+        // 大小写 "ViduQ3-turbo" 已校正。展示 label 保持不变以兼容既有引用；账号/
+        // 地区侧的实际接受值未用真实凭据验证，canary 复核。
+        // 合法 mode×分辨率×时长组合声明见 productionProfiles.ts 的 Vidu Q3 组合
+        // profile（D-019）；此处的扁平 durations/resolutions 仅为旧目录兼容。
+        modelName: "viduq3-turbo",
         promptFormat: "first_frame",
         maxReferenceImages: 2,
         supportsAudio: true,
@@ -677,7 +699,8 @@ export const BUILTIN_PROVIDERS = [
       {
         kind: "video",
         name: "Vidu Q3 Pro",
-        modelName: "ViduQ3-pro",
+        // 同上：官方 wire id 全小写；原 "ViduQ3-pro" 已校正，label 不变，canary 复核。
+        modelName: "viduq3-pro",
         promptFormat: "first_frame",
         maxReferenceImages: 2,
         supportsAudio: true,

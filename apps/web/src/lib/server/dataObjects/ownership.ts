@@ -201,6 +201,12 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
           "Startup maintenance repairs duplicate storyboard rows and their relation projections.",
       },
       {
+        kind: "maintenance",
+        path: "apps/web/src/lib/server/dataObjects/creationScopeAudit.ts",
+        reason:
+          "Explicit scope-projection repair (首页会话式生成与项目选择 D-022) re-derives media_candidates.scope_id from the owning creation scope.",
+      },
+      {
         kind: "migration",
         path: "apps/web/src/lib/server/storageMigration.ts",
         reason: "Storage migration rewrites image-flow result references after a Data Root move.",
@@ -302,6 +308,47 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
         path: "apps/web/src/lib/server/promoBatchOrchestrator.ts",
         reason:
           "Promo batch orchestration annotates the completed recipe task with durable lineage before dispatching the next stage.",
+      },
+      {
+        kind: "maintenance",
+        path: "apps/web/src/lib/server/dataObjects/creationScopeAudit.ts",
+        reason:
+          "Explicit scope-projection repair (首页会话式生成与项目选择 D-022) re-derives tasks.scope_id from the owning creation scope; the read path never calls it.",
+      },
+    ],
+    temporaryDirectWriters: [],
+  },
+  {
+    aggregate: "creation_home",
+    tables: [
+      "creationScopes",
+      "creationThreads",
+      "mediaAssetVersions",
+      "mediaAssetMemberships",
+      "generationRequests",
+      "generationRequestInputs",
+      "generationAttempts",
+      "generationRequestOutputs",
+      "generationEvents",
+    ],
+    commandOwner:
+      "apps/web/src/lib/server/dataObjects/creationThreadCommands.ts; apps/web/src/lib/server/dataObjects/generationRequestCommands.ts; apps/web/src/lib/server/dataObjects/mediaVersionCommands.ts; apps/web/src/lib/server/dataObjects/mediaMembershipCommands.ts; apps/web/src/lib/server/dataObjects/mediaVersionGc.ts; apps/web/src/lib/server/privateCreationDeletion.ts",
+    queryOwner:
+      "apps/web/src/lib/server/creationScopeGuard.ts; apps/web/src/lib/server/dataObjects/creationScopeAudit.ts",
+    adapters: [
+      "apps/web/src/app/api/creation/threads",
+      "apps/web/src/app/api/creation/assets",
+      "apps/web/src/app/api/generations",
+      "apps/web/src/app/api/media-versions/[id]/copy-to-project",
+    ],
+    writePolicy: "owner_only",
+    writeExceptions: [
+      purgeException,
+      {
+        kind: "migration",
+        path: "packages/db/src/migrate.ts",
+        reason:
+          "Startup backfill derives project creation scopes and the tasks/media_candidates scope projection in one transaction (D-022).",
       },
     ],
     temporaryDirectWriters: [],

@@ -1,4 +1,10 @@
-import type { CapabilityProfile, GenerationMode, PromptStage } from "@markartland/shared";
+import {
+  type CapabilityProfile,
+  type GenerationCapabilityProfile,
+  GenerationCapabilityProfileSchema,
+  type GenerationMode,
+  type PromptStage,
+} from "@markartland/shared";
 import { z } from "zod";
 
 /**
@@ -424,3 +430,530 @@ export const DURATION_MS_BY_SERVICE = {
   volcengine_ark: ARK_DURATION_MS,
   comfyui_local: H3_CLOUD_DURATION_MS,
 } as const;
+
+// ---------------------------------------------------------------------------
+// Creation-home combination capability profiles (首页会话式生成与项目选择 D-018)
+//
+// These are the NEW-STYLE `GenerationCapabilityProfile` declarations consumed
+// by `resolveGenerationProfile` and the validate API. They express legal
+// COMBINATIONS per mode — never a cartesian product of flat per-modality
+// caps. Official contract (verified 2026-09-12, see
+// .markgate/research/2026-09-11-首页会话式生成与项目选择/notes.md):
+// - MiniMax-H3: 768P/2K, integer 4–15 s, native 24 fps 32 kHz stereo audio.
+//   Output audio is ALWAYS on — the official V2 API defines no audio switch,
+//   so the adapter must never send one.
+// - FL2VA: 0–2 first/last frame images (modes first/last/first_last).
+// - Ref2VA: ≤9 images, ≤3 videos, ≤3 audios, mixed total ≤12; mutually
+//   exclusive with FL2VA (separate recipe modes, so exclusivity is structural).
+// - MiniMax-H3-Max: 480P/768P, 5–15 s; NO multimodal references.
+// ----------------------------------------------------------------------------
+
+export const MINIMAX_H3_MODEL = "MiniMax-H3";
+export const MINIMAX_H3_MAX_MODEL = "MiniMax-H3-Max";
+/** V2 create/query contract served by /v2/video_generation endpoints. */
+export const MINIMAX_VIDEO_V2_RESPONSE_CONTRACT = "minimax_video_v2";
+export const MINIMAX_VIDEO_V2_CREATE_ENDPOINT = "/v2/video_generation";
+export const MINIMAX_VIDEO_V2_QUERY_ENDPOINT = "/v2/query/video_generation";
+
+export const MINIMAX_CLOUD_CHANNEL = "minimax_h3_v2";
+export const MINIMAX_GENERATION_PROVIDER_ID = "hailuo-minimax";
+
+const MINIMAX_ASPECT_RATIOS = ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"] as const;
+const H3_DURATIONS_SEC = Array.from({ length: 12 }, (_, index) => index + 4); // 4..15
+const H3_MAX_DURATIONS_SEC = Array.from({ length: 11 }, (_, index) => index + 5); // 5..15
+
+function h3ResolutionDurations(durationsSec: number[]) {
+  return [
+    { resolution: "768P", durationsSec },
+    { resolution: "2K", durationsSec },
+  ];
+}
+
+function h3MaxResolutionDurations(durationsSec: number[]) {
+  return [
+    { resolution: "480P", durationsSec },
+    { resolution: "768P", durationsSec },
+  ];
+}
+
+function h3FrameModeCapability(
+  mode: "first" | "last" | "first_last",
+  durationsSec: number[],
+  resolutions: ReturnType<typeof h3ResolutionDurations>,
+): GenerationCapabilityProfile["modes"][number] {
+  const inputs =
+    mode === "first"
+      ? [{ role: "first_frame" as const, min: 1, max: 1 }]
+      : mode === "last"
+        ? [{ role: "last_frame" as const, min: 1, max: 1 }]
+        : [
+            { role: "first_frame" as const, min: 1, max: 1 },
+            { role: "last_frame" as const, min: 1, max: 1 },
+          ];
+  return {
+    mode,
+    endpoint: MINIMAX_VIDEO_V2_CREATE_ENDPOINT,
+    inputs,
+    maxMixedInputs: mode === "first_last" ? 2 : 1,
+    aspect: { kind: "adaptive_or_fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+    resolutionDurations: resolutions,
+    audioOutput: "always",
+    frameRatePolicies: ["provider_native", "24fps"],
+    economyMode: false,
+  };
+}
+
+const MINIMAX_H3_TEXT_MODE: GenerationCapabilityProfile["modes"][number] = {
+  mode: "text",
+  endpoint: MINIMAX_VIDEO_V2_CREATE_ENDPOINT,
+  inputs: [],
+  maxMixedInputs: 0,
+  // Text mode requires a fixed ratio (D-018): adaptive is a field-level error.
+  aspect: { kind: "fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+  resolutionDurations: h3ResolutionDurations(H3_DURATIONS_SEC),
+  audioOutput: "always",
+  frameRatePolicies: ["provider_native", "24fps"],
+  economyMode: false,
+};
+
+const MINIMAX_H3_REFERENCE_MODE: GenerationCapabilityProfile["modes"][number] = {
+  mode: "reference",
+  endpoint: MINIMAX_VIDEO_V2_CREATE_ENDPOINT,
+  // Ref2VA: ≤9 images, ≤3 videos, ≤3 audios; mixed total ≤ 12. Official
+  // format/size/duration limits are enforced at upload/compile time, not as a
+  // fabricated duration cap here.
+  inputs: [
+    { role: "reference_image", min: 0, max: 9 },
+    { role: "reference_video", min: 0, max: 3 },
+    { role: "reference_audio", min: 0, max: 3 },
+  ],
+  maxMixedInputs: 12,
+  // Reference mode accepts adaptive or a fixed ratio per the official spec.
+  aspect: { kind: "adaptive_or_fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+  resolutionDurations: h3ResolutionDurations(H3_DURATIONS_SEC),
+  audioOutput: "always",
+  frameRatePolicies: ["provider_native", "24fps"],
+  economyMode: false,
+};
+
+/**
+ * MiniMax-H3 cloud profile. Parsed at module load so an invalid declaration
+ * crashes startup instead of silently offering an illegal combination.
+ */
+export const MINIMAX_H3_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: MINIMAX_GENERATION_PROVIDER_ID,
+    modelName: MINIMAX_H3_MODEL,
+    profileVersion: "2026-09-h3-v2",
+    modality: "video",
+    channel: MINIMAX_CLOUD_CHANNEL,
+    responseContract: MINIMAX_VIDEO_V2_RESPONSE_CONTRACT,
+    modes: [
+      MINIMAX_H3_TEXT_MODE,
+      h3FrameModeCapability("first", H3_DURATIONS_SEC, h3ResolutionDurations(H3_DURATIONS_SEC)),
+      h3FrameModeCapability("last", H3_DURATIONS_SEC, h3ResolutionDurations(H3_DURATIONS_SEC)),
+      h3FrameModeCapability(
+        "first_last",
+        H3_DURATIONS_SEC,
+        h3ResolutionDurations(H3_DURATIONS_SEC),
+      ),
+      MINIMAX_H3_REFERENCE_MODE,
+    ],
+  });
+
+/**
+ * MiniMax-H3-Max cloud profile: higher quality tier, shorter floor duration,
+ * and explicitly NO multimodal reference support — it must not inherit the
+ * H3 reference matrix.
+ */
+export const MINIMAX_H3_MAX_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: MINIMAX_GENERATION_PROVIDER_ID,
+    modelName: MINIMAX_H3_MAX_MODEL,
+    profileVersion: "2026-09-h3-max-v2",
+    modality: "video",
+    channel: MINIMAX_CLOUD_CHANNEL,
+    responseContract: MINIMAX_VIDEO_V2_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "text",
+        endpoint: MINIMAX_VIDEO_V2_CREATE_ENDPOINT,
+        inputs: [],
+        maxMixedInputs: 0,
+        aspect: { kind: "fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+        resolutionDurations: h3MaxResolutionDurations(H3_MAX_DURATIONS_SEC),
+        audioOutput: "always",
+        frameRatePolicies: ["provider_native", "24fps"],
+        economyMode: false,
+      },
+      h3FrameModeCapability(
+        "first",
+        H3_MAX_DURATIONS_SEC,
+        h3MaxResolutionDurations(H3_MAX_DURATIONS_SEC),
+      ),
+      h3FrameModeCapability(
+        "last",
+        H3_MAX_DURATIONS_SEC,
+        h3MaxResolutionDurations(H3_MAX_DURATIONS_SEC),
+      ),
+      h3FrameModeCapability(
+        "first_last",
+        H3_MAX_DURATIONS_SEC,
+        h3MaxResolutionDurations(H3_MAX_DURATIONS_SEC),
+      ),
+    ],
+  });
+
+/** All MiniMax cloud generation profiles for the resolver registry. */
+export const MINIMAX_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
+  MINIMAX_H3_GENERATION_PROFILE,
+  MINIMAX_H3_MAX_GENERATION_PROFILE,
+];
+
+// ---------------------------------------------------------------------------
+// Vidu Q3 combination capability profiles (首页会话式生成与项目选择 D-019)
+//
+// Official contract verified 2026-09-12 against the platform.vidu.com endpoint
+// pages (text2video / img2video / start-end2video / reference2video):
+// - wire model id 官方全小写：viduq3-turbo / viduq3-pro（builtin 已从混用大小写
+//   校正；展示 label "Vidu Q3 Turbo/Pro" 保持不变）。账号/地区侧实际接受值未用
+//   真实凭据验证，canary 复核。
+// - 540p/720p/1080p；text/img/start-end 官方 1–16 秒；reference 各端点页之间
+//   不一致（turbo 3–16、pro 未在 model 值列表确认），保守声明 4–8 秒并以官方
+//   端点页为准，canary 复核。
+// - audio 参数仅 q3 支持且默认 true 可关 → text/img/start-end 声明 optional；
+//   reference 两个变体的音频参数表不一致（Q3 reference 音频支持未验证），保守
+//   声明 none，canary 复核。
+// - off_peak 在 text/img/start-end 三个端点页确认支持（无模型限制）；reference
+//   端点页表述与音频交互未验证，保守声明 false，canary 复核。off_peak 最长
+//   48 小时，UI 必须显式提示，不得作为普通速度档静默启用。
+// - img/start-end 官方无 aspect_ratio 参数（输出跟随输入帧）→ input_derived；
+//   text 固定五档画幅；reference 输出跟随参考图且端点页未列 aspect_ratio，
+//   保守 input_derived，canary 复核。
+// - BGM 是独立能力且官方明确 q3 不支持 bgm，不能与音画同步混为一个开关，
+//   因此不进入本 profile。
+// ----------------------------------------------------------------------------
+
+export const VIDU_GENERATION_PROVIDER_ID = "vidu";
+export const VIDU_ENT_V2_CHANNEL = "vidu_ent_v2";
+export const VIDU_VIDEO_V2_RESPONSE_CONTRACT = "vidu_video_v2";
+export const VIDU_Q3_TURBO_MODEL = "viduq3-turbo";
+export const VIDU_Q3_PRO_MODEL = "viduq3-pro";
+
+/** 完整端点路径（builtin baseUrl 已含 /ent/v2，profile 声明完整路径便于审计）。 */
+export const VIDU_TEXT2VIDEO_ENDPOINT = "/ent/v2/text2video";
+export const VIDU_IMG2VIDEO_ENDPOINT = "/ent/v2/img2video";
+export const VIDU_START_END2VIDEO_ENDPOINT = "/ent/v2/start-end2video";
+export const VIDU_REFERENCE2VIDEO_ENDPOINT = "/ent/v2/reference2video";
+
+const VIDU_ASPECT_RATIOS = ["16:9", "9:16", "3:4", "4:3", "1:1"] as const;
+const VIDU_Q3_DURATIONS_SEC = Array.from({ length: 16 }, (_, index) => index + 1); // 1..16
+// reference mode 保守窗口 4..8：以官方端点页为准，canary 复核。
+const VIDU_Q3_REFERENCE_DURATIONS_SEC = Array.from({ length: 5 }, (_, index) => index + 4); // 4..8
+
+function viduResolutionDurations(durationsSec: number[]) {
+  return [
+    { resolution: "540p", durationsSec },
+    { resolution: "720p", durationsSec },
+    { resolution: "1080p", durationsSec },
+  ];
+}
+
+function viduQ3Modes(): GenerationCapabilityProfile["modes"] {
+  return [
+    {
+      mode: "text",
+      endpoint: VIDU_TEXT2VIDEO_ENDPOINT,
+      inputs: [],
+      maxMixedInputs: 0,
+      aspect: { kind: "fixed", values: [...VIDU_ASPECT_RATIOS] },
+      resolutionDurations: viduResolutionDurations(VIDU_Q3_DURATIONS_SEC),
+      audioOutput: "optional",
+      frameRatePolicies: ["provider_native"],
+      // off_peak 最长 48 小时，UI 必须显式提示。
+      economyMode: true,
+    },
+    {
+      mode: "first",
+      endpoint: VIDU_IMG2VIDEO_ENDPOINT,
+      inputs: [{ role: "first_frame", min: 1, max: 1 }],
+      maxMixedInputs: 1,
+      // img2video 无 aspect_ratio 参数，输出画幅跟随输入图。
+      aspect: { kind: "input_derived", values: [] },
+      resolutionDurations: viduResolutionDurations(VIDU_Q3_DURATIONS_SEC),
+      audioOutput: "optional",
+      frameRatePolicies: ["provider_native"],
+      // off_peak 最长 48 小时，UI 必须显式提示。
+      economyMode: true,
+    },
+    {
+      mode: "first_last",
+      endpoint: VIDU_START_END2VIDEO_ENDPOINT,
+      inputs: [
+        { role: "first_frame", min: 1, max: 1 },
+        { role: "last_frame", min: 1, max: 1 },
+      ],
+      maxMixedInputs: 2,
+      // start-end2video 无 aspect_ratio 参数，输出画幅跟随首尾帧。
+      aspect: { kind: "input_derived", values: [] },
+      resolutionDurations: viduResolutionDurations(VIDU_Q3_DURATIONS_SEC),
+      audioOutput: "optional",
+      frameRatePolicies: ["provider_native"],
+      // off_peak 最长 48 小时，UI 必须显式提示。
+      economyMode: true,
+    },
+    {
+      mode: "reference",
+      endpoint: VIDU_REFERENCE2VIDEO_ENDPOINT,
+      // 官方 subjects 上限高于本值；保守沿用 builtin maxReferenceImages=2，
+      // canary 复核。
+      inputs: [{ role: "reference_image", min: 1, max: 2 }],
+      maxMixedInputs: 2,
+      // reference 输出画幅跟随参考图，端点页未列 aspect_ratio，canary 复核。
+      aspect: { kind: "input_derived", values: [] },
+      // reference 时长保守声明 4–8 秒：官方端点页之间不一致，以官方端点页为准，
+      // canary 复核。
+      resolutionDurations: viduResolutionDurations(VIDU_Q3_REFERENCE_DURATIONS_SEC),
+      // Q3 reference 音频支持未验证（两个变体的参数表不一致），保守声明 none，
+      // canary 复核。
+      audioOutput: "none",
+      frameRatePolicies: ["provider_native"],
+      // off_peak 在 reference 端点页的表述与音频交互未验证，保守关闭，canary 复核。
+      economyMode: false,
+    },
+  ];
+}
+
+function viduQ3Profile(modelName: string): GenerationCapabilityProfile {
+  return GenerationCapabilityProfileSchema.parse({
+    providerId: VIDU_GENERATION_PROVIDER_ID,
+    modelName,
+    profileVersion: "2026-09-vidu-q3",
+    modality: "video",
+    channel: VIDU_ENT_V2_CHANNEL,
+    responseContract: VIDU_VIDEO_V2_RESPONSE_CONTRACT,
+    modes: viduQ3Modes(),
+  });
+}
+
+export const VIDU_Q3_TURBO_GENERATION_PROFILE = viduQ3Profile(VIDU_Q3_TURBO_MODEL);
+export const VIDU_Q3_PRO_GENERATION_PROFILE = viduQ3Profile(VIDU_Q3_PRO_MODEL);
+
+/** All Vidu Q3 cloud generation profiles for the resolver registry. */
+export const VIDU_Q3_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
+  VIDU_Q3_TURBO_GENERATION_PROFILE,
+  VIDU_Q3_PRO_GENERATION_PROFILE,
+];
+
+// ---------------------------------------------------------------------------
+// Seedance 2.0 / 2.5 combination capability profiles (首页会话式生成与项目选择 D-020)
+//
+// Two INDEPENDENT profiles — 2.0 and 2.5 never share a wide duration cap:
+// - 2.0: 4–15 秒；modes 保守声明 text/first/first_last/reference，edit/extend
+//   待 2.0 端点确认后版本化追加。
+// - 2.5: 4–30 秒；modes text/first/first_last/reference/edit/extend。
+// Official contract verified 2026-09-12 against the BytePlus video_gen_enhanced
+// page (Volcengine Ark 国际站同模型家族；Ark 中国站文档页 JS 渲染无法抓取，参数
+// 面以国际站 + builtin 既有声明交叉核对，canary 复核):
+// - 分辨率 480p/720p 声明给全部 mode×时长；1080p 仅声明给 text/first/first_last
+//   ——官方"1080p 不支持参考图场景"，edit/extend 输出跟随源视频也保守不声明。
+// - 4K 整体不声明：仅国际站对 2.0 列出 4k（10-bit），mode×时长组合无法核实，
+//   canary 复核。
+// - audioOutput optional：generate_audio 官方可开可关。
+// - frameRatePolicies 仅 provider_native：官方固定 24fps 输出且暂不支持帧率调节。
+// - economyMode false：Ark 端点无 off_peak。
+// ----------------------------------------------------------------------------
+
+export const SEEDANCE_GENERATION_PROVIDER_ID = "seedance-volcengine";
+export const SEEDANCE_ARK_CHANNEL = "volcengine_ark";
+export const VOLCENGINE_ARK_VIDEO_RESPONSE_CONTRACT = "volcengine_ark_video";
+export const VOLCENGINE_ARK_VIDEO_ENDPOINT = "/api/v3/contents/generations/tasks";
+export const SEEDANCE_2_0_MODEL = "doubao-seedance-2-0-260128";
+export const SEEDANCE_2_5_MODEL = "doubao-seedance-2-5-260628";
+
+/**
+ * return_last_frame 由编译层/worker 消费，不进 capability schema。
+ * 官方 video_gen_enhanced 将 return_last_frame 列为任务级参数（Seedance 2.x
+ * 系列确认支持）；1.5 Pro 未出现在该文档的模型列表，保守声明 false，canary 复核。
+ * generic-video 模板的 "seedance-2-0" 属 generic_async_job 传输而非
+ * seedance-volcengine provider，不进入此映射。
+ */
+export const SEEDANCE_RETURN_LAST_FRAME_SUPPORT: Readonly<Record<string, boolean>> = {
+  [SEEDANCE_2_5_MODEL]: true,
+  [SEEDANCE_2_0_MODEL]: true,
+  "doubao-seedance-1-5-pro-251215": false,
+};
+
+const SEEDANCE_2_0_DURATIONS_SEC = Array.from({ length: 12 }, (_, index) => index + 4); // 4..15
+const SEEDANCE_2_5_DURATIONS_SEC = Array.from({ length: 27 }, (_, index) => index + 4); // 4..30
+const SEEDANCE_ASPECT_RATIOS = ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"] as const;
+
+function seedanceResolutionDurations(
+  durationsSec: number[],
+  options: { with1080p: boolean },
+): GenerationCapabilityProfile["modes"][number]["resolutionDurations"] {
+  const entries: GenerationCapabilityProfile["modes"][number]["resolutionDurations"] = [
+    { resolution: "480p", durationsSec },
+    { resolution: "720p", durationsSec },
+  ];
+  if (options.with1080p) {
+    entries.push({ resolution: "1080p", durationsSec });
+  }
+  return entries;
+}
+
+function seedanceTextMode(durationsSec: number[]): GenerationCapabilityProfile["modes"][number] {
+  return {
+    mode: "text",
+    endpoint: VOLCENGINE_ARK_VIDEO_ENDPOINT,
+    inputs: [],
+    maxMixedInputs: 0,
+    aspect: { kind: "fixed", values: [...SEEDANCE_ASPECT_RATIOS] },
+    resolutionDurations: seedanceResolutionDurations(durationsSec, { with1080p: true }),
+    audioOutput: "optional",
+    frameRatePolicies: ["provider_native"],
+    economyMode: false,
+  };
+}
+
+function seedanceFrameMode(
+  mode: "first" | "first_last",
+  durationsSec: number[],
+): GenerationCapabilityProfile["modes"][number] {
+  const inputs =
+    mode === "first"
+      ? [{ role: "first_frame" as const, min: 1, max: 1 }]
+      : [
+          { role: "first_frame" as const, min: 1, max: 1 },
+          { role: "last_frame" as const, min: 1, max: 1 },
+        ];
+  return {
+    mode,
+    endpoint: VOLCENGINE_ARK_VIDEO_ENDPOINT,
+    inputs,
+    maxMixedInputs: mode === "first" ? 1 : 2,
+    aspect: { kind: "adaptive_or_fixed", values: [...SEEDANCE_ASPECT_RATIOS] },
+    resolutionDurations: seedanceResolutionDurations(durationsSec, { with1080p: true }),
+    audioOutput: "optional",
+    frameRatePolicies: ["provider_native"],
+    economyMode: false,
+  };
+}
+
+function seedance20ReferenceMode(): GenerationCapabilityProfile["modes"][number] {
+  return {
+    mode: "reference",
+    endpoint: VOLCENGINE_ARK_VIDEO_ENDPOINT,
+    // 保守沿用 builtin maxReferenceImages=1；2.0 的多模态视频/音频参考未验证，
+    // 不声明对应 input role，canary 复核。
+    inputs: [{ role: "reference_image", min: 1, max: 1 }],
+    maxMixedInputs: 1,
+    aspect: { kind: "adaptive_or_fixed", values: [...SEEDANCE_ASPECT_RATIOS] },
+    // reference 不声明 1080p：官方"1080p 不支持参考图场景"。
+    resolutionDurations: seedanceResolutionDurations(SEEDANCE_2_0_DURATIONS_SEC, {
+      with1080p: false,
+    }),
+    audioOutput: "optional",
+    frameRatePolicies: ["provider_native"],
+    economyMode: false,
+  };
+}
+
+function seedance25ReferenceMode(): GenerationCapabilityProfile["modes"][number] {
+  return {
+    mode: "reference",
+    endpoint: VOLCENGINE_ARK_VIDEO_ENDPOINT,
+    // 官方 Seedance 2.5 参考上限：30 图 / 10 视频 / 10 音频 / 混合总 50（与
+    // builtin 及 ARK_BASELINE 同源），canary 复核账号差异。
+    inputs: [
+      { role: "reference_image", min: 0, max: 30 },
+      { role: "reference_video", min: 0, max: 10 },
+      { role: "reference_audio", min: 0, max: 10 },
+    ],
+    maxMixedInputs: 50,
+    aspect: { kind: "adaptive_or_fixed", values: [...SEEDANCE_ASPECT_RATIOS] },
+    // reference 不声明 1080p：官方"1080p 不支持参考图场景"。
+    resolutionDurations: seedanceResolutionDurations(SEEDANCE_2_5_DURATIONS_SEC, {
+      with1080p: false,
+    }),
+    audioOutput: "optional",
+    frameRatePolicies: ["provider_native"],
+    economyMode: false,
+  };
+}
+
+function seedance25EditModes(): GenerationCapabilityProfile["modes"] {
+  return [
+    {
+      mode: "edit",
+      endpoint: VOLCENGINE_ARK_VIDEO_ENDPOINT,
+      inputs: [{ role: "edit_target", min: 1, max: 1 }],
+      maxMixedInputs: 1,
+      // edit/extend 输出画幅与时长跟随源视频（官方 duration=-1 自动），capability
+      // schema 暂无法表达 auto：此处时长范围仅是输出包络上限，实际由编译层覆写
+      // （见 ARK_BASELINE 与 vendorVideo 的 validateVendorVideoParams），canary 复核。
+      aspect: { kind: "input_derived", values: [] },
+      resolutionDurations: seedanceResolutionDurations(SEEDANCE_2_5_DURATIONS_SEC, {
+        with1080p: false,
+      }),
+      audioOutput: "optional",
+      frameRatePolicies: ["provider_native"],
+      economyMode: false,
+    },
+    {
+      mode: "extend",
+      endpoint: VOLCENGINE_ARK_VIDEO_ENDPOINT,
+      inputs: [
+        { role: "edit_target", min: 0, max: 1 },
+        { role: "reference_video", min: 0, max: 1 },
+      ],
+      maxMixedInputs: 1,
+      aspect: { kind: "input_derived", values: [] },
+      resolutionDurations: seedanceResolutionDurations(SEEDANCE_2_5_DURATIONS_SEC, {
+        with1080p: false,
+      }),
+      audioOutput: "optional",
+      frameRatePolicies: ["provider_native"],
+      economyMode: false,
+    },
+  ];
+}
+
+export const SEEDANCE_2_0_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: SEEDANCE_GENERATION_PROVIDER_ID,
+    modelName: SEEDANCE_2_0_MODEL,
+    profileVersion: "2026-09-seedance-2-0",
+    modality: "video",
+    channel: SEEDANCE_ARK_CHANNEL,
+    responseContract: VOLCENGINE_ARK_VIDEO_RESPONSE_CONTRACT,
+    modes: [
+      seedanceTextMode(SEEDANCE_2_0_DURATIONS_SEC),
+      seedanceFrameMode("first", SEEDANCE_2_0_DURATIONS_SEC),
+      seedanceFrameMode("first_last", SEEDANCE_2_0_DURATIONS_SEC),
+      seedance20ReferenceMode(),
+    ],
+  });
+
+export const SEEDANCE_2_5_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: SEEDANCE_GENERATION_PROVIDER_ID,
+    modelName: SEEDANCE_2_5_MODEL,
+    profileVersion: "2026-09-seedance-2-5",
+    modality: "video",
+    channel: SEEDANCE_ARK_CHANNEL,
+    responseContract: VOLCENGINE_ARK_VIDEO_RESPONSE_CONTRACT,
+    modes: [
+      seedanceTextMode(SEEDANCE_2_5_DURATIONS_SEC),
+      seedanceFrameMode("first", SEEDANCE_2_5_DURATIONS_SEC),
+      seedanceFrameMode("first_last", SEEDANCE_2_5_DURATIONS_SEC),
+      seedance25ReferenceMode(),
+      ...seedance25EditModes(),
+    ],
+  });
+
+/** All Seedance 2.x generation profiles for the resolver registry (1.5 Pro 另行声明). */
+export const SEEDANCE_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
+  SEEDANCE_2_0_GENERATION_PROFILE,
+  SEEDANCE_2_5_GENERATION_PROFILE,
+];

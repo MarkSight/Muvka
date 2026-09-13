@@ -1,0 +1,668 @@
+import type {
+  GenerationCapabilityConflict,
+  GenerationInputRole,
+  GenerationRecipe,
+  GenerationRecipeInput,
+} from "@markartland/shared";
+import { describe, expect, it } from "vitest";
+import {
+  type UiCapabilityProjection,
+  VALIDATION_DEBOUNCE_MS,
+  aspectOptionsFor,
+  audioControlState,
+  buildGenerationSummary,
+  capabilityProjectionToValidationProfile,
+  conflictFieldKeys,
+  conflictedReferenceKeys,
+  draftIssues,
+  durationOptionsFor,
+  initialGenerationRecipe,
+  isPristineDraft,
+  isValidationDebounceElapsed,
+  localCapabilityConflicts,
+  mergeComposerConflicts,
+  moveReferenceInput,
+  newGenerationRequestId,
+  optionsWithCurrent,
+  removeReferenceInputs,
+  retargetRecipeModality,
+  suggestedRecipeFix,
+  visibleComposerConflicts,
+  visibleDraftIssues,
+} from "./creationComposerModel";
+
+/* D-009/D-016/D-017：本地能力校验、结构问题、音频三态、引用排序/确认移除、防抖与摘要。 */
+
+type VideoRecipe = Extract<GenerationRecipe, { modality: "video" }>;
+type ImageRecipe = Extract<GenerationRecipe, { modality: "image" }>;
+
+/** Narrows the union so tests can read the video output block safely. */
+function videoOutputOf(recipe: GenerationRecipe) {
+  if (recipe.modality !== "video") throw new Error("expected a video recipe");
+  return recipe.output.video;
+}
+
+/** Narrows the union so tests can read the image output block safely. */
+function imageOutputOf(recipe: GenerationRecipe) {
+  if (recipe.modality !== "image") throw new Error("expected an image recipe");
+  return recipe.output.image;
+}
+
+const VIDEO_PROJECTION: UiCapabilityProjection = {
+  profileRef: "prov_video:ModelV:1",
+  providerId: "prov_video",
+  modelName: "ModelV",
+  modality: "video",
+  modes: [
+    {
+      mode: "text",
+      inputRoles: [],
+      maxMixedInputs: 0,
+      aspect: { kind: "fixed", values: ["16:9"] },
+      resolutionDurations: [
+        { resolution: "768p", durationsSec: [4, 6, 8] },
+        { resolution: "1080p", durationsSec: [6] },
+      ],
+      audioOutput: "always",
+      frameRatePolicies: ["provider_native"],
+      economyMode: false,
+    },
+    {
+      mode: "reference",
+      inputRoles: [
+        { role: "reference_image", min: 0, max: 3 },
+        { role: "reference_video", min: 0, max: 1 },
+      ],
+      maxMixedInputs: 4,
+      aspect: { kind: "adaptive_or_fixed", values: ["16:9"] },
+      resolutionDurations: [{ resolution: "768p", durationsSec: [4, 8] }],
+      audioOutput: "optional",
+      frameRatePolicies: ["provider_native", "24fps"],
+      economyMode: true,
+    },
+  ],
+};
+
+const IMAGE_PROJECTION: UiCapabilityProjection = {
+  profileRef: "prov_img:ModelI:2",
+  providerId: "prov_img",
+  modelName: "ModelI",
+  modality: "image",
+  modes: [
+    {
+      mode: "text",
+      inputRoles: [],
+      maxMixedInputs: 0,
+      aspect: { kind: "fixed", values: ["1:1", "16:9"] },
+      resolutionDurations: [{ resolution: "1024x1024", durationsSec: [1] }],
+      audioOutput: "none",
+      frameRatePolicies: ["provider_native"],
+      economyMode: false,
+    },
+  ],
+};
+
+function makeVideoRecipe(mutate?: (recipe: VideoRecipe) => GenerationRecipe): GenerationRecipe {
+  const base: VideoRecipe = {
+    modality: "video",
+    mode: "text",
+    prompt: { text: "sunset over the harbor" },
+    inputs: [],
+    controls: { promptEnhancement: false },
+    selection: { policy: "auto" },
+    output: {
+      video: {
+        durationSec: 6,
+        aspect: "16:9",
+        resolution: "768p",
+        frameRatePolicy: "provider_native",
+        audioIntent: "native",
+        format: "mp4",
+      },
+    },
+  };
+  return mutate ? mutate(base) : base;
+}
+
+function makeImageRecipe(mutate?: (recipe: ImageRecipe) => GenerationRecipe): GenerationRecipe {
+  const base: ImageRecipe = {
+    modality: "image",
+    mode: "text",
+    prompt: { text: "a red umbrella" },
+    inputs: [],
+    controls: { promptEnhancement: false },
+    selection: { policy: "auto" },
+    output: {
+      image: { count: 1, aspect: "1:1", resolution: "1024x1024", format: "png" },
+    },
+  };
+  return mutate ? mutate(base) : base;
+}
+
+function ref(
+  role: GenerationInputRole,
+  mediaVersionId: string,
+  ordinal: number,
+): GenerationRecipeInput {
+  return { mediaVersionId, role, ordinal, frozenHash: `hash_${mediaVersionId}` };
+}
+
+describe("isValidationDebounceElapsed (300ms debounce)", () => {
+  it("stays pending before the delay elapses", () => {
+    expect(isValidationDebounceElapsed(0)).toBe(false);
+    expect(isValidationDebounceElapsed(299)).toBe(false);
+  });
+
+  it("fires at and after the delay", () => {
+    expect(isValidationDebounceElapsed(300)).toBe(true);
+    expect(isValidationDebounceElapsed(301)).toBe(true);
+    expect(VALIDATION_DEBOUNCE_MS).toBe(300);
+  });
+
+  it("honors a custom delay", () => {
+    expect(isValidationDebounceElapsed(100, 100)).toBe(true);
+    expect(isValidationDebounceElapsed(99, 100)).toBe(false);
+  });
+});
+
+describe("capabilityProjectionToValidationProfile (shared validator reuse)", () => {
+  it("rebuilds a schema-valid profile that accepts a matching recipe", () => {
+    const profile = capabilityProjectionToValidationProfile(VIDEO_PROJECTION);
+    expect(profile.channel).toBe("ui-projection");
+    expect(profile.responseContract).toBe("ui-projection");
+    expect(profile.profileVersion).toBe("1");
+    expect(profile.modes).toHaveLength(2);
+    expect(localCapabilityConflicts(makeVideoRecipe(), VIDEO_PROJECTION)).toEqual([]);
+  });
+
+  it("maps role limits and per-mode data through", () => {
+    const profile = capabilityProjectionToValidationProfile(VIDEO_PROJECTION);
+    const reference = profile.modes.find((mode) => mode.mode === "reference");
+    expect(reference?.inputs).toEqual([
+      { role: "reference_image", min: 0, max: 3 },
+      { role: "reference_video", min: 0, max: 1 },
+    ]);
+    expect(reference?.aspect).toEqual({ kind: "adaptive_or_fixed", values: ["16:9"] });
+    expect(reference?.audioOutput).toBe("optional");
+  });
+});
+
+describe("localCapabilityConflicts (instant local feedback)", () => {
+  it("reports an aspect outside the fixed policy", () => {
+    const conflicts = localCapabilityConflicts(
+      makeVideoRecipe((recipe) => ({
+        ...recipe,
+        output: { video: { ...recipe.output.video, aspect: "9:16" } },
+      })),
+      VIDEO_PROJECTION,
+    );
+    expect(conflicts.map((conflict) => conflict.code)).toContain("aspect_unsupported");
+    const conflict = conflicts.find((entry) => entry.code === "aspect_unsupported");
+    expect(conflict?.path).toEqual(["output", "video", "aspect"]);
+    expect(conflict?.allowed).toEqual(["16:9"]);
+  });
+
+  it("reports silent intent against an always-audio mode", () => {
+    const conflicts = localCapabilityConflicts(
+      makeVideoRecipe((recipe) => ({
+        ...recipe,
+        output: { video: { ...recipe.output.video, audioIntent: "silent" } },
+      })),
+      VIDEO_PROJECTION,
+    );
+    expect(conflicts.map((conflict) => conflict.code)).toContain("audio_output_unsupported");
+  });
+
+  it("reports economy mode when the mode does not support it", () => {
+    const conflicts = localCapabilityConflicts(
+      makeVideoRecipe((recipe) => ({
+        ...recipe,
+        controls: { ...recipe.controls, economyMode: true },
+      })),
+      VIDEO_PROJECTION,
+    );
+    expect(conflicts.map((conflict) => conflict.code)).toContain("economy_mode_unsupported");
+  });
+
+  it("returns structural problems separately instead of throwing", () => {
+    const broken = makeVideoRecipe((recipe) => ({ ...recipe, mode: "first" as never }));
+    expect(() => localCapabilityConflicts(broken, VIDEO_PROJECTION)).not.toThrow();
+    expect(draftIssues(broken).map((issue) => issue.messageKey)).toContain(
+      "generation_first_frame_required",
+    );
+  });
+});
+
+describe("draftIssues (structural draft problems)", () => {
+  it("flags an empty prompt without references", () => {
+    const issues = draftIssues(makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "" } })));
+    expect(issues).toEqual([
+      { path: ["prompt", "text"], messageKey: "generation_prompt_or_input_required" },
+    ]);
+  });
+
+  it("flags a first-frame mode without the required role", () => {
+    const issues = draftIssues(makeImageRecipe((recipe) => ({ ...recipe, mode: "first" })));
+    expect(issues).toEqual([{ path: ["inputs"], messageKey: "generation_first_frame_required" }]);
+  });
+
+  it("returns nothing for a well-formed draft", () => {
+    expect(draftIssues(makeVideoRecipe())).toEqual([]);
+  });
+});
+
+describe("mergeComposerConflicts (local wins, deduped by code+path)", () => {
+  it("dedupes identical code+path entries", () => {
+    const local = localCapabilityConflicts(
+      makeVideoRecipe((recipe) => ({
+        ...recipe,
+        output: { video: { ...recipe.output.video, aspect: "9:16" } },
+      })),
+      VIDEO_PROJECTION,
+    );
+    const merged = mergeComposerConflicts(local, local);
+    expect(merged).toHaveLength(local.length);
+  });
+
+  it("keeps distinct entries from both sources", () => {
+    const remote = [
+      {
+        code: "mode_unsupported" as const,
+        path: ["mode"],
+        messageKey: "generation.capability.mode_unsupported",
+      },
+    ];
+    const merged = mergeComposerConflicts([], remote);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.messageKey).toBe("generation.capability.mode_unsupported");
+  });
+});
+
+describe("audioControlState (D-009 L-006 audio semantics)", () => {
+  it("hides the control and stays silent when output audio is none", () => {
+    expect(audioControlState("none", "native")).toEqual({ kind: "hidden", intent: "silent" });
+    expect(audioControlState("none", "silent")).toEqual({ kind: "hidden", intent: "silent" });
+  });
+
+  it("locks native output when audio is always", () => {
+    expect(audioControlState("always", "native")).toEqual({
+      kind: "locked-native",
+      intent: "native",
+    });
+    expect(audioControlState("always", "silent")).toEqual({
+      kind: "locked-native",
+      intent: "native",
+    });
+  });
+
+  it("offers the silent/native choice when optional, preserving the current intent", () => {
+    expect(audioControlState("optional", "silent")).toEqual({ kind: "choice", intent: "silent" });
+    expect(audioControlState("optional", "native")).toEqual({ kind: "choice", intent: "native" });
+  });
+});
+
+describe("reference tray helpers (role + ordinal ordering)", () => {
+  const inputs = [
+    ref("reference_image", "mv_a", 0),
+    ref("reference_image", "mv_b", 1),
+    ref("reference_video", "mv_c", 2),
+  ];
+
+  it("moves a middle reference up and renumbers ordinals", () => {
+    const moved = moveReferenceInput(inputs, 1, -1);
+    expect(moved.map((input) => input.mediaVersionId)).toEqual(["mv_b", "mv_a", "mv_c"]);
+    expect(moved.map((input) => input.ordinal)).toEqual([0, 1, 2]);
+  });
+
+  it("moves a reference down", () => {
+    const moved = moveReferenceInput(inputs, 0, 1);
+    expect(moved.map((input) => input.mediaVersionId)).toEqual(["mv_b", "mv_a", "mv_c"]);
+  });
+
+  it("is a no-op at the edges or for an unknown ordinal", () => {
+    expect(moveReferenceInput(inputs, 0, -1).map((input) => input.mediaVersionId)).toEqual([
+      "mv_a",
+      "mv_b",
+      "mv_c",
+    ]);
+    expect(moveReferenceInput(inputs, 2, 1).map((input) => input.mediaVersionId)).toEqual([
+      "mv_a",
+      "mv_b",
+      "mv_c",
+    ]);
+    expect(moveReferenceInput(inputs, 99, 1).map((input) => input.mediaVersionId)).toEqual([
+      "mv_a",
+      "mv_b",
+      "mv_c",
+    ]);
+  });
+
+  it("removes by identity key and renumbers the survivors", () => {
+    const kept = removeReferenceInputs(inputs, ["mv_a:reference_image", "mv_c:reference_video"]);
+    expect(kept.map((input) => input.mediaVersionId)).toEqual(["mv_b"]);
+    expect(kept[0]?.ordinal).toBe(0);
+  });
+
+  it("removes a Set of keys and sorts unsorted input", () => {
+    const unsorted = [ref("reference_video", "mv_c", 2), ref("reference_image", "mv_a", 0)];
+    const kept = removeReferenceInputs(unsorted, new Set(["mv_c:reference_video"]));
+    expect(kept.map((input) => input.mediaVersionId)).toEqual(["mv_a"]);
+    expect(kept[0]?.ordinal).toBe(0);
+  });
+});
+
+describe("conflictedReferenceKeys (confirmed-removal candidates)", () => {
+  it("collects keys of roles the mode does not support", () => {
+    const recipe = makeVideoRecipe((recipe) => ({
+      ...recipe,
+      mode: "reference",
+      inputs: [ref("reference_image", "mv_a", 0), ref("reference_audio", "mv_d", 1)],
+    }));
+    const conflicts = localCapabilityConflicts(recipe, VIDEO_PROJECTION);
+    expect(conflictedReferenceKeys(recipe, conflicts)).toEqual(["mv_d:reference_audio"]);
+  });
+
+  it("ignores quantity conflicts — the user removes those by hand", () => {
+    const recipe = makeVideoRecipe((recipe) => ({
+      ...recipe,
+      mode: "reference",
+      inputs: [
+        ref("reference_image", "mv_a", 0),
+        ref("reference_image", "mv_b", 1),
+        ref("reference_image", "mv_c", 2),
+        ref("reference_image", "mv_d", 3),
+      ],
+    }));
+    const conflicts = localCapabilityConflicts(recipe, VIDEO_PROJECTION);
+    expect(conflicts.map((conflict) => conflict.code)).toContain("input_role_above_max");
+    expect(conflictedReferenceKeys(recipe, conflicts)).toEqual([]);
+  });
+});
+
+describe("suggestedRecipeFix (D-009: propose, never apply silently)", () => {
+  it("repairs aspect, duration and audio intent toward allowed values", () => {
+    const broken = makeVideoRecipe((recipe) => ({
+      ...recipe,
+      output: {
+        video: { ...recipe.output.video, aspect: "9:16", durationSec: 5, audioIntent: "silent" },
+      },
+    }));
+    const fix = suggestedRecipeFix(broken, VIDEO_PROJECTION);
+    expect(fix.changed).toBe(true);
+    expect(videoOutputOf(fix.recipe).aspect).toBe("16:9");
+    expect(videoOutputOf(fix.recipe).durationSec).toBe(4);
+    expect(videoOutputOf(fix.recipe).audioIntent).toBe("native");
+  });
+
+  it("keeps a fully valid recipe unchanged", () => {
+    const recipe = makeVideoRecipe();
+    const fix = suggestedRecipeFix(recipe, VIDEO_PROJECTION);
+    expect(fix.changed).toBe(false);
+    expect(fix.recipe).toBe(recipe);
+  });
+
+  it("switches to the first supported mode when the current one is gone", () => {
+    const stale = makeVideoRecipe((recipe) => ({ ...recipe, mode: "first" as never }));
+    const fix = suggestedRecipeFix(stale, VIDEO_PROJECTION);
+    expect(fix.changed).toBe(true);
+    expect(fix.recipe.mode).toBe("text");
+  });
+
+  it("turns economy mode off when the mode does not support it", () => {
+    const recipe = makeVideoRecipe((recipe) => ({
+      ...recipe,
+      mode: "text",
+      controls: { ...recipe.controls, economyMode: true },
+    }));
+    const fix = suggestedRecipeFix(recipe, VIDEO_PROJECTION);
+    expect(fix.changed).toBe(true);
+    expect(fix.recipe.controls.economyMode).toBe(false);
+  });
+
+  it("leaves image output unconstrained", () => {
+    const fix = suggestedRecipeFix(
+      makeImageRecipe((recipe) => ({
+        ...recipe,
+        output: { image: { ...recipe.output.image, count: 4 } },
+      })),
+      IMAGE_PROJECTION,
+    );
+    expect(fix.changed).toBe(false);
+  });
+});
+
+describe("select option helpers (invalid values stay visible)", () => {
+  const textMode = VIDEO_PROJECTION.modes[0]!;
+
+  it("builds aspect options per policy kind", () => {
+    expect(aspectOptionsFor(textMode)).toEqual(["16:9"]);
+    expect(aspectOptionsFor(VIDEO_PROJECTION.modes[1]!)).toEqual(["adaptive", "16:9"]);
+  });
+
+  it("appends the current value when it is disallowed", () => {
+    expect(optionsWithCurrent(["16:9"], "9:16")).toEqual(["16:9", "9:16"]);
+    expect(optionsWithCurrent(["16:9"], "16:9")).toEqual(["16:9"]);
+  });
+
+  it("resolves durations per resolution with a first-entry fallback", () => {
+    expect(durationOptionsFor(textMode, "1080p")).toEqual([6]);
+    expect(durationOptionsFor(textMode, "9:16-missing")).toEqual([4, 6, 8]);
+  });
+});
+
+describe("buildGenerationSummary (pre-submit expected result)", () => {
+  it("summarizes an image recipe without audio", () => {
+    const summary = buildGenerationSummary(makeImageRecipe());
+    expect(summary).toEqual({
+      modality: "image",
+      mode: "text",
+      selectionPolicy: "auto",
+      pinnedModel: null,
+      outputSpec: "1 × 1:1 · 1024x1024",
+      audioIntent: null,
+      referenceCount: 0,
+    });
+  });
+
+  it("summarizes a pinned video recipe with references", () => {
+    const summary = buildGenerationSummary(
+      makeVideoRecipe((recipe) => ({
+        ...recipe,
+        inputs: [ref("reference_image", "mv_a", 0)],
+        selection: { policy: "pinned", providerId: "prov_video", modelName: "ModelV" },
+      })),
+    );
+    expect(summary.pinnedModel).toBe("prov_video:ModelV");
+    expect(summary.outputSpec).toBe("6s · 16:9 · 768p");
+    expect(summary.audioIntent).toBe("native");
+    expect(summary.referenceCount).toBe(1);
+  });
+});
+
+describe("newGenerationRequestId (C-005 idempotency key)", () => {
+  it("delegates to the injected random generator", () => {
+    expect(newGenerationRequestId(() => "req_test_1")).toBe("req_test_1");
+  });
+});
+
+describe("initialGenerationRecipe / retargetRecipeModality", () => {
+  it("defaults to an image/text draft with generic output fallbacks", () => {
+    const recipe = initialGenerationRecipe();
+    expect(recipe).toEqual({
+      modality: "image",
+      mode: "text",
+      prompt: { text: "" },
+      inputs: [],
+      controls: { promptEnhancement: false },
+      selection: { policy: "auto" },
+      output: { image: { count: 1, aspect: "1:1", resolution: "1024x1024", format: "png" } },
+    });
+  });
+
+  it("seeds video defaults from the capability projection", () => {
+    const recipe = initialGenerationRecipe("video", VIDEO_PROJECTION);
+    expect(recipe.mode).toBe("text");
+    expect(videoOutputOf(recipe)).toEqual({
+      durationSec: 4,
+      aspect: "16:9",
+      resolution: "768p",
+      frameRatePolicy: "provider_native",
+      audioIntent: "native",
+      format: "mp4",
+    });
+  });
+
+  it("ignores a projection of another modality", () => {
+    const recipe = initialGenerationRecipe("image", VIDEO_PROJECTION);
+    expect(imageOutputOf(recipe).aspect).toBe("1:1");
+  });
+
+  it("retargets modality keeping prompt, controls, selection and references", () => {
+    const image = makeImageRecipe((recipe) => ({
+      ...recipe,
+      inputs: [ref("reference_image", "mv_a", 0)],
+      controls: { promptEnhancement: true, seed: 7 },
+    }));
+    const video = retargetRecipeModality(image, "video", null);
+    expect(video.modality).toBe("video");
+    expect(video.prompt.text).toBe("a red umbrella");
+    expect(video.controls).toEqual({ promptEnhancement: true, seed: 7 });
+    expect(video.inputs).toHaveLength(1);
+    expect(videoOutputOf(video).format).toBe("mp4");
+    expect(videoOutputOf(video).audioIntent).toBe("silent");
+  });
+
+  it("is identity when the modality is unchanged", () => {
+    const image = makeImageRecipe();
+    expect(retargetRecipeModality(image, "image", IMAGE_PROJECTION)).toBe(image);
+  });
+});
+
+/* 20260912 重设计：空草稿判定、可见结构问题与冲突→chip 字段映射。 */
+
+describe("isPristineDraft (空草稿无报错的判定基础)", () => {
+  it("reads the untouched empty draft as pristine", () => {
+    expect(
+      isPristineDraft(makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "" } }))),
+    ).toBe(true);
+  });
+
+  it("treats whitespace-only prompts and present references as non-pristine / pristine", () => {
+    expect(
+      isPristineDraft(makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "   " } }))),
+    ).toBe(true);
+    expect(isPristineDraft(makeImageRecipe())).toBe(false);
+    expect(
+      isPristineDraft(
+        makeImageRecipe((recipe) => ({
+          ...recipe,
+          prompt: { text: "" },
+          inputs: [ref("reference_image", "mv_a", 0)],
+        })),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("visibleDraftIssues (pristine 草稿隐藏 prompt-required，其余照常)", () => {
+  it("hides the prompt-required complaint on the pristine draft", () => {
+    const empty = makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "" } }));
+    expect(draftIssues(empty).map((issue) => issue.messageKey)).toContain(
+      "generation_prompt_or_input_required",
+    );
+    expect(visibleDraftIssues(empty)).toEqual([]);
+  });
+
+  it("keeps every other structural problem visible in any state", () => {
+    const stale = makeImageRecipe((recipe) => ({
+      ...recipe,
+      prompt: { text: "" },
+      mode: "first" as never,
+      inputs: [ref("reference_image", "mv_a", 0)],
+    }));
+    expect(visibleDraftIssues(stale).map((issue) => issue.messageKey)).toContain(
+      "generation_first_frame_required",
+    );
+  });
+
+  it("returns the full issue list once the draft is non-pristine", () => {
+    // Typed prompt but a mode whose required reference is missing: nothing is
+    // pristine here, so every structural problem renders exactly as
+    // draftIssues reports it.
+    const stale = makeImageRecipe((recipe) => ({ ...recipe, mode: "first" as never }));
+    expect(visibleDraftIssues(stale)).toEqual(draftIssues(stale));
+    // A valid non-empty draft simply has no issues.
+    expect(visibleDraftIssues(makeImageRecipe())).toEqual([]);
+  });
+});
+
+describe("conflictFieldKeys (冲突 path → 规格 chip 字段)", () => {
+  function conflict(path: (string | number)[]): GenerationCapabilityConflict {
+    // The mapping only reads the path; any legal code carries it.
+    return {
+      code: "aspect_unsupported",
+      path,
+      messageKey: "generation.capability.aspect_unsupported",
+    };
+  }
+
+  it("maps each known path segment family onto its chip", () => {
+    const fields = conflictFieldKeys([
+      conflict(["mode"]),
+      conflict(["selection", "policy"]),
+      conflict(["output", "video", "aspect"]),
+      conflict(["output", "video", "durationSec"]),
+      conflict(["output", "video", "resolution"]),
+      conflict(["output", "video", "audioIntent"]),
+      conflict(["output", "image", "count"]),
+      conflict(["prompt", "text"]),
+      conflict(["inputs", 1, "role"]),
+    ]);
+    expect([...fields].sort()).toEqual([
+      "aspect",
+      "audio",
+      "count",
+      "duration",
+      "inputs",
+      "mode",
+      "prompt",
+      "resolution",
+      "selection",
+    ]);
+  });
+
+  it("prefers the specific field over the modality root and maps unknowns to nothing", () => {
+    expect([...conflictFieldKeys([conflict(["output", "video", "aspect"])])]).toEqual(["aspect"]);
+    expect([...conflictFieldKeys([conflict(["unknown", "path"])])]).toEqual([]);
+    expect(conflictFieldKeys([])).toEqual(new Set());
+  });
+});
+
+describe("visibleComposerConflicts (pristine 草稿过滤远端 recipe_incomplete)", () => {
+  // Wire-only code: the validate API emits `recipe_incomplete` for the empty
+  // draft; it is not part of the shared capability-code union.
+  const recipeIncomplete = {
+    code: "recipe_incomplete",
+    path: [],
+    messageKey: "generation.capability.recipe_incomplete",
+  } as unknown as GenerationCapabilityConflict;
+  const aspect: GenerationCapabilityConflict = {
+    code: "aspect_unsupported",
+    path: ["output", "video", "aspect"],
+    messageKey: "generation.capability.aspect_unsupported",
+  };
+
+  it("drops the validate API's empty-draft complaint on the pristine draft", () => {
+    const empty = makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "" } }));
+    expect(visibleComposerConflicts(empty, [recipeIncomplete])).toEqual([]);
+  });
+
+  it("keeps every other conflict and any conflict on non-pristine drafts", () => {
+    const empty = makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "" } }));
+    expect(visibleComposerConflicts(empty, [aspect])).toEqual([aspect]);
+    expect(visibleComposerConflicts(makeImageRecipe(), [recipeIncomplete, aspect])).toEqual([
+      recipeIncomplete,
+      aspect,
+    ]);
+  });
+});

@@ -194,6 +194,21 @@ const TASK_CAPABILITIES = {
     agentCreatable: true,
     legacyDrain: false,
   },
+  // Creation-home generation (首页会话式生成与项目选择 D-007/D-022): private
+  // and project creation threads dispatch through this one task type and the
+  // SAME TaskCenter queue as legacy project generation — no second dispatcher.
+  // The frozen generation request/attempt owns provider/model truth, so this
+  // task is only creatable server-side by the generations API (C-005), never
+  // from a page route or agent tool.
+  creation_generation: {
+    type: "creation_generation",
+    modelKind: null,
+    stage: "video",
+    availability: "internal",
+    creatableEntrypoints: ["worker_internal"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
   // The 视听创作方案 node graph (`create_native_av_task`) is declared end-to-end
   // (enum member, agent tool, i18n) but the actual dispatch path — reconciler
   // enqueue, prepared-invocation snapshotting, H3/Seedance provider adapters —

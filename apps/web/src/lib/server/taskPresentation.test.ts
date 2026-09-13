@@ -45,6 +45,7 @@ describe("withDisplayTaskModels", () => {
     const task = {
       id: "tsk_1",
       projectId: "prj_1",
+      scopeId: null,
       type: "story_bible_generation",
       relatedObject: null,
       model: null,
@@ -104,6 +105,7 @@ describe("withDisplayTaskModels", () => {
     const task = {
       id: "tsk_video_prompt",
       projectId: "prj_1",
+      scopeId: null,
       type: "prompt_generation",
       relatedObject: { kind: "video_track", id: "trk_1" },
       model: null,

@@ -41,6 +41,23 @@ export interface VideoJobParams {
   mode?: GenerationMode;
   /** Idempotency key when the provider supports request deduplication. */
   requestKey?: string;
+  /** Vidu Q3 sampling seed (D-019): passed through when explicitly set. */
+  seed?: number;
+  /** Vidu Q3 audio subtype (D-019): e.g. dialogue/sfx; never conflated with BGM. */
+  audioType?: string;
+  /**
+   * Vidu off-peak queue (D-019 economyMode): may take up to 48h — callers
+   * must surface that latency explicitly before enabling it.
+   */
+  offPeak?: boolean;
+  /** Seedance return_last_frame (D-020): also emit the final frame asset. */
+  returnLastFrame?: boolean;
+  /**
+   * Seedance provider-managed `asset://` refs are only accepted when the
+   * caller (server-side worker) asserts they were issued by the provider —
+   * client-supplied asset refs are rejected (D-020).
+   */
+  allowProviderAssetRefs?: boolean;
   durationSec: number;
   /** model-native resolution token, e.g. "720p" / "768P" / "1080P" */
   resolution: string;
@@ -62,6 +79,10 @@ export interface VendorPollResult {
   state: "running" | "succeeded" | "failed" | "cancelled" | "expired";
   resultUrl?: string;
   error?: string;
+  /** Structured error family (e.g. content compliance) for caller UX. */
+  errorCode?: string;
+  /** Seedance return_last_frame: the final-frame asset URL when emitted. */
+  lastFrameUrl?: string;
   /** Set when the completed job's media carries its own native audio track. */
   hasNativeAudio?: boolean;
 }
@@ -240,7 +261,8 @@ export function validateVendorVideoParams(
 
   if (
     (transport === "vidu_video" || transport === "dashscope_video") &&
-    (imageRefs.length > 0 || videoRefs.length > 0 || audioRefs.length > 0)
+    (imageRefs.length > 0 || videoRefs.length > 0 || audioRefs.length > 0) &&
+    !(transport === "vidu_video" && p.mode === "reference")
   ) {
     throw new VendorRequestError(
       "unsupported_reference_modality",
@@ -260,23 +282,44 @@ export function validateVendorVideoParams(
   }
 
   if (transport === "minimax_video" && p.modelName === "MiniMax-H3") {
-    if (imageRefs.length > 9) {
+    // Ref2VA official matrix (D-018): ≤9 images, ≤3 videos, ≤3 audios and a
+    // mixed total ≤12. FL2VA frames and Ref2VA references stay exclusive.
+    if (imageRefs.length > 9 || videoRefs.length > 3 || audioRefs.length > 3) {
       throw new VendorRequestError(
         "reference_limit",
-        "MiniMax H3 accepts at most 9 image references",
+        "MiniMax H3 accepts at most 9 image, 3 video and 3 audio references",
       );
     }
-    if (videoRefs.length > 0 || audioRefs.length > 0) {
+    if (imageRefs.length + videoRefs.length + audioRefs.length > 12) {
       throw new VendorRequestError(
-        "unsupported_reference_modality",
-        "MiniMax H3 v2 accepts image references only",
+        "reference_limit",
+        "MiniMax H3 accepts at most 12 mixed references",
       );
     }
-    if (frameCount > 0 && imageRefs.length > 0) {
+    if (frameCount > 0 && (imageRefs.length > 0 || videoRefs.length > 0 || audioRefs.length > 0)) {
       throw new VendorRequestError(
         "exclusive_reference_mode",
-        "MiniMax H3 first/last-frame inputs cannot be combined with reference images",
+        "MiniMax H3 first/last-frame inputs cannot be combined with reference media",
       );
+    }
+  }
+
+  if (transport === "vidu_video") {
+    // Reference mode is its own endpoint: frames and references never mix,
+    // and at least one reference image is required (D-019).
+    if (p.mode === "reference") {
+      if (frameCount > 0) {
+        throw new VendorRequestError(
+          "exclusive_reference_mode",
+          "Vidu reference mode cannot combine explicit first/last-frame inputs",
+        );
+      }
+      if (imageRefs.length === 0) {
+        throw new VendorRequestError(
+          "reference_unavailable",
+          "Vidu reference mode requires at least one reference image",
+        );
+      }
     }
   }
 
@@ -287,6 +330,16 @@ export function validateVendorVideoParams(
       throw new VendorRequestError(
         "reference_limit",
         "Seedance 2.5 accepts at most 30 images, 10 videos, 10 audios and 50 total references",
+      );
+    }
+    // Provider-managed asset refs are a server-side trust boundary (D-020).
+    const assetRefs = [...imageRefs, ...videoRefs, ...audioRefs]
+      .map((reference) => reference.url)
+      .filter((url) => url.startsWith("asset://"));
+    if (assetRefs.length > 0 && !p.allowProviderAssetRefs) {
+      throw new VendorRequestError(
+        "asset_ref_untrusted",
+        "asset:// references are only accepted from provider-issued server paths",
       );
     }
     if (p.mode === "reference" && frameCount > 0) {
@@ -405,6 +458,9 @@ export function buildSeedanceBody(p: VideoJobParams): Record<string, unknown> {
     duration: p.durationSec,
     resolution: p.resolution,
     generate_audio: p.generateAudio,
+    // D-020: return_last_frame is a real endpoint capability — emitted only
+    // when the compiler sets it from the capability decision, never by default.
+    ...(p.returnLastFrame ? { return_last_frame: true } : {}),
     output_format: "mp4",
     ...(p.negativePrompt ? { negative_prompt: p.negativePrompt } : {}),
   };
@@ -456,12 +512,16 @@ export function withBlockingCompositionReference(
 }
 
 // ── Hailuo (MiniMax) ──────────────────────────────────────────────────────
-// POST /v1/video_generation { model, prompt, duration, resolution,
+// V1: POST /v1/video_generation { model, prompt, duration, resolution,
 // first_frame_image, last_frame_image } → { task_id, base_resp };
 // GET /v1/query/video_generation?task_id= → { status, file_id }; then
 // GET /v1/files/retrieve?file_id= → { file:{ download_url } }. Bearer auth.
-// H3 v2 uses /v2/video_generation, multimodal content and the v2 query path;
-// the legacy Hailuo v1 branch above remains byte-compatible.
+// H3 v2 (D-018): POST /v2/video_generation with multimodal `content[]`
+// (text/image_url/video_url/audio_url + role); query uses the path-based
+// /v2/query/video_generation/{taskId} and reads the final URL from
+// task.content.url — the V1 file_id/files/retrieve flow is never mixed in.
+// The official V2 contract defines no audio switch for H3 (native audio is
+// always on), so no generate_audio field is ever emitted here.
 export function buildHailuoV2Body(p: VideoJobParams): Record<string, unknown> {
   validateVendorVideoParams("minimax_video", p);
   const content: Record<string, unknown>[] = [];
@@ -487,19 +547,34 @@ export function buildHailuoV2Body(p: VideoJobParams): Record<string, unknown> {
       role: reference.role ?? "reference_image",
     });
   }
+  for (const reference of nonEmptyValues(p.referenceVideos)) {
+    content.push({
+      type: "video_url",
+      video_url: { url: reference.url },
+      role: reference.role ?? "reference_video",
+    });
+  }
+  for (const reference of nonEmptyValues(p.referenceAudios)) {
+    content.push({
+      type: "audio_url",
+      audio_url: { url: reference.url },
+      role: reference.role ?? "reference_audio",
+    });
+  }
   return {
     model: p.modelName,
     content,
     duration: p.durationSec,
     resolution: p.resolution,
     ratio: p.aspect,
-    ...(p.generateAudio ? { generate_audio: true } : {}),
   };
 }
 
 export function buildHailuoBody(p: VideoJobParams): Record<string, unknown> {
   validateVendorVideoParams("minimax_video", p);
-  if (p.modelName === "MiniMax-H3") return buildHailuoV2Body(p);
+  if (p.modelName === "MiniMax-H3" || p.modelName === "MiniMax-H3-Max") {
+    return buildHailuoV2Body(p);
+  }
   if (p.modelName === "MiniMax-Hailuo-H3") {
     return {
       model: p.modelName,
@@ -529,7 +604,7 @@ export function buildHailuoBody(p: VideoJobParams): Record<string, unknown> {
 async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
   validateVendorVideoParams("minimax_video", p);
   const headers = { Authorization: `Bearer ${r.apiKey}` };
-  const h3 = p.modelName === "MiniMax-H3";
+  const h3 = p.modelName === "MiniMax-H3" || p.modelName === "MiniMax-H3-Max";
   const submittedAtMs = Date.now();
   let created: Record<string, unknown>;
   try {
@@ -552,10 +627,29 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
       p.requestKey,
     );
   notifySubmitted(r, taskId);
+  if (h3) {
+    // V2 recovery: the final URL is already inside task.content.url — never
+    // fall back to the V1 file_id/files/retrieve round-trip.
+    return pollUntil(r, async () => {
+      const t = await getJson(
+        r,
+        `/v2/query/video_generation/${encodeURIComponent(taskId)}`,
+        headers,
+      );
+      const status = str(t.status) || str(obj(t.task).status);
+      if (status === "Success") {
+        const url = str(obj(obj(t.task).content).url);
+        if (!url) return { done: true, error: "Hailuo: success returned no content url" };
+        return { done: true, url };
+      }
+      if (status === "Fail") return { done: true, error: "Hailuo: video generation failed" };
+      return { done: false };
+    });
+  }
   const fileId = await pollUntil(r, async () => {
     const t = await getJson(
       r,
-      `${h3 ? "/v2/query/video_generation" : "/v1/query/video_generation"}?task_id=${encodeURIComponent(taskId)}`,
+      `/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`,
       headers,
     );
     const status = str(t.status);
@@ -575,17 +669,36 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
 }
 
 // ── Vidu ──────────────────────────────────────────────────────────────────
-// POST /{text2video|img2video|start-end2video} { model, prompt, images,
-// duration, resolution, aspect_ratio } → { task_id }; GET /tasks/{id}/creations
-// → { state, creations:[{ url }] }. Auth: "Token {key}".
+// D-019: the mode picks the official /ent/v2 endpoint (text2video,
+// img2video, start-end2video, reference2video). The baseUrl already carries
+// the /ent/v2 prefix, so paths here stay suffix-only for legacy callers;
+// an explicit `mode` always wins over image-count inference.
+// POST → { task_id }; GET /tasks/{id}/creations → { state, creations }.
+// Auth: "Token {key}". seed / audio+audio_type / off_peak pass through only
+// when explicitly set — off_peak may add up to 48h and must never be a
+// silent default.
 export function buildViduRequest(p: VideoJobParams): {
   path: string;
   body: Record<string, unknown>;
 } {
   validateVendorVideoParams("vidu_video", p);
   const images = [p.firstFrame, p.lastFrame].filter((x): x is string => !!x);
-  const path =
-    images.length >= 2 ? "/start-end2video" : images.length === 1 ? "/img2video" : "/text2video";
+  let path: string;
+  if (p.mode === "reference") {
+    path = "/reference2video";
+  } else if (p.mode === "text") {
+    path = "/text2video";
+  } else if (p.mode === "first" || p.mode === "last") {
+    path = "/img2video";
+  } else if (p.mode === "first_last") {
+    path = "/start-end2video";
+  } else if (images.length >= 2) {
+    path = "/start-end2video";
+  } else if (images.length === 1) {
+    path = "/img2video";
+  } else {
+    path = "/text2video";
+  }
   const body: Record<string, unknown> = {
     model: p.modelName,
     prompt: p.prompt,
@@ -594,7 +707,19 @@ export function buildViduRequest(p: VideoJobParams): {
     aspect_ratio: p.aspect,
   };
   if (p.negativePrompt) body.negative_prompt = p.negativePrompt;
-  if (images.length > 0) body.images = images;
+  if (images.length > 0 && path !== "/reference2video") body.images = images;
+  if (path === "/reference2video") {
+    body.references = nonEmptyValues(p.referenceImages).map((reference) => ({
+      url: reference.url,
+      ...(reference.role ? { role: reference.role } : {}),
+    }));
+  }
+  if (p.seed !== undefined) body.seed = p.seed;
+  if (p.generateAudio) {
+    body.audio = true;
+    if (p.audioType) body.audio_type = p.audioType;
+  }
+  if (p.offPeak) body.off_peak = true;
   return { path, body };
 }
 
@@ -694,20 +819,50 @@ const RUNNERS: Record<VendorVideoTransport, (r: Resolved, p: VideoJobParams) => 
   dashscope_video: runWan,
 };
 
+/** D-020: real-name/compliance rejections must surface as a distinct family,
+ * never as an ordinary retryable failure. */
+export function classifySeedanceError(message: string): string | undefined {
+  if (
+    /compliance|moderation|sensitive|prohibited|real[- ]?person|portrait|审核|合规|敏感|真人/i.test(
+      message,
+    )
+  ) {
+    return "content_compliance_rejected";
+  }
+  return undefined;
+}
+
 async function pollSeedance(r: Resolved, id: string): Promise<VendorPollResult> {
   const t = await getJson(r, `/contents/generations/tasks/${encodeURIComponent(id)}`, {
     Authorization: `Bearer ${r.apiKey}`,
   });
   const status = str(t.status);
   if (status === "succeeded") {
-    return { state: "succeeded", resultUrl: str(obj(t.content).video_url) };
+    const content = obj(t.content);
+    return {
+      state: "succeeded",
+      resultUrl: str(content.video_url),
+      ...(str(content.last_frame_url) ? { lastFrameUrl: str(content.last_frame_url) } : {}),
+      ...(p_hasAudio(t) ? { hasNativeAudio: true } : {}),
+    };
   }
   if (status === "failed") {
-    return { state: "failed", error: str(obj(t.error).message) ?? "Seedance task failed" };
+    const message = str(obj(t.error).message) ?? "Seedance task failed";
+    const errorCode = classifySeedanceError(message);
+    return {
+      state: "failed",
+      error: message,
+      ...(errorCode ? { errorCode } : {}),
+    };
   }
   if (status === "expired") return { state: "expired", error: "Seedance task expired" };
   if (status === "cancelled") return { state: "cancelled", error: "Seedance task cancelled" };
   return { state: "running" };
+}
+
+function p_hasAudio(t: Record<string, unknown>): boolean {
+  // generate_audio echoes back when the task produced native audio.
+  return obj(t.content).generate_audio === true;
 }
 
 async function pollHailuo(
@@ -715,11 +870,30 @@ async function pollHailuo(
   taskId: string,
   modelName?: string,
 ): Promise<VendorPollResult> {
-  const h3 = modelName === "MiniMax-H3";
+  const h3 = modelName === "MiniMax-H3" || modelName === "MiniMax-H3-Max";
   const headers = { Authorization: `Bearer ${r.apiKey}` };
+  if (h3) {
+    // V2 query (D-018): path-based taskId, final URL at task.content.url,
+    // native audio always present. No V1 file_id/files/retrieve round-trip.
+    const t = await getJson(r, `/v2/query/video_generation/${encodeURIComponent(taskId)}`, headers);
+    const status = str(t.status) || str(obj(t.task).status);
+    if (status === "Success") {
+      const url = str(obj(obj(t.task).content).url);
+      if (!url) return { state: "failed", error: "Hailuo: success returned no content url" };
+      return { state: "succeeded", resultUrl: url, hasNativeAudio: true };
+    }
+    if (status === "Fail") {
+      const message = str(obj(obj(t.task).content).message) ?? obj(t.task).message;
+      return {
+        state: "failed",
+        error: str(message) ?? "Hailuo: video generation failed",
+      };
+    }
+    return { state: "running" };
+  }
   const t = await getJson(
     r,
-    `${h3 ? "/v2/query/video_generation" : "/v1/query/video_generation"}?task_id=${encodeURIComponent(taskId)}`,
+    `/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`,
     headers,
   );
   const status = str(t.status);
@@ -828,7 +1002,7 @@ export async function submitVendorVideoJob(
       });
       id = str(created.id) ?? str(created.task_id);
     } else if (transport === "minimax_video") {
-      const h3 = params.modelName === "MiniMax-H3";
+      const h3 = params.modelName === "MiniMax-H3" || params.modelName === "MiniMax-H3-Max";
       created = await postJson(
         resolved,
         h3 ? "/v2/video_generation" : "/v1/video_generation",

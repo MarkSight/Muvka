@@ -1,0 +1,255 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { CreationTimeline, type CreationTimelineProps } from "./CreationTimeline";
+import type { TimelineOutputRow, TimelineRequestWithOutputs } from "./creationTimelineModel";
+
+/* D-006/D-011/D-025：请求卡、partial 分组、候选卡占位、晚到标记、动作能力门控、无自动播放。 */
+
+function output(id: string, overrides: Partial<TimelineOutputRow> = {}): TimelineOutputRow {
+  return {
+    id,
+    requestId: "req_1",
+    ordinal: 0,
+    state: "ready",
+    mediaVersionId: "mv_1",
+    ...overrides,
+  };
+}
+
+function request(overrides: Partial<TimelineRequestWithOutputs> = {}): TimelineRequestWithOutputs {
+  return {
+    id: "req_1",
+    state: "succeeded",
+    createdAt: Date.UTC(2026, 0, 1),
+    modality: "video",
+    promptText: "a lighthouse in the storm",
+    outputs: [output("out_1")],
+    ...overrides,
+  };
+}
+
+function timelineProps(overrides: Partial<CreationTimelineProps> = {}): CreationTimelineProps {
+  return {
+    requests: [],
+    ...overrides,
+  };
+}
+
+describe("CreationTimeline requests (D-006/D-025)", () => {
+  it("renders the frozen prompt, state label, modality and created date", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline {...timelineProps({ requests: [request()] })} />,
+    );
+    expect(html).toContain('data-creation-timeline="true"');
+    expect(html).toContain("a lighthouse in the storm");
+    expect(html).toContain('data-request-state-label="succeeded"');
+    expect(html).toContain("Succeeded");
+    expect(html).toContain("video");
+    expect(html).toContain("2026-01-01");
+  });
+
+  it("renders the empty state when no requests exist", () => {
+    const html = renderToStaticMarkup(<CreationTimeline {...timelineProps()} />);
+    expect(html).toContain('data-timeline-empty="true"');
+    expect(html).toContain("No requests yet");
+  });
+
+  it("keeps an aria-live polite region for state changes (D-010)", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline {...timelineProps({ requests: [request()] })} />,
+    );
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain('data-timeline-live="true"');
+  });
+
+  it("renders the lineage line when the request derived from another one", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [request({ parentRequestId: "req_0", operation: "extend" })],
+        })}
+      />,
+    );
+    expect(html).toContain('data-lineage="true"');
+    expect(html).toContain("Derived from request req_0");
+    expect(html).toContain("extend");
+  });
+
+  it("hides the lineage line for root requests", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline {...timelineProps({ requests: [request()] })} />,
+    );
+    expect(html).not.toContain("data-lineage");
+  });
+
+  it("offers load-more only when a cursor page remains", () => {
+    const withMore = renderToStaticMarkup(
+      <CreationTimeline {...timelineProps({ requests: [request()], hasMore: true })} />,
+    );
+    expect(withMore).toContain("Load earlier requests");
+    const withoutMore = renderToStaticMarkup(
+      <CreationTimeline {...timelineProps({ requests: [request()] })} />,
+    );
+    expect(withoutMore).not.toContain("Load earlier requests");
+  });
+});
+
+describe("CreationTimeline partial failure (D-006 局部失败)", () => {
+  it("splits partial results into succeeded and failed groups with a badge", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [
+            request({
+              state: "partially_succeeded",
+              outputs: [
+                output("out_ok", { state: "ready" }),
+                output("out_bad", {
+                  state: "failed",
+                  errorReason: "quota exceeded",
+                  mediaVersionId: null,
+                }),
+              ],
+            }),
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain('data-badge="partial"');
+    expect(html).toContain("Partial failure");
+    expect(html).toContain('data-output-group="succeeded"');
+    expect(html).toContain('data-output-group="failed"');
+    expect(html).toContain("Succeeded");
+    expect(html).toContain("Failed");
+    expect(html).toContain("quota exceeded");
+  });
+
+  it("renders a single ungrouped candidate list for clean requests", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline {...timelineProps({ requests: [request()] })} />,
+    );
+    expect(html).not.toContain('data-output-group="succeeded"');
+    expect(html).toContain('data-candidate-id="out_1"');
+  });
+});
+
+describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
+  it("shows a placeholder frame with the media-pending note for ready candidates", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [request({ outputs: [output("out_1", { state: "ready", ordinal: 2 })] })],
+        })}
+      />,
+    );
+    expect(html).toContain('data-candidate-frame="true"');
+    expect(html).toContain('data-candidate-state="ready"');
+    expect(html).toContain('data-media-pending-note="true"');
+    expect(html).toContain("Media serving is wired by the project asset viewer owner.");
+    expect(html).toContain("#3");
+  });
+
+  it("shows the error reason for failed candidates instead of a media frame note", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [
+            request({
+              outputs: [
+                output("out_1", {
+                  state: "quarantined",
+                  errorReason: "policy: real-person",
+                  mediaVersionId: null,
+                }),
+              ],
+            }),
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain('data-candidate-error="true"');
+    expect(html).toContain("policy: real-person");
+    expect(html).not.toContain('data-media-pending-note="true"');
+  });
+
+  it("badges late results and native audio", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [
+            request({
+              outputs: [output("out_1", { lateResult: true, hasNativeAudio: true })],
+            }),
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain('data-badge="late-result"');
+    expect(html).toContain("Late result");
+    expect(html).toContain('data-badge="native-audio"');
+    expect(html).toContain("Native audio");
+  });
+
+  it("never renders a video element — lists cannot autoplay (D-011)", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [request({ outputs: [output("out_1"), output("out_2", { ordinal: 1 })] })],
+        })}
+      />,
+    );
+    expect(html).not.toContain("<video");
+    expect(html).not.toContain("<img");
+  });
+
+  it("renders only the actions whose callbacks exist (no dead buttons)", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [request()],
+          onUseAsReference: vi.fn(),
+          onArchive: vi.fn(),
+        })}
+      />,
+    );
+    expect(html).toContain('data-candidate-action="use_reference"');
+    expect(html).toContain('data-candidate-action="archive"');
+    expect(html).not.toContain('data-candidate-action="download"');
+    expect(html).not.toContain('data-candidate-action="variant"');
+  });
+
+  it("disables actions on failed candidates and states the reason", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [
+            request({
+              outputs: [
+                output("out_1", { state: "failed", errorReason: "boom", mediaVersionId: null }),
+              ],
+            }),
+          ],
+          onDownload: vi.fn(),
+          onUseAsReference: vi.fn(),
+        })}
+      />,
+    );
+    expect(html).toContain('data-candidate-action="download" disabled');
+    expect(html).toContain('aria-disabled="true"');
+    expect(html).toContain("Failed candidates have no actions.");
+  });
+
+  it("keeps capability-gated actions enabled for ready candidates", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [request()],
+          onDownload: vi.fn(),
+          onArchive: vi.fn(),
+        })}
+      />,
+    );
+    expect(html).toContain('data-candidate-action="download"');
+    expect(html).not.toContain('data-candidate-action="download" disabled');
+  });
+});

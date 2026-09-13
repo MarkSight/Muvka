@@ -1,0 +1,823 @@
+"use client";
+
+import "./creationHome.css";
+
+/**
+ * Creation home shell (首页会话式生成与项目选择 D-001/D-010/D-011/D-012,
+ * T-E06-F01-031) + left creation session rail wiring (D-005, T-E06-F05-035)
+ * + central workspace wiring (D-001/D-002/D-003, T-E06-F02-032/033/034)
+ * + timeline / asset picker / asset inspector wiring (T-E06-F07-037/038).
+ *
+ * 20260912 创作首页视觉重设计（修正版）: the session rail keeps its D-011
+ * persistent geometry (248px/232px columns, 72px icon rail on tablet, drawer
+ * below 768 — only visual polish); the asset inspector is a 360px overlay
+ * slide-over at every tier, default collapsed, toggled from the top bar. The
+ * composer renders inside the new glass card frame with upload/reference
+ * quick actions.
+ *
+ * The shell owns exactly three things:
+ *   1. the four-tier responsive layout — geometry lives in creationHome.css,
+ *      tier decisions in viewportModel.ts (no `window.innerWidth` branching
+ *      anywhere else);
+ *   2. drawer mutual exclusion — history and assets never open together;
+ *   3. session list + workspace data — react-query owns `GET
+ *      /api/creation/threads`, `GET /api/projects`, the C-003 request
+ *      digests and the C-007 asset pages; the validate/submit/archive fetch
+ *      implementations live in lib/client/creationHomeClient.ts and are
+ *      orchestrated here, so CreationWorkspace / GenerationComposer /
+ *      CreationTimeline / AssetPicker / CreationAssetInspector stay
+ *      props-driven (D-012).
+ *
+ * The central slot keeps accepting `children` (custom content wins over the
+ * default workspace); the asset inspector slot (`inspector`) falls back to
+ * the default CreationAssetInspector + AssetPicker composition when absent.
+ */
+
+import { GenerationComposer } from "@/components/generation/GenerationComposer";
+import {
+  initialGenerationRecipe,
+  withRecipeInputs,
+} from "@/components/generation/creationComposerModel";
+import { SettingsModal } from "@/components/settings/SettingsModal";
+import { api } from "@/lib/api";
+import {
+  type CreationRequestSummaryRow,
+  type GenerationValidateResult,
+  type MediaArchivePreview,
+  commitMediaArchive,
+  createCreationThread,
+  fetchCreationTimelineRequests,
+  listCreationAssets,
+  previewMediaArchive,
+  submitGeneration,
+  validateGenerationDraft,
+} from "@/lib/client/creationHomeClient";
+import { useI18n } from "@/lib/i18n/provider";
+import type {
+  CreationScopeSelection,
+  GenerationCapabilityConflict,
+  GenerationInputRole,
+  GenerationRecipe,
+} from "@markartland/shared";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AtSign, PanelLeft, PanelRight, Settings, Upload } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AssetPicker } from "./AssetPicker";
+import { CreationAssetInspector } from "./CreationAssetInspector";
+import { CreationScopeShelf } from "./CreationScopeShelf";
+import { CreationSessionRail } from "./CreationSessionRail";
+import { CreationTimeline } from "./CreationTimeline";
+import { CreationWorkspace } from "./CreationWorkspace";
+import {
+  type AssetPickerItem,
+  type AssetPickerTab,
+  type PickerProject,
+  appendPickerSelection,
+  inferReferenceRole,
+  mergeAssetPage,
+  pickerAssetsUrl,
+  pickerSelectionsFromRecipe,
+} from "./assetPickerModel";
+import { findAssetVersionById } from "./creationAssetInspectorModel";
+import type { ScopeShelfProject } from "./creationScopeShelfModel";
+import type { TimelineOutputView, TimelineRequestView } from "./creationTimelineModel";
+import { aggregateTimeline, appendTimelinePage } from "./creationTimelineModel";
+import {
+  type DrawerId,
+  type DrawerState,
+  appendSessionPage,
+  readLastOpenedThreadId,
+  resolveExclusiveDrawer,
+  restorableThreadId,
+  sessionThreadsUrl,
+  visibleSessions,
+  writeLastOpenedThreadId,
+} from "./sessionRailModel";
+import {
+  type ViewportTier,
+  hasRailToggle,
+  resolveInspectorMode,
+  resolveRailMode,
+  useViewportTier,
+} from "./viewportModel";
+
+/** Fields the rail needs from the `GET /api/creation/threads` DTO (T026). */
+interface CreationThreadSummary {
+  id: string;
+  title: string;
+  scopeKind: "private" | "project";
+  projectId: string | null;
+  lastSubmittedAt: number;
+  deletedAt: number;
+  favorite: boolean;
+}
+
+/** Fields the scope shelf needs from the `GET /api/projects` DTO (T034). */
+interface ProjectSummaryRow {
+  id: string;
+  name: string;
+  projectType: string;
+  updatedAt: number;
+  deletedAt: number;
+}
+
+const THREADS_QUERY_KEY = "creationThreads";
+
+export function CreationHomeShell({
+  children,
+  inspector,
+  initialTier,
+}: {
+  /** Central workspace slot (CreationWorkspace owner, T-E06-F02-032). */
+  children?: ReactNode;
+  /** Right asset inspector slot (CreationAssetInspector owner, T-E06-F07-037). */
+  inspector?: ReactNode;
+  /** Tier rendered before the viewport is measured (SSR / static tests). */
+  initialTier?: ViewportTier;
+}) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const tier = useViewportTier(initialTier);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [drawers, setDrawers] = useState<DrawerState>({ historyOpen: false, assetsOpen: false });
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // --- Central workspace draft state (T-E06-F02-032 / T-E06-F03-033) -------
+  // D-002 #1: the empty-state draft defaults to private scope, image modality.
+  const [draftRecipe, setDraftRecipe] = useState<GenerationRecipe>(() => initialGenerationRecipe());
+  const [draftScope, setDraftScope] = useState<CreationScopeSelection>({ kind: "private" });
+  const [validateResult, setValidateResult] = useState<GenerationValidateResult | null>(null);
+  const [submitConflicts, setSubmitConflicts] = useState<GenerationCapabilityConflict[]>([]);
+  const [submitPending, setSubmitPending] = useState(false);
+  const [submitError, setSubmitError] = useState<"failed" | "idempotency" | null>(null);
+
+  // --- Asset picker / inspector state (T-E06-F06-036 / T-E06-F08-038) -------
+  const [pickerTab, setPickerTab] = useState<AssetPickerTab>("private");
+  const [pickerProjectId, setPickerProjectId] = useState<string | null>(null);
+  const [inspectorVersionId, setInspectorVersionId] = useState<string | null>(null);
+  const [archiveProjectId, setArchiveProjectId] = useState<string | null>(null);
+  const [archivePreview, setArchivePreview] = useState<MediaArchivePreview | null>(null);
+  const [archivePending, setArchivePending] = useState(false);
+  const [archiveError, setArchiveError] = useState(false);
+
+  const me = useQuery({
+    queryKey: ["me"],
+    queryFn: () => api<{ user: { id: string; name: string } | null }>("/api/auth/me"),
+  });
+  /** Owner of the persisted last-opened-thread key (refresh restore, D-005). */
+  const meUserId = me.data?.user?.id ?? null;
+
+  // Same entry contract as the previous `/` page: anonymous visitors land on
+  // the login screen instead of staring at permanently failing queries.
+  useEffect(() => {
+    if (me.data && !me.data.user) router.push("/login");
+  }, [me.data, router]);
+
+  const threadsQuery = useInfiniteQuery({
+    queryKey: [THREADS_QUERY_KEY, searchQuery],
+    queryFn: ({ pageParam }) =>
+      api<{ items: CreationThreadSummary[]; nextCursor: string | null }>(
+        sessionThreadsUrl({ cursor: pageParam || null, query: searchQuery }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: !!me.data?.user,
+  });
+
+  const threadItems = useMemo(
+    () =>
+      (threadsQuery.data?.pages ?? []).reduce<CreationThreadSummary[]>(
+        (merged, page) => appendSessionPage(merged, page.items),
+        [],
+      ),
+    [threadsQuery.data],
+  );
+
+  const railItems = useMemo(
+    () => visibleSessions(threadItems, searchQuery),
+    [threadItems, searchQuery],
+  );
+
+  // --- Refresh restore (D-002/D-005, 20260912 浏览器实测修复) ---------------
+  // The last opened thread id is persisted per user; on boot the stored id is
+  // re-opened exactly once the session list has loaded and still shows it.
+  // The server list is the restore truth — only the thread id comes from
+  // storage, request content is always re-fetched from the API.
+  const restoreAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (restoreAttemptedRef.current) return;
+    if (!meUserId || threadsQuery.isPending) return; // 列表尚未可见，不猜。
+    restoreAttemptedRef.current = true;
+    if (activeThreadId) return; // 已经在某个会话里（如刚提交），不打断。
+    if (typeof window === "undefined") return;
+    const stored = readLastOpenedThreadId(window.localStorage, meUserId);
+    const restorable = restorableThreadId(stored, threadItems);
+    if (restorable) setActiveThreadId(restorable);
+  }, [meUserId, threadsQuery.isPending, threadItems, activeThreadId]);
+
+  useEffect(() => {
+    if (!meUserId || !activeThreadId || typeof window === "undefined") return;
+    writeLastOpenedThreadId(window.localStorage, meUserId, activeThreadId);
+  }, [meUserId, activeThreadId]);
+
+  // D-003 shelf cards: recent projects; trashed rows never reach the shelf.
+  const projectsQuery = useQuery({
+    queryKey: ["creationHomeProjects"],
+    queryFn: () => api<{ projects: ProjectSummaryRow[] }>("/api/projects"),
+    enabled: !!me.data?.user,
+  });
+
+  const scopeProjects = useMemo<ScopeShelfProject[]>(
+    () =>
+      (projectsQuery.data?.projects ?? [])
+        .filter((row) => row.deletedAt === 0)
+        .map((row) => ({
+          id: row.id,
+          name: row.name,
+          // Localized scene labels belong to T-E06-F09-039; pass the raw type.
+          sceneLabel: row.projectType,
+          latestActivityAt: row.updatedAt,
+          accessible: true,
+        })),
+    [projectsQuery.data],
+  );
+
+  // T036: the picker/inspector only need id+name; authorization happens
+  // server-side on every assets fetch (D-004 统一 404).
+  const pickerProjects = useMemo<PickerProject[]>(
+    () => scopeProjects.map((project) => ({ id: project.id, name: project.name })),
+    [scopeProjects],
+  );
+
+  // --- C-007 asset pages for the picker (T-E06-F06-036) ---------------------
+  // "upload" never fetches (transport is injected, no upload API here);
+  // "session"/"project" fetch only once their required scope param exists.
+  const assetTab: "session" | "private" | "project" | null =
+    pickerTab === "upload" ? null : pickerTab;
+  const pickerUrl = pickerAssetsUrl(pickerTab, {
+    threadId: activeThreadId,
+    projectId: pickerProjectId,
+  });
+  const assetsQuery = useInfiniteQuery({
+    queryKey: ["creationAssets", pickerTab, pickerProjectId, activeThreadId],
+    queryFn: ({ pageParam }) => {
+      // The enabled gate below guarantees assetTab is non-null here.
+      return listCreationAssets({
+        tab: assetTab as "session" | "private" | "project",
+        threadId: activeThreadId,
+        projectId: pickerProjectId,
+        cursor: pageParam || null,
+      });
+    },
+    initialPageParam: "",
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: !!me.data?.user && assetTab !== null && pickerUrl !== null,
+  });
+
+  const pickerItems = useMemo<AssetPickerItem[]>(
+    () =>
+      (assetsQuery.data?.pages ?? []).reduce<AssetPickerItem[]>(
+        (merged, page) => mergeAssetPage(merged, page.items),
+        [],
+      ),
+    [assetsQuery.data],
+  );
+
+  // The inspector inspects whichever version the picker or the timeline
+  // selected; it resolves through the loaded asset pages.
+  const inspectorVersion = useMemo(
+    () => findAssetVersionById(pickerItems, inspectorVersionId),
+    [pickerItems, inspectorVersionId],
+  );
+
+  const pickerSelectedKeys = useMemo(
+    () => pickerSelectionsFromRecipe(draftRecipe.inputs),
+    [draftRecipe],
+  );
+
+  // --- C-003 request digests for the timeline (T-E06-F07-037) ---------------
+  // Output rows have no read endpoint yet — the aggregation runs with empty
+  // output rows today and picks them up unchanged once that owner lands.
+  const timelineQuery = useInfiniteQuery({
+    queryKey: ["creationTimeline", activeThreadId],
+    queryFn: ({ pageParam }) => {
+      if (!activeThreadId) throw new Error("timeline_requires_thread");
+      return fetchCreationTimelineRequests(activeThreadId, pageParam || null);
+    },
+    initialPageParam: "",
+    getNextPageParam: (lastPage) => lastPage.requests.nextCursor ?? undefined,
+    enabled: !!me.data?.user && !!activeThreadId,
+  });
+
+  const timelineRows = useMemo<CreationRequestSummaryRow[]>(
+    () =>
+      (timelineQuery.data?.pages ?? []).reduce<CreationRequestSummaryRow[]>(
+        (merged, page) => appendTimelinePage(merged, page.requests.items),
+        [],
+      ),
+    [timelineQuery.data],
+  );
+
+  const timelineRequests = useMemo(() => aggregateTimeline(timelineRows, []), [timelineRows]);
+
+  // D-004: the committed session's immutable scope, derived from the thread
+  // list DTO for the read-only chip.
+  const activeThread = useMemo(
+    () => threadItems.find((item) => item.id === activeThreadId) ?? null,
+    [threadItems, activeThreadId],
+  );
+  const activeScope: CreationScopeSelection | null = activeThread
+    ? activeThread.scopeKind === "project" && activeThread.projectId
+      ? { kind: "project", projectId: activeThread.projectId }
+      : { kind: "private" }
+    : null;
+
+  const invalidateThreads = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: [THREADS_QUERY_KEY] }),
+    [queryClient],
+  );
+
+  /**
+   * 20260912 浏览器实测修复: THE one switch-to-session path — the rail's
+   * session click and the first submission both go through `openThread`, so
+   * "open an existing session" and "land on the timeline after submit" can
+   * never drift apart (D-005). Opening a session also retracts the history
+   * drawer (tablet/mobile tap-select).
+   */
+  const openThread = useCallback((threadId: string) => {
+    setActiveThreadId(threadId);
+    setDrawers((current) =>
+      current.historyOpen ? resolveExclusiveDrawer(current, "history", false) : current,
+    );
+  }, []);
+
+  /**
+   * D-002/D-005: "New session" starts a local draft. The authoritative thread
+   * is created by the first successful submit with the chosen scope; creating
+   * it here would leave an orphan row on every abandoned draft and would keep
+   * the previous timeline visibly active.
+   */
+  const startNewDraft = useCallback(() => {
+    setActiveThreadId(null);
+    setDraftRecipe(initialGenerationRecipe());
+    setDraftScope({ kind: "private" });
+    setValidateResult(null);
+    setSubmitConflicts([]);
+    setSubmitError(null);
+    setPendingDeleteId(null);
+    setDrawers((current) =>
+      current.historyOpen ? resolveExclusiveDrawer(current, "history", false) : current,
+    );
+    if (meUserId && typeof window !== "undefined") {
+      writeLastOpenedThreadId(window.localStorage, meUserId, null);
+    }
+  }, [meUserId]);
+
+  const renameThread = useMutation({
+    mutationFn: (input: { id: string; title: string }) =>
+      api(`/api/creation/threads/${input.id}`, {
+        method: "PATCH",
+        json: { title: input.title },
+      }),
+    onSuccess: invalidateThreads,
+  });
+
+  const favoriteThread = useMutation({
+    mutationFn: (input: { id: string; favorite: boolean }) =>
+      api(`/api/creation/threads/${input.id}`, {
+        method: "PATCH",
+        json: { favorite: input.favorite },
+      }),
+    onSuccess: invalidateThreads,
+  });
+
+  const deleteThread = useMutation({
+    mutationFn: (threadId: string) =>
+      api(`/api/creation/threads/${threadId}`, { method: "DELETE" }),
+    onSuccess: (_data, deletedThreadId) => {
+      setPendingDeleteId(null);
+      invalidateThreads();
+      if (activeThreadId === deletedThreadId) {
+        setActiveThreadId(null);
+        setDraftRecipe(initialGenerationRecipe());
+        setDraftScope({ kind: "private" });
+      }
+      // 刷新恢复的真相是服务端列表——被删除的会话不再可恢复。
+      if (meUserId && typeof window !== "undefined") {
+        const stored = readLastOpenedThreadId(window.localStorage, meUserId);
+        if (stored === deletedThreadId) {
+          writeLastOpenedThreadId(window.localStorage, meUserId, null);
+        }
+      }
+    },
+  });
+
+  /**
+   * Remote validate pass for the composer (C-004): the composer debounces the
+   * request itself (300ms) and only asks; the shell owns the fetch. A failed
+   * precheck degrades to "no remote answer" — local capability feedback and
+   * the next debounced attempt cover recovery.
+   */
+  const handleValidateRequest = useCallback(
+    async (recipe: GenerationRecipe) => {
+      try {
+        setValidateResult(
+          await validateGenerationDraft({
+            scope: draftScope,
+            threadId: activeThreadId ?? undefined,
+            recipe,
+          }),
+        );
+      } catch {
+        setValidateResult(null);
+      }
+    },
+    [draftScope, activeThreadId],
+  );
+
+  /**
+   * D-002 #6 first-submission closure: create the thread for the chosen draft
+   * scope (uncommitted sessions only), freeze the request via POST
+   * /api/generations and switch to the timeline IN PLACE — never a navigation.
+   */
+  const submitDraft = useCallback(
+    async (recipe: GenerationRecipe, requestId: string) => {
+      setSubmitPending(true);
+      setSubmitError(null);
+      setSubmitConflicts([]);
+      try {
+        let threadId = activeThreadId;
+        if (!threadId) threadId = (await createCreationThread(draftScope)).id;
+        const outcome = await submitGeneration({ threadId, recipe, requestId });
+        if (!outcome.ok) {
+          if (outcome.failure.kind === "capability_conflict") {
+            setSubmitConflicts(outcome.failure.conflicts);
+          } else if (outcome.failure.kind === "idempotency_conflict") {
+            setSubmitError("idempotency");
+          } else {
+            setSubmitError("failed");
+          }
+          return;
+        }
+        invalidateThreads();
+        openThread(threadId);
+      } catch {
+        setSubmitError("failed");
+      } finally {
+        setSubmitPending(false);
+      }
+    },
+    [activeThreadId, draftScope, invalidateThreads, openThread],
+  );
+
+  // D-017: the first legal profile from the validate precheck drives the UI.
+  // While the draft is illegal (e.g. the very first video draft), the spec bar
+  // still renders the real matrix for the draft's modality (D-009) so the
+  // user can steer into a legal combination instead of a degenerate fallback.
+  const composerCapability = validateResult
+    ? validateResult.valid
+      ? (validateResult.capabilities[0] ?? null)
+      : // Illegal draft: render the real matrix for the draft's OWN modality
+        // only. Cross-modality fallbacks (a video profile on an image draft)
+        // manufacture a nonsense modality conflict and disable submit.
+        (validateResult.allCapabilities.find(
+          (entry) => entry.modality === validateResult.normalizedRecipe?.modality,
+        ) ?? null)
+    : null;
+  const validateConflicts = validateResult && !validateResult.valid ? validateResult.conflicts : [];
+
+  // --- Picker/timeline → composer reference wiring (T036/T037) ---------------
+  // The picker model dedupes (same version + same role) and renumbers; the
+  // recipe's frozenHash stays a client placeholder that the submit API
+  // overwrites from the version row (D-024 服务端裁决).
+  const handleAddToReferences = useCallback((asset: AssetPickerItem, role: GenerationInputRole) => {
+    setDraftRecipe((current) =>
+      withRecipeInputs(current, appendPickerSelection(current.inputs, asset, role)),
+    );
+  }, []);
+
+  const handleUseOutputAsReference = useCallback(
+    (output: TimelineOutputView, request: TimelineRequestView) => {
+      const versionId = output.mediaVersionId;
+      if (!versionId) return;
+      const role = inferReferenceRole(output.mediaKind ?? request.modality);
+      setDraftRecipe((current) =>
+        withRecipeInputs(
+          current,
+          appendPickerSelection(
+            current.inputs,
+            { id: versionId, mediaType: output.mediaKind ?? request.modality },
+            role,
+          ),
+        ),
+      );
+    },
+    [],
+  );
+
+  // T037: "archive to project" from a candidate card lands the version in the
+  // inspector — the session tab lists the thread's outputs as versions.
+  const handleArchiveCandidate = useCallback((output: TimelineOutputView) => {
+    const versionId = output.mediaVersionId;
+    if (!versionId) return;
+    setInspectorVersionId(versionId);
+    setPickerTab("session");
+    // A new inspection target restarts the archive flow from scratch.
+    setArchiveProjectId(null);
+    setArchivePreview(null);
+    setArchiveError(false);
+    // 20260912: the inspector is an overlay drawer at every tier now.
+    openDrawer("assets", true);
+  }, []);
+
+  // --- C-008 archive preview/commit (T-E06-F08-038) --------------------------
+  const handleArchivePreview = useCallback(async (versionId: string, projectId: string) => {
+    setArchivePending(true);
+    setArchiveError(false);
+    setArchivePreview(null);
+    try {
+      setArchivePreview(await previewMediaArchive(versionId, projectId));
+    } catch {
+      setArchiveError(true);
+    } finally {
+      setArchivePending(false);
+    }
+  }, []);
+
+  const handleArchiveConfirm = useCallback(
+    async (versionId: string, projectId: string) => {
+      setArchivePending(true);
+      setArchiveError(false);
+      try {
+        await commitMediaArchive(versionId, projectId);
+        setArchivePreview(null);
+        // The version's memberships changed — refresh the loaded asset pages.
+        queryClient.invalidateQueries({ queryKey: ["creationAssets"] });
+      } catch {
+        setArchiveError(true);
+      } finally {
+        setArchivePending(false);
+      }
+    },
+    [queryClient],
+  );
+
+  // D-012: the central slot keeps accepting `children` (custom content wins
+  // over the default workspace wiring below). The composer is framed with the
+  // card's square quick actions (upload / reference, 20260912) — they open the
+  // asset drawer on the matching tab; the composer keeps its props contract.
+  const openAssetsDrawer = useCallback((tab: AssetPickerTab) => {
+    setPickerTab(tab);
+    setArchivePreview(null);
+    openDrawer("assets", true);
+  }, []);
+
+  const centralContent = children ?? (
+    <CreationWorkspace
+      restorePhase="ready"
+      activeThreadId={activeThreadId}
+      composer={
+        <div className="creation-composer-frame">
+          <div className="creation-composer-actions">
+            <button
+              type="button"
+              className="creation-composer-action"
+              aria-label={t.creationHomeUploadAsset}
+              title={t.creationHomeUploadAsset}
+              onClick={() => openAssetsDrawer("upload")}
+            >
+              <Upload size={17} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="creation-composer-action"
+              aria-label={t.creationHomeAddReference}
+              title={t.creationHomeAddReference}
+              onClick={() => openAssetsDrawer("private")}
+            >
+              <AtSign size={17} aria-hidden="true" />
+            </button>
+          </div>
+          <GenerationComposer
+            recipe={draftRecipe}
+            onRecipeChange={setDraftRecipe}
+            capability={composerCapability}
+            remoteConflicts={[...validateConflicts, ...submitConflicts]}
+            submitPending={submitPending}
+            submitError={submitError}
+            onValidateRequest={handleValidateRequest}
+            onSubmit={submitDraft}
+          />
+        </div>
+      }
+      scopeShelf={
+        <CreationScopeShelf
+          committed={false}
+          selectedScope={draftScope}
+          projects={scopeProjects}
+          onScopeChange={setDraftScope}
+          onCreateProject={() => router.push("/projects")}
+        />
+      }
+      scopeChip={
+        activeScope ? (
+          <CreationScopeShelf committed selectedScope={activeScope} projects={scopeProjects} />
+        ) : undefined
+      }
+      timeline={
+        // T-E06-F07-037: real request digests; candidate outputs render from
+        // rows once the outputs read endpoint lands (aggregation ready).
+        <CreationTimeline
+          requests={timelineRequests}
+          hasMore={timelineQuery.hasNextPage ?? false}
+          loadMorePending={timelineQuery.isFetchingNextPage}
+          onLoadMore={() => void timelineQuery.fetchNextPage()}
+          onUseAsReference={handleUseOutputAsReference}
+          onArchive={handleArchiveCandidate}
+        />
+      }
+    />
+  );
+
+  // T-E06-F08-038: when the page does not inject an inspector, the shell
+  // composes the default inspector with the asset picker (D-012 tree).
+  const inspectorContent = inspector ?? (
+    <CreationAssetInspector
+      version={inspectorVersion}
+      availableProjects={pickerProjects}
+      selectedProjectId={archiveProjectId}
+      onProjectChange={setArchiveProjectId}
+      preview={archivePreview}
+      previewPending={archivePending}
+      commitPending={archivePending}
+      archiveError={archiveError}
+      onArchivePreview={handleArchivePreview}
+      onArchiveConfirm={handleArchiveConfirm}
+      picker={
+        <AssetPicker
+          tab={pickerTab}
+          onTabChange={(tab) => {
+            setPickerTab(tab);
+            setArchivePreview(null);
+          }}
+          items={pickerItems}
+          loading={assetsQuery.isPending}
+          hasMore={assetsQuery.hasNextPage ?? false}
+          loadMorePending={assetsQuery.isFetchingNextPage}
+          onLoadMore={() => void assetsQuery.fetchNextPage()}
+          threadId={activeThreadId}
+          availableProjects={pickerProjects}
+          selectedProjectId={pickerProjectId}
+          onProjectChange={(projectId) => {
+            setPickerProjectId(projectId);
+            setArchivePreview(null);
+          }}
+          selectedKeys={pickerSelectedKeys}
+          onAddToReferences={handleAddToReferences}
+        />
+      }
+    />
+  );
+
+  // 20260912 修正: the session rail keeps the D-011 persistent geometry
+  // (drawer below 768); the asset inspector is an overlay slide-over at
+  // every tier, so its visibility is purely drawer-driven.
+  const railMode = resolveRailMode(tier);
+  const railVisible = railMode === "persistent" || drawers.historyOpen;
+  const inspectorVisible = drawers.assetsOpen;
+  const scrimVisible =
+    (tier === "tablet" || tier === "mobile") && (drawers.historyOpen || drawers.assetsOpen);
+
+  /** D-011 drawer mutual exclusion lives in the model; the shell owns state. */
+  function openDrawer(drawer: DrawerId, open: boolean) {
+    setDrawers((current) => resolveExclusiveDrawer(current, drawer, open));
+  }
+
+  function toggleInspector() {
+    // The inspector is overlay-only now — the top-bar toggle just opens or
+    // closes the slide-over drawer.
+    openDrawer("assets", !drawers.assetsOpen);
+  }
+
+  const inspectorToggleLabel = drawers.assetsOpen
+    ? t.creationHomeCloseAssets
+    : t.creationHomeOpenAssets;
+
+  return (
+    <div
+      className="creation-shell"
+      data-tier={tier}
+      data-rail-drawer={drawers.historyOpen ? "true" : "false"}
+      data-inspector-open={drawers.assetsOpen ? "true" : "false"}
+      onKeyDown={(event) => {
+        // D-010: Escape closes whichever drawer is open (keyboard journey).
+        if (event.key === "Escape") setDrawers({ historyOpen: false, assetsOpen: false });
+      }}
+    >
+      <header className="creation-topbar">
+        {hasRailToggle(tier) && (
+          <button
+            type="button"
+            className="creation-icon-btn"
+            aria-label={
+              drawers.historyOpen ? t.creationHomeCloseHistory : t.creationHomeOpenHistory
+            }
+            aria-expanded={drawers.historyOpen}
+            onClick={() => openDrawer("history", !drawers.historyOpen)}
+          >
+            <PanelLeft size={18} aria-hidden="true" />
+          </button>
+        )}
+        <span className="creation-topbar-title">{t.appName}</span>
+        <div className="ml-auto flex items-center gap-1">
+          {/* D-001: project management stays reachable from the home top bar. */}
+          <Link href="/projects" className="creation-topbar-link" title={t.projects}>
+            {t.projects}
+          </Link>
+          <button
+            type="button"
+            className="creation-icon-btn"
+            aria-label={t.settings}
+            title={t.settings}
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings size={17} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="creation-icon-btn"
+            aria-label={inspectorToggleLabel}
+            aria-expanded={drawers.assetsOpen}
+            onClick={toggleInspector}
+          >
+            <PanelRight size={18} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      {/* Grid row 2, column 1: the persistent session rail must precede the
+          center main — auto-placement fills columns in DOM order (D-011). */}
+      <aside
+        className="creation-rail"
+        aria-label={t.creationHomeSessionRail}
+        aria-hidden={!railVisible}
+        inert={!railVisible}
+      >
+        <CreationSessionRail
+          items={railItems}
+          query={searchQuery}
+          onQueryChange={setSearchQuery}
+          activeThreadId={activeThreadId}
+          onSelectThread={openThread}
+          onNewThread={startNewDraft}
+          newThreadPending={false}
+          onRenameThread={(threadId, title) => renameThread.mutate({ id: threadId, title })}
+          onToggleFavorite={(threadId, favorite) =>
+            favoriteThread.mutate({ id: threadId, favorite })
+          }
+          pendingDeleteId={pendingDeleteId}
+          onDeleteRequest={setPendingDeleteId}
+          onDeleteConfirm={(threadId) => deleteThread.mutate(threadId)}
+          onDeleteCancel={() => setPendingDeleteId(null)}
+          deletePending={deleteThread.isPending}
+          hasMore={threadsQuery.hasNextPage ?? false}
+          loadMorePending={threadsQuery.isFetchingNextPage}
+          onLoadMore={() => void threadsQuery.fetchNextPage()}
+        />
+      </aside>
+
+      {/* Grid row 2, column 2 (>=768): hero + composer / timeline. */}
+      <main className="creation-center">
+        <div className="creation-center-inner">{centralContent}</div>
+      </main>
+
+      <aside
+        className="creation-inspector"
+        aria-label={t.creationHomeAssetInspector}
+        aria-hidden={!inspectorVisible}
+        inert={!inspectorVisible}
+      >
+        {inspectorContent}
+      </aside>
+
+      {scrimVisible && (
+        <>
+          {/* biome-ignore lint/a11y/useKeyWithClickEvents: aria-hidden backdrop; keyboard users close drawers with Escape or the icon rail toggles */}
+          <div
+            className="creation-scrim"
+            aria-hidden="true"
+            onClick={() => setDrawers({ historyOpen: false, assetsOpen: false })}
+          />
+        </>
+      )}
+
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+    </div>
+  );
+}

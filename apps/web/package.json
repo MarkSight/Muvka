@@ -7,7 +7,8 @@
     "build": "node ../../scripts/rimraf.mjs .next && node ../../scripts/next-build.mjs",
     "start": "node ../../scripts/next-serve.mjs start",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "test:e2e:home": "playwright test --config playwright.home.config.ts"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.0",
@@ -31,11 +32,13 @@
     "zustand": "^5.0.3"
   },
   "devDependencies": {
+    "@playwright/test": "1.60.0",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.14.0",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "autoprefixer": "^10.4.21",
+    "axe-core": "4.12.1",
     "postcss": "^8.5.3",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.8.3",

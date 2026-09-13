@@ -1,0 +1,852 @@
+"use client";
+
+import { AdminPreview } from "@/components/AdminPreview";
+import { SettingsModal } from "@/components/settings/SettingsModal";
+import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
+import {
+  type ScenarioSummaryDto,
+  scenarioDisplayDescription,
+  scenarioDisplayName,
+  summaryDisplay,
+} from "@/lib/scenarios/display";
+import { DEFAULT_ENTRY_STAGE_ID, DEFAULT_SCENARIO_ID } from "@/lib/scenarios/registry";
+import { DEFAULT_PROMO_PURPOSE, PromoPurposeSchema, scenarioSourceKind } from "@markartland/shared";
+import {
+  DEFAULT_RESOLUTION,
+  DEFAULT_VIDEO_RATIO,
+  PROJECT_ART_STYLE_OPTIONS,
+  PROJECT_GENRE_OPTIONS,
+  RESOLUTION_OPTIONS,
+  VIDEO_RATIO_OPTIONS,
+  calculateVideoDimensions,
+  normalizeResolution,
+} from "@markartland/shared/projectOptions";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { LogOut, RotateCcw, Settings, Trash2, X } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { type ReactElement, cloneElement, useEffect, useId, useMemo, useState } from "react";
+
+interface Project {
+  id: string;
+  name: string;
+  intro: string;
+  projectType: string;
+  genre: string;
+  artStyle: string;
+  episodeCount: number;
+  episodeDurationSec: number;
+  videoRatio: string;
+  imageQuality: string;
+  deletedAt: number;
+  updatedAt: number;
+}
+
+type MediaKind = "image" | "video" | "audio";
+
+interface DeletionPreview {
+  projectId: string;
+  mode: "trash" | "purge";
+  deletedAt: number;
+  media: Record<MediaKind, { count: number; bytes: number; missingCount: number }>;
+}
+
+const PROMO_ASPECT_OPTIONS = ["16:9", "9:16"] as const;
+const PROMO_LOCALE_OPTIONS = ["zh", "en"] as const;
+type PromoAspect = (typeof PROMO_ASPECT_OPTIONS)[number];
+type PromoLocale = (typeof PROMO_LOCALE_OPTIONS)[number];
+
+export type ProjectCreateDefaults = {
+  episodeCount: number;
+  episodeDurationSec: number;
+  videoRatio: string;
+  aspectSet: PromoAspect[];
+  localeSet: PromoLocale[];
+  promoPurpose: typeof DEFAULT_PROMO_PURPOSE;
+};
+
+const COMIC_DRAMA_CREATE_DEFAULTS = {
+  episodeCount: 60,
+  episodeDurationSec: 90,
+  videoRatio: DEFAULT_VIDEO_RATIO,
+  aspectSet: ["9:16"],
+  localeSet: ["en"],
+  promoPurpose: DEFAULT_PROMO_PURPOSE,
+} satisfies Omit<ProjectCreateDefaults, "aspectSet" | "localeSet"> & {
+  aspectSet: readonly [PromoAspect];
+  localeSet: readonly [PromoLocale];
+};
+
+const GAME_PROMO_CREATE_DEFAULTS = {
+  episodeCount: 12,
+  episodeDurationSec: 30,
+  videoRatio: "16:9",
+  aspectSet: PROMO_ASPECT_OPTIONS,
+  localeSet: PROMO_LOCALE_OPTIONS,
+  promoPurpose: DEFAULT_PROMO_PURPOSE,
+} satisfies Omit<ProjectCreateDefaults, "aspectSet" | "localeSet"> & {
+  aspectSet: readonly [PromoAspect, PromoAspect];
+  localeSet: readonly [PromoLocale, PromoLocale];
+};
+
+function getProjectCreateDefaults(projectType: string): ProjectCreateDefaults {
+  const defaults =
+    projectType === "game_promo" ? GAME_PROMO_CREATE_DEFAULTS : COMIC_DRAMA_CREATE_DEFAULTS;
+  return {
+    ...defaults,
+    aspectSet: [...defaults.aspectSet],
+    localeSet: [...defaults.localeSet],
+  };
+}
+
+function ProjectsPage() {
+  const { t } = useI18n();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [showCreate, setShowCreate] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [projectType, setProjectType] = useState(DEFAULT_SCENARIO_ID);
+  const [name, setName] = useState("");
+  const [intro, setIntro] = useState("");
+  const [genre, setGenre] = useState<(typeof PROJECT_GENRE_OPTIONS)[number]>(
+    PROJECT_GENRE_OPTIONS[0],
+  );
+  const [artStyle, setArtStyle] = useState<(typeof PROJECT_ART_STYLE_OPTIONS)[number]>(
+    PROJECT_ART_STYLE_OPTIONS[0],
+  );
+  const initialCreateDefaults = getProjectCreateDefaults(DEFAULT_SCENARIO_ID);
+  const [episodeCount, setEpisodeCount] = useState(initialCreateDefaults.episodeCount);
+  const [episodeDurationSec, setEpisodeDurationSec] = useState(
+    initialCreateDefaults.episodeDurationSec,
+  );
+  const [videoRatio, setVideoRatio] = useState(initialCreateDefaults.videoRatio);
+  const [imageQuality, setImageQuality] = useState(DEFAULT_RESOLUTION);
+  const [promoPurpose, setPromoPurpose] = useState(DEFAULT_PROMO_PURPOSE);
+  const [aspectSet, setAspectSet] = useState<PromoAspect[]>(initialCreateDefaults.aspectSet);
+  const [localeSet, setLocaleSet] = useState<PromoLocale[]>(initialCreateDefaults.localeSet);
+  const [deleteProject, setDeleteProject] = useState<Project | null>(null);
+  const [deletePreview, setDeletePreview] = useState<DeletionPreview | null>(null);
+  const [deleteMode, setDeleteMode] = useState<"trash" | "purge">("trash");
+  const [selectedMediaKinds, setSelectedMediaKinds] = useState<MediaKind[]>([]);
+  const [releasedBytes, setReleasedBytes] = useState<number | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const me = useQuery({
+    queryKey: ["me"],
+    queryFn: () => api<{ user: { id: string; name: string } | null }>("/api/auth/me"),
+  });
+
+  useEffect(() => {
+    if (me.data && !me.data.user) router.push("/login");
+  }, [me.data, router]);
+
+  const projects = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => api<{ projects: Project[]; trashedProjects: Project[] }>("/api/projects"),
+    enabled: !!me.data?.user,
+  });
+
+  // Admin-configured scenario list. Published+available scenarios are creatable;
+  // unpublished objectized templates are visible as locked previews only.
+  const scenarios = useQuery({
+    queryKey: ["scenarios"],
+    queryFn: () => api<{ scenarios: ScenarioSummaryDto[] }>("/api/scenarios"),
+    enabled: !!me.data?.user,
+  });
+  const publishedScenarios = useMemo(
+    () => (scenarios.data?.scenarios ?? []).filter((s) => s.published),
+    [scenarios.data?.scenarios],
+  );
+  const selectable = useMemo(
+    () => publishedScenarios.filter((s) => s.available),
+    [publishedScenarios],
+  );
+  const templateScenarios = useMemo(
+    () => (scenarios.data?.scenarios ?? []).filter((s) => !s.published && s.available),
+    [scenarios.data?.scenarios],
+  );
+
+  // Keep the selection valid as the list loads/changes: prefer comic_drama,
+  // otherwise the first selectable scenario (D12: none → create stays blocked).
+  useEffect(() => {
+    if (!scenarios.data) return;
+    if (selectable.some((s) => s.id === projectType)) return;
+    const fallback = selectable.find((s) => s.id === DEFAULT_SCENARIO_ID) ?? selectable[0];
+    if (fallback) setProjectType(fallback.id);
+  }, [scenarios.data, selectable, projectType]);
+
+  useEffect(() => {
+    const defaults = getProjectCreateDefaults(projectType);
+    setEpisodeCount(defaults.episodeCount);
+    setEpisodeDurationSec(defaults.episodeDurationSec);
+    setVideoRatio(defaults.videoRatio);
+    setAspectSet(defaults.aspectSet);
+    setLocaleSet(defaults.localeSet);
+    setPromoPurpose(defaults.promoPurpose);
+  }, [projectType]);
+
+  /**
+   * A brief-sourced scenario has no source novel to adapt: the project brief is
+   * the material its first planning document is generated from, so an empty
+   * brief would create a project that cannot generate anything. The server
+   * enforces this too (`project_brief_required`); blocking here just avoids
+   * handing the user a dead project.
+   */
+  const selectedScenario = useMemo(
+    () => scenarios.data?.scenarios.find((s) => s.id === projectType),
+    [scenarios.data?.scenarios, projectType],
+  );
+  const briefRequired = selectedScenario ? scenarioSourceKind(selectedScenario) === "brief" : false;
+
+  /** Landing stage for a project's scenario (deleted/custom types → novel). */
+  const entryStageFor = (type: string): string =>
+    scenarios.data?.scenarios.find((s) => s.id === type)?.entryStage ?? DEFAULT_ENTRY_STAGE_ID;
+
+  const createProject = useMutation({
+    mutationFn: () =>
+      api<{ project: Project }>("/api/projects", {
+        method: "POST",
+        json: {
+          name,
+          projectType,
+          intro,
+          genre,
+          artStyle,
+          episodeCount,
+          episodeDurationSec,
+          videoRatio,
+          imageQuality,
+          promoPurpose,
+        },
+      }),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      setShowCreate(false);
+      setProjectType(DEFAULT_SCENARIO_ID);
+      setName("");
+      setIntro("");
+      setGenre(PROJECT_GENRE_OPTIONS[0]);
+      setArtStyle(PROJECT_ART_STYLE_OPTIONS[0]);
+      setEpisodeCount(60);
+      setEpisodeDurationSec(90);
+      setVideoRatio(DEFAULT_VIDEO_RATIO);
+      setImageQuality(DEFAULT_RESOLUTION);
+      setPromoPurpose(DEFAULT_PROMO_PURPOSE);
+      setAspectSet(getProjectCreateDefaults(DEFAULT_SCENARIO_ID).aspectSet);
+      setLocaleSet(getProjectCreateDefaults(DEFAULT_SCENARIO_ID).localeSet);
+      router.push(`/p/${data.project.id}/${entryStageFor(data.project.projectType)}`);
+    },
+  });
+
+  const trashProject = useMutation({
+    mutationFn: (input: { projectId: string; mediaKinds: MediaKind[] }) =>
+      api(`/api/projects/${input.projectId}/trash`, {
+        method: "POST",
+        json: { mediaKinds: input.mediaKinds },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      closeDeleteDialog();
+    },
+  });
+
+  const purgeProject = useMutation({
+    mutationFn: (input: { projectId: string; mediaKinds: MediaKind[] }) =>
+      api<{ releasedBytes: number }>(`/api/projects/${input.projectId}`, {
+        method: "DELETE",
+        json: { mediaKinds: input.mediaKinds },
+      }),
+    onSuccess: (data) => {
+      setReleasedBytes(data.releasedBytes);
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      setDeleteProject(null);
+      setDeletePreview(null);
+      setSelectedMediaKinds([]);
+    },
+  });
+
+  const restoreProject = useMutation({
+    mutationFn: (projectId: string) =>
+      api(`/api/projects/${projectId}/restore`, {
+        method: "POST",
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+  });
+
+  async function logout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+      router.push("/login");
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  async function openDeleteDialog(project: Project, mode: "trash" | "purge" = "trash") {
+    setDeleteProject(project);
+    setDeletePreview(null);
+    setDeleteMode(mode);
+    setReleasedBytes(null);
+    const preview = await api<DeletionPreview>(`/api/projects/${project.id}/deletion-preview`);
+    setDeletePreview(preview);
+    setSelectedMediaKinds(
+      (Object.entries(preview.media) as [MediaKind, DeletionPreview["media"][MediaKind]][])
+        .filter(([, summary]) => summary.count > 0)
+        .map(([kind]) => kind),
+    );
+  }
+
+  function closeDeleteDialog() {
+    setDeleteProject(null);
+    setDeletePreview(null);
+    setSelectedMediaKinds([]);
+    setReleasedBytes(null);
+    setDeleteMode("trash");
+  }
+
+  function updateAspectSet(aspect: PromoAspect, checked: boolean) {
+    const next = checked
+      ? [...new Set([...aspectSet, aspect])]
+      : aspectSet.filter((value) => value !== aspect);
+    if (next.length === 0) return;
+    setAspectSet(next);
+    setVideoRatio(next[0] ?? DEFAULT_VIDEO_RATIO);
+  }
+
+  function updateLocaleSet(locale: PromoLocale, checked: boolean) {
+    const next = checked
+      ? [...new Set([...localeSet, locale])]
+      : localeSet.filter((value) => value !== locale);
+    if (next.length === 0) return;
+    setLocaleSet(next);
+  }
+
+  function toggleMediaKind(kind: MediaKind) {
+    setSelectedMediaKinds((current) =>
+      current.includes(kind) ? current.filter((item) => item !== kind) : [...current, kind],
+    );
+  }
+
+  function confirmDelete() {
+    if (!deleteProject) return;
+    if (deleteMode === "trash") {
+      trashProject.mutate({ projectId: deleteProject.id, mediaKinds: selectedMediaKinds });
+    } else {
+      purgeProject.mutate({ projectId: deleteProject.id, mediaKinds: selectedMediaKinds });
+    }
+  }
+
+  return (
+    <div className="flex h-screen overflow-hidden">
+      <aside className="flex h-screen w-52 shrink-0 flex-col border-r border-edge bg-panel p-3">
+        <div className="mb-4 px-2 text-sm font-semibold text-white">{t.appName}</div>
+        <nav className="flex-1 space-y-1">
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings size={15} />
+            {t.settings}
+          </button>
+        </nav>
+        <AdminPreview />
+        <button
+          type="button"
+          className="mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
+          onClick={logout}
+          disabled={loggingOut}
+        >
+          <LogOut size={15} />
+          {t.logout}
+        </button>
+      </aside>
+      <main className="min-w-0 flex-1 overflow-y-auto p-8">
+        <div className="mx-auto max-w-4xl space-y-6">
+          <header className="flex items-center justify-between">
+            <h1 className="text-xl font-semibold text-white">{t.projects}</h1>
+            <div className="flex gap-2">
+              {/* D-001: the project list is no longer the app entry; the creation
+                  home lives at `/` and this page must stay reachable from it. */}
+              <Link href="/" className="btn-ghost">
+                {t.creationHomeBackToCreate}
+              </Link>
+              <button type="button" className="btn" onClick={() => setShowCreate(true)}>
+                {t.newProject}
+              </button>
+              <button type="button" className="btn-ghost" onClick={logout} disabled={loggingOut}>
+                {t.logout}
+              </button>
+            </div>
+          </header>
+
+          {me.isError && (
+            <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+              <div>{t.errNetwork}</div>
+              <button type="button" className="btn-ghost mt-2" onClick={() => void me.refetch()}>
+                {t.retry}
+              </button>
+            </div>
+          )}
+
+          {showCreate && (
+            <div className="panel space-y-3 p-4">
+              <div className="space-y-1">
+                <span className="text-xs text-zinc-400">{t.scenarioLabel}</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {publishedScenarios.map((scenario) => {
+                    const selected = projectType === scenario.id;
+                    const display = summaryDisplay(scenario);
+                    return (
+                      <button
+                        type="button"
+                        key={scenario.id}
+                        disabled={!scenario.available}
+                        onClick={() => setProjectType(scenario.id)}
+                        className={`rounded-md border p-2 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50 ${
+                          selected
+                            ? "border-accent bg-accent/20 text-white"
+                            : "border-edge text-zinc-300 hover:border-accent"
+                        }`}
+                      >
+                        <span className="block font-medium">
+                          {scenarioDisplayName(display, t as Record<string, string>)}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] text-zinc-500">
+                          {scenario.available
+                            ? scenarioDisplayDescription(display, t as Record<string, string>)
+                            : t.comingSoon}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {scenarios.data && selectable.length === 0 && (
+                    <p className="col-span-3 text-xs text-zinc-500">{t.noScenarioAvailable}</p>
+                  )}
+                </div>
+                {templateScenarios.length > 0 && (
+                  <div className="space-y-1 pt-2">
+                    <span className="text-xs text-zinc-500">
+                      {(t as Record<string, string | undefined>).scenarioTemplates ??
+                        t.scenarioTemplates}
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {templateScenarios.map((scenario) => {
+                        const display = summaryDisplay(scenario);
+                        return (
+                          <button
+                            type="button"
+                            key={scenario.id}
+                            disabled
+                            className="rounded-md border border-edge p-2 text-left text-xs opacity-60"
+                          >
+                            <span className="block font-medium text-zinc-300">
+                              {scenarioDisplayName(display, t as Record<string, string>)}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] text-zinc-500">
+                              {(t as Record<string, string | undefined>).scenarioTemplateLocked ??
+                                t.scenarioTemplateLocked}{" "}
+                              · {scenario.objectGraph.objects.length} objects ·{" "}
+                              {scenario.stageGraph.nodes.length} nodes
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <Field label={t.projectName}>
+                <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+              </Field>
+              <Field label={briefRequired ? `${t.projectIntro} *` : t.projectIntro}>
+                <textarea
+                  className="input min-h-24 resize-y"
+                  value={intro}
+                  onChange={(e) => setIntro(e.target.value)}
+                />
+              </Field>
+              {briefRequired && (
+                <p className="-mt-2 text-xs text-zinc-500">{t.projectBriefRequired}</p>
+              )}
+              <div className="flex gap-3">
+                <Field label={t.genre}>
+                  <select
+                    className="input"
+                    value={genre}
+                    onChange={(e) => setGenre(e.target.value as typeof genre)}
+                  >
+                    {PROJECT_GENRE_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {t[`genre_${option}` as keyof typeof t]}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={t.artStyle}>
+                  <select
+                    className="input"
+                    value={artStyle}
+                    onChange={(e) => setArtStyle(e.target.value as typeof artStyle)}
+                  >
+                    {PROJECT_ART_STYLE_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {t[`artStyle_${option}` as keyof typeof t]}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <Field label={projectType === "game_promo" ? t.promoPlanClipCount : t.episodeCount}>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={episodeCount}
+                    onChange={(e) => setEpisodeCount(Number(e.target.value))}
+                  />
+                </Field>
+                <Field
+                  label={
+                    projectType === "game_promo" ? t.promoDefaultClipDuration : t.episodeDurationSec
+                  }
+                >
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={episodeDurationSec}
+                    onChange={(e) => setEpisodeDurationSec(Number(e.target.value))}
+                  />
+                </Field>
+                <Field label={t.videoRatio}>
+                  <select
+                    className="input"
+                    value={videoRatio}
+                    onChange={(e) => setVideoRatio(e.target.value)}
+                  >
+                    {VIDEO_RATIO_OPTIONS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={t.resolution}>
+                  <select
+                    className="input"
+                    value={normalizeResolution(imageQuality)}
+                    onChange={(e) => setImageQuality(e.target.value)}
+                  >
+                    {RESOLUTION_OPTIONS.map((q) => (
+                      <option key={q} value={q}>
+                        {q}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              {projectType === "game_promo" && (
+                <div className="flex gap-3">
+                  <Field label={t.promoDefaultAspectSet}>
+                    <div className="flex min-h-10 items-center gap-3 rounded-md border border-edge px-3">
+                      {PROMO_ASPECT_OPTIONS.map((aspect) => (
+                        <label key={aspect} className="inline-flex items-center gap-1.5 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={aspectSet.includes(aspect)}
+                            disabled={aspectSet.length === 1 && aspectSet.includes(aspect)}
+                            onChange={(event) => updateAspectSet(aspect, event.target.checked)}
+                          />
+                          {aspect}
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                  <Field label={t.promoDefaultLocales}>
+                    <div className="flex min-h-10 items-center gap-3 rounded-md border border-edge px-3">
+                      {PROMO_LOCALE_OPTIONS.map((locale) => (
+                        <label key={locale} className="inline-flex items-center gap-1.5 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={localeSet.includes(locale)}
+                            disabled={localeSet.length === 1 && localeSet.includes(locale)}
+                            onChange={(event) => updateLocaleSet(locale, event.target.checked)}
+                          />
+                          {t[`promoLocale_${locale}` as keyof typeof t]}
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                </div>
+              )}
+              <p className="text-xs text-zinc-500">
+                {t.outputSize}: {formatDimensions(videoRatio, imageQuality)}
+              </p>
+              {projectType === "game_promo" && (
+                <Field label={t.promoPurpose}>
+                  <div>
+                    <select
+                      className="input"
+                      value={promoPurpose}
+                      onChange={(e) => setPromoPurpose(e.target.value as typeof promoPurpose)}
+                    >
+                      {PromoPurposeSchema.options.map((purpose) => (
+                        <option key={purpose} value={purpose}>
+                          {t[`promoPurpose_${purpose}` as keyof typeof t]}
+                        </option>
+                      ))}
+                    </select>
+                    {promoPurpose === "official_trailer" && (
+                      <span className="mt-1 block text-xs text-amber-400">
+                        {t.promoPurposeOfficialWarning}
+                      </span>
+                    )}
+                  </div>
+                </Field>
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={
+                    !name ||
+                    (briefRequired && !intro.trim()) ||
+                    createProject.isPending ||
+                    !selectable.some((s) => s.id === projectType)
+                  }
+                  onClick={() => createProject.mutate()}
+                >
+                  {t.create}
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setShowCreate(false)}>
+                  {t.cancel}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {releasedBytes !== null && (
+            <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
+              {t.projectReleasedSpace}: {formatBytes(releasedBytes)}
+            </div>
+          )}
+
+          {(projects.data?.trashedProjects.length ?? 0) > 0 && (
+            <section className="space-y-2">
+              <h2 className="text-sm font-medium text-zinc-300">{t.projectTrash}</h2>
+              <div className="space-y-2 rounded-md border border-edge bg-panel/60 p-3">
+                {projects.data?.trashedProjects.map((project) => (
+                  <div key={project.id} className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm text-white">{project.name}</div>
+                      <div className="text-xs text-zinc-500">{formatDate(project.deletedAt)}</div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="btn-ghost inline-flex items-center gap-1"
+                        disabled={restoreProject.isPending}
+                        onClick={() => restoreProject.mutate(project.id)}
+                      >
+                        <RotateCcw size={14} />
+                        {t.restore}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost inline-flex items-center gap-1 text-red-300 hover:text-red-200"
+                        onClick={() => openDeleteDialog(project, "purge")}
+                      >
+                        <Trash2 size={14} />
+                        {t.deletePermanently}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <div className="grid grid-cols-2 gap-4">
+            {projects.data?.projects.map((project) => (
+              <div key={project.id} className="panel relative p-0 text-left hover:border-accent">
+                <Link
+                  href={`/p/${project.id}/${entryStageFor(project.projectType)}`}
+                  className="block p-4 pr-12"
+                >
+                  <h2 className="font-medium text-white">{project.name}</h2>
+                  <p className="mt-1 text-sm text-zinc-400">
+                    {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
+                    {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
+                  </p>
+                </Link>
+                <button
+                  type="button"
+                  className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 hover:bg-red-500/10 hover:text-red-300"
+                  aria-label={t.deleteProject}
+                  title={t.deleteProject}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openDeleteDialog(project);
+                  }}
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            ))}
+            {projects.data?.projects.length === 0 && (
+              <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>
+            )}
+          </div>
+        </div>
+      </main>
+      {deleteProject && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-lg rounded-lg border border-edge bg-panel p-4 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-white">{t.deleteProject}</h2>
+                <p className="mt-1 text-sm text-zinc-400">
+                  {t.deleteProjectConfirm}: {deleteProject.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+                onClick={closeDeleteDialog}
+                aria-label={t.cancel}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                className={`rounded-md border px-3 py-2 text-left text-sm ${
+                  deleteMode === "trash"
+                    ? "border-accent bg-accent/15 text-white"
+                    : "border-edge text-zinc-300"
+                }`}
+                onClick={() => setDeleteMode("trash")}
+                disabled={deleteProject.deletedAt > 0}
+              >
+                {t.moveToTrash}
+              </button>
+              <button
+                type="button"
+                className={`rounded-md border px-3 py-2 text-left text-sm ${
+                  deleteMode === "purge"
+                    ? "border-red-400 bg-red-500/10 text-red-100"
+                    : "border-edge text-zinc-300"
+                }`}
+                onClick={() => setDeleteMode("purge")}
+              >
+                {t.deletePermanently}
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              <div className="text-sm font-medium text-zinc-200">{t.deleteMediaFiles}</div>
+              {deleteMode === "trash" && (
+                <div className="text-xs text-zinc-500">{t.mediaDeleteOnPermanentHint}</div>
+              )}
+              {!deletePreview && <div className="text-sm text-zinc-500">{t.loading}</div>}
+              {deletePreview &&
+                (
+                  Object.entries(deletePreview.media) as [
+                    MediaKind,
+                    DeletionPreview["media"][MediaKind],
+                  ][]
+                )
+                  .filter(([, summary]) => summary.count > 0)
+                  .map(([kind, summary]) => (
+                    <label
+                      key={kind}
+                      className="flex items-center justify-between rounded-md border border-edge px-3 py-2 text-sm text-zinc-300"
+                    >
+                      <span>
+                        {mediaKindLabel(t, kind)} · {summary.count} · {formatBytes(summary.bytes)}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={selectedMediaKinds.includes(kind)}
+                        onChange={() => toggleMediaKind(kind)}
+                      />
+                    </label>
+                  ))}
+              {deletePreview &&
+                Object.values(deletePreview.media).every((summary) => summary.count === 0) && (
+                  <div className="text-sm text-zinc-500">{t.noProjectMediaFiles}</div>
+                )}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" className="btn-ghost" onClick={closeDeleteDialog}>
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                className={deleteMode === "purge" ? "btn bg-red-600 hover:bg-red-500" : "btn"}
+                disabled={
+                  !deletePreview ||
+                  trashProject.isPending ||
+                  purgeProject.isPending ||
+                  (deleteProject.deletedAt > 0 && deleteMode === "trash")
+                }
+                onClick={confirmDelete}
+              >
+                {deleteMode === "purge" ? t.deletePermanently : t.moveToTrash}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: ReactElement<{ id?: string }> }) {
+  const generatedId = useId();
+  const controlId = children.props.id ?? generatedId;
+  return (
+    <label className="block flex-1 space-y-1" htmlFor={controlId}>
+      <span className="text-xs text-zinc-400">{label}</span>
+      {cloneElement(children, { id: controlId })}
+    </label>
+  );
+}
+
+function formatDimensions(ratio: string, resolution: string): string {
+  const dimensions = calculateVideoDimensions(ratio, resolution);
+  return `${dimensions.width} x ${dimensions.height}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+function formatDate(value: number): string {
+  return new Date(value).toLocaleString();
+}
+
+const MEDIA_KIND_LABEL_KEYS: Record<MediaKind, string> = {
+  image: "cat_images",
+  video: "cat_videos",
+  audio: "cat_audio",
+};
+
+function mediaKindLabel(t: Record<string, string>, kind: MediaKind): string {
+  const key = MEDIA_KIND_LABEL_KEYS[kind];
+  return t[key] ?? key;
+}
+
+export default Object.assign(ProjectsPage, { getProjectCreateDefaults });

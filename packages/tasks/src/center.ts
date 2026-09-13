@@ -11,6 +11,12 @@ export type TaskRow = typeof tasks.$inferSelect;
 
 export interface CreateTaskInput {
   projectId: string;
+  /**
+   * Scope truth projection (首页会话式生成与项目选择 D-022): the owning creation scope id. Legacy
+   * projectId stays the NOT NULL compatibility column; the query truth for
+   * creation-home is scopeId. Private-scope tasks pass "".
+   */
+  scopeId?: string;
   type: TaskType;
   relatedObject?: { kind: string; id: string } | null;
   model?: string | null;
@@ -242,6 +248,7 @@ export class TaskCenter {
     return {
       id: newId("tsk"),
       projectId: input.projectId,
+      scopeId: input.scopeId ?? null,
       type: TaskTypeSchema.parse(input.type),
       relatedObject: input.relatedObject ?? null,
       model: input.model ?? null,

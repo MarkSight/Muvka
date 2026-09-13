@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-09-12
+
+### Improved
+- 数据库迁移与恢复 owner 收口：修复旧兼容逻辑已创建 operation/production 表、但 Drizzle journal 未登记 0009 时启动反复报 `operation_command_receipts already exists`、导致所有项目 API 不可用的问题；兼容结构修复归口 `packages/db/src/migrations.ts`，`migrate.ts` 只负责历史形状识别与 hash 登记，正常迁移后不再每次启动重复执行同组 DDL。兼容唯一键按列集合识别，避免 SQLite 自动索引与 Drizzle 命名索引重复；失败初始化主动关闭数据库句柄。首页同一未发布能力的 0010/0011 合并为单一 0010，删除第二份约 9.4k 行全库 snapshot。真实 14MB 用户库与迁移前副本均通过 quick_check/foreign_key_check、双次迁移和逐表行数对账，20 个原项目完整保留；修复记录见 `docs/fixlog/20260912-旧库迁移冲突与数据恢复.md`。
+- 创作首页中栏 Vidu 化重做（docs/designs/20260912-creation-home-vidu-redesign.md）：空态改为纯 CSS 渐变 Hero + 居中大标题 + 880px 玻璃质感生成卡（panel/0.6 token + backdrop blur + 24px 圆角）；生成卡内改为左侧上传/引用方按钮 + 无边框自动增高输入框 + 单行 pill 规格 chips（模态分段/模式/模型/画幅/时长或数量/分辨率/声音/高级弹层）+ 44px 圆形主色提交按钮；时间线态回归纯深色背景 + 底部 sticky 同款玻璃卡；左栏常驻会话列表与 88px 作用域卡结构不变、仅做 token/选中态视觉打磨
+- 校验呈现去"常驻红框"：空草稿不再显示任何报错（pristine 判定入 creationComposerModel 纯函数，validate API 对空草稿返回的 recipe_incomplete 提示同样被抑制并补齐三语言文案），能力冲突改为对应 chip 高亮描边 + 卡内一行可关闭内联提示（role="alert" 保留），提交按钮不可用态由 aria-disabled 表达（保持可聚焦可解释）；检查器改为全档 360px overlay slide-over（默认折叠，顶栏开关保留）；网格布局显式钉死 rail 第 1 列/中栏第 2 列（>=768），消除浏览器实测发现的中栏内容错入左栏的自动放置回归；i18n 新增 6 键×3 语言，组件 props 契约与 Shell 数据流不变
+- 会话打开与刷新恢复（浏览器实测修复）：左栏会话点击与首次提交统一走 Shell `openThread` 同一切换路径（点选会话即切该会话时间线并收起会话抽屉）；新增 lastOpenedThreadId 按 user 持久化（localStorage `mal_lastThreadId:<userId>`，仅存线程 id，服务端列表为恢复真相），刷新后在列表可见且未被删除时自动重开上次活动会话，删除会话同步清除持久化键
+- 新建会话与语言可访问性（浏览器验收修复）：新建按钮改为开始本地空草稿，首个有效提交才创建服务端 thread，避免放弃草稿产生孤儿空会话；删除当前会话会退回空草稿；三语言切换同步 `<html lang>` 为 en/zh-CN/ja，避免读屏器按错误语言朗读
+- 浏览器验收与规格行收口：新增隔离 Data Root 的系统 Chrome + axe 首页 Harness，覆盖四档布局、移动抽屉与焦点、会话刷新恢复、三语言、浅深主题、项目作用域及长提示词；修复深色会话空态对比度，并将能力动态增加的规格 chips 固定为单行横向轨道，44px 提交按钮始终留在行末
+
+### Added
+- 首页响应式壳 CreationHomeShell（T-E06-F01-031）：四档视口布局（≥1440 为 248px 完整会话栏 + minmax(640px,1fr) 中栏；1024–1439 与 768–1023 均为 232px 完整会话栏，右侧检查器保持 360px overlay；<768 无常驻栏、16px 边距、56px 顶栏、历史/资产互斥抽屉）。像素几何归 creationHome.css media query，档位/互斥状态归 viewportModel + sessionRailModel 纯函数，无散落的 window 宽度判断
+- 左侧 creation session rail CreationSessionRail（T-E06-F05-035）：新建/受控搜索/inline 重命名（空或未变不提交 PATCH）/收藏切换/软删二次确认/游标加载更多；项目会话显示 projectId 尾 4 位徽标、私人会话显示锁标（aria 三语言）；全部按钮真实 button、44px 触控、focus-visible 用 accent token、Escape 关抽屉；Rail 纯 props 驱动不 fetch 不读 transcript，Shell 用 react-query 调 /api/creation/threads?limit=30
+- `/` 切换为创作首页薄壳（项目列表迁至 `/projects`，首页顶栏与项目页互设往返链接；project.test 源码 tripwire 跟随 owner 迁移，断言不变）；i18n 新增 creationHome 前缀 22 键×3 语言
+
+
 ## 2026-09-11
 
 ### Added

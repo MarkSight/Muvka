@@ -14,6 +14,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   check,
+  foreignKey,
   index,
   integer,
   real,
@@ -213,6 +214,215 @@ export const mediaAssetMemberships = sqliteTable(
       "media_asset_memberships_removed_check",
       sql`(${t.state} = 'active' AND ${t.removedAt} IS NULL) OR (${t.state} = 'removed' AND ${t.removedAt} IS NOT NULL)`,
     ),
+  ],
+);
+
+/**
+ * One immutable home-generation submission. Ownership truth is scopeId;
+ * projectId is only a derived compatibility projection (D-022).
+ */
+export const generationRequests = sqliteTable(
+  "generation_requests",
+  {
+    id: text("id").primaryKey(),
+    scopeId: text("scope_id")
+      .notNull()
+      .references(() => creationScopes.id, { onDelete: "cascade" }),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => creationThreads.id, { onDelete: "cascade" }),
+    clientRequestId: text("client_request_id").notNull(),
+    modality: text("modality").notNull(),
+    operation: text("operation").notNull().default("generate"),
+    state: text("state").notNull().default("accepted"),
+    promptText: text("prompt_text").notNull().default(""),
+    promptNegative: text("prompt_negative"),
+    /** Frozen, normalized GenerationRecipe at submission time. */
+    recipe: text("recipe", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+    recipeHash: text("recipe_hash").notNull(),
+    /** Frozen capability registry snapshot + resolver trace (D-017/D-021). */
+    capabilitySnapshot: text("capability_snapshot", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
+    resolverTrace: text("resolver_trace", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>(),
+    parentRequestId: text("parent_request_id").references(
+      (): AnySQLiteColumn => generationRequests.id,
+      { onDelete: "set null" },
+    ),
+    sourceCandidateId: text("source_candidate_id"),
+    /** TaskCenter task row executing this request (nullable until queued). */
+    taskId: text("task_id"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("generation_requests_thread_client_unique").on(t.threadId, t.clientRequestId),
+    index("generation_requests_scope_created_idx").on(t.scopeId, t.createdAt, t.id),
+    index("generation_requests_thread_created_idx").on(t.threadId, t.createdAt, t.id),
+    index("generation_requests_parent_idx").on(t.parentRequestId),
+    check("generation_requests_modality_check", sql`${t.modality} IN ('image','video')`),
+    check(
+      "generation_requests_operation_check",
+      sql`${t.operation} IN ('generate','variant','edit','extend','regenerate','remaster_2k','first_last_convert')`,
+    ),
+    check(
+      "generation_requests_state_check",
+      sql`${t.state} IN ('accepted','queued','running','partially_succeeded','succeeded','failed','cancelled')`,
+    ),
+  ],
+);
+
+/** Frozen input references: immutable media versions, never overwritable files. */
+export const generationRequestInputs = sqliteTable(
+  "generation_request_inputs",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id")
+      .notNull()
+      .references(() => generationRequests.id, { onDelete: "cascade" }),
+    mediaVersionId: text("media_version_id")
+      .notNull()
+      .references(() => mediaAssetVersions.id, { onDelete: "restrict" }),
+    role: text("role").notNull(),
+    ordinal: integer("ordinal").notNull(),
+    label: text("label"),
+    frozenHash: text("frozen_hash").notNull(),
+    sourceScopeId: text("source_scope_id")
+      .notNull()
+      .references(() => creationScopes.id, { onDelete: "restrict" }),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("generation_request_inputs_role_ordinal_unique").on(t.requestId, t.role, t.ordinal),
+    uniqueIndex("generation_request_inputs_version_role_unique").on(
+      t.requestId,
+      t.mediaVersionId,
+      t.role,
+    ),
+    index("generation_request_inputs_version_idx").on(t.mediaVersionId),
+    check("generation_request_inputs_ordinal_check", sql`${t.ordinal} >= 0`),
+  ],
+);
+
+/** One provider dispatch or retry; retries append rows and never overwrite. */
+export const generationAttempts = sqliteTable(
+  "generation_attempts",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id")
+      .notNull()
+      .references(() => generationRequests.id, { onDelete: "cascade" }),
+    ordinal: integer("ordinal").notNull(),
+    state: text("state").notNull().default("created"),
+    providerId: text("provider_id").notNull(),
+    profileId: text("profile_id").notNull(),
+    profileVersion: integer("profile_version").notNull(),
+    /** Wire-safe request summary; never secrets, signed URLs or full prompts. */
+    wireSummary: text("wire_summary", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+    remoteJobId: text("remote_job_id"),
+    billingReference: text("billing_reference"),
+    /** Wire-safe error code/message; raw provider payloads stay out of the log. */
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    createdAt: integer("created_at").notNull(),
+    submittedAt: integer("submitted_at"),
+    completedAt: integer("completed_at"),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("generation_attempts_request_ordinal_unique").on(t.requestId, t.ordinal),
+    // Composite target for generation_request_outputs so an output can never
+    // attach to an attempt of another request.
+    uniqueIndex("generation_attempts_id_request_unique").on(t.id, t.requestId),
+    uniqueIndex("generation_attempts_remote_job_unique")
+      .on(t.providerId, t.remoteJobId)
+      .where(sql`${t.remoteJobId} IS NOT NULL`),
+    uniqueIndex("generation_attempts_billing_unique")
+      .on(t.billingReference)
+      .where(sql`${t.billingReference} IS NOT NULL`),
+    index("generation_attempts_request_state_idx").on(t.requestId, t.state),
+    check(
+      "generation_attempts_state_check",
+      sql`${t.state} IN ('created','dispatching','accepted','acceptance_unknown','polling','succeeded','failed','cancelled')`,
+    ),
+    check(
+      "generation_attempts_terminal_check",
+      sql`(${t.state} NOT IN ('succeeded','failed','cancelled') OR ${t.completedAt} IS NOT NULL)`,
+    ),
+  ],
+);
+
+/**
+ * Candidate slot for one expected output of an attempt. Carries the
+ * placeholder→materializing→ready/failed/quarantined/deleted state machine
+ * (D-025); the immutable payload lives in media_asset_versions.
+ */
+export const generationRequestOutputs = sqliteTable(
+  "generation_request_outputs",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id").notNull(),
+    attemptId: text("attempt_id").notNull(),
+    ordinal: integer("ordinal").notNull(),
+    state: text("state").notNull().default("placeholder"),
+    mediaVersionId: text("media_version_id").references(() => mediaAssetVersions.id, {
+      onDelete: "restrict",
+    }),
+    mediaKind: text("media_kind").notNull(),
+    hasNativeAudio: integer("has_native_audio", { mode: "boolean" }).notNull().default(false),
+    lateResult: integer("late_result", { mode: "boolean" }).notNull().default(false),
+    selected: integer("selected", { mode: "boolean" }).notNull().default(false),
+    errorReason: text("error_reason"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    readyAt: integer("ready_at"),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.attemptId, t.requestId],
+      foreignColumns: [generationAttempts.id, generationAttempts.requestId],
+      name: "generation_request_outputs_attempt_fk",
+    }),
+    uniqueIndex("generation_request_outputs_attempt_ordinal_unique").on(t.attemptId, t.ordinal),
+    index("generation_request_outputs_request_idx").on(t.requestId, t.state),
+    index("generation_request_outputs_version_idx").on(t.mediaVersionId),
+    check(
+      "generation_request_outputs_state_check",
+      sql`${t.state} IN ('placeholder','materializing','ready','failed','quarantined','deleted')`,
+    ),
+    check(
+      "generation_request_outputs_ready_check",
+      sql`(${t.state} NOT IN ('ready') OR ${t.mediaVersionId} IS NOT NULL)`,
+    ),
+    check(
+      "generation_request_outputs_failure_check",
+      sql`(${t.state} NOT IN ('failed','quarantined') OR ${t.errorReason} IS NOT NULL)`,
+    ),
+    check(
+      "generation_request_outputs_kind_check",
+      sql`${t.mediaKind} IN ('image','video','audio')`,
+    ),
+  ],
+);
+
+/** Append-only event stream; SSE is a projection, never the recovery truth. */
+export const generationEvents = sqliteTable(
+  "generation_events",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id")
+      .notNull()
+      .references(() => generationRequests.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    type: text("type").notNull(),
+    payload: text("payload", { mode: "json" }).notNull().$type<Record<string, unknown>>(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("generation_events_request_seq_unique").on(t.requestId, t.seq),
+    index("generation_events_request_created_idx").on(t.requestId, t.createdAt, t.seq),
   ],
 );
 
@@ -914,6 +1124,14 @@ export const mediaCandidates = sqliteTable(
   {
     id: text("id").primaryKey(),
     projectId: text("project_id").notNull(),
+    /**
+     * Compatibility projection of the owning creation scope (D-022): new
+     * writes derive it from the scope; the query truth for creation-home is
+     * scopeId. Nullable plain text (no FK) like the legacy projectId column —
+     * projection integrity is reconciled by the scope audit, not by cascades
+     * that would block project purges.
+     */
+    scopeId: text("scope_id"),
     targetKind: text("target_kind").notNull(),
     targetId: text("target_id").notNull(),
     mediaKind: text("media_kind").notNull(),
@@ -935,6 +1153,7 @@ export const mediaCandidates = sqliteTable(
     index("media_candidates_target_idx").on(t.projectId, t.targetKind, t.targetId, t.mediaKind),
     index("media_candidates_selected_idx").on(t.projectId, t.selected),
     index("media_candidates_native_audio_idx").on(t.projectId, t.hasNativeAudio),
+    index("media_candidates_scope_idx").on(t.scopeId, t.createdAt),
   ],
 );
 
@@ -1168,6 +1387,14 @@ export const tasks = sqliteTable(
   {
     id: text("id").primaryKey(),
     projectId: text("project_id").notNull(),
+    /**
+     * Compatibility projection of the owning creation scope (D-022): new
+     * writes derive it from the scope; the query truth for creation-home is
+     * scopeId. Nullable plain text (no FK) like the legacy projectId column —
+     * projection integrity is reconciled by the scope audit, not by cascades
+     * that would block project purges.
+     */
+    scopeId: text("scope_id"),
     type: text("type").notNull(),
     relatedObject: text("related_object", { mode: "json" }).$type<{
       kind: string;
@@ -1191,6 +1418,7 @@ export const tasks = sqliteTable(
   },
   (t) => [
     index("tasks_project_idx").on(t.projectId),
+    index("tasks_scope_idx").on(t.scopeId, t.state, t.createdAt),
     index("tasks_state_idx").on(t.state),
     index("tasks_state_created_idx").on(t.state, t.createdAt),
   ],

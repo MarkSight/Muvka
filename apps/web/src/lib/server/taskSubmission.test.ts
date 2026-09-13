@@ -5,6 +5,7 @@ import { addTaskSubmission, emptyTaskSubmission } from "./taskSubmission";
 const baseTask = {
   id: "tsk_1",
   projectId: "prj_1",
+  scopeId: null,
   type: "asset_image_generation",
   relatedObject: { kind: "asset", id: "asset_1" },
   model: "image-model",

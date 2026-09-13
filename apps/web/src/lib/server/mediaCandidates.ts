@@ -8,6 +8,7 @@ import {
 } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
+import { projectScopeIdForProject } from "./dataObjects/mediaVersionCommands.js";
 
 /** Minimum db interface needed by internal helpers – compatible with both MarkArtLandDb and transaction clients. */
 type MediaCandidatesDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
@@ -37,9 +38,13 @@ interface SelectMediaCandidateInput {
 
 export function recordMediaCandidate(db: MarkArtLandDb, input: RecordMediaCandidateInput) {
   const timestamp = input.createdAt ?? now();
+  // D-022: every new write derives the scope projection from the owning
+  // project's creation scope; the legacy projectId column stays compatible.
+  const scopeId = projectScopeIdForProject(db, input.projectId);
   const row = {
     id: newId("mcd"),
     projectId: input.projectId,
+    scopeId,
     targetKind: input.targetKind,
     targetId: input.targetId,
     mediaKind: input.mediaKind,

@@ -29,7 +29,7 @@ describe("D-021 generation-capabilities 只读投影", () => {
   });
 
   it("未提供 modelRef 时用默认模型投影能力声明", async () => {
-    mocks.defaultModelRefForKind.mockReturnValue("vidu::ViduQ3-pro");
+    mocks.defaultModelRefForKind.mockReturnValue("vidu::viduq3-pro");
     const response = await GET(request("prj_1", { kind: "video_track", id: "vt_1" }), {
       params: Promise.resolve({ projectId: "prj_1" }),
     });
@@ -46,12 +46,12 @@ describe("D-021 generation-capabilities 只读投影", () => {
   });
 
   it("video 目标返回生成条可用的 videoModels 列表（含 ref 与 name）", async () => {
-    mocks.defaultModelRefForKind.mockReturnValue("vidu::ViduQ3-pro");
+    mocks.defaultModelRefForKind.mockReturnValue("vidu::viduq3-pro");
     const response = await GET(request("prj_1", { kind: "video_track", id: "vt_1" }), {
       params: Promise.resolve({ projectId: "prj_1" }),
     });
     const body = (await response.json()) as { videoModels: { ref: string; name: string }[] };
-    expect(body.videoModels.some((m) => m.ref === "vidu::ViduQ3-pro")).toBe(true);
+    expect(body.videoModels.some((m) => m.ref === "vidu::viduq3-pro")).toBe(true);
     expect(body.videoModels.every((m) => m.ref.includes("::") && m.name.length > 0)).toBe(true);
   });
 

@@ -41,3 +41,5 @@ tmp/
 *.sqlite-wal
 .env*
 !.env.example
+test-results/
+playwright-report/

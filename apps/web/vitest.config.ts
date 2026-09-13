@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 // Next.js resolves the "@/…" alias from tsconfig paths; vitest needs the same
 // mapping so tests can load modules that import via the alias (e.g. the
@@ -41,5 +41,8 @@ export default defineConfig({
   },
   test: {
     testTimeout: 30_000,
+    // Real-browser tests are owned by Playwright; importing them into Vitest
+    // would execute the wrong runner and turn browser coverage into a false red.
+    exclude: [...configDefaults.exclude, "**/*.e2e.test.tsx", "**/dist/**", "**/node_modules/**"],
   },
 });

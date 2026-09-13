@@ -63,14 +63,19 @@ function compareResolvedProfiles(
 ): number {
   const minimaxPreference = (entry: ResolvedGenerationProfile) =>
     modality === "video" &&
-    entry.profile.providerId.toLowerCase() === "minimax" &&
+    entry.profile.providerId.toLowerCase().includes("minimax") &&
     entry.profile.modelName.toLowerCase().startsWith("minimax-h3")
       ? 1
       : 0;
+  // Within the H3 family the base model stays the default pick; -Max is an
+  // explicit upgrade, never an automatic substitution.
+  const h3BasePreference = (entry: ResolvedGenerationProfile) =>
+    entry.profile.modelName.toLowerCase() === "minimax-h3" ? 1 : 0;
   const health = (entry: ResolvedGenerationProfile) =>
     entry.availability.state === "connected" ? 1 : 0;
   return (
     minimaxPreference(right) - minimaxPreference(left) ||
+    h3BasePreference(right) - h3BasePreference(left) ||
     health(right) - health(left) ||
     right.availability.qualityScore - left.availability.qualityScore ||
     left.availability.costScore - right.availability.costScore ||
@@ -178,7 +183,7 @@ export function resolveGenerationProfile(input: {
     outcome: "selected",
     reasons:
       normalizedRecipe.modality === "video" &&
-      chosen.profile.providerId.toLowerCase() === "minimax" &&
+      chosen.profile.providerId.toLowerCase().includes("minimax") &&
       chosen.profile.modelName.toLowerCase().startsWith("minimax-h3")
         ? ["minimax_h3_video_preference"]
         : ["quality_cost_speed_order"],

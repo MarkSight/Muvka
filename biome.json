@@ -61,6 +61,16 @@
           }
         }
       }
+    },
+    {
+      "include": ["apps/web/src/components/generation/GenerationComposer.tsx"],
+      "linter": {
+        "rules": {
+          "a11y": {
+            "useSemanticElements": "off"
+          }
+        }
+      }
     }
   ]
 }

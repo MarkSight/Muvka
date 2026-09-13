@@ -115,7 +115,7 @@ describe("script and production generated results", () => {
     expect(productionPage).toContain(
       'className="panel result-surface result-structured flex items-stretch gap-3 p-3"',
     );
-    expect(assetCardProcessing).toContain('className="result-content text-xs"');
+    expect(assetCardProcessing).toMatch(/className="[^"]*result-content text-xs/);
     // The storyboard shots now render as a structured table rather than a
     // result-surface panel; the track cards and the lightbox keep the role marks.
     expect(productionPage).toContain("panel result-surface result-structured flex gap-3 p-3");
@@ -135,7 +135,7 @@ describe("asset and canvas generated results", () => {
     expect(assetsPage).toContain(
       "panel result-surface result-structured flex min-w-0 items-stretch",
     );
-    expect(assetCardProcessing).toContain('className="result-content text-xs"');
+    expect(assetCardProcessing).toMatch(/className="[^"]*result-content text-xs/);
     expect(assetsPage).toContain("<SharedMediaLightbox");
     expect(lightbox).toContain("panel result-surface result-structured");
   });

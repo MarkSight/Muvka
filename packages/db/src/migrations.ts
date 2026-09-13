@@ -1,5 +1,41 @@
 import type { MarkArtLandDb } from "./client.js";
 
+function columnExists(db: MarkArtLandDb, table: string, column: string): boolean {
+  return (
+    db.$client.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>
+  ).some((candidate) => candidate.name === column);
+}
+
+function ensureColumn(db: MarkArtLandDb, table: string, column: string, statement: string): void {
+  if (!columnExists(db, table, column)) db.$client.exec(statement);
+}
+
+/**
+ * SQLite gives inline UNIQUE constraints an auto-index while Drizzle emits a
+ * named unique index.  Legacy compatibility tables may therefore already
+ * enforce the same key under a different name.  Treat the indexed columns as
+ * the contract so startup repair never creates a redundant second index.
+ */
+function hasUniqueIndexOn(db: MarkArtLandDb, table: string, columns: readonly string[]): boolean {
+  const indexes = db.$client.prepare(`PRAGMA index_list("${table}")`).all() as Array<{
+    name: string;
+    unique: number;
+  }>;
+  return indexes.some((index) => {
+    if (index.unique !== 1) return false;
+    const indexedColumns = db.$client.prepare(`PRAGMA index_info("${index.name}")`).all() as Array<{
+      name: string;
+      seqno: number;
+    }>;
+    return (
+      indexedColumns.length === columns.length &&
+      indexedColumns
+        .sort((left, right) => left.seqno - right.seqno)
+        .every((candidate, position) => candidate.name === columns[position])
+    );
+  });
+}
+
 /**
  * Add the revision head and review annotation storage to databases created
  * before the feature existed. This repository supports squashed historical
@@ -89,6 +125,7 @@ export function ensureProductionRunSchema(db: MarkArtLandDb): void {
         task_id TEXT,
         remote_handle TEXT,
         output_refs TEXT NOT NULL DEFAULT '[]',
+        native_output_kind TEXT,
         updated_at INTEGER NOT NULL
       );
       CREATE UNIQUE INDEX IF NOT EXISTS production_operations_attempt_unique
@@ -132,27 +169,55 @@ export function ensureProductionRunSchema(db: MarkArtLandDb): void {
         amount_unknown INTEGER NOT NULL DEFAULT 0,
         quote_version TEXT,
         source_id TEXT,
-        event_key TEXT NOT NULL UNIQUE,
+        event_key TEXT NOT NULL,
         reversal_of TEXT,
         created_at INTEGER NOT NULL
       );
 CREATE INDEX IF NOT EXISTS production_budget_events_run_idx
 	        ON production_budget_events(run_id);
 	    `);
-  })();
-
-  // E-04: Add generation_snapshot_ref and remote_job_id columns
-  // (added after schema initial creation; ignore if already present)
-  (() => {
-    try {
-      db.run("ALTER TABLE video_tracks ADD COLUMN remote_job_id TEXT");
-    } catch {}
-    try {
-      db.run("ALTER TABLE video_tracks ADD COLUMN generation_snapshot_ref TEXT");
-    } catch {}
-    try {
-      db.run("ALTER TABLE video_candidates ADD COLUMN generation_snapshot_ref TEXT");
-    } catch {}
+    ensureColumn(
+      db,
+      "production_operations",
+      "native_output_kind",
+      "ALTER TABLE production_operations ADD COLUMN native_output_kind TEXT",
+    );
+    ensureColumn(
+      db,
+      "media_candidates",
+      "has_native_audio",
+      "ALTER TABLE media_candidates ADD COLUMN has_native_audio INTEGER NOT NULL DEFAULT 0",
+    );
+    ensureColumn(
+      db,
+      "video_candidates",
+      "generation_snapshot_ref",
+      "ALTER TABLE video_candidates ADD COLUMN generation_snapshot_ref TEXT",
+    );
+    ensureColumn(
+      db,
+      "video_tracks",
+      "remote_job_id",
+      "ALTER TABLE video_tracks ADD COLUMN remote_job_id TEXT",
+    );
+    ensureColumn(
+      db,
+      "video_tracks",
+      "generation_snapshot_ref",
+      "ALTER TABLE video_tracks ADD COLUMN generation_snapshot_ref TEXT",
+    );
+    db.$client.exec(`
+      CREATE INDEX IF NOT EXISTS production_operations_native_idx
+        ON production_operations(run_id, native_output_kind);
+      CREATE INDEX IF NOT EXISTS media_candidates_native_audio_idx
+        ON media_candidates(project_id, has_native_audio);
+    `);
+    if (!hasUniqueIndexOn(db, "production_budget_events", ["event_key"])) {
+      db.$client.exec(`
+        CREATE UNIQUE INDEX production_budget_events_event_key_unique
+          ON production_budget_events(event_key)
+      `);
+    }
   })();
 }
 
@@ -166,8 +231,7 @@ export function ensureOperationNodeSchema(db: MarkArtLandDb): void {
     db.$client.exec(`
 		      CREATE TABLE IF NOT EXISTS operation_command_receipts (
  project_id TEXT NOT NULL REFERENCES projects(id), request_id TEXT NOT NULL,
- command TEXT NOT NULL, request_hash TEXT NOT NULL, result TEXT NOT NULL, created_at INTEGER NOT NULL,
- UNIQUE(project_id, request_id)
+ command TEXT NOT NULL, request_hash TEXT NOT NULL, result TEXT NOT NULL, created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS workflow_definitions (
 		        id TEXT PRIMARY KEY NOT NULL,
@@ -196,6 +260,7 @@ CREATE TABLE IF NOT EXISTS workflow_definitions (
 		        description TEXT NOT NULL DEFAULT '',
 		        ports TEXT NOT NULL DEFAULT '[]',
 		        max_attempts INTEGER NOT NULL DEFAULT 3,
+		        legacy_only INTEGER NOT NULL DEFAULT 0,
 		        when_condition TEXT,
 		        state TEXT NOT NULL DEFAULT 'draft',
 		        binding_snapshot TEXT,
@@ -231,10 +296,23 @@ CREATE TABLE IF NOT EXISTS workflow_definitions (
 		      CREATE INDEX IF NOT EXISTS operation_edges_target_idx
 		        ON operation_edges(target_node_id);
 		    `);
-    const columns = db.$client.prepare("PRAGMA table_info(operation_edges)").all() as Array<{
-      name: string;
-    }>;
-    if (!columns.some((column) => column.name === "label"))
-      db.$client.exec("ALTER TABLE operation_edges ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+    ensureColumn(
+      db,
+      "operation_node_revisions",
+      "legacy_only",
+      "ALTER TABLE operation_node_revisions ADD COLUMN legacy_only INTEGER NOT NULL DEFAULT 0",
+    );
+    ensureColumn(
+      db,
+      "operation_edges",
+      "label",
+      "ALTER TABLE operation_edges ADD COLUMN label TEXT NOT NULL DEFAULT ''",
+    );
+    if (!hasUniqueIndexOn(db, "operation_command_receipts", ["project_id", "request_id"])) {
+      db.$client.exec(`
+        CREATE UNIQUE INDEX operation_command_receipts_request_unique
+          ON operation_command_receipts(project_id, request_id)
+      `);
+    }
   })();
 }

@@ -21,6 +21,7 @@ function makeTask(id: string, relatedObject: TaskRow["relatedObject"]): TaskRow 
   return {
     id,
     projectId: "prj_1",
+    scopeId: null,
     type: "asset_image_generation",
     relatedObject,
     model: null,

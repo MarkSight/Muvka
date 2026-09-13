@@ -7,7 +7,9 @@ const read = (path: string) => readFileSync(join(root, path), "utf8");
 
 describe("project home global settings access", () => {
   it("exposes SettingsModal on the project list page", () => {
-    const source = read("src/app/page.tsx");
+    // D-001/T-E06-F01-031: the project list owner moved from `/` to `/projects`;
+    // this tripwire follows the owner without weakening any assertion.
+    const source = read("src/app/projects/page.tsx");
 
     expect(source).toContain('import { SettingsModal } from "@/components/settings/SettingsModal"');
     expect(source).toContain("setSettingsOpen(true)");
@@ -15,10 +17,10 @@ describe("project home global settings access", () => {
   });
 
   it("shows unpublished objectized templates as locked previews outside creatable scenarios", () => {
-    const source = read("src/app/page.tsx");
+    const source = read("src/app/projects/page.tsx");
 
     expect(source).toContain("const publishedScenarios");
-    expect(source).toContain("const selectable = publishedScenarios.filter");
+    expect(source).toMatch(/const selectable = (useMemo\(\s*\(\) => )?publishedScenarios\.filter/);
     expect(source).toContain("const templateScenarios");
     expect(source).toContain("!s.published && s.available");
     expect(source).toContain("scenarioTemplateLocked");

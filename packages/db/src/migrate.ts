@@ -67,8 +67,7 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
   ensureTaskExecutionLeaseSchema(db);
   ensurePerformanceIndexes(db);
   ensureRevisionReviewSchema(db);
-  ensureProductionRunSchema(db);
-  ensureOperationNodeSchema(db);
+  ensureCreationScopeBackfill(db);
 }
 
 /**
@@ -758,6 +757,35 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
   // was reset) must not have drizzle's migrator re-attempt the CREATE TABLE /
   // ALTER TABLE ADD COLUMN statements.
   const operationGraphEntry = journal.entries.find((entry) => entry.idx === 9);
+  const operationGraphPreviousEntry = journal.entries
+    .filter((entry) => entry.idx < (operationGraphEntry?.idx ?? 0))
+    .sort((left, right) => right.idx - left.idx)[0];
+  const operationGraphPreviousApplied = operationGraphPreviousEntry
+    ? Boolean(
+        client
+          .prepare("SELECT 1 FROM __drizzle_migrations WHERE created_at >= ? LIMIT 1")
+          .get(operationGraphPreviousEntry.when),
+      )
+    : false;
+  const operationGraphShapeStarted =
+    tableExists(db, "operation_command_receipts") ||
+    tableExists(db, "operation_edges") ||
+    tableExists(db, "operation_node_revisions") ||
+    tableExists(db, "production_budget_events") ||
+    tableExists(db, "production_events") ||
+    tableExists(db, "production_operations") ||
+    tableExists(db, "production_runs") ||
+    tableExists(db, "workflow_definitions") ||
+    columnExists(db, "media_candidates", "has_native_audio") ||
+    columnExists(db, "video_tracks", "remote_job_id");
+  if (operationGraphEntry && operationGraphPreviousApplied && operationGraphShapeStarted) {
+    // Schema compatibility owners converge the partial legacy shape.  This
+    // function owns only Drizzle journal reconciliation; it must not carry a
+    // second copy of their CREATE/ALTER/index statements.
+    ensureProductionRunSchema(db);
+    ensureOperationNodeSchema(db);
+    ensureCommerceSchema(db);
+  }
   const operationGraphSchemaPresent =
     tableExists(db, "operation_command_receipts") &&
     tableExists(db, "operation_edges") &&
@@ -767,8 +795,13 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
     tableExists(db, "production_operations") &&
     tableExists(db, "production_runs") &&
     tableExists(db, "workflow_definitions") &&
+    columnExists(db, "operation_node_revisions", "legacy_only") &&
+    columnExists(db, "production_operations", "native_output_kind") &&
     columnExists(db, "media_candidates", "has_native_audio") &&
-    columnExists(db, "video_tracks", "remote_job_id");
+    columnExists(db, "video_candidates", "generation_snapshot_ref") &&
+    columnExists(db, "video_candidates", "billing_reference") &&
+    columnExists(db, "video_tracks", "remote_job_id") &&
+    columnExists(db, "video_tracks", "generation_snapshot_ref");
   if (operationGraphEntry && operationGraphSchemaPresent) {
     const operationGraphSqlPath = join(folder, `${operationGraphEntry.tag}.sql`);
     const operationGraphHash = createHash("sha256")
@@ -781,6 +814,69 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
       client
         .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
         .run(operationGraphHash, operationGraphEntry.when);
+    }
+  }
+
+  // 2026-09-12 (首页会话式生成与项目选择): idx 10 creates the creation-home
+  // tables — creation_scopes/creation_threads/media_asset_versions/
+  // media_asset_memberships plus the generation lineage tables
+  // (generation_requests/inputs/attempts/outputs/events). A database that
+  // already carries this shape (e.g. a rebuilt fixture whose migration history
+  // was reset) must not have drizzle's migrator re-attempt the CREATE TABLE
+  // statements.
+  const creationHomeEntry = journal.entries.find((entry) => entry.idx === 10);
+  const creationHomeTablesPresent =
+    tableExists(db, "creation_scopes") &&
+    tableExists(db, "creation_threads") &&
+    tableExists(db, "media_asset_versions") &&
+    tableExists(db, "media_asset_memberships") &&
+    tableExists(db, "generation_requests") &&
+    tableExists(db, "generation_request_inputs") &&
+    tableExists(db, "generation_attempts") &&
+    tableExists(db, "generation_request_outputs") &&
+    tableExists(db, "generation_events");
+  const creationHomePreviousEntry = journal.entries
+    .filter((entry) => entry.idx < (creationHomeEntry?.idx ?? 0))
+    .sort((left, right) => right.idx - left.idx)[0];
+  const creationHomePreviousApplied = creationHomePreviousEntry
+    ? Boolean(
+        client
+          .prepare("SELECT 1 FROM __drizzle_migrations WHERE created_at >= ? LIMIT 1")
+          .get(creationHomePreviousEntry.when),
+      )
+    : false;
+  if (creationHomeEntry && creationHomePreviousApplied && creationHomeTablesPresent) {
+    client.transaction(() => {
+      if (!columnExists(db, "media_candidates", "scope_id")) {
+        client.exec("ALTER TABLE media_candidates ADD COLUMN scope_id TEXT");
+      }
+      if (!columnExists(db, "tasks", "scope_id")) {
+        client.exec("ALTER TABLE tasks ADD COLUMN scope_id TEXT");
+      }
+      client.exec(`
+        CREATE INDEX IF NOT EXISTS media_candidates_scope_idx
+          ON media_candidates(scope_id, created_at);
+        CREATE INDEX IF NOT EXISTS tasks_scope_idx
+          ON tasks(scope_id, state, created_at);
+      `);
+    })();
+  }
+  const creationHomeSchemaPresent =
+    creationHomeTablesPresent &&
+    columnExists(db, "tasks", "scope_id") &&
+    columnExists(db, "media_candidates", "scope_id");
+  if (creationHomeEntry && creationHomeSchemaPresent) {
+    const creationHomeSqlPath = join(folder, `${creationHomeEntry.tag}.sql`);
+    const creationHomeHash = createHash("sha256")
+      .update(readFileSync(creationHomeSqlPath, "utf8"))
+      .digest("hex");
+    const creationHomeAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(creationHomeHash) as { hash: string } | undefined;
+    if (!creationHomeAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(creationHomeHash, creationHomeEntry.when);
     }
   }
 }
@@ -828,4 +924,121 @@ function tableExists(db: MarkArtLandDb, table: string): boolean {
 function columnExists(db: MarkArtLandDb, table: string, column: string): boolean {
   const columns = db.$client.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[];
   return columns.some((candidate) => candidate.name === column);
+}
+
+/**
+ * Creation-home scope ownership (首页会话式生成与项目选择 D-022):
+ * every project row owns exactly one project-kind creation scope; legacy
+ * tasks/media_candidates rows derive their scope_id projection from it.
+ * The backfill is additive, transactional and idempotent — it never guesses a
+ * private scope for an unresolvable projectId and never drops or rewrites
+ * existing columns.
+ */
+export interface CreationScopeBackfillReport {
+  projectScopesCreated: number;
+  tasksBackfilled: number;
+  candidatesBackfilled: number;
+  tasksUnknownProject: number;
+  candidatesUnknownProject: number;
+  tasksMissingScope: number;
+  candidatesMissingScope: number;
+}
+
+export function ensureCreationScopeBackfill(db: MarkArtLandDb): CreationScopeBackfillReport {
+  // Minimal legacy/test fixtures may omit the task/candidate subsystem or run
+  // an older shape without the projectId column; the hook must not make those
+  // otherwise valid databases fail (same contract as the task lease hook).
+  const ready = (table: string): boolean =>
+    tableExists(db, table) &&
+    columnExists(db, table, "project_id") &&
+    columnExists(db, table, "scope_id");
+  const emptyReport: CreationScopeBackfillReport = {
+    projectScopesCreated: 0,
+    tasksBackfilled: 0,
+    candidatesBackfilled: 0,
+    tasksUnknownProject: 0,
+    candidatesUnknownProject: 0,
+    tasksMissingScope: 0,
+    candidatesMissingScope: 0,
+  };
+  if (
+    !tableExists(db, "creation_scopes") ||
+    !tableExists(db, "projects") ||
+    (!ready("tasks") && !ready("media_candidates"))
+  ) {
+    return emptyReport;
+  }
+  const client = db.$client;
+  const report: CreationScopeBackfillReport = { ...emptyReport };
+  client.transaction(() => {
+    // 1. One project-kind scope per project (owner mirrors projects.user_id;
+    //    authorization still goes through requireProject at runtime).
+    const projectsWithoutScope = client
+      .prepare(
+        `SELECT p.id AS project_id, p.user_id AS owner_user_id FROM projects p
+         WHERE NOT EXISTS (
+           SELECT 1 FROM creation_scopes s WHERE s.kind = 'project' AND s.project_id = p.id
+         )`,
+      )
+      .all() as { project_id: string; owner_user_id: string }[];
+    const insertScope = client.prepare(
+      `INSERT INTO creation_scopes (id, kind, owner_user_id, project_id, created_at)
+       SELECT 'scs-proj-' || p.id, 'project', p.user_id, p.id, p.created_at FROM projects p
+       WHERE p.id = ? AND NOT EXISTS (
+         SELECT 1 FROM creation_scopes s WHERE s.kind = 'project' AND s.project_id = p.id
+       )`,
+    );
+    for (const row of projectsWithoutScope) {
+      report.projectScopesCreated += insertScope.run(row.project_id).changes;
+    }
+
+    // 2. Derive the scope_id projection for legacy rows whose project resolves.
+    //    Rows with a dangling projection (scope row vanished) are re-derived
+    //    from the same project — the projection never survives its owner.
+    for (const [table, key] of [
+      ["tasks", "tasksBackfilled"],
+      ["media_candidates", "candidatesBackfilled"],
+    ] as const) {
+      if (!ready(table)) continue;
+      report[key] = client
+        .prepare(
+          `UPDATE "${table}" SET scope_id = (
+             SELECT s.id FROM creation_scopes s
+             WHERE s.kind = 'project' AND s.project_id = "${table}".project_id
+           )
+           WHERE (scope_id IS NULL OR scope_id NOT IN (SELECT id FROM creation_scopes))
+             AND EXISTS (
+               SELECT 1 FROM creation_scopes s
+               WHERE s.kind = 'project' AND s.project_id = "${table}".project_id
+             )`,
+        )
+        .run().changes;
+    }
+
+    // 3. Reconciliation: unresolvable legacy rows stay untouched and visible.
+    for (const [table, unknownKey, missingKey] of [
+      ["tasks", "tasksUnknownProject", "tasksMissingScope"],
+      ["media_candidates", "candidatesUnknownProject", "candidatesMissingScope"],
+    ] as const) {
+      if (!ready(table)) continue;
+      report[unknownKey] = (
+        client
+          .prepare(
+            `SELECT COUNT(*) AS count FROM "${table}" t
+             WHERE t.scope_id IS NULL
+               AND NOT EXISTS (
+                 SELECT 1 FROM creation_scopes s
+                 WHERE s.kind = 'project' AND s.project_id = t.project_id
+               )`,
+          )
+          .get() as { count: number }
+      ).count;
+      report[missingKey] = (
+        client.prepare(`SELECT COUNT(*) AS count FROM "${table}" WHERE scope_id IS NULL`).get() as {
+          count: number;
+        }
+      ).count;
+    }
+  })();
+  return report;
 }

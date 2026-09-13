@@ -13,7 +13,9 @@ export type GenerationAudioOutputPolicy = z.infer<typeof GenerationAudioOutputPo
 
 export const GenerationAspectPolicySchema = z
   .object({
-    kind: z.enum(["fixed", "adaptive", "input_derived"]),
+    // "adaptive_or_fixed" expresses the D-018 reference-mode contract: the
+    // official endpoint accepts either 'adaptive' or one of `values`.
+    kind: z.enum(["fixed", "adaptive", "input_derived", "adaptive_or_fixed"]),
     values: z.array(NonEmptyTextSchema.max(32)).default([]),
   })
   .strict()
@@ -25,7 +27,10 @@ export const GenerationAspectPolicySchema = z
         message: "fixed_aspect_empty",
       });
     }
-    if (policy.kind !== "fixed" && policy.values.length > 0) {
+    if (
+      (policy.kind === "adaptive" || policy.kind === "input_derived") &&
+      policy.values.length > 0
+    ) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["values"],
@@ -287,12 +292,20 @@ export function validateGenerationRecipeCapability(input: {
     if (
       (mode.aspect.kind === "fixed" && !mode.aspect.values.includes(output.aspect)) ||
       (mode.aspect.kind === "adaptive" && output.aspect !== "adaptive") ||
-      (mode.aspect.kind === "input_derived" && output.aspect !== "adaptive")
+      (mode.aspect.kind === "input_derived" && output.aspect !== "adaptive") ||
+      (mode.aspect.kind === "adaptive_or_fixed" &&
+        output.aspect !== "adaptive" &&
+        !mode.aspect.values.includes(output.aspect))
     ) {
       conflicts.push(
         conflict("aspect_unsupported", ["output", "video", "aspect"], {
           actual: output.aspect,
-          allowed: mode.aspect.kind === "fixed" ? mode.aspect.values : ["adaptive"],
+          allowed:
+            mode.aspect.kind === "fixed"
+              ? mode.aspect.values
+              : mode.aspect.kind === "adaptive_or_fixed"
+                ? ["adaptive", ...mode.aspect.values]
+                : ["adaptive"],
         }),
       );
     }

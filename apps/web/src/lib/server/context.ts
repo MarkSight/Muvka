@@ -45,7 +45,16 @@ export function serverContext(): ServerContext {
   );
   // The db package self-locates its bundled migrations via import.meta.url
   // (it runs unbundled as a server-external package).
-  measured("startup:migrations", () => runMigrations(db));
+  try {
+    measured("startup:migrations", () => runMigrations(db));
+  } catch (error) {
+    // Initialization did not publish the singleton. Close the failed handle so
+    // repeated requests cannot accumulate WAL readers/locks while surfacing the
+    // same migration error (the production incident on 2026-09-12 did exactly
+    // that before the legacy journal was reconciled).
+    db.$client.close();
+    throw error;
+  }
   // Independent startup repairs — batched into one measured block to reduce
   // per-call overhead (all are synchronous on the same SQLite connection).
   measured("startup:repairs", () => {

@@ -10,10 +10,15 @@ import {
   chapters,
   characterBios,
   comfyApiFiles,
+  creationScopes,
   deliveryGateRuns,
   derivedAssets,
+  generationAttempts,
+  generationRequestOutputs,
+  generationRequests,
   imageFlows,
   materializeForProvider,
+  mediaAssetVersions,
   mediaCandidates,
   modelBindings,
   novelMemory,
@@ -43,13 +48,19 @@ import {
   inputContractFromModel,
   isVendorVideoTransport,
   matchVoice,
+  pollVendorVideoJob,
   project,
   providerBaseUrl,
   runAsyncJobTransport,
   runVendorVideoJob,
   specializeDefForModel,
+  submitVendorVideoJob,
 } from "@markartland/providers";
-import type { VendorVideoTransport, VideoJobParams } from "@markartland/providers";
+import type {
+  VendorPollResult,
+  VendorVideoTransport,
+  VideoJobParams,
+} from "@markartland/providers";
 import {
   AssetFeatureCardSchema,
   type AssetMentionCatalogItem,
@@ -61,6 +72,8 @@ import {
   DEFAULT_VIDEO_RATIO,
   type GenerationIntent,
   GenerationIntentSchema,
+  type GenerationRecipe,
+  GenerationRecipeSchema,
   type ModelDef,
   type OperationRecord,
   type ProductionResult,
@@ -89,6 +102,7 @@ import {
   linkEpisodeAsset,
   updateAsset,
 } from "./dataObjects/assetCommands";
+import { appendGenerationEvent } from "./dataObjects/generationRequestCommands";
 import {
   transitionAssetGeneration,
   transitionImageFlowGeneration,
@@ -96,6 +110,13 @@ import {
   transitionStoryboardGeneration,
   transitionTrackGeneration,
 } from "./dataObjects/generationStateTransitions";
+import {
+  completeGenerationOutput,
+  failGenerationOutput,
+  materializeMediaVersion,
+  settleGenerationRequestOutputs,
+  transitionGenerationAttempt,
+} from "./dataObjects/mediaVersionCommands";
 import {
   appendChapters,
   deleteReplaceableChapters,
@@ -186,6 +207,7 @@ import { summarizeVideoGenerationInput } from "./promptObservability";
 import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
+  resolveProviderConfigForOwner,
 } from "./providerConfigResolution";
 import { shouldReleaseSchedulingSlotAfterProviderSubmission } from "./schedulerPolicy";
 import { hydrateProviderConfig } from "./secrets";
@@ -326,6 +348,15 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
   );
   registerAuditedWorker(taskCenter, "video_generation", (task, signal, controls) =>
     runVideoGeneration(db, task, signal, () => controls.releaseSchedulingSlot()),
+  );
+  // Creation-home generation (首页会话式生成与项目选择 D-007/D-022): private
+  // and project creation threads ride the SAME queue as the workers above —
+  // the request transaction (T021) froze provider/recipe truth; this worker
+  // only executes it. The task input comes from creationGenerationTaskInput.
+  registerAuditedWorker(taskCenter, "creation_generation", (task, signal, controls) =>
+    runCreationGeneration(db, task, signal, {
+      onProviderSubmitted: () => controls.releaseSchedulingSlot(),
+    }),
   );
   registerAuditedWorker(taskCenter, "video_lipsync", (task, signal, controls) =>
     runVideoLipsync(db, task, signal, () => controls.releaseSchedulingSlot()),
@@ -3418,6 +3449,539 @@ export async function runVideoGeneration(
     );
     throw err;
   }
+}
+
+/* ── creation-home generation (首页会话式生成与项目选择 D-007/D-022/D-025) ─
+ *
+ * ONE worker type executes creation-home requests for BOTH scopes: the
+ * request transaction (T021) already froze the recipe, every input media
+ * version, the capability snapshot and the chosen provider profile, so this
+ * worker never re-resolves a model from the task row and never reads a
+ * client-supplied projectId — ownership is derived from the request's scope
+ * row (D-022: creation_scopes is the only scope owner). Dispatch goes through
+ * the same provider adapter registry and Data Root as every legacy worker;
+ * there is no second dispatcher, recovery loop or billing owner here.
+ *
+ * Event projection (D-025): the state transitions below already append their
+ * canonical events (dispatching/queued/running/failed/cancelled/completed) —
+ * the worker only appends extra events for what has no transition of its own
+ * (late_result). Every terminal task outcome is therefore reproducible from
+ * the generation_events table alone.
+ */
+
+/** Adapter registry view: frozen profile providerId → vendor transport. */
+const CREATION_VIDEO_TRANSPORT_BY_PROVIDER: Record<string, VendorVideoTransport | undefined> = {
+  "hailuo-minimax": "minimax_video",
+  "seedance-volcengine": "seedance_ark",
+  vidu: "vidu_video",
+  "wan-dashscope": "dashscope_video",
+};
+
+const CREATION_POLL_INTERVAL_MS = 5_000;
+const CREATION_POLL_BUDGET_MS = 8 * 60_000;
+
+export interface CreationGenerationWorkerOptions {
+  /** Outbound transport fetch; tests inject a fake. Defaults to policy fetch. */
+  fetchImpl?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  /** Grace period between two poll rounds. */
+  pollIntervalMs?: number;
+  /** Wall-clock budget for the whole polling phase. */
+  pollBudgetMs?: number;
+  /** Invoked once the provider receipt is durable (frees the scheduling slot). */
+  onProviderSubmitted?: (remoteJobId: string) => void;
+}
+
+/**
+ * Failure the TaskCenter must never auto-retry: re-running could submit a
+ * second PAID provider job (unknown submission outcome, terminal attempt,
+ * unwired modality). D-025 makes a retry a NEW attempt row owned by the
+ * generations API (C-005), not by TaskCenter's retry counter.
+ */
+class CreationGenerationPermanentError extends Error {
+  readonly retry = { retry: false as const };
+
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "CreationGenerationPermanentError";
+  }
+}
+
+function videoMediaTypeForRef(ref: string): string {
+  const lower = ref.toLowerCase();
+  if (lower.endsWith(".webm")) return "video/webm";
+  if (lower.endsWith(".mov")) return "video/quicktime";
+  return "video/mp4";
+}
+
+/** Creation recipe modes are wire modes except request-level lineage ones. */
+const CREATION_WIRE_MODE: Record<GenerationRecipe["mode"], VideoJobParams["mode"] | undefined> = {
+  text: "text",
+  first: "first",
+  last: "last",
+  first_last: "first_last",
+  reference: "reference",
+  edit: "edit",
+  extend: "extend",
+  // Regenerate is request-level lineage (a fresh job for the same frozen
+  // recipe), not a vendor wire mode: the inputs carry the generation.
+  regenerate: undefined,
+};
+
+/**
+ * Compile the frozen recipe into vendor params: mode passes through, inputs
+ * are assembled strictly by role, and every reference goes through the Data
+ * Root's provider-bound materialization (never a signed URL, never a raw
+ * storage path). No provider-name branching — vendor differences stay in the
+ * transport layer.
+ */
+function compileCreationVideoParams(
+  db: MarkArtLandDb,
+  recipe: GenerationRecipe,
+  wireModelName: string,
+  requestKey: string,
+  supportsNegativePrompt: boolean,
+): VideoJobParams {
+  if (recipe.modality !== "video") {
+    throw new CreationGenerationPermanentError(
+      "modality_unsupported",
+      `creation worker cannot compile a ${recipe.modality} recipe as video`,
+    );
+  }
+  const output = recipe.output.video;
+  let firstFrame: string | undefined;
+  let lastFrame: string | undefined;
+  let sourceVideo: string | undefined;
+  const referenceImages: { url: string; role: string }[] = [];
+  const referenceVideos: { url: string; role?: string }[] = [];
+  const referenceAudios: { url: string; role?: string }[] = [];
+  for (const input of recipe.inputs) {
+    const version = db
+      .select({ dataRef: mediaAssetVersions.dataRef, mediaKind: mediaAssetVersions.mediaKind })
+      .from(mediaAssetVersions)
+      .where(eq(mediaAssetVersions.id, input.mediaVersionId))
+      .get();
+    if (!version) {
+      throw new CreationGenerationPermanentError(
+        "input_version_missing",
+        `generation input media version is gone: ${input.mediaVersionId}`,
+      );
+    }
+    const ref = materializeForProvider(version.dataRef);
+    switch (input.role) {
+      case "first_frame":
+        firstFrame = ref;
+        break;
+      case "last_frame":
+        lastFrame = ref;
+        break;
+      case "reference_image":
+        referenceImages.push({ url: ref, role: "reference_image" });
+        break;
+      case "reference_video":
+        referenceVideos.push({ url: ref });
+        break;
+      case "reference_audio":
+        referenceAudios.push({ url: ref });
+        break;
+      case "edit_target":
+        // Edit/extend: the video being edited is the source video (distinct
+        // from style/motion references); an image edit target rides the
+        // first-frame slot as the image condition.
+        if (version.mediaKind === "video") sourceVideo = ref;
+        else firstFrame = firstFrame ?? ref;
+        break;
+    }
+  }
+  if (recipe.mode === "regenerate" && sourceVideo) {
+    // Regenerate over a video source would silently drop the source at the
+    // wire layer (edit/extend modes own source_video) — fail loudly instead;
+    // the C-005/T028 recipe mapping decides the real wire mode.
+    throw new CreationGenerationPermanentError(
+      "regenerate_video_source_unwired",
+      "regenerate over a video source needs the C-005 edit/extend recipe mapping (T028)",
+    );
+  }
+  return {
+    modelName: wireModelName,
+    prompt: recipe.prompt.text,
+    // D-016: forward the negative prompt only when the model declares the
+    // capability — otherwise the user's input would be silently dropped.
+    ...(recipe.prompt.negative && supportsNegativePrompt
+      ? { negativePrompt: recipe.prompt.negative }
+      : {}),
+    ...(firstFrame ? { firstFrame } : {}),
+    ...(lastFrame ? { lastFrame } : {}),
+    ...(referenceImages.length > 0 ? { referenceImages } : {}),
+    ...(referenceVideos.length > 0 ? { referenceVideos } : {}),
+    ...(referenceAudios.length > 0 ? { referenceAudios } : {}),
+    ...(sourceVideo ? { sourceVideo } : {}),
+    mode: CREATION_WIRE_MODE[recipe.mode],
+    // Idempotency key: recovery can query the provider by attempt id instead
+    // of ever submitting the same paid job twice (D-025).
+    requestKey,
+    durationSec: output.durationSec,
+    resolution: output.resolution,
+    aspect: output.aspect,
+    generateAudio: output.audioIntent === "native",
+  };
+}
+
+/**
+ * Execute one frozen creation-home generation request (C-005 worker side).
+ * The task payload carries `{ requestId, attemptId }`; everything else —
+ * scope, owner, recipe, provider — is read from the frozen request/attempt
+ * rows. Billing is deliberately NOT wired here: `withCreditCharge` resolves
+ * the ledger owner from the projects table, which a private scope does not
+ * have — the billing assembly belongs to the generations API (C-005/T028).
+ * The attempt still carries its stable `billingReference` so that assembly
+ * and any reconciliation can settle without re-quoting.
+ */
+export async function runCreationGeneration(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+  options: CreationGenerationWorkerOptions = {},
+): Promise<void> {
+  const payload = task.payload as { requestId?: unknown; attemptId?: unknown } | undefined;
+  if (!payload || typeof payload.requestId !== "string" || typeof payload.attemptId !== "string") {
+    throw new CreationGenerationPermanentError(
+      "payload_invalid",
+      "creation_generation_payload_invalid: expected { requestId, attemptId }",
+    );
+  }
+  const request = db
+    .select()
+    .from(generationRequests)
+    .where(eq(generationRequests.id, payload.requestId))
+    .get();
+  if (!request) {
+    throw new CreationGenerationPermanentError(
+      "request_not_found",
+      `generation_request_not_found: ${payload.requestId}`,
+    );
+  }
+  const attempt = db
+    .select()
+    .from(generationAttempts)
+    .where(
+      and(
+        eq(generationAttempts.id, payload.attemptId),
+        eq(generationAttempts.requestId, request.id),
+      ),
+    )
+    .get();
+  if (!attempt) {
+    throw new CreationGenerationPermanentError(
+      "attempt_not_found",
+      `generation_attempt_not_found: ${payload.attemptId}`,
+    );
+  }
+  const scope = db
+    .select()
+    .from(creationScopes)
+    .where(eq(creationScopes.id, request.scopeId))
+    .get();
+  if (!scope) {
+    throw new CreationGenerationPermanentError(
+      "scope_not_found",
+      `creation_scope_not_found: ${request.scopeId}`,
+    );
+  }
+  // Owner of the produced media versions and of the credential tier: the
+  // private user, or the project owner resolved exactly like every other
+  // project dispatch — never a client-supplied id (D-022).
+  const ownerUserId =
+    scope.kind === "private"
+      ? scope.ownerUserId
+      : resolveOwnerIdForProject(db, scope.projectId ?? "");
+  if (!ownerUserId) {
+    throw new CreationGenerationPermanentError(
+      "owner_unresolvable",
+      `creation_owner_unresolvable: ${scope.id}`,
+    );
+  }
+  // Terminal attempts never re-enter the provider path: a retry is a NEW
+  // attempt row created by the generations API (D-025).
+  if (["succeeded", "failed", "cancelled"].includes(attempt.state)) {
+    throw new CreationGenerationPermanentError(
+      "attempt_terminal",
+      `generation attempt ${attempt.id} already ${attempt.state}`,
+    );
+  }
+
+  const outputs = db
+    .select({ ordinal: generationRequestOutputs.ordinal })
+    .from(generationRequestOutputs)
+    .where(
+      and(
+        eq(generationRequestOutputs.requestId, request.id),
+        eq(generationRequestOutputs.attemptId, attempt.id),
+      ),
+    )
+    .all();
+  const failAttempt = (errorCode: string, errorMessage: string) => {
+    for (const output of outputs) {
+      failGenerationOutput(db, {
+        requestId: request.id,
+        attemptId: attempt.id,
+        ordinal: output.ordinal,
+        reason: errorMessage,
+      });
+    }
+    transitionGenerationAttempt(db, attempt.id, {
+      state: "failed",
+      errorCode,
+      errorMessage,
+    });
+    settleGenerationRequestOutputs(db, request.id);
+  };
+
+  /** Download into the Data Root, then create the immutable version + output. */
+  const materializeOutput = async (
+    remoteUrl: string,
+    allowedOrigins: string[],
+    lateResult: boolean,
+    hasNativeAudio: boolean,
+  ): Promise<void> => {
+    const storedRef = await storeRemoteAsset(db, remoteUrl, "videos", signal, allowedOrigins);
+    const bytes = await readFile(materializeForProvider(storedRef));
+    const version = materializeMediaVersion(db, {
+      ownerUserId,
+      dataRef: storedRef,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      byteLength: bytes.byteLength,
+      mediaKind: "video",
+      mediaType: videoMediaTypeForRef(storedRef),
+    });
+    const complete = completeGenerationOutput(db, {
+      requestId: request.id,
+      attemptId: attempt.id,
+      ordinal: 0,
+      mediaVersionId: version.id,
+      hasNativeAudio,
+      lateResult,
+    });
+    if (!complete.ok) {
+      if (complete.kind === "output_terminal") {
+        // Idempotent delivery: a previous execution already materialized this
+        // output (crash between complete and settle). The result exists —
+        // finalize the attempt instead of failing a delivered output, and
+        // never append a duplicate candidate/late_result event.
+        return;
+      }
+      throw new CreationGenerationPermanentError(
+        "output_not_completable",
+        `generation output could not be completed: ${complete.kind}`,
+      );
+    }
+    if (lateResult) {
+      // D-025: a late arrival is its own event; the request state machine is
+      // never rewritten (cancelled stays cancelled, no re-settlement).
+      appendGenerationEvent(db, request.id, "late_result", {
+        attemptId: attempt.id,
+        outputId: complete.outputId,
+        ordinal: 0,
+        mediaVersionId: complete.mediaVersionId,
+      });
+    }
+  };
+
+  // Image modality: the image dispatch owner is still the project image
+  // pipeline (runImageGeneration + mediaCandidates), which cannot serve a
+  // private scope (projectId "") yet. Until T028 merges this worker with that
+  // owner, image requests fail fast through the SAME attempt/output/event
+  // machinery — never silently.
+  const recipe: GenerationRecipe = GenerationRecipeSchema.parse(request.recipe);
+  if (recipe.modality === "image") {
+    const message =
+      "image_dispatch_not_wired: creation-home image dispatch merges with the image worker owner in T028";
+    transitionGenerationAttempt(db, attempt.id, { state: "dispatching" });
+    failAttempt("image_dispatch_not_wired", message);
+    throw new CreationGenerationPermanentError("image_dispatch_not_wired", message);
+  }
+
+  const transport = CREATION_VIDEO_TRANSPORT_BY_PROVIDER[attempt.providerId];
+  const def = BUILTIN_PROVIDERS.find((candidate) => candidate.id === attempt.providerId);
+  if (!transport || !def) {
+    const message = `creation_generation_provider_unsupported: ${attempt.providerId} has no vendor video transport`;
+    failAttempt("provider_unsupported", message);
+    throw new CreationGenerationPermanentError("provider_unsupported", message);
+  }
+  const tiered = resolveProviderConfigForOwner(db, def.id, ownerUserId);
+  if (!tiered) {
+    const message = `creation_generation_provider_disabled: enable ${def.id} in Settings → Model Connections`;
+    failAttempt("provider_unavailable", message);
+    throw new CreationGenerationPermanentError("provider_unavailable", message);
+  }
+  const config = hydrateProviderConfig(tiered.config);
+  const modelDef = def.models.find(
+    (candidate): candidate is Extract<ModelDef, { kind: "video" }> =>
+      candidate.kind === "video" && candidate.modelName === attempt.wireSummary?.modelName,
+  );
+  const wireModelName =
+    typeof attempt.wireSummary?.modelName === "string"
+      ? attempt.wireSummary.modelName
+      : (modelDef?.modelName ?? def.id);
+  const allowedOrigins = [new URL(providerBaseUrl(def, config, modelDef)).origin];
+  const fetchImpl = options.fetchImpl ?? providerPolicyFetch;
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const pollIntervalMs = options.pollIntervalMs ?? CREATION_POLL_INTERVAL_MS;
+  const pollDeadline = Date.now() + (options.pollBudgetMs ?? CREATION_POLL_BUDGET_MS);
+
+  const pollOnce = async (remoteJobId: string): Promise<VendorPollResult> =>
+    pollVendorVideoJob(transport, def, config, remoteJobId, {
+      fetchImpl,
+      signal,
+      modelName: wireModelName,
+    });
+
+  /** Poll an already-accepted remote job until a terminal outcome lands. */
+  const pollPhase = async (remoteJobId: string): Promise<void> => {
+    for (;;) {
+      if (signal?.aborted) {
+        // Local cancellation: the remote job keeps running (it is not reaped
+        // here — recovery decides), but this attempt settles cancelled.
+        transitionGenerationAttempt(db, attempt.id, { state: "cancelled" });
+        throw new Error("cancelled");
+      }
+      let result: VendorPollResult;
+      try {
+        result = await pollOnce(remoteJobId);
+      } catch (error) {
+        // Transient poll errors keep retrying within the budget: the job is
+        // already submitted and paid — giving up early would strand it.
+        if (Date.now() >= pollDeadline) throw error;
+        await sleep(pollIntervalMs);
+        continue;
+      }
+      if (result.state === "running") {
+        if (Date.now() >= pollDeadline) {
+          // The attempt stays non-terminal ("polling") and its provider
+          // receipt stays resumable; only this execution gives up.
+          throw new Error(
+            `creation_poll_timeout: attempt ${attempt.id} remote job ${remoteJobId} still running`,
+          );
+        }
+        await sleep(pollIntervalMs);
+        continue;
+      }
+      if (result.state === "succeeded") {
+        if (!result.resultUrl) {
+          failAttempt("poll_missing_url", "provider reported success without a result URL");
+          throw new CreationGenerationPermanentError(
+            "poll_missing_url",
+            `remote job ${remoteJobId} succeeded without a result URL`,
+          );
+        }
+        await materializeOutput(
+          result.resultUrl,
+          allowedOrigins,
+          false,
+          result.hasNativeAudio ?? false,
+        );
+        transitionGenerationAttempt(db, attempt.id, { state: "succeeded" });
+        settleGenerationRequestOutputs(db, request.id);
+        return;
+      }
+      if (result.state === "cancelled") {
+        // Vendor-side cancellation. A completion can race past the cancel
+        // marker (upload already finished), so confirm once before finalizing
+        // — a late success is materialized as an unselected candidate with
+        // lateResult (D-025) and NEVER moves the request out of cancelled.
+        transitionGenerationAttempt(db, attempt.id, { state: "cancelled" });
+        await sleep(pollIntervalMs);
+        const confirm = await pollOnce(remoteJobId);
+        if (confirm.state === "succeeded" && confirm.resultUrl) {
+          await materializeOutput(
+            confirm.resultUrl,
+            allowedOrigins,
+            true,
+            confirm.hasNativeAudio ?? false,
+          );
+          return;
+        }
+        throw new CreationGenerationPermanentError(
+          "vendor_cancelled",
+          `remote job ${remoteJobId} was cancelled by the provider`,
+        );
+      }
+      // failed / expired
+      const reason = result.error ?? `provider reported ${result.state}`;
+      failAttempt(`provider_${result.state}`, reason);
+      throw new CreationGenerationPermanentError(
+        `provider_${result.state}`,
+        `remote job ${remoteJobId} failed: ${reason}`,
+      );
+    }
+  };
+
+  // A provider receipt means the job is ALREADY submitted (resumed task or
+  // recovered execution): resume polling, never dispatch again.
+  if (attempt.remoteJobId) {
+    transitionGenerationAttempt(db, attempt.id, { state: "polling" });
+    await pollPhase(attempt.remoteJobId);
+    return;
+  }
+  if (attempt.state !== "created") {
+    // dispatching/acceptance_unknown without a receipt: the vendor may have
+    // accepted the request. Automatic re-dispatch is forbidden (duplicate
+    // charge risk) — recovery is an explicit provider lookup (C-005/T028).
+    throw new CreationGenerationPermanentError(
+      "submission_outcome_unknown",
+      `generation attempt ${attempt.id} is ${attempt.state} without a provider receipt; recover via provider lookup before any retry`,
+    );
+  }
+
+  const params = compileCreationVideoParams(
+    db,
+    recipe,
+    wireModelName,
+    attempt.id,
+    modelDef?.supportsNegativePrompt ?? false,
+  );
+  transitionGenerationAttempt(db, attempt.id, { state: "dispatching" });
+
+  // Billing is intentionally NOT wrapped here: withCreditCharge resolves the
+  // ledger owner from the projects table, which a private scope does not
+  // have. The stable billingReference is still persisted on acceptance so the
+  // C-005 assembly can reserve/settle without re-quoting (see test note).
+  const billingReference = `creation:${request.id}:${attempt.id}`;
+  const outcome = await submitVendorVideoJob(transport, def, config, params, {
+    fetchImpl,
+    signal,
+  });
+  if (outcome.state === "accepted") {
+    transitionGenerationAttempt(db, attempt.id, {
+      state: "accepted",
+      remoteJobId: outcome.jobId,
+      billingReference,
+    });
+    if (shouldReleaseSchedulingSlotAfterProviderSubmission(def.id)) {
+      options.onProviderSubmitted?.(outcome.jobId);
+    }
+    transitionGenerationAttempt(db, attempt.id, { state: "polling" });
+    await pollPhase(outcome.jobId);
+    return;
+  }
+  if (outcome.state === "submission_unknown") {
+    // The vendor may have accepted: record the unknown boundary and stop.
+    // Never re-submit from here — recovery queries the provider first.
+    transitionGenerationAttempt(db, attempt.id, { state: "acceptance_unknown" });
+    throw new CreationGenerationPermanentError(
+      "vendor_submission_unknown",
+      `video submission outcome is unknown (attempt ${attempt.id}); recover with provider lookup before retrying`,
+    );
+  }
+  failAttempt(outcome.code, outcome.message);
+  throw new CreationGenerationPermanentError(
+    outcome.code,
+    `provider rejected the submission: ${outcome.message}`,
+  );
 }
 
 async function runVideoLipsync(
