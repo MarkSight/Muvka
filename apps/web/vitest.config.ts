@@ -41,6 +41,7 @@ export default defineConfig({
   },
   test: {
     testTimeout: 30_000,
+    environment: "jsdom",
     // Real-browser tests are owned by Playwright; importing them into Vitest
     // would execute the wrong runner and turn browser coverage into a false red.
     exclude: [...configDefaults.exclude, "**/*.e2e.test.tsx", "**/dist/**", "**/node_modules/**"],
