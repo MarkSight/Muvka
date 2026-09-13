@@ -26,7 +26,7 @@ describe("StoryboardRowInputSchema", () => {
     expect(row.trackId).toBeNull();
     expect(row.subtitle).toBe("");
     expect(row.soundEffects).toEqual([]);
-    expect(row.associateAssetsIds).toEqual([]);
+    expect(row.associatedAssetsIds).toEqual([]);
   });
 
   it("rejects a non-enum shotSize so the model gets a recoverable error", () => {
@@ -51,6 +51,30 @@ describe("StoryboardRowInputSchema", () => {
   });
 });
 
+describe("StoryboardRowInputSchema backward compat", () => {
+  it("accepts the deprecated associateAssetsIds field name and normalises to associatedAssetsIds", () => {
+    const row = StoryboardRowInputSchema.parse({
+      sceneNo: 1,
+      order: 0,
+      visualPrompt: "test",
+      associateAssetsIds: ["old_a1", "old_a2"],
+    });
+    expect(row.associatedAssetsIds).toEqual(["old_a1", "old_a2"]);
+    expect((row as Record<string, unknown>).associateAssetsIds).toBeUndefined();
+  });
+
+  it("prefers associatedAssetsIds when both old and new field names are present", () => {
+    const row = StoryboardRowInputSchema.parse({
+      sceneNo: 1,
+      order: 0,
+      visualPrompt: "test",
+      associateAssetsIds: ["old"],
+      associatedAssetsIds: ["new"],
+    });
+    expect(row.associatedAssetsIds).toEqual(["new"]);
+  });
+});
+
 describe("storyboardRowInputToWriteRow", () => {
   it("routes enum fields through videoDesc so normalize keeps them lossless", () => {
     const input = StoryboardRowInputSchema.parse({
@@ -65,7 +89,7 @@ describe("storyboardRowInputToWriteRow", () => {
       characterAction: "嘴角上扬",
       soundEffects: ["空旷回声"],
       emotion: "冷傲",
-      associateAssetsIds: ["a1", "a2"],
+      associatedAssetsIds: ["a1", "a2"],
     });
     const writeRow = storyboardRowInputToWriteRow(input);
     const normalized = normalizeStoryboardInput(writeRow, 0);

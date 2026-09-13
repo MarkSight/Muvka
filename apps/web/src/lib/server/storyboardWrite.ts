@@ -85,6 +85,7 @@ export function rowCarriesAssetRefs(row: Record<string, unknown>): boolean {
     row.assetIds !== undefined ||
     row.relatedAssetIds !== undefined ||
     row.associateAssetsIds !== undefined ||
+    row.associatedAssetsIds !== undefined ||
     row.assets !== undefined
   ) {
     return true;
@@ -356,7 +357,7 @@ export interface StoryboardEditPatch {
   soundEffects?: string[];
   dialogue?: VideoDesc["dialogue"];
   /** when present, the row's ordered asset links are rewritten to these ids */
-  associateAssetsIds?: string[];
+  associatedAssetsIds?: string[];
   /** raw input, validated against StoryboardBlockingSchema below (D-004 fail-closed) */
   blocking?: unknown;
 }
@@ -414,10 +415,10 @@ export function applyStoryboardEdit(
   }
 
   let relatedAssetIds = current.relatedAssetIds;
-  if (patch.associateAssetsIds !== undefined) {
+  if (patch.associatedAssetsIds !== undefined) {
     const catalog = assetMentionCatalog(db, projectId);
     const resolved = resolveStoryboardAssetRefs(
-      { associateAssetsIds: patch.associateAssetsIds },
+      { associatedAssetsIds: patch.associatedAssetsIds },
       catalog,
     );
     const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));

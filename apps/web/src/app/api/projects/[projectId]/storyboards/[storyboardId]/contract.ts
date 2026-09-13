@@ -44,7 +44,9 @@ export const PatchBody = z.object({
       }),
     )
     .optional(),
+  /** @deprecated use associatedAssetsIds */
   associateAssetsIds: z.array(z.string()).optional(),
+  associatedAssetsIds: z.array(z.string()).optional(),
   /** validated against StoryboardBlockingSchema in applyStoryboardEdit (D-004 fail-closed) */
   blocking: z.unknown().optional(),
 });

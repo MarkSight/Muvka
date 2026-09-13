@@ -3,6 +3,7 @@ import {
   StoryboardRowInputSchema,
   TaskType,
   assertTaskCreatable,
+  stableStringify,
   storyboardRowInputToWriteRow,
 } from "@markartland/shared";
 import { z } from "zod";
@@ -357,16 +358,6 @@ function isToolVisible(name: string, policy: ToolVisibilityPolicy | undefined): 
 function isRuntimeAbort(err: unknown): boolean {
   if (err instanceof DOMException && err.name === "AbortError") return true;
   return err instanceof Error && /abort|timed out/i.test(`${err.name} ${err.message}`);
-}
-
-function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
-  const record = value as Record<string, unknown>;
-  return `{${Object.keys(record)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
-    .join(",")}}`;
 }
 
 /** The state kinds readable/writable through project-state tools. */

@@ -1,3 +1,4 @@
+import { stableStringify } from "@markartland/shared";
 import { REQUIRED_TOOL_NUDGE } from "./continuation.js";
 import { LlmExecutionError } from "./llmExecution.js";
 import type { ToolRegistry } from "./toolRegistry.js";
@@ -156,14 +157,4 @@ export async function runToolLoop(
 
 function normalizeToolResult(result: unknown): unknown {
   return result === undefined ? null : result;
-}
-
-function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
-  const record = value as Record<string, unknown>;
-  return `{${Object.keys(record)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
-    .join(",")}}`;
 }

@@ -484,25 +484,33 @@ export function upsertStoryBible(
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   if (!ownedNovel(db, projectId, input.novelId))
     return domainFailure("invalid_relation", "Novel does not belong to project");
-  const current = db.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
-  const row = {
-    id: current?.id ?? input.id ?? newId("bib"),
-    projectId,
-    novelId: input.novelId,
-    structured: input.structured ?? current?.structured ?? {},
-    content: input.content ?? current?.content ?? "",
-    state: input.state ?? current?.state ?? "idle",
-    errorReason: input.errorReason ?? current?.errorReason ?? null,
-    version: (current?.version ?? -1) + 1,
-    updatedAt: input.updatedAt ?? now(),
-  };
-  if (current)
-    db.update(storyBible)
-      .set(row)
-      .where(and(eq(storyBible.projectId, projectId), eq(storyBible.id, current.id)))
-      .run();
-  else db.insert(storyBible).values(row).run();
-  return domainSuccess(row, [projectChange("story_bible", { projectId })]);
+  return db.transaction((tx) => {
+    const current = tx.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
+    const row = {
+      id: current?.id ?? input.id ?? newId("bib"),
+      projectId,
+      novelId: input.novelId,
+      structured: input.structured ?? current?.structured ?? {},
+      content: input.content ?? current?.content ?? "",
+      state: input.state ?? current?.state ?? "idle",
+      errorReason: input.errorReason ?? current?.errorReason ?? null,
+      version: (current?.version ?? -1) + 1,
+      updatedAt: input.updatedAt ?? now(),
+    };
+    if (current)
+      tx.update(storyBible)
+        .set(row)
+        .where(
+          and(
+            eq(storyBible.projectId, projectId),
+            eq(storyBible.id, current.id),
+            eq(storyBible.version, current.version),
+          ),
+        )
+        .run();
+    else tx.insert(storyBible).values(row).run();
+    return domainSuccess(row, [projectChange("story_bible", { projectId })]);
+  });
 }
 
 export function upsertNovelMemory(
@@ -514,25 +522,36 @@ export function upsertNovelMemory(
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   if (!ownedNovel(db, projectId, input.novelId))
     return domainFailure("invalid_relation", "Novel does not belong to project");
-  const current = db
-    .select()
-    .from(novelMemory)
-    .where(and(eq(novelMemory.projectId, projectId), eq(novelMemory.novelId, input.novelId)))
-    .get();
-  const row = {
-    id: current?.id ?? input.id ?? newId("nmem"),
-    projectId,
-    novelId: input.novelId,
-    rollingSynopsis: input.rollingSynopsis ?? current?.rollingSynopsis ?? "",
-    keyFacts: input.keyFacts ?? current?.keyFacts ?? {},
-    lastChapterIndex: input.lastChapterIndex ?? current?.lastChapterIndex ?? -1,
-    tail: input.tail ?? current?.tail ?? "",
-    version: (current?.version ?? -1) + 1,
-    updatedAt: input.updatedAt ?? now(),
-  };
-  if (current) db.update(novelMemory).set(row).where(eq(novelMemory.id, current.id)).run();
-  else db.insert(novelMemory).values(row).run();
-  return domainSuccess(row, [projectChange("novel_memory", { projectId })]);
+  return db.transaction((tx) => {
+    const current = tx
+      .select()
+      .from(novelMemory)
+      .where(and(eq(novelMemory.projectId, projectId), eq(novelMemory.novelId, input.novelId)))
+      .get();
+    const row = {
+      id: current?.id ?? input.id ?? newId("nmem"),
+      projectId,
+      novelId: input.novelId,
+      rollingSynopsis: input.rollingSynopsis ?? current?.rollingSynopsis ?? "",
+      keyFacts: input.keyFacts ?? current?.keyFacts ?? {},
+      lastChapterIndex: input.lastChapterIndex ?? current?.lastChapterIndex ?? -1,
+      tail: input.tail ?? current?.tail ?? "",
+      version: (current?.version ?? -1) + 1,
+      updatedAt: input.updatedAt ?? now(),
+    };
+    if (current)
+      tx.update(novelMemory)
+        .set(row)
+        .where(
+          and(
+            eq(novelMemory.id, current.id),
+            eq(novelMemory.version, current.version),
+          ),
+        )
+        .run();
+    else tx.insert(novelMemory).values(row).run();
+    return domainSuccess(row, [projectChange("novel_memory", { projectId })]);
+  });
 }
 
 export function replaceCharacterBios(

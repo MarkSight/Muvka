@@ -45,6 +45,6 @@ describe("providerBaseUrl", () => {
     const def = specializeDefForModel(comfyDef, modelName);
     const model = def.models.find((m) => m.modelName === modelName);
     const cfg = config({ inputValues: {} });
-    expect(providerBaseUrl(def, cfg, model)).toBe("http://127.0.0.1:8191");
+    expect(providerBaseUrl(def, cfg, model)).toBe("http://192.0.2.10:8191");
   });
 });

@@ -15,8 +15,18 @@ export async function PATCH(req: Request, ctx: Params) {
   const parsed = PatchBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
 
+  // Normalise the deprecated old field name to the canonical one
+  // so applyStoryboardEdit only needs to handle associatedAssetsIds.
+  const patch = {
+    ...parsed.data,
+    ...("associateAssetsIds" in parsed.data &&
+    !("associatedAssetsIds" in parsed.data)
+      ? { associatedAssetsIds: parsed.data.associateAssetsIds }
+      : {}),
+  };
+
   const { db } = serverContext();
-  const result = applyStoryboardEdit(db, projectId, storyboardId, parsed.data);
+  const result = applyStoryboardEdit(db, projectId, storyboardId, patch);
   if ("error" in result) {
     const notFound = result.error === "Storyboard not found";
     return NextResponse.json(

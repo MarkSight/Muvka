@@ -4,6 +4,7 @@ import { AdminPreview } from "@/components/AdminPreview";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
+import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import {
   type ScenarioSummaryDto,
   scenarioDisplayDescription,
@@ -237,6 +238,10 @@ function ProjectsPage() {
       setLocaleSet(getProjectCreateDefaults(DEFAULT_SCENARIO_ID).localeSet);
       router.push(`/p/${data.project.id}/${entryStageFor(data.project.projectType)}`);
     },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to create project";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-create" });
+    },
   });
 
   const trashProject = useMutation({
@@ -248,6 +253,10 @@ function ProjectsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       closeDeleteDialog();
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to trash project";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-trash" });
     },
   });
 
@@ -264,6 +273,10 @@ function ProjectsPage() {
       setDeletePreview(null);
       setSelectedMediaKinds([]);
     },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to purge project";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-purge" });
+    },
   });
 
   const restoreProject = useMutation({
@@ -272,6 +285,10 @@ function ProjectsPage() {
         method: "POST",
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to restore project";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-restore" });
+    },
   });
 
   async function logout() {

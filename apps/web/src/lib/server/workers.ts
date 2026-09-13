@@ -753,9 +753,11 @@ async function runDeliveryTimelineComposite(
       selectedAt: null,
       createdAt: now(),
     };
-    db.insert(mediaCandidates).values(candidate).run();
-    const result = completeDeliveryTimeline(db, context, payload.timelineId, task.id, candidate.id);
-    if (!result.ok) throw new DeliveryTimelineWorkerError("timeline_complete_failed");
+    db.transaction((tx) => {
+      tx.insert(mediaCandidates).values(candidate).run();
+      const result = completeDeliveryTimeline(tx, context, payload.timelineId, task.id, candidate.id);
+      if (!result.ok) throw new DeliveryTimelineWorkerError("timeline_complete_failed");
+    });
   } catch (error) {
     if (signal.aborted || deliveryTimelineFailureCode(error) === "timeline_cancelled") {
       const cancelled = cancelDeliveryTimeline(db, context, payload.timelineId);
@@ -805,18 +807,21 @@ async function runVideoComposite(
       )
       .run();
   } else if (task.relatedObject?.kind === "video_track") {
-    db.insert(mediaCandidates)
-      .values({
-        id: newId("cmp"),
-        projectId: task.projectId,
-        targetKind: "video_track",
-        targetId: task.relatedObject.id,
-        mediaKind: "video_composite",
-        filePath: payload.outputPath,
-        state: "succeeded",
-        createdAt: now(),
-      })
-      .run();
+    const relatedObject = task.relatedObject;
+    db.transaction((tx) => {
+      tx.insert(mediaCandidates)
+        .values({
+          id: newId("cmp"),
+          projectId: task.projectId,
+          targetKind: "video_track",
+          targetId: relatedObject.id,
+          mediaKind: "video_composite",
+          filePath: payload.outputPath,
+          state: "succeeded",
+          createdAt: now(),
+        })
+        .run();
+    });
   }
 }
 

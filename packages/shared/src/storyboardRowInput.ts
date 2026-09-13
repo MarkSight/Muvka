@@ -14,8 +14,12 @@ import { CameraMovement, ShotSize } from "./enums.js";
  * `videoDesc` sub-structure is assembled server-side from these flat fields via
  * {@link storyboardRowInputToWriteRow}; the row then flows through the same
  * normalize + asset-resolve + upsert pipeline as the legacy capture path.
+ *
+ * Backward-compatible field: accepts the old misspelling `associateAssetsIds`
+ * and normalises it to `associatedAssetsIds` (the canonical name). Both are
+ * accepted at parse time; the output always uses `associatedAssetsIds`.
  */
-export const StoryboardRowInputSchema = z
+const StoryboardRowInputSchemaBase = z
   .object({
     /** scene number this shot belongs to */
     sceneNo: z.number().int().nonnegative(),
@@ -61,7 +65,7 @@ export const StoryboardRowInputSchema = z
       )
       .optional(),
     /** ids of assets referenced in this shot (assets or derived assets) */
-    associateAssetsIds: z.array(z.string()).default([]),
+    associatedAssetsIds: z.array(z.string()).default([]),
   })
   .superRefine((row, ctx) => {
     const hasShotContent = [
@@ -79,7 +83,28 @@ export const StoryboardRowInputSchema = z
       });
     }
   });
-export type StoryboardRowInput = z.infer<typeof StoryboardRowInputSchema>;
+
+/**
+ * Pre-process step that normalises the old misspelled field name
+ * `associateAssetsIds` to the canonical `associatedAssetsIds` so the base
+ * schema only needs to know about the canonical name.
+ */
+export const StoryboardRowInputSchema = z.preprocess(
+  (input) => {
+    if (typeof input === "object" && input !== null) {
+      const data = { ...(input as Record<string, unknown>) };
+      if ("associateAssetsIds" in data && !("associatedAssetsIds" in data)) {
+        data.associatedAssetsIds = data.associateAssetsIds;
+        delete data.associateAssetsIds;
+      }
+      return data;
+    }
+    return input;
+  },
+  StoryboardRowInputSchemaBase,
+);
+
+export type StoryboardRowInput = z.infer<typeof StoryboardRowInputSchemaBase>;
 
 /**
  * Convert a validated structured row into the loose shape the storyboards write
@@ -98,7 +123,7 @@ export function storyboardRowInputToWriteRow(row: StoryboardRowInput): Record<st
     subtitle: row.subtitle,
     scene: row.scene,
     characterAction: row.characterAction,
-    associateAssetsIds: row.associateAssetsIds,
+    associatedAssetsIds: row.associatedAssetsIds,
     videoDesc: {
       ...(row.videoDescription ? { visual: row.videoDescription } : {}),
       ...(row.shotSize ? { shotSize: row.shotSize } : {}),

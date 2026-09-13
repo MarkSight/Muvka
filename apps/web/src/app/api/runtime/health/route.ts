@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 
 /**
@@ -8,7 +9,15 @@ import { NextResponse } from "next/server";
 export function GET(request: Request) {
   const expectedToken = process.env.MARKARTLAND_RUNTIME_TOKEN;
   const actualToken = request.headers.get("x-markartland-runtime-token");
-  if (!expectedToken || actualToken !== expectedToken) {
+  if (!expectedToken) {
+    return NextResponse.json({ error: "runtime_identity_required" }, { status: 403 });
+  }
+  const actual = Buffer.from(actualToken ?? "");
+  const expected = Buffer.from(expectedToken);
+  if (
+    actual.length !== expected.length ||
+    !timingSafeEqual(actual, expected)
+  ) {
     return NextResponse.json({ error: "runtime_identity_required" }, { status: 403 });
   }
   return NextResponse.json({

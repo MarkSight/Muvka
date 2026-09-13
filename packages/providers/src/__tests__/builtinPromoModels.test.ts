@@ -120,7 +120,7 @@ describe("promo video provider declarations", () => {
       supportsAudio: true,
       durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
       resolutions: ["768P", "2K"],
-      endpoints: { baseUrl: "http://127.0.0.1:8191" },
+      endpoints: { baseUrl: "http://192.0.2.10:8191" },
     });
   });
 });

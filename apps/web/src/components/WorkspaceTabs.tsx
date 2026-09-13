@@ -6,6 +6,7 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { useI18n } from "@/lib/i18n/provider";
+import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 
@@ -60,6 +61,10 @@ export function WorkspaceTabs({
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workspace", projectId, active] });
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to save workspace";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "workspace-save" });
     },
   });
 

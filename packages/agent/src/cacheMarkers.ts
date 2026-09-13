@@ -29,8 +29,5 @@ export function applyCacheMarkers(messages: AgentMessage[]): AgentMessage[] {
   return out;
 }
 
-/**
- * Marker A is applied at payload-build time: the serialized tool list's last
- * entry gets a cache marker, covering system + tools as one stable prefix.
- */
-export const TOOLS_CACHE_MARKER = true;
+// Marker A is applied at payload-build time: the serialized tool list's last
+// entry gets a cache marker, covering system + tools as one stable prefix.

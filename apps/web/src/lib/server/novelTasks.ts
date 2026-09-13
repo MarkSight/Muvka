@@ -125,26 +125,28 @@ export function enqueueChapterWritingResult(
 }
 
 function markStoryBibleQueued(db: MarkArtLandDb, projectId: string, novelId: string): void {
-  const existing = db.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
-  if (existing) {
-    db.update(storyBible)
-      .set({ state: "queued", version: existing.version + 1, updatedAt: now() })
-      .where(and(eq(storyBible.projectId, projectId), eq(storyBible.id, existing.id)))
-      .run();
-    return;
-  }
+  db.transaction((tx) => {
+    const existing = tx.select().from(storyBible).where(eq(storyBible.projectId, projectId)).get();
+    if (existing) {
+      tx.update(storyBible)
+        .set({ state: "queued", version: existing.version + 1, updatedAt: now() })
+        .where(and(eq(storyBible.projectId, projectId), eq(storyBible.id, existing.id)))
+        .run();
+      return;
+    }
 
-  db.insert(storyBible)
-    .values({
-      id: newId("bible"),
-      projectId,
-      novelId,
-      structured: {},
-      content: "",
-      state: "queued",
-      errorReason: null,
-      version: 0,
-      updatedAt: now(),
-    })
-    .run();
+    tx.insert(storyBible)
+      .values({
+        id: newId("bible"),
+        projectId,
+        novelId,
+        structured: {},
+        content: "",
+        state: "queued",
+        errorReason: null,
+        version: 0,
+        updatedAt: now(),
+      })
+      .run();
+  });
 }

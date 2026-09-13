@@ -186,7 +186,7 @@ describe("applyStoryboardEdit (single in-place edit)", () => {
     expect(episodeRowCount(db)).toBe(2);
   });
 
-  it("rewrites ordered asset links when associateAssetsIds is provided", () => {
+  it("rewrites ordered asset links when associatedAssetsIds is provided", () => {
     const db = makeDb();
     db.insert(assets)
       .values({
@@ -206,7 +206,7 @@ describe("applyStoryboardEdit (single in-place edit)", () => {
       .get();
     if (!target) throw new Error("seed row missing");
 
-    const result = applyStoryboardEdit(db, "prj_1", target.id, { associateAssetsIds: ["ast_1"] });
+    const result = applyStoryboardEdit(db, "prj_1", target.id, { associatedAssetsIds: ["ast_1"] });
     expect("error" in result).toBe(false);
     const links = db
       .select()

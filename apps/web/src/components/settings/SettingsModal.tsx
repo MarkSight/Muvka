@@ -4,6 +4,7 @@ import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
 import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
+import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import {
   DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE,
   PROMO_EXPORT_FILENAME_TEMPLATE_STORAGE_KEY,
@@ -240,6 +241,10 @@ function ProjectSection({ projectId }: { projectId: string }) {
         );
       }
       return queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to save project settings";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-project-save" });
     },
   });
 
@@ -505,6 +510,11 @@ function ConnectionsPanel({
     onSuccess: (result, providerId) => {
       setTestResult((prev) => ({ ...prev, [providerId]: result.status.state }));
       invalidateConnectionViews();
+    },
+    onError: (error, providerId) => {
+      setTestResult((prev) => ({ ...prev, [providerId]: "disconnected" }));
+      const message = error instanceof Error ? error.message : "Connection test failed";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: `settings-test-${providerId}` });
     },
   });
 
@@ -802,11 +812,19 @@ function ComfyFilesManager() {
     mutationFn: (body: { name: string; json: string }) =>
       api("/api/comfy-files", { method: "POST", json: { kind: "image", ...body } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to import workflow";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-comfy-add" });
+    },
   });
 
   const remove = useMutation({
     mutationFn: (id: string) => api(`/api/comfy-files/${id}`, { method: "DELETE" }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to remove workflow";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-comfy-remove" });
+    },
   });
 
   /** Register one workflow, validating JSON client-side so failures are visible. */
@@ -964,6 +982,10 @@ function ServicesSection() {
   const save = useMutation({
     mutationFn: (body: Binding) => api("/api/settings/bindings", { method: "PUT", json: body }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["bindings"] }),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to save binding";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-binding-save" });
+    },
   });
 
   // The sub-agent model is the ONLY other model knob; it lives here too so all
@@ -977,6 +999,10 @@ function ServicesSection() {
     mutationFn: (subagentModel: string | null) =>
       api("/api/settings/agent", { method: "PUT", json: { subagentModel } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["agent-settings"] }),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to save sub-agent model";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-subagent-save" });
+    },
   });
 
   const kinds = [
@@ -1081,6 +1107,10 @@ function StorageSection() {
     mutationFn: (value: string) =>
       api("/api/settings/storage", { method: "PUT", json: { root: value } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["storage"] }),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to save storage root";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-storage-root" });
+    },
   });
 
   const clear = useMutation({
@@ -1090,6 +1120,10 @@ function StorageSection() {
       setConfirm(null);
       queryClient.invalidateQueries({ queryKey: ["storage"] });
       queryClient.invalidateQueries({ queryKey: ["assets"] });
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to clear storage";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "settings-storage-clear" });
     },
   });
 

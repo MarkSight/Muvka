@@ -56,6 +56,7 @@ export function resolveStoryboardAssetRefs(
     row.assetIds,
     row.relatedAssetIds,
     row.associateAssetsIds,
+    row.associatedAssetsIds,
     row.assets,
   ]) {
     const resolved = resolveRefList(value, catalog);

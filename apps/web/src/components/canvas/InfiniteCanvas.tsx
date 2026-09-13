@@ -23,6 +23,7 @@ import {
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
+import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import type { TrackAspectSource } from "@/lib/server/trackAspect";
 import { useChat } from "@ai-sdk/react";
 import { isActiveGenerationState } from "@markartland/shared/enums";
@@ -1700,6 +1701,10 @@ export function InfiniteCanvas({
         json: { ...input, scriptEpisodeId: episodeId },
       }),
     onSuccess: invalidate,
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to create asset";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "canvas-create-asset" });
+    },
   });
 
   const createStoryboard = useMutation({
@@ -1709,6 +1714,10 @@ export function InfiniteCanvas({
         json: { scriptEpisodeId: episodeId },
       }),
     onSuccess: invalidate,
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to create storyboard";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "canvas-create-storyboard" });
+    },
   });
 
   const createConnectedNode = useMutation({
@@ -1794,6 +1803,10 @@ export function InfiniteCanvas({
     onSuccess: () => {
       setSelected(new Set());
       invalidate();
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : "Failed to delete nodes";
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "canvas-delete-nodes" });
     },
   });
 

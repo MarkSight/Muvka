@@ -77,40 +77,42 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
  * the application bootstraps the explicitly designated administrator.
  */
 export function ensureSecuritySchema(db: MarkArtLandDb): void {
-  const columns = db.$client.prepare("PRAGMA table_info(users)").all() as { name: string }[];
-  if (!columns.some((column) => column.name === "role")) {
-    db.$client.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
-  }
-  db.$client.exec(`
-    CREATE TABLE IF NOT EXISTS auth_sessions (
-      id TEXT PRIMARY KEY NOT NULL,
-      token_hash TEXT NOT NULL UNIQUE,
-      user_id TEXT NOT NULL REFERENCES users(id),
-      created_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL,
-      revoked_at INTEGER NOT NULL DEFAULT 0,
-      last_seen_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);
-    CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
+  db.$client.transaction(() => {
+    const columns = db.$client.prepare("PRAGMA table_info(users)").all() as { name: string }[];
+    if (!columns.some((column) => column.name === "role")) {
+      db.$client.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
+    }
+    db.$client.exec(`
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        id TEXT PRIMARY KEY NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        revoked_at INTEGER NOT NULL DEFAULT 0,
+        last_seen_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);
+      CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
 
-    CREATE TABLE IF NOT EXISTS login_attempts (
-      key TEXT PRIMARY KEY NOT NULL,
-      count INTEGER NOT NULL DEFAULT 1,
-      window_started_at INTEGER NOT NULL
-    );
+      CREATE TABLE IF NOT EXISTS login_attempts (
+        key TEXT PRIMARY KEY NOT NULL,
+        count INTEGER NOT NULL DEFAULT 1,
+        window_started_at INTEGER NOT NULL
+      );
 
-    CREATE TABLE IF NOT EXISTS auth_audit (
-      id TEXT PRIMARY KEY NOT NULL,
-      ts INTEGER NOT NULL,
-      event TEXT NOT NULL,
-      username TEXT,
-      user_id TEXT,
-      ip TEXT,
-      detail TEXT
-    );
-    CREATE INDEX IF NOT EXISTS auth_audit_ts_idx ON auth_audit(ts);
-  `);
+      CREATE TABLE IF NOT EXISTS auth_audit (
+        id TEXT PRIMARY KEY NOT NULL,
+        ts INTEGER NOT NULL,
+        event TEXT NOT NULL,
+        username TEXT,
+        user_id TEXT,
+        ip TEXT,
+        detail TEXT
+      );
+      CREATE INDEX IF NOT EXISTS auth_audit_ts_idx ON auth_audit(ts);
+    `);
+  })();
 }
 
 /**
@@ -132,9 +134,11 @@ export function ensureChapterEventSourceAnchorSchema(db: MarkArtLandDb): void {
     ["confirmed_at", "ALTER TABLE chapter_events ADD COLUMN confirmed_at INTEGER"],
   ] as const;
 
-  for (const [column, statement] of columns) {
-    if (!columnExists(db, "chapter_events", column)) db.$client.exec(statement);
-  }
+  db.$client.transaction(() => {
+    for (const [column, statement] of columns) {
+      if (!columnExists(db, "chapter_events", column)) db.$client.exec(statement);
+    }
+  })();
 }
 
 /**
