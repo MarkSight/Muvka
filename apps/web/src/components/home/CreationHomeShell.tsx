@@ -63,7 +63,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { AtSign, PanelLeft, PanelRight, Settings, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { AssetPicker } from "./AssetPicker";
 import { CreationAssetInspector } from "./CreationAssetInspector";
 import { CreationScopeShelf } from "./CreationScopeShelf";
@@ -129,6 +129,8 @@ export function CreationHomeShell({
   children,
   inspector,
   initialTier,
+  initialActiveThreadId,
+  onThreadSelect,
 }: {
   /** Central workspace slot (CreationWorkspace owner, T-E06-F02-032). */
   children?: ReactNode;
@@ -136,6 +138,19 @@ export function CreationHomeShell({
   inspector?: ReactNode;
   /** Tier rendered before the viewport is measured (SSR / static tests). */
   initialTier?: ViewportTier;
+  /**
+   * Active thread id (SSR / static tests). Follows the same pattern as
+   * `initialTier`: when provided it seeds the internal state so the first
+   * render reflects the correct workspace view without requiring a click /
+   * restore effect. The component remains the single state owner after mount.
+   */
+  initialActiveThreadId?: string | null;
+  /**
+   * Callback fired when a thread is selected via the rail or after a
+   * successful submission. The shell always updates its internal state
+   * regardless of whether this callback is provided.
+   */
+  onThreadSelect?: (threadId: string) => void;
 }) {
   const { t } = useI18n();
   const router = useRouter();
@@ -145,7 +160,9 @@ export function CreationHomeShell({
   const [searchQuery, setSearchQuery] = useState("");
   const [drawers, setDrawers] = useState<DrawerState>({ historyOpen: false, assetsOpen: false });
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(
+    initialActiveThreadId !== undefined ? initialActiveThreadId : null,
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   // --- Central workspace draft state (T-E06-F02-032 / T-E06-F03-033) -------
@@ -204,22 +221,28 @@ export function CreationHomeShell({
     [threadItems, searchQuery],
   );
 
-  // --- Refresh restore (D-002/D-005, 20260912 浏览器实测修复) ---------------
-  // The last opened thread id is persisted per user; on boot the stored id is
-  // re-opened exactly once the session list has loaded and still shows it.
-  // The server list is the restore truth — only the thread id comes from
-  // storage, request content is always re-fetched from the API.
-  const restoreAttemptedRef = useRef(false);
-  useEffect(() => {
-    if (restoreAttemptedRef.current) return;
-    if (!meUserId || threadsQuery.isPending) return; // 列表尚未可见，不猜。
-    restoreAttemptedRef.current = true;
-    if (activeThreadId) return; // 已经在某个会话里（如刚提交），不打断。
-    if (typeof window === "undefined") return;
-    const stored = readLastOpenedThreadId(window.localStorage, meUserId);
-    const restorable = restorableThreadId(stored, threadItems);
-    if (restorable) setActiveThreadId(restorable);
-  }, [meUserId, threadsQuery.isPending, threadItems, activeThreadId]);
+// --- Refresh restore (D-002/D-005, 20260912 浏览器实测修复) ---------------
+	  // The last opened thread id is persisted per user; on boot the stored id is
+	  // restored once the session list has loaded and still shows it.
+	  // The server list is the restore truth — only the thread id comes from
+	  // storage, request content is always re-fetched from the API.
+	  //
+	  // Note: this effect does NOT use a one-shot `restoreAttemptedRef` guard.
+	  // The earlier guard (`restoreAttemptedRef.current = true` before the
+	  // restore succeeded) caused a permanent skip when threadItems hadn't
+	  // loaded the target thread yet — e.g. on SSR hydration where the first
+	  // data set doesn't include the thread, or when the thread is on a later
+	  // cursor page.  Without the ref, the effect retries naturally on every
+	  // dependency change until restore succeeds (the `if (activeThreadId)`
+	  // guard below prevents overwriting a session once it is restored).
+	  useEffect(() => {
+	    if (!meUserId || threadsQuery.isPending) return; // 列表尚未可见，不猜。
+	    if (activeThreadId) return; // 已经在某个会话里（如刚提交），不打断。
+	    if (typeof window === "undefined") return;
+	    const stored = readLastOpenedThreadId(window.localStorage, meUserId);
+	    const restorable = restorableThreadId(stored, threadItems);
+	    if (restorable) setActiveThreadId(restorable);
+	  }, [meUserId, threadsQuery.isPending, threadItems, activeThreadId]);
 
   useEffect(() => {
     if (!meUserId || !activeThreadId || typeof window === "undefined") return;
@@ -349,13 +372,29 @@ export function CreationHomeShell({
    * "open an existing session" and "land on the timeline after submit" can
    * never drift apart (D-005). Opening a session also retracts the history
    * drawer (tablet/mobile tap-select).
+   *
+   * Root cause / wiring chain (20260912):
+   * 1. CreationSessionRail renders items; clicking a session calls
+   *    props.onSelectThread(item.id)
+   * 2. Shell passes onSelectThread={openThread} to the rail
+   * 3. openThread(threadId) calls setActiveThreadId(threadId) and closes
+   *    any open drawer
+   * 4. The workspace component (CreationWorkspace) receives the new
+   *    activeThreadId via props and calls resolveWorkspaceView("ready",
+   *    activeThreadId) which returns "timeline" when activeThreadId is
+   *    truthy, causing the timeline view (not the hero) to render.
+   *
+   * The onThreadSelect callback lets parent components observe the
+   * thread-selection event without intercepting it; internal state is
+   * always updated regardless.
    */
   const openThread = useCallback((threadId: string) => {
     setActiveThreadId(threadId);
+    onThreadSelect?.(threadId);
     setDrawers((current) =>
       current.historyOpen ? resolveExclusiveDrawer(current, "history", false) : current,
     );
-  }, []);
+  }, [onThreadSelect]);
 
   /**
    * D-002/D-005: "New session" starts a local draft. The authoritative thread
