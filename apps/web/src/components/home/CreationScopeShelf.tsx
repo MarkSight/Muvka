@@ -17,6 +17,7 @@
  * long names truncate with a title fallback and break-words copy everywhere.
  */
 
+import { projectListHref } from "@/lib/client/projects";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { CreationScopeSelection } from "@markartland/shared";
@@ -149,11 +150,11 @@ export function CreationScopeShelf(props: CreationScopeShelfProps) {
 
       {/* D-003: search / all projects / new project are secondary actions. */}
       <div className="creation-scope-secondary">
-        <Link href="/projects" className="creation-scope-secondary-link">
+        <Link href={projectListHref({ mode: "search" })} className="creation-scope-secondary-link">
           <Search size={13} aria-hidden="true" />
           {t.creationScopeSearchProjects}
         </Link>
-        <Link href="/projects" className="creation-scope-secondary-link">
+        <Link href={projectListHref({ mode: "browse" })} className="creation-scope-secondary-link">
           {t.creationScopeAllProjects}
         </Link>
         <button

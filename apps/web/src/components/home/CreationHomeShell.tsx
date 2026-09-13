@@ -51,6 +51,7 @@ import {
   submitGeneration,
   validateGenerationDraft,
 } from "@/lib/client/creationHomeClient";
+import { projectTypeDisplayName } from "@/lib/client/projects";
 import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import type {
@@ -268,7 +269,7 @@ export function CreationHomeShell({
           id: row.id,
           name: row.name,
           // Localized scene labels belong to T-E06-F09-039; pass the raw type.
-          sceneLabel: row.projectType,
+          sceneLabel: projectTypeDisplayName(row.projectType, t),
           latestActivityAt: row.updatedAt,
           accessible: true,
         })),

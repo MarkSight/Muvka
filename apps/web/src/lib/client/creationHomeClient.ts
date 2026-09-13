@@ -2,10 +2,9 @@
  * Creation home API client (首页会话式生成与项目选择 C-001/C-004/C-005,
  * T-E06-F02-032/T-E06-F03-033).
  *
- * Raw `fetch` wrappers owned by `CreationHomeShell`. These deliberately do not
- * go through the shared `api()` helper for the generation calls: the composer
- * needs the 422 `capability_conflict` body (field-level conflicts) and the 409
- * idempotency marker verbatim, which `api()` would collapse into a string.
+ * Uses `requestJson` (shared typed API wrapper from `api.ts`), which preserves
+ * the structured error body for 422, 409, and other status codes, and properly
+ * categorises 401 as "unauthorized".
  * Components stay pure — only the shell calls this module.
  */
 
@@ -15,6 +14,7 @@ import type {
   GenerationRecipe,
   projectGenerationCapabilityForUi,
 } from "@markartland/shared";
+import { requestJson } from "../api";
 
 export type UiCapabilityProjection = ReturnType<typeof projectGenerationCapabilityForUi>;
 
@@ -44,13 +44,12 @@ export async function validateGenerationDraft(input: {
   threadId?: string;
   recipe: GenerationRecipe;
 }): Promise<GenerationValidateResult> {
-  const res = await fetch("/api/generations/validate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
-  if (!res.ok) throw new Error(`validate_failed_${res.status}`);
-  return (await res.json()) as GenerationValidateResult;
+  const result = await requestJson<GenerationValidateResult>(
+    "/api/generations/validate",
+    { method: "POST", json: input },
+  );
+  if (!result.ok) throw new Error(`validate_failed_${result.failure.status}`);
+  return result.data;
 }
 
 export interface GenerationSubmitOk {
@@ -79,24 +78,29 @@ export async function submitGeneration(input: {
   recipe: GenerationRecipe;
   requestId: string;
 }): Promise<GenerationSubmitOutcome> {
-  const res = await fetch("/api/generations", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
-  const body: unknown = await res.json().catch(() => null);
-  if (res.ok) {
-    const data = body as Partial<GenerationSubmitOk> | null;
-    if (data && typeof data.requestId === "string" && typeof data.attemptId === "string") {
-      return { ok: true, data: data as GenerationSubmitOk };
+  const result = await requestJson<GenerationSubmitOk, Record<string, unknown>>(
+    "/api/generations",
+    { method: "POST", json: input },
+  );
+
+  if (result.ok) {
+    if (
+      result.data &&
+      typeof result.data.requestId === "string" &&
+      typeof result.data.attemptId === "string"
+    ) {
+      return { ok: true, data: result.data };
     }
-    return { ok: false, failure: { kind: "request_failed", status: res.status } };
+    return { ok: false, failure: { kind: "request_failed", status: 200 } };
   }
-  const errorBody = (body ?? {}) as {
+
+  const status = result.failure.status;
+  const errorBody = (result.failure.body ?? {}) as {
     error?: string;
     conflicts?: GenerationCapabilityConflict[];
     mediaVersionId?: string;
   };
+
   switch (errorBody.error) {
     case "capability_conflict":
       return {
@@ -114,20 +118,18 @@ export async function submitGeneration(input: {
     case "idempotency_conflict":
       return { ok: false, failure: { kind: "idempotency_conflict" } };
     default:
-      return { ok: false, failure: { kind: "request_failed", status: res.status } };
+      return { ok: false, failure: { kind: "request_failed", status } };
   }
 }
 
 /** C-001: creates the uncommitted thread for the chosen draft scope. */
 export async function createCreationThread(scope: CreationScopeSelection): Promise<{ id: string }> {
-  const res = await fetch("/api/creation/threads", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scope }),
-  });
-  if (!res.ok) throw new Error(`create_thread_failed_${res.status}`);
-  const body = (await res.json()) as { thread: { id: string } };
-  return { id: body.thread.id };
+  const result = await requestJson<{ thread: { id: string } }>(
+    "/api/creation/threads",
+    { method: "POST", json: { scope } },
+  );
+  if (!result.ok) throw new Error(`create_thread_failed_${result.failure.status}`);
+  return { id: result.data.thread.id };
 }
 
 /* --- Timeline + asset reads and C-008 archive (T-E06-F07-037/038) --------- */
@@ -166,9 +168,11 @@ export async function listCreationAssets(input: {
   if (input.projectId) params.set("projectId", input.projectId);
   if (input.cursor) params.set("cursor", input.cursor);
   params.set("limit", String(input.limit ?? 40));
-  const res = await fetch(`/api/creation/assets?${params.toString()}`);
-  if (!res.ok) throw new Error(`assets_failed_${res.status}`);
-  return (await res.json()) as CreationAssetPage;
+  const result = await requestJson<CreationAssetPage>(
+    `/api/creation/assets?${params.toString()}`,
+  );
+  if (!result.ok) throw new Error(`assets_failed_${result.failure.status}`);
+  return result.data;
 }
 
 /** One output row nested in a `?requests=1` request summary (C-003). */
@@ -214,11 +218,11 @@ export async function fetchCreationTimelineRequests(
   params.set("requests", "1");
   params.set("limit", String(limit ?? 40));
   if (cursor) params.set("cursor", cursor);
-  const res = await fetch(
+  const result = await requestJson<CreationTimelinePage>(
     `/api/creation/threads/${encodeURIComponent(threadId)}?${params.toString()}`,
   );
-  if (!res.ok) throw new Error(`timeline_failed_${res.status}`);
-  return (await res.json()) as CreationTimelinePage;
+  if (!result.ok) throw new Error(`timeline_failed_${result.failure.status}`);
+  return result.data;
 }
 
 /** C-008 preview plan (no membership rows written). */
@@ -247,15 +251,13 @@ export async function previewMediaArchive(
   versionId: string,
   targetProjectId: string,
 ): Promise<MediaArchivePreview> {
-  const res = await fetch(`/api/media-versions/${encodeURIComponent(versionId)}/copy-to-project`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ targetProjectId }),
-  });
-  if (!res.ok) throw new Error(`archive_preview_failed_${res.status}`);
-  const body = (await res.json()) as { preview?: MediaArchivePreview };
-  if (!body.preview) throw new Error(`archive_preview_failed_${res.status}`);
-  return body.preview;
+  const result = await requestJson<{ preview?: MediaArchivePreview }>(
+    `/api/media-versions/${encodeURIComponent(versionId)}/copy-to-project`,
+    { method: "POST", json: { targetProjectId } },
+  );
+  if (!result.ok) throw new Error(`archive_preview_failed_${result.failure.status}`);
+  if (!result.data.preview) throw new Error(`archive_preview_failed_200`);
+  return result.data.preview;
 }
 
 /** C-008 step 2: idempotent commit (replay answers reused=true). */
@@ -263,13 +265,11 @@ export async function commitMediaArchive(
   versionId: string,
   targetProjectId: string,
 ): Promise<MediaArchiveCommit> {
-  const res = await fetch(`/api/media-versions/${encodeURIComponent(versionId)}/copy-to-project`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ targetProjectId, confirm: true }),
-  });
-  if (!res.ok) throw new Error(`archive_commit_failed_${res.status}`);
-  const body = (await res.json()) as { commit?: MediaArchiveCommit };
-  if (!body.commit) throw new Error(`archive_commit_failed_${res.status}`);
-  return body.commit;
+  const result = await requestJson<{ commit?: MediaArchiveCommit }>(
+    `/api/media-versions/${encodeURIComponent(versionId)}/copy-to-project`,
+    { method: "POST", json: { targetProjectId, confirm: true } },
+  );
+  if (!result.ok) throw new Error(`archive_commit_failed_${result.failure.status}`);
+  if (!result.data.commit) throw new Error(`archive_commit_failed_200`);
+  return result.data.commit;
 }

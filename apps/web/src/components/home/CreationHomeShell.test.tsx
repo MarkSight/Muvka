@@ -24,7 +24,9 @@ vi.mock("next/link", () => ({
  * 20260912 重设计：左栏常驻几何不变，检查器全档 overlay，composer 玻璃卡
  * frame（上传/引用快捷按钮）接线。 */
 
-const cssSource = readFileSync(new URL("./creationHome.css", import.meta.url), "utf8");
+// vitest + jsdom: import.meta.url returns http://localhost so we use process.cwd()
+import { join } from "node:path";
+const cssSource = readFileSync(join(process.cwd(), "src/components/home/creationHome.css"), "utf8");
 
 function renderShell(initialTier?: "desktop" | "laptop" | "tablet" | "mobile"): string {
   const queryClient = new QueryClient({
