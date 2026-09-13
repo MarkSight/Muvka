@@ -276,6 +276,45 @@ export function CreationHomeShell({
     [projectsQuery.data],
   );
 
+  // T-E04-F03-017: upload transport state managed in the shell, injected into
+  // AssetPicker. When no upload is in progress the file input is enabled.
+  const [uploadPending, setUploadPending] = useState(false);
+
+  /**
+   * Sends the selected files to the scope-aware upload API route (D-011).
+   * The route validates count/MIME/size server-side and returns version
+   * metadata. A future integration will persist to Data Root storage.
+   */
+  const handleUpload = useCallback(async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setUploadPending(true);
+    try {
+      const formData = new FormData();
+      for (let i = 0; i < fileList.length; i++) {
+        formData.append("files", fileList[i]!);
+      }
+      const res = await fetch("/api/creation/assets/upload", {
+        method: "POST",
+        body: formData,
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setOperationMessage(body.error ?? `upload_failed_${res.status}`);
+        return;
+      }
+      const data = (await res.json()) as { versions: unknown[] };
+      // TODO: on success, refresh the active asset tab so uploaded versions
+      // appear in the list. For now the metadata is returned but not rendered.
+      setOperationMessage(
+        `Uploaded ${data.versions.filter((v) => !(v as { error?: string }).error).length} file(s)`,
+      );
+    } catch {
+      setOperationMessage("upload_network_error");
+    } finally {
+      setUploadPending(false);
+    }
+  }, []);
+
   // T036: the picker/inspector only need id+name; authorization happens
   // server-side on every assets fetch (D-004 统一 404).
   const pickerProjects = useMemo<PickerProject[]>(
@@ -753,6 +792,8 @@ export function CreationHomeShell({
           }}
           selectedKeys={pickerSelectedKeys}
           onAddToReferences={handleAddToReferences}
+          onUpload={handleUpload}
+          uploadPending={uploadPending}
         />
       }
     />

@@ -134,16 +134,23 @@ describe("CreationTimeline partial failure (D-006 局部失败)", () => {
 });
 
 describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
-  it("shows a placeholder frame with the media-pending note for ready candidates", () => {
+  it("shows a placeholder frame with the media-pending note for ready candidates without a stored version", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
-          requests: [request({ outputs: [output("out_1", { state: "ready", ordinal: 2 })] })],
+          requests: [
+            request({
+              outputs: [
+                output("out_1", { state: "ready", ordinal: 2, mediaVersionId: null }),
+              ],
+            }),
+          ],
         })}
       />,
     );
     expect(html).toContain('data-candidate-frame="true"');
     expect(html).toContain('data-candidate-state="ready"');
+    expect(html).toContain('data-candidate-has-media="false"');
     expect(html).toContain('data-media-pending-note="true"');
     expect(html).toContain("Media serving is wired by the project asset viewer owner.");
     expect(html).toContain("#3");
@@ -190,14 +197,96 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).toContain("Native audio");
   });
 
-  it("never renders a video element — lists cannot autoplay (D-011)", () => {
+  it("renders a video element for ready candidates with a stored version (D-011)", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
-          requests: [request({ outputs: [output("out_1"), output("out_2", { ordinal: 1 })] })],
+          requests: [
+            request({ outputs: [output("out_1"), output("out_2", { ordinal: 1 })] }),
+          ],
         })}
       />,
     );
+    // Ready + mediaVersionId → <video> element with safe defaults.
+    expect(html).toContain("<video");
+    expect(html).toContain('preload="metadata"');
+    expect(html).toContain("muted");
+    expect(html).toContain("playsInline");
+    expect(html).toContain("controls");
+    // No placeholder note when media is rendered.
+    expect(html).not.toContain('data-media-pending-note="true"');
+  });
+
+  it("renders an img element for ready image candidates (D-011)", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [
+            request({
+              modality: "image",
+              outputs: [output("out_img", { mediaKind: "image", width: 1024, height: 768 })],
+            }),
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain("<img");
+    expect(html).toContain("loading=");
+    expect(html).toContain("/api/media-versions/mv_1");
+  });
+
+  it("renders an audio element for ready audio candidates (D-011)", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [
+            request({
+              modality: "audio",
+              outputs: [output("out_aud", { mediaKind: "audio", durationMs: 5000 })],
+            }),
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain("<audio");
+    expect(html).toContain("controls");
+  });
+
+  it("shows a placeholder frame for ready candidates without a media version", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [
+            request({
+              outputs: [
+                output("out_1", { state: "ready", mediaVersionId: null }),
+              ],
+            }),
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain('data-candidate-has-media="false"');
+    expect(html).toContain('data-candidate-frame="true"');
+    expect(html).not.toContain("<video");
+    expect(html).not.toContain("<img");
+  });
+
+  it("shows a placeholder frame with the kind icon for materializing candidates", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [
+            request({
+              outputs: [
+                output("out_1", { state: "materializing", mediaVersionId: null }),
+              ],
+            }),
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain('data-candidate-has-media="false"');
     expect(html).not.toContain("<video");
     expect(html).not.toContain("<img");
   });

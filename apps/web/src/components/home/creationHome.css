@@ -1175,16 +1175,57 @@
   font-size: 0.75rem;
 }
 
-/* D-011: placeholder frame — no <video>/<img>, so results never autoplay. */
+/* D-011: media preview or placeholder frame. Ready candidates with a stored
+   media version show <img>/<video>/<audio> inside a solid-border container.
+   Other states keep the dashed placeholder with an icon + explanation. */
 .creation-candidate-frame {
   display: flex;
   flex-direction: column;
+  min-height: 72px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.creation-candidate-frame[data-candidate-has-media="true"] {
+  border: 1px solid rgb(var(--color-edge));
+}
+.creation-candidate-frame[data-candidate-has-media="false"] {
   align-items: flex-start;
   gap: 4px;
-  min-height: 72px;
   padding: 8px;
   border: 1px dashed rgb(var(--color-edge));
-  border-radius: 8px;
+  color: rgb(var(--color-zinc-400));
+}
+
+/* Media element inside the candidate frame. */
+.creation-candidate-media {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+}
+.creation-candidate-media video {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+}
+.creation-candidate-media img {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+}
+.creation-candidate-media audio {
+  display: block;
+  width: 100%;
+}
+
+/* Metadata row below the media element in the frame. */
+.creation-candidate-media-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 8px;
+  font-size: 0.75rem;
   color: rgb(var(--color-zinc-400));
 }
 
