@@ -1,0 +1,62 @@
+"use client";
+
+import { type ReactNode } from "react";
+
+// Six named slots for the sidebar
+export interface AppSidebarProps {
+  /** Top slot: brand logo + product name */
+  brand: ReactNode;
+  /** Primary action (e.g. "New session") */
+  primaryAction: ReactNode;
+  /** Search bar */
+  search: ReactNode;
+  /** Scrollable navigation content (session list, etc.) */
+  navigation: ReactNode;
+  /** Bottom section before account: connection status, etc. */
+  status: ReactNode;
+  /** Bottom-most section: account trigger with avatar/name/role */
+  account: ReactNode;
+  /** Optional className override */
+  className?: string;
+}
+
+export function AppSidebar(props: AppSidebarProps) {
+  const { brand, primaryAction, search, navigation, status, account, className } = props;
+
+  return (
+    <aside
+      className={`flex h-screen w-52 shrink-0 flex-col overflow-hidden border-r border-edge bg-panel lg:w-60 ${className ?? ""}`}
+      data-testid="app-sidebar"
+    >
+      {/* Brand */}
+      <div className="shrink-0 p-3 pb-2" data-testid="sidebar-brand">
+        {brand}
+      </div>
+
+      {/* Primary action */}
+      <div className="shrink-0 px-3 pb-2" data-testid="sidebar-primary-action">
+        {primaryAction}
+      </div>
+
+      {/* Search */}
+      <div className="shrink-0 px-3 pb-2" data-testid="sidebar-search">
+        {search}
+      </div>
+
+      {/* Scrollable navigation */}
+      <div className="flex-1 overflow-y-auto px-3" data-testid="sidebar-navigation">
+        {navigation}
+      </div>
+
+      {/* Status (connection light, etc.) */}
+      <div className="shrink-0 border-t border-edge px-3 py-2" data-testid="sidebar-status">
+        {status}
+      </div>
+
+      {/* Account trigger */}
+      <div className="shrink-0 border-t border-edge px-3 py-2" data-testid="sidebar-account">
+        {account}
+      </div>
+    </aside>
+  );
+}

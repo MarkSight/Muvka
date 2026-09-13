@@ -243,6 +243,79 @@ table.compact-table th {
   font-family: var(--font-ui);
 }
 
+/* ── Icon button ──────────────────────────────────────── D-010 touch target 44×44 */
+.btn-icon {
+  @apply inline-flex items-center justify-center rounded-md border border-transparent text-zinc-400 hover:text-zinc-200 hover:border-edge;
+  min-width: 44px;
+  min-height: 44px;
+  font-family: var(--font-ui);
+}
+
+.btn-icon:focus-visible {
+  @apply outline-2 outline-accent outline;
+  outline-offset: 2px;
+}
+
+/* ── Segmented control ────────────────────────────────── horizontal button group */
+.segmented {
+  @apply inline-flex items-center rounded-md border border-edge bg-surface overflow-hidden;
+}
+
+.segmented-option {
+  @apply inline-flex items-center justify-center px-3 py-1.5 text-sm text-zinc-400 hover:text-zinc-200 transition-colors;
+  min-height: 36px;
+  font-family: var(--font-ui);
+}
+
+.segmented-option[aria-selected="true"] {
+  @apply bg-accent/20 text-white;
+}
+
+/* ── Popover / dropdown panel ─────────────────────────── */
+.popover {
+  @apply rounded-md border border-edge bg-panel shadow-2xl p-1;
+  font-family: var(--font-ui);
+}
+
+/* ── Inline field error ───────────────────────────────── */
+.field-error {
+  @apply mt-1 text-xs text-red-400;
+}
+
+/* ── Empty state ──────────────────────────────────────── */
+.empty-state {
+  @apply flex flex-col items-center justify-center py-12 text-center;
+}
+
+.empty-state-icon {
+  @apply text-zinc-600 mb-2;
+}
+
+.empty-state-text {
+  @apply text-sm text-zinc-500;
+}
+
+/* ── Loading skeleton ─────────────────────────────────── */
+.skeleton {
+  @apply animate-pulse rounded bg-zinc-800/60;
+}
+
+.skeleton-text {
+  @apply skeleton h-4 w-24;
+}
+
+.skeleton-block {
+  @apply skeleton h-20 w-full;
+}
+
+/* ── z-index tokens ───────────────────────────────────── D-013 unified */
+.z-content { z-index: 10; }
+.z-sticky { z-index: 20; }
+.z-overlay { z-index: 30; }
+.z-drawer { z-index: 40; }
+.z-menu { z-index: 50; }
+.z-modal { z-index: 60; }
+
 /* The assistant owns secondary content without occupying the editing surface. */
 .support-continuity-slot:not(:empty) + .support-continuity-empty {
   display: none;
