@@ -152,7 +152,7 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
 describe("D-002 — left sidebar order", () => {
   it("renders the rail aside element", () => {
     const html = renderShell();
-    expect(html).toContain('class="creation-rail"');
+    expect(html).toContain('class="creation-rail flex flex-col overflow-hidden"');
   });
 
   it("renders the new-session button inside the rail", () => {

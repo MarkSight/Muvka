@@ -40,13 +40,12 @@ function renderShell(initialTier?: "desktop" | "laptop" | "tablet" | "mobile"): 
 }
 
 describe("CreationHomeShell (desktop default render)", () => {
-  it("renders the persistent rail, overlay inspector and the /projects entry", () => {
+  it("renders the persistent rail, overlay inspector, and account dock", () => {
     const html = renderShell();
     expect(html).toContain('class="creation-shell"');
     expect(html).toContain('data-tier="desktop"');
     expect(html).toContain('aria-label="Creation sessions"');
     expect(html).toContain('aria-label="Asset inspector"');
-    expect(html).toContain('href="/projects"');
     expect(html).toContain("workspace-slot");
     // Desktop keeps the persistent rail visible; the inspector starts closed.
     expect(html).toContain('aria-label="Creation sessions" aria-hidden="false"');
@@ -54,9 +53,8 @@ describe("CreationHomeShell (desktop default render)", () => {
     expect(html).toContain("inert");
   });
 
-  it("exposes settings and the inspector toggle without a history toggle", () => {
+  it("exposes the inspector toggle and account dock without a history toggle", () => {
     const html = renderShell();
-    expect(html).toContain('aria-label="Settings"');
     expect(html).toContain('aria-label="Open assets"');
     expect(html).toContain('aria-label="Asset inspector" aria-hidden="true"');
     expect(html).not.toContain('aria-label="Open session history"');
@@ -75,7 +73,7 @@ describe("CreationHomeShell (desktop default render)", () => {
     // 20260912 grid regression: the workspace must never land in the rail's
     // column — the rail precedes the center in document order.
     const html = renderShell();
-    expect(html.indexOf('class="creation-rail"')).toBeLessThan(
+    expect(html.indexOf('class="creation-rail flex flex-col overflow-hidden"')).toBeLessThan(
       html.indexOf('class="creation-center"'),
     );
   });

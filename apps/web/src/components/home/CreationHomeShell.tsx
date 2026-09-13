@@ -33,13 +33,11 @@ import "./creationHome.css";
  * the default CreationAssetInspector + AssetPicker composition when absent.
  */
 
-import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { GenerationComposer } from "@/components/generation/GenerationComposer";
 import {
   initialGenerationRecipe,
   withRecipeInputs,
 } from "@/components/generation/creationComposerModel";
-import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
 import {
   type CreationRequestSummaryRow,
@@ -62,8 +60,7 @@ import type {
   GenerationRecipe,
 } from "@markartland/shared";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AtSign, PanelLeft, PanelRight, Settings, Upload } from "lucide-react";
-import Link from "next/link";
+import { AtSign, PanelLeft, PanelRight, Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { AssetPicker } from "./AssetPicker";
@@ -71,6 +68,7 @@ import { CreationAssetInspector } from "./CreationAssetInspector";
 import { CreationScopeShelf } from "./CreationScopeShelf";
 import { CreationSessionRail } from "./CreationSessionRail";
 import { CreationTimeline } from "./CreationTimeline";
+import { AccountDock } from "@/components/shell/AccountDock";
 import { CreationWorkspace } from "./CreationWorkspace";
 import {
   type AssetPickerItem,
@@ -169,7 +167,6 @@ export function CreationHomeShell({
   const [activeThreadId, setActiveThreadId] = useState<string | null>(
     initialActiveThreadId !== undefined ? initialActiveThreadId : null,
   );
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   // --- Central workspace draft state (T-E06-F02-032 / T-E06-F03-033) -------
   // D-002 #1: the empty-state draft defaults to private scope, image modality.
@@ -828,20 +825,6 @@ export function CreationHomeShell({
         )}
         <span className="creation-topbar-title">{t.appName}</span>
         <div className="ml-auto flex items-center gap-3">
-          <ConnectionStatusLight />
-          {/* D-001: project management stays reachable from the home top bar. */}
-          <Link href="/projects" className="creation-topbar-link" title={t.projects}>
-            {t.projects}
-          </Link>
-          <button
-            type="button"
-            className="creation-icon-btn"
-            aria-label={t.settings}
-            title={t.settings}
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Settings size={17} aria-hidden="true" />
-          </button>
           <button
             type="button"
             className="creation-icon-btn"
@@ -857,32 +840,37 @@ export function CreationHomeShell({
       {/* Grid row 2, column 1: the persistent session rail must precede the
           center main — auto-placement fills columns in DOM order (D-011). */}
       <aside
-        className="creation-rail"
+        className="creation-rail flex flex-col overflow-hidden"
         aria-label={t.creationHomeSessionRail}
         aria-hidden={!railVisible}
         inert={!railVisible}
       >
-        <CreationSessionRail
-          items={railItems}
-          query={searchQuery}
-          onQueryChange={setSearchQuery}
-          activeThreadId={activeThreadId}
-          onSelectThread={openThread}
-          onNewThread={startNewDraft}
-          newThreadPending={false}
-          onRenameThread={(threadId, title) => renameThread.mutate({ id: threadId, title })}
-          onToggleFavorite={(threadId, favorite) =>
-            favoriteThread.mutate({ id: threadId, favorite })
-          }
-          pendingDeleteId={pendingDeleteId}
-          onDeleteRequest={setPendingDeleteId}
-          onDeleteConfirm={(threadId) => deleteThread.mutate(threadId)}
-          onDeleteCancel={() => setPendingDeleteId(null)}
-          deletePending={deleteThread.isPending}
-          hasMore={threadsQuery.hasNextPage ?? false}
-          loadMorePending={threadsQuery.isFetchingNextPage}
-          onLoadMore={() => void threadsQuery.fetchNextPage().catch(() => {})}
-        />
+        <div className="flex-1 min-h-0">
+          <CreationSessionRail
+            items={railItems}
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            activeThreadId={activeThreadId}
+            onSelectThread={openThread}
+            onNewThread={startNewDraft}
+            newThreadPending={false}
+            onRenameThread={(threadId, title) => renameThread.mutate({ id: threadId, title })}
+            onToggleFavorite={(threadId, favorite) =>
+              favoriteThread.mutate({ id: threadId, favorite })
+            }
+            pendingDeleteId={pendingDeleteId}
+            onDeleteRequest={setPendingDeleteId}
+            onDeleteConfirm={(threadId) => deleteThread.mutate(threadId)}
+            onDeleteCancel={() => setPendingDeleteId(null)}
+            deletePending={deleteThread.isPending}
+            hasMore={threadsQuery.hasNextPage ?? false}
+            loadMorePending={threadsQuery.isFetchingNextPage}
+            onLoadMore={() => void threadsQuery.fetchNextPage().catch(() => {})}
+          />
+        </div>
+        <div className="shrink-0 border-t border-edge">
+          <AccountDock />
+        </div>
       </aside>
 
       {/* Grid row 2, column 2 (>=768): hero + composer / timeline. */}
@@ -915,7 +903,6 @@ export function CreationHomeShell({
         </>
       )}
 
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-    </div>
+      </div>
   );
 }

@@ -64,7 +64,7 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
       <div className="flex flex-col gap-2 p-2.5">
         <button
           type="button"
-          className="inline-flex min-h-11 items-center gap-2 rounded-md bg-zinc-800/60 px-3 text-sm text-zinc-200 hover:bg-zinc-800 hover:text-white"
+          className="btn-ghost min-h-11 w-full justify-start gap-2 px-3"
           onClick={props.onNewThread}
           disabled={props.newThreadPending}
           aria-label={t.creationHomeNewSession}
@@ -201,7 +201,7 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
         <div className="p-2 pt-0" data-rail-collapsible>
           <button
             type="button"
-            className="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-edge text-sm text-zinc-300 hover:border-accent hover:text-white"
+            className="btn-ghost min-h-11 w-full justify-center"
             onClick={props.onLoadMore}
             disabled={props.loadMorePending}
           >
@@ -260,9 +260,7 @@ function RailIconButton({
   return (
     <button
       type="button"
-      className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-md hover:bg-zinc-800 ${
-        danger ? "text-zinc-400 hover:text-red-300" : "text-zinc-400 hover:text-zinc-100"
-      } disabled:opacity-50`}
+      className={`btn-icon ${danger ? "hover:text-red-300" : ""} disabled:opacity-50`}
       onClick={onClick}
       disabled={disabled}
       aria-label={label}

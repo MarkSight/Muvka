@@ -1,11 +1,12 @@
 "use client";
 
-import { AdminPreview } from "@/components/AdminPreview";
 import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
 import { ProjectChangeSubscriber } from "@/components/agent/ProjectChangeSubscriber";
 import { SettingsModal } from "@/components/settings/SettingsModal";
+import { AccountDock } from "@/components/shell/AccountDock";
+import { AppSidebar } from "@/components/shell/AppSidebar";
 import { CommandPalette } from "@/components/workflow/CommandPalette";
 import { WorkspaceSupport } from "@/components/workflow/WorkspaceSupport";
 import { api } from "@/lib/api";
@@ -13,20 +14,17 @@ import { useDocumentBadge } from "@/lib/client/documentBadge";
 import { GenerationStreamProvider } from "@/lib/client/generationStream";
 import { projectStagePrimaryWarmupTarget, projectWarmupTargets } from "@/lib/client/projectWarmup";
 import { useTaskNotifications } from "@/lib/client/taskNotifications";
-import { LOCALES, type Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { stageIcon } from "@/lib/scenarios/icons";
 import { type Scenario, getScenario } from "@/lib/scenarios/registry";
-import { useTheme } from "@/lib/theme/provider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Home, ListChecks, Moon, Search, Settings, Sun } from "lucide-react";
+import { Home, ListChecks, Search } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 export default function ProjectLayout({ children }: { children: React.ReactNode }) {
-  const { t, locale, setLocale } = useI18n();
-  const { theme, toggleTheme } = useTheme();
+  const { t } = useI18n();
   const params = useParams<{ projectId: string }>();
   const pathname = usePathname();
   const router = useRouter();
@@ -128,12 +126,14 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
           onTodoHandled={() => setTodoOpen(false)}
         >
           <div className="flex h-screen overflow-hidden">
-            <aside className="flex h-screen w-40 shrink-0 lg:w-52 flex-col overflow-y-auto border-r border-edge bg-panel p-3">
-              <Link href="/" className="mb-4 flex items-center gap-2 px-2 text-white">
-                <Home size={16} />
-                <span className="font-semibold">{t.appName}</span>
-              </Link>
-              <div className="mb-3 space-y-1 border-b border-edge pb-3">
+            <AppSidebar
+              brand={
+                <Link href="/" className="flex items-center gap-2 text-white">
+                  <Home size={16} />
+                  <span className="font-semibold">{t.appName}</span>
+                </Link>
+              }
+              primaryAction={
                 <button
                   type="button"
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
@@ -142,6 +142,8 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
                   <ListChecks size={15} />
                   <span>{t.workflowTodoTitle}</span>
                 </button>
+              }
+              search={
                 <button
                   type="button"
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
@@ -150,67 +152,30 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
                   <Search size={15} />
                   <span>{t.workflowCommandOpen}</span>
                 </button>
-              </div>
-              <nav className="flex-1 space-y-1">
-                {nav.map(({ id, href, label, icon: Icon }) => (
-                  <Link
-                    key={href}
-                    href={href}
-                    onMouseEnter={() => prefetchStage(id)}
-                    onFocus={() => prefetchStage(id)}
-                    className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
-                      pathname.startsWith(href)
-                        ? "bg-accent/20 text-white"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    <Icon size={15} />
-                    <span className="truncate overflow-hidden whitespace-nowrap">{label}</span>
-                  </Link>
-                ))}
-              </nav>
-
-              <button
-                type="button"
-                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
-                onClick={() => setSettingsOpen(true)}
-              >
-                <Settings size={15} />
-                {t.settings}
-              </button>
-
-              <button
-                type="button"
-                className="mt-1 flex items-center justify-between rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
-                onClick={toggleTheme}
-                aria-label={t.theme}
-                title={t.theme}
-              >
-                <span className="flex items-center gap-2">
-                  {theme === "dark" ? <Moon size={15} /> : <Sun size={15} />}
-                  {t.theme}
-                </span>
-                <span className="text-xs text-zinc-500">
-                  {theme === "dark" ? t.themeDark : t.themeLight}
-                </span>
-              </button>
-
-              <select
-                className="input mt-2 py-1 text-xs"
-                aria-label={t.language}
-                value={locale}
-                onChange={(e) => setLocale(e.target.value as Locale)}
-              >
-                {LOCALES.map((l) => (
-                  <option key={l.value} value={l.value}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-
-              <ConnectionDots projectId={params.projectId} />
-              <AdminPreview />
-            </aside>
+              }
+              navigation={
+                <nav className="space-y-1">
+                  {nav.map(({ id, href, label, icon: Icon }) => (
+                    <Link
+                      key={href}
+                      href={href}
+                      onMouseEnter={() => prefetchStage(id)}
+                      onFocus={() => prefetchStage(id)}
+                      className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
+                        pathname.startsWith(href)
+                          ? "bg-accent/20 text-white"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      <Icon size={15} />
+                      <span className="truncate overflow-hidden whitespace-nowrap">{label}</span>
+                    </Link>
+                  ))}
+                </nav>
+              }
+              status={<ConnectionStatusLight projectId={params.projectId} />}
+              account={<AccountDock />}
+            />
             <main className="min-w-0 flex-1 overflow-y-auto p-3 pb-20 sm:p-6 sm:pb-20">
               {children}
             </main>
@@ -234,9 +199,4 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
       </GenerationStreamProvider>
     </AgentSurfaceProvider>
   );
-}
-
-/** Small system connection indicators under the language setting. */
-function ConnectionDots({ projectId }: { projectId: string }) {
-  return <ConnectionStatusLight projectId={projectId} className="mt-2 px-2" />;
 }

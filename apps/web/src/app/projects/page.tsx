@@ -1,10 +1,12 @@
 "use client";
 
-import { AdminPreview } from "@/components/AdminPreview";
-import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
+import { useCurrentUser } from "@/lib/client/currentUser";
+import { projectSummariesKey, projectTypeDisplayName } from "@/lib/client/projects";
+import { AppSidebar } from "@/components/shell/AppSidebar";
+import { AccountDock } from "@/components/shell/AccountDock";
 import {
   type ScenarioSummaryDto,
   scenarioDisplayDescription,
@@ -24,7 +26,7 @@ import {
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LogOut, RotateCcw, Settings, Trash2, X } from "lucide-react";
+import { RotateCcw, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactElement, cloneElement, useEffect, useId, useMemo, useState } from "react";
@@ -106,7 +108,6 @@ function ProjectsPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [projectType, setProjectType] = useState(DEFAULT_SCENARIO_ID);
   const [name, setName] = useState("");
   const [intro, setIntro] = useState("");
@@ -133,19 +134,16 @@ function ProjectsPage() {
   const [releasedBytes, setReleasedBytes] = useState<number | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  const me = useQuery({
-    queryKey: ["me"],
-    queryFn: () => api<{ user: { id: string; name: string } | null }>("/api/auth/me"),
-  });
+  const { data: meData, isError: meIsError, refetch: meRefetch } = useCurrentUser();
 
   useEffect(() => {
-    if (me.data && !me.data.user) router.push("/login");
-  }, [me.data, router]);
+    if (meData && !meData.user) router.push("/login");
+  }, [meData, router]);
 
   const projects = useQuery({
-    queryKey: ["projects"],
+    queryKey: projectSummariesKey,
     queryFn: () => api<{ projects: Project[]; trashedProjects: Project[] }>("/api/projects"),
-    enabled: !!me.data?.user,
+    enabled: !!meData?.user,
   });
 
   // Admin-configured scenario list. Published+available scenarios are creatable;
@@ -153,7 +151,7 @@ function ProjectsPage() {
   const scenarios = useQuery({
     queryKey: ["scenarios"],
     queryFn: () => api<{ scenarios: ScenarioSummaryDto[] }>("/api/scenarios"),
-    enabled: !!me.data?.user,
+    enabled: !!meData?.user,
   });
   const publishedScenarios = useMemo(
     () => (scenarios.data?.scenarios ?? []).filter((s) => s.published),
@@ -358,29 +356,14 @@ function ProjectsPage() {
 
   return (
     <div className="flex h-screen overflow-hidden">
-      <aside className="flex h-screen w-52 shrink-0 flex-col border-r border-edge bg-panel p-3">
-        <div className="mb-4 px-2 text-sm font-semibold text-white">{t.appName}</div>
-        <nav className="flex-1 space-y-1">
-          <button
-            type="button"
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Settings size={15} />
-            {t.settings}
-          </button>
-        </nav>
-        <AdminPreview />
-        <button
-          type="button"
-          className="mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
-          onClick={logout}
-          disabled={loggingOut}
-        >
-          <LogOut size={15} />
-          {t.logout}
-        </button>
-      </aside>
+      <AppSidebar
+        brand={<div className="text-sm font-semibold text-white">{t.appName}</div>}
+        primaryAction={null}
+        search={null}
+        navigation={null}
+        status={null}
+        account={<AccountDock />}
+      />
       <main className="min-w-0 flex-1 overflow-y-auto p-8">
         <div className="mx-auto max-w-4xl space-y-6">
           <header className="flex items-center justify-between">
@@ -400,10 +383,10 @@ function ProjectsPage() {
             </div>
           </header>
 
-          {me.isError && (
+          {meIsError && (
             <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
               <div>{t.errNetwork}</div>
-              <button type="button" className="btn-ghost mt-2" onClick={() => void me.refetch()}>
+              <button type="button" className="btn-ghost mt-2" onClick={() => void meRefetch()}>
                 {t.retry}
               </button>
             </div>
@@ -697,7 +680,8 @@ function ProjectsPage() {
                 >
                   <h2 className="font-medium text-white">{project.name}</h2>
                   <p className="mt-1 text-sm text-zinc-400">
-                    {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
+                    {projectTypeDisplayName(project.projectType, t as Record<string, string | undefined>)}
+                    {" · "}{project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
                     {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
                   </p>
                 </Link>
@@ -823,8 +807,7 @@ function ProjectsPage() {
           </div>
         </div>
       )}
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-    </div>
+      </div>
   );
 }
 
