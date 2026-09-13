@@ -59,6 +59,51 @@ export function hasRailToggle(tier: ViewportTier): boolean {
   return tier === "mobile";
 }
 
+// ── Drawer mutual exclusion ──────────────────────────────────────────────
+
+/** The three exclusive drawer panels on mobile (<768). */
+export type DrawerId = "history" | "assets" | "account";
+
+export type DrawerState = {
+  historyOpen: boolean;
+  assetsOpen: boolean;
+  accountOpen: boolean;
+};
+
+/**
+ * Open or close a drawer. Opening one drawer closes the other two
+ * (mutual exclusion per D-004). Returns a new DrawerState object.
+ *
+ * @example
+ *   resolveExclusiveDrawer(state, "assets", true)
+ *   // => { historyOpen: false, assetsOpen: true, accountOpen: false }
+ */
+export function resolveExclusiveDrawer(
+  state: DrawerState,
+  drawer: DrawerId,
+  open: boolean,
+): DrawerState {
+  if (!open) {
+    const key =
+      drawer === "history"
+        ? "historyOpen"
+        : drawer === "assets"
+          ? "assetsOpen"
+          : "accountOpen";
+    return { ...state, [key]: false };
+  }
+  return {
+    historyOpen: drawer === "history",
+    assetsOpen: drawer === "assets",
+    accountOpen: drawer === "account",
+  };
+}
+
+/** Close every drawer — used on Escape keydown and resize-to-desktop. */
+export function closeAllDrawers(): DrawerState {
+  return { historyOpen: false, assetsOpen: false, accountOpen: false };
+}
+
 /**
  * SSR/static-render safe tier hook. The first render always claims
  * `initialTier` (default "desktop") so `renderToStaticMarkup` output and the

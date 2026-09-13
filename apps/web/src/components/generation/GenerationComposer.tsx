@@ -279,7 +279,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
       {/* D-009: one compact inline hint — never a persistent error box. */}
       {hintsVisible && (
         <div
-          className="generation-composer-conflicts break-words text-red-300"
+          className="generation-composer-conflicts field-error"
           role="alert"
           data-composer-conflicts="true"
         >
@@ -319,7 +319,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
           {fix.changed && (
             <button
               type="button"
-              className="generation-composer-conflict-action"
+              className="btn-ghost"
               data-suggested-fix="true"
               onClick={() => props.onRecipeChange(fix.recipe)}
             >
@@ -328,7 +328,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
           )}
           <button
             type="button"
-            className="generation-composer-conflict-dismiss"
+            className="btn-icon"
             data-dismiss-hints="true"
             aria-label={t.generationComposerDismissHint}
             onClick={() => setDismissedSignature(hintSignature)}
@@ -355,6 +355,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
           </ul>
           <button
             type="button"
+            className="btn-ghost"
             data-confirm-removal="true"
             onClick={() =>
               props.onRecipeChange(
@@ -375,11 +376,11 @@ export function GenerationComposer(props: GenerationComposerProps) {
       <div className="generation-composer-spec" data-composer-spec="true">
         <div className="generation-composer-chips" data-composer-chips="true">
           {/* D-002 #1: modality segment — fieldset keeps the group named. */}
-          <fieldset className="generation-composer-modality">
+          <fieldset className="generation-composer-modality segmented">
             <legend className="sr-only">{t.generationComposerModalityLabel}</legend>
             <button
               type="button"
-              className="generation-composer-tab"
+              className="generation-composer-tab segmented-option"
               aria-pressed={recipe.modality === "image"}
               data-modality-tab="image"
               onClick={() => switchModality("image")}
@@ -388,7 +389,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
             </button>
             <button
               type="button"
-              className="generation-composer-tab"
+              className="generation-composer-tab segmented-option"
               aria-pressed={recipe.modality === "video"}
               data-modality-tab="video"
               onClick={() => switchModality("video")}
@@ -608,17 +609,18 @@ export function GenerationComposer(props: GenerationComposerProps) {
 
         {/* D-009 second layer: advanced disclosure, capability-gated. Kept as sibling to chips scroll container so the panel is never clipped. */}
         <details className="generation-composer-advanced" data-advanced="true">
-          <summary className="generation-composer-chip generation-composer-advanced-toggle">
+          <summary className="generation-composer-chip generation-composer-advanced-toggle btn-ghost">
             <SlidersHorizontal size={14} aria-hidden="true" />
             <span>{t.generationComposerAdvancedLabel}</span>
           </summary>
-          <div className="generation-composer-advanced-panel">
+          <div className="generation-composer-advanced-panel popover">
             <label>
               <span className="generation-composer-field-label">
                 {t.generationComposerSeedLabel}
               </span>
               <input
                 type="number"
+                className="input"
                 min={0}
                 max={4294967295}
                 aria-label={t.generationComposerSeedLabel}
@@ -697,6 +699,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
                 </span>
                 <select
                   aria-label={t.generationComposerFrameRateLabel}
+                  className="input"
                   value={video?.frameRatePolicy ?? modeCapability.frameRatePolicies[0]}
                   onChange={(event) =>
                     props.onRecipeChange(
@@ -720,7 +723,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
         {/* D-010: unavailable state is aria-disabled — focusable + explainable. */}
         <button
           type="submit"
-          className="generation-composer-submit"
+          className="generation-composer-submit btn-icon"
           data-generation-submit="true"
           data-unavailable={submitUnavailable ? "true" : undefined}
           aria-disabled={submitUnavailable ? "true" : undefined}
@@ -740,7 +743,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
       {/* D-009: submit outcomes render as compact inline alerts. */}
       {props.submitError === "failed" && (
         <p
-          className="generation-composer-submit-error break-words text-red-300"
+          className="generation-composer-submit-error field-error"
           role="alert"
           data-submit-error="failed"
         >
@@ -749,7 +752,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
       )}
       {props.submitError === "idempotency" && (
         <p
-          className="generation-composer-submit-error break-words text-red-300"
+          className="generation-composer-submit-error field-error"
           role="alert"
           data-submit-error="idempotency"
         >

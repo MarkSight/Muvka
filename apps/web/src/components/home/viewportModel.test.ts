@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { closeAllDrawers, resolveExclusiveDrawer } from "./viewportModel";
+import type { DrawerState } from "./viewportModel";
 import {
   hasRailToggle,
   resolveInspectorMode,
@@ -52,5 +54,89 @@ describe("tier modes stay aligned with the D-011 layout table", () => {
     expect(hasRailToggle("laptop")).toBe(false);
     expect(hasRailToggle("tablet")).toBe(false);
     expect(hasRailToggle("mobile")).toBe(true);
+  });
+});
+
+// ── Drawer mutual exclusion (D-004, D-013) ───────────────────────────────
+
+const allClosed: DrawerState = {
+  historyOpen: false,
+  assetsOpen: false,
+  accountOpen: false,
+};
+const historyOpen: DrawerState = {
+  historyOpen: true,
+  assetsOpen: false,
+  accountOpen: false,
+};
+const assetsOpen: DrawerState = {
+  historyOpen: false,
+  assetsOpen: true,
+  accountOpen: false,
+};
+const accountOpen: DrawerState = {
+  historyOpen: false,
+  assetsOpen: false,
+  accountOpen: true,
+};
+
+describe("resolveExclusiveDrawer", () => {
+  it("opens history and closes assets/account", () => {
+    expect(resolveExclusiveDrawer(allClosed, "history", true)).toEqual(historyOpen);
+  });
+
+  it("opens assets and closes history/account", () => {
+    expect(resolveExclusiveDrawer(allClosed, "assets", true)).toEqual(assetsOpen);
+  });
+
+  it("opens account and closes history/assets", () => {
+    expect(resolveExclusiveDrawer(allClosed, "account", true)).toEqual(accountOpen);
+  });
+
+  it("closes history drawer without affecting others", () => {
+    const result = resolveExclusiveDrawer(historyOpen, "history", false);
+    expect(result).toEqual(allClosed);
+  });
+
+  it("closes assets drawer without affecting others", () => {
+    const result = resolveExclusiveDrawer(assetsOpen, "assets", false);
+    expect(result).toEqual(allClosed);
+  });
+
+  it("closes account drawer without affecting others", () => {
+    const result = resolveExclusiveDrawer(accountOpen, "account", false);
+    expect(result).toEqual(allClosed);
+  });
+
+  it("keeps other drawers closed when closing a closed drawer", () => {
+    expect(resolveExclusiveDrawer(allClosed, "history", false)).toEqual(allClosed);
+  });
+
+  it("mutual exclusion: opening assets while history is open closes history", () => {
+    expect(resolveExclusiveDrawer(historyOpen, "assets", true)).toEqual(assetsOpen);
+  });
+
+  it("mutual exclusion: opening account while assets is open closes assets", () => {
+    expect(resolveExclusiveDrawer(assetsOpen, "account", true)).toEqual(accountOpen);
+  });
+
+  it("mutual exclusion: opening history while account is open closes account", () => {
+    expect(resolveExclusiveDrawer(accountOpen, "history", true)).toEqual(historyOpen);
+  });
+});
+
+describe("closeAllDrawers", () => {
+  it("returns all false from a mixed state", () => {
+    const mixed: DrawerState = { historyOpen: true, assetsOpen: false, accountOpen: true };
+    expect(closeAllDrawers()).toEqual(allClosed);
+  });
+
+  it("returns all false from an all-open state", () => {
+    const allOpen: DrawerState = { historyOpen: true, assetsOpen: true, accountOpen: true };
+    expect(closeAllDrawers()).toEqual(allClosed);
+  });
+
+  it("returns all false from an already-closed state", () => {
+    expect(closeAllDrawers()).toEqual(allClosed);
   });
 });
