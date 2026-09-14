@@ -204,8 +204,11 @@ function queryInput(request: Request): Record<string, string> {
   return Object.fromEntries(new URL(request.url).searchParams.entries());
 }
 
-function invalidInput() {
-  return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+function invalidInput(parsed?: { error: { flatten: () => Record<string, unknown> } }) {
+  return NextResponse.json(
+    parsed ? { error: "invalid_input", fields: parsed.error.flatten() } : { error: "invalid_input" },
+    { status: 400 },
+  );
 }
 
 async function readBody(request: Request): Promise<unknown | NextResponse> {
@@ -274,7 +277,7 @@ export async function GET(request: Request, context: Params) {
   const raw = queryInput(request);
   if (raw.resource === "archive" && raw.view === undefined) raw.view = "list";
   const parsed = GetQuery.safeParse(raw);
-  if (!parsed.success) return invalidInput();
+  if (!parsed.success) return invalidInput(parsed);
 
   const { db } = serverContext();
   const input = parsed.data;
@@ -338,7 +341,7 @@ export async function POST(request: Request, context: Params) {
   const raw = await readBody(request);
   if (isResponse(raw)) return raw;
   const parsed = PostBody.safeParse(raw);
-  if (!parsed.success) return invalidInput();
+  if (!parsed.success) return invalidInput(parsed);
 
   const { db } = serverContext();
   const ownerContext = operationContext(projectId);
@@ -379,7 +382,7 @@ export async function PATCH(request: Request, context: Params) {
   const raw = await readBody(request);
   if (isResponse(raw)) return raw;
   const parsed = PatchBody.safeParse(raw);
-  if (!parsed.success) return invalidInput();
+  if (!parsed.success) return invalidInput(parsed);
 
   const { db } = serverContext();
   const ownerContext = operationContext(projectId);
@@ -421,7 +424,7 @@ export async function DELETE(request: Request, context: Params) {
   const raw = await readBody(request);
   if (isResponse(raw)) return raw;
   const parsed = DeleteBody.safeParse(raw);
-  if (!parsed.success) return invalidInput();
+  if (!parsed.success) return invalidInput(parsed);
 
   const { db } = serverContext();
   const ownerContext = operationContext(projectId);

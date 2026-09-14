@@ -18,7 +18,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const params = new URL(req.url).searchParams;
   const kind = PromptTargetKind.safeParse(params.get("kind"));
   const id = params.get("id");
-  if (!kind.success || !id) {
+  if (!kind.success) {
+    return NextResponse.json({ error: "invalid_input", fields: kind.error.flatten() }, { status: 400 });
+  }
+  if (!id) {
     return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   }
   const authoringModel = params.get("authoringModel");

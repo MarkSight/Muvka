@@ -247,8 +247,8 @@ export default function AssetsPage() {
   });
 
   const selectCandidate = useMutation({
-    mutationFn: (candidateId: string) =>
-      api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
+    mutationFn: (input: { candidateId: string; assetId: string }) =>
+      api(`/api/projects/${projectId}/media-candidates/${input.candidateId}`, { method: "PATCH" }),
     onSuccess: () => {
       setOperationMessage(null);
       queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
@@ -582,8 +582,8 @@ export default function AssetsPage() {
                     derivedCandidatesById={candidatesByTarget}
                     selected={selected.has(asset.id)}
                     onToggle={() => toggle(asset.id)}
-                    onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
-                    candidatePending={selectCandidate.isPending}
+                    onSelectCandidate={(candidateId) => selectCandidate.mutate({ candidateId, assetId: asset.id })}
+                    candidatePending={selectCandidate.isPending && selectCandidate.variables?.assetId === asset.id}
                     onOpenPreview={(item) => setPreview(item ?? assetLightboxPreview(asset, ratio))}
                     active={isAssetImageTaskActive(taskRows, asset.id)}
                     onDeriveTemplate={(kind) => deriveTemplate.mutate({ assetId: asset.id, kind })}
@@ -599,7 +599,6 @@ export default function AssetsPage() {
                     }
                   />
                 ))}
-                {section.assets.length === 0 && <p className="text-sm text-zinc-500">{t.empty}</p>}
               </div>
             </div>
           ))}

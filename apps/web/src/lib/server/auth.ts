@@ -8,12 +8,13 @@ import { serverContext } from "./context";
 import { isLocalEdition } from "./deployment";
 
 const COOKIE = "mal_uid";
-export const SESSION_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
+export const SESSION_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
 const SESSION_COOKIE_MAX_AGE_MS = SESSION_COOKIE_MAX_AGE_SECONDS * 1000;
 
 export function sessionCookieOptions() {
   return {
     httpOnly: true,
+    secure: true,
     sameSite: "lax" as const,
     path: "/",
     maxAge: SESSION_COOKIE_MAX_AGE_SECONDS,

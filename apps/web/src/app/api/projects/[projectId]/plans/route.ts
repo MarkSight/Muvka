@@ -82,7 +82,7 @@ export async function POST(request: Request, context: Params) {
     throw error;
   }
   const parsed = CreateBody.safeParse(raw);
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   if (project.projectType !== parsed.data.scenario) {
     return NextResponse.json(
       { error: "invalid_input", message: "plan scenario must match project type" },

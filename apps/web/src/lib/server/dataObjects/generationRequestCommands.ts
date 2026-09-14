@@ -160,7 +160,7 @@ export function createGenerationRequest(
     if (project.user_id !== input.userId) return { ok: false, kind: "thread_not_found" };
   }
 
-  // --- normalize + idempotency (same key + same content → reuse; else 409) ---
+  // --- normalize (pure, no side effects) ---
   let normalized: GenerationRecipe;
   try {
     normalized = normalizeGenerationRecipe(input.recipe);
@@ -172,53 +172,6 @@ export function createGenerationRequest(
     };
   }
   const recipeHash = canonicalGenerationRecipe(normalized);
-  const existing = db
-    .select()
-    .from(generationRequests)
-    .where(
-      and(
-        eq(generationRequests.threadId, input.threadId),
-        eq(generationRequests.clientRequestId, input.clientRequestId),
-      ),
-    )
-    .get();
-  if (existing) {
-    if (existing.recipeHash === recipeHash) {
-      const attempt = db
-        .select()
-        .from(generationAttempts)
-        .where(eq(generationAttempts.requestId, existing.id))
-        .orderBy(sql`ordinal ASC`)
-        .get();
-      return {
-        ok: true,
-        requestId: existing.id,
-        threadId: existing.threadId,
-        scopeId: existing.scopeId,
-        thread: {
-          id: thread.id,
-          scopeId: thread.scopeId,
-          scopeKind: scope.kind === "project" ? "project" : "private",
-          projectId: scope.projectId,
-          title: thread.title,
-          titleSource: thread.titleSource === "user" ? "user" : "auto",
-          forkedFromThreadId: thread.forkedFromThreadId,
-          favorite: thread.favorite,
-          deletedAt: thread.deletedAt,
-          lastSubmittedAt: thread.lastSubmittedAt,
-          createdAt: thread.createdAt,
-          updatedAt: thread.updatedAt,
-        },
-        normalizedRecipe: existing.recipe as GenerationRecipe,
-        recipeHash: existing.recipeHash,
-        chosenProfile: null,
-        resolverTrace: existing.resolverTrace,
-        reused: true,
-        attemptId: attempt?.id ?? "",
-      };
-    }
-    return { ok: false, kind: "idempotency_conflict" };
-  }
 
   // --- capability resolution (pure, no side effects) ---
   const inputFacts = [...loadInputFacts(db, normalized).entries()].map(
@@ -240,6 +193,55 @@ export function createGenerationRequest(
   const attemptId = newId("gat");
   try {
     db.transaction((tx) => {
+      // --- idempotency inside the transaction to prevent TOCTOU (C-011) ---
+      const existing = tx
+        .select()
+        .from(generationRequests)
+        .where(
+          and(
+            eq(generationRequests.threadId, input.threadId),
+            eq(generationRequests.clientRequestId, input.clientRequestId),
+          ),
+        )
+        .get();
+      if (existing) {
+        if (existing.recipeHash === recipeHash) {
+          const attempt = tx
+            .select()
+            .from(generationAttempts)
+            .where(eq(generationAttempts.requestId, existing.id))
+            .orderBy(sql`ordinal ASC`)
+            .get();
+          throw new IdempotencySignal({
+            ok: true,
+            requestId: existing.id,
+            threadId: existing.threadId,
+            scopeId: existing.scopeId,
+            thread: {
+              id: thread.id,
+              scopeId: thread.scopeId,
+              scopeKind: scope.kind === "project" ? "project" : "private",
+              projectId: scope.projectId,
+              title: thread.title,
+              titleSource: thread.titleSource === "user" ? "user" : "auto",
+              forkedFromThreadId: thread.forkedFromThreadId,
+              favorite: thread.favorite,
+              deletedAt: thread.deletedAt,
+              lastSubmittedAt: thread.lastSubmittedAt,
+              createdAt: thread.createdAt,
+              updatedAt: thread.updatedAt,
+            },
+            normalizedRecipe: existing.recipe as GenerationRecipe,
+            recipeHash: existing.recipeHash,
+            chosenProfile: null,
+            resolverTrace: existing.resolverTrace,
+            reused: true,
+            attemptId: attempt?.id ?? "",
+          });
+        }
+        throw new IdempotencySignal({ ok: false, kind: "idempotency_conflict" });
+      }
+
       tx.insert(generationRequests)
         .values({
           id: requestId,
@@ -363,6 +365,9 @@ export function createGenerationRequest(
     if (error instanceof InputVersionError) {
       return { ok: false, kind: error.kind, mediaVersionId: error.versionId };
     }
+    if (error instanceof IdempotencySignal) {
+      return error.result;
+    }
     throw error;
   }
 
@@ -397,6 +402,20 @@ export function createGenerationRequest(
     reused: false,
     attemptId,
   };
+}
+
+/**
+ * Thrown inside the transaction to signal an idempotency hit (reuse or
+ * conflict) so the outer catch can return the appropriate result without
+ * committing any new rows.
+ */
+class IdempotencySignal extends Error {
+  constructor(
+    public readonly result: GenerationRequestOutcome | GenerationRequestFailure,
+  ) {
+    super("idempotency");
+    this.name = "IdempotencySignal";
+  }
 }
 
 class InputVersionError extends Error {

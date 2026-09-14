@@ -22,7 +22,7 @@ export async function GET(req: Request, ctx: Params) {
     assetId: url.searchParams.get("assetId"),
     assetKind: url.searchParams.get("assetKind"),
   });
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
 
   const { db } = serverContext();
   try {

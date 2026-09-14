@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   }
   const parsed = loginBody.safeParse(raw);
   if (!parsed.success) {
-    return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+    return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   }
   const ip = clientIp(req);
   const attemptKeys = loginAttemptKeys(parsed.data.name, ip);

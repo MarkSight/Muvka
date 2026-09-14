@@ -42,7 +42,6 @@ import { invalidateProjectChanges } from "./projectChangeInvalidation";
 import { isUserInitiatedScrollPause, shouldStickToBottom } from "./scrollStick";
 import {
   CHAT_STREAM_THROTTLE_MS,
-  shouldRenderMarkdownForTextPart,
   shouldShowThinkingStatus,
 } from "./streamRendering";
 
@@ -1082,14 +1081,12 @@ function MessageView({
             key={`text-${message.id}-${i}`}
             className="result-surface rounded-lg px-3 py-2 text-sm"
           >
-            {group.part.type === "text" &&
-              (shouldRenderMarkdownForTextPart({ live, lastGroup }) ? (
-                <MarkdownView content={group.part.text} />
-              ) : (
-                <pre className="result-content whitespace-pre-wrap leading-relaxed">
-                  {group.part.text}
-                </pre>
-              ))}
+            {group.part.type === "text" && (
+                <MarkdownView
+                  content={group.part.text}
+                  data-streaming={live && lastGroup ? true : undefined}
+                />
+              )}
           </div>
         );
       })}

@@ -44,7 +44,7 @@ export async function GET(req: Request) {
     limit: url.searchParams.get("limit") ?? undefined,
     mediaKind: url.searchParams.get("mediaKind") ?? undefined,
   });
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
 
   const { tab, threadId, projectId, cursor, limit, mediaKind } = parsed.data;
   const { db } = serverContext();

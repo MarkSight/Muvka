@@ -353,6 +353,7 @@ const en = {
   importApiFile: "Import API file",
   orPasteJson: "or paste JSON",
   comfyFilesEmpty: "No workflow files imported yet.",
+  comfyFilesDeleteConfirm: 'Delete "{name}"?',
   workflowName: "Workflow name",
   importInvalidJson:
     "Not valid JSON — use ComfyUI’s “Save (API Format)”, not the regular workflow save.",
@@ -1701,6 +1702,7 @@ const en = {
   error_retry: "Try again",
   error_go_home: "Go to Home",
   error_refresh: "Refresh page",
+  error_details: "Error details",
 
   // ── 视听创作方案 (Audio-Visual Creative Plan) — T-E06-F01-041 ──────────
   creativePlanTitle: "Audio-Visual Creative Plan",
@@ -1976,6 +1978,35 @@ const en = {
   creationInspectorRemovePrivate: "Remove from private assets",
   creationInspectorRemoveConfirm: "Confirm removal?",
   creationInspectorRemoveCancel: "Keep",
+
+  // ── Feedback / notification ──────────────────────────────────────
+  feedbackLabel: "Notifications",
+
+  // ── Error fallback messages ──────────────────────────────────────
+  errorBoundaryTitle: "Something went wrong",
+  errorBoundaryMessage:
+    "A rendering error occurred in this section. Try reloading the page or retrying.",
+  errorBoundaryRetry: "Retry",
+  errorBoundaryDetails: "Error details",
+  failedToCreateProject: "Failed to create project",
+  failedToTrashProject: "Failed to trash project",
+  failedToPurgeProject: "Failed to purge project",
+  failedToRestoreProject: "Failed to restore project",
+  failedToCreateEpisode: "Failed to create episode",
+  failedToSaveEpisode: "Failed to save episode",
+  failedToDeleteEpisode: "Failed to delete episode",
+  failedToSaveWorkspace: "Failed to save workspace",
+  failedToCreateAsset: "Failed to create asset",
+  failedToCreateStoryboard: "Failed to create storyboard",
+  failedToDeleteNodes: "Failed to delete nodes",
+  failedToSaveProjectSettings: "Failed to save project settings",
+  connectionTestFailed: "Connection test failed",
+  failedToImportWorkflow: "Failed to import workflow",
+  failedToRemoveWorkflow: "Failed to remove workflow",
+  failedToSaveBinding: "Failed to save binding",
+  failedToSaveSubAgentModel: "Failed to save sub-agent model",
+  failedToSaveStorageRoot: "Failed to save storage root",
+  failedToClearStorage: "Failed to clear storage",
 };
 
 export type Dict = typeof en;
@@ -2326,6 +2357,7 @@ const zh: Dict = {
   importApiFile: "导入 API 文件",
   orPasteJson: "或粘贴 JSON",
   comfyFilesEmpty: "尚未导入任何工作流文件。",
+  comfyFilesDeleteConfirm: '删除 "{name}"？',
   workflowName: "工作流名称",
   importInvalidJson:
     "不是有效的 JSON —— 请使用 ComfyUI 的“保存（API 格式）”，而不是普通的工作流保存。",
@@ -3632,6 +3664,7 @@ const zh: Dict = {
   error_retry: "重试",
   error_go_home: "返回首页",
   error_refresh: "刷新页面",
+  error_details: "错误详情",
 
   // ── 视听创作方案 (Audio-Visual Creative Plan) — T-E06-F01-041 ──────────
   creativePlanTitle: "视听创作方案",
@@ -3898,6 +3931,31 @@ const zh: Dict = {
   creationInspectorRemovePrivate: "移出私人资产",
   creationInspectorRemoveConfirm: "确认移除？",
   creationInspectorRemoveCancel: "保留",
+
+  feedbackLabel: "通知",
+  errorBoundaryTitle: "出了点问题",
+  errorBoundaryMessage: "此区域发生渲染错误。请尝试刷新页面或重试。",
+  errorBoundaryRetry: "重试",
+  errorBoundaryDetails: "错误详情",
+  failedToCreateProject: "创建项目失败",
+  failedToTrashProject: "移至回收站失败",
+  failedToPurgeProject: "永久删除项目失败",
+  failedToRestoreProject: "恢复项目失败",
+  failedToCreateEpisode: "创建剧集失败",
+  failedToSaveEpisode: "保存剧集失败",
+  failedToDeleteEpisode: "删除剧集失败",
+  failedToSaveWorkspace: "保存工作区失败",
+  failedToCreateAsset: "创建资产失败",
+  failedToCreateStoryboard: "创建分镜失败",
+  failedToDeleteNodes: "删除节点失败",
+  failedToSaveProjectSettings: "保存项目设置失败",
+  connectionTestFailed: "连接测试失败",
+  failedToImportWorkflow: "导入工作流失败",
+  failedToRemoveWorkflow: "移除工作流失败",
+  failedToSaveBinding: "保存绑定失败",
+  failedToSaveSubAgentModel: "保存子代理模型失败",
+  failedToSaveStorageRoot: "保存存储根目录失败",
+  failedToClearStorage: "清理存储失败",
 };
 
 const ja: Dict = {
@@ -4255,6 +4313,7 @@ const ja: Dict = {
   importApiFile: "API ファイルを読み込む",
   orPasteJson: "または JSON を貼り付け",
   comfyFilesEmpty: "ワークフローファイルはまだありません。",
+  comfyFilesDeleteConfirm: '"{name}" を削除しますか？',
   workflowName: "ワークフロー名",
   importInvalidJson:
     "有効な JSON ではありません — 通常の保存ではなく ComfyUI の「保存（API 形式）」を使用してください。",
@@ -5600,6 +5659,7 @@ const ja: Dict = {
   error_retry: "再試行",
   error_go_home: "ホームに戻る",
   error_refresh: "ページを更新",
+  error_details: "エラー詳細",
 
   // ── 视听创作方案 (Audio-Visual Creative Plan) — T-E06-F01-041 ──────────
   creativePlanTitle: "視聴創作計画",
@@ -5876,6 +5936,31 @@ const ja: Dict = {
   creationInspectorRemovePrivate: "プライベート資産から削除",
   creationInspectorRemoveConfirm: "削除を確認しますか？",
   creationInspectorRemoveCancel: "保持する",
+
+  feedbackLabel: "通知",
+  errorBoundaryTitle: "エラーが発生しました",
+  errorBoundaryMessage: "このセクションでレンダリングエラーが発生しました。ページを再読み込みするか、再試行してください。",
+  errorBoundaryRetry: "再試行",
+  errorBoundaryDetails: "エラー詳細",
+  failedToCreateProject: "プロジェクトの作成に失敗しました",
+  failedToTrashProject: "プロジェクトをゴミ箱に移動できませんでした",
+  failedToPurgeProject: "プロジェクトの完全削除に失敗しました",
+  failedToRestoreProject: "プロジェクトの復元に失敗しました",
+  failedToCreateEpisode: "エピソードの作成に失敗しました",
+  failedToSaveEpisode: "エピソードの保存に失敗しました",
+  failedToDeleteEpisode: "エピソードの削除に失敗しました",
+  failedToSaveWorkspace: "ワークスペースの保存に失敗しました",
+  failedToCreateAsset: "アセットの作成に失敗しました",
+  failedToCreateStoryboard: "ストーリーボードの作成に失敗しました",
+  failedToDeleteNodes: "ノードの削除に失敗しました",
+  failedToSaveProjectSettings: "プロジェクト設定の保存に失敗しました",
+  connectionTestFailed: "接続テストに失敗しました",
+  failedToImportWorkflow: "ワークフローのインポートに失敗しました",
+  failedToRemoveWorkflow: "ワークフローの削除に失敗しました",
+  failedToSaveBinding: "バインディングの保存に失敗しました",
+  failedToSaveSubAgentModel: "サブエージェントモデルの保存に失敗しました",
+  failedToSaveStorageRoot: "ストレージルートの保存に失敗しました",
+  failedToClearStorage: "ストレージのクリアに失敗しました",
 };
 
 export const DICTIONARIES: Record<Locale, Dict> = { en, zh, ja };

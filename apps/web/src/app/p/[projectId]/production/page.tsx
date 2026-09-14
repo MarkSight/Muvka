@@ -164,7 +164,17 @@ function ProductionPageBody() {
   const { projectId } = useParams<{ projectId: string }>();
   const searchParams = useSearchParams();
   const [episodeId, setEpisodeId] = useState<string | null>(null);
-  const [active, setActive] = useState("asset_list");
+  const [active, setActive] = useState(searchParams?.get("tab") ?? "asset_list");
+
+  // Sync active tab to URL search params.
+  useEffect(() => {
+    const current = searchParams?.get("tab");
+    if (active !== current) {
+      const params = new URLSearchParams(searchParams?.toString() ?? "");
+      params.set("tab", active);
+      window.history.replaceState(null, "", `?${params.toString()}`);
+    }
+  }, [active, searchParams]);
   const { confirm, dialog: revisionConfirmDialog } = useConfirm();
   const workflowAnchor = useWorkflowAnchor(projectId);
   useAgentSurfaceOverrides(

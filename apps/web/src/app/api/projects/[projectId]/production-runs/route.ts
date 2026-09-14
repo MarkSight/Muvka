@@ -32,8 +32,11 @@ const ListQuery = z
   })
   .strict();
 
-function invalidInput() {
-  return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+function invalidInput(parsed?: { error: { flatten: () => Record<string, unknown> } }) {
+  return NextResponse.json(
+    parsed ? { error: "invalid_input", fields: parsed.error.flatten() } : { error: "invalid_input" },
+    { status: 400 },
+  );
 }
 
 function domainFailureResponse(failure: DomainFailure) {
@@ -67,7 +70,7 @@ export async function GET(request: Request, context: Params) {
 
   const raw = Object.fromEntries(new URL(request.url).searchParams.entries());
   const parsed = ListQuery.safeParse(raw);
-  if (!parsed.success) return invalidInput();
+  if (!parsed.success) return invalidInput(parsed);
 
   const { db } = serverContext();
   const rows = db
@@ -144,7 +147,7 @@ export async function POST(request: Request, context: Params) {
 
   if (!bodyParsed.success) {
     return NextResponse.json(
-      { error: "invalid_input", details: bodyParsed.error.issues.slice(0, 10) },
+      { error: "invalid_input", fields: bodyParsed.error.flatten() },
       { status: 400 },
     );
   }

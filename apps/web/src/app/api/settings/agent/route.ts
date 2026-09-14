@@ -14,6 +14,6 @@ export async function PUT(req: Request) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
   const parsed = AgentSettingsSchema.partial().safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   return NextResponse.json({ settings: writeAgentSettings(parsed.data) });
 }

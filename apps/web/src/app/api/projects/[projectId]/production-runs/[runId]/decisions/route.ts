@@ -164,7 +164,7 @@ export async function POST(request: Request, context: Params) {
   const parsed = ResolveDecisionBody.safeParse(raw);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "invalid_input", issues: parsed.error.issues.slice(0, 10) },
+      { error: "invalid_input", fields: parsed.error.flatten() },
       { status: 400 },
     );
   }

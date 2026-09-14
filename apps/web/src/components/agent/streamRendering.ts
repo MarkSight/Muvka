@@ -5,14 +5,8 @@
  */
 export const CHAT_STREAM_THROTTLE_MS = 120;
 
-export function shouldRenderMarkdownForTextPart({
-  live,
-  lastGroup,
-}: {
-  live: boolean;
-  lastGroup: boolean;
-}): boolean {
-  return !(live && lastGroup);
+export function shouldRenderMarkdownForTextPart(): boolean {
+  return true;
 }
 
 export function shouldShowThinkingStatus({

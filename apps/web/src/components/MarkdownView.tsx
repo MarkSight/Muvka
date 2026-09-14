@@ -10,9 +10,12 @@ import remarkGfm from "remark-gfm";
  * plan) and task lists. Styling is mapped per element instead of a global
  * typography plugin so it stays consistent with the existing panels.
  */
-export const MarkdownView = memo(function MarkdownView({ content }: { content: string }) {
+export const MarkdownView = memo(function MarkdownView({
+  content,
+  ...rest
+}: { content: string; "data-streaming"?: boolean }) {
   return (
-    <div className="markdown-view result-content space-y-3 text-sm leading-relaxed break-words overflow-x-hidden">
+    <div className="markdown-view result-content space-y-3 text-sm leading-relaxed break-words overflow-x-hidden" {...rest}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -69,16 +72,28 @@ export const MarkdownView = memo(function MarkdownView({ content }: { content: s
             </blockquote>
           ),
           hr: () => <hr className="border-edge" />,
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              target="_blank"
-              rel="noreferrer"
-              className="text-accent underline underline-offset-2"
-            >
-              {children}
-            </a>
-          ),
+          a: ({ href, children }) => {
+            if (href) {
+              try {
+                const url = new URL(href);
+                const allowed = ["http:", "https:", "mailto:"];
+                if (!allowed.includes(url.protocol))
+                  return <span className="text-zinc-400">{children}</span>;
+              } catch {
+                return <span className="text-zinc-400">{children}</span>;
+              }
+            }
+            return (
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                className="text-accent underline underline-offset-2"
+              >
+                {children}
+              </a>
+            );
+          },
           strong: ({ children }) => (
             <strong className="font-semibold text-white">{children}</strong>
           ),

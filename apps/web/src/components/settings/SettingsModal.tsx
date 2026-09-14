@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/ConfirmDialog";
 import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
@@ -243,10 +244,10 @@ function ProjectSection({ projectId }: { projectId: string }) {
       return queryClient.invalidateQueries({ queryKey: ["project", projectId] });
     },
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to save project settings";
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "settings-project-save" });
+const message = error instanceof Error ? error.message : t.failedToSaveProjectSettings;
+	      useFeedbackStore
+	        .getState()
+	        .notify({ tone: "error", message, mergeKey: "settings-project-save" });
     },
   });
 
@@ -515,10 +516,10 @@ function ConnectionsPanel({
     },
     onError: (error, providerId) => {
       setTestResult((prev) => ({ ...prev, [providerId]: "disconnected" }));
-      const message = error instanceof Error ? error.message : "Connection test failed";
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: `settings-test-${providerId}` });
+const message = error instanceof Error ? error.message : t.connectionTestFailed;
+	      useFeedbackStore
+	        .getState()
+	        .notify({ tone: "error", message, mergeKey: `settings-test-${providerId}` });
     },
   });
 
@@ -802,6 +803,7 @@ function ComfyFilesManager() {
   const [pasteName, setPasteName] = useState("");
   const [pasteJson, setPasteJson] = useState("");
   const [importError, setImportError] = useState<string | null>(null);
+  const { confirm: confirmDelete, dialog: deleteDialog } = useConfirm();
 
   const files = useQuery({
     queryKey: ["comfy-files"],
@@ -817,10 +819,10 @@ function ComfyFilesManager() {
       api("/api/comfy-files", { method: "POST", json: { kind: "image", ...body } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to import workflow";
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "settings-comfy-add" });
+const message = error instanceof Error ? error.message : t.failedToImportWorkflow;
+	      useFeedbackStore
+	        .getState()
+	        .notify({ tone: "error", message, mergeKey: "settings-comfy-add" });
     },
   });
 
@@ -828,10 +830,10 @@ function ComfyFilesManager() {
     mutationFn: (id: string) => api(`/api/comfy-files/${id}`, { method: "DELETE" }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to remove workflow";
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "settings-comfy-remove" });
+const message = error instanceof Error ? error.message : t.failedToRemoveWorkflow;
+	      useFeedbackStore
+	        .getState()
+	        .notify({ tone: "error", message, mergeKey: "settings-comfy-remove" });
     },
   });
 
@@ -882,7 +884,10 @@ function ComfyFilesManager() {
                 <button
                   type="button"
                   className="text-xs text-zinc-500 hover:text-red-400"
-                  onClick={() => remove.mutate(file.id)}
+                  onClick={async () => {
+                    if (await confirmDelete(t.comfyFilesDeleteConfirm.replace("{name}", file.name)))
+                      remove.mutate(file.id);
+                  }}
                 >
                   {t.delete}
                 </button>
@@ -954,6 +959,8 @@ function ComfyFilesManager() {
           </button>
         </div>
       )}
+
+      {deleteDialog}
     </div>
   );
 }
@@ -991,10 +998,10 @@ function ServicesSection() {
     mutationFn: (body: Binding) => api("/api/settings/bindings", { method: "PUT", json: body }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["bindings"] }),
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to save binding";
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "settings-binding-save" });
+const message = error instanceof Error ? error.message : t.failedToSaveBinding;
+	      useFeedbackStore
+	        .getState()
+	        .notify({ tone: "error", message, mergeKey: "settings-binding-save" });
     },
   });
 
@@ -1010,10 +1017,10 @@ function ServicesSection() {
       api("/api/settings/agent", { method: "PUT", json: { subagentModel } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["agent-settings"] }),
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to save sub-agent model";
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "settings-subagent-save" });
+const message = error instanceof Error ? error.message : t.failedToSaveSubAgentModel;
+	      useFeedbackStore
+	        .getState()
+	        .notify({ tone: "error", message, mergeKey: "settings-subagent-save" });
     },
   });
 
@@ -1120,10 +1127,10 @@ function StorageSection() {
       api("/api/settings/storage", { method: "PUT", json: { root: value } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["storage"] }),
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to save storage root";
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "settings-storage-root" });
+const message = error instanceof Error ? error.message : t.failedToSaveStorageRoot;
+	      useFeedbackStore
+	        .getState()
+	        .notify({ tone: "error", message, mergeKey: "settings-storage-root" });
     },
   });
 
@@ -1136,10 +1143,10 @@ function StorageSection() {
       queryClient.invalidateQueries({ queryKey: ["assets"] });
     },
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to clear storage";
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "settings-storage-clear" });
+const message = error instanceof Error ? error.message : t.failedToClearStorage;
+	      useFeedbackStore
+	        .getState()
+	        .notify({ tone: "error", message, mergeKey: "settings-storage-clear" });
     },
   });
 

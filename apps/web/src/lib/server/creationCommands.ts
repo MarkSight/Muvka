@@ -371,35 +371,45 @@ export function createProjectWithPlan(
     input.title?.trim() ||
     input.brief.trim().split(/\r?\n/, 1)[0]?.slice(0, 80) ||
     "New Production";
-  const projectResult = createProject(db, context, {
-    userId: input.userId,
-    name,
-    projectType: input.scenario,
-    intro: input.brief.trim(),
-  });
-  if (!projectResult.ok) return projectResult;
-  const planResult = createPlanForProject(
-    db,
-    { ...context, projectId: projectResult.value.id },
-    {
-      projectId: projectResult.value.id,
-      scenario: input.scenario,
-      brief: input.brief,
-      title: input.title,
-      contentLocale: input.contentLocale,
-      requestId: input.requestId,
-    },
-  );
-  if (!planResult.ok) return planResult;
-  return domainSuccess(
-    {
-      projectId: projectResult.value.id,
-      projectName: projectResult.value.name,
-      ...planResult.value,
-    },
-    [...projectResult.changes, ...planResult.changes],
-    { reused: planResult.reused },
-  );
+
+  try {
+    return db.transaction(() => {
+      const projectResult = createProject(db, context, {
+        userId: input.userId,
+        name,
+        projectType: input.scenario,
+        intro: input.brief.trim(),
+      });
+      if (!projectResult.ok) throw projectResult;
+      const planResult = createPlanForProject(
+        db,
+        { ...context, projectId: projectResult.value.id },
+        {
+          projectId: projectResult.value.id,
+          scenario: input.scenario,
+          brief: input.brief,
+          title: input.title,
+          contentLocale: input.contentLocale,
+          requestId: input.requestId,
+        },
+      );
+      if (!planResult.ok) throw planResult;
+      return domainSuccess(
+        {
+          projectId: projectResult.value.id,
+          projectName: projectResult.value.name,
+          ...planResult.value,
+        },
+        [...projectResult.changes, ...planResult.changes],
+        { reused: planResult.reused },
+      );
+    });
+  } catch (error) {
+    if (error && typeof error === "object" && "ok" in error) {
+      return error as DomainResult<InitialPlanResult & { projectId: string; projectName: string }>;
+    }
+    throw error;
+  }
 }
 
 export function creationRequestHash(input: {

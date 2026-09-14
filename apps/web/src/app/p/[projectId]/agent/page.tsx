@@ -12,8 +12,8 @@ import { type OverviewCountKey, type Scenario, getScenario } from "@/lib/scenari
 import { useQuery } from "@tanstack/react-query";
 import { MoreHorizontal, Plus, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
 
 interface ProjectInfo {
   id: string;
@@ -31,8 +31,24 @@ type OverviewCounts = Record<OverviewCountKey, number>;
  */
 export default function AgentPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const searchParams = useSearchParams();
   const [chat, setChat] = useState<AgentConversationApi | null>(null);
   const agentConversations = useAgentConversations(projectId);
+
+  // Sync selected session to/from URL search params.
+  const sessionParam = searchParams?.get("session");
+  useEffect(() => {
+    if (sessionParam && sessionParam !== agentConversations.selectedSessionId) {
+      agentConversations.selectSession(sessionParam);
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (agentConversations.selectedSessionId && agentConversations.selectedSessionId !== sessionParam) {
+      const params = new URLSearchParams(searchParams?.toString() ?? "");
+      params.set("session", agentConversations.selectedSessionId);
+      window.history.replaceState(null, "", `?${params.toString()}`);
+    }
+  }, [agentConversations.selectedSessionId, searchParams, sessionParam]);
 
   return (
     <div className="flex h-[calc(100vh-3rem)] gap-4">

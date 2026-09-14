@@ -1234,14 +1234,13 @@ export function InfiniteCanvas({
         });
       },
       onFinish: finishDrag,
-      onCancel: () => {
-        setSnapGuides([]);
-        if (moved) {
-          const merged = { ...beforeDrag.positions };
-          for (const [nid, pos] of latest) merged[nid] = pos;
-          persist(recordLocalState(beforeDrag, localState(merged)));
-        }
-      },
+onCancel: () => {
+	        setSnapGuides([]);
+	        if (moved) {
+	          // Restore original positions without creating a history entry.
+	          setOverrides(beforeDrag.positions);
+	        }
+	      },
     });
   };
 
@@ -1702,10 +1701,10 @@ export function InfiniteCanvas({
       }),
     onSuccess: invalidate,
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to create asset";
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "canvas-create-asset" });
+const message = error instanceof Error ? error.message : t.failedToCreateAsset;
+	      useFeedbackStore
+	        .getState()
+	        .notify({ tone: "error", message, mergeKey: "canvas-create-asset" });
     },
   });
 
@@ -1717,10 +1716,10 @@ export function InfiniteCanvas({
       }),
     onSuccess: invalidate,
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to create storyboard";
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "canvas-create-storyboard" });
+const message = error instanceof Error ? error.message : t.failedToCreateStoryboard;
+	      useFeedbackStore
+	        .getState()
+	        .notify({ tone: "error", message, mergeKey: "canvas-create-storyboard" });
     },
   });
 
@@ -1809,10 +1808,11 @@ export function InfiniteCanvas({
       invalidate();
     },
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to delete nodes";
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "canvas-delete-nodes" });
+const message = error instanceof Error ? error.message : t.failedToDeleteNodes;
+	      useFeedbackStore
+	        .getState()
+	        .notify({ tone: "error", message, mergeKey: "canvas-delete-nodes" });
+      // Keep remaining selection so the user can retry on failed items.
     },
   });
 
@@ -1869,6 +1869,10 @@ export function InfiniteCanvas({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && createMenu) {
         setCreateMenu(null);
+        return;
+      }
+      if (e.key === "Escape" && lightbox) {
+        setLightbox(null);
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -1956,6 +1960,7 @@ export function InfiniteCanvas({
     return () => window.removeEventListener("keydown", onKey);
   }, [
     createMenu,
+    lightbox,
     nodeById,
     nodes,
     posOf,
@@ -1968,6 +1973,7 @@ export function InfiniteCanvas({
     selectedList,
     shortcutOpen,
     soleNode,
+    setLightbox,
     undoCanvas,
   ]);
 

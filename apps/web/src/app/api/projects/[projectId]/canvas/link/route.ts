@@ -105,7 +105,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const parsed = Body.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   const { db } = serverContext();
   const data = parsed.data;
 
@@ -167,7 +167,7 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ projectId: s
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const parsed = DeleteBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   const { db } = serverContext();
   const data = parsed.data;
 
@@ -222,7 +222,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ projectId: st
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const parsed = PatchBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   const { db } = serverContext();
   const data = parsed.data;
   const result = replaceStoryboardAssetRefs(

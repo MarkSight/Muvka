@@ -13,7 +13,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const parsed = GenerateObjectPromptInputSchema.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "invalid_input", details: parsed.error.flatten() },
+      { error: "invalid_input", fields: parsed.error.flatten() },
       { status: 400 },
     );
   }

@@ -38,7 +38,7 @@ export async function PUT(req: Request, ctx: Params) {
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
   const parsed = WorkflowSessionSchema.partial().safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   try {
     const db = serverContext().db;
     const session = writeWorkflowSession(db, projectId, parsed.data);

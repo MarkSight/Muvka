@@ -4,7 +4,6 @@ import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
 import { ProjectChangeSubscriber } from "@/components/agent/ProjectChangeSubscriber";
-import { SettingsModal } from "@/components/settings/SettingsModal";
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { CommandPalette } from "@/components/workflow/CommandPalette";
@@ -29,7 +28,6 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [todoOpen, setTodoOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const base = `/p/${params.projectId}`;
@@ -174,7 +172,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
                 </nav>
               }
               status={<ConnectionStatusLight projectId={params.projectId} />}
-              account={<AccountDock />}
+              account={<AccountDock projectId={params.projectId} />}
             />
             <main className="min-w-0 flex-1 overflow-y-auto p-3 pb-20 sm:p-6 sm:pb-20">
               {children}
@@ -184,11 +182,6 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
               .some((stage) => pathname.startsWith(`${base}/${stage.id}`)) && (
               <AgentChatPanel projectId={params.projectId} />
             )}
-            <SettingsModal
-              projectId={params.projectId}
-              open={settingsOpen}
-              onClose={() => setSettingsOpen(false)}
-            />
             <CommandPalette
               projectId={params.projectId}
               open={paletteOpen}

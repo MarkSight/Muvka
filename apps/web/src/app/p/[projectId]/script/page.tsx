@@ -97,7 +97,7 @@ export default function ScriptPage() {
   return (
     <div className="space-y-6">
       <h1 className="text-lg font-semibold text-white">{t.script}</h1>
-      <WorkspaceTabs projectId={projectId} tabs={[...adTabs, ...baseTabs]} />
+      <WorkspaceTabs projectId={projectId} tabs={[...baseTabs, ...adTabs]} />
       <PromoPlanningFlow projectId={projectId} clipPlanOnly />
     </div>
   );

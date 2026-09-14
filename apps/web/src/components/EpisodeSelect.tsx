@@ -26,6 +26,8 @@ export function EpisodeSelect({
   ariaLabel,
   disabled,
   loading,
+  loadingLabel = "Loading...",
+  emptyLabel = "No episodes",
 }: {
   episodes: EpisodeSelectOption[];
   value: string;
@@ -34,12 +36,16 @@ export function EpisodeSelect({
   ariaLabel: string;
   disabled?: boolean;
   loading?: boolean;
+  /** Translated loading label shown while episodes are being fetched. */
+  loadingLabel?: string;
+  /** Translated empty label shown when no episodes exist. */
+  emptyLabel?: string;
 }) {
   const cls = `${EPISODE_SELECT_LAYOUT}${className ? ` ${className}` : ""}`;
   if (episodes.length === 0) {
     return (
       <select className={cls} disabled aria-label={ariaLabel}>
-        <option value="">{loading ? "Loading..." : "No episodes"}</option>
+        <option value="">{loading ? loadingLabel : emptyLabel}</option>
       </select>
     );
   }

@@ -54,7 +54,7 @@ export async function GET(req: Request, ctx: Params) {
       ...(targetId === null ? {} : { targetId }),
       ...(status === null ? {} : { status }),
     });
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   const result = listReviewAnnotations(
     serverContext().db,
     { projectId, actor: "user", source: "api", operationId: newId("op") },
@@ -71,7 +71,7 @@ export async function POST(req: Request, ctx: Params) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
   const parsed = CreateBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   const result = createReviewAnnotation(
     serverContext().db,
     { projectId, actor: "user", source: "api", operationId: newId("op") },
@@ -88,7 +88,7 @@ export async function PATCH(req: Request, ctx: Params) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
   const parsed = PatchBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   const result = setReviewAnnotationStatus(
     serverContext().db,
     { projectId, actor: "user", source: "api", operationId: newId("op") },

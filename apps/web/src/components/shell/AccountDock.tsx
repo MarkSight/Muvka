@@ -12,7 +12,7 @@ import { LogOut, Moon, Settings, Sun } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-export function AccountDock() {
+export function AccountDock({ projectId }: { projectId?: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { t, locale, setLocale } = useI18n();
@@ -185,7 +185,7 @@ export function AccountDock() {
         )}
       </div>
 
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsModal projectId={projectId} open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 }

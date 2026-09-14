@@ -29,7 +29,7 @@ export async function PATCH(req: Request) {
   }
   const parsed = Body.safeParse(raw);
   if (!parsed.success) {
-    return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+    return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   }
 
   if (!verifyPassword(parsed.data.currentPassword, user.passwordHash)) {

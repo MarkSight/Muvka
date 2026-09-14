@@ -12,7 +12,7 @@ export async function POST(req: Request) {
     .object({ enabled: z.boolean() })
     .strict()
     .safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   (await cookies()).set(ADMIN_PREVIEW_COOKIE, parsed.data.enabled ? "1" : "0", {
     httpOnly: true,
     sameSite: "lax",

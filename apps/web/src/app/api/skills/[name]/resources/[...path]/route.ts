@@ -42,7 +42,7 @@ export async function PUT(req: Request, ctx: Params) {
   if (!admin.ok) return admin.response;
   const { name, path } = await ctx.params;
   const parsed = PutBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   try {
     writeSkillResource(name, resourcePath(path), parsed.data.content);
     return NextResponse.json({ ok: true });

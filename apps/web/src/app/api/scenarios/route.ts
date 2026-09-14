@@ -34,7 +34,7 @@ export async function POST(req: Request) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
   const parsed = ScenarioConfigUpdateSchema.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   const { db } = serverContext();
   const result = saveScenarioConfig(db, { ...parsed.data, id: newId("scn") });
   if ("error" in result) return NextResponse.json({ error: result.error }, { status: 400 });

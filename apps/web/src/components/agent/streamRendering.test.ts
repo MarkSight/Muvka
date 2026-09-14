@@ -10,10 +10,8 @@ describe("agent stream rendering", () => {
     expect(CHAT_STREAM_THROTTLE_MS).toBeGreaterThanOrEqual(100);
   });
 
-  it("uses low-cost text rendering for the live assistant text part", () => {
-    expect(shouldRenderMarkdownForTextPart({ live: true, lastGroup: true })).toBe(false);
-    expect(shouldRenderMarkdownForTextPart({ live: false, lastGroup: true })).toBe(true);
-    expect(shouldRenderMarkdownForTextPart({ live: true, lastGroup: false })).toBe(true);
+  it("always renders markdown for the live assistant text part to prevent layout jumps", () => {
+    expect(shouldRenderMarkdownForTextPart()).toBe(true);
   });
 
   it("hides the thinking indicator once the assistant has started responding", () => {

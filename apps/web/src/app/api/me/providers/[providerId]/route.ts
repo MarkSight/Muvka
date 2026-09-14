@@ -29,14 +29,14 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
   }
 
   const parsed = Body.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
   if (parsed.data.inputValues) {
     const inputValues = providerInputValuesSchema(provider).safeParse(parsed.data.inputValues);
-    if (!inputValues.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+    if (!inputValues.success) return NextResponse.json({ error: "invalid_input", fields: inputValues.error.flatten() }, { status: 400 });
   }
   if (parsed.data.clearKeys) {
     const clearKeys = providerClearKeysSchema(provider).safeParse(parsed.data.clearKeys);
-    if (!clearKeys.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+    if (!clearKeys.success) return NextResponse.json({ error: "invalid_input", fields: clearKeys.error.flatten() }, { status: 400 });
   }
 
   const { db } = serverContext();

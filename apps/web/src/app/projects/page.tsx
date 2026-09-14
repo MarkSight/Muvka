@@ -239,8 +239,8 @@ function ProjectsPage() {
       router.push(`/p/${data.project.id}/${entryStageFor(data.project.projectType)}`);
     },
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to create project";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-create" });
+const message = error instanceof Error ? error.message : t.failedToCreateProject;
+	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-create" });
     },
   });
 
@@ -255,8 +255,8 @@ function ProjectsPage() {
       closeDeleteDialog();
     },
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to trash project";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-trash" });
+const message = error instanceof Error ? error.message : t.failedToTrashProject;
+	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-trash" });
     },
   });
 
@@ -274,8 +274,8 @@ function ProjectsPage() {
       setSelectedMediaKinds([]);
     },
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to purge project";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-purge" });
+const message = error instanceof Error ? error.message : t.failedToPurgeProject;
+	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-purge" });
     },
   });
 
@@ -286,8 +286,8 @@ function ProjectsPage() {
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
     onError: (error) => {
-      const message = error instanceof Error ? error.message : "Failed to restore project";
-      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-restore" });
+const message = error instanceof Error ? error.message : t.failedToRestoreProject;
+	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-restore" });
     },
   });
 

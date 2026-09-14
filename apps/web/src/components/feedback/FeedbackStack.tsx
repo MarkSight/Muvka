@@ -1,11 +1,13 @@
 "use client";
 
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
+import { useI18n } from "@/lib/i18n/provider";
 import React from "react";
 import { useEffect } from "react";
 import { FeedbackToast } from "./FeedbackToast";
 
 export function FeedbackStack() {
+  const { t } = useI18n();
   const visible = useFeedbackStore((state) => state.visible);
   const dismiss = useFeedbackStore((state) => state.dismiss);
 
@@ -26,7 +28,7 @@ export function FeedbackStack() {
     <div
       data-feedback-stack
       className="pointer-events-none fixed bottom-16 right-4 z-40 max-w-[calc(100vw-2rem)] flex flex-col gap-2"
-      aria-label="Feedback"
+      aria-label={t.feedbackLabel}
     >
       {visible.map((entry) => (
         <FeedbackToast key={entry.id} entry={entry} onDismiss={() => dismiss(entry.id)} />
