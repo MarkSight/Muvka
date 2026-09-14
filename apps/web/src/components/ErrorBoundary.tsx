@@ -55,12 +55,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             <div className="mb-4 flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/10">
                 <svg
+                  aria-hidden="true"
                   className="h-5 w-5 text-red-400"
                   fill="none"
                   viewBox="0 0 24 24"
                   stroke="currentColor"
                   strokeWidth={2}
-                  aria-hidden="true"
                 >
                   <path
                     strokeLinecap="round"
@@ -92,12 +92,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               className="btn inline-flex items-center gap-1.5"
             >
               <svg
+                aria-hidden="true"
                 className="h-4 w-4"
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke="currentColor"
                 strokeWidth={2}
-                aria-hidden="true"
               >
                 <path
                   strokeLinecap="round"

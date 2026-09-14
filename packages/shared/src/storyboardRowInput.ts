@@ -91,10 +91,9 @@ const StoryboardRowInputSchemaBase = z
  */
 export const StoryboardRowInputSchema = z.preprocess((input) => {
   if (typeof input === "object" && input !== null) {
-    const data = { ...(input as Record<string, unknown>) };
-    if ("associateAssetsIds" in data && !("associatedAssetsIds" in data)) {
-      data.associatedAssetsIds = data.associateAssetsIds;
-      data.associateAssetsIds = undefined;
+    const { associateAssetsIds, ...data } = input as Record<string, unknown>;
+    if (associateAssetsIds !== undefined && !("associatedAssetsIds" in data)) {
+      data.associatedAssetsIds = associateAssetsIds;
     }
     return data;
   }

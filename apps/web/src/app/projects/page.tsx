@@ -1,15 +1,8 @@
 "use client";
 
-import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
-import { AccountDock } from "@/components/shell/AccountDock";
-import { AppSidebar } from "@/components/shell/AppSidebar";
+import { AdminPreview } from "@/components/AdminPreview";
+import { SettingsModal } from "@/components/settings/SettingsModal";
 import { api } from "@/lib/api";
-import { useCurrentUser } from "@/lib/client/currentUser";
-import {
-  invalidateProjectSummaries,
-  projectSummariesQueryOptions,
-  projectTypeDisplayName,
-} from "@/lib/client/projects";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useI18n } from "@/lib/i18n/provider";
 import {
@@ -31,18 +24,10 @@ import {
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RotateCcw, Trash2, X } from "lucide-react";
+import { LogOut, RotateCcw, Settings, Trash2, X } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import {
-  type ReactElement,
-  cloneElement,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useRouter } from "next/navigation";
+import { type ReactElement, cloneElement, useEffect, useId, useMemo, useState } from "react";
 
 interface Project {
   id: string;
@@ -119,13 +104,9 @@ function getProjectCreateDefaults(projectType: string): ProjectCreateDefaults {
 function ProjectsPage() {
   const { t } = useI18n();
   const router = useRouter();
-  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
-  const [showCreate, setShowCreate] = useState(() => searchParams.get("create") === "1");
-  const [projectQuery, setProjectQuery] = useState(
-    () => searchParams.get("q")?.slice(0, 200) ?? "",
-  );
-  const projectSearchRef = useRef<HTMLInputElement>(null);
+  const [showCreate, setShowCreate] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [projectType, setProjectType] = useState(DEFAULT_SCENARIO_ID);
   const [name, setName] = useState("");
   const [intro, setIntro] = useState("");
@@ -152,35 +133,27 @@ function ProjectsPage() {
   const [releasedBytes, setReleasedBytes] = useState<number | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  const { data: meData, isError: meIsError, refetch: meRefetch } = useCurrentUser();
+  const me = useQuery({
+    queryKey: ["me"],
+    queryFn: () => api<{ user: { id: string; name: string } | null }>("/api/auth/me"),
+  });
 
   useEffect(() => {
-    if (meData && !meData.user) router.push("/login");
-  }, [meData, router]);
+    if (me.data && !me.data.user) router.push("/login");
+  }, [me.data, router]);
 
-  const projects = useQuery({ ...projectSummariesQueryOptions(), enabled: !!meData?.user });
-
-  useEffect(() => {
-    if (searchParams.get("search") === "1" || searchParams.has("q")) {
-      projectSearchRef.current?.focus();
-    }
-  }, [searchParams]);
-
-  const visibleProjects = useMemo(() => {
-    const query = projectQuery.trim().toLocaleLowerCase();
-    const rows = (projects.data?.projects ?? []) as Project[];
-    if (!query) return rows;
-    return rows.filter((project) =>
-      `${project.name} ${project.intro} ${project.genre}`.toLocaleLowerCase().includes(query),
-    );
-  }, [projectQuery, projects.data?.projects]);
+  const projects = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => api<{ projects: Project[]; trashedProjects: Project[] }>("/api/projects"),
+    enabled: !!me.data?.user,
+  });
 
   // Admin-configured scenario list. Published+available scenarios are creatable;
   // unpublished objectized templates are visible as locked previews only.
   const scenarios = useQuery({
     queryKey: ["scenarios"],
     queryFn: () => api<{ scenarios: ScenarioSummaryDto[] }>("/api/scenarios"),
-    enabled: !!meData?.user,
+    enabled: !!me.data?.user,
   });
   const publishedScenarios = useMemo(
     () => (scenarios.data?.scenarios ?? []).filter((s) => s.published),
@@ -249,7 +222,7 @@ function ProjectsPage() {
         },
       }),
     onSuccess: (data) => {
-      void invalidateProjectSummaries(queryClient);
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
       setShowCreate(false);
       setProjectType(DEFAULT_SCENARIO_ID);
       setName("");
@@ -278,7 +251,7 @@ function ProjectsPage() {
         json: { mediaKinds: input.mediaKinds },
       }),
     onSuccess: () => {
-      void invalidateProjectSummaries(queryClient);
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
       closeDeleteDialog();
     },
     onError: (error) => {
@@ -295,7 +268,7 @@ function ProjectsPage() {
       }),
     onSuccess: (data) => {
       setReleasedBytes(data.releasedBytes);
-      void invalidateProjectSummaries(queryClient);
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
       setDeleteProject(null);
       setDeletePreview(null);
       setSelectedMediaKinds([]);
@@ -311,7 +284,7 @@ function ProjectsPage() {
       api(`/api/projects/${projectId}/restore`, {
         method: "POST",
       }),
-    onSuccess: () => invalidateProjectSummaries(queryClient),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
     onError: (error) => {
       const message = error instanceof Error ? error.message : "Failed to restore project";
       useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-restore" });
@@ -385,14 +358,29 @@ function ProjectsPage() {
 
   return (
     <div className="flex h-screen overflow-hidden">
-      <AppSidebar
-        brand={<div className="text-sm font-semibold text-white">{t.appName}</div>}
-        primaryAction={null}
-        search={null}
-        navigation={null}
-        status={<ConnectionStatusLight />}
-        account={<AccountDock />}
-      />
+      <aside className="flex h-screen w-52 shrink-0 flex-col border-r border-edge bg-panel p-3">
+        <div className="mb-4 px-2 text-sm font-semibold text-white">{t.appName}</div>
+        <nav className="flex-1 space-y-1">
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings size={15} />
+            {t.settings}
+          </button>
+        </nav>
+        <AdminPreview />
+        <button
+          type="button"
+          className="mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
+          onClick={logout}
+          disabled={loggingOut}
+        >
+          <LogOut size={15} />
+          {t.logout}
+        </button>
+      </aside>
       <main className="min-w-0 flex-1 overflow-y-auto p-8">
         <div className="mx-auto max-w-4xl space-y-6">
           <header className="flex items-center justify-between">
@@ -412,10 +400,10 @@ function ProjectsPage() {
             </div>
           </header>
 
-          {meIsError && (
+          {me.isError && (
             <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
               <div>{t.errNetwork}</div>
-              <button type="button" className="btn-ghost mt-2" onClick={() => void meRefetch()}>
+              <button type="button" className="btn-ghost mt-2" onClick={() => void me.refetch()}>
                 {t.retry}
               </button>
             </div>
@@ -665,19 +653,6 @@ function ProjectsPage() {
             </div>
           )}
 
-          <label className="block">
-            <span className="sr-only">{t.creationScopeSearchProjects}</span>
-            <input
-              ref={projectSearchRef}
-              type="search"
-              className="input w-full"
-              value={projectQuery}
-              placeholder={t.creationScopeSearchProjects}
-              aria-label={t.creationScopeSearchProjects}
-              onChange={(event) => setProjectQuery(event.target.value.slice(0, 200))}
-            />
-          </label>
-
           {(projects.data?.trashedProjects.length ?? 0) > 0 && (
             <section className="space-y-2">
               <h2 className="text-sm font-medium text-zinc-300">{t.projectTrash}</h2>
@@ -714,7 +689,7 @@ function ProjectsPage() {
           )}
 
           <div className="grid grid-cols-2 gap-4">
-            {visibleProjects.map((project) => (
+            {projects.data?.projects.map((project) => (
               <div key={project.id} className="panel relative p-0 text-left hover:border-accent">
                 <Link
                   href={`/p/${project.id}/${entryStageFor(project.projectType)}`}
@@ -722,11 +697,6 @@ function ProjectsPage() {
                 >
                   <h2 className="font-medium text-white">{project.name}</h2>
                   <p className="mt-1 text-sm text-zinc-400">
-                    {projectTypeDisplayName(
-                      project.projectType,
-                      t as Record<string, string | undefined>,
-                    )}
-                    {" · "}
                     {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
                     {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
                   </p>
@@ -745,7 +715,7 @@ function ProjectsPage() {
                 </button>
               </div>
             ))}
-            {visibleProjects.length === 0 && (
+            {projects.data?.projects.length === 0 && (
               <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>
             )}
           </div>
@@ -853,6 +823,7 @@ function ProjectsPage() {
           </div>
         </div>
       )}
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 }
