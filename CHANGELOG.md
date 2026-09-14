@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- 修复首页开发完成后的一键提交验证阻断：Vitest 统一恢复源码读取所需的 `file:` URL，纯服务端用例回归 Node 环境，设置入口 tripwire 跟随共享 `AccountDock` owner；runtime-host 不再在模块导入时安装引用失效状态的全局异常监听器，失败重试会复用分支已有 patch bump，避免重复升版。Web 全量 405 files / 3272 tests 通过。详见 [修复复盘](docs/fixlog/20260913-提交验证海量URL与重试失败.md)。
 - 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
 - Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 

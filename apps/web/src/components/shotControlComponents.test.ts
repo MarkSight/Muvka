@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 function source(name: string) {
-  return readFileSync(fileURLToPath(new URL(`./${name}`, import.meta.url)), "utf8");
+  return readFileSync(join(__dirname, name), "utf8");
 }
 
 describe("shot control components", () => {

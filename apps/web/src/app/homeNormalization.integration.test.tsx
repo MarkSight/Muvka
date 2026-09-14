@@ -20,7 +20,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
+import type React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
@@ -94,16 +94,15 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-vi.mock("next/link", () => ({
-  default: React.forwardRef<HTMLAnchorElement, Record<string, unknown>>(
-    ({ children, href, className, title, ...props }, ref) =>
-      React.createElement(
-        "a",
-        { ref, href, className, title, ...props },
-        children as React.ReactNode,
-      ),
-  ),
-}));
+vi.mock("next/link", async () => {
+  const { createElement, forwardRef } = await import("react");
+  return {
+    default: forwardRef<HTMLAnchorElement, Record<string, unknown>>(
+      ({ children, href, className, title, ...props }, ref) =>
+        createElement("a", { ref, href, className, title, ...props }, children as React.ReactNode),
+    ),
+  };
+});
 
 // ---------------------------------------------------------------------------
 // Static imports — these come after vi.mock so the mocked modules are used.
@@ -578,13 +577,13 @@ describe("D-011 — SSE generation stream client", () => {
   });
 });
 
-describe("D-011/006 — AccountDock hosts global controls", () => {
+describe("D-011/006 — AccountDock hosts account actions", () => {
   afterEach(() => {
     vi.clearAllMocks();
     cleanup();
   });
 
-  it("AccountDock renders ConnectionStatusLight", () => {
+  it("AccountDock renders the signed-in identity", () => {
     mockUseCurrentUser.mockReturnValue({
       data: {
         user: {

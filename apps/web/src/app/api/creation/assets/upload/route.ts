@@ -141,6 +141,7 @@ export async function POST(request: Request) {
     }
 
     let stagedRef: string | null = null;
+    let materialized = false;
     try {
       stagedRef = storeBytes(db, bytes, storageCategory(mediaKind), file.type);
       const version = materializeMediaVersion(db, {
@@ -151,7 +152,11 @@ export async function POST(request: Request) {
         mediaKind,
         mediaType: file.type,
       });
-      if (version.reused) discardStoredFile(stagedRef);
+      materialized = true;
+      if (version.reused) {
+        discardStoredFile(stagedRef);
+        stagedRef = null;
+      }
       const membership = ensureScopeMembership(db, {
         scopeId: scope.value.id,
         mediaVersionId: version.id,
@@ -168,7 +173,10 @@ export async function POST(request: Request) {
         reused: version.reused,
       });
     } catch {
-      if (stagedRef) discardStoredFile(stagedRef);
+      // A materialized version owns its stored bytes. Removing them here would
+      // leave an immutable database row pointing at a missing object if the
+      // subsequent membership write failed.
+      if (stagedRef && !materialized) discardStoredFile(stagedRef);
       versions.push({ error: "storage_error", name: file.name });
     }
   }

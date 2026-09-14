@@ -1,11 +1,35 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
+import { restoreRepositoryFileUrls } from "./vitestFileUrlTransform";
 
 // Next.js resolves the "@/…" alias from tsconfig paths; vitest needs the same
 // mapping so tests can load modules that import via the alias (e.g. the
 // creative-document background-skill integration test pulling in agent.ts).
 export default defineConfig({
+  plugins: [
+    {
+      name: "preserve-test-file-urls",
+      configResolved(config) {
+        const plugins = config.plugins as Array<(typeof config.plugins)[number]>;
+        const ownIndex = plugins.findIndex((plugin) => plugin.name === "preserve-test-file-urls");
+        if (ownIndex < 0) return;
+        const [plugin] = plugins.splice(ownIndex, 1);
+        if (plugin) plugins.push(plugin);
+      },
+      transform(source, id) {
+        if (
+          !/\.(?:test|spec)\.[cm]?[jt]sx?(?:\?|$)/.test(id) ||
+          !source.includes("self.location")
+        ) {
+          return null;
+        }
+        const code = restoreRepositoryFileUrls(source, dirname(fileURLToPath(import.meta.url)));
+        return code === source ? null : { code, map: null };
+      },
+      enforce: "post",
+    },
+  ],
   // Next.js compiles JSX with the automatic runtime (tsconfig "jsx": "preserve" +
   // SWC), so components don't `import React`. esbuild's default is the classic
   // transform, which makes real rendering in tests throw "React is not defined";
@@ -42,6 +66,7 @@ export default defineConfig({
   test: {
     testTimeout: 30_000,
     environment: "jsdom",
+    setupFiles: ["./vitest.setup.ts"],
     // Real-browser tests are owned by Playwright; importing them into Vitest
     // would execute the wrong runner and turn browser coverage into a false red.
     exclude: [...configDefaults.exclude, "**/*.e2e.test.tsx", "**/dist/**", "**/node_modules/**"],

@@ -986,6 +986,13 @@ export function dropOwnVersionBumpCommit({
   return true;
 }
 
+export function hasVersionBumpAhead({
+  captureCommand = (command, args) => capture(command, args),
+} = {}) {
+  const subjects = captureCommand("git", ["log", "--format=%s", "origin/main..HEAD"]);
+  return subjects.split(/\r?\n/).some((subject) => subject === VERSION_BUMP_SUBJECT);
+}
+
 async function validateAgainstMovingMain(branch) {
   let versionBumpCommitSha;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -994,8 +1001,13 @@ async function validateAgainstMovingMain(branch) {
     const baseBeforeValidation = originMainSha();
     dropOwnVersionBumpCommit({ commitSha: versionBumpCommitSha });
     rebaseOntoOriginMain(branch);
-    const bump = await commitPatchVersionBump();
-    versionBumpCommitSha = bump.commitSha;
+    if (hasVersionBumpAhead()) {
+      versionBumpCommitSha = undefined;
+      console.log("Reusing the existing patch version bump from this submission branch.");
+    } else {
+      const bump = await commitPatchVersionBump();
+      versionBumpCommitSha = bump.commitSha;
+    }
     validateWorkspace();
     if (hasWorkingTreeChanges()) {
       console.log("Committing automatic line ending normalization changes...");

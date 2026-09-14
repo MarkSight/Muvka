@@ -409,12 +409,19 @@ export function CreationHomeShell({
   );
 
   const timelineRequests = useMemo(() => timelineRequestViewModels(timelineRows), [timelineRows]);
+  const activeGenerationRequestKey = useMemo(
+    () =>
+      timelineRequests
+        .filter((request) => ["accepted", "queued", "running"].includes(request.state))
+        .map((request) => request.id)
+        .sort()
+        .join("\0"),
+    [timelineRequests],
+  );
 
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
-    const activeIds = timelineRequests
-      .filter((request) => ["accepted", "queued", "running"].includes(request.state))
-      .map((request) => request.id);
+    const activeIds = activeGenerationRequestKey ? activeGenerationRequestKey.split("\0") : [];
     if (activeIds.length === 0) {
       setGenerationStreamState("disconnected");
       return;
@@ -433,7 +440,7 @@ export function CreationHomeShell({
       removeIdentityListener();
       for (const requestId of activeIds) stream.unsubscribe(requestId);
     };
-  }, [queryClient, router, timelineRequests]);
+  }, [activeGenerationRequestKey, queryClient, router]);
 
   // D-004: the committed session's immutable scope, derived from the thread
   // list DTO for the read-only chip.

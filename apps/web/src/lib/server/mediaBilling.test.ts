@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   assets,
@@ -11,7 +13,7 @@ import {
   videoTracks,
 } from "@markartland/db";
 import type { TaskRow } from "@markartland/tasks";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMMERCE_CONFIG, adjustAccount, balance, reserveCredits } from "./commerce";
 import { encodeModelRef } from "./llm";
 import { recoverVideoRemoteResults } from "./videoRemoteRecovery";
@@ -78,7 +80,18 @@ vi.mock("./outboundPolicy", () => ({
     routeToFakeProvider(String(url), init),
 }));
 
-beforeAll(() => {});
+const isolatedDataRoot = mkdtempSync(join(tmpdir(), "markartland-media-billing-"));
+const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
+
+beforeAll(() => {
+  process.env.MARKARTLAND_DATA_DIR = isolatedDataRoot;
+});
+
+afterAll(() => {
+  if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
+  else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
+  rmSync(isolatedDataRoot, { recursive: true, force: true });
+});
 
 function makeDb() {
   const db = createDb(":memory:");

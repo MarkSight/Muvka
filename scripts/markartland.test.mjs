@@ -12,6 +12,7 @@ import {
   dropOwnVersionBumpCommit,
   hasCurrentRuntimeWebBuild,
   hasRuntimeWebBuild,
+  hasVersionBumpAhead,
   installShellExitCleanup,
   isRegistryNetworkFailure,
   pnpmArgsWithInstallDefaults,
@@ -752,4 +753,21 @@ test("dropping the version bump never rewrites a commit the launcher did not cre
 
   assert.equal(dropped, false);
   assert.deepEqual(events, []);
+});
+
+test("regression: a retry reuses a patch bump already ahead of origin/main（2026-09-13 提交重试版本复用）", () => {
+  const calls = [];
+  const found = hasVersionBumpAhead({
+    captureCommand: (command, args) => {
+      calls.push([command, args]);
+      return "fix: validated corrections\nchore: bump patch version\nfeat: homepage";
+    },
+  });
+
+  assert.equal(found, true);
+  assert.deepEqual(calls, [["git", ["log", "--format=%s", "origin/main..HEAD"]]]);
+  assert.equal(
+    hasVersionBumpAhead({ captureCommand: () => "fix: unrelated\nchore: bump minor version" }),
+    false,
+  );
 });

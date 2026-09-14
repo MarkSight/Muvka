@@ -189,6 +189,16 @@ describe("POST /api/creation/assets/upload", () => {
     expect(mocks.discardStoredFile).toHaveBeenCalled();
   });
 
+  it("keeps bytes owned by a materialized version when membership creation fails", async () => {
+    mocks.ensureScopeMembership.mockReturnValue({ ok: false, kind: "scope_not_found" });
+
+    const body = (await (
+      await POST(uploadRequest([bytesFile(PNG, "photo.png", "image/png")]))
+    ).json()) as { versions: Array<{ error: string }> };
+    expect(body.versions[0]).toEqual({ error: "storage_error", name: "photo.png" });
+    expect(mocks.discardStoredFile).not.toHaveBeenCalled();
+  });
+
   it("checks authentication before parsing the body", async () => {
     mocks.currentUserId.mockResolvedValue(null);
     const response = await POST(

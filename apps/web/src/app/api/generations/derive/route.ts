@@ -194,19 +194,13 @@ export async function POST(req: Request) {
     recipe: derivedRecipe,
     capabilityProfiles: GENERATION_PROFILE_REGISTRY,
     availability: resolveAvailability(db, userId),
-  });
-  if (!outcome.ok) return failureResponse(outcome);
-
-  // Link the derivation lineage: update the new request's parentRequestId
-  // and sourceCandidateId.
-  db.update(generationRequests)
-    .set({
+    lineage: {
       parentRequestId: source.requestId,
       sourceCandidateId: source.outputId,
       operation,
-    })
-    .where(eq(generationRequests.id, outcome.requestId))
-    .run();
+    },
+  });
+  if (!outcome.ok) return failureResponse(outcome);
 
   return NextResponse.json({
     requestId: outcome.requestId,

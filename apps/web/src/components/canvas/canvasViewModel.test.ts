@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { globSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { projectWaterfallItems } from "./canvasViewModel";
@@ -99,7 +100,7 @@ describe("D-028: module boundary tripwire", () => {
 
   it("none of canvasViewModel.ts / canvasWaterfall*.ts import React, InfiniteCanvas, or the query layer", () => {
     for (const file of sourceFiles) {
-      const contents = readFileSync(`${moduleDir}${file}`, "utf-8");
+      const contents = readFileSync(join(moduleDir, file), "utf-8");
       // Only real `import ...` statements are checked — explanatory comments
       // are allowed to mention InfiniteCanvas.tsx by name (see D-028 notes).
       const importLines = contents

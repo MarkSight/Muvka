@@ -80,6 +80,11 @@ export interface CreateGenerationRequestInput {
   recipe: unknown;
   capabilityProfiles: readonly GenerationCapabilityProfile[];
   availability: readonly GenerationProviderAvailabilityInput[];
+  lineage?: {
+    parentRequestId: string;
+    sourceCandidateId: string;
+    operation: "variant" | "extend" | "regenerate";
+  };
 }
 
 /** Minimal writer surface shared by the outer db and transaction clients. */
@@ -242,7 +247,9 @@ export function createGenerationRequest(
           threadId: thread.id,
           clientRequestId: input.clientRequestId,
           modality: normalized.modality,
-          operation: operationForRecipe(normalized),
+          operation: input.lineage?.operation ?? operationForRecipe(normalized),
+          parentRequestId: input.lineage?.parentRequestId ?? null,
+          sourceCandidateId: input.lineage?.sourceCandidateId ?? null,
           state: "accepted",
           promptText: normalized.prompt.text,
           promptNegative: normalized.prompt.negative ?? null,

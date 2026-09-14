@@ -23,7 +23,7 @@
 import { CreationHomeShell } from "@/components/home/CreationHomeShell";
 import { I18nProvider } from "@/lib/i18n/provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import React from "react";
+import type React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -37,16 +37,15 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-vi.mock("next/link", () => ({
-  default: React.forwardRef<HTMLAnchorElement, Record<string, unknown>>(
-    ({ children, href, className, title, ...props }, ref) =>
-      React.createElement(
-        "a",
-        { ref, href, className, title, ...props },
-        children as React.ReactNode,
-      ),
-  ),
-}));
+vi.mock("next/link", async () => {
+  const { createElement, forwardRef } = await import("react");
+  return {
+    default: forwardRef<HTMLAnchorElement, Record<string, unknown>>(
+      ({ children, href, className, title, ...props }, ref) =>
+        createElement("a", { ref, href, className, title, ...props }, children as React.ReactNode),
+    ),
+  };
+});
 
 // ---------------------------------------------------------------------------
 // Render helper: wraps CreationHomeShell in the providers it needs for

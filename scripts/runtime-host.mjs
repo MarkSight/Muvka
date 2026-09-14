@@ -291,6 +291,10 @@ async function main() {
   });
   const runtime = await startRuntime(layout, instance);
   console.log(`Runtime ready at http://${LOOPBACK}:${runtime.port}`);
+  const crash = (error) => {
+    console.error("[runtime-host] uncaught exception:", error);
+    stopRuntime({ ...runtime, lockPath: layout.lockPath }, "crash").finally(() => process.exit(1));
+  };
   const stop = () => {
     const forceExitTimer = setTimeout(() => process.exit(1), 10000);
     forceExitTimer.unref();
@@ -298,17 +302,10 @@ async function main() {
       .finally(() => process.exit())
       .finally(() => clearTimeout(forceExitTimer));
   };
+  process.once("uncaughtException", crash);
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 }
-
-process.on("uncaughtException", (err) => {
-  console.error("[runtime-host] uncaught exception:", err);
-  stopRuntime({ ...runtime, lockPath: layout.lockPath }, "crash").finally(() => process.exit(1));
-});
-process.on("unhandledRejection", (reason) => {
-  console.warn("[runtime-host] unhandled rejection:", reason);
-});
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
   main().catch((error) => {

@@ -78,12 +78,23 @@ test("regression: runtime host reuses only a lock that proves product identity�
   );
 });
 
-test("runtime host selects a dynamic loopback port without touching an unrelated listener", async () => {
+test("runtime host selects a dynamic loopback port without touching an unrelated listener", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "runtime-host-"));
   const dataRoot = join(root, "data");
   mkdirSync(dataRoot);
   const listener = createServer();
-  await new Promise((resolveReady) => listener.listen(0, "127.0.0.1", resolveReady));
+  try {
+    await new Promise((resolveReady, reject) => {
+      listener.once("error", reject);
+      listener.listen(0, "127.0.0.1", resolveReady);
+    });
+  } catch (error) {
+    if (error?.code === "EPERM") {
+      t.skip("environment forbids loopback listeners");
+      return;
+    }
+    throw error;
+  }
   const occupied = listener.address().port;
   const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
   const instance = await acquireRuntimeInstance(layout, { port: occupied });
@@ -91,6 +102,12 @@ test("runtime host selects a dynamic loopback port without touching an unrelated
   assert.notEqual(instance.port, occupied);
   assert.equal(listener.listening, true);
   await new Promise((resolveDone) => listener.close(resolveDone));
+});
+
+test("regression: importing runtime host does not install process-global crash handlers（2026-09-13 提交验证异常处理修复）", async () => {
+  const before = process.listenerCount("uncaughtException");
+  await import(`./runtime-host.mjs?listener-regression=${Date.now()}`);
+  assert.equal(process.listenerCount("uncaughtException"), before);
 });
 
 test("regression: runtime host binds MARKARTLAND_HOST for remote deployments but keeps health checks and origin on loopback（2026-09-05；start-web silently bound 127.0.0.1 on a remote server despite MARKARTLAND_HOST=0.0.0.0 being set, because it never read the variable — matching scripts/next-serve.mjs, which does）", async () => {

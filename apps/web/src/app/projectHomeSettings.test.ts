@@ -6,14 +6,18 @@ const root = join(__dirname, "..", "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 
 describe("project home global settings access", () => {
-  it("exposes SettingsModal on the project list page", () => {
-    // D-001/T-E06-F01-031: the project list owner moved from `/` to `/projects`;
-    // this tripwire follows the owner without weakening any assertion.
-    const source = read("src/app/projects/page.tsx");
+  it("exposes global settings through the shared AccountDock owner", () => {
+    const projectSource = read("src/app/projects/page.tsx");
+    const accountSource = read("src/components/shell/AccountDock.tsx");
 
-    expect(source).toContain('import { SettingsModal } from "@/components/settings/SettingsModal"');
-    expect(source).toContain("setSettingsOpen(true)");
-    expect(source).toContain("<SettingsModal");
+    expect(projectSource).toContain('import { AccountDock } from "@/components/shell/AccountDock"');
+    expect(projectSource).toContain("account={<AccountDock />}");
+    expect(projectSource).not.toContain("<SettingsModal");
+    expect(accountSource).toContain(
+      'import { SettingsModal } from "@/components/settings/SettingsModal"',
+    );
+    expect(accountSource).toContain("setSettingsOpen(true)");
+    expect(accountSource).toContain("<SettingsModal");
   });
 
   it("shows unpublished objectized templates as locked previews outside creatable scenarios", () => {
