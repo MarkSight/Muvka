@@ -65,6 +65,10 @@ export default defineConfig({
   },
   test: {
     testTimeout: 30_000,
+    // Keep Windows worker IPC below the saturation point. The full suite can
+    // otherwise finish every assertion and still report an onTaskUpdate RPC
+    // timeout while many jsdom workers flush results at once.
+    maxWorkers: 4,
     environment: "jsdom",
     setupFiles: ["./vitest.setup.ts"],
     // Real-browser tests are owned by Playwright; importing them into Vitest

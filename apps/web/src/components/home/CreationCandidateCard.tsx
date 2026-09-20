@@ -5,10 +5,9 @@
  * T-E06-F07-037).
  *
  * One candidate output of a generation request:
- *   - ready: a placeholder media frame — mediaKind icon + technical metadata
- *     plus the note that real media serving is wired by the project asset
- *     viewer owner. There is deliberately NO <video>/<img> element, so a list
- *     of results can never autoplay video (D-011).
+ *   - ready with a stored version: an inline image, audio or video preview.
+ *     Video is muted and never autoplays; images lazy-load.
+ *   - otherwise: a placeholder frame with kind and technical metadata.
  *   - failed/quarantined: the error reason is rendered instead (D-013 可解释).
  *   - lateResult / native-audio badges per D-025.
  *
@@ -112,6 +111,11 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
     width: output.width,
     height: output.height,
   });
+  const mediaKind = output.mediaKind ?? request.modality;
+  const hasMedia = ready && Boolean(output.mediaVersionId);
+  const mediaSrc = output.mediaVersionId
+    ? `/api/media-versions/${encodeURIComponent(output.mediaVersionId)}`
+    : null;
 
   const actionsByKind = useMemo(
     () => new Map(output.actions.map((a) => [a.kind, a])),
@@ -123,6 +127,7 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
       className="creation-candidate-card"
       data-candidate-state={output.state}
       data-candidate-id={output.id}
+      data-candidate-has-media={hasMedia}
     >
       <span className="creation-candidate-state">
         {translateTimelineKey(t, timelineCandidateStateKey(output.state))}
@@ -138,15 +143,26 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
         )}
       </span>
 
-      {/* D-011: placeholder frame instead of a media element — no autoplay. */}
       <span className="creation-candidate-frame" data-candidate-frame="true">
-        <KindIcon mediaKind={output.mediaKind ?? request.modality} />
-        <span className="break-words text-xs">
-          {output.mediaKind ?? request.modality}
-          {extent ? ` · ${extent}` : ""}
-          {` · #${output.ordinal + 1}`}
-        </span>
-        {ready && (
+        {hasMedia && mediaKind === "video" && (
+          <video src={mediaSrc ?? undefined} preload="metadata" muted playsInline controls />
+        )}
+        {hasMedia && mediaKind === "image" && (
+          <img src={mediaSrc ?? undefined} loading="lazy" alt="" />
+        )}
+        {hasMedia && mediaKind === "audio" && (
+          // biome-ignore lint/a11y/useMediaCaption: generated audio versions do not have a caption track.
+          <audio src={mediaSrc ?? undefined} preload="metadata" controls />
+        )}
+        {!hasMedia && <KindIcon mediaKind={mediaKind} />}
+        {!hasMedia && (
+          <span className="break-words text-xs">
+            {mediaKind}
+            {extent ? ` · ${extent}` : ""}
+            {` · #${output.ordinal + 1}`}
+          </span>
+        )}
+        {ready && !hasMedia && (
           <span className="creation-timeline-note break-words" data-media-pending-note="true">
             {t.creationTimelineMediaPendingNote}
           </span>

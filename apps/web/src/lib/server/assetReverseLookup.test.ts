@@ -378,7 +378,7 @@ describe("asset-references route contract", () => {
         params: Promise.resolve({ projectId: "prj_1" }),
       });
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toEqual({ error: "invalid_input" });
+      await expect(response.json()).resolves.toMatchObject({ error: "invalid_input" });
     }
   });
 

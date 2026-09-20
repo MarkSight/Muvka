@@ -24,7 +24,9 @@ function assetsPanelSource(): string {
 
 describe("production tab order", () => {
   it("orders tabs by the production pipeline and defaults to the asset list", () => {
-    expect(source).toContain('const [active, setActive] = useState("asset_list")');
+    expect(source).toContain(
+      'const [active, setActive] = useState(searchParams?.get("tab") ?? "asset_list")',
+    );
     const assetIdx = source.indexOf('{ kind: "asset_list"');
     const storyboardIdx = source.indexOf('{ kind: "storyboard_table"');
     const tracksIdx = source.indexOf('{ kind: "video_tracks"');

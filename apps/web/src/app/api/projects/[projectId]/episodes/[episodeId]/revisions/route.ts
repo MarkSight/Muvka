@@ -127,7 +127,11 @@ export async function POST(req: Request, ctx: Params) {
   const db = await resolve(projectId, episodeId);
   if (!db) return NextResponse.json({ error: "not_found" }, { status: 404 });
   const parsed = Body.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
   const context = {
     projectId,
     actor: "user" as const,

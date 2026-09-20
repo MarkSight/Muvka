@@ -76,7 +76,11 @@ export async function PATCH(req: Request, ctx: Params) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
   const parsed = UpdateBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
 
   const { db } = serverContext();
   const result = updateEpisodeContinuity(
@@ -103,7 +107,11 @@ export async function POST(req: Request, ctx: Params) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
   const parsed = BindingBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
 
   const { db } = serverContext();
   const result = upsertEpisodeCharacterBinding(db, context(projectId, episodeId), {
@@ -121,7 +129,11 @@ export async function DELETE(req: Request, ctx: Params) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
   const parsed = DeleteBindingBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
 
   const { db } = serverContext();
   const result = deleteEpisodeCharacterBinding(db, context(projectId, episodeId), {

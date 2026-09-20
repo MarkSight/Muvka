@@ -244,10 +244,10 @@ function ProjectSection({ projectId }: { projectId: string }) {
       return queryClient.invalidateQueries({ queryKey: ["project", projectId] });
     },
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToSaveProjectSettings;
-	      useFeedbackStore
-	        .getState()
-	        .notify({ tone: "error", message, mergeKey: "settings-project-save" });
+      const message = error instanceof Error ? error.message : t.failedToSaveProjectSettings;
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-project-save" });
     },
   });
 
@@ -516,10 +516,10 @@ function ConnectionsPanel({
     },
     onError: (error, providerId) => {
       setTestResult((prev) => ({ ...prev, [providerId]: "disconnected" }));
-const message = error instanceof Error ? error.message : t.connectionTestFailed;
-	      useFeedbackStore
-	        .getState()
-	        .notify({ tone: "error", message, mergeKey: `settings-test-${providerId}` });
+      const message = error instanceof Error ? error.message : t.connectionTestFailed;
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: `settings-test-${providerId}` });
     },
   });
 
@@ -819,10 +819,10 @@ function ComfyFilesManager() {
       api("/api/comfy-files", { method: "POST", json: { kind: "image", ...body } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToImportWorkflow;
-	      useFeedbackStore
-	        .getState()
-	        .notify({ tone: "error", message, mergeKey: "settings-comfy-add" });
+      const message = error instanceof Error ? error.message : t.failedToImportWorkflow;
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-comfy-add" });
     },
   });
 
@@ -830,10 +830,10 @@ const message = error instanceof Error ? error.message : t.failedToImportWorkflo
     mutationFn: (id: string) => api(`/api/comfy-files/${id}`, { method: "DELETE" }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToRemoveWorkflow;
-	      useFeedbackStore
-	        .getState()
-	        .notify({ tone: "error", message, mergeKey: "settings-comfy-remove" });
+      const message = error instanceof Error ? error.message : t.failedToRemoveWorkflow;
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-comfy-remove" });
     },
   });
 
@@ -998,10 +998,10 @@ function ServicesSection() {
     mutationFn: (body: Binding) => api("/api/settings/bindings", { method: "PUT", json: body }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["bindings"] }),
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToSaveBinding;
-	      useFeedbackStore
-	        .getState()
-	        .notify({ tone: "error", message, mergeKey: "settings-binding-save" });
+      const message = error instanceof Error ? error.message : t.failedToSaveBinding;
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-binding-save" });
     },
   });
 
@@ -1017,10 +1017,10 @@ const message = error instanceof Error ? error.message : t.failedToSaveBinding;
       api("/api/settings/agent", { method: "PUT", json: { subagentModel } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["agent-settings"] }),
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToSaveSubAgentModel;
-	      useFeedbackStore
-	        .getState()
-	        .notify({ tone: "error", message, mergeKey: "settings-subagent-save" });
+      const message = error instanceof Error ? error.message : t.failedToSaveSubAgentModel;
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-subagent-save" });
     },
   });
 
@@ -1127,10 +1127,10 @@ function StorageSection() {
       api("/api/settings/storage", { method: "PUT", json: { root: value } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["storage"] }),
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToSaveStorageRoot;
-	      useFeedbackStore
-	        .getState()
-	        .notify({ tone: "error", message, mergeKey: "settings-storage-root" });
+      const message = error instanceof Error ? error.message : t.failedToSaveStorageRoot;
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-storage-root" });
     },
   });
 
@@ -1143,10 +1143,10 @@ const message = error instanceof Error ? error.message : t.failedToSaveStorageRo
       queryClient.invalidateQueries({ queryKey: ["assets"] });
     },
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToClearStorage;
-	      useFeedbackStore
-	        .getState()
-	        .notify({ tone: "error", message, mergeKey: "settings-storage-clear" });
+      const message = error instanceof Error ? error.message : t.failedToClearStorage;
+      useFeedbackStore
+        .getState()
+        .notify({ tone: "error", message, mergeKey: "settings-storage-clear" });
     },
   });
 

@@ -410,9 +410,7 @@ export function createGenerationRequest(
  * committing any new rows.
  */
 class IdempotencySignal extends Error {
-  constructor(
-    public readonly result: GenerationRequestOutcome | GenerationRequestFailure,
-  ) {
+  constructor(public readonly result: GenerationRequestOutcome | GenerationRequestFailure) {
     super("idempotency");
     this.name = "IdempotencySignal";
   }

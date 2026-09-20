@@ -72,9 +72,7 @@ describe("canonical generated prose consumers", () => {
     expect(markdownView).toContain('className="compact-table result-structured');
     expect(markdownEditor).toContain("className={`panel result-surface p-4");
     expect(agentConversation).toContain('className="result-surface rounded-lg px-3 py-2 text-sm"');
-    expect(agentConversation).toContain(
-      'className="result-content whitespace-pre-wrap leading-relaxed"',
-    );
+    expect(agentConversation).toContain("<MarkdownView");
   });
 
   it("leaves user messages and transient execution disclosures neutral", () => {

@@ -61,7 +61,11 @@ export async function PATCH(req: Request, ctx: Params) {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const parsed = PatchThreadBodySchema.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
   const { threadId } = await ctx.params;
   const { db } = serverContext();
   const result = patchCreationThread(db, userId, threadId, parsed.data);

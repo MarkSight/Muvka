@@ -205,3 +205,36 @@ test("runtime host keeps the lock when persisted process termination fails", asy
   );
   assert.equal(existsSync(lockPath), true);
 });
+
+test("missing Next resources release the owned startup lock without attempting installation", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-missing-"));
+  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: root } });
+  const instance = await acquireRuntimeInstance(layout);
+  assert.ok(existsSync(layout.lockPath));
+  await assert.rejects(startRuntime(layout, instance), /resource missing/);
+  assert.equal(existsSync(layout.lockPath), false);
+});
+
+test("closing a desktop that reused another service leaves that service and lock intact", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-reused-"));
+  const lockPath = join(root, "runtime-host.json");
+  writeFileSync(lockPath, "existing owner");
+  await stopRuntime({ kind: "reused", pid: process.pid, lockPath });
+  assert.equal(readFileSync(lockPath, "utf8"), "existing owner");
+});
+
+test("spawn ENOENT is reported and releases the reserved runtime lock", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-spawn-"));
+  const layout = resolveRuntimeLayout({
+    root,
+    env: { MARKARTLAND_DATA_DIR: root, MARKARTLAND_RUNTIME_NODE: join(root, "missing-node.exe") },
+  });
+  mkdirSync(join(layout.webDir, "node_modules", "next", "dist", "bin"), { recursive: true });
+  writeFileSync(layout.nextBin, "");
+  const instance = await acquireRuntimeInstance(layout);
+  await assert.rejects(
+    startRuntime(layout, instance, { fetchImpl: async () => new Response("", { status: 503 }) }),
+    /ENOENT/,
+  );
+  assert.equal(existsSync(layout.lockPath), false);
+});

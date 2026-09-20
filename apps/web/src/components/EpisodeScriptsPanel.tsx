@@ -84,8 +84,8 @@ export function EpisodeScriptsPanel({
       invalidate();
     },
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToCreateEpisode;
-	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "episode-create" });
+      const message = error instanceof Error ? error.message : t.failedToCreateEpisode;
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "episode-create" });
     },
   });
 
@@ -97,8 +97,8 @@ const message = error instanceof Error ? error.message : t.failedToCreateEpisode
       }),
     onSuccess: invalidate,
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToSaveEpisode;
-	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "episode-save" });
+      const message = error instanceof Error ? error.message : t.failedToSaveEpisode;
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "episode-save" });
     },
   });
 
@@ -110,8 +110,8 @@ const message = error instanceof Error ? error.message : t.failedToSaveEpisode;
       invalidate();
     },
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToDeleteEpisode;
-	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "episode-remove" });
+      const message = error instanceof Error ? error.message : t.failedToDeleteEpisode;
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "episode-remove" });
     },
   });
 

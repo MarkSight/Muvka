@@ -38,7 +38,11 @@ export async function PATCH(req: Request, ctx: Params) {
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const parsed = PatchBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
 
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -64,7 +68,11 @@ export async function DELETE(req: Request, ctx: Params) {
 
   const body = await readJsonBodyOrNull(req);
   const parsed = DeleteBody.safeParse(body);
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
 
   const { db, taskCenter } = serverContext();
   const userId = await currentUserId();

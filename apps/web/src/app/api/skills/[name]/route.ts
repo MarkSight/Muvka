@@ -26,7 +26,11 @@ export async function PUT(req: Request, ctx: Params) {
   if (!admin.ok) return admin.response;
   const { name } = await ctx.params;
   const parsed = PutBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
   if (!/^---\n[\s\S]*?\n---/.test(parsed.data.raw)) {
     return NextResponse.json({ error: "missing_frontmatter" }, { status: 400 });
   }
@@ -48,7 +52,11 @@ export async function PATCH(req: Request, ctx: Params) {
   if (!admin.ok) return admin.response;
   const { name } = await ctx.params;
   const parsed = PatchBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
   setSkillEnabled(name, parsed.data.enabled);
   return NextResponse.json({ ok: true });
 }

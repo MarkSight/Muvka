@@ -18,7 +18,11 @@ export async function GET(req: Request) {
     .min(0)
     .max(1_000_000)
     .safeParse(new URL(req.url).searchParams.get("offset") ?? 0);
-  if (!offset.success) return NextResponse.json({ error: "invalid_input", fields: offset.error.flatten() }, { status: 400 });
+  if (!offset.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: offset.error.flatten() },
+      { status: 400 },
+    );
   const { db } = serverContext();
   return NextResponse.json({
     account: accountCommerce(db, userId),

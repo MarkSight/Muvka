@@ -148,7 +148,11 @@ export async function POST(req: Request, ctx: Params) {
   }
 
   const parsed = CreateBatchSchema.safeParse(input);
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
 
   const { db, taskCenter } = serverContext();
   const missing = modelPreflight(db, projectId);

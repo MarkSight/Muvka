@@ -6,7 +6,11 @@ import { NextResponse } from "next/server";
 
 export async function POST(req: Request) {
   const parsed = registrationBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
   const ip = clientIp(req);
   if (!consumeLoginAttempts(loginAttemptKeys(parsed.data.name, ip)))
     return NextResponse.json({ error: "too_many_attempts" }, { status: 429 });

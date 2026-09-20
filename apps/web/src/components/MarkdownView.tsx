@@ -15,7 +15,10 @@ export const MarkdownView = memo(function MarkdownView({
   ...rest
 }: { content: string; "data-streaming"?: boolean }) {
   return (
-    <div className="markdown-view result-content space-y-3 text-sm leading-relaxed break-words overflow-x-hidden" {...rest}>
+    <div
+      className="markdown-view result-content space-y-3 text-sm leading-relaxed break-words overflow-x-hidden"
+      {...rest}
+    >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{

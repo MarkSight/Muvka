@@ -1,7 +1,8 @@
 "use client";
 
-import { AdminPreview } from "@/components/AdminPreview";
-import { SettingsModal } from "@/components/settings/SettingsModal";
+import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
+import { AccountDock } from "@/components/shell/AccountDock";
+import { AppSidebar } from "@/components/shell/AppSidebar";
 import { api } from "@/lib/api";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useI18n } from "@/lib/i18n/provider";
@@ -24,7 +25,7 @@ import {
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LogOut, RotateCcw, Settings, Trash2, X } from "lucide-react";
+import { RotateCcw, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactElement, cloneElement, useEffect, useId, useMemo, useState } from "react";
@@ -106,7 +107,6 @@ function ProjectsPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [projectType, setProjectType] = useState(DEFAULT_SCENARIO_ID);
   const [name, setName] = useState("");
   const [intro, setIntro] = useState("");
@@ -239,8 +239,8 @@ function ProjectsPage() {
       router.push(`/p/${data.project.id}/${entryStageFor(data.project.projectType)}`);
     },
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToCreateProject;
-	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-create" });
+      const message = error instanceof Error ? error.message : t.failedToCreateProject;
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-create" });
     },
   });
 
@@ -255,8 +255,8 @@ const message = error instanceof Error ? error.message : t.failedToCreateProject
       closeDeleteDialog();
     },
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToTrashProject;
-	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-trash" });
+      const message = error instanceof Error ? error.message : t.failedToTrashProject;
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-trash" });
     },
   });
 
@@ -274,8 +274,8 @@ const message = error instanceof Error ? error.message : t.failedToTrashProject;
       setSelectedMediaKinds([]);
     },
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToPurgeProject;
-	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-purge" });
+      const message = error instanceof Error ? error.message : t.failedToPurgeProject;
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-purge" });
     },
   });
 
@@ -286,8 +286,8 @@ const message = error instanceof Error ? error.message : t.failedToPurgeProject;
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToRestoreProject;
-	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-restore" });
+      const message = error instanceof Error ? error.message : t.failedToRestoreProject;
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-restore" });
     },
   });
 
@@ -358,29 +358,14 @@ const message = error instanceof Error ? error.message : t.failedToRestoreProjec
 
   return (
     <div className="flex h-screen overflow-hidden">
-      <aside className="flex h-screen w-52 shrink-0 flex-col border-r border-edge bg-panel p-3">
-        <div className="mb-4 px-2 text-sm font-semibold text-white">{t.appName}</div>
-        <nav className="flex-1 space-y-1">
-          <button
-            type="button"
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Settings size={15} />
-            {t.settings}
-          </button>
-        </nav>
-        <AdminPreview />
-        <button
-          type="button"
-          className="mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
-          onClick={logout}
-          disabled={loggingOut}
-        >
-          <LogOut size={15} />
-          {t.logout}
-        </button>
-      </aside>
+      <AppSidebar
+        brand={<div className="text-sm font-semibold text-white">{t.appName}</div>}
+        primaryAction={null}
+        search={null}
+        navigation={null}
+        status={<ConnectionStatusLight />}
+        account={<AccountDock />}
+      />
       <main className="min-w-0 flex-1 overflow-y-auto p-8">
         <div className="mx-auto max-w-4xl space-y-6">
           <header className="flex items-center justify-between">
@@ -823,7 +808,6 @@ const message = error instanceof Error ? error.message : t.failedToRestoreProjec
           </div>
         </div>
       )}
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 }

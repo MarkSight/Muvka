@@ -519,7 +519,7 @@ describe("POST /api/media-versions/[id]/copy-to-project", () => {
     ]) {
       const response = await copyToProject(versionId, forged);
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: "invalid_input" });
+      expect(await response.json()).toMatchObject({ error: "invalid_input" });
     }
   });
 

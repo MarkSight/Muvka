@@ -1,15 +1,16 @@
 # 贡献指南
 
 ## 开发环境要求
-- Node.js >= 22
-- pnpm >= 10.6.2
+- Node.js >= 22.12.0
+- pnpm 10.6.2
 
 ## 快速开始
 
 ```bash
 git clone <repo>
 cd MarkArtLand
-pnpm install       # 安装依赖 + 自动注册 git merge driver
+corepack prepare pnpm@10.6.2 --activate # 显式准备包管理器
+node scripts/markartland.mjs install   # 按锁文件准备缓存、离线安装与构建
 pnpm dev           # 启动开发服务
 ```
 

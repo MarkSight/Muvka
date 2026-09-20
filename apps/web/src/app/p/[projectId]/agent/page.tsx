@@ -34,16 +34,20 @@ export default function AgentPage() {
   const searchParams = useSearchParams();
   const [chat, setChat] = useState<AgentConversationApi | null>(null);
   const agentConversations = useAgentConversations(projectId);
+  const { selectedSessionId, selectSession } = agentConversations;
 
   // Sync selected session to/from URL search params.
   const sessionParam = searchParams?.get("session");
   useEffect(() => {
-    if (sessionParam && sessionParam !== agentConversations.selectedSessionId) {
-      agentConversations.selectSession(sessionParam);
+    if (sessionParam && sessionParam !== selectedSessionId) {
+      selectSession(sessionParam);
     }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedSessionId, selectSession, sessionParam]);
   useEffect(() => {
-    if (agentConversations.selectedSessionId && agentConversations.selectedSessionId !== sessionParam) {
+    if (
+      agentConversations.selectedSessionId &&
+      agentConversations.selectedSessionId !== sessionParam
+    ) {
       const params = new URLSearchParams(searchParams?.toString() ?? "");
       params.set("session", agentConversations.selectedSessionId);
       window.history.replaceState(null, "", `?${params.toString()}`);

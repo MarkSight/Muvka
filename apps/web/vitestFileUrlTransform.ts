@@ -12,7 +12,7 @@ export function restoreRepositoryFileUrls(source: string, webRoot: string): stri
     (_match, encodedPath: string) => {
       const vitePath = JSON.parse(encodedPath) as string;
       const absolutePath = vitePath.startsWith("/@fs/")
-        ? vitePath.slice(4)
+        ? vitePath.slice(4).replace(/^\/([A-Za-z]:\/)/, "$1")
         : resolve(webRoot, `.${vitePath}`);
       return `new URL(${JSON.stringify(pathToFileURL(absolutePath).href)})`;
     },

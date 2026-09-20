@@ -39,7 +39,8 @@ test("pullLatestMain auto-commits an uncommitted edit on main instead of errorin
   git(remoteWorkerDir, "config", "user.name", "Remote Worker");
   git(remoteWorkerDir, "config", "user.email", "remote-worker@example.invalid");
   await writeFile(join(remoteWorkerDir, "shared.txt"), "remote work\n");
-  git(remoteWorkerDir, "add", "shared.txt");
+  await writeFile(join(remoteWorkerDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+  git(remoteWorkerDir, "add", "shared.txt", "pnpm-lock.yaml");
   git(remoteWorkerDir, "commit", "-m", "remote work");
   git(remoteWorkerDir, "push", "origin", "main");
   const remoteTip = git(originDir, "rev-parse", "main");
@@ -48,7 +49,12 @@ test("pullLatestMain auto-commits an uncommitted edit on main instead of errorin
   await writeFile(join(localDir, "shared.txt"), "local edit\n");
 
   const messages = [];
-  pullLatestMain({ rootDir: localDir, log: (message) => messages.push(message) });
+  pullLatestMain({
+    rootDir: localDir,
+    log: (message) => messages.push(message),
+    runPnpm: () => assert.fail("Pulling a lockfile change must not install or build"),
+  });
+  assert.match(messages.join("\n"), /Choose option 1 explicitly/);
 
   // Main is now an exact mirror of origin/main; the pull is not blocked.
   assert.equal(git(localDir, "rev-parse", "main"), remoteTip);

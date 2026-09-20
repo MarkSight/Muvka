@@ -7,19 +7,19 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
-  cleanupStaleInstallArtifacts,
   commitPatchVersionBump,
   dropOwnVersionBumpCommit,
   hasCurrentRuntimeWebBuild,
   hasRuntimeWebBuild,
   hasVersionBumpAhead,
   installShellExitCleanup,
+  installSqlitePrebuild,
   isRegistryNetworkFailure,
   pnpmArgsWithInstallDefaults,
   pnpmSpawnOptions,
   pnpmWithRegistryFallback,
+  prepareWorkspaceDependencies,
   pushPrAndMerge,
-  quarantineIncompleteNodeModules,
   registryEnv,
   resolveGhCommand,
   resolvePnpmCommand,
@@ -238,15 +238,13 @@ test("uses the configured npm mirror for dependency install fallback", () => {
   );
 });
 
-test("adds non-interactive pnpm install purge confirmation default", () => {
-  assert.deepEqual(pnpmArgsWithInstallDefaults(["install"]), [
-    "install",
-    "--config.confirmModulesPurge=false",
-  ]);
-  assert.deepEqual(pnpmArgsWithInstallDefaults(["install", "--config.confirmModulesPurge=false"]), [
-    "install",
-    "--config.confirmModulesPurge=false",
-  ]);
+test("installation is frozen, offline and skips dependency lifecycle scripts", () => {
+  const args = pnpmArgsWithInstallDefaults(["install"]);
+  for (const flag of ["--frozen-lockfile", "--ignore-scripts", "--offline"])
+    assert.ok(args.includes(flag));
+  assert.deepEqual(pnpmArgsWithInstallDefaults(args), args);
+  assert.throws(() => pnpmArgsWithInstallDefaults(["install", "--force"]), /force repair/);
+  assert.throws(() => pnpmArgsWithInstallDefaults(["install", "--no-frozen-lockfile"]), /unlocked/);
   assert.deepEqual(pnpmArgsWithInstallDefaults(["build"]), ["build"]);
 });
 
@@ -272,6 +270,26 @@ test("downloads the database prebuild explicitly instead of falling back to a lo
   assert.deepEqual(result.args, [prebuildBin, "--verbose"]);
   assert.equal(result.cwd, packageDir);
   assert.deepEqual(resolved, ["better-sqlite3/package.json", "prebuild-install/bin.js"]);
+});
+
+test("healthy native modules never download; a successful downloader still needs an ABI load probe", async () => {
+  await installSqlitePrebuild({
+    probe: () => ({ status: 0 }),
+    planCommand: () => assert.fail("must reuse healthy native module"),
+  });
+  let downloads = 0;
+  await assert.rejects(
+    installSqlitePrebuild({
+      probe: () => ({ status: 1 }),
+      planCommand: () => ({ command: "installer", args: [], cwd: "." }),
+      runCommand: async () => {
+        downloads++;
+        return { status: 0 };
+      },
+    }),
+    /cannot load under the service Node/,
+  );
+  assert.equal(downloads, 1);
 });
 
 test("reuses an existing production Web build even when sources change", async () => {
@@ -394,13 +412,13 @@ test("detects registry tarball network failures without treating lockfile errors
   );
 });
 
-test("switches registry on tarball timeout and cleans incomplete install residue after success", async () => {
+test("switches registry on cache fetch failure without deleting existing dependencies", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "markartland-install-fallback-"));
   mkdirSync(join(rootDir, "node_modules", ".pnpm"), { recursive: true });
   writeFileSync(join(rootDir, "node_modules", ".pnpm", "partial"), "leftover");
 
   const calls = [];
-  pnpmWithRegistryFallback(["install", "--frozen-lockfile"], {
+  await pnpmWithRegistryFallback(["fetch", "--frozen-lockfile"], {
     cwd: rootDir,
     registries: [
       {
@@ -436,15 +454,19 @@ test("switches registry on tarball timeout and cleans incomplete install residue
   );
   assert.equal(existsSync(join(rootDir, ".tmp", "stale-install")), false);
   assert.equal(existsSync(join(rootDir, "node_modules", ".modules.yaml")), true);
+  assert.equal(
+    await readFile(join(rootDir, "node_modules", ".pnpm", "partial"), "utf8"),
+    "leftover",
+  );
 });
 
 test("does not switch registry for non-network install failures", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "markartland-install-lockfile-"));
   const calls = [];
 
-  assert.throws(
+  await assert.rejects(
     () =>
-      pnpmWithRegistryFallback(["install", "--frozen-lockfile"], {
+      pnpmWithRegistryFallback(["fetch", "--frozen-lockfile"], {
         cwd: rootDir,
         registries: [
           {
@@ -468,22 +490,85 @@ test("does not switch registry for non-network install failures", async () => {
           };
         },
       }),
-    /Install dependencies failed with npmjs mirror|pnpm command failed with npmjs mirror/,
+    /failed with npmjs/,
   );
   assert.deepEqual(calls, ["https://registry.npmjs.org/"]);
 });
 
-test("quarantines incomplete node_modules and removes stale install artifacts", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "markartland-install-cleanup-"));
-  mkdirSync(join(rootDir, "node_modules", ".pnpm", ".ignored"), { recursive: true });
-  mkdirSync(join(rootDir, ".tmp", "stale-install", "old"), { recursive: true });
+test("wall deadline advances to next cache source; cancellation and kill failure never retry", async () => {
+  const registries = [
+    { name: "first", registry: "https://first.invalid" },
+    { name: "second", registry: "https://second.invalid" },
+  ];
+  for (const failure of [
+    { timedOut: true },
+    { cancelled: true },
+    { error: new Error("kill failed") },
+  ]) {
+    let calls = 0;
+    const result = pnpmWithRegistryFallback(["fetch", "--frozen-lockfile"], {
+      registries,
+      log: () => {},
+      resolveCommand: (args) => ["pnpm", args, {}],
+      runCommand: async (_command, _args, options) => {
+        assert.equal(options.timeoutMs, 120_000);
+        calls++;
+        return calls === 1 ? { status: null, ...failure } : { status: 0 };
+      },
+    });
+    if (failure.timedOut) {
+      await result;
+      assert.equal(calls, 2);
+    } else {
+      await assert.rejects(result, /cancelled|kill failed/);
+      assert.equal(calls, 1);
+    }
+  }
+});
 
-  assert.equal(quarantineIncompleteNodeModules({ rootDir, log: () => {} }), true);
-  assert.equal(existsSync(join(rootDir, "node_modules")), false);
+test("failed cache preparation preserves live dependencies and lockfile; never runs install", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-fetch-failure-"));
+  mkdirSync(join(rootDir, "node_modules"));
+  writeFileSync(join(rootDir, "node_modules", "keep"), "working runtime");
+  writeFileSync(join(rootDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+  await assert.rejects(
+    prepareWorkspaceDependencies({
+      rootDir,
+      fetchDependencies: async (_args, options) => {
+        assert.notEqual(options.cwd, rootDir);
+        assert.equal(
+          await readFile(join(options.cwd, "pnpm-lock.yaml"), "utf8"),
+          "lockfileVersion: '9.0'\n",
+        );
+        throw new Error("slow source");
+      },
+      runCommand: () => assert.fail("must not install after failed fetch"),
+    }),
+    /slow source/,
+  );
+  assert.equal(await readFile(join(rootDir, "node_modules", "keep"), "utf8"), "working runtime");
+  assert.equal(await readFile(join(rootDir, "pnpm-lock.yaml"), "utf8"), "lockfileVersion: '9.0'\n");
+});
 
-  const removed = cleanupStaleInstallArtifacts({ rootDir, log: () => {} });
-  assert.ok(removed.some((path) => path.endsWith(join(".tmp", "stale-install"))));
-  assert.equal(existsSync(join(rootDir, ".tmp", "stale-install")), false);
+test("successful preparation installs offline exactly once and never retries a failed install", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-offline-install-"));
+  const calls = [];
+  await assert.rejects(
+    prepareWorkspaceDependencies({
+      rootDir,
+      fetchDependencies: async () => calls.push("fetch"),
+      resolveCommand: (args) => ["pnpm", args, {}],
+      runCommand: async (_command, args) => {
+        calls.push("install");
+        assert.ok(args.includes("--offline"));
+        assert.ok(args.includes("--frozen-lockfile"));
+        assert.ok(args.includes("--ignore-scripts"));
+        return { status: 1, stderr: "bad dependency" };
+      },
+    }),
+    /no force repair/,
+  );
+  assert.deepEqual(calls, ["fetch", "install"]);
 });
 
 test("terminates the spawned web process tree on Windows", () => {

@@ -582,8 +582,12 @@ export default function AssetsPage() {
                     derivedCandidatesById={candidatesByTarget}
                     selected={selected.has(asset.id)}
                     onToggle={() => toggle(asset.id)}
-                    onSelectCandidate={(candidateId) => selectCandidate.mutate({ candidateId, assetId: asset.id })}
-                    candidatePending={selectCandidate.isPending && selectCandidate.variables?.assetId === asset.id}
+                    onSelectCandidate={(candidateId) =>
+                      selectCandidate.mutate({ candidateId, assetId: asset.id })
+                    }
+                    candidatePending={
+                      selectCandidate.isPending && selectCandidate.variables?.assetId === asset.id
+                    }
                     onOpenPreview={(item) => setPreview(item ?? assetLightboxPreview(asset, ratio))}
                     active={isAssetImageTaskActive(taskRows, asset.id)}
                     onDeriveTemplate={(kind) => deriveTemplate.mutate({ assetId: asset.id, kind })}

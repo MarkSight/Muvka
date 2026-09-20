@@ -1,7 +1,7 @@
 "use client";
 
-import { useI18n } from "@/lib/i18n/provider";
 import { ErrorPage } from "@/components/ErrorPage";
+import { useI18n } from "@/lib/i18n/provider";
 import { useEffect } from "react";
 
 export default function ErrorPageRoute({

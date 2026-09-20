@@ -308,7 +308,7 @@ describe("POST /api/generations", () => {
     ]) {
       const response = await post(forged);
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: "invalid_input" });
+      expect(await response.json()).toMatchObject({ error: "invalid_input" });
     }
     expect(taskRows()).toHaveLength(0);
     expect(requestRows()).toHaveLength(0);

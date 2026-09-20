@@ -17,7 +17,10 @@ const RouteParams = z
 export async function GET(_req: Request, ctx: Params) {
   const parsed = RouteParams.safeParse(await ctx.params);
   if (!parsed.success) {
-    return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
   }
 
   const { projectId, episodeId } = parsed.data;

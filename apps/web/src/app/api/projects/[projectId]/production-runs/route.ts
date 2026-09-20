@@ -34,7 +34,9 @@ const ListQuery = z
 
 function invalidInput(parsed?: { error: { flatten: () => Record<string, unknown> } }) {
   return NextResponse.json(
-    parsed ? { error: "invalid_input", fields: parsed.error.flatten() } : { error: "invalid_input" },
+    parsed
+      ? { error: "invalid_input", fields: parsed.error.flatten() }
+      : { error: "invalid_input" },
     { status: 400 },
   );
 }

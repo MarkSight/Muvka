@@ -40,10 +40,7 @@ import { coerceChatError } from "./error";
 import { shouldApplyHistorySnapshot } from "./historyReconciliation";
 import { invalidateProjectChanges } from "./projectChangeInvalidation";
 import { isUserInitiatedScrollPause, shouldStickToBottom } from "./scrollStick";
-import {
-  CHAT_STREAM_THROTTLE_MS,
-  shouldShowThinkingStatus,
-} from "./streamRendering";
+import { CHAT_STREAM_THROTTLE_MS, shouldShowThinkingStatus } from "./streamRendering";
 
 /**
  * The shared agent conversation: history load → streaming session turn in the
@@ -1082,11 +1079,11 @@ function MessageView({
             className="result-surface rounded-lg px-3 py-2 text-sm"
           >
             {group.part.type === "text" && (
-                <MarkdownView
-                  content={group.part.text}
-                  data-streaming={live && lastGroup ? true : undefined}
-                />
-              )}
+              <MarkdownView
+                content={group.part.text}
+                data-streaming={live && lastGroup ? true : undefined}
+              />
+            )}
           </div>
         );
       })}

@@ -272,13 +272,13 @@ describe("POST /api/generations/derive", () => {
   it("returns 400 when sourceCandidateId is missing", async () => {
     const response = await post({ operation: "variant" });
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "invalid_input" });
+    expect(await response.json()).toMatchObject({ error: "invalid_input" });
   });
 
   it("returns 400 when operation is missing", async () => {
     const response = await post({ sourceCandidateId: "gout_1" });
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "invalid_input" });
+    expect(await response.json()).toMatchObject({ error: "invalid_input" });
   });
 
   it("returns 400 for invalid operation", async () => {
@@ -313,7 +313,7 @@ describe("POST /api/generations/derive", () => {
     ]) {
       const response = await post(forged);
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: "invalid_input" });
+      expect(await response.json()).toMatchObject({ error: "invalid_input" });
     }
   });
 

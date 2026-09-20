@@ -13,7 +13,11 @@ export async function POST(req: Request) {
   const admin = await requireSystemAdmin();
   if (!admin.ok) return admin.response;
   const parsed = Body.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
   const { db } = serverContext();
   clearCategory(db, parsed.data.category);
   reconcileAllAssets(db);

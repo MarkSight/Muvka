@@ -39,7 +39,11 @@ export async function POST(
     throw error;
   }
   const parsed = Body.safeParse(raw);
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
 
   try {
     const { db } = serverContext();

@@ -137,7 +137,7 @@ describe("POST /api/creation/threads", () => {
   it("rejects missing or mistyped bodies with invalid_input", async () => {
     const empty = await post({});
     expect(empty.status).toBe(400);
-    expect(await empty.json()).toEqual({ error: "invalid_input" });
+    expect(await empty.json()).toMatchObject({ error: "invalid_input" });
     const badKind = await post({ scope: { kind: "studio" } });
     expect(badKind.status).toBe(400);
     const badTitle = await post({ scope: { kind: "private" }, title: 42 });
@@ -155,7 +155,7 @@ describe("POST /api/creation/threads", () => {
     ]) {
       const response = await post(body);
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: "invalid_input" });
+      expect(await response.json()).toMatchObject({ error: "invalid_input" });
     }
   });
 });
@@ -201,7 +201,7 @@ describe("GET /api/creation/threads", () => {
     }
     const badCursor = await list("?cursor=not-a-cursor");
     expect(badCursor.status).toBe(400);
-    expect(await badCursor.json()).toEqual({ error: "invalid_input" });
+    expect(await badCursor.json()).toMatchObject({ error: "invalid_input" });
   });
 
   it("searches titles case-insensitively", async () => {
@@ -290,7 +290,7 @@ describe("PATCH /api/creation/threads/[threadId]", () => {
     ]) {
       const response = await patch(threadId, body);
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: "invalid_input" });
+      expect(await response.json()).toMatchObject({ error: "invalid_input" });
     }
 
     const missing = await patch("thr_missing", { title: "x" });

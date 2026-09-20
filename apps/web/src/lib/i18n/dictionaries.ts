@@ -5939,7 +5939,8 @@ const ja: Dict = {
 
   feedbackLabel: "通知",
   errorBoundaryTitle: "エラーが発生しました",
-  errorBoundaryMessage: "このセクションでレンダリングエラーが発生しました。ページを再読み込みするか、再試行してください。",
+  errorBoundaryMessage:
+    "このセクションでレンダリングエラーが発生しました。ページを再読み込みするか、再試行してください。",
   errorBoundaryRetry: "再試行",
   errorBoundaryDetails: "エラー詳細",
   failedToCreateProject: "プロジェクトの作成に失敗しました",

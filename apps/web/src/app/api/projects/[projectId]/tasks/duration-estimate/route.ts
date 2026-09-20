@@ -11,7 +11,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
 
   const type = new URL(req.url).searchParams.get("type");
   const parsed = TaskType.safeParse(type);
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
 
   const { db } = serverContext();
   return NextResponse.json({ estimate: estimateTaskDuration(db, projectId, parsed.data) });

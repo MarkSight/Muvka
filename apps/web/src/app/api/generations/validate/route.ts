@@ -73,7 +73,11 @@ export async function POST(req: Request) {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const parsedBody = ValidateBodySchema.safeParse(await readJsonBodyOrNull(req));
-  if (!parsedBody.success) return NextResponse.json({ error: "invalid_input", fields: parsedBody.error.flatten() }, { status: 400 });
+  if (!parsedBody.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsedBody.error.flatten() },
+      { status: 400 },
+    );
 
   // Authorization first: foreign/missing projects and invisible threads all
   // read as 404, exactly like every other scoped route.

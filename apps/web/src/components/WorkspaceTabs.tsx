@@ -63,8 +63,8 @@ export function WorkspaceTabs({
       queryClient.invalidateQueries({ queryKey: ["workspace", projectId, active] });
     },
     onError: (error) => {
-const message = error instanceof Error ? error.message : t.failedToSaveWorkspace;
-	      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "workspace-save" });
+      const message = error instanceof Error ? error.message : t.failedToSaveWorkspace;
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "workspace-save" });
     },
   });
 

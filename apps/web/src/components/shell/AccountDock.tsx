@@ -185,7 +185,11 @@ export function AccountDock({ projectId }: { projectId?: string }) {
         )}
       </div>
 
-      <SettingsModal projectId={projectId} open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsModal
+        projectId={projectId}
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 }

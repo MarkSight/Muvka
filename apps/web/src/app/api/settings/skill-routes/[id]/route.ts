@@ -20,7 +20,11 @@ export async function PUT(req: Request, ctx: Params) {
   if (!admin.ok) return admin.response;
   const { id } = await ctx.params;
   const parsed = SkillRouteUpsertSchema.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
   const { db } = serverContext();
   const result = saveSkillRoute(db, { ...parsed.data, id });
   if ("error" in result) {

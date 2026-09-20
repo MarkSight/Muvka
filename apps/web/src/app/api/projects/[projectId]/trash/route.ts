@@ -17,7 +17,11 @@ export async function POST(req: Request, ctx: Params) {
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const parsed = TrashBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
 
   const { db, taskCenter } = serverContext();
   const preview = moveProjectToTrash(db, taskCenter, projectId, parsed.data.mediaKinds);

@@ -208,7 +208,7 @@ describe("POST /api/generations/validate", () => {
   it("rejects malformed envelopes with invalid_input, including forged ownership", async () => {
     const missingScope = await post({ recipe: videoRecipe() });
     expect(missingScope.status).toBe(400);
-    expect(await missingScope.json()).toEqual({ error: "invalid_input" });
+    expect(await missingScope.json()).toMatchObject({ error: "invalid_input" });
 
     const forged = await post({
       scope: { kind: "private" },
@@ -216,7 +216,7 @@ describe("POST /api/generations/validate", () => {
       recipe: videoRecipe(),
     });
     expect(forged.status).toBe(400);
-    expect(await forged.json()).toEqual({ error: "invalid_input" });
+    expect(await forged.json()).toMatchObject({ error: "invalid_input" });
   });
 
   it("reads foreign or missing projects and invisible threads as not found", async () => {

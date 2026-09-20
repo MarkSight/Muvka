@@ -28,7 +28,11 @@ export async function PATCH(req: Request, ctx: Params) {
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const parsed = PatchBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
 
   const { db } = serverContext();
   const { resyncReference, ...fields } = parsed.data;

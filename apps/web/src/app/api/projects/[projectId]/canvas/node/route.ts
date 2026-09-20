@@ -40,7 +40,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const parsed = CreateBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
   try {
     const { db, taskCenter } = serverContext();
     const created = createConnectedCanvasNode(db, { projectId, ...parsed.data });
@@ -84,7 +88,11 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ projectId: s
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
   const parsed = DeleteBody.safeParse(await readJsonBodyOrNull(req));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input", fields: parsed.error.flatten() }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
   const { db, taskCenter } = serverContext();
   const { kind, id } = parsed.data;
 

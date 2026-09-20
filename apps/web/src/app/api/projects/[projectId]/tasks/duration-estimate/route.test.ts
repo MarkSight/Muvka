@@ -22,7 +22,7 @@ describe("duration estimate route", () => {
   it("rejects unknown task types at the HTTP boundary", async () => {
     const response = await GET(new Request("http://localhost?type=unknown"), ctx);
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: "invalid_input" });
+    await expect(response.json()).resolves.toMatchObject({ error: "invalid_input" });
     expect(mocks.estimateTaskDuration).not.toHaveBeenCalled();
   });
 

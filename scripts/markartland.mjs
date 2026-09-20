@@ -1,6 +1,14 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve, win32 } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
@@ -8,6 +16,8 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { isManagedDocumentPath, mergeDocuments } from "./document-merge.mjs";
+import { requirePreparedElectron } from "./electron-runtime.mjs";
+import { runInstallProcess } from "./install-process.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 import {
   acquireRuntimeInstance,
@@ -20,7 +30,6 @@ import { bumpPackageVersions } from "./version.mjs";
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const requireFromWeb = createRequire(join(ROOT_DIR, "apps", "web", "package.json"));
 const DEFAULT_PORT = process.env.MARKARTLAND_PORT ?? "4520";
-const BIOME_VERSION = "1.9.4";
 const SQLITE_PREBUILD_MIRROR = "https://npmmirror.com/mirrors/better-sqlite3";
 const INSTALL_REGISTRIES = [
   {
@@ -44,7 +53,7 @@ const INSTALL_REGISTRIES = [
 const MENU = [
   ["1", "安装或修复依赖", installWorkspace],
   ["2", "启动 Web 应用", startWeb],
-  ["3", "启动本地应用（默认浏览器）", startDesktop],
+  ["3", "启动桌面应用（固定 Electron）", startDesktop],
   ["4", "拉取最新 main", pullLatestMain],
   ["5", "提交当前工作到 main", submitAndMergePr],
   ["6", "执行集成/发布", releaseVersion],
@@ -66,7 +75,7 @@ Commands:
   menu                 Show the interactive double-click menu
   install              Install dependencies, refresh DB migrations, build
   start-web            Start the Web app at http://localhost:${DEFAULT_PORT}
-  start-desktop        Start the local runtime and open the system browser
+  start-desktop        Open the desktop app using the first-installed, pinned runtime
   pull-main            Safely align local main with origin/main
   branch [topic]       Create a short-lived work branch from origin/main
   submit-merge [msg]   Commit, rebase latest origin/main, validate, PR, merge
@@ -82,7 +91,7 @@ Options:
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? ROOT_DIR,
-    env: options.env ?? process.env,
+    env: { ...(options.env ?? process.env), COREPACK_ENABLE_NETWORK: "0" },
     stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
     shell: options.shell ?? false,
     encoding: "utf8",
@@ -104,9 +113,10 @@ function capture(command, args) {
 function commandWorks(command, args = ["--version"], options = {}) {
   const result = spawnSync(command, args, {
     cwd: ROOT_DIR,
-    env: options.env ?? process.env,
+    env: { ...(options.env ?? process.env), COREPACK_ENABLE_NETWORK: "0" },
     stdio: "ignore",
     shell: options.shell ?? false,
+    timeout: 10_000,
   });
   return !result.error && result.status === 0;
 }
@@ -207,7 +217,9 @@ export function resolvePnpmCommand(
       return [candidate.command, [...candidate.argsPrefix, ...args], { shell: candidate.shell }];
     }
   }
-  throw new Error("pnpm is required. Install pnpm or enable Corepack.");
+  throw new Error(
+    "pnpm is required. Explicitly prepare pnpm@10.6.2 with Corepack first; startup will not download it.",
+  );
 }
 
 function pnpm(args) {
@@ -233,10 +245,19 @@ export function isRegistryNetworkFailure(result) {
 }
 
 export function pnpmArgsWithInstallDefaults(args) {
-  if (args[0] !== "install" || args.some((arg) => arg === "--config.confirmModulesPurge=false")) {
-    return args;
+  if (args[0] !== "install") return args;
+  if (args.some((arg) => /force|no-frozen|ignore-scripts=false/.test(arg))) {
+    throw new Error("Automatic force repair or unlocked installation is not allowed");
   }
-  return [...args, "--config.confirmModulesPurge=false"];
+  return [
+    ...new Set([
+      ...args,
+      "--frozen-lockfile",
+      "--ignore-scripts",
+      "--offline",
+      "--config.confirmModulesPurge=false",
+    ]),
+  ];
 }
 
 export function sqlitePrebuildCommand({ resolveModule = requireFromWeb.resolve } = {}) {
@@ -248,16 +269,30 @@ export function sqlitePrebuildCommand({ resolveModule = requireFromWeb.resolve }
   };
 }
 
-function installSqlitePrebuild() {
-  const plan = sqlitePrebuildCommand();
-  const result = run(plan.command, plan.args, {
+export async function installSqlitePrebuild({
+  probe = () =>
+    spawnSync(process.execPath, ["-e", "require('better-sqlite3')(':memory:').close()"], {
+      cwd: join(ROOT_DIR, "apps", "web"),
+      encoding: "utf8",
+      timeout: 10_000,
+    }),
+  planCommand = sqlitePrebuildCommand,
+  runCommand = runInstallProcess,
+} = {}) {
+  if (probe().status === 0) return;
+  const plan = planCommand();
+  const result = await runCommand(plan.command, plan.args, {
     cwd: plan.cwd,
     env: registryEnv(),
-    allowFailure: true,
   });
-  if (result.status !== 0) {
+  if (result.status !== 0 || result.error || result.timedOut || result.cancelled) {
     throw new Error(
-      "Database prebuild download failed. The installer will not fall back to a local C++ build.",
+      `Database prebuild preparation failed: ${result.error?.message ?? result.stderr ?? "cancelled"}. No forced reinstall or local C++ build will be attempted.`,
+    );
+  }
+  if (probe().status !== 0) {
+    throw new Error(
+      "Database prebuild cannot load under the service Node runtime. No forced reinstall will run.",
     );
   }
 }
@@ -342,82 +377,82 @@ function ensureRuntimeWebBuild() {
   pnpm(runtimeWebBuildArgs());
 }
 
-function removeInstallPath(path) {
-  if (!existsSync(path)) return false;
-  rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
-  if (existsSync(path)) throw new Error(`Failed to clean stale install path: ${path}`);
-  return true;
-}
-
-export function cleanupStaleInstallArtifacts({ rootDir = ROOT_DIR, log = console.log } = {}) {
-  const removed = [];
-  for (const path of [
-    resolve(rootDir, ".tmp", "stale-install"),
-    resolve(rootDir, "node_modules", ".pnpm", ".ignored"),
-    resolve(rootDir, "node_modules", ".pnpm", ".tmp"),
-    resolve(rootDir, "node_modules", ".pnpm", "node_modules", ".ignored"),
-  ]) {
-    if (removeInstallPath(path)) removed.push(path);
-  }
-  if (removed.length) log(`Cleaned stale install artifacts: ${removed.length} path(s)`);
-  return removed;
-}
-
-export function quarantineIncompleteNodeModules({ rootDir = ROOT_DIR, log = console.log } = {}) {
-  const nodeModules = resolve(rootDir, "node_modules");
-  if (!existsSync(nodeModules) || existsSync(resolve(nodeModules, ".modules.yaml"))) return false;
-
-  const staleRoot = resolve(rootDir, ".tmp", "stale-install");
-  mkdirSync(staleRoot, { recursive: true });
-  const stalePath = join(staleRoot, `node_modules-${timestamp()}`);
-  try {
-    renameSync(nodeModules, stalePath);
-    log(`Moved incomplete node_modules aside: ${stalePath}`);
-    return true;
-  } catch {
-    removeInstallPath(nodeModules);
-    log("Deleted incomplete node_modules before retrying install.");
-    return true;
-  }
-}
-
-export function pnpmWithRegistryFallback(
+export async function pnpmWithRegistryFallback(
   args,
   {
     cwd = ROOT_DIR,
-    label = "pnpm command",
+    label = "Prepare dependency cache",
     registries = INSTALL_REGISTRIES,
     log = console.log,
     resolveCommand = resolvePnpmCommand,
-    runCommand = run,
+    runCommand = runInstallProcess,
     echoOutput = true,
+    signal,
   } = {},
 ) {
-  let lastError = null;
-  const commandInputArgs = pnpmArgsWithInstallDefaults(args);
+  if (args[0] !== "fetch") throw new Error("Mirror retries are restricted to cache preparation");
+  let lastError;
   for (const registry of registries) {
-    const [command, commandArgs, options] = resolveCommand(commandInputArgs, {
-      env: registryEnv(registry),
-    });
-    log(`${label}: trying ${registry.name} mirror (${registry.registry})`);
-    const result = runCommand(command, commandArgs, {
+    const env = {
+      ...registryEnv(registry),
+      COREPACK_ENABLE_NETWORK: "0",
+      npm_config_ignore_scripts: "true",
+    };
+    const [command, commandArgs, options] = resolveCommand(args, { env });
+    log(`${label}: trying ${registry.name} (120 second limit)`);
+    const result = await runCommand(command, commandArgs, {
       ...options,
       cwd,
-      env: registryEnv(registry),
-      allowFailure: true,
-      capture: true,
+      env,
+      echoOutput,
+      signal,
+      timeoutMs: 120_000,
     });
-    if (echoOutput && result.stdout) process.stdout.write(result.stdout);
-    if (echoOutput && result.stderr) process.stderr.write(result.stderr);
-    if (result.status === 0) {
-      cleanupStaleInstallArtifacts({ rootDir: cwd, log });
-      return;
-    }
-    lastError = new Error(`${label} failed with ${registry.name} mirror`);
-    if (!isRegistryNetworkFailure(result)) throw lastError;
-    quarantineIncompleteNodeModules({ rootDir: cwd, log });
+    if (result.error || result.cancelled)
+      throw result.error ?? new Error("Dependency preparation cancelled");
+    if (result.status === 0 && !result.timedOut) return;
+    lastError = new Error(
+      `${label} failed with ${registry.name}: ${result.timedOut ? "download deadline exceeded" : result.stderr}`,
+    );
+    if (!result.timedOut && !isRegistryNetworkFailure(result)) throw lastError;
   }
-  throw lastError ?? new Error(`${label} failed`);
+  throw lastError ?? new Error("No dependency source configured");
+}
+
+export async function prepareWorkspaceDependencies({
+  rootDir = ROOT_DIR,
+  fetchDependencies = pnpmWithRegistryFallback,
+  resolveCommand = resolvePnpmCommand,
+  runCommand = runInstallProcess,
+} = {}) {
+  // Fetch in a disposable directory on the same volume: pnpm fetch may populate
+  // a virtual store. A failed download must not touch the live node_modules.
+  const tempRoot = join(rootDir, ".tmp");
+  mkdirSync(tempRoot, { recursive: true });
+  const staging = mkdtempSync(join(tempRoot, "dependency-fetch-"));
+  if (dirname(staging) !== tempRoot) throw new Error("Invalid dependency staging directory");
+  try {
+    for (const name of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"]) {
+      const source = join(rootDir, name);
+      if (existsSync(source)) copyFileSync(source, join(staging, name));
+    }
+    await fetchDependencies(["fetch", "--frozen-lockfile", "--ignore-scripts"], { cwd: staging });
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+  const args = pnpmArgsWithInstallDefaults(["install"]);
+  const [command, commandArgs, options] = resolveCommand(args);
+  const result = await runCommand(command, commandArgs, {
+    ...options,
+    cwd: rootDir,
+    env: { ...process.env, COREPACK_ENABLE_NETWORK: "0" },
+    timeoutMs: 120_000,
+  });
+  if (result.status !== 0 || result.error || result.timedOut || result.cancelled) {
+    throw new Error(
+      `Offline dependency installation failed; no force repair will run. ${result.error?.message ?? result.stderr ?? ""}`,
+    );
+  }
 }
 
 function spawnPnpm(args) {
@@ -468,6 +503,11 @@ export function installShellExitCleanup(
   if (platform !== "win32") {
     processLike.once("SIGHUP", cleanup);
   }
+  return () => {
+    processLike.removeListener("SIGINT", cleanup);
+    processLike.removeListener("SIGTERM", cleanup);
+    if (platform !== "win32") processLike.removeListener("SIGHUP", cleanup);
+  };
 }
 
 function git(args, options) {
@@ -648,21 +688,15 @@ async function askReleaseTag() {
   return tag;
 }
 
-function installWorkspace() {
-  requireCommand("node", "Install Node.js 20 or newer.");
-  pnpmWithRegistryFallback(["install", "--ignore-scripts"], { label: "Install dependencies" });
-  if (!hasRuntimeWebDependency()) {
-    console.log("Web runtime dependency is incomplete; forcing a dependency repair.");
-    pnpmWithRegistryFallback(["install", "--force", "--ignore-scripts"], {
-      label: "Repair incomplete dependencies",
-    });
-  }
+async function installWorkspace() {
+  requireCommand("node", "Install Node.js 22 or newer.");
+  await prepareWorkspaceDependencies();
   if (!hasRuntimeWebDependency()) {
     throw new Error(
-      "Web runtime dependency is still incomplete after repair. Check the pnpm store and retry option 1.",
+      "Web runtime dependency is incomplete after offline installation. Inspect the installation error; automatic force repair is disabled.",
     );
   }
-  installSqlitePrebuild();
+  await installSqlitePrebuild();
   pnpm(["--filter", "@markartland/db", "generate"]);
   pnpm(["build"]);
 }
@@ -683,15 +717,32 @@ async function startWeb() {
 }
 
 async function startDesktop() {
-  requireCommand("node", "Install Node.js 20 or newer.");
+  const executable = requirePreparedElectron();
+  requireCommand("node", "Install Node.js 22.12 or newer.");
   ensureDependencies();
   ensureRuntimeWebBuild();
-  const runtime = await launchRuntime();
-  openSystemBrowser(runtime.origin);
-  if (!runtime.child) return;
-  const cleanup = () => stopRuntime(runtime, "launcher_exit").finally(() => process.exit());
-  installShellExitCleanup(cleanup);
-  await new Promise((resolveDone) => runtime.child.once("exit", resolveDone));
+  const env = { ...process.env, MARKARTLAND_RUNTIME_NODE: process.execPath };
+  Reflect.deleteProperty(env, "ELECTRON_RUN_AS_NODE");
+  const child = spawn(executable, [join(ROOT_DIR, "scripts", "desktop-main.mjs")], {
+    cwd: ROOT_DIR,
+    env,
+    stdio: "inherit",
+    windowsHide: true,
+  });
+  // Give the desktop host a normal quit/disconnect path so only its own
+  // backend is stopped. The host also handles parent IPC disconnection.
+  const cleanup = () => child.kill("SIGTERM");
+  const removeCleanup = installShellExitCleanup(cleanup);
+  try {
+    await new Promise((resolveDone, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code) =>
+        code === 0 ? resolveDone() : reject(new Error(`Desktop exited with code ${code}`)),
+      );
+    });
+  } finally {
+    removeCleanup();
+  }
 }
 
 async function launchRuntime() {
@@ -714,7 +765,7 @@ export function openSystemBrowser(url, { platform = process.platform, spawnImpl 
   return spawnImpl("xdg-open", [url], { detached: true, stdio: "ignore" });
 }
 
-export function pullLatestMain({ rootDir = ROOT_DIR, log = console.log } = {}) {
+export function pullLatestMain({ rootDir = ROOT_DIR, log = console.log, runPnpm = pnpm } = {}) {
   requireCommand("git", "Install Git.");
   const runGit = (args, options = {}) => run("git", args, { ...options, cwd: rootDir });
   const captureGit = (args) => runGit(args, { capture: true }).stdout.trim();
@@ -756,8 +807,11 @@ export function pullLatestMain({ rootDir = ROOT_DIR, log = console.log } = {}) {
       allowFailure: true,
     }).status !== 0;
 
-  if (lockChanged) pnpm(["install"]);
-  if (lockChanged || packagesChanged) pnpm(["--filter", "./packages/*", "build"]);
+  if (lockChanged) {
+    log(
+      "Dependencies changed. Choose option 1 explicitly before starting; pull does not install or repair dependencies.",
+    );
+  } else if (packagesChanged) runPnpm(["--filter", "./packages/*", "build"]);
 }
 
 async function createWorkBranch(topicArg) {
@@ -777,51 +831,12 @@ async function createWorkBranch(topicArg) {
   console.log(`Ready on ${branch}`);
 }
 
-function autoFixBiome() {
-  // Run `biome check --write` to auto-fix all formatting and import-order
-  // issues before the lint step. Uses pnpm exec so it resolves the workspace-
-  // local Biome binary on both macOS and Windows without a global install.
-  // allowFailure: true so that a non-zero exit (e.g. unfixable lint errors)
-  // does not abort here – pnpm lint below will surface those properly.
-  const [cmd, baseArgs, opts] = resolvePnpmCommand(["exec", "biome", "check", "--write", "."]);
-  const result = run(cmd, baseArgs, { allowFailure: true, shell: opts.shell ?? false });
-
-  if (result.status !== 0 && result.status !== null) {
-    // pnpm exec couldn't find biome; fall back to pnpm dlx (downloads on demand)
-    console.log(`Local Biome not found; trying pnpm dlx @biomejs/biome@${BIOME_VERSION} …`);
-    const [dlxCmd, dlxArgs, dlxOpts] = resolvePnpmCommand([
-      "dlx",
-      `@biomejs/biome@${BIOME_VERSION}`,
-      "check",
-      "--write",
-      ".",
-    ]);
-    run(dlxCmd, dlxArgs, { allowFailure: true, shell: dlxOpts.shell ?? false });
-  }
-
-  // Re-stage any files that Biome rewrote so they are included in the commit.
-  const dirty =
-    run("git", ["diff", "--quiet"], { allowFailure: true }).status !== 0 ||
-    run("git", ["diff", "--cached", "--quiet"], { allowFailure: true }).status !== 0;
-  if (dirty) {
-    if (process.env.MARKARTLAND_NO_GIT) {
-      console.log("Auto-fixed Biome formatting/import issues (skipping git add in local mode).");
-    } else {
-      console.log("Auto-fixed Biome formatting/import issues; re-staging files.");
-      // Never stage unrelated untracked files (which may contain local
-      // secrets) merely because validation ran a formatter.
-      git(["add", "--update", "--", "."]);
-    }
-  }
-}
-
 function validateWorkspace() {
   ensureDependencies();
   const normalized = normalizeTrackedTextFileLineEndings({ rootDir: ROOT_DIR });
   if (normalized.length) {
     console.log(`Normalized repository line endings: ${normalized.length} file(s)`);
   }
-  autoFixBiome();
   pnpm(["lint"]);
   pnpm(["typecheck"]);
   pnpm(["test"]);
@@ -1142,7 +1157,7 @@ export async function runMenuAction(action, { log = console.log, error = console
     const message = thrown instanceof Error ? thrown.message : String(thrown);
     error("");
     error(`ERROR: ${message}`);
-    error("操作失败，已返回主菜单。可重试该选项，或先执行「1. 安装或修复依赖」后重试。");
+    error("操作失败，已返回主菜单。请按上方具体错误处理；启动不会自动安装或修复运行时。");
     return { ok: false, message };
   }
 }

@@ -175,65 +175,76 @@ export async function startRuntime(
 ) {
   if (instance.kind === "reused")
     return { ...instance, origin: `http://${LOOPBACK}:${instance.port}`, child: null };
-  if (!existsSync(layout.nextBin)) throw new Error(`Runtime resource missing: ${layout.nextBin}`);
-  // Bind host is operator-configurable via MARKARTLAND_HOST for remote
-  // deployments (matches scripts/next-serve.mjs); health checks, the probed
-  // origin, and the port-availability probe below all stay on LOOPBACK since
-  // those always run on the same machine regardless of the bind address.
-  const bindHost = process.env.MARKARTLAND_HOST || LOOPBACK;
-  const child = spawnImpl(
-    layout.node,
-    [layout.nextBin, "start", "-H", bindHost, "-p", String(instance.port)],
-    {
-      cwd: layout.webDir,
-      env: {
-        ...process.env,
-        MARKARTLAND_DATA_DIR: layout.dataRoot,
-        MARKARTLAND_RUNTIME_TOKEN: instance.token,
-        MARKARTLAND_RUNTIME_VERSION: VERSION,
-        NODE_ENV: "production",
+  let child;
+  try {
+    if (!existsSync(layout.nextBin)) throw new Error(`Runtime resource missing: ${layout.nextBin}`);
+    // Bind host is operator-configurable via MARKARTLAND_HOST for remote
+    // deployments (matches scripts/next-serve.mjs); health checks, the probed
+    // origin, and the port-availability probe below all stay on LOOPBACK since
+    // those always run on the same machine regardless of the bind address.
+    const bindHost = process.env.MARKARTLAND_HOST || LOOPBACK;
+    child = spawnImpl(
+      layout.node,
+      [layout.nextBin, "start", "-H", bindHost, "-p", String(instance.port)],
+      {
+        cwd: layout.webDir,
+        env: {
+          ...process.env,
+          MARKARTLAND_DATA_DIR: layout.dataRoot,
+          MARKARTLAND_RUNTIME_TOKEN: instance.token,
+          MARKARTLAND_RUNTIME_VERSION: VERSION,
+          NODE_ENV: "production",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
       },
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    },
-  );
-  let stderr = "";
-  child.stdout?.on("data", (chunk) => appendLog(layout, String(chunk).trim()));
-  child.stderr?.on("data", (chunk) => {
-    stderr = `${stderr}${String(chunk)}`.slice(-4000);
-    appendLog(layout, String(chunk).trim());
-  });
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    if (child.exitCode !== null)
-      throw new Error(`Runtime exited early: ${stderr || child.exitCode}`);
-    if (await requestHealth(instance.port, instance.token, fetchImpl)) {
-      const owned = {
-        product: PRODUCT,
-        version: VERSION,
-        pid: child.pid,
-        port: instance.port,
-        token: instance.token,
-        createdAt: Date.now(),
-      };
-      writeFileSync(layout.lockPath, JSON.stringify(owned), "utf8");
-      return {
-        kind: "owned",
-        ...owned,
-        origin: `http://${LOOPBACK}:${instance.port}`,
-        child,
-        logPath: layout.logPath,
-      };
+    );
+    let spawnError;
+    child.once?.("error", (error) => {
+      spawnError = error;
+    });
+    let stderr = "";
+    child.stdout?.on("data", (chunk) => appendLog(layout, String(chunk).trim()));
+    child.stderr?.on("data", (chunk) => {
+      stderr = `${stderr}${String(chunk)}`.slice(-4000);
+      appendLog(layout, String(chunk).trim());
+    });
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      if (spawnError) throw spawnError;
+      if (child.exitCode !== null)
+        throw new Error(`Runtime exited early: ${stderr || child.exitCode}`);
+      if (await requestHealth(instance.port, instance.token, fetchImpl)) {
+        const owned = {
+          product: PRODUCT,
+          version: VERSION,
+          pid: child.pid,
+          port: instance.port,
+          token: instance.token,
+          createdAt: Date.now(),
+        };
+        writeFileSync(layout.lockPath, JSON.stringify(owned), "utf8");
+        return {
+          kind: "owned",
+          ...owned,
+          origin: `http://${LOOPBACK}:${instance.port}`,
+          child,
+          logPath: layout.logPath,
+          lockPath: layout.lockPath,
+        };
+      }
+      await new Promise((resolveDone) => setTimeout(resolveDone, 250));
     }
-    await new Promise((resolveDone) => setTimeout(resolveDone, 250));
+    throw new Error(
+      `Runtime health timed out; log: ${layout.logPath}; stderr: ${stderr.replaceAll(/token=[^\s]+/g, "token=[redacted]")}`,
+    );
+  } catch (error) {
+    await stopRuntime(
+      { kind: "owned", pid: child?.pid, child, lockPath: layout.lockPath },
+      "startup_failed",
+    );
+    throw error;
   }
-  await stopRuntime(
-    { kind: "owned", pid: child.pid, child, lockPath: layout.lockPath },
-    "health_timeout",
-  );
-  throw new Error(
-    `Runtime health timed out; log: ${layout.logPath}; stderr: ${stderr.replaceAll(/token=[^\s]+/g, "token=[redacted]")}`,
-  );
 }
 
 function isMissingProcessError(error) {
@@ -250,6 +261,7 @@ export async function stopRuntime(
     const result = spawnSyncImpl("taskkill", ["/PID", String(instance.pid), "/T", "/F"], {
       stdio: "ignore",
       windowsHide: true,
+      timeout: 10_000,
     });
     if (result.error) throw result.error;
     if (result.status !== 0 && processExists(instance.pid)) {
