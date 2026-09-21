@@ -16,7 +16,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { isManagedDocumentPath, mergeDocuments } from "./document-merge.mjs";
-import { requirePreparedElectron } from "./electron-runtime.mjs";
+import { prepareElectronOnce, requirePreparedElectron } from "./electron-runtime.mjs";
 import { runInstallProcess } from "./install-process.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 import {
@@ -696,6 +696,8 @@ async function installWorkspace() {
       "Web runtime dependency is incomplete after offline installation. Inspect the installation error; automatic force repair is disabled.",
     );
   }
+  console.log("Preparing the pinned desktop runtime on its first installation only.");
+  await prepareElectronOnce();
   await installSqlitePrebuild();
   pnpm(["--filter", "@markartland/db", "generate"]);
   pnpm(["build"]);

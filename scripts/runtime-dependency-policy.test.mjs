@@ -38,6 +38,20 @@ test("desktop launches the prepared binary, never Electron npm's self-downloadin
   assert.match(worker, /checksums,/);
 });
 
+test("option 1 owns the only first-time desktop preparation; option 3 remains launch-only", () => {
+  const launcher = read("scripts/markartland.mjs");
+  const installStart = launcher.indexOf("async function installWorkspace(");
+  const installEnd = launcher.indexOf("\n}", installStart);
+  const installBody = launcher.slice(installStart, installEnd);
+  assert.match(installBody, /await prepareElectronOnce\(\)/);
+
+  const desktopStart = launcher.indexOf("async function startDesktop(");
+  const desktopEnd = launcher.indexOf("\n}", desktopStart);
+  const desktopBody = launcher.slice(desktopStart, desktopEnd);
+  assert.match(desktopBody, /requirePreparedElectron\(\)/);
+  assert.doesNotMatch(desktopBody, /prepareElectronOnce\(/);
+});
+
 test("startup and source updates cannot repair or install dependencies", () => {
   const launcher = read("scripts/markartland.mjs");
   for (const name of [
