@@ -729,7 +729,6 @@ async function startDesktop() {
     cwd: ROOT_DIR,
     env,
     stdio: "inherit",
-    windowsHide: true,
   });
   // Give the desktop host a normal quit/disconnect path so only its own
   // backend is stopped. The host also handles parent IPC disconnection.

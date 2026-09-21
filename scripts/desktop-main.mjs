@@ -54,6 +54,9 @@ async function openWorkspace() {
     ...(process.platform === "win32" && existsSync(icon) ? { icon } : {}),
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
+  window.once("ready-to-show", () => {
+    if (!smokePath) focus();
+  });
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
@@ -117,6 +120,7 @@ async function openWorkspace() {
     clearTimeout(backendReadyTimer);
     try {
       await window.loadURL(origin);
+      if (!smokePath) focus();
       if (smokePath) {
         const result = await window.webContents.executeJavaScript(
           `(async () => {

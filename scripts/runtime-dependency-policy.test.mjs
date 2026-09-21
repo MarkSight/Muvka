@@ -50,6 +50,11 @@ test("option 1 owns the only first-time desktop preparation; option 3 remains la
   const desktopBody = launcher.slice(desktopStart, desktopEnd);
   assert.match(desktopBody, /requirePreparedElectron\(\)/);
   assert.doesNotMatch(desktopBody, /prepareElectronOnce\(/);
+  assert.doesNotMatch(desktopBody, /windowsHide:\s*true/);
+
+  const desktopHost = read("scripts/desktop-main.mjs");
+  assert.match(desktopHost, /window\.once\("ready-to-show"/);
+  assert.match(desktopHost, /await window\.loadURL\(origin\);\s*if \(!smokePath\) focus\(\);/);
 });
 
 test("startup and source updates cannot repair or install dependencies", () => {
