@@ -1,10 +1,16 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { captureRepositoryBuildState } from "./build-metadata.mjs";
 
 const BUILD_ID_TIMEOUT_MS = 120_000;
 const BUILD_METADATA_FILENAME = "markartland-build.json";
+const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// Capture before Next runs: after the Windows shell build returns, starting a
+// second Git child has proven unreliable and silently produced timeless builds.
+const BUILD_GIT_STATE = captureRepositoryBuildState({ repositoryRoot: REPOSITORY_ROOT });
 
 const result = spawnSync("next", ["build"], {
   env: {
@@ -42,26 +48,11 @@ function writeBuildMetadata() {
   const metadata = {
     version: 1,
     builtAt: new Date().toISOString(),
+    ...(BUILD_GIT_STATE ?? {}),
   };
-  const gitHead = gitOutput(rootDir, ["rev-parse", "HEAD"]);
-  if (gitHead) {
-    const gitStatus = gitOutput(rootDir, ["status", "--porcelain", "--untracked-files=all"]);
-    metadata.gitHead = gitHead;
-    metadata.workingTree = gitStatus === null ? "unknown" : gitStatus ? "dirty" : "clean";
-  }
   writeFileSync(
     join(rootDir, ".next", BUILD_METADATA_FILENAME),
     `${JSON.stringify(metadata)}\n`,
     "utf8",
   );
-}
-
-function gitOutput(cwd, args) {
-  const result = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  if (result.error || result.status !== 0) return null;
-  return result.stdout.trim();
 }

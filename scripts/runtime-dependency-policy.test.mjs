@@ -85,3 +85,13 @@ test("startup and source updates cannot repair or install dependencies", () => {
   assert.match(launcher, /COREPACK_ENABLE_NETWORK: "0"/);
   assert.doesNotMatch(launcher, /["']dlx["']|autoFixBiome|["']--write["']/);
 });
+
+test("production build metadata reads Git state from the repository root", () => {
+  const build = read("scripts/next-build.mjs");
+  assert.match(
+    build,
+    /const REPOSITORY_ROOT = resolve\(dirname\(fileURLToPath\(import\.meta\.url\)\), "\.\."\)/,
+  );
+  assert.match(build, /captureRepositoryBuildState\(\{ repositoryRoot: REPOSITORY_ROOT \}\)/);
+  assert.ok(build.indexOf("captureRepositoryBuildState") < build.indexOf('spawnSync("next"'));
+});
