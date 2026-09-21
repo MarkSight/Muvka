@@ -51,20 +51,15 @@ async function openWorkspace() {
     title: "MarkArtLand",
     backgroundColor: "#101014",
     show: !smokePath,
+    autoHideMenuBar: true,
     ...(process.platform === "win32" && existsSync(icon) ? { icon } : {}),
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
+  window.setMenu(null);
   window.once("ready-to-show", () => {
     if (!smokePath) focus();
   });
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
-      { role: "editMenu" },
-      { role: "viewMenu" },
-      { role: "windowMenu" },
-    ]),
-  );
+  Menu.setApplicationMenu(null);
   const navigate = (url) => {
     const decision = decideNavigation(url, origin);
     if (decision === "app") window.loadURL(url).catch((error) => fail(error.message));
