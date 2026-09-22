@@ -19,7 +19,11 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { isManagedDocumentPath, mergeDocuments } from "./document-merge.mjs";
-import { prepareElectronOnce, requirePreparedElectron } from "./electron-runtime.mjs";
+import {
+  electronLayout,
+  prepareElectronOnce,
+  requirePreparedElectron,
+} from "./electron-runtime.mjs";
 import { runInstallProcess } from "./install-process.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 import {
@@ -821,15 +825,18 @@ async function startWeb() {
 //                prepared Electron runtime is present, or explicitly via start-web-desktop.
 // Both paths share the same runtime-host backend; Electron is a window shell layered on
 // top of it, so the two are complements rather than competing implementations.
+//
+// Option 3 stays launch-only: when Electron is not prepared it degrades to the browser
+// shell and points at `pnpm desktop:prepare`. It never installs anything itself.
 async function startDesktop() {
-  const executable = preparedElectronExecutable();
-  if (!executable) {
+  if (!isDesktopRuntimePrepared()) {
     console.log(
       "No prepared Electron runtime found; falling back to the lightweight shell (system browser).",
     );
     console.log("Run `pnpm desktop:prepare` to install the pinned Electron desktop window.");
     return startWebDesktop();
   }
+  const executable = requirePreparedElectron();
   requireCommand("node", "Install Node.js 22.12 or newer.");
   ensureDependencies();
   ensureRuntimeWebBuild();
@@ -856,12 +863,18 @@ async function startDesktop() {
   }
 }
 
-/** Non-throwing probe: returns the prepared Electron executable, or null when absent. */
-function preparedElectronExecutable() {
+/**
+ * Read-only check for the coexistence fallback: has a desktop runtime been prepared?
+ * Only inspects the receipt file — never downloads, installs, or probes anything, so
+ * option 3 stays launch-only. A prepared-but-broken runtime still routes through
+ * requirePreparedElectron(), which owns the precise failure diagnostics.
+ */
+function isDesktopRuntimePrepared() {
   try {
-    return requirePreparedElectron();
+    const receipt = JSON.parse(readFileSync(electronLayout().receipt, "utf8"));
+    return receipt?.status === "ready";
   } catch {
-    return null;
+    return false;
   }
 }
 
