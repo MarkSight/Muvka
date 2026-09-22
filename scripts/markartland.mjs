@@ -75,7 +75,10 @@ Commands:
   menu                 Show the interactive double-click menu
   install              Install dependencies, refresh DB migrations, build
   start-web            Start the Web app at http://localhost:${DEFAULT_PORT}
-  start-desktop        Open the desktop app using the first-installed, pinned runtime
+  start-desktop        Open the desktop app: pinned Electron window, falling back to
+                       the lightweight shell (system browser) when Electron is not prepared
+  start-web-desktop    Force the lightweight shell: runtime host + system browser
+  desktop:prepare      Install the pinned Electron runtime (first installation only)
   pull-main            Safely align local main with origin/main
   branch [topic]       Create a short-lived work branch from origin/main
   submit-merge [msg]   Commit, rebase latest origin/main, validate, PR, merge
@@ -718,8 +721,21 @@ async function startWeb() {
   await new Promise((resolveDone) => runtime.child?.once("exit", resolveDone));
 }
 
+// Desktop shell strategy (user decision 2026-09-22, option B "coexist"):
+//   - Default:   pinned Electron window (scripts/desktop-main.mjs) over runtime-host.
+//   - Fallback:  the lightweight shell — runtime-host + system browser — used when no
+//                prepared Electron runtime is present, or explicitly via start-web-desktop.
+// Both paths share the same runtime-host backend; Electron is a window shell layered on
+// top of it, so the two are complements rather than competing implementations.
 async function startDesktop() {
-  const executable = requirePreparedElectron();
+  const executable = preparedElectronExecutable();
+  if (!executable) {
+    console.log(
+      "No prepared Electron runtime found; falling back to the lightweight shell (system browser).",
+    );
+    console.log("Run `pnpm desktop:prepare` to install the pinned Electron desktop window.");
+    return startWebDesktop();
+  }
   requireCommand("node", "Install Node.js 22.12 or newer.");
   ensureDependencies();
   ensureRuntimeWebBuild();
@@ -744,6 +760,31 @@ async function startDesktop() {
   } finally {
     removeCleanup();
   }
+}
+
+/** Non-throwing probe: returns the prepared Electron executable, or null when absent. */
+function preparedElectronExecutable() {
+  try {
+    return requirePreparedElectron();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lightweight desktop shell: start the runtime host and open the system browser.
+ * This is the Electron-free path retained after the 2026-09-22 coexistence decision.
+ */
+async function startWebDesktop() {
+  requireCommand("node", "Install Node.js 20 or newer.");
+  ensureDependencies();
+  ensureRuntimeWebBuild();
+  const runtime = await launchRuntime();
+  openSystemBrowser(runtime.origin);
+  if (!runtime.child) return;
+  const cleanup = () => stopRuntime(runtime, "launcher_exit").finally(() => process.exit());
+  installShellExitCleanup(cleanup);
+  await new Promise((resolveDone) => runtime.child?.once("exit", resolveDone));
 }
 
 async function launchRuntime() {
@@ -1193,6 +1234,7 @@ async function main() {
   if (command === "install") return installWorkspace();
   if (command === "start-web") return startWeb();
   if (command === "start-desktop") return startDesktop();
+  if (command === "start-web-desktop") return startWebDesktop();
   if (command === "pull-main") return pullLatestMain();
   if (command === "branch") return createWorkBranch(args[0]);
   if (command === "submit-merge") return submitAndMergePr(args.join(" ") || undefined);
