@@ -1,5 +1,6 @@
 "use client";
 
+import { AdaptiveMediaRail } from "@/components/AdaptiveMediaRail";
 import { MediaLightbox as SharedMediaLightbox } from "@/components/MediaLightbox";
 
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
@@ -516,18 +517,9 @@ function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
 }
 
-function parseAspectRatio(ratio: string): string {
-  const [w, h] = ratio.split(":").map(Number);
-  return w && h && w > 0 && h > 0 ? `${w} / ${h}` : "16 / 9";
-}
-
 function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
   if (asset.type === "clip") return projectRatio;
   return assetSheetAspectForType(asset.type);
-}
-
-function assetPreviewFrameStyle(width = "13.333rem") {
-  return { width };
 }
 
 function assetPreviewItem(asset: Asset, projectRatio: string): PreviewItem | null {
@@ -779,7 +771,7 @@ function EpisodeAssetsPanel({
       {assets.length === 0 && !isStreaming(extractStream) ? (
         <p className="text-sm text-zinc-500">{t.empty}</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2 2xl:grid-cols-3">
           {assets.map((asset) => {
             const media = assetMedia(asset);
             const active =
@@ -790,31 +782,25 @@ function EpisodeAssetsPanel({
               <div
                 key={asset.id}
                 data-focus-id={asset.id}
-                className="panel result-surface result-structured flex items-stretch gap-3 p-3"
+                className="panel result-surface result-structured flex min-w-0 items-stretch gap-3 p-3"
               >
                 {media.kind !== "audio" && (
-                  <div
-                    className="asset-preview-rail w-[42%] shrink-0 self-start overflow-hidden"
-                    style={{ aspectRatio: parseAspectRatio(assetRatio) }}
-                  >
-                    <MediaPreview
-                      projectId={projectId}
-                      src={media.src}
-                      kind={media.kind}
-                      ratio={assetRatio}
-                      state={asset.generationState}
-                      alt={asset.name}
-                      className="h-auto w-full"
-                      onClick={
-                        media.src
-                          ? () => {
-                              const item = assetPreviewItem(asset, ratio);
-                              if (item) setPreview(item);
-                            }
-                          : undefined
-                      }
-                    />
-                  </div>
+                  <AdaptiveMediaRail
+                    projectId={projectId}
+                    src={media.src}
+                    kind={media.kind}
+                    ratio={assetRatio}
+                    state={asset.generationState}
+                    alt={asset.name}
+                    onClick={
+                      media.src
+                        ? () => {
+                            const item = assetPreviewItem(asset, ratio);
+                            if (item) setPreview(item);
+                          }
+                        : undefined
+                    }
+                  />
                 )}
                 <div className="min-w-0 flex-1 space-y-2">
                   <AssetCardProcessing
@@ -1348,6 +1334,7 @@ function EpisodeStoryboardTable({
                           src={row.imagePath}
                           kind="image"
                           ratio={ratio}
+                          viewport="square"
                           state={row.generationState}
                           className="w-16"
                           onClick={
@@ -1460,7 +1447,7 @@ function EpisodeStoryboardTable({
                     {hasStrip && (
                       <tr className="bg-zinc-950/40 text-zinc-300">
                         <td />
-                        <td colSpan={columnCount - 1} className="px-3 pb-3">
+                        <td colSpan={columnCount - 1} className="min-w-0 px-3 pb-3">
                           <div className="space-y-2">
                             {imageCandidates.length > 0 && (
                               <MediaCandidateStrip
