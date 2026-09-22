@@ -68,6 +68,9 @@ describe("regression: 全局界面信息与预览（2026-09-11）", () => {
       state: "succeeded",
     };
     expect(renderToStaticMarkup(<MediaPreview {...props} />)).toContain("object-contain");
+    expect(renderToStaticMarkup(<MediaPreview {...props} viewport="square" />)).toContain(
+      "aspect-ratio:1",
+    );
     expect(renderToStaticMarkup(<MediaPreview {...props} fit="cover" />)).toContain("object-cover");
     expect(renderToStaticMarkup(<MediaPreview {...props} state="failed" />)).not.toContain("<img");
   });

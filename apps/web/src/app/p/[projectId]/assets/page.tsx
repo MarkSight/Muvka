@@ -1,5 +1,6 @@
 "use client";
 
+import { AdaptiveMediaRail } from "@/components/AdaptiveMediaRail";
 import { MediaLightbox as SharedMediaLightbox } from "@/components/MediaLightbox";
 
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
@@ -52,7 +53,7 @@ import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2, Plus, X } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type EpisodeAssetLink, splitEpisodeAssetIds } from "./assetDefaultVisibilityModel";
 
 interface Asset {
@@ -104,20 +105,9 @@ function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
 }
 
-function parseAspectRatio(ratio: string): string {
-  const [w, h] = ratio.split(":").map(Number);
-  return w && h && w > 0 && h > 0 ? `${w} / ${h}` : "16 / 9";
-}
-
 function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
   if (asset.type === "clip" || asset.type === "gameplay_clip") return projectRatio;
   return assetSheetAspectForType(asset.type);
-}
-
-function assetPreviewFrameStyle(width = "13.333rem"): CSSProperties {
-  return {
-    width,
-  } as CSSProperties;
 }
 
 function assetLightboxPreview(asset: Asset, projectRatio: string): AssetPreviewItem {
@@ -570,7 +560,7 @@ export default function AssetsPage() {
               {section.label && (
                 <h2 className="text-sm font-medium text-zinc-400">{section.label}</h2>
               )}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
                 {section.assets.map((asset) => (
                   <AssetCard
                     key={asset.id}
@@ -924,21 +914,15 @@ function AssetCard({
       className="panel result-surface result-structured flex min-w-0 items-stretch gap-3 overflow-hidden p-3"
     >
       {media.kind !== "audio" && (
-        <div
-          className="asset-preview-rail w-[42%] shrink-0 self-start overflow-hidden"
-          style={{ aspectRatio: parseAspectRatio(ratio) }}
-        >
-          <MediaPreview
-            projectId={projectId}
-            src={media.src}
-            kind={media.kind}
-            ratio={ratio}
-            state={asset.generationState}
-            alt={asset.name}
-            className="h-auto w-full"
-            onClick={media.src ? () => onOpenPreview() : undefined}
-          />
-        </div>
+        <AdaptiveMediaRail
+          projectId={projectId}
+          src={media.src}
+          kind={media.kind}
+          ratio={ratio}
+          state={asset.generationState}
+          alt={asset.name}
+          onClick={media.src ? () => onOpenPreview() : undefined}
+        />
       )}
       <div className="min-w-0 flex-1 space-y-2">
         <AssetCardProcessing

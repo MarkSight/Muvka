@@ -280,6 +280,8 @@ Next.js 应用由独立 Node 本地服务宿主运行，健康检查通过后由
 
 媒体预览状态只属于 UI，不写项目数据。选择、删除和生成通过明确的项目级 mutation 边界执行。
 
+资产、分镜和视频的展示比例由 `apps/web/src/components/MediaPreview.tsx` 统一实现，布局几何由 `mediaPreviewLayout.ts` 提供。生成比例仍由资产或项目视频契约决定；页面只传入该比例与可用空间，不得另套 `aspect-ratio` 画框或复制比例解析。资产卡片通过 `AdaptiveMediaRail` 在媒体载入后改用真实像素比例，竖幅资产栏限制高度；密集表格与候选比较使用等尺寸方形视口及 `object-contain`。放大预览按媒体实际像素比例调整宽度并保留完整画面，提示词在独立区域换行和滚动。任何新预览必须复用这些 owner，禁止用 `object-fill`、固定宽高拉伸媒体或无明确编辑目的的裁切。
+
 ### 系统生成结果视觉层
 
 系统生成内容使用语义化结果角色，而不是为每个页面单独复制视觉规则。`result-surface` 标记生成结果容器，`result-content` 标记长文本结果，`result-structured` 标记表格、卡片和媒体等结构化结果。用户输入、设置、任务控制、空状态和画布 Inspector 保持中性界面角色。
