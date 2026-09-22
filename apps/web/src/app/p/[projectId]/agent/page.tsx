@@ -13,7 +13,7 @@ import { useQuery } from "@tanstack/react-query";
 import { MoreHorizontal, Plus, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface ProjectInfo {
   id: string;
@@ -34,15 +34,19 @@ export default function AgentPage() {
   const searchParams = useSearchParams();
   const [chat, setChat] = useState<AgentConversationApi | null>(null);
   const agentConversations = useAgentConversations(projectId);
-  const { selectedSessionId, selectSession } = agentConversations;
 
-  // Sync selected session to/from URL search params.
+  // Sync selected session to/from URL search params. Runs once on mount by
+  // design: the URL is the initial-session source of truth only.
   const sessionParam = searchParams?.get("session");
+  const selectSession = agentConversations.selectSession;
+  const initialSessionRef = useRef(sessionParam);
   useEffect(() => {
-    if (sessionParam && sessionParam !== selectedSessionId) {
-      selectSession(sessionParam);
+    const initial = initialSessionRef.current;
+    if (initial && initial !== agentConversations.selectedSessionId) {
+      selectSession(initial);
     }
-  }, [selectedSessionId, selectSession, sessionParam]);
+    // 初始同步只在挂载时执行一次；会话切换的反向同步由下方 effect 负责。
+  }, [agentConversations.selectedSessionId, selectSession]);
   useEffect(() => {
     if (
       agentConversations.selectedSessionId &&

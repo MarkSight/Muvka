@@ -1,20 +1,20 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { scheduleThreadTitleGeneration } from "@/lib/server/creationThreadTitle";
 import {
   type GenerationRequestFailure,
   createGenerationRequest,
+  ensureCreationGenerationTask,
 } from "@/lib/server/dataObjects/generationRequestCommands";
 import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { creationGenerationTaskInput } from "@/lib/server/taskSubmission";
-import { type MarkArtLandDb, tasks } from "@markartland/db";
+import type { MarkArtLandDb } from "@markartland/db";
 import {
   COMFYUI_LOCAL_GENERATION_PROFILES,
   type GenerationProviderAvailabilityInput,
 } from "@markartland/providers";
 import type { GenerationCapabilityProfile } from "@markartland/shared";
-import type { CreateTaskInput, TaskCenter, TaskRow } from "@markartland/tasks";
-import { and, eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -74,42 +74,6 @@ const SubmitBodySchema = z
   })
   .strict();
 
-function findCreationGenerationTask(db: MarkArtLandDb, requestId: string): TaskRow | undefined {
-  return db
-    .select()
-    .from(tasks)
-    .where(
-      and(
-        eq(tasks.type, "creation_generation"),
-        // relatedObject is the task → object binding written from the frozen
-        // request; payload.requestId mirrors it for worker consumption.
-        sql`json_extract(${tasks.relatedObject}, '$.id') = ${requestId}`,
-      ),
-    )
-    .get();
-}
-
-/**
- * At most ONE task per frozen generation request, forever (C-005 idempotency).
- *
- * `createOrReuseActive` alone is not enough: it only matches pending/running
- * rows, so a replay landing after the first task reached a terminal state
- * would enqueue a SECOND paid provider job for the same request. The lookup
- * therefore spans every task state; the transactional `createOrReuseActive`
- * behind it heals the crash window (request transaction committed, task
- * creation never ran) and closes the concurrent-replay race.
- */
-function ensureCreationGenerationTask(
-  db: MarkArtLandDb,
-  taskCenter: TaskCenter,
-  requestId: string,
-  taskInput: CreateTaskInput,
-): TaskRow {
-  const existing = findCreationGenerationTask(db, requestId);
-  if (existing) return existing;
-  return taskCenter.createOrReuseActive(taskInput).task;
-}
-
 function failureResponse(failure: GenerationRequestFailure): NextResponse {
   switch (failure.kind) {
     case "thread_not_found":
@@ -130,6 +94,13 @@ function failureResponse(failure: GenerationRequestFailure): NextResponse {
     case "input_version_forbidden":
       return NextResponse.json(
         { error: failure.kind, mediaVersionId: failure.mediaVersionId },
+        { status: 422 },
+      );
+    case "workflow_missing":
+      // D-004: the profile's pinned workflow row is gone — re-register or
+      // re-select instead of silently dispatching another workflow.
+      return NextResponse.json(
+        { error: "workflow_missing", modelName: failure.modelName },
         { status: 422 },
       );
     case "idempotency_conflict":
@@ -157,6 +128,13 @@ export async function POST(req: Request) {
     availability: resolveAvailability(db, userId),
   });
   if (!outcome.ok) return failureResponse(outcome);
+
+  // Fill the auto-title slot when the synchronous heuristic found no usable
+  // topic (e.g. a prompt that is only a hex fragment). Fire-and-forget, guarded
+  // server-side on titleSource='auto' AND title='' — see creationThreadTitle.ts.
+  scheduleThreadTitleGeneration(db, outcome.threadId, {
+    promptText: outcome.normalizedRecipe.prompt.text,
+  });
 
   // Scope truth comes from the frozen request's scope — never from the client.
   // Private scopes project the "" projectId sentinel (NOT NULL column, D-022).

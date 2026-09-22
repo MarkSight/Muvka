@@ -1,4 +1,5 @@
 import type { MarkArtLandDb } from "@markartland/db";
+import { normalizedAccountName } from "./accountName";
 import { serverContext } from "./context";
 import { LOGIN_ATTEMPT_LIMIT, LOGIN_ATTEMPT_WINDOW_MS } from "./requestSecurity";
 
@@ -15,11 +16,11 @@ function normalizeDimension(value: string): string {
 
 /** Build the legacy-compatible username + IP key. */
 export function loginAttemptKey(username: string, ip: string): string {
-  return `${normalizeDimension(username)}|${normalizeDimension(ip)}`;
+  return `${normalizedAccountName(username)}|${normalizeDimension(ip)}`;
 }
 
 export function loginUsernameAttemptKey(username: string): string {
-  return `username:${normalizeDimension(username)}`;
+  return `username:${normalizedAccountName(username)}`;
 }
 
 export function loginIpAttemptKey(ip: string): string {
@@ -69,6 +70,15 @@ export function consumeLoginAttempts(keys: string[], timestamp = Date.now()): bo
 
 export function consumeLoginAttempt(key: string, timestamp = Date.now()): boolean {
   return consumeLoginAttempts([key], timestamp);
+}
+
+/** Refund only this successful request, never the source's earlier failures. */
+export function refundSuccessfulLoginIp(ip: string, attemptTime: number): void {
+  serverContext()
+    .db.$client.prepare(
+      "UPDATE login_attempts SET count = MAX(count - 1, 0) WHERE key = ? AND window_started_at <= ? AND window_started_at > ?",
+    )
+    .run(loginIpAttemptKey(ip), attemptTime, attemptTime - LOGIN_ATTEMPT_WINDOW_MS);
 }
 
 export function resetLoginAttempts(keys: string | string[]): void {

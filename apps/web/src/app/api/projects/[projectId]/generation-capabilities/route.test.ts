@@ -1,19 +1,54 @@
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { createDb, runMigrations, users } from "@markartland/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireProject: vi.fn(),
   defaultModelRefForKind: vi.fn(),
+  db: { current: undefined as unknown },
 }));
 
 vi.mock("@/lib/server/guard", () => ({ requireProject: mocks.requireProject }));
 vi.mock("@/lib/server/context", () => ({
-  serverContext: vi.fn(() => ({ db: {} })),
+  serverContext: vi.fn(() => ({ db: mocks.db.current })),
 }));
 vi.mock("@/lib/server/defaultModels", () => ({
   defaultModelRefForKind: mocks.defaultModelRefForKind,
 }));
 
 import { GET } from "./route";
+
+/**
+ * The projection now resolves definitions for the PROJECT OWNER (D-005), so a
+ * bare `{}` db stub is no longer a faithful fixture — a real migrated database
+ * with one owning user is used instead.
+ */
+/**
+ * Walk up from this test file until the repo root (the folder holding
+ * `packages/db/drizzle`) is found. Counting `..` segments is brittle: this test
+ * lives eight directories deep, and an off-by-one produces an unhelpful
+ * "Migrations folder not found" instead of a real assertion failure.
+ */
+function repoRoot(): string {
+  let current = __dirname;
+  for (let depth = 0; depth < 15; depth += 1) {
+    if (existsSync(join(current, "packages", "db", "drizzle", "meta", "_journal.json"))) {
+      return current;
+    }
+    current = dirname(current);
+  }
+  throw new Error("repository root not found from test file");
+}
+
+function makeDb() {
+  const db = createDb(":memory:");
+  runMigrations(db, join(repoRoot(), "packages", "db", "drizzle"));
+  db.insert(users)
+    .values({ id: "usr_owner", name: "owner", passwordHash: "h", locale: "en", createdAt: 1 })
+    .run();
+  return db;
+}
 
 function request(projectId: string, query: Record<string, string>) {
   const search = new URLSearchParams(query).toString();
@@ -26,6 +61,7 @@ describe("D-021 generation-capabilities 只读投影", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireProject.mockResolvedValue({ id: "prj_1" });
+    mocks.db.current = makeDb();
   });
 
   it("未提供 modelRef 时用默认模型投影能力声明", async () => {

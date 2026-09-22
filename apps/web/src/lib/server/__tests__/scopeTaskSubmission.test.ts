@@ -1,3 +1,4 @@
+// Regression coverage: docs/fixlog/2026-09-21-eight-fixes.md
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type MarkArtLandDb,
+  comfyApiFiles,
   createDb,
   generationAttempts,
   generationRequestOutputs,
@@ -16,7 +18,12 @@ import {
   runMigrations,
   users,
 } from "@markartland/db";
-import { MINIMAX_GENERATION_PROFILES, SEEDANCE_GENERATION_PROFILES } from "@markartland/providers";
+import {
+  COMFYUI_LOCAL_GENERATION_PROFILES,
+  COMFYUI_LOCAL_WORKFLOW_IDS,
+  MINIMAX_GENERATION_PROFILES,
+  SEEDANCE_GENERATION_PROFILES,
+} from "@markartland/providers";
 import { TaskType } from "@markartland/shared";
 import { TaskCenter, type TaskRow } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
@@ -27,6 +34,7 @@ import {
   listGenerationEvents,
 } from "../dataObjects/generationRequestCommands";
 import { creationGenerationTaskInput } from "../taskSubmission";
+import { applyTaskTerminalEffects } from "../taskTerminalEffects";
 import { registerWorkers, runCreationGeneration } from "../workers";
 
 // lib/server/__tests__ → server → lib → src → web → apps → 仓库根：6 层。
@@ -311,6 +319,37 @@ describe("creation_generation worker over a fake vendor transport", () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
+  it("regression: marks video arriving during task cancellation as a late result (2026-09-21)", async () => {
+    const db = makeDb();
+    seedUsersAndProject(db);
+    seedProviderConfig(db, "hailuo-minimax", "https://vendor.test");
+    const ids = seedPrivateRequest(db);
+    const task = createTaskRow(db, ids);
+    const vendor = makeVendorFetch({
+      pollSequence: [{ status: "Success", task: { content: { url: MEDIA_URL } } }],
+    });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (requestUrl(input) === MEDIA_URL)
+        applyTaskTerminalEffects(db, { ...task, state: "cancelled" });
+      return vendor.fetchImpl(input, init);
+    });
+    try {
+      await runCreationGeneration(db, task, undefined, {
+        fetchImpl: vendor.fetchImpl,
+        sleep: async () => {},
+      });
+      expect(requestRow(db, ids.requestId).state).toBe("cancelled");
+      expect(attemptRow(db, ids.attemptId).state).toBe("cancelled");
+      expect(outputRows(db, ids.requestId)[0]).toMatchObject({ state: "ready", lateResult: true });
+      expect(
+        eventTypes(db, "usr_1", ids.requestId).filter((type) => type === "late_result"),
+      ).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+      db.$client.close();
+    }
+  });
+
   it("runs the full happy path: submit → poll → materialize → settle with the canonical event order", async () => {
     const db = makeDb();
     seedUsersAndProject(db);
@@ -504,6 +543,264 @@ describe("creation_generation worker over a fake vendor transport", () => {
     // Exactly one paid submit — the late path never re-dispatches.
     expect(vendor.calls.filter((call) => call.method === "POST")).toHaveLength(1);
     vi.unstubAllGlobals();
+    db.$client.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// D-005 显式生成参数实际执行：seed 精确执行/冻结重放、fps 两分支、增强开关拒绝
+// ---------------------------------------------------------------------------
+
+/** Video workflow with a reachable sampler seed input and a declared fps=30
+ * CreateVideo node — the fake Comfy captures the queued graph for assertions. */
+const COMFY_VIDEO_GRAPH = JSON.stringify({
+  "14": { class_type: "CLIPTextEncode", inputs: { text: "old prompt" } },
+  "8": { class_type: "KSampler", inputs: { seed: 1, steps: 20 } },
+  "130": { class_type: "CreateVideo", inputs: { images: ["8", 0], fps: 30 } },
+  "110": { class_type: "SaveVideo", inputs: { video: ["130", 0] } },
+});
+
+function comfyVideoRecipe(
+  overrides: {
+    seed?: number;
+    frameRatePolicy?: "provider_native" | "24fps";
+  } = {},
+) {
+  return {
+    modality: "video",
+    mode: "text",
+    prompt: { text: "黄昏时分的城市天际线延时摄影" },
+    inputs: [],
+    output: {
+      video: {
+        durationSec: 8,
+        aspect: "16:9",
+        resolution: "768P",
+        frameRatePolicy: overrides.frameRatePolicy ?? "provider_native",
+        audioIntent: "native",
+        format: "mp4",
+      },
+    },
+    controls: {
+      promptEnhancement: false,
+      ...(overrides.seed === undefined ? {} : { seed: overrides.seed }),
+    },
+    selection: { policy: "auto" },
+  };
+}
+
+describe("D-005 显式生成参数实际执行（fake Comfy 捕获 graph）", () => {
+  let dataDir = "";
+  let submittedGraphs: Array<
+    Record<string, { class_type: string; inputs: Record<string, unknown> }>
+  > = [];
+  let submissions = { count: 0 };
+
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), "d005-params-"));
+    process.env.MARKARTLAND_DATA_DIR = dataDir;
+    submittedGraphs = [];
+    submissions = { count: 0 };
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    delete process.env.MARKARTLAND_DATA_DIR;
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  /** Fake Comfy capturing every queued graph body. */
+  function stubComfyFetch(): void {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/prompt")) {
+          submissions.count += 1;
+          const body = JSON.parse(String(init?.body)) as {
+            prompt: Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+          };
+          submittedGraphs.push(body.prompt);
+          return Response.json({ prompt_id: `job-${submissions.count}` });
+        }
+        if (/\/history\/job-\d+/.test(url)) {
+          return Response.json({
+            [`job-${submissions.count}`]: {
+              status: { status_str: "success" },
+              outputs: {
+                "110": {
+                  videos: [
+                    { filename: `out-${submissions.count}.mp4`, subfolder: "", type: "output" },
+                  ],
+                },
+              },
+            },
+          });
+        }
+        if (url.includes("/view?")) {
+          return new Response(VIDEO_BYTES, {
+            status: 200,
+            headers: { "content-type": "video/mp4" },
+          });
+        }
+        throw new Error(`unexpected fetch ${url}`);
+      }),
+    );
+  }
+
+  function seedComfyWorld(
+    recipe: unknown,
+    clientRequestId: string,
+  ): { db: MarkArtLandDb; ids: RequestIds; task: TaskRow } {
+    const db = makeDb();
+    seedUsersAndProject(db);
+    seedProviderConfig(db, "comfyui", "http://workflow.test");
+    db.insert(comfyApiFiles)
+      .values({
+        id: COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v,
+        name: "video-graph",
+        kind: "video",
+        json: COMFY_VIDEO_GRAPH,
+        status: "ready",
+        createdAt: 1,
+      })
+      .run();
+    const scope = resolveCreationScope(db, "usr_1", { kind: "private" });
+    if (!scope.ok) throw new Error("private scope setup failed");
+    const thread = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
+    if (!thread.ok) throw new Error("thread setup failed");
+    const outcome = createGenerationRequest(db, {
+      userId: "usr_1",
+      threadId: thread.value.id,
+      clientRequestId,
+      recipe,
+      capabilityProfiles: COMFYUI_LOCAL_GENERATION_PROFILES,
+      availability: [{ providerId: "comfyui", state: "connected" }],
+    });
+    if (!outcome.ok) throw new Error(`submit failed: ${JSON.stringify(outcome)}`);
+    const ids: RequestIds = {
+      requestId: outcome.requestId,
+      attemptId: outcome.attemptId,
+      threadId: thread.value.id,
+      scopeId: scope.value.id,
+    };
+    const taskCenter = new TaskCenter(db);
+    const task = taskCenter.create(
+      creationGenerationTaskInput(
+        { id: ids.scopeId, kind: "private", projectId: null },
+        { requestId: ids.requestId, attemptId: ids.attemptId },
+      ),
+    );
+    return { db, ids, task };
+  }
+
+  function capturedNode(
+    graph: Record<string, { class_type: string; inputs: Record<string, unknown> }>,
+    classType: string,
+  ): { inputs: Record<string, unknown> } | undefined {
+    return Object.values(graph).find((node) => node.class_type === classType);
+  }
+
+  it("指定 seed 精确执行且恢复重放一致：捕获 graph 的 sampler seed 与冻结值相等", async () => {
+    stubComfyFetch();
+    const { db, ids, task } = seedComfyWorld(comfyVideoRecipe({ seed: 424242 }), "d005-seed-1");
+    await runCreationGeneration(db, task);
+
+    const sampler = capturedNode(submittedGraphs[0]!, "KSampler");
+    expect(sampler?.inputs.seed).toBe(424242);
+    // 冻结进 request 行的 seed 与 provider 输入一致（重放同源）。
+    const stored = db
+      .select()
+      .from(generationRequests)
+      .where(eq(generationRequests.id, ids.requestId))
+      .get()!;
+    expect((stored.recipe as { controls: { seed?: number } }).controls.seed).toBe(424242);
+
+    // 恢复重放同一 attempt：捕获的 seed 仍精确等于 424242（不重新随机）。
+    db.update(generationRequests)
+      .set({ state: "accepted" })
+      .where(eq(generationRequests.id, ids.requestId))
+      .run();
+    db.update(generationAttempts)
+      .set({ state: "created" })
+      .where(eq(generationAttempts.id, ids.attemptId))
+      .run();
+    db.update(generationRequestOutputs)
+      .set({ state: "placeholder", mediaVersionId: null })
+      .where(eq(generationRequestOutputs.attemptId, ids.attemptId))
+      .run();
+    await runCreationGeneration(db, task);
+    expect(capturedNode(submittedGraphs[1]!, "KSampler")?.inputs.seed).toBe(424242);
+    expect(submissions.count).toBe(2);
+    db.$client.close();
+  });
+
+  it("未指定 seed：提交时生成并冻结，两次独立提交得到不同冻结 seed", async () => {
+    stubComfyFetch();
+    const a = seedComfyWorld(comfyVideoRecipe(), "d005-noseed-a");
+    await runCreationGeneration(a.db, a.task);
+    const b = seedComfyWorld(comfyVideoRecipe(), "d005-noseed-b");
+    await runCreationGeneration(b.db, b.task);
+
+    const storedA = a.db
+      .select()
+      .from(generationRequests)
+      .where(eq(generationRequests.id, a.ids.requestId))
+      .get()!;
+    const storedB = b.db
+      .select()
+      .from(generationRequests)
+      .where(eq(generationRequests.id, b.ids.requestId))
+      .get()!;
+    const seedA = (storedA.recipe as { controls: { seed?: number } }).controls.seed;
+    const seedB = (storedB.recipe as { controls: { seed?: number } }).controls.seed;
+    expect(seedA).toBeDefined();
+    expect(seedB).toBeDefined();
+    expect(seedA).not.toBe(seedB);
+    expect(capturedNode(submittedGraphs[0]!, "KSampler")?.inputs.seed).toBe(seedA);
+    expect(capturedNode(submittedGraphs[1]!, "KSampler")?.inputs.seed).toBe(seedB);
+    a.db.$client.close();
+    b.db.$client.close();
+  });
+
+  it("frameRatePolicy 两分支有执行证据：24fps 强制覆盖 fps=30 工作流；provider_native 保留 30", async () => {
+    stubComfyFetch();
+    const pinned = seedComfyWorld(comfyVideoRecipe({ frameRatePolicy: "24fps" }), "d005-fps-24");
+    await runCreationGeneration(pinned.db, pinned.task);
+    expect(capturedNode(submittedGraphs[0]!, "CreateVideo")?.inputs.fps).toBe(24);
+    pinned.db.$client.close();
+
+    const native = seedComfyWorld(
+      comfyVideoRecipe({ frameRatePolicy: "provider_native" }),
+      "d005-fps-native",
+    );
+    await runCreationGeneration(native.db, native.task);
+    expect(capturedNode(submittedGraphs[1]!, "CreateVideo")?.inputs.fps).toBe(30);
+    native.db.$client.close();
+  });
+
+  it("promptEnhancement=true：提交前 typed 拒绝且零副作用", () => {
+    const db = makeDb();
+    seedUsersAndProject(db);
+    seedProviderConfig(db, "comfyui", "http://workflow.test");
+    const recipe = comfyVideoRecipe();
+    (recipe.controls as { promptEnhancement: boolean }).promptEnhancement = true;
+    const scope = resolveCreationScope(db, "usr_1", { kind: "private" });
+    if (!scope.ok) throw new Error("scope failed");
+    const thread = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
+    if (!thread.ok) throw new Error("thread failed");
+    const outcome = createGenerationRequest(db, {
+      userId: "usr_1",
+      threadId: thread.value.id,
+      clientRequestId: "d005-enhance",
+      recipe,
+      capabilityProfiles: COMFYUI_LOCAL_GENERATION_PROFILES,
+      availability: [{ providerId: "comfyui", state: "connected" }],
+    });
+    expect(outcome).toMatchObject({ ok: false, kind: "invalid_recipe" });
+    expect((outcome as { message?: string }).message).toContain("prompt_enhancement_unsupported");
+    expect(db.select().from(generationRequests).all()).toHaveLength(0);
     db.$client.close();
   });
 });

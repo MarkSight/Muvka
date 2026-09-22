@@ -431,6 +431,48 @@ export const settings = sqliteTable("settings", {
   value: text("value").notNull(),
 });
 
+/**
+ * A user's own provider DECLARATION (not a credential). See
+ * docs/designs/2026-09-21-api-connections-design.md D-006: the declaration and
+ * the credential are deliberately two tables — `definition` holds a
+ * `ProviderDef`-shaped JSON document with NO secret material, while the values
+ * (API key, base URL) stay in `provider_configs` and its 0600 secret store.
+ *
+ * Lifecycle rules this table exists to support:
+ *  - `id` is server-generated with a `personal_` prefix, so it can never
+ *    shadow a built-in provider id;
+ *  - `requestId` is the new-connection form's retry key, unique per user —
+ *    resubmitting the same body returns the original row, a different body
+ *    under the same key is a conflict;
+ *  - `revision` is a positive counter used for optimistic-lock updates, so two
+ *    open editors cannot silently overwrite each other.
+ */
+export const personalProviderDefinitions = sqliteTable(
+  "personal_provider_definitions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    /** `ProviderDef` JSON — name, transport, endpoints, declared models. No secrets. */
+    definition: text("definition", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    /** The four stable connection categories this definition claims, deduplicated. */
+    capabilities: text("capabilities", { mode: "json" }).notNull().$type<string[]>().default([]),
+    /** Positive optimistic-lock counter; every accepted write increments it. */
+    revision: integer("revision").notNull().default(1),
+    requestId: text("request_id").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("personal_provider_defs_request_unique").on(t.userId, t.requestId),
+    index("personal_provider_defs_user_idx").on(t.userId, t.createdAt),
+  ],
+);
+
 export const novels = sqliteTable(
   "novels",
   {

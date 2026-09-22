@@ -8,6 +8,7 @@ import { ensureCommerceSchema } from "./commerceSchema.js";
 import { ensureLegacySchemaCompatibility } from "./legacySchema.js";
 import {
   ensureOperationNodeSchema,
+  ensurePersonalProviderSchema,
   ensureProductionRunSchema,
   ensureRevisionReviewSchema,
 } from "./migrations.js";
@@ -67,6 +68,7 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
   ensureTaskExecutionLeaseSchema(db);
   ensurePerformanceIndexes(db);
   ensureRevisionReviewSchema(db);
+  ensurePersonalProviderSchema(db);
   ensureCreationScopeBackfill(db);
 }
 

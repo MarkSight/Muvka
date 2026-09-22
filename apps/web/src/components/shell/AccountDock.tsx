@@ -3,20 +3,16 @@
 import { AdminPreview } from "@/components/AdminPreview";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { clearCurrentUserCache, useCurrentUser } from "@/lib/client/currentUser";
-import { LOCALES } from "@/lib/i18n/dictionaries";
-import type { Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
-import { useTheme } from "@/lib/theme/provider";
 import { useQueryClient } from "@tanstack/react-query";
-import { LogOut, Moon, Settings, Sun } from "lucide-react";
+import { LogOut, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 export function AccountDock({ projectId }: { projectId?: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { t, locale, setLocale } = useI18n();
-  const { theme, toggleTheme } = useTheme();
+  const { t } = useI18n();
   const { data: userData, isLoading, isError } = useCurrentUser();
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -133,44 +129,6 @@ export function AccountDock({ projectId }: { projectId?: string }) {
               <Settings size={15} aria-hidden="true" />
               {t.settings}
             </button>
-
-            <button
-              type="button"
-              className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800/60 hover:text-white"
-              role="menuitem"
-              onClick={() => {
-                toggleTheme();
-                setMenuOpen(false);
-              }}
-            >
-              {theme === "dark" ? (
-                <Moon size={15} aria-hidden="true" />
-              ) : (
-                <Sun size={15} aria-hidden="true" />
-              )}
-              {t.theme}
-              <span className="ml-auto text-[10px] text-zinc-500">
-                {theme === "dark" ? t.themeDark : t.themeLight}
-              </span>
-            </button>
-
-            <div className="border-t border-edge px-2 py-1.5">
-              <label className="flex items-center gap-2 px-1 text-sm text-zinc-400">
-                <span>{t.language}</span>
-                <select
-                  className="input ml-auto py-0.5 text-xs"
-                  value={locale}
-                  onChange={(e) => setLocale(e.target.value as Locale)}
-                  aria-label={t.language}
-                >
-                  {LOCALES.map((l) => (
-                    <option key={l.value} value={l.value}>
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
 
             <button
               type="button"

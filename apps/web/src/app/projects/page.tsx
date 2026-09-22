@@ -1,6 +1,5 @@
 "use client";
 
-import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { api } from "@/lib/api";
@@ -25,10 +24,18 @@ import {
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RotateCcw, Trash2, X } from "lucide-react";
+import { LogOut, RotateCcw, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactElement, cloneElement, useEffect, useId, useMemo, useState } from "react";
+import {
+  type ReactElement,
+  cloneElement,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 interface Project {
   id: string;
@@ -131,6 +138,11 @@ function ProjectsPage() {
   const [deleteMode, setDeleteMode] = useState<"trash" | "purge">("trash");
   const [selectedMediaKinds, setSelectedMediaKinds] = useState<MediaKind[]>([]);
   const [releasedBytes, setReleasedBytes] = useState<number | null>(null);
+  // D-011: delete-preview request identity + loading/error state. The preview
+  // is always bound to the dialog's project; stale/late responses are dropped.
+  const previewRequestRef = useRef(0);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const me = useQuery({
@@ -307,21 +319,45 @@ function ProjectsPage() {
     setDeletePreview(null);
     setDeleteMode(mode);
     setReleasedBytes(null);
-    const preview = await api<DeletionPreview>(`/api/projects/${project.id}/deletion-preview`);
-    setDeletePreview(preview);
-    setSelectedMediaKinds(
-      (Object.entries(preview.media) as [MediaKind, DeletionPreview["media"][MediaKind]][])
-        .filter(([, summary]) => summary.count > 0)
-        .map(([kind]) => kind),
-    );
+    setSelectedMediaKinds([]);
+    setPreviewError(false);
+    setPreviewLoading(true);
+    // D-011: every dialog open owns a request identity. A slow response for a
+    // project whose dialog was closed or replaced can never fill another
+    // project's dialog — stale responses are dropped, and a failed preview
+    // shows a retry instead of an eternal loading state.
+    const requestId = ++previewRequestRef.current;
+    try {
+      const preview = await api<DeletionPreview>(`/api/projects/${project.id}/deletion-preview`);
+      if (previewRequestRef.current !== requestId) return;
+      setDeletePreview(preview);
+      setSelectedMediaKinds(
+        (Object.entries(preview.media) as [MediaKind, DeletionPreview["media"][MediaKind]][])
+          .filter(([, summary]) => summary.count > 0)
+          .map(([kind]) => kind),
+      );
+    } catch {
+      if (previewRequestRef.current !== requestId) return;
+      setPreviewError(true);
+    } finally {
+      if (previewRequestRef.current === requestId) setPreviewLoading(false);
+    }
   }
 
   function closeDeleteDialog() {
+    // Invalidate any in-flight preview request for this dialog (D-011).
+    previewRequestRef.current += 1;
     setDeleteProject(null);
     setDeletePreview(null);
     setSelectedMediaKinds([]);
     setReleasedBytes(null);
     setDeleteMode("trash");
+    setPreviewError(false);
+    setPreviewLoading(false);
+  }
+
+  function retryDeletePreview() {
+    if (deleteProject) void openDeleteDialog(deleteProject, deleteMode);
   }
 
   function updateAspectSet(aspect: PromoAspect, checked: boolean) {
@@ -358,19 +394,39 @@ function ProjectsPage() {
 
   return (
     <div className="flex h-screen overflow-hidden">
+      {/* Viewport sizing, not "container": this shell is a flex row (like
+          /p/[projectId]/layout.tsx), and container sizing is `w-full
+          shrink-0` — in a flex row that makes the rail consume the whole
+          viewport and pushes <main> off-screen. Container sizing is only for
+          grid-owned rails such as the creation home's .creation-rail. */}
       <AppSidebar
-        brand={<div className="text-sm font-semibold text-white">{t.appName}</div>}
-        primaryAction={null}
-        search={null}
-        navigation={null}
-        status={<ConnectionStatusLight />}
+        ariaLabel={t.appName}
+        brand={<div className="px-2 text-sm font-semibold text-white">{t.appName}</div>}
+        primaryAction={
+          <button type="button" className="btn w-full" onClick={() => setShowCreate(true)}>
+            {t.newProject}
+          </button>
+        }
+        search={
+          <Link href="/" className="btn-ghost min-h-9 w-full justify-start px-2 text-xs">
+            {t.creationHomeBackToCreate}
+          </Link>
+        }
+        navigation={<p className="px-2 text-xs text-zinc-500">{t.projects}</p>}
+        status={
+          me.isError ? (
+            <div className="rounded-md border border-red-500/30 bg-red-500/10 px-2 py-2 text-xs text-red-200">
+              {t.errNetwork}
+            </div>
+          ) : null
+        }
         account={<AccountDock />}
       />
-      <main className="min-w-0 flex-1 overflow-y-auto p-8">
+      <main className="min-w-0 flex-1 overflow-y-auto p-4 md:p-8">
         <div className="mx-auto max-w-4xl space-y-6">
-          <header className="flex items-center justify-between">
+          <header className="flex flex-wrap items-center justify-between gap-2">
             <h1 className="text-xl font-semibold text-white">{t.projects}</h1>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {/* D-001: the project list is no longer the app entry; the creation
                   home lives at `/` and this page must stay reachable from it. */}
               <Link href="/" className="btn-ghost">
@@ -673,7 +729,26 @@ function ProjectsPage() {
             </section>
           )}
 
-          <div className="grid grid-cols-2 gap-4">
+          {projects.isError && (
+            // D-012: a failed list read is NOT an empty list — show the error
+            // with retry instead of "no projects".
+            <div
+              className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200"
+              data-testid="projects-load-error"
+              role="alert"
+            >
+              <div>{t.errNetwork}</div>
+              <button
+                type="button"
+                className="btn-ghost mt-2"
+                onClick={() => void projects.refetch()}
+              >
+                {t.retry}
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {projects.data?.projects.map((project) => (
               <div key={project.id} className="panel relative p-0 text-left hover:border-accent">
                 <Link
@@ -757,7 +832,28 @@ function ProjectsPage() {
               {deleteMode === "trash" && (
                 <div className="text-xs text-zinc-500">{t.mediaDeleteOnPermanentHint}</div>
               )}
-              {!deletePreview && <div className="text-sm text-zinc-500">{t.loading}</div>}
+              {!deletePreview && !previewError && previewLoading && (
+                <div className="text-sm text-zinc-500">{t.loading}</div>
+              )}
+              {previewError && !deletePreview && (
+                <div className="space-y-2">
+                  <p
+                    className="rounded border border-amber-900/50 bg-amber-950/20 px-3 py-2 text-sm text-amber-300"
+                    data-testid="delete-preview-error"
+                    role="alert"
+                  >
+                    {t.workflowTodoUnavailable}
+                  </p>
+                  <button
+                    type="button"
+                    className="btn-ghost px-3 py-1.5 text-xs"
+                    data-testid="delete-preview-retry"
+                    onClick={retryDeletePreview}
+                  >
+                    {t.retry}
+                  </button>
+                </div>
+              )}
               {deletePreview &&
                 (
                   Object.entries(deletePreview.media) as [
@@ -794,6 +890,7 @@ function ProjectsPage() {
               <button
                 type="button"
                 className={deleteMode === "purge" ? "btn bg-red-600 hover:bg-red-500" : "btn"}
+                data-testid="delete-submit"
                 disabled={
                   !deletePreview ||
                   trashProject.isPending ||

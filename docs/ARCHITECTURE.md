@@ -174,7 +174,7 @@ Provider 配置是声明式且经过 Zod 校验的，不执行用户提供的任
 
 每个异步工作成为 `tasks` 行，记录类型、关联对象、模型、描述、状态、时间、失败原因和 scheduler 重试次数。
 
-任务执行属于当前应用进程。启动时将旧进程遗留的 pending/running 行归档为 cancelled，而不是静默恢复外部调用。需要恢复的长任务通过持久化步骤检查点重新进入。
+任务执行属于当前应用进程。任务中心把 `pending` 视为可恢复的持久队列：启动与租约回收后，`pending` 任务会重新被认领执行；`running` 任务由租约（`workerOwner` + `workerHeartbeatAt`）持有，过期租约先标记为 `cancelled`，再由任务类型对应的恢复路径决定下一步——有的通过持久化步骤检查点重新进入，有的（如 production_operation）依据已持久化的远端 receipt 走恢复查询，而不是盲目重新提交外部调用。恢复分支与对应行为测试：TaskCenter pending 恢复与过期租约回收见 `packages/tasks` 的 center 测试；`creation_generation` 的 worker 重派与"不重复提交"回归见 `apps/web/src/lib/server/__tests__/creationBatchLifecycle.test.ts` 与 `scopeTaskSubmission.test.ts`；production_operation 的 receipt 恢复与重试拒绝见 `apps/web/src/lib/server/productionRun.integration.test.ts`（D-006 组）；派生提交的"冻结后入队前中断"自愈见 `apps/web/src/app/api/generations/derive/route.test.ts`（D-002 组）。
 
 任务类型以共享 `TaskType` 枚举为唯一契约。Agent 的 `create_generation_task` 工具在调用宿主前按该枚举校验，任务中心在数据库写入前再次校验；`image`、`video` 等模型类别不能作为任务类型持久化。参数错误通过结构化工具结果反馈给模型修正，不能产生没有对应 worker、模型为空并永久等待的任务。
 

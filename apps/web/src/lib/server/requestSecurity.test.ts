@@ -1,5 +1,3 @@
-// @vitest-environment node
-
 import { describe, expect, it } from "vitest";
 import {
   consumeLoginAttempt,
@@ -78,6 +76,30 @@ describe("mutation request metadata", () => {
 });
 
 describe("bounded JSON body", () => {
+  it("regression: oversized streams reject before EOF (2026-09-21)", async () => {
+    // docs/fixlog/2026-09-21-eight-fixes.md
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(value) {
+        controller = value;
+        value.enqueue(new Uint8Array(17));
+      },
+    });
+    const input = new Request("http://localhost/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    const result = readJsonBody(input, 16).catch((error) => error.code);
+    const outcome = await Promise.race([
+      result,
+      new Promise((resolve) => setTimeout(() => resolve("waiting_for_eof"), 100)),
+    ]);
+    if (outcome === "waiting_for_eof") controller.close();
+    await result;
+    expect(outcome).toBe("payload_too_large");
+  });
   it("parses valid JSON and rejects the first byte above the route budget", async () => {
     await expect(readJsonBody(request({}, '{"ok":true}'), 11)).resolves.toEqual({ ok: true });
     await expect(readJsonBody(request({}, '{"ok":true}'), 10)).rejects.toMatchObject({
@@ -99,6 +121,11 @@ describe("bounded JSON body", () => {
 });
 
 describe("login attempt budget", () => {
+  it("regression: NFKC equivalent account names share a budget (2026-09-21)", () => {
+    expect(loginAttemptKeys("Ｍａｒｋ", "127.0.0.1")).toEqual(
+      loginAttemptKeys("Mark", "127.0.0.1"),
+    );
+  });
   it("blocks the next attempt after the fixed budget and can reset after success", () => {
     const key = `test-${Date.now()}`;
     for (let i = 0; i < LOGIN_ATTEMPT_LIMIT; i++) expect(consumeLoginAttempt(key, 1)).toBe(true);

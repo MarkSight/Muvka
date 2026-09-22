@@ -17,7 +17,6 @@ import {
   videoTracks,
 } from "@markartland/db";
 import {
-  BUILTIN_PROVIDERS,
   type ProductionPromptCompilerOptions,
   compileGenerationRequest,
 } from "@markartland/providers";
@@ -34,6 +33,7 @@ import {
   type PromptDependencyNode,
   type PromptDependencyReceipt,
   type PromptTargetKind,
+  type ProviderDef,
   StoryboardBlockingSchema,
   type StoryboardReferenceAlias,
   VideoDescSchema,
@@ -56,6 +56,7 @@ import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
 } from "./providerConfigResolution";
+import { visibleProviderDefinitions } from "./providerDefinitions";
 import { type ResolvedSkillRoute, SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
 import {
@@ -1795,7 +1796,7 @@ function resolveModel<K extends "image" | "video">(
   ref: string | null,
 ): {
   providerId: string;
-  model: Extract<(typeof BUILTIN_PROVIDERS)[number]["models"][number], { kind: K }>;
+  model: Extract<ProviderDef["models"][number], { kind: K }>;
 } {
   if (!ref)
     throw new PromptGenerationError(
@@ -1814,7 +1815,10 @@ function resolveModel<K extends "image" | "video">(
   const enabled = new Set(
     enabledProviderConfigsForOwner(db, ownerId).map((entry) => entry.config.providerId),
   );
-  for (const provider of BUILTIN_PROVIDERS) {
+  // Definitions are resolved per owner (D-005): a personal connection that
+  // declares image/video models is a legal prompt target with its own protocol
+  // and per-model endpoint overrides.
+  for (const provider of visibleProviderDefinitions(db, ownerId)) {
     if (!enabled.has(provider.id) || (providerHint && provider.id !== providerHint)) continue;
     const model = provider.models.find(
       (item) => item.kind === kind && item.modelName === modelName,

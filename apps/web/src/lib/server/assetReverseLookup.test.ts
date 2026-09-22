@@ -17,6 +17,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveAssetReferences } from "./assetReverseLookup";
 import { deleteScriptEpisodes } from "./dataObjects/scriptEpisodeCommands";
+import { expectInvalidInputDto } from "./invalidInputDto";
 
 function makeDb() {
   const db = createDb(":memory:");
@@ -373,12 +374,18 @@ describe("asset-references route contract", () => {
   it("400 when assetKind is invalid or assetId is missing", async () => {
     const db = makeDb();
     mocks.serverContext.mockReturnValue({ db });
-    for (const query of ["assetId=A1", "assetId=A1&assetKind=bogus", "assetKind=asset"]) {
+    for (const [query, diagnostic] of [
+      ["assetId=A1", "assetKind"],
+      ["assetId=A1&assetKind=bogus", "Invalid enum value"],
+      ["assetKind=asset", "assetId"],
+    ] as const) {
       const response = await GET(getRequest(`/api/projects/prj_1/asset-references?${query}`), {
         params: Promise.resolve({ projectId: "prj_1" }),
       });
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toMatchObject({ error: "invalid_input" });
+      // D-015: object-shaped query parse failures name the offending field(s)
+      // in the canonical fields DTO.
+      expectInvalidInputDto(await response.json(), [diagnostic]);
     }
   });
 

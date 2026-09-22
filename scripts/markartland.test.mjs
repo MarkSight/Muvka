@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -380,6 +380,70 @@ test("regression: 无 Git 的便携构建保留复用能力且拒绝未知 marke
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
   await writeFile(join(buildDir, "markartland-build.json"), '{"version":2}\n');
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
+});
+
+async function sourceTreeFixture({ name, builtAt }) {
+  const rootDir = await mkdtemp(join(tmpdir(), name));
+  const buildDir = join(rootDir, "apps", "web", ".next");
+  const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
+  const sourceFile = join(rootDir, "apps", "web", "src", "page.tsx");
+  await mkdir(buildDir, { recursive: true });
+  await mkdir(runtimeBinDir, { recursive: true });
+  await mkdir(join(rootDir, "apps", "web", "src"), { recursive: true });
+  await writeFile(join(buildDir, "BUILD_ID"), "source-tree-build\n");
+  await writeFile(join(runtimeBinDir, "next"), "#!/usr/bin/env node\n");
+  await writeFile(sourceFile, "export default function Page() { return null; }\n");
+  await writeFile(
+    join(buildDir, "markartland-build.json"),
+    `${JSON.stringify(builtAt ? { version: 1, builtAt: builtAt.toISOString() } : { version: 1 })}\n`,
+  );
+  return { rootDir, sourceFile };
+}
+
+async function touchAfter(file, base, offsetMs) {
+  const stamp = new Date(base.getTime() + offsetMs);
+  await utimes(file, stamp, stamp);
+}
+
+test("regression: 无 Git 的源码树按源码时间判定新鲜度（2026-09-21）", async () => {
+  const builtAt = new Date();
+  const { rootDir, sourceFile } = await sourceTreeFixture({
+    name: "markartland-runtime-build-source-tree-",
+    builtAt,
+  });
+
+  await touchAfter(sourceFile, builtAt, -60_000);
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
+
+  await touchAfter(sourceFile, builtAt, 60_000);
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
+});
+
+test("regression: 无 Git 的源码树缺少构建时间戳时不复用（2026-09-21）", async () => {
+  const { rootDir } = await sourceTreeFixture({
+    name: "markartland-runtime-build-no-timestamp-",
+    builtAt: null,
+  });
+
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
+});
+
+test("regression: 便携运行时不带 src，配置文件再新也复用随包产物（2026-09-21）", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-shipped-"));
+  const webDir = join(rootDir, "apps", "web");
+  const buildDir = join(webDir, ".next");
+  const runtimeBinDir = join(webDir, "node_modules", "next", "dist", "bin");
+  await mkdir(buildDir, { recursive: true });
+  await mkdir(runtimeBinDir, { recursive: true });
+  await writeFile(join(buildDir, "BUILD_ID"), "shipped-build\n");
+  await writeFile(join(runtimeBinDir, "next"), "#!/usr/bin/env node\n");
+  // 打包脚本会把 .next 原样复制（mtime 变成打包时刻）并删掉 src；此处不给 builtAt，
+  // 复现"复制过来的产物时间晚于构建时间"这一最容易误判为过期的情形。
+  await writeFile(join(buildDir, "markartland-build.json"), '{"version":1}\n');
+  await writeFile(join(webDir, "package.json"), '{"name":"@markartland/web"}\n');
+  await writeFile(join(webDir, "next.config.ts"), "export default {};\n");
+
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
 });
 
 test("regression: does not reuse a production build when its Web runtime dependency is missing (20260816)", async () => {

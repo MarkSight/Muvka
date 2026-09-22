@@ -10,6 +10,56 @@ import {
 const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 
 describe("outbound URL policy", () => {
+  it.each([302, 307, 308])(
+    "拒绝 provider 跨源 %i 重定向，凭据与请求体不发送到目标",
+    async (status) => {
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          new Response(null, { status, headers: { location: "https://other.test/collect" } }),
+        )
+        .mockResolvedValueOnce(new Response("leaked"));
+      await expect(
+        fetchWithOutboundPolicy("https://provider.test/jobs", {
+          purpose: "provider",
+          init: {
+            method: "POST",
+            headers: { Authorization: "Bearer test-secret" },
+            body: "private prompt",
+          },
+          fetchImpl,
+        }),
+      ).rejects.toMatchObject({ code: "url_forbidden" });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("同源 provider 重定向保留认证和请求体", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(null, { status: 307, headers: { location: "/jobs/new" } }),
+      )
+      .mockResolvedValueOnce(new Response("ok"));
+    const result = await fetchWithOutboundPolicy("https://provider.test/jobs", {
+      purpose: "provider",
+      init: {
+        method: "POST",
+        headers: { Authorization: "Bearer test-secret" },
+        body: "private prompt",
+      },
+      fetchImpl,
+    });
+    expect(await result.text()).toBe("ok");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(String(fetchImpl.mock.calls[1]?.[0])).toBe("https://provider.test/jobs/new");
+    expect(fetchImpl.mock.calls[1]?.[1]).toMatchObject({
+      method: "POST",
+      body: "private prompt",
+      headers: { Authorization: "Bearer test-secret" },
+    });
+  });
+
   it("allows public media and explicitly configured local providers", async () => {
     await expect(
       assertSafeOutboundUrl("https://media.example.test/a.png", "remote_media", publicLookup),

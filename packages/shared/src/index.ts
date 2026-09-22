@@ -16,6 +16,7 @@ export * from "./task.js";
 export * from "./taskCapabilities.js";
 export * from "./workflowStage.js";
 export * from "./provider.js";
+export * from "./providerConnections.js";
 export * from "./contract.js";
 export * from "./generationIntent.js";
 export * from "./creationScope.js";

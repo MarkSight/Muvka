@@ -838,6 +838,37 @@ export function markProductionOutboxDelivered(
   return changed;
 }
 
+/**
+ * D-006: persist the remote provider receipt the moment a submit is accepted,
+ * while the operation is still in flight. A retry that finds a receipt must
+ * NOT re-submit the paid job — it resumes/reconciles through the receipt
+ * (videoRemoteRecovery) or fails typed until an operator acts.
+ */
+export function recordProductionOperationReceipt(
+  db: MarkArtLandDb,
+  input: {
+    runId: string;
+    projectId: string;
+    operationKey: string;
+    attempt: number;
+    remoteHandle: string;
+  },
+): boolean {
+  const changed = db
+    .update(productionOperations)
+    .set({ remoteHandle: input.remoteHandle, updatedAt: now() })
+    .where(
+      and(
+        eq(productionOperations.runId, input.runId),
+        eq(productionOperations.projectId, input.projectId),
+        eq(productionOperations.operationKey, input.operationKey),
+        eq(productionOperations.attempt, input.attempt),
+      ),
+    )
+    .run();
+  return changed.changes === 1;
+}
+
 /** Build the stable operation key for one generation group of a plan. */
 export function groupOperationKey(input: {
   runId: string;

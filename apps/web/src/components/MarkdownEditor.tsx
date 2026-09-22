@@ -81,6 +81,7 @@ export function MarkdownEditor({
   streaming,
   rewrite,
   generationContext,
+  draftState,
 }: {
   /** saved markdown from the server (view-mode source of truth) */
   content: string;
@@ -118,21 +119,46 @@ export function MarkdownEditor({
     visible?: boolean;
     onVisibleChange?: (visible: boolean) => void;
   };
+  /**
+   * D-008: lift the draft (and edit mode) into the parent so switching tabs or
+   * containers can preserve an unsaved draft. When provided the internal
+   * state mirrors this contract: `value` seeds the textarea, `onChange`
+   * reports every keystroke, `onEditingChange` reports entering/leaving edit
+   * mode. A failed save keeps editing — the parent keeps the draft too.
+   */
+  draftState?: {
+    value: string;
+    editing: boolean;
+    onChange: (value: string) => void;
+    onEditingChange: (editing: boolean) => void;
+  };
 }) {
   const { t } = useI18n();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [internalEditing, setInternalEditing] = useState(false);
+  const [internalDraft, setInternalDraft] = useState("");
   const [draftTitle, setDraftTitle] = useState("");
   const [selectedScope, setSelectedScope] = useState<RewriteScope>("none");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const headingText = title ?? heading;
+  const editing = draftState ? draftState.editing : internalEditing;
+  const draft = draftState ? draftState.value : internalDraft;
+  const setEditing = (next: boolean) => {
+    if (draftState) draftState.onEditingChange(next);
+    else setInternalEditing(next);
+  };
+  const setDraft = (next: string) => {
+    if (draftState) draftState.onChange(next);
+    else setInternalDraft(next);
+  };
 
   useEffect(() => {
     if (editing) textareaRef.current?.focus();
   }, [editing]);
 
   const enterEdit = () => {
-    setDraft(content);
+    // Seed with the (possibly cached) draft when present, otherwise with the
+    // saved content — switching back to a tab resumes where the user left off.
+    setDraft(draft || content);
     setDraftTitle(title ?? "");
     setEditing(true);
     setSelectedScope("none");

@@ -95,3 +95,153 @@ export async function checkConnection(
         : { ...base, state: "disconnected", detail: "not configured" };
   }
 }
+
+/** How a model probe reached (or failed to reach) the model's own endpoint. */
+export type ModelProbeFailureCode =
+  | "model_probe_no_endpoint"
+  | "model_probe_auth_failed"
+  | "model_probe_not_found"
+  | "model_probe_unreachable";
+
+export interface ModelProbeResult {
+  ok: boolean;
+  /** Null on success. */
+  code: ModelProbeFailureCode | null;
+  /** HTTP status when the endpoint answered at all; null for transport failures. */
+  httpStatus: number | null;
+  /** Reachable, machine-readable detail (an HTTP status or a transport message). */
+  detail: string;
+  /** Models this endpoint advertised, when it answered with a listing. */
+  listedModelNames?: string[];
+}
+
+/**
+ * Probe ONE model against the connection's endpoint.
+ *
+ * `checkConnection` proves the CREDENTIAL and the HOST; this proves that a model
+ * the user typed by hand is really served there — the two questions the manual
+ * model editor has to answer separately (a base URL can be perfectly reachable
+ * while the model id is a typo).
+ *
+ * Only a transport that actually exposes a model listing can be probed: HTTP
+ * 404/405 is reported as `model_probe_not_found`, which covers both "the model
+ * is not in the listing" and "this endpoint has no listing to check against",
+ * and in the latter case the reachability of the host already answered
+ * `ok: false` — never a fabricated success.
+ */
+export async function probeProviderModel(
+  def: ProviderDef,
+  config: ProviderConfig,
+  modelName: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 10000,
+): Promise<ModelProbeResult> {
+  const baseUrl = providerBaseUrl(def, config);
+  if (!baseUrl) {
+    return {
+      ok: false,
+      code: "model_probe_no_endpoint",
+      httpStatus: null,
+      detail: "no base URL",
+    };
+  }
+
+  const headers: Record<string, string> = {};
+  const apiKey = config.inputValues.apiKey?.trim();
+  if (apiKey) {
+    headers[def.endpoints.authHeader || "Authorization"] =
+      `${def.endpoints.authPrefix ?? "Bearer "}${apiKey}`;
+  }
+
+  // Mirrors `discoverProviderModels`: only openai_compatible (and the
+  // self-hosted TTS transport, which speaks the same /v1 surface) list models.
+  const listingUrl = def.transport === "generic_tts" ? `${baseUrl}/v1/models` : `${baseUrl}/models`;
+  const canList = def.transport === "openai_compatible" || def.transport === "generic_tts";
+  if (!canList) {
+    return {
+      ok: false,
+      code: "model_probe_not_found",
+      httpStatus: null,
+      detail: `${def.transport} exposes no model listing`,
+    };
+  }
+
+  let response: Response;
+  try {
+    response = await fetchImpl(listingUrl, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      code: "model_probe_unreachable",
+      httpStatus: null,
+      detail: error instanceof Error ? error.message : "unreachable",
+    };
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    return {
+      ok: false,
+      code: "model_probe_auth_failed",
+      httpStatus: response.status,
+      detail: `HTTP ${response.status}`,
+    };
+  }
+  if (response.status === 404 || response.status === 405) {
+    return {
+      ok: false,
+      code: "model_probe_not_found",
+      httpStatus: response.status,
+      detail: `HTTP ${response.status}`,
+    };
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      code: "model_probe_unreachable",
+      httpStatus: response.status,
+      detail: `HTTP ${response.status}`,
+    };
+  }
+
+  let body: { data?: unknown };
+  try {
+    body = (await response.json()) as { data?: unknown };
+  } catch {
+    return {
+      ok: false,
+      code: "model_probe_not_found",
+      httpStatus: response.status,
+      detail: "listing is not JSON",
+    };
+  }
+
+  const listed = Array.isArray(body?.data)
+    ? body.data
+        .map((entry) =>
+          entry && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string"
+            ? (entry as { id: string }).id.trim()
+            : "",
+        )
+        .filter((id) => id.length > 0)
+    : [];
+  const target = modelName.trim();
+  if (!listed.includes(target)) {
+    return {
+      ok: false,
+      code: "model_probe_not_found",
+      httpStatus: response.status,
+      detail: `${target} is not in the listing`,
+      listedModelNames: listed,
+    };
+  }
+  return {
+    ok: true,
+    code: null,
+    httpStatus: response.status,
+    detail: `${target} is served`,
+    listedModelNames: listed,
+  };
+}

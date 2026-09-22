@@ -66,6 +66,25 @@ describe("GlobalQueueWidget queue card contract", () => {
     expect(html).toContain("Retry");
   });
 
+  it("renders a delete action only on failed cards", () => {
+    const failedHtml = renderToStaticMarkup(
+      <QueueTaskCard
+        task={task({ state: "failed", failureReason: "provider failed" })}
+        onRetry={() => undefined}
+        onDelete={() => undefined}
+      />,
+    );
+    expect(failedHtml).toContain('aria-label="Delete"');
+    const activeHtml = renderToStaticMarkup(
+      <QueueTaskCard task={task()} onCancel={() => undefined} onDelete={() => undefined} />,
+    );
+    expect(activeHtml).not.toContain('aria-label="Delete"');
+    const withoutHandlerHtml = renderToStaticMarkup(
+      <QueueTaskCard task={task({ state: "failed" })} onRetry={() => undefined} />,
+    );
+    expect(withoutHandlerHtml).not.toContain('aria-label="Delete"');
+  });
+
   it("uses a thumbnail when one is available", () => {
     const html = renderToStaticMarkup(
       <QueueTaskCard task={task({ thumbnailPath: "/media/thumbnail.png" })} />,

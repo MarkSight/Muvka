@@ -222,6 +222,37 @@ CREATE INDEX IF NOT EXISTS production_budget_events_run_idx
 }
 
 /**
+ * Personal provider declarations (2026-09-21 API 连接分类与个人供应商设计,
+ * D-006/D-010). Same compatibility pattern as the other `ensure*Schema`
+ * functions: additive `CREATE TABLE IF NOT EXISTS` against databases created
+ * before the feature, with no rewrite of the historical baseline, no change to
+ * any existing providerId / secret / binding, and no backfill — an empty table
+ * is the correct state for a database that has never had a personal definition.
+ *
+ * The column shapes mirror `packages/db/src/schema.ts` exactly.
+ */
+export function ensurePersonalProviderSchema(db: MarkArtLandDb): void {
+  db.$client.transaction(() => {
+    db.$client.exec(`
+      CREATE TABLE IF NOT EXISTS personal_provider_definitions (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        definition TEXT NOT NULL DEFAULT '{}',
+        capabilities TEXT NOT NULL DEFAULT '[]',
+        revision INTEGER NOT NULL DEFAULT 1,
+        request_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS personal_provider_defs_request_unique
+        ON personal_provider_definitions(user_id, request_id);
+      CREATE INDEX IF NOT EXISTS personal_provider_defs_user_idx
+        ON personal_provider_definitions(user_id, created_at);
+    `);
+  })();
+}
+
+/**
  * Model workflow node architecture storage (ON, added 2026-09-07).
  * See docs/designs/2026-09-07-模型工作流节点架构设计.md and packages/db/src/schema.ts.
  * Every statement is idempotent so startup can converge databases created before this feature.

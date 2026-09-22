@@ -1,5 +1,3 @@
-// @vitest-environment node
-
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

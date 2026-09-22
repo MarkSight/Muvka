@@ -66,13 +66,34 @@ export function WorkflowTodoPanel({
         <p className="rounded border border-amber-900/50 bg-amber-950/20 px-3 py-4 text-sm text-amber-300">
           {t.workflowTodoUnavailable}
         </p>
+      ) : todo.data?.stage === "not_started" ? (
+        // D-007: an empty project is NOT "all caught up" — offer the
+        // create/import entry straight to an actionable form.
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "sparkles",
+            titleKey: "workflowGuideStageNotStartedTitle",
+            bodyKey: "workflowGuideStageNotStartedBody",
+            primaryCta: {
+              labelKey: "workflowGuideStageNotStartedEntry",
+              href: `/p/${projectId}/novel`,
+            },
+          }}
+        />
       ) : !hasItems ? (
         <EmptyState
           spec={{
-            variant: "celebratory",
+            variant: todo.data?.stage === "no_pending" ? "education" : "celebratory",
             iconKey: "check",
-            titleKey: "workflowGuideEmptyCelebratoryTitle",
-            bodyKey: "workflowGuideEmptyCelebratoryBody",
+            titleKey:
+              todo.data?.stage === "no_pending"
+                ? "workflowGuideStageNoPendingTitle"
+                : "workflowGuideEmptyCelebratoryTitle",
+            bodyKey:
+              todo.data?.stage === "no_pending"
+                ? "workflowGuideStageNoPendingBody"
+                : "workflowGuideEmptyCelebratoryBody",
           }}
         />
       ) : (

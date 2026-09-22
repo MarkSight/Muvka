@@ -8,6 +8,7 @@ import {
 } from "@/lib/server/dataObjects/mediaVersionCommands";
 import { requireProject } from "@/lib/server/guard";
 import { matchesDeclaredMediaType } from "@/lib/server/mediaSignature";
+import { RequestBodyError, readFormDataBody } from "@/lib/server/requestSecurity";
 import { type StorageCategory, discardStoredFile, storeBytes } from "@/lib/server/storage";
 import { type CreationScopeSelection, MAX_GENERATED_MEDIA_BYTES } from "@markartland/shared";
 import { NextResponse } from "next/server";
@@ -88,8 +89,11 @@ export async function POST(request: Request) {
   }
   let form: FormData;
   try {
-    form = await request.formData();
-  } catch {
+    form = await readFormDataBody(request, MAX_GENERATED_MEDIA_BYTES);
+  } catch (error) {
+    if (error instanceof RequestBodyError) {
+      return NextResponse.json({ error: error.code }, { status: error.status });
+    }
     return NextResponse.json({ error: "invalid_multipart" }, { status: 400 });
   }
 

@@ -7,11 +7,15 @@
  */
 
 import { stat } from "node:fs/promises";
+import { type MarkArtLandDb, productionOperations } from "@markartland/db";
 import {
+  type ArtifactRef,
   ArtifactRefSchema,
   type BudgetView,
   type CapabilityProfile,
+  type CreativePlan,
   type GeneratedMedia,
+  type GenerationSnapshot,
   GenerationSnapshotSchema,
   type MaterialManifest,
   type OperationRecord,
@@ -22,8 +26,13 @@ import {
   productionError,
   productionOk,
 } from "@markartland/shared";
+import { eq } from "drizzle-orm";
+import { getProductionOperationOutputs, productionRuns } from "./dataObjects/productionRunCommands";
 import type { PlannedTimeline } from "./productionTimeline";
-import type { ProductionExecutionSnapshot } from "./productionWorkerServices";
+import {
+  type ProductionExecutionSnapshot,
+  resolveProductionExecutionProfile,
+} from "./productionWorkerServices";
 
 export interface OperationResult {
   outputs: Record<string, unknown>;
@@ -110,6 +119,113 @@ function planRefFromParts(parts: OperationKeyParts, snapshot: ProductionExecutio
   return ref && typeof ref.planId === "string" && Number.isInteger(ref.revision)
     ? ref
     : { planId: parts.runId, revision: parts.planRevision };
+}
+
+// ---------------------------------------------------------------------------
+// D-003: execution snapshots composed from authoritative upstream outputs
+// ---------------------------------------------------------------------------
+
+/** Latest succeeded attempt's typed outputs for one upstream stage. */
+function succeededUpstreamOutputs(
+  db: MarkArtLandDb,
+  parts: OperationKeyParts,
+  upstreamType: string,
+): Record<string, unknown> | null {
+  const rows = db
+    .select()
+    .from(productionOperations)
+    .where(eq(productionOperations.runId, parts.runId))
+    .all();
+  const match = rows
+    .filter((row) => {
+      const upstreamParts = parseOperationKey(row.operationKey);
+      return (
+        upstreamParts !== null &&
+        upstreamParts.planRevision === parts.planRevision &&
+        upstreamParts.targetId === parts.targetId &&
+        upstreamParts.operationType === upstreamType &&
+        row.state === "succeeded"
+      );
+    })
+    .sort((a, b) => b.attempt - a.attempt)[0];
+  if (!match) return null;
+  return getProductionOperationOutputs(db, parts.runId, match.operationKey);
+}
+
+/**
+ * Compose the execution snapshot for an operation registered without a frozen
+ * snapshotRef, from the AUTHORITATIVE persisted outputs of its upstream
+ * operations (never from task payloads — D-003). `undefined` means an
+ * upstream fact is missing, so the handler fails with its typed recoverable
+ * error instead of guessing; planner-frozen stages (compose_timeline) still
+ * come from saveProductionOperationSnapshot.
+ */
+export function composeExecutionSnapshotFromUpstream(
+  db: MarkArtLandDb,
+  operation: {
+    runId: string;
+    projectId: string;
+    operationKey: string;
+    snapshotRef: string | null;
+  },
+): ProductionExecutionSnapshot | undefined {
+  const parts = parseOperationKey(operation.operationKey);
+  if (!parts) return undefined;
+  const run = db.select().from(productionRuns).where(eq(productionRuns.id, operation.runId)).get();
+  // Handlers derive the frozen planRef from the snapshot; without one the
+  // fallback would mistake the run id for the plan id.
+  const planRef = run ? { planId: run.planId, revision: run.planRevision } : undefined;
+  switch (parts.operationType) {
+    case "prepare_materials":
+      // The profile is a run-level deployment fact: with it present the
+      // prepare service validates the manifest instead of reporting gaps for
+      // materials the deployment can synthesize.
+      return {
+        ...(planRef ? { planRef } : {}),
+        profile: resolveProductionExecutionProfile(db, operation.projectId),
+      };
+    case "generate_media": {
+      const prepare = succeededUpstreamOutputs(db, parts, "prepare_materials");
+      if (!prepare) return undefined;
+      // A gaps prepare has no manifest — the handler explains what is missing.
+      if (prepare.status !== "ready") return { ...(planRef ? { planRef } : {}) };
+      return {
+        ...(planRef ? { planRef } : {}),
+        manifest: prepare.manifest as MaterialManifest,
+        profile: resolveProductionExecutionProfile(db, operation.projectId),
+      };
+    }
+    case "assess_quality": {
+      const generate = succeededUpstreamOutputs(db, parts, "generate_media");
+      if (!generate) return undefined;
+      return {
+        ...(planRef ? { planRef } : {}),
+        generationSnapshot: generate.snapshot as GenerationSnapshot,
+        media: generate.media as GeneratedMedia,
+        outcome: generate.outcome as { state?: string; media?: GeneratedMedia },
+      };
+    }
+    case "repair_media": {
+      const generate = succeededUpstreamOutputs(db, parts, "generate_media");
+      const assess = succeededUpstreamOutputs(db, parts, "assess_quality");
+      if (!generate || !assess) return undefined;
+      return {
+        ...(planRef ? { planRef } : {}),
+        generationSnapshot: generate.snapshot as GenerationSnapshot,
+        media: generate.media as GeneratedMedia,
+        evidences: assess.evidences as QualityEvidence[],
+        // budgetView stays unset until the budget owner freezes it — the
+        // handler reports a typed recoverable failure instead of guessing.
+      };
+    }
+    case "deliver_artifact": {
+      const compose = succeededUpstreamOutputs(db, parts, "compose_timeline");
+      if (!compose) return undefined;
+      return { artifact: compose.artifact as ArtifactRef };
+    }
+    default:
+      return undefined;
+  }
 }
 
 type ExtendedServices = ProductionServices;

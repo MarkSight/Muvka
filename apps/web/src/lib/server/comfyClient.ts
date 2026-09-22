@@ -518,7 +518,11 @@ async function runComfyJobInternal(
       typeof projection.payload.duration === "number"
         ? projection.payload.duration
         : (intent.durationSec ?? undefined),
-    seed: Math.floor(Math.random() * 2_147_483_647),
+    // D-005: the intent's frozen seed (or a fresh one for legacy direct
+    // intents) lands in every sampler input — user-specified seeds execute
+    // exactly, and replays of one request stay reproducible.
+    seed: intent.seed ?? Math.floor(Math.random() * 2_147_483_647),
+    frameRatePolicy: intent.frameRatePolicy ?? undefined,
   });
 
   const clientId = crypto.randomUUID();

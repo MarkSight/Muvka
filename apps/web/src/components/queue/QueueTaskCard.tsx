@@ -17,6 +17,7 @@ import {
   type LucideIcon,
   Music2,
   Sparkles,
+  Trash2,
   Video,
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
@@ -25,12 +26,13 @@ export type QueueTask = TaskRow & {
   thumbnailPath?: string | null;
 };
 
-export type QueueTaskAction = "cancel" | "retry" | null;
+export type QueueTaskAction = "cancel" | "retry" | "delete" | null;
 
 export interface QueueTaskCardProps {
   task: QueueTask;
   onCancel?: (task: QueueTask) => void;
   onRetry?: (task: QueueTask) => void;
+  onDelete?: (task: QueueTask) => void;
   onNavigate?: (task: QueueTask) => void;
   pendingAction?: QueueTaskAction;
 }
@@ -82,6 +84,7 @@ export function QueueTaskCard({
   task,
   onCancel,
   onRetry,
+  onDelete,
   onNavigate,
   pendingAction = null,
 }: QueueTaskCardProps) {
@@ -162,6 +165,22 @@ export function QueueTaskCard({
           >
             {pendingAction === "retry" ? <Loader2 size={12} className="animate-spin" /> : null}
             {t.queueRetry}
+          </button>
+        )}
+        {task.state === "failed" && onDelete && (
+          <button
+            type="button"
+            className="btn-ghost inline-flex items-center px-2 py-1 text-xs text-red-400 hover:text-red-300"
+            disabled={pendingAction !== null}
+            aria-label={t.queueDelete}
+            title={t.queueDelete}
+            onClick={() => onDelete(task)}
+          >
+            {pendingAction === "delete" ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <Trash2 size={13} aria-hidden />
+            )}
           </button>
         )}
         {navigationPath && onNavigate && (

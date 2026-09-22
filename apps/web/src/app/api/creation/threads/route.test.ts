@@ -1,3 +1,4 @@
+import { expectInvalidInputDto } from "@/lib/server/invalidInputDto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
@@ -137,7 +138,9 @@ describe("POST /api/creation/threads", () => {
   it("rejects missing or mistyped bodies with invalid_input", async () => {
     const empty = await post({});
     expect(empty.status).toBe(400);
-    expect(await empty.json()).toMatchObject({ error: "invalid_input" });
+    // D-015: body-parse failures carry the canonical fields DTO naming the
+    // missing/mistyped fields (here: scope is required).
+    expectInvalidInputDto(await empty.json(), ["scope"]);
     const badKind = await post({ scope: { kind: "studio" } });
     expect(badKind.status).toBe(400);
     const badTitle = await post({ scope: { kind: "private" }, title: 42 });
@@ -155,7 +158,8 @@ describe("POST /api/creation/threads", () => {
     ]) {
       const response = await post(body);
       expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: "invalid_input" });
+      // D-015: strict bodies report every forged key in the fields DTO.
+      expectInvalidInputDto(await response.json(), ["Unrecognized key"]);
     }
   });
 });
@@ -290,7 +294,8 @@ describe("PATCH /api/creation/threads/[threadId]", () => {
     ]) {
       const response = await patch(threadId, body);
       expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: "invalid_input" });
+      // D-015: forged keys surface in the canonical fields DTO.
+      expectInvalidInputDto(await response.json(), ["Unrecognized key"]);
     }
 
     const missing = await patch("thr_missing", { title: "x" });

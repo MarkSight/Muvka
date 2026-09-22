@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { createDb, eq, runMigrations, tasks } from "@markartland/db";
 import { now } from "@markartland/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type PoolPolicy, TaskCenter, type TaskRow } from "../center.js";
 
 function makeDb() {
@@ -169,6 +169,33 @@ describe("TaskCenter", () => {
     center.cancel(a.id);
     expect(center.get(a.id)?.state).toBe("cancelled");
     expect(center.list("p1", ["cancelled"])).toHaveLength(1);
+  });
+
+  it("removes only settled tasks and only within the owning project", async () => {
+    const center = new TaskCenter(makeDb());
+    center.registerWorker("export", () => {
+      throw new Error("boom");
+    });
+    const gates = new Map<string, () => void>();
+    center.registerWorker("chapter_writing", gatedWorker(gates));
+    const failed = center.create({ projectId: "p1", type: "export", maxRetries: 0 });
+    const running = center.create({ projectId: "p1", type: "chapter_writing" });
+
+    center.tick();
+    await flush();
+    expect(center.get(failed.id)?.state).toBe("failed");
+    expect(center.get(running.id)?.state).toBe("running");
+
+    // Unfinished tasks and other projects' rows are never deletable.
+    expect(center.remove(running.id, "p1")).toBe(false);
+    expect(center.remove(failed.id, "p2")).toBe(false);
+    expect(center.get(failed.id)).toBeDefined();
+
+    expect(center.remove(failed.id, "p1")).toBe(true);
+    expect(center.get(failed.id)).toBeUndefined();
+    expect(center.list("p1").some((t) => t.id === failed.id)).toBe(false);
+
+    gates.get(running.id)?.();
   });
 
   it("reuses an active equivalent task instead of creating a duplicate", () => {
@@ -347,6 +374,89 @@ describe("TaskCenter", () => {
     expect(center.get(cancelled.id)?.state).toBe("cancelled");
     expect(center.get(otherProject.id)?.state).toBe("pending");
   });
+
+  // Regression coverage: docs/fixlog/2026-09-21-eight-fixes.md
+  it("快速重启后在空闲轮询中回收过期租约，并保留持续续租的其他实例任务", async () => {
+    vi.useFakeTimers();
+    const db = makeDb();
+    const events: TaskRow[] = [];
+    const center = new TaskCenter(db, {
+      onTaskChange: ({ task }) => events.push(task),
+    });
+    const orphan = center.create({ projectId: "p1", type: "export" });
+    const live = center.create({ projectId: "p2", type: "export" });
+    for (const task of [orphan, live]) {
+      db.update(tasks)
+        .set({ state: "running", workerOwner: task.id, workerHeartbeatAt: now() })
+        .where(eq(tasks.id, task.id))
+        .run();
+    }
+    const heartbeat = setInterval(() => {
+      db.update(tasks).set({ workerHeartbeatAt: now() }).where(eq(tasks.id, live.id)).run();
+    }, 5_000);
+    try {
+      center.start();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(center.get(orphan.id)?.state).toBe("running");
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(center.get(orphan.id)).toMatchObject({
+        state: "cancelled",
+        workerOwner: null,
+        workerHeartbeatAt: null,
+      });
+      expect(center.get(orphan.id)?.endTime).not.toBeNull();
+      expect(center.get(live.id)?.state).toBe("running");
+      expect(
+        events.filter((task) => task.id === orphan.id && task.state === "cancelled"),
+      ).toHaveLength(1);
+      center.registerWorker("export", async () => {});
+      const replacement = center.createOrReuseActive({ projectId: "p1", type: "export" });
+      expect(replacement.reused).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(center.get(replacement.task.id)?.state).toBe("succeeded");
+    } finally {
+      center.stop();
+      clearInterval(heartbeat);
+      db.$client.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["heartbeat", "owner"] as const)(
+    "回收读取后租约 %s 改变时，不取消任务也不发送伪更新事件",
+    (changed) => {
+      const db = makeDb();
+      const events: TaskRow[] = [];
+      const center = new TaskCenter(db, {
+        onTaskChange: ({ task }) => events.push(task),
+      });
+      const task = center.create({ projectId: "p1", type: "export" });
+      db.update(tasks)
+        .set({ state: "running", workerOwner: "other-worker", workerHeartbeatAt: now() - 60_000 })
+        .where(eq(tasks.id, task.id))
+        .run();
+      events.length = 0;
+      const update = db.update.bind(db);
+      const race = vi.spyOn(db, "update").mockImplementationOnce((table) => {
+        update(tasks)
+          .set(
+            changed === "heartbeat" ? { workerHeartbeatAt: now() } : { workerOwner: "new-owner" },
+          )
+          .where(eq(tasks.id, task.id))
+          .run();
+        return update(table);
+      });
+      try {
+        center.start();
+        expect(center.get(task.id)?.state).toBe("running");
+        expect(events).toEqual([]);
+      } finally {
+        center.stop();
+        race.mockRestore();
+        db.$client.close();
+      }
+    },
+  );
 
   it("does not reclaim a live execution lease from another process", () => {
     const db = makeDb();

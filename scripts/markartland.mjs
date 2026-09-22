@@ -6,7 +6,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -16,11 +19,16 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { isManagedDocumentPath, mergeDocuments } from "./document-merge.mjs";
-import { prepareElectronOnce, requirePreparedElectron } from "./electron-runtime.mjs";
+import {
+  electronLayout,
+  prepareElectronOnce,
+  requirePreparedElectron,
+} from "./electron-runtime.mjs";
 import { runInstallProcess } from "./install-process.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 import {
   acquireRuntimeInstance,
+  hasLiveRuntimeProcess,
   resolveRuntimeLayout,
   startRuntime,
   stopRuntime,
@@ -75,7 +83,10 @@ Commands:
   menu                 Show the interactive double-click menu
   install              Install dependencies, refresh DB migrations, build
   start-web            Start the Web app at http://localhost:${DEFAULT_PORT}
-  start-desktop        Open the desktop app using the first-installed, pinned runtime
+  start-desktop        Open the desktop app: pinned Electron window, falling back to
+                       the lightweight shell (system browser) when Electron is not prepared
+  start-web-desktop    Force the lightweight shell: runtime host + system browser
+  desktop:prepare      Install the pinned Electron runtime (first installation only)
   pull-main            Safely align local main with origin/main
   branch [topic]       Create a short-lived work branch from origin/main
   submit-merge [msg]   Commit, rebase latest origin/main, validate, PR, merge
@@ -305,7 +316,8 @@ export function hasCurrentRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
   if (!hasRuntimeWebBuild({ rootDir })) return false;
 
   const metadataPath = join(rootDir, "apps", "web", ".next", "markartland-build.json");
-  if (!existsSync(metadataPath)) return !existsSync(join(rootDir, ".git"));
+  if (!existsSync(metadataPath))
+    return !existsSync(join(rootDir, ".git")) && !hasWebSourceTree({ rootDir });
 
   let metadata;
   try {
@@ -317,14 +329,107 @@ export function hasCurrentRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
   if (metadata?.version !== 1) return false;
 
   const gitState = currentGitBuildState(rootDir);
-  if (!gitState) return !existsSync(join(rootDir, ".git"));
+  if (!gitState) return hasCurrentBuildByMtime({ rootDir, metadata });
 
-  return (
-    typeof metadata.gitHead === "string" &&
-    metadata.gitHead === gitState.head &&
-    metadata.workingTree === "clean" &&
-    gitState.workingTree === "clean"
-  );
+  if (metadata.gitHead !== gitState.head) return false;
+  if (metadata.workingTree === "clean" && gitState.workingTree === "clean") return true;
+  // A dirty tree (at build time, now, or both) cannot be summarized by HEAD: the two
+  // dirty states may be entirely different edits. Judge by timestamps, as in a tree
+  // with no Git identity — rebuilding on every launch otherwise turns any transient
+  // Windows file lock during one of those rebuilds into a failed startup.
+  return hasCurrentBuildByMtime({ rootDir, metadata });
+}
+
+/**
+ * `apps/web/src` only exists in a source tree: scripts/package-portable.mjs strips it and
+ * then refuses to ship a runtime that still has it. So its presence — not `.git` — is what
+ * distinguishes "someone can edit this and expect the build to follow" from a shipped
+ * runtime that has no sources to rebuild from.
+ */
+function hasWebSourceTree({ rootDir = ROOT_DIR } = {}) {
+  return existsSync(join(rootDir, "apps", "web", "src"));
+}
+
+// Walking every build input on each launch is cheap (a few thousand files, tens of
+// milliseconds) and needs no curated file list, which would silently rot the moment a
+// workspace package or config file is added. Directories holding generated artifacts,
+// audit output and runtime scratch data are pruned so writing them never looks like a
+// source edit.
+const BUILD_INPUT_IGNORED_DIRS = new Set([
+  ".agents",
+  ".cache",
+  ".codex-bin",
+  ".git",
+  ".markgate",
+  ".next",
+  ".pnpm-store",
+  ".turbo",
+  ".zcode",
+  "audit",
+  "build",
+  "coverage",
+  "dist",
+  "logs",
+  "node_modules",
+  "playwright-report",
+  "temp",
+  "test-results",
+  "tmp",
+]);
+
+/**
+ * Newest modification time among the files a Web build consumes, or null when the tree
+ * holds no build inputs at all. Ignores directory symlinks (Dirent.isDirectory() is false
+ * for them) so a linked workspace cannot spin the walk, and treats unreadable entries as
+ * absent rather than failing the launch.
+ */
+export function newestBuildInputMtimeMs({ rootDir = ROOT_DIR, maxDepth = 16 } = {}) {
+  let newest = null;
+  const visit = (dir, depth) => {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (BUILD_INPUT_IGNORED_DIRS.has(entry.name)) continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        visit(path, depth + 1);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      let mtimeMs;
+      try {
+        mtimeMs = statSync(path).mtimeMs;
+      } catch {
+        continue;
+      }
+      if (newest === null || mtimeMs > newest.mtimeMs) newest = { mtimeMs, path };
+    }
+  };
+  visit(rootDir, 0);
+  return newest;
+}
+
+/**
+ * Freshness by timestamp for trees Git cannot summarize: one with no `.git` at all (an
+ * unpacked copy, or this repository's own workspaces, which ship without it), or one
+ * whose working tree is dirty — the recorded "dirty" and the current "dirty" may be
+ * entirely different edits, so HEAD alone proves nothing. Falling back to "trust the
+ * build" served shipped runtimes but silently kept serving a stale bundle after every
+ * source edit, so compare timestamps instead: a source tree is current only when no
+ * build input is newer than the recorded build time. A missing timestamp cannot prove
+ * freshness, so it rebuilds.
+ */
+function hasCurrentBuildByMtime({ rootDir, metadata }) {
+  if (!hasWebSourceTree({ rootDir })) return true;
+  const builtAtMs = Date.parse(metadata?.builtAt ?? "");
+  if (!Number.isFinite(builtAtMs)) return false;
+  const newest = newestBuildInputMtimeMs({ rootDir });
+  return newest === null ? false : newest.mtimeMs <= builtAtMs;
 }
 
 function currentGitBuildState(rootDir) {
@@ -708,7 +813,6 @@ async function startWeb() {
   ensureDependencies();
   // Keep production navigation responsive without rebuilding unchanged sources.
   // Developers who need hot reload can still run `pnpm --filter @markartland/web dev` directly.
-  ensureRuntimeWebBuild();
   const runtime = await launchRuntime();
   console.log(`Web app is ready at ${runtime.origin}`);
   openSystemBrowser(runtime.origin);
@@ -718,7 +822,23 @@ async function startWeb() {
   await new Promise((resolveDone) => runtime.child?.once("exit", resolveDone));
 }
 
+// Desktop shell strategy (user decision 2026-09-22, option B "coexist"):
+//   - Default:   pinned Electron window (scripts/desktop-main.mjs) over runtime-host.
+//   - Fallback:  the lightweight shell — runtime-host + system browser — used when no
+//                prepared Electron runtime is present, or explicitly via start-web-desktop.
+// Both paths share the same runtime-host backend; Electron is a window shell layered on
+// top of it, so the two are complements rather than competing implementations.
+//
+// Option 3 stays launch-only: when Electron is not prepared it degrades to the browser
+// shell and points at `pnpm desktop:prepare`. It never installs anything itself.
 async function startDesktop() {
+  if (!isDesktopRuntimePrepared()) {
+    console.log(
+      "No prepared Electron runtime found; falling back to the lightweight shell (system browser).",
+    );
+    console.log("Run `pnpm desktop:prepare` to install the pinned Electron desktop window.");
+    return startWebDesktop();
+  }
   const executable = requirePreparedElectron();
   requireCommand("node", "Install Node.js 22.12 or newer.");
   ensureDependencies();
@@ -744,6 +864,36 @@ async function startDesktop() {
   } finally {
     removeCleanup();
   }
+}
+
+/**
+ * Read-only check for the coexistence fallback: has a desktop runtime been prepared?
+ * Only inspects the receipt file — never downloads, installs, or probes anything, so
+ * option 3 stays launch-only. A prepared-but-broken runtime still routes through
+ * requirePreparedElectron(), which owns the precise failure diagnostics.
+ */
+function isDesktopRuntimePrepared() {
+  try {
+    const receipt = JSON.parse(readFileSync(electronLayout().receipt, "utf8"));
+    return receipt?.status === "ready";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Lightweight desktop shell: start the runtime host and open the system browser.
+ * This is the Electron-free path retained after the 2026-09-22 coexistence decision.
+ */
+async function startWebDesktop() {
+  requireCommand("node", "Install Node.js 20 or newer.");
+  ensureDependencies();
+  const runtime = await launchRuntime();
+  openSystemBrowser(runtime.origin);
+  if (!runtime.child) return;
+  const cleanup = () => stopRuntime(runtime, "launcher_exit").finally(() => process.exit());
+  installShellExitCleanup(cleanup);
+  await new Promise((resolveDone) => runtime.child?.once("exit", resolveDone));
 }
 
 async function launchRuntime() {
@@ -1193,6 +1343,7 @@ async function main() {
   if (command === "install") return installWorkspace();
   if (command === "start-web") return startWeb();
   if (command === "start-desktop") return startDesktop();
+  if (command === "start-web-desktop") return startWebDesktop();
   if (command === "pull-main") return pullLatestMain();
   if (command === "branch") return createWorkBranch(args[0]);
   if (command === "submit-merge") return submitAndMergePr(args.join(" ") || undefined);

@@ -1,10 +1,15 @@
 import { type MarkArtLandDb, settings } from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
-import { type ModelKind, ProviderConfigSchema } from "@markartland/shared";
+import {
+  type ModelKind,
+  ProviderConfigSchema,
+  type ProviderDef,
+  isPersonalProviderId,
+} from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { encodeModelRef, parseModelRef } from "./modelRef";
 import { type ProviderConfigTier, configRowForScope } from "./providerConfigResolution";
+import { findVisibleProviderDefinition } from "./providerDefinitions";
 
 /**
  * Owner of a user's explicit per-kind default model selection (D-004):
@@ -82,6 +87,13 @@ export function personalDefaultForKind(
   return readDefaults(db, userId)[kind] ?? null;
 }
 
+/** Kinds under which a (possibly manually registered) model name is declared. */
+function declaredKindsFor(def: ProviderDef, modelName: string): Set<ModelKind> {
+  return new Set(
+    def.models.filter((model) => model.modelName === modelName).map((model) => model.kind),
+  );
+}
+
 export class OwnerModelSourceError extends Error {
   constructor(
     readonly code:
@@ -115,16 +127,29 @@ export function setPersonalModelDefault(
     ? (input.kind as ModelKind)
     : null;
   if (!kind) throw new OwnerModelSourceError("invalid_kind");
-  const def = BUILTIN_PROVIDERS.find((provider) => provider.id === input.providerId);
+  // The chosen source must be a definition VISIBLE to this user — a built-in
+  // one, or the user's own personal definition (D-005). Another user's personal
+  // definition is never visible, so it resolves to unknown_provider here.
+  const def = findVisibleProviderDefinition(db, userId, input.providerId);
   if (!def) throw new OwnerModelSourceError("unknown_provider");
+  // A personal definition only ever exists in the PERSONAL tier. Accepting
+  // scope=system for one would record a default that resolves to a system row
+  // which can never exist, so the selection would silently become unavailable.
+  if (input.scope === "system" && isPersonalProviderId(input.providerId)) {
+    throw new OwnerModelSourceError("unknown_provider");
+  }
 
   const scopeOwner = input.scope === "user" ? userId : null;
   const row = configRowForScope(db, input.providerId, scopeOwner);
   if (!row || !row.enabled) throw new OwnerModelSourceError("connection_not_enabled");
   const config = ProviderConfigSchema.parse(row);
+  // `enabledModels` is a bare modelName list with no kind column (D-002 keeps
+  // that legacy semantic), so a manually registered model satisfies the check
+  // for whichever kind its definition declares it under.
   const modelLegal =
     def.models.some((model) => model.kind === kind && model.modelName === input.modelName) ||
-    config.enabledModels.includes(input.modelName);
+    (config.enabledModels.includes(input.modelName) &&
+      declaredKindsFor(def, input.modelName).has(kind));
   if (!modelLegal) throw new OwnerModelSourceError("model_not_available");
 
   const defaults = readDefaults(db, userId);

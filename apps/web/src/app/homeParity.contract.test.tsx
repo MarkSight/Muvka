@@ -85,7 +85,8 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
   it("renders the composer frame in the central workspace", () => {
     const html = renderShell();
     expect(html).toContain("creation-composer-frame");
-    expect(html).toContain("creation-composer-actions");
+    // 资产库面板移除后玻璃卡上的快捷入口区不再渲染。
+    expect(html).not.toContain("creation-composer-actions");
     // After the refactoring, a window.getBoundingClientRect() test
     // should assert the golden bbox per tier:
     //   desktop (≥1440):  { x, y, width, height }  偏差 ≤ 2px
@@ -211,7 +212,8 @@ describe("D-002 — left sidebar order", () => {
 //   1. ConnectionStatusLight — provider status dots ("Not configured")
 //   2. <Link href="/projects">Projects</Link>
 //   3. <button aria-label="Settings"><Settings size={17} /></button>
-//   4. <button aria-label="Open assets"><PanelRight size={18} /></button>
+// (The former "Open assets" inspector toggle was removed with the asset
+//  library panel — see CreationHomeShell.)
 // ---------------------------------------------------------------------------
 
 describe("D-003 — no global controls in desktop right-top [KNOWN-FAILURES]", () => {

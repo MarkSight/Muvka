@@ -53,6 +53,10 @@
     "./operationGraph": {
       "types": "./dist/operationGraph.d.ts",
       "default": "./dist/operationGraph.js"
+    },
+    "./providerConnections": {
+      "types": "./dist/providerConnections.d.ts",
+      "default": "./dist/providerConnections.js"
     }
   },
   "scripts": {

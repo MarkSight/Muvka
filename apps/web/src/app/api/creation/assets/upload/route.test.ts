@@ -1,5 +1,3 @@
-// @vitest-environment node
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -88,6 +86,27 @@ describe("POST /api/creation/assets/upload", () => {
     expect(mocks.ensureScopeMembership).toHaveBeenCalledTimes(3);
   });
 
+  it("regression: chunked multipart stops at the total budget (2026-09-21)", async () => {
+    // docs/fixlog/2026-09-21-eight-fixes.md; reuse chunks, do not allocate a giant file.
+    const chunk = new Uint8Array(1024 * 1024);
+    let pulls = 0;
+    const input = new Request("http://localhost/api/creation/assets/upload", {
+      method: "POST",
+      headers: { "content-type": "multipart/form-data; boundary=audit" },
+      body: new ReadableStream({
+        pull(controller) {
+          if (pulls++ < 514) controller.enqueue(chunk);
+          else controller.close();
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+    const response = await POST(input);
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: "payload_too_large" });
+    expect(mocks.storeBytes).not.toHaveBeenCalled();
+  });
+
   it("resolves project scope only after the shared project guard succeeds", async () => {
     const response = await POST(
       uploadRequest([bytesFile(PNG, "photo.png", "image/png")], {
@@ -148,12 +167,10 @@ describe("POST /api/creation/assets/upload", () => {
     form.append("files", oversized);
     form.append("files", bytesFile(PNG, "../escape.png", "image/png"));
 
-    // Use a bare request with mocked formData to preserve the file.size override
-    // (native Request.formData() would recompute size from serialized bytes)
-    const request = new Request("http://localhost/api/creation/assets/upload", {
-      method: "POST",
-    });
-    vi.spyOn(request, "formData").mockResolvedValue(form);
+    // Preserve the size override at the parser boundary, after bounded reading.
+    // Native multipart parsing would recompute size from serialized bytes.
+    const request = uploadRequest([bytesFile(PNG, "placeholder.png", "image/png")]);
+    vi.spyOn(Response.prototype, "formData").mockResolvedValueOnce(form);
 
     const response = await POST(request);
     expect(response.status).toBe(200);

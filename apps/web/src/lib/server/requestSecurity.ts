@@ -167,22 +167,22 @@ async function readBodyBytes(request: Request, maxBytes: number): Promise<Uint8A
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      // Drain the remainder instead of cancelling: cancel races undici's
-      // FormData source, which can enqueue after the controller is already
-      // closed and surface an ERR_INVALID_STATE unhandled rejection. Draining
-      // discards without accumulating, so memory stays bounded by maxBytes.
-      while (true) {
-        const next = await reader.read();
-        if (next.done) break;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        // Stop pulling immediately. Cancelling races undici's multipart
+        // producer; draining waits indefinitely for attacker-controlled EOF.
+        // Release our reader below so the response can return immediately;
+        // backpressure bounds unread data until the connection ends.
+        throw new RequestBodyError("payload_too_large", 413);
       }
-      throw new RequestBodyError("payload_too_large", 413);
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    reader.releaseLock();
   }
   const bytes = new Uint8Array(total);
   let offset = 0;

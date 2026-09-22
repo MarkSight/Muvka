@@ -332,7 +332,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "generationEvents",
     ],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/creationThreadCommands.ts; apps/web/src/lib/server/dataObjects/generationRequestCommands.ts; apps/web/src/lib/server/dataObjects/mediaVersionCommands.ts; apps/web/src/lib/server/dataObjects/mediaMembershipCommands.ts; apps/web/src/lib/server/dataObjects/mediaVersionGc.ts; apps/web/src/lib/server/privateCreationDeletion.ts",
+      "apps/web/src/lib/server/dataObjects/creationThreadCommands.ts; apps/web/src/lib/server/creationThreadTitle.ts; apps/web/src/lib/server/dataObjects/generationRequestCommands.ts; apps/web/src/lib/server/dataObjects/mediaVersionCommands.ts; apps/web/src/lib/server/dataObjects/mediaMembershipCommands.ts; apps/web/src/lib/server/dataObjects/mediaVersionGc.ts; apps/web/src/lib/server/privateCreationDeletion.ts",
     queryOwner:
       "apps/web/src/lib/server/creationScopeGuard.ts; apps/web/src/lib/server/dataObjects/creationScopeAudit.ts",
     adapters: [
@@ -372,6 +372,22 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     ],
     writePolicy: "owner_only",
     writeExceptions: [purgeException],
+    temporaryDirectWriters: [],
+  },
+  {
+    /**
+     * A user's own provider DECLARATION (not a credential) — see
+     * docs/designs/2026-09-21-api-connections-design.md D-005/D-006.
+     * `providerDefinitions.ts` is the read owner every consumer of the visible
+     * definition set goes through; `systemConfigCommands.ts` owns the writes.
+     */
+    aggregate: "personal_provider_definitions",
+    tables: ["personalProviderDefinitions"],
+    commandOwner: "apps/web/src/lib/server/dataObjects/systemConfigCommands.ts",
+    queryOwner: "apps/web/src/lib/server/providerDefinitions.ts",
+    adapters: ["apps/web/src/app/api/me/providers"],
+    writePolicy: "owner_only",
+    writeExceptions: [],
     temporaryDirectWriters: [],
   },
   {

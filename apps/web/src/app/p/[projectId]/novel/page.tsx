@@ -278,6 +278,7 @@ export default function NovelPage() {
               invalidate("novels");
               invalidate("tasks");
             }}
+            onOpenSetup={() => setTab("setup")}
           />
         ))}
       {tab === "chapters" &&
@@ -375,14 +376,6 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
 
   return (
     <div className="space-y-4">
-      <EmptyState
-        spec={{
-          variant: "education",
-          iconKey: "plus",
-          titleKey: "novelEmptyTitle",
-          bodyKey: "novelEmptyBody",
-        }}
-      />
       <div className="flex gap-1">
         <button
           type="button"
@@ -528,6 +521,7 @@ function BibleSheet({
   novelId,
   tasks,
   onChanged,
+  onOpenSetup,
 }: {
   projectId: string;
   bible: BibleRow | null;
@@ -535,6 +529,8 @@ function BibleSheet({
   novelId: string | null;
   tasks: TaskLike[];
   onChanged: () => void;
+  /** Empty-state CTA: hand the user to the tab that can actually import a novel. */
+  onOpenSetup: () => void;
 }) {
   const { t } = useI18n();
   const { confirm, dialog } = useConfirm();
@@ -577,7 +573,17 @@ function BibleSheet({
   });
 
   if (!hasNovel) {
-    return <div className="panel p-6 text-center text-sm text-zinc-500">{t.empty}</div>;
+    return (
+      <EmptyState
+        spec={{
+          variant: "import",
+          iconKey: "import",
+          titleKey: "workflowEmptyNovelTitle",
+          bodyKey: "workflowEmptyNovelBody",
+          primaryCta: { labelKey: "workflowEmptyNovelCta", onClick: onOpenSetup },
+        }}
+      />
+    );
   }
   // No bible yet (e.g. an imported novel, or before first generation): offer
   // to generate one. For imported novels it is derived from the manuscript.

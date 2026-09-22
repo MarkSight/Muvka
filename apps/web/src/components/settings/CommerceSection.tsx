@@ -369,7 +369,7 @@ function AdjustForm({ user }: { user: AdminUserRow }) {
   return (
     <div className="flex flex-wrap items-center gap-1">
       <select
-        className="input h-7 w-20 text-xs"
+        className="input h-7 w-20 !py-0 text-xs"
         value={state.tier}
         onChange={(e) => patch({ tier: e.target.value as AdjustState["tier"], saved: false })}
       >
@@ -541,7 +541,7 @@ function PlanTariffEditor() {
             }}
           />
           <select
-            className="input h-7 w-20 text-xs"
+            className="input h-7 w-20 !py-0 text-xs"
             value={tariff.kind}
             onChange={(e) => {
               const tariffs = current.tariffs.slice();

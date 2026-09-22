@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import { assertCreationScopeAccess } from "../../creationScopeGuard";
 import {
   createCreationThread,
+  deriveAutoTitle,
   forkCreationThread,
   getCreationThreadForUser,
   listCreationThreads,
@@ -208,6 +209,38 @@ describe("creation scope/thread commands (T019)", () => {
     // Cross-user reads collapse to not-found.
     const foreign = getCreationThreadForUser(db, "usr_2", thread.value.id);
     expect(foreign.ok).toBe(false);
+    db.$client.close();
+  });
+
+  it("derives readable auto titles and leaves topic-less prompts untitled", () => {
+    // Plain prompts pass through (whitespace-collapsed, capped at 80 chars).
+    expect(deriveAutoTitle("画一只   在月光下奔跑的狼")).toBe("画一只 在月光下奔跑的狼");
+    expect(deriveAutoTitle("x".repeat(120))).toBe("x".repeat(80));
+    // Composer noise never becomes the title.
+    expect(deriveAutoTitle("# 画一只狼")).toBe("画一只狼");
+    expect(deriveAutoTitle("@[asset:med_1] 画一只狼")).toBe("画一只狼");
+    expect(deriveAutoTitle("画一只和 @图2 一样的狼")).toBe("画一只和 一样的狼");
+    // Topic-less prompts stay untitled (async LLM naming fills them later).
+    expect(deriveAutoTitle("#94e1")).toBe("");
+    expect(deriveAutoTitle("#94e1ff")).toBe("");
+    expect(deriveAutoTitle("。。。")).toBe("");
+    expect(deriveAutoTitle("   ")).toBe("");
+    // A topic-less first submission leaves the auto slot empty instead of
+    // storing the raw fragment as the title.
+    const db = makeDb();
+    seedUserAndProject(db);
+    const thread = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
+    if (!thread.ok) throw new Error("thread setup failed");
+    touchThreadOnSubmission(db, thread.value.id, "#94e1", T0 + 1);
+    const untitled = getCreationThreadForUser(db, "usr_1", thread.value.id);
+    if (untitled.ok) {
+      expect(untitled.value.title).toBe("");
+      expect(untitled.value.titleSource).toBe("auto");
+    }
+    // The next real prompt still titles the thread.
+    touchThreadOnSubmission(db, thread.value.id, "画一只在月光下奔跑的狼", T0 + 2);
+    const titled = getCreationThreadForUser(db, "usr_1", thread.value.id);
+    if (titled.ok) expect(titled.value.title).toBe("画一只在月光下奔跑的狼");
     db.$client.close();
   });
 });

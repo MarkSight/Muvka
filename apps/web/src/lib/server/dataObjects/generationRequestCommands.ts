@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import type { MarkArtLandDb } from "@markartland/db";
 import {
+  comfyApiFiles,
   creationScopes,
   creationThreads,
   generationAttempts,
@@ -9,6 +11,7 @@ import {
   generationRequests,
   mediaAssetMemberships,
   mediaAssetVersions,
+  tasks,
 } from "@markartland/db";
 import {
   type GenerationProfileResolution,
@@ -17,6 +20,7 @@ import {
 } from "@markartland/providers";
 import type { GenerationCapabilityProfile, GenerationRecipe } from "@markartland/shared";
 import { canonicalGenerationRecipe, newId, normalizeGenerationRecipe } from "@markartland/shared";
+import type { CreateTaskInput, TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { type CreationThreadDto, touchThreadOnSubmission } from "./creationThreadCommands.js";
 
@@ -48,7 +52,8 @@ export type GenerationRequestFailure =
       conflicts: GenerationProfileResolution & { ok: false };
     }
   | { ok: false; kind: "input_version_missing"; mediaVersionId: string }
-  | { ok: false; kind: "input_version_forbidden"; mediaVersionId: string };
+  | { ok: false; kind: "input_version_forbidden"; mediaVersionId: string }
+  | { ok: false; kind: "workflow_missing"; modelName: string };
 
 export interface FrozenRequestInput {
   mediaVersionId: string;
@@ -171,6 +176,17 @@ export function createGenerationRequest(
       message: error instanceof Error ? error.message : "recipe invalid",
     };
   }
+  // D-005: prompt enhancement has no execution owner in this deployment — an
+  // explicit `true` is rejected before any row is created instead of being
+  // stored and silently ignored ("看起来有高级参数"的无效控制不留存).
+  if (normalized.controls.promptEnhancement) {
+    return {
+      ok: false,
+      kind: "invalid_recipe",
+      message:
+        "prompt_enhancement_unsupported: 本部署尚未接入提示词增强 owner，请关闭增强开关后重试",
+    };
+  }
   const recipeHash = canonicalGenerationRecipe(normalized);
 
   // --- capability resolution (pure, no side effects) ---
@@ -186,6 +202,15 @@ export function createGenerationRequest(
   if (!resolution.ok) {
     return { ok: false, kind: "capability_conflict", conflicts: resolution };
   }
+
+  // --- D-004: freeze the bound workflow identity and content summary ---
+  // A comfy profile carries its workflow binding in the model name
+  // (`comfyui-<model>:<workflowId>`). The referenced row must exist NOW: a
+  // missing binding is a typed rejection (re-select), never a silent
+  // dispatch against a different workflow, and the row's content hash is
+  // frozen so a later re-registration is detected before any provider call.
+  const workflowBinding = freezeWorkflowBinding(db, resolution.chosen.profile.modelName);
+  if (!workflowBinding.ok) return workflowBinding;
 
   // --- freeze everything in one transaction ---
   const timestamp = Date.now();
@@ -242,6 +267,21 @@ export function createGenerationRequest(
         throw new IdempotencySignal({ ok: false, kind: "idempotency_conflict" });
       }
 
+      // D-005: when the user left the seed unspecified, one is generated NOW
+      // and frozen into the stored recipe — every re-execution of this request
+      // replays the same sampler seed. The idempotency hash above stays keyed
+      // on the input as-submitted, so a network replay reuses (never 409s on).
+      const storedRecipe: GenerationRecipe =
+        normalized.controls.seed === undefined
+          ? {
+              ...normalized,
+              controls: {
+                ...normalized.controls,
+                seed: Math.floor(Math.random() * 4_294_967_296),
+              },
+            }
+          : normalized;
+
       tx.insert(generationRequests)
         .values({
           id: requestId,
@@ -255,7 +295,7 @@ export function createGenerationRequest(
           state: "accepted",
           promptText: normalized.prompt.text,
           promptNegative: normalized.prompt.negative ?? null,
-          recipe: normalized as unknown as Record<string, unknown>,
+          recipe: storedRecipe as unknown as Record<string, unknown>,
           recipeHash,
           capabilitySnapshot: {
             profileVersion: resolution.chosen.profile.profileVersion,
@@ -326,6 +366,14 @@ export function createGenerationRequest(
             modelName: resolution.chosen.profile.modelName,
             channel: resolution.chosen.profile.channel,
             responseContract: resolution.chosen.profile.responseContract,
+            // D-004 frozen workflow binding: dispatch verifies this hash
+            // before any provider call and never falls back to another row.
+            ...(workflowBinding.workflowId
+              ? {
+                  workflowId: workflowBinding.workflowId,
+                  workflowHash: workflowBinding.workflowHash,
+                }
+              : {}),
           },
           createdAt: timestamp,
           updatedAt: timestamp,
@@ -430,6 +478,156 @@ function operationForRecipe(recipe: GenerationRecipe): string {
   if (recipe.mode === "extend") return "extend";
   if (recipe.mode === "regenerate") return "regenerate";
   return "generate";
+}
+
+const COMFY_MODEL_WORKFLOW_RE = /^(comfyui-[a-z0-9-]+):(.+)$/;
+
+/**
+ * D-004: resolve the workflow a comfy profile is bound to and hash its
+ * content for the frozen wire summary. Non-comfy profiles bind nothing.
+ * A pinned id without a row is a typed `workflow_missing` rejection —
+ * the caller re-selects, the submission never silently rebinds.
+ */
+function freezeWorkflowBinding(
+  db: MarkArtLandDb,
+  chosenModelName: string,
+):
+  | { ok: true; workflowId: string | null; workflowHash: string | null }
+  | { ok: false; kind: "workflow_missing"; modelName: string } {
+  const parsed = COMFY_MODEL_WORKFLOW_RE.exec(chosenModelName);
+  if (!parsed) return { ok: true, workflowId: null, workflowHash: null };
+  const workflowId = parsed[2];
+  if (!workflowId) return { ok: true, workflowId: null, workflowHash: null };
+  const row = db
+    .select({ json: comfyApiFiles.json })
+    .from(comfyApiFiles)
+    .where(eq(comfyApiFiles.id, workflowId))
+    .get();
+  if (!row) return { ok: false, kind: "workflow_missing", modelName: chosenModelName };
+  return {
+    ok: true,
+    workflowId,
+    workflowHash: createHash("sha256").update(row.json).digest("hex"),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Durable submission owner: request/attempt → task handoff (D-002)
+// ---------------------------------------------------------------------------
+
+export type DeriveOperation = "variant" | "extend" | "regenerate";
+
+function findCreationGenerationTask(db: MarkArtLandDb, requestId: string): TaskRow | undefined {
+  return db
+    .select()
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.type, "creation_generation"),
+        // relatedObject is the task → object binding written from the frozen
+        // request; payload.requestId mirrors it for worker consumption.
+        sql`json_extract(${tasks.relatedObject}, '$.id') = ${requestId}`,
+      ),
+    )
+    .get();
+}
+
+/**
+ * At most ONE task per frozen generation request, forever (C-005 idempotency).
+ *
+ * `createOrReuseActive` alone is not enough: it only matches pending/running
+ * rows, so a replay landing after the first task reached a terminal state
+ * would enqueue a SECOND paid provider job for the same request. The lookup
+ * therefore spans every task state; the transactional `createOrReuseActive`
+ * behind it heals the crash window (request transaction committed, task
+ * creation never ran) and closes the concurrent-replay race. Ordinary
+ * submissions and derivations both ride THIS owner — there is no second
+ * dispatch path (D-002).
+ */
+export function ensureCreationGenerationTask(
+  db: MarkArtLandDb,
+  taskCenter: TaskCenter,
+  requestId: string,
+  taskInput: CreateTaskInput,
+): TaskRow {
+  const existing = findCreationGenerationTask(db, requestId);
+  if (existing) return existing;
+  return taskCenter.createOrReuseActive(taskInput).task;
+}
+
+// ---------------------------------------------------------------------------
+// Derived recipes: real operation semantics over the frozen source (D-002)
+// ---------------------------------------------------------------------------
+
+export interface DerivedRecipeSourceVersion {
+  id: string;
+  sha256: string;
+  mediaKind: string;
+}
+
+export type BuildDerivedRecipeInput = {
+  sourceRecipe: GenerationRecipe;
+  operation: DeriveOperation;
+  /** The stored version backing the source candidate, when it has one. */
+  sourceVersion: DerivedRecipeSourceVersion | null;
+  overrides?: Record<string, unknown>;
+};
+
+/**
+ * Build the derived recipe for one lineage operation. The output is a
+ * candidate recipe JSON — `createGenerationRequest` normalizes and freezes it
+ * like any other submission, so capability resolution stays the single gate
+ * that decides whether an operation can actually execute here.
+ *
+ * Semantics (D-002): variant = the source recipe re-sampled with a fresh seed
+ * plus the caller's overrides; regenerate = the source recipe re-sampled
+ * without overrides; extend = the source candidate wired as `edit_target`.
+ * The seed is always dropped so a new one is generated and frozen at
+ * execution (D-005: an unset seed is generated by the submission owner).
+ * Preserved inputs (reference images, first frames) re-enter the provider
+ * payload through the ordinary frozen-input pipeline. Modes the deployed
+ * provider capability does not support (extend, and any source-media
+ * conditioning the profiles don't accept) resolve as `capability_conflict`
+ * — an explanatory rejection with no rows, never a disguised plain
+ * generation.
+ */
+export function buildDerivedRecipe(input: BuildDerivedRecipeInput): Record<string, unknown> {
+  const { sourceRecipe, operation, sourceVersion, overrides } = input;
+  const reSampled = {
+    ...sourceRecipe,
+    controls: { ...sourceRecipe.controls, seed: undefined },
+  } as Record<string, unknown>;
+  if (operation === "extend") {
+    if (!sourceVersion) {
+      // An extend needs something to extend; without a stored version there is
+      // nothing to wire as the edit target.
+      throw new DeriveRecipeError("source_media_missing");
+    }
+    return {
+      ...reSampled,
+      mode: "extend",
+      inputs: [
+        {
+          mediaVersionId: sourceVersion.id,
+          role: "edit_target",
+          ordinal: 0,
+          frozenHash: sourceVersion.sha256,
+        },
+      ],
+    };
+  }
+  if (operation === "variant" && overrides && Object.keys(overrides).length > 0) {
+    return { ...reSampled, ...overrides };
+  }
+  return reSampled;
+}
+
+/** Raised for derive recipes that cannot be built from the given source. */
+export class DeriveRecipeError extends Error {
+  constructor(public readonly kind: "source_media_missing") {
+    super(kind);
+    this.name = "DeriveRecipeError";
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -660,7 +660,7 @@ describe("conflictFieldKeys (冲突 path → 规格 chip 字段)", () => {
   });
 });
 
-describe("visibleComposerConflicts (pristine 草稿过滤远端 recipe_incomplete)", () => {
+describe("visibleComposerConflicts (始终过滤远端 recipe_incomplete)", () => {
   // Wire-only code: the validate API emits `recipe_incomplete` for the empty
   // draft; it is not part of the shared capability-code union.
   const recipeIncomplete = {
@@ -679,12 +679,18 @@ describe("visibleComposerConflicts (pristine 草稿过滤远端 recipe_incomplet
     expect(visibleComposerConflicts(empty, [recipeIncomplete])).toEqual([]);
   });
 
-  it("keeps every other conflict and any conflict on non-pristine drafts", () => {
+  it("also drops it once the draft is non-pristine (打字时不再弹出空草稿报错)", () => {
+    // The parent keeps the last validate answer until a new one lands, so the
+    // empty draft's `recipe_incomplete` is still in the props when the first
+    // character is typed. It must never render mid-typing.
+    expect(visibleComposerConflicts(makeImageRecipe(), [recipeIncomplete])).toEqual([]);
+    const typed = makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "雪山顶端" } }));
+    expect(visibleComposerConflicts(typed, [recipeIncomplete])).toEqual([]);
+    expect(visibleComposerConflicts(typed, [recipeIncomplete, aspect])).toEqual([aspect]);
+  });
+
+  it("keeps every other conflict in any state", () => {
     const empty = makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "" } }));
     expect(visibleComposerConflicts(empty, [aspect])).toEqual([aspect]);
-    expect(visibleComposerConflicts(makeImageRecipe(), [recipeIncomplete, aspect])).toEqual([
-      recipeIncomplete,
-      aspect,
-    ]);
   });
 });

@@ -7,14 +7,21 @@ import {
   type ProviderConfigTier,
   enabledProviderConfigsForOwner,
 } from "@/lib/server/providerConfigResolution";
+import {
+  findVisibleProviderDefinition,
+  providerDefinitionRevisionToken,
+} from "@/lib/server/providerDefinitions";
 import { hydrateProviderConfig } from "@/lib/server/secrets";
 import {
-  BUILTIN_PROVIDERS,
   type DiscoveredProviderModel,
   ModelDiscoveryError,
   discoverProviderModels,
 } from "@markartland/providers";
-import { ModelKind } from "@markartland/shared";
+import {
+  type ModelKind,
+  ModelKind as ModelKindSchema,
+  type ProviderDef,
+} from "@markartland/shared";
 import { NextResponse } from "next/server";
 
 interface CatalogModel {
@@ -28,6 +35,8 @@ interface CatalogModel {
   /** Platform credits per declared unit; null = personal connection or unpriced official model. */
   creditsPerUnit: number | null;
   unit: string | null;
+  /** A model the user registered by hand because the endpoint has no discovery API. */
+  manual?: boolean;
 }
 
 /**
@@ -35,6 +44,12 @@ interface CatalogModel {
  * models and prices only — provider credentials and input values never enter
  * this response (D-003/D-004). Discovery failures surface per provider
  * instead of silently degrading to static listings.
+ *
+ * Definitions are resolved per user (D-005), so a connection the user
+ * registered themselves contributes its models to the selector exactly like a
+ * built-in one. A model that was entered by hand is listed even when discovery
+ * is unsupported, failed, or returned nothing — that is the whole point of
+ * manual registration (D-003 step 3).
  */
 export async function GET(req: Request) {
   const userId = await currentUserId();
@@ -43,7 +58,7 @@ export async function GET(req: Request) {
   const kindParam = new URL(req.url).searchParams.get("kind");
   let kinds: ModelKind[];
   if (kindParam) {
-    const parsed = ModelKind.safeParse(kindParam);
+    const parsed = ModelKindSchema.safeParse(kindParam);
     if (!parsed.success) return NextResponse.json({ error: "invalid_kind" }, { status: 400 });
     kinds = [parsed.data];
   } else {
@@ -61,7 +76,7 @@ export async function GET(req: Request) {
   const providerErrors: { providerId: string; error: string; detail: string }[] = [];
 
   for (const { config, tier } of enabledProviderConfigsForOwner(db, userId)) {
-    const def = BUILTIN_PROVIDERS.find((provider) => provider.id === config.providerId);
+    const def = findVisibleProviderDefinition(db, userId, config.providerId);
     if (!def) continue;
     const hydrated = { ...hydrateProviderConfig(config), lastTestAt: null, lastTestOk: null };
     for (const kind of kinds) {
@@ -69,15 +84,42 @@ export async function GET(req: Request) {
       // /models listing has no modality metadata, so an undeclared kind would
       // mislabel foreign models.
       if (!def.models.some((model) => model.kind === kind)) continue;
+      const manual = manualCatalogModels(def, config.enabledModels, kind, tier);
+      if (manual.length > 0) models.push(...manual);
       try {
         const discovered = await cachedModelDiscovery(
           db,
-          modelDiscoveryCacheKey(def, hydrated, kind, config.userId ?? "system"),
+          // The definition revision token keeps an edited definition off a
+          // stale listing (D-007); the credential fingerprint inside
+          // `modelDiscoveryCacheKey` already covers a key change.
+          modelDiscoveryCacheKey(
+            def,
+            hydrated,
+            kind,
+            config.userId ?? "system",
+            providerDefinitionRevisionToken(db, config.providerId, config.userId ?? null),
+          ),
           () => discoverProviderModels(def, hydrated, kind, providerPolicyFetch),
         );
-        models.push(...discovered.map((model) => catalogModel(def, model, tier, tariffFor)));
+        const discoveredNames = new Set(discovered.map((model) => model.modelName));
+        models.push(
+          ...discovered
+            .filter((model) => !manual.some((entry) => entry.modelName === model.modelName))
+            .map((model) => catalogModel(def, model, tier, tariffFor)),
+        );
+        // A remote listing that omits a hand-registered model must not hide it:
+        // the user declared it explicitly, so it still appears.
+        if (discoveredNames.size === 0 && manual.length > 0) {
+          providerErrors.push({
+            providerId: def.id,
+            error: "discovery_empty",
+            detail: "远端列表为空，已保留手动登记的模型",
+          });
+        }
       } catch (error) {
         if (error instanceof ModelDiscoveryError) {
+          // A declared manual model is still selectable — discovery is an
+          // auxiliary step and must never block generation (D-003).
           providerErrors.push({ providerId: def.id, error: error.code, detail: error.detail });
         } else {
           throw error;
@@ -91,8 +133,45 @@ export async function GET(req: Request) {
   return NextResponse.json({ models, providerErrors, contract: publicCommerceContract() });
 }
 
+/**
+ * Models the user registered by hand on this connection. `enabledModels` keeps
+ * its legacy bare-name semantics (no kind column), so a name is attributed to
+ * the kind the definition actually declares it under — never guessed.
+ */
+function manualCatalogModels(
+  def: ProviderDef,
+  enabledModels: readonly string[],
+  kind: ModelKind,
+  tier: ProviderConfigTier,
+): CatalogModel[] {
+  if (enabledModels.length === 0) return [];
+  const declared = new Set(
+    def.models.filter((model) => model.kind === kind).map((model) => model.modelName),
+  );
+  const out: CatalogModel[] = [];
+  for (const modelName of enabledModels) {
+    if (!declared.has(modelName)) continue;
+    const model = def.models.find(
+      (candidate) => candidate.kind === kind && candidate.modelName === modelName,
+    );
+    out.push({
+      providerId: def.id,
+      providerName: def.name,
+      modelName,
+      name: model?.name ?? modelName,
+      kind,
+      source: "static",
+      tier,
+      creditsPerUnit: null,
+      unit: null,
+      manual: true,
+    });
+  }
+  return out;
+}
+
 function catalogModel(
-  def: (typeof BUILTIN_PROVIDERS)[number],
+  def: ProviderDef,
   model: DiscoveredProviderModel,
   tier: ProviderConfigTier,
   tariffFor: (

@@ -1,4 +1,4 @@
-import { type MarkArtLandDb, and, eq, inArray, isNull, lt, or, tasks } from "@markartland/db";
+import { type MarkArtLandDb, and, eq, inArray, isNull, tasks } from "@markartland/db";
 import {
   type TaskState,
   type TaskType,
@@ -131,8 +131,9 @@ export class TaskCenter {
   private readonly localConcurrency: number;
   private readonly policy: PoolPolicy;
   private readonly workerOwner = newId("worker");
-  /** When false and no in-flight work, the periodic tick skips the DB query. */
+  /** When false and no in-flight work, ticks skip the pending-task query. */
   private dirty = true;
+  private nextLeaseSweepAt = 0;
 
   constructor(
     private readonly db: MarkArtLandDb,
@@ -329,6 +330,19 @@ export class TaskCenter {
     return { cancelled: unfinished.length };
   }
 
+  /**
+   * Remove a settled task row from the queue history (the queue delete entry).
+   * Never deletes a pending/running task: its result (or its failure record) is
+   * still owned by a worker. Returns whether a row was deleted.
+   */
+  remove(id: string, projectId: string): boolean {
+    const task = this.get(id);
+    if (!task || task.projectId !== projectId) return false;
+    if (task.state === "pending" || task.state === "running") return false;
+    this.db.delete(tasks).where(eq(tasks.id, id)).run();
+    return true;
+  }
+
   start(): void {
     if (this.timer) return;
     // A process restart is not enough evidence that another worker died: a
@@ -345,8 +359,9 @@ export class TaskCenter {
   }
 
   private cancelPersistedUnfinished(): void {
-    const staleBefore = Date.now() - TASK_LEASE_TTL_MS;
-    const ids = this.db
+    const timestamp = Date.now();
+    const staleBefore = timestamp - TASK_LEASE_TTL_MS;
+    const stale = this.db
       .select({
         id: tasks.id,
         workerOwner: tasks.workerOwner,
@@ -362,28 +377,33 @@ export class TaskCenter {
         (t) =>
           !this.inFlight.has(t.id) &&
           (!t.workerOwner || !t.workerHeartbeatAt || t.workerHeartbeatAt < staleBefore),
-      )
-      .map((t) => t.id);
-    if (ids.length === 0) return;
-    this.db
-      .update(tasks)
-      .set({ state: "cancelled", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
-      .where(
-        and(
-          inArray(tasks.id, ids),
-          eq(tasks.state, "running"),
-          or(
-            isNull(tasks.workerOwner),
-            isNull(tasks.workerHeartbeatAt),
-            lt(tasks.workerHeartbeatAt, staleBefore),
+      );
+    for (const task of stale) {
+      const updated = this.db
+        .update(tasks)
+        .set({ state: "cancelled", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
+        // A competing worker can renew or claim this row after the read.
+        // Only the exact observed lease may be reclaimed.
+        .where(
+          and(
+            eq(tasks.id, task.id),
+            eq(tasks.state, "running"),
+            task.workerOwner === null
+              ? isNull(tasks.workerOwner)
+              : eq(tasks.workerOwner, task.workerOwner),
+            task.workerHeartbeatAt === null
+              ? isNull(tasks.workerHeartbeatAt)
+              : eq(tasks.workerHeartbeatAt, task.workerHeartbeatAt),
           ),
-        ),
-      )
-      .run();
-    for (const id of ids) {
-      const updated = this.get(id);
-      if (updated) this.notifyTaskChange("updated", updated);
+        )
+        .returning()
+        .get();
+      if (updated) {
+        this.dirty = true;
+        this.notifyTaskChange("updated", updated);
+      }
     }
+    this.nextLeaseSweepAt = timestamp + TASK_HEARTBEAT_MS;
   }
 
   private poolOf(task: TaskRow): string {
@@ -443,6 +463,9 @@ export class TaskCenter {
    * yields to one that isn't, so no project monopolizes a provider).
    */
   async tick(): Promise<void> {
+    // Fresh leases survive a quick restart, but must still expire while this
+    // instance is idle or its submission slots are full.
+    if (Date.now() >= this.nextLeaseSweepAt) this.cancelPersistedUnfinished();
     // Fast path: nothing changed since last tick and no in-flight work.
     if (!this.dirty && this.inFlight.size === 0) return;
 
@@ -458,7 +481,7 @@ export class TaskCenter {
     for (const f of this.inFlight.values()) {
       if (!f.slotReleased) {
         active.set(f.pool, (active.get(f.pool) ?? 0) + 1);
-        const k = `${f.pool} ${f.project}`;
+        const k = `${f.pool}\0${f.project}`;
         activePP.set(k, (activePP.get(k) ?? 0) + 1);
       }
       if (f.serialKey) activeSerial.add(f.serialKey);
@@ -499,7 +522,7 @@ export class TaskCenter {
         ) {
           continue;
         }
-        const fairness = activePP.get(`${pool} ${task.projectId}`) ?? 0;
+        const fairness = activePP.get(`${pool}\0${task.projectId}`) ?? 0;
         const rank: [number, number, number] = [
           this.policy.priority(task),
           fairness,
@@ -516,7 +539,7 @@ export class TaskCenter {
       const pool = this.poolOf(best);
       const serialKey = this.policy.serialKey(best);
       active.set(pool, (active.get(pool) ?? 0) + 1);
-      activePP.set(`${pool} ${best.projectId}`, fairnessNext(activePP, pool, best.projectId));
+      activePP.set(`${pool}\0${best.projectId}`, fairnessNext(activePP, pool, best.projectId));
       dispatchedThisTick.set(pool, (dispatchedThisTick.get(pool) ?? 0) + 1);
       if (serialKey) serialThisTick.add(serialKey);
       toRun.push(best);
@@ -735,7 +758,7 @@ function lessThan(a: readonly number[], b: readonly number[]): boolean {
 }
 
 function fairnessNext(map: Map<string, number>, pool: string, project: string): number {
-  return (map.get(`${pool} ${project}`) ?? 0) + 1;
+  return (map.get(`${pool}\0${project}`) ?? 0) + 1;
 }
 
 function equivalentTask(task: TaskRow, input: CreateTaskInput): boolean {
