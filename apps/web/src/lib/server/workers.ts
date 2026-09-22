@@ -40,7 +40,6 @@ import {
   videoTracks,
 } from "@markartland/db";
 import {
-  BUILTIN_PROVIDERS,
   LTX_ARTIFACT_NEGATIVE,
   buildVideoPrompt,
   createAsyncJobTransport,
@@ -78,6 +77,7 @@ import {
   type OperationRecord,
   type ProductionResult,
   type ProductionServices,
+  type ProviderDef,
   SCENARIO_TASK_TYPES_WITHOUT_WORKER,
   StoryBibleSchema,
   type StoryboardAssetRef,
@@ -111,6 +111,7 @@ import {
   transitionTrackGeneration,
 } from "./dataObjects/generationStateTransitions";
 import {
+  claimGenerationOutput,
   completeGenerationOutput,
   failGenerationOutput,
   materializeMediaVersion,
@@ -126,6 +127,10 @@ import {
   upsertNovelMemory,
   upsertStoryBible,
 } from "./dataObjects/narrativeCommands";
+import {
+  completeProductionOperation,
+  recordProductionOperationReceipt,
+} from "./dataObjects/productionRunCommands";
 import { updateScriptEpisodeState } from "./dataObjects/scriptEpisodeCommands";
 import {
   replaceTrackReferences,
@@ -181,8 +186,13 @@ import {
 import { selectChapterEventsInStoryOrder } from "./novelOrdering";
 import { providerPolicyFetch } from "./outboundPolicy";
 import { ownerDefaultModelSource } from "./personalModels";
-import { executeProductionOperation, isProductionOperation } from "./productionOperations";
 import {
+  composeExecutionSnapshotFromUpstream,
+  executeProductionOperation,
+  isProductionOperation,
+} from "./productionOperations";
+import {
+  type ProductionExecutionContext,
   createProductionWorkerServices,
   parseProductionSnapshot,
 } from "./productionWorkerServices";
@@ -209,6 +219,7 @@ import {
   resolveOwnerIdForProject,
   resolveProviderConfigForOwner,
 } from "./providerConfigResolution";
+import { findVisibleProviderDefinition, visibleProviderDefinitions } from "./providerDefinitions";
 import { shouldReleaseSchedulingSlotAfterProviderSubmission } from "./schedulerPolicy";
 import { hydrateProviderConfig } from "./secrets";
 import { skillSource } from "./skills";
@@ -402,117 +413,205 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
   // handler loads the full operation record and its frozen snapshot, then
   // delegates to executeProductionOperation which routes by operation type
   // to the correct C/D/F/B/E/G/H service port.
-  registerAuditedWorker(taskCenter, "production_operation", async (task, signal) => {
-    if (signal.aborted) throw new Error("production_operation_cancelled");
+  registerAuditedWorker(taskCenter, "production_operation", (task, signal) =>
+    runProductionOperationTask(db, task, signal),
+  );
+}
 
-    const payload = task.payload as
-      | {
-          runId?: unknown;
-          operationKey?: unknown;
-          attempt?: unknown;
-        }
-      | undefined;
-    if (
-      !payload ||
-      typeof payload.runId !== "string" ||
-      typeof payload.operationKey !== "string" ||
-      typeof payload.attempt !== "number"
-    ) {
-      throw new Error(
-        "production_operation_payload_invalid: expected { runId, operationKey, attempt }",
-      );
-    }
+/**
+ * Execute one production_operation task: snapshot resolution, typed-port
+ * execution, and the D-003 completion commit (outputs persisted through the
+ * completion owner BEFORE the task may report success). Exported so recovery
+ * paths and tests drive the exact registered worker body.
+ */
+export async function runProductionOperationTask(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+  servicesOverride?: ProductionServices,
+): Promise<void> {
+  if (signal?.aborted) throw new Error("production_operation_cancelled");
 
-    // Load the full operation record from DB.
-    const operationRow = db
-      .select()
-      .from(productionOperations)
+  const payload = task.payload as
+    | {
+        runId?: unknown;
+        operationKey?: unknown;
+        attempt?: unknown;
+      }
+    | undefined;
+  if (
+    !payload ||
+    typeof payload.runId !== "string" ||
+    typeof payload.operationKey !== "string" ||
+    typeof payload.attempt !== "number"
+  ) {
+    throw new Error(
+      "production_operation_payload_invalid: expected { runId, operationKey, attempt }",
+    );
+  }
+
+  // Load the full operation record from DB.
+  const operationRow = db
+    .select()
+    .from(productionOperations)
+    .where(
+      and(
+        eq(productionOperations.runId, payload.runId as string),
+        eq(productionOperations.operationKey, payload.operationKey as string),
+        eq(productionOperations.attempt, payload.attempt as number),
+      ),
+    )
+    .get();
+
+  if (!operationRow) {
+    throw new Error(
+      `production_operation_not_found: ${payload.operationKey} attempt ${payload.attempt}`,
+    );
+  }
+
+  // D-006: an operation that already carries a remote receipt had its submit
+  // ACCEPTED by the provider — re-running it here would charge for a second
+  // paid job. Recovery goes through the receipt (remote recovery / operator),
+  // never a blind re-submit.
+  if (operationRow.remoteHandle && operationRow.state !== "succeeded") {
+    throw new Error(
+      `remote_receipt_exists: operation ${payload.operationKey} attempt ${payload.attempt} was already accepted by the provider (${operationRow.remoteHandle}) — recover via the receipt instead of re-submitting`,
+    );
+  }
+
+  // Determine the operation type from the key for routing. RUN operation
+  // types are canonical snake_case; camelCase names belong only to ports.
+  const operationType = operationRow.operationKey.split("::")[2];
+  if (!operationType || !isProductionOperation(operationType)) {
+    throw new Error(`production_operation_unknown_type: ${operationType}`);
+  }
+
+  // Resolve the immutable snapshot before invoking any port. A snapshotRef
+  // may be the JSON body itself (new run command) or a version_snapshots id
+  // (older/large payloads); neither path is allowed to fall back to live
+  // plan state. Without a frozen snapshot the execution snapshot is
+  // composed from the AUTHORITATIVE persisted upstream outputs (D-003) —
+  // never from task payloads or live plan state.
+  let snapshot = parseProductionSnapshot(operationRow.snapshotRef);
+  if (!snapshot && operationRow.snapshotRef) {
+    const persisted = db
+      .select({ snapshot: versionSnapshots.snapshot })
+      .from(versionSnapshots)
       .where(
         and(
-          eq(productionOperations.runId, payload.runId as string),
-          eq(productionOperations.operationKey, payload.operationKey as string),
-          eq(productionOperations.attempt, payload.attempt as number),
+          eq(versionSnapshots.id, operationRow.snapshotRef),
+          eq(versionSnapshots.projectId, operationRow.projectId),
         ),
       )
       .get();
+    snapshot = parseProductionSnapshot(persisted?.snapshot);
+  }
+  if (!snapshot) {
+    snapshot = composeExecutionSnapshotFromUpstream(db, operationRow);
+  }
+  if (!snapshot) {
+    throw new Error(
+      `production_operation_snapshot_unavailable: ${operationRow.operationKey} attempt ${operationRow.attempt}`,
+    );
+  }
 
-    if (!operationRow) {
-      throw new Error(
-        `production_operation_not_found: ${payload.operationKey} attempt ${payload.attempt}`,
-      );
-    }
+  // Every port here is backed by the existing C/D/F/B/G/H implementation.
+  // Missing provider credentials, media, or plan references return a typed
+  // failure from the adapter; no port is replaced by a success stub. The
+  // execution context rides the abort signal and persists the remote receipt
+  // the moment a submit is accepted (D-006).
+  const services: ProductionServices =
+    servicesOverride ??
+    buildProductionServices(db, operationRow.projectId, {
+      signal,
+      onSubmitted: (remoteHandle) => {
+        recordProductionOperationReceipt(db, {
+          runId: operationRow.runId,
+          projectId: operationRow.projectId,
+          operationKey: operationRow.operationKey,
+          attempt: operationRow.attempt,
+          remoteHandle,
+        });
+      },
+    });
 
-    // Determine the operation type from the key for routing. RUN operation
-    // types are canonical snake_case; camelCase names belong only to ports.
-    const operationType = operationRow.operationKey.split("::")[2];
-    if (!operationType || !isProductionOperation(operationType)) {
-      throw new Error(`production_operation_unknown_type: ${operationType}`);
-    }
+  // Build the operation record with the frozen snapshot attached so
+  // executeProductionOperation can pass it to the target service.
+  const operationRecord = {
+    operationKey: operationRow.operationKey,
+    attempt: operationRow.attempt,
+    state: operationRow.state as OperationRecord["state"],
+    inputHash: operationRow.inputHash,
+    taskId: operationRow.taskId,
+    remoteHandle: operationRow.remoteHandle,
+    outputRefs: operationRow.outputRefs,
+    updatedAtMs: operationRow.updatedAt,
+    snapshot,
+  };
 
-    // Resolve the immutable snapshot before invoking any port. A snapshotRef
-    // may be the JSON body itself (new run command) or a version_snapshots id
-    // (older/large payloads); neither path is allowed to fall back to live
-    // plan state.
-    let snapshot = parseProductionSnapshot(operationRow.snapshotRef);
-    if (!snapshot && operationRow.snapshotRef) {
-      const persisted = db
-        .select({ snapshot: versionSnapshots.snapshot })
-        .from(versionSnapshots)
-        .where(
-          and(
-            eq(versionSnapshots.id, operationRow.snapshotRef),
-            eq(versionSnapshots.projectId, operationRow.projectId),
-          ),
-        )
-        .get();
-      snapshot = parseProductionSnapshot(persisted?.snapshot);
-    }
-    if (!snapshot) {
-      throw new Error(
-        `production_operation_snapshot_unavailable: ${operationRow.operationKey} attempt ${operationRow.attempt}`,
-      );
-    }
+  const result = await executeProductionOperation(operationRecord, services);
 
-    // Every port here is backed by the existing C/D/F/B/G/H implementation.
-    // Missing provider credentials, media, or plan references return a typed
-    // failure from the adapter; no port is replaced by a success stub.
-    const services: ProductionServices = buildProductionServices(db, operationRow.projectId);
+  if (!result.ok) {
+    throw new Error(
+      `production_operation_failed: ${result.code ?? "unknown"} — ${result.message ?? String(result)}`,
+    );
+  }
 
-    // Build the operation record with the frozen snapshot attached so
-    // executeProductionOperation can pass it to the target service.
-    const operationRecord = {
+  // D-003: the typed outputs and the terminal fact are committed through the
+  // completion owner BEFORE the task may report success. The reconciler then
+  // advances the run from this persisted truth — the success of a
+  // production task without its persisted completion is an error, not a
+  // result to reconstruct from the payload.
+  const committed = completeProductionOperation(
+    db,
+    {
+      projectId: operationRow.projectId,
+      actor: "worker",
+      source: "task",
+      operationId: task.id,
+    },
+    {
       operationKey: operationRow.operationKey,
       attempt: operationRow.attempt,
-      state: operationRow.state as OperationRecord["state"],
-      inputHash: operationRow.inputHash,
-      taskId: operationRow.taskId,
-      remoteHandle: operationRow.remoteHandle,
-      outputRefs: operationRow.outputRefs,
-      updatedAtMs: operationRow.updatedAt,
-      snapshot,
-    };
+      outputs: result.value.outputs,
+      outputRefs: productionOutputRefsFromOutputs(result.value.outputs),
+    },
+  );
+  if (!committed.ok) {
+    throw new Error(`production_operation_commit_failed: ${committed.code} — ${committed.message}`);
+  }
+}
 
-    const result = await executeProductionOperation(operationRecord, services);
-
-    if (!result.ok) {
-      throw new Error(
-        `production_operation_failed: ${result.code ?? "unknown"} — ${result.message ?? String(result)}`,
-      );
-    }
-
-    // Result is recorded by the reconciler via handleProductionTaskChange,
-    // so the worker only needs to surface errors — success is handled
-    // by the TaskCenter lifecycle.
-  });
+/** Durable reference strings for the completion row, derived from the typed
+ * outputs: candidate/media ids, artifact ids and manifest ids. Informational
+ * — the operation_succeeded event payload stays the authoritative body. */
+function productionOutputRefsFromOutputs(outputs: Record<string, unknown>): string[] {
+  const refs: string[] = [];
+  const push = (value: unknown) => {
+    if (typeof value === "string" && value && !refs.includes(value)) refs.push(value);
+  };
+  const media = outputs.media as { candidateId?: unknown } | undefined;
+  if (media && typeof media === "object") push(media.candidateId);
+  const artifact = outputs.artifact as { artifactId?: unknown } | undefined;
+  if (artifact && typeof artifact === "object") push(artifact.artifactId);
+  const manifest = outputs.manifest as { manifestId?: unknown } | undefined;
+  if (manifest && typeof manifest === "object") push(manifest.manifestId);
+  return refs;
 }
 
 /**
  * Build the registry of wired production services for the current process.
  * Each port is resolved from the server context once at startup; the
  * resulting bag is reused across all production_operation task executions.
+ * `execution` (D-006) threads the abort signal and remote-receipt sink into
+ * the blocking provider ports.
  */
-export function buildProductionServices(db: MarkArtLandDb, projectId: string): ProductionServices {
-  return createProductionWorkerServices(db, projectId);
+export function buildProductionServices(
+  db: MarkArtLandDb,
+  projectId: string,
+  execution?: ProductionExecutionContext,
+): ProductionServices {
+  return createProductionWorkerServices(db, projectId, execution);
 }
 
 export const DELIVERY_GATE_CHECK_IDS = [
@@ -2406,7 +2505,8 @@ const AssetStreamRowSchema = z
 /* ── image generation (async-job providers) ───────────────────────────── */
 
 interface ResolvedJobProvider {
-  def: (typeof BUILTIN_PROVIDERS)[number];
+  /** A built-in definition or one the owning user registered themselves. */
+  def: ProviderDef;
   config: typeof providerConfigs.$inferSelect;
   modelName: string;
   /** for the comfyui provider: the specific workflow file the user selected */
@@ -2447,12 +2547,15 @@ function parseModelSelection(raw?: string | null): {
     providerId = raw.slice(0, sep) || undefined;
     rest = raw.slice(sep + 2);
   }
-  const comfy = rest.match(/^(comfyui-[a-z0-9-]+):(.+)$/);
+  const comfy = COMFY_MODEL_WORKFLOW_RE.exec(rest);
   if (comfy) {
     return { providerId: "comfyui", modelName: comfy[1], workflowFileId: comfy[2] };
   }
   return { providerId, modelName: rest };
 }
+
+/** `comfyui-<model>:<workflowId>` — the model name carries its workflow pin. */
+const COMFY_MODEL_WORKFLOW_RE = /^(comfyui-[a-z0-9-]+):(.+)$/;
 
 /**
  * Resolve an enabled provider serving `kind`: explicit model → global default
@@ -2497,7 +2600,10 @@ export function resolveJobProviderForOwner(
   }
 
   const candidates: ResolvedJobProvider[] = [];
-  for (const def of BUILTIN_PROVIDERS) {
+  // Definitions are resolved per owner (D-005): a connection the user
+  // registered themselves serves image/video/tts generation exactly like a
+  // built-in one, and another user's definition is never visible here.
+  for (const def of visibleProviderDefinitions(db, ownerId)) {
     const config = enabled.get(def.id);
     if (!config) continue;
     for (const m of def.models) {
@@ -2614,6 +2720,9 @@ function buildJobPayload(
 /**
  * Resolve the ComfyUI workflow to run: the one the user selected (`fileId`) if
  * given and present, otherwise the most recently registered workflow of `kind`.
+ * D-004: a SPECIFIED id that no longer resolves is a typed failure — the
+ * frozen reference is dead and the caller must re-select; silently swapping in
+ * the latest workflow would execute something the request never chose.
  */
 function resolveComfyWorkflow(
   db: MarkArtLandDb,
@@ -2627,6 +2736,9 @@ function resolveComfyWorkflow(
       .where(eq(comfyApiFiles.id, fileId))
       .get();
     if (selected) return selected;
+    throw new Error(
+      `workflow_binding_missing: the selected workflow (${fileId}) no longer exists — re-register it or pick another workflow in Settings → ComfyUI`,
+    );
   }
   const file = db
     .select({ json: comfyApiFiles.json })
@@ -3628,6 +3740,11 @@ function compileCreationGenerationIntent(
     aspect: "aspect" in output && output.aspect !== "adaptive" ? output.aspect : null,
     durationSec: recipe.modality === "video" ? recipe.output.video.durationSec : null,
     resolution: output.resolution,
+    // D-005: explicit controls ride the intent — the frozen seed reaches the
+    // sampler inputs and the frame-rate policy reaches the graph injection,
+    // instead of being dropped at compile time.
+    seed: recipe.controls.seed ?? null,
+    frameRatePolicy: recipe.modality === "video" ? recipe.output.video.frameRatePolicy : null,
   });
 }
 
@@ -3857,13 +3974,24 @@ export async function runCreationGeneration(
       mediaKind: "video",
       mediaType: videoMediaTypeForRef(storedRef),
     });
+    // A different task-center instance can cancel while download/read awaits,
+    // without aborting this worker's signal. Read the persisted terminal state
+    // at the point the bytes become a candidate (shared local/cloud path).
+    const resultIsLate =
+      lateResult ||
+      signal?.aborted ||
+      db
+        .select({ state: generationAttempts.state })
+        .from(generationAttempts)
+        .where(eq(generationAttempts.id, attempt.id))
+        .get()?.state === "cancelled";
     const complete = completeGenerationOutput(db, {
       requestId: request.id,
       attemptId: attempt.id,
       ordinal: 0,
       mediaVersionId: version.id,
       hasNativeAudio,
-      lateResult,
+      lateResult: resultIsLate,
     });
     if (!complete.ok) {
       if (complete.kind === "output_terminal") {
@@ -3878,7 +4006,7 @@ export async function runCreationGeneration(
         `generation output could not be completed: ${complete.kind}`,
       );
     }
-    if (lateResult) {
+    if (resultIsLate) {
       // D-025: a late arrival is its own event; the request state machine is
       // never rewritten (cancelled stays cancelled, no re-settlement).
       appendGenerationEvent(db, request.id, "late_result", {
@@ -3898,10 +4026,48 @@ export async function runCreationGeneration(
   // ever serves cloud providers. This is the ONLY dispatch path currently
   // wired for image (the vendor path never supported image at all).
   if (attempt.providerId === "comfyui") {
+    if (signal?.aborted) {
+      transitionGenerationAttempt(db, attempt.id, { state: "cancelled" });
+      throw new CreationGenerationPermanentError("cancelled", "Generation cancelled");
+    }
     transitionGenerationAttempt(db, attempt.id, { state: "dispatching" });
     try {
+      // D-004: verify the frozen workflow summary BEFORE any provider call —
+      // a re-registered or swapped workflow must never silently execute
+      // against a request frozen on the previous content. Legacy attempts
+      // without a frozen hash are still pinned by their model name: a dead
+      // binding is a typed failure, never a silent fallback to the latest row.
       const pinnedModelName =
         typeof attempt.wireSummary?.modelName === "string" ? attempt.wireSummary.modelName : null;
+      const parsedPin = pinnedModelName ? COMFY_MODEL_WORKFLOW_RE.exec(pinnedModelName) : null;
+      const frozenWorkflowHash =
+        typeof attempt.wireSummary?.workflowHash === "string"
+          ? attempt.wireSummary.workflowHash
+          : null;
+      const frozenWorkflowId =
+        typeof attempt.wireSummary?.workflowId === "string" ? attempt.wireSummary.workflowId : null;
+      const pinnedWorkflowId = frozenWorkflowId ?? parsedPin?.[2] ?? null;
+      if (pinnedWorkflowId) {
+        const pinned = db
+          .select({ json: comfyApiFiles.json })
+          .from(comfyApiFiles)
+          .where(eq(comfyApiFiles.id, pinnedWorkflowId))
+          .get();
+        if (!pinned) {
+          throw new CreationGenerationPermanentError(
+            "workflow_binding_missing",
+            `workflow_binding_missing: pinned workflow ${pinnedWorkflowId} no longer exists — re-register it or re-select in Settings → ComfyUI`,
+          );
+        }
+        if (frozenWorkflowHash) {
+          if (createHash("sha256").update(pinned.json).digest("hex") !== frozenWorkflowHash) {
+            throw new CreationGenerationPermanentError(
+              "workflow_binding_stale",
+              `workflow_binding_stale: frozen workflow ${pinnedWorkflowId} changed since submission — re-select it in Settings → ComfyUI`,
+            );
+          }
+        }
+      }
       const resolved = resolveJobProviderForOwner(
         db,
         ownerUserId,
@@ -3910,46 +4076,158 @@ export async function runCreationGeneration(
       );
       const intent = compileCreationGenerationIntent(db, recipe);
       transitionGenerationAttempt(db, attempt.id, { state: "polling" });
-      const resultPath = await dispatchJob(
-        db,
-        resolved,
-        recipe.modality,
-        intent,
-        signal,
-        options.onProviderSubmitted,
-      );
-      if (recipe.modality === "video") {
-        await materializeOutput(resultPath, [], false, true);
-      } else {
-        const bytes = await readFile(materializeForProvider(resultPath));
-        const version = materializeMediaVersion(db, {
-          ownerUserId,
-          dataRef: resultPath,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          byteLength: bytes.byteLength,
-          mediaKind: "image",
-          mediaType: bytes.length > 0 ? imageMediaTypeForRef(resultPath) : "image/png",
-        });
-        const complete = completeGenerationOutput(db, {
-          requestId: request.id,
-          attemptId: attempt.id,
-          ordinal: 0,
-          mediaVersionId: version.id,
-          hasNativeAudio: false,
-          lateResult: false,
-        });
-        if (!complete.ok && complete.kind !== "output_terminal") {
-          throw new CreationGenerationPermanentError(
-            "output_not_completable",
-            `generation output could not be completed: ${complete.kind}`,
+      const slots = db
+        .select()
+        .from(generationRequestOutputs)
+        .where(
+          and(
+            eq(generationRequestOutputs.requestId, request.id),
+            eq(generationRequestOutputs.attemptId, attempt.id),
+          ),
+        )
+        .orderBy(asc(generationRequestOutputs.ordinal))
+        .all();
+      if (attempt.state !== "created" && slots.every((slot) => slot.state === "placeholder")) {
+        // Older workers did not persist per-slot submission boundaries. Their
+        // polling state cannot prove that a remote job was never submitted.
+        throw new CreationGenerationPermanentError(
+          "submission_outcome_unknown",
+          "Previous submission outcome is unknown; check the provider before retrying",
+        );
+      }
+      for (const slot of slots) {
+        const cancelled =
+          signal?.aborted ||
+          db
+            .select({ state: generationAttempts.state })
+            .from(generationAttempts)
+            .where(eq(generationAttempts.id, attempt.id))
+            .get()?.state === "cancelled";
+        if (cancelled) {
+          transitionGenerationAttempt(db, attempt.id, { state: "cancelled" });
+          throw new CreationGenerationPermanentError("cancelled", "Generation cancelled");
+        }
+        if (["ready", "failed", "quarantined", "deleted"].includes(slot.state)) continue;
+        if (slot.state === "materializing") {
+          // This persisted boundary survived an interrupted execution. Without
+          // a local provider receipt, redispatch could duplicate a remote job.
+          failGenerationOutput(db, {
+            requestId: request.id,
+            attemptId: attempt.id,
+            ordinal: slot.ordinal,
+            reason: "Previous submission outcome is unknown; check the provider before retrying",
+          });
+          continue;
+        }
+        const outputKey = { requestId: request.id, attemptId: attempt.id, ordinal: slot.ordinal };
+        if (!claimGenerationOutput(db, outputKey)) continue;
+        try {
+          const resultPath = await dispatchJob(
+            db,
+            resolved,
+            recipe.modality,
+            intent,
+            signal,
+            // A batch still has more submissions to make; retain capacity
+            // until its final slot has been submitted.
+            slot.ordinal === slots[slots.length - 1]?.ordinal
+              ? options.onProviderSubmitted
+              : undefined,
           );
+          if (recipe.modality === "video") {
+            await materializeOutput(resultPath, [], false, true);
+          } else {
+            const bytes = await readFile(materializeForProvider(resultPath));
+            const version = materializeMediaVersion(db, {
+              ownerUserId,
+              dataRef: resultPath,
+              sha256: createHash("sha256").update(bytes).digest("hex"),
+              byteLength: bytes.byteLength,
+              mediaKind: "image",
+              mediaType: imageMediaTypeForRef(resultPath),
+            });
+            const lateResult =
+              signal?.aborted ||
+              db
+                .select({ state: generationAttempts.state })
+                .from(generationAttempts)
+                .where(eq(generationAttempts.id, attempt.id))
+                .get()?.state === "cancelled";
+            const complete = completeGenerationOutput(db, {
+              ...outputKey,
+              mediaVersionId: version.id,
+              hasNativeAudio: false,
+              lateResult,
+            });
+            if (!complete.ok && complete.kind !== "output_terminal") {
+              throw new CreationGenerationPermanentError(
+                "output_not_completable",
+                `generation output could not be completed: ${complete.kind}`,
+              );
+            }
+            if (lateResult && complete.ok)
+              appendGenerationEvent(db, request.id, "late_result", {
+                attemptId: attempt.id,
+                outputId: complete.outputId,
+                ordinal: slot.ordinal,
+                mediaVersionId: version.id,
+              });
+          }
+        } catch (error) {
+          if (
+            signal?.aborted ||
+            db
+              .select({ state: generationAttempts.state })
+              .from(generationAttempts)
+              .where(eq(generationAttempts.id, attempt.id))
+              .get()?.state === "cancelled"
+          ) {
+            transitionGenerationAttempt(db, attempt.id, { state: "cancelled" });
+            throw new CreationGenerationPermanentError("cancelled", "Generation cancelled");
+          }
+          failGenerationOutput(db, {
+            ...outputKey,
+            reason: error instanceof Error ? error.message : String(error),
+          });
         }
       }
+      if (
+        signal?.aborted ||
+        db
+          .select({ state: generationAttempts.state })
+          .from(generationAttempts)
+          .where(eq(generationAttempts.id, attempt.id))
+          .get()?.state === "cancelled"
+      ) {
+        transitionGenerationAttempt(db, attempt.id, { state: "cancelled" });
+        throw new CreationGenerationPermanentError("cancelled", "Generation cancelled");
+      }
+      const ready = db
+        .select({ id: generationRequestOutputs.id })
+        .from(generationRequestOutputs)
+        .where(
+          and(
+            eq(generationRequestOutputs.attemptId, attempt.id),
+            eq(generationRequestOutputs.state, "ready"),
+          ),
+        )
+        .get();
+      if (!ready) throw new Error("All generation outputs failed");
       transitionGenerationAttempt(db, attempt.id, { state: "succeeded" });
       settleGenerationRequestOutputs(db, request.id);
       return;
     } catch (error) {
-      if (error instanceof CreationGenerationPermanentError) throw error;
+      if (
+        signal?.aborted ||
+        db
+          .select({ state: generationAttempts.state })
+          .from(generationAttempts)
+          .where(eq(generationAttempts.id, attempt.id))
+          .get()?.state === "cancelled"
+      ) {
+        transitionGenerationAttempt(db, attempt.id, { state: "cancelled" });
+        throw new CreationGenerationPermanentError("cancelled", "Generation cancelled");
+      }
       const message = error instanceof Error ? error.message : String(error);
       failAttempt("local_dispatch_failed", message);
       throw new CreationGenerationPermanentError("local_dispatch_failed", message);
@@ -3967,7 +4245,10 @@ export async function runCreationGeneration(
   }
 
   const transport = CREATION_VIDEO_TRANSPORT_BY_PROVIDER[attempt.providerId];
-  const def = BUILTIN_PROVIDERS.find((candidate) => candidate.id === attempt.providerId);
+  // The definition is resolved for the attempt's OWN user (D-005), so a
+  // personal connection that serves video runs here too. A definition the
+  // attempt's user cannot see resolves to null and fails closed below.
+  const def = findVisibleProviderDefinition(db, ownerUserId, attempt.providerId);
   if (!transport || !def) {
     const message = `creation_generation_provider_unsupported: ${attempt.providerId} has no vendor video transport`;
     failAttempt("provider_unsupported", message);

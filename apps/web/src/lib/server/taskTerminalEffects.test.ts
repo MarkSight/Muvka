@@ -54,6 +54,7 @@ describe("task terminal effects owner", () => {
       prompt_generation: { failed: "prompt_target_fail", cancelled: "none" },
       video_prompt_generation: { failed: "track_fail", cancelled: "video_cancel" },
       video_generation: { failed: "track_fail", cancelled: "video_cancel" },
+      creation_generation: { failed: "none", cancelled: "creation_cancel" },
       voice_binding: { failed: "voice_fail", cancelled: "voice_cancel" },
       tts_generation: { failed: "audio_fail", cancelled: "audio_cancel" },
       chapter_writing: { failed: "none", cancelled: "chapter_write_cancel" },

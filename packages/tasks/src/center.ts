@@ -1,4 +1,4 @@
-import { type MarkArtLandDb, and, eq, inArray, isNull, lt, or, tasks } from "@markartland/db";
+import { type MarkArtLandDb, and, eq, inArray, isNull, tasks } from "@markartland/db";
 import {
   type TaskState,
   type TaskType,
@@ -131,8 +131,9 @@ export class TaskCenter {
   private readonly localConcurrency: number;
   private readonly policy: PoolPolicy;
   private readonly workerOwner = newId("worker");
-  /** When false and no in-flight work, the periodic tick skips the DB query. */
+  /** When false and no in-flight work, ticks skip the pending-task query. */
   private dirty = true;
+  private nextLeaseSweepAt = 0;
 
   constructor(
     private readonly db: MarkArtLandDb,
@@ -345,8 +346,9 @@ export class TaskCenter {
   }
 
   private cancelPersistedUnfinished(): void {
-    const staleBefore = Date.now() - TASK_LEASE_TTL_MS;
-    const ids = this.db
+    const timestamp = Date.now();
+    const staleBefore = timestamp - TASK_LEASE_TTL_MS;
+    const stale = this.db
       .select({
         id: tasks.id,
         workerOwner: tasks.workerOwner,
@@ -362,28 +364,33 @@ export class TaskCenter {
         (t) =>
           !this.inFlight.has(t.id) &&
           (!t.workerOwner || !t.workerHeartbeatAt || t.workerHeartbeatAt < staleBefore),
-      )
-      .map((t) => t.id);
-    if (ids.length === 0) return;
-    this.db
-      .update(tasks)
-      .set({ state: "cancelled", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
-      .where(
-        and(
-          inArray(tasks.id, ids),
-          eq(tasks.state, "running"),
-          or(
-            isNull(tasks.workerOwner),
-            isNull(tasks.workerHeartbeatAt),
-            lt(tasks.workerHeartbeatAt, staleBefore),
+      );
+    for (const task of stale) {
+      const updated = this.db
+        .update(tasks)
+        .set({ state: "cancelled", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
+        // A competing worker can renew or claim this row after the read.
+        // Only the exact observed lease may be reclaimed.
+        .where(
+          and(
+            eq(tasks.id, task.id),
+            eq(tasks.state, "running"),
+            task.workerOwner === null
+              ? isNull(tasks.workerOwner)
+              : eq(tasks.workerOwner, task.workerOwner),
+            task.workerHeartbeatAt === null
+              ? isNull(tasks.workerHeartbeatAt)
+              : eq(tasks.workerHeartbeatAt, task.workerHeartbeatAt),
           ),
-        ),
-      )
-      .run();
-    for (const id of ids) {
-      const updated = this.get(id);
-      if (updated) this.notifyTaskChange("updated", updated);
+        )
+        .returning()
+        .get();
+      if (updated) {
+        this.dirty = true;
+        this.notifyTaskChange("updated", updated);
+      }
     }
+    this.nextLeaseSweepAt = timestamp + TASK_HEARTBEAT_MS;
   }
 
   private poolOf(task: TaskRow): string {
@@ -443,6 +450,9 @@ export class TaskCenter {
    * yields to one that isn't, so no project monopolizes a provider).
    */
   async tick(): Promise<void> {
+    // Fresh leases survive a quick restart, but must still expire while this
+    // instance is idle or its submission slots are full.
+    if (Date.now() >= this.nextLeaseSweepAt) this.cancelPersistedUnfinished();
     // Fast path: nothing changed since last tick and no in-flight work.
     if (!this.dirty && this.inFlight.size === 0) return;
 

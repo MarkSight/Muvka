@@ -121,6 +121,28 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查�
     expect(html).toContain('aria-label="Add reference"');
     expect(html).toContain('class="creation-composer-frame"');
   });
+
+  it("D-014 抽屉焦点：rail/inspector 面板可编程聚焦（tabindex=-1）", () => {
+    const html = renderShell("mobile");
+    // 两个抽屉面板都是 tabindex=-1 的编程聚焦目标，供打开时 focus() 转入。
+    expect(html.match(/<aside[^>]*tabindex="-1"/g)?.length).toBe(2);
+  });
+
+  it("D-014 抽屉焦点：遮罩模式背景 inert + Escape 关闭 + 焦点恢复接线", () => {
+    // 结构 tripwire：焦点管理 effect 与背景 inert 的接线存在于 shell 源码。
+    const shellSource = readFileSync(
+      join(process.cwd(), "src/components/home/CreationHomeShell.tsx"),
+      "utf8",
+    );
+    expect(shellSource).toContain("lastDrawerTriggerRef.current?.focus()");
+    expect(shellSource).toContain("target?.focus()");
+    expect(shellSource).toContain("inert={scrimVisible || undefined}");
+    // Escape 关闭抽屉（D-010 既有接线保持）。
+    expect(shellSource).toContain('event.key === "Escape"');
+    // 桌面档不产生遮罩：桌面 tier 下 scrimVisible 为 false（结构性保证）。
+    const desktopHtml = renderShell("desktop");
+    expect(desktopHtml).toContain('data-tier="desktop"');
+  });
 });
 
 describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {

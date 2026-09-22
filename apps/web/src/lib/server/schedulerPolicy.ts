@@ -1,11 +1,12 @@
 import { type MarkArtLandDb, chapters, modelBindings, providerConfigs } from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
+import type { ProviderDef } from "@markartland/shared";
 import type { PoolPolicy, TaskRow } from "@markartland/tasks";
 import { and, eq, isNull } from "drizzle-orm";
 import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
 } from "./providerConfigResolution";
+import { findVisibleProviderDefinition, visibleProviderDefinitions } from "./providerDefinitions";
 
 /**
  * Builds the scheduler's PoolPolicy from the live provider registry + configs,
@@ -251,8 +252,11 @@ function resolveProviderConfigForTask(
 ): { providerId: string; configId: string } | null {
   const tiered = enabledProviderConfigsForOwner(db, ownerId);
   const byProvider = new Map(tiered.map((entry) => [entry.config.providerId, entry.config.id]));
+  // Definitions are resolved per owner (D-005), so a connection the user
+  // registered themselves gets its own execution pool exactly like a built-in.
+  const definitions = visibleProviderDefinitions(db, ownerId);
   const offers = (id: string) =>
-    BUILTIN_PROVIDERS.find((p) => p.id === id)?.models.some((m) => m.kind === kind) ?? false;
+    definitions.find((p) => p.id === id)?.models.some((m) => m.kind === kind) ?? false;
 
   const sel = parseProviderRef(modelRef);
   if (sel.providerId && byProvider.has(sel.providerId) && offers(sel.providerId)) {
@@ -260,7 +264,7 @@ function resolveProviderConfigForTask(
     if (configId) return { providerId: sel.providerId, configId };
   }
   if (sel.modelName) {
-    for (const def of BUILTIN_PROVIDERS) {
+    for (const def of definitions) {
       const configId = byProvider.get(def.id);
       if (configId && def.models.some((m) => m.kind === kind && m.modelName === sel.modelName)) {
         return { providerId: def.id, configId };
@@ -282,7 +286,7 @@ function resolveProviderConfigForTask(
     const configId = byProvider.get(binding.providerId);
     if (configId) return { providerId: binding.providerId, configId };
   }
-  for (const def of BUILTIN_PROVIDERS) {
+  for (const def of definitions) {
     const configId = byProvider.get(def.id);
     if (configId && offers(def.id)) return { providerId: def.id, configId };
   }
@@ -292,21 +296,36 @@ function resolveProviderConfigForTask(
 /** Effective concurrency: per-connection override → provider default → 1. */
 export function effectiveConcurrency(db: MarkArtLandDb, poolKey: string): number {
   const { providerId, configId } = decodePoolKey(poolKey);
-  const def = BUILTIN_PROVIDERS.find((p) => p.id === providerId);
+  // The pool key carries the config row, so the owning user is derivable from
+  // it — a personal definition is only visible through its own owner.
   const cfg = configId
     ? db.select().from(providerConfigs).where(eq(providerConfigs.id, configId)).get()
     : undefined;
+  const def = connectionDefinitionForPool(db, providerId, cfg?.userId ?? null);
   return cfg?.concurrency ?? def?.defaultConcurrency ?? 1;
 }
 
 /** Effective requests/min (0 = unlimited). */
 export function effectiveRateLimit(db: MarkArtLandDb, poolKey: string): number {
   const { providerId, configId } = decodePoolKey(poolKey);
-  const def = BUILTIN_PROVIDERS.find((p) => p.id === providerId);
   const cfg = configId
     ? db.select().from(providerConfigs).where(eq(providerConfigs.id, configId)).get()
     : undefined;
+  const def = connectionDefinitionForPool(db, providerId, cfg?.userId ?? null);
   return cfg?.rateLimitPerMin ?? def?.defaultRateLimitPerMin ?? 0;
+}
+
+/**
+ * The definition behind a pool key. Pool keys are built from an enabled config
+ * row, so the row's own `userId` is the trustworthy owner scope to resolve a
+ * personal definition through — never a caller-supplied id.
+ */
+function connectionDefinitionForPool(
+  db: MarkArtLandDb,
+  providerId: string,
+  ownerId: string | null,
+): ProviderDef | undefined {
+  return findVisibleProviderDefinition(db, ownerId, providerId) ?? undefined;
 }
 
 /**

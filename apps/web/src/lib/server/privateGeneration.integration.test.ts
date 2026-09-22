@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
 const {
+  comfyApiFiles,
   createDb,
   runMigrations,
   creationScopes,
@@ -82,6 +83,31 @@ db.insert(providerConfigs)
       inputValues: { baseUrl: "http://127.0.0.1:8188" },
     },
   ])
+  .run();
+
+// D-004: submissions freeze their comfy workflow binding — the pinned rows
+// must exist for the profiles to resolve (like a registered deployment).
+const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
+db.insert(comfyApiFiles)
+  .values(
+    (
+      [
+        ["image", "image", COMFYUI_LOCAL_WORKFLOW_IDS.image],
+        ["video", "h3-i2v", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v],
+        ["video", "h3-ref2va", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigARef2va],
+      ] as const
+    ).map(([kind, name, id], index) => ({
+      id,
+      name,
+      kind,
+      json: JSON.stringify({
+        "1": { class_type: "CLIPTextEncode", inputs: { text: "prompt" } },
+        "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } },
+      }),
+      status: "ready",
+      createdAt: index + 1,
+    })),
+  )
   .run();
 
 const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-i2v:cwf_mty9pwrasxnp71d1";

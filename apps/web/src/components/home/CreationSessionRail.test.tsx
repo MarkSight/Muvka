@@ -186,6 +186,53 @@ describe("CreationSessionRail", () => {
     expect(html).toContain("text-zinc-400");
   });
 
+  // ---------------------------------------------------------------------------
+  // D-012 查询状态契约：父容器传入 pending/error/empty/cached-stale
+  // ---------------------------------------------------------------------------
+
+  it("D-012 读取失败且无会话：错误+重试替代『无会话』空态", () => {
+    const onRetryLoad = vi.fn();
+    const html = renderToStaticMarkup(
+      <CreationSessionRail {...railProps({ loadError: true, onRetryLoad })} />,
+    );
+    expect(html).toContain('data-rail-load-error="true"');
+    expect(html).toContain("Sessions could not be loaded.");
+    expect(html).toContain("Retry");
+    expect(html).not.toContain("No sessions yet");
+  });
+
+  it("D-012 读取失败但有缓存会话：保留会话并显示过期提示（后台失败不清空）", () => {
+    const html = renderToStaticMarkup(
+      <CreationSessionRail
+        {...railProps({
+          items: [
+            {
+              id: "thr_1",
+              title: "Cached session",
+              scopeKind: "private",
+              projectId: null,
+              lastSubmittedAt: 1,
+              deletedAt: 0,
+              favorite: false,
+            },
+          ],
+          loadError: true,
+          onRetryLoad: vi.fn(),
+        })}
+      />,
+    );
+    expect(html).toContain('data-rail-cached-stale="true"');
+    expect(html).toContain("Cached session");
+    expect(html).not.toContain("data-rail-load-error");
+  });
+
+  it("D-012 成功空列表：保持常规空态（不误报错误）", () => {
+    const html = renderToStaticMarkup(<CreationSessionRail {...railProps()} />);
+    expect(html).not.toContain("data-rail-load-error");
+    expect(html).not.toContain("data-rail-cached-stale");
+    expect(html).toContain("No sessions yet");
+  });
+
   it("marks the active session with aria-current", () => {
     const html = renderToStaticMarkup(
       <CreationSessionRail

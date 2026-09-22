@@ -1,20 +1,38 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   and,
   comfyApiFiles,
   createDb,
+  creationScopes,
   eq,
+  generationAttempts,
+  generationRequestOutputs,
+  generationRequests,
   isNull,
   modelBindings,
   providerConfigs,
   runMigrations,
   users,
 } from "@markartland/db";
+import {
+  COMFYUI_LOCAL_GENERATION_PROFILES,
+  COMFYUI_LOCAL_WORKFLOW_IDS,
+} from "@markartland/providers";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
-import { describe, expect, it } from "vitest";
+import { TaskCenter } from "@markartland/tasks";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hydrateProviderConfig } from "../secrets";
+import { creationGenerationTaskInput } from "../taskSubmission";
+import { applyTaskTerminalEffects } from "../taskTerminalEffects";
+import { runCreationGeneration } from "../workers";
+import { createCreationThread } from "./creationThreadCommands";
+import { createGenerationRequest } from "./generationRequestCommands";
 import {
   MissingRequiredProviderInputs,
+  comfyWorkflowStableId,
   createComfyWorkflowFile,
   deleteComfyWorkflowFile,
   deleteProviderConfig,
@@ -243,5 +261,268 @@ describe("system config commands", () => {
       "failed",
     );
     expect(deleteComfyWorkflowFile(db, row.id)).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// D-004 冻结工作流身份绑定：内容寻址 id、提交冻结、派发前校验、严格解析
+// ---------------------------------------------------------------------------
+
+const IMAGE_WORKFLOW_JSON = JSON.stringify({
+  "1": { class_type: "CLIPTextEncode", inputs: { text: "prompt" } },
+  "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } },
+});
+
+function imageRecipe() {
+  return {
+    modality: "image",
+    mode: "text",
+    prompt: { text: "A scenic landscape" },
+    inputs: [],
+    output: { image: { count: 1, aspect: "16:9", resolution: "768P", format: "png" } },
+    controls: { promptEnhancement: false },
+    selection: { policy: "auto" },
+  } as const;
+}
+
+describe("D-004 冻结工作流身份绑定", () => {
+  it("内容寻址 id：同 kind/name/json 重导入复用同一行，不产生孤儿引用；内容不同则新 id", () => {
+    const db = makeDb();
+    const first = createComfyWorkflowFile(db, {
+      name: "Image Flow",
+      kind: "image",
+      json: IMAGE_WORKFLOW_JSON,
+    });
+    expect(first.id).toBe(comfyWorkflowStableId("image", "Image Flow", IMAGE_WORKFLOW_JSON));
+
+    // 同内容重注册：同一 id、单行、状态回到 adapting 重新走适配。
+    failComfyWorkflowFile(db, first.id, "stale");
+    const again = createComfyWorkflowFile(db, {
+      name: "Image Flow",
+      kind: "image",
+      json: IMAGE_WORKFLOW_JSON,
+    });
+    expect(again.id).toBe(first.id);
+    expect(db.select().from(comfyApiFiles).all()).toHaveLength(1);
+    expect(again.status).toBe("adapting");
+    expect(again.errorReason).toBeNull();
+
+    // 内容不同：新 id、第二行 —— 新旧引用互不影响。
+    const changed = createComfyWorkflowFile(db, {
+      name: "Image Flow",
+      kind: "image",
+      json: `${IMAGE_WORKFLOW_JSON} `,
+    });
+    expect(changed.id).not.toBe(first.id);
+    expect(db.select().from(comfyApiFiles).all()).toHaveLength(2);
+  });
+
+  describe("提交冻结与派发前校验（真实 SQLite + 真实 worker）", () => {
+    let db: ReturnType<typeof makeDb>;
+    let dataDir = "";
+    let threadId = "";
+    let submissions = { count: 0 };
+
+    function seedBindingRow() {
+      db.insert(comfyApiFiles)
+        .values({
+          id: COMFYUI_LOCAL_WORKFLOW_IDS.image,
+          name: "Image Flow",
+          kind: "image",
+          json: IMAGE_WORKFLOW_JSON,
+          status: "ready",
+          createdAt: 1,
+        })
+        .run();
+    }
+
+    function submit(userId = "usr_1", clientRequestId = "d004-submit") {
+      const thread = createCreationThread(db, { userId, selection: { kind: "private" } });
+      if (!thread.ok) throw new Error("thread setup failed");
+      threadId = thread.value.id;
+      return createGenerationRequest(db, {
+        userId,
+        threadId: thread.value.id,
+        clientRequestId,
+        recipe: imageRecipe(),
+        capabilityProfiles: COMFYUI_LOCAL_GENERATION_PROFILES,
+        availability: [{ providerId: "comfyui", state: "connected" }],
+      });
+    }
+
+    beforeEach(() => {
+      db = makeDb();
+      dataDir = mkdtempSync(join(tmpdir(), "d004-freeze-"));
+      process.env.MARKARTLAND_DATA_DIR = dataDir;
+      submissions = { count: 0 };
+      db.insert(users).values({ id: "usr_1", name: "User", passwordHash: "h", createdAt: 1 }).run();
+      db.insert(providerConfigs)
+        .values({
+          id: "pcf_comfyui",
+          providerId: "comfyui",
+          userId: null,
+          enabled: true,
+          inputValues: { baseUrl: "http://workflow.test" },
+        })
+        .run();
+      seedBindingRow();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string | URL | Request) => {
+          const url = String(input);
+          if (url.endsWith("/prompt")) {
+            submissions.count += 1;
+            return Response.json({ prompt_id: `job-${submissions.count}` });
+          }
+          if (/\/history\/job-\d+/.test(url)) {
+            return Response.json({
+              "job-1": {
+                status: { status_str: "success" },
+                outputs: {
+                  "2": { images: [{ filename: "out.png", subfolder: "", type: "output" }] },
+                },
+              },
+            });
+          }
+          if (url.includes("/view?")) {
+            return new Response(new Uint8Array([137, 80, 78, 71]), {
+              headers: { "content-type": "image/png" },
+            });
+          }
+          throw new Error(`unexpected fetch ${url}`);
+        }),
+      );
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      delete process.env.MARKARTLAND_DATA_DIR;
+      rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    function makeTask(requestId: string, attemptId: string) {
+      const center = new TaskCenter(db, {
+        onTaskChange: ({ task }) => applyTaskTerminalEffects(db, task),
+      });
+      // scope id comes from the thread's scope; resolve it for the projection.
+      const threadScopeId = db.select().from(creationScopes).all().at(-1)!.id;
+      return center.create(
+        creationGenerationTaskInput(
+          { id: threadScopeId, kind: "private", projectId: null },
+          {
+            requestId,
+            attemptId,
+          },
+        ),
+      );
+    }
+
+    /** Simulate the recovery re-dispatch of the same attempt after a crash:
+     * request back to accepted, attempt back to created, slot to placeholder. */
+    function resetForRedispatch(requestId: string, attemptId: string) {
+      db.update(generationRequests)
+        .set({ state: "accepted" })
+        .where(eq(generationRequests.id, requestId))
+        .run();
+      db.update(generationAttempts)
+        .set({ state: "created" })
+        .where(eq(generationAttempts.id, attemptId))
+        .run();
+      db.update(generationRequestOutputs)
+        .set({ state: "placeholder", mediaVersionId: null })
+        .where(eq(generationRequestOutputs.attemptId, attemptId))
+        .run();
+    }
+
+    it("提交冻结 workflowId+workflowHash；row 缺失时 typed workflow_missing，不静默换工作流", () => {
+      const outcome = submit();
+      expect(outcome.ok).toBe(true);
+      if (!outcome.ok) return;
+      const attempt = db
+        .select()
+        .from(generationAttempts)
+        .where(eq(generationAttempts.requestId, outcome.requestId))
+        .get()!;
+      const wire = attempt.wireSummary as Record<string, string>;
+      expect(wire.workflowId).toBe(COMFYUI_LOCAL_WORKFLOW_IDS.image);
+      expect(wire.workflowHash).toBe(
+        createHash("sha256").update(IMAGE_WORKFLOW_JSON).digest("hex"),
+      );
+
+      // 绑定行被删除后：新提交 typed workflow_missing（不静默选最新）。
+      deleteComfyWorkflowFile(db, COMFYUI_LOCAL_WORKFLOW_IDS.image);
+      const rejected = submit("usr_1", "d004-missing");
+      expect(rejected).toMatchObject({ ok: false, kind: "workflow_missing" });
+    });
+
+    it("派发前校验：冻结摘要与行内容不符 → workflow_binding_stale，provider 零调用", async () => {
+      const outcome = submit();
+      if (!outcome.ok) throw new Error(JSON.stringify(outcome));
+      const attemptRow = db
+        .select()
+        .from(generationAttempts)
+        .where(eq(generationAttempts.requestId, outcome.requestId))
+        .get()!;
+      const center = new TaskCenter(db);
+      const task = makeTask(outcome.requestId, attemptRow.id);
+
+      // 内容未变：派发成功，provider 恰好一次提交。
+      await runCreationGeneration(db, task);
+      expect(submissions.count).toBe(1);
+
+      // 重新注册同 id 不同内容（模拟换绑后的行内容变化）→ 恢复重派被拒。
+      db.update(comfyApiFiles)
+        .set({ json: `${IMAGE_WORKFLOW_JSON} ` })
+        .where(eq(comfyApiFiles.id, COMFYUI_LOCAL_WORKFLOW_IDS.image))
+        .run();
+      resetForRedispatch(outcome.requestId, attemptRow.id);
+      await expect(runCreationGeneration(db, task)).rejects.toThrow(/workflow_binding_stale/);
+      expect(submissions.count).toBe(1);
+    });
+
+    it("旧请求兼容：无冻结摘要的 attempt 按行 id 继续执行；id 消失则 typed missing，不 fallback 最新", async () => {
+      const outcome = submit();
+      if (!outcome.ok) throw new Error(JSON.stringify(outcome));
+      const attemptRow = db
+        .select()
+        .from(generationAttempts)
+        .where(eq(generationAttempts.requestId, outcome.requestId))
+        .get()!;
+      // 模拟旧版本产生的 attempt：wireSummary 无 workflowId/workflowHash。
+      const {
+        workflowId: _wf,
+        workflowHash: _wh,
+        ...legacyWire
+      } = attemptRow.wireSummary as Record<string, string>;
+      void _wf;
+      void _wh;
+      db.update(generationAttempts)
+        .set({ wireSummary: legacyWire })
+        .where(eq(generationAttempts.id, attemptRow.id))
+        .run();
+      const center = new TaskCenter(db);
+      const task = makeTask(outcome.requestId, attemptRow.id);
+
+      // 行仍在：旧请求按 id 继续工作（兼容），provider 一次提交。
+      await runCreationGeneration(db, task);
+      expect(submissions.count).toBe(1);
+
+      // 行消失：typed missing，绝不静默 fallback 到其他行。
+      deleteComfyWorkflowFile(db, COMFYUI_LOCAL_WORKFLOW_IDS.image);
+      db.insert(comfyApiFiles)
+        .values({
+          id: "cwf_other_video_flow",
+          name: "Other",
+          kind: "image",
+          json: '{"9":{"class_type":"CLIPTextEncode","inputs":{"text":"x"}}}',
+          status: "ready",
+          createdAt: 99,
+        })
+        .run();
+      resetForRedispatch(outcome.requestId, attemptRow.id);
+      await expect(runCreationGeneration(db, task)).rejects.toThrow(/workflow_binding_missing/);
+      expect(submissions.count).toBe(1);
+    });
   });
 });

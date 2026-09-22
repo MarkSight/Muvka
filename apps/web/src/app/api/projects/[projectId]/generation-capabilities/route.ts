@@ -1,9 +1,10 @@
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
+import { resolveOwnerIdForProject } from "@/lib/server/providerConfigResolution";
+import { visibleProviderDefinitions } from "@/lib/server/providerDefinitions";
 import { PromptTargetKind } from "@markartland/shared";
-import type { ModelDef } from "@markartland/shared";
+import type { ModelDef, ProviderDef } from "@markartland/shared";
 import { NextResponse } from "next/server";
 
 /**
@@ -29,11 +30,15 @@ const TARGET_MODEL_KIND: Record<PromptTargetKind, "image" | "video"> = {
 type ModelKind = "image" | "video";
 type CapabilityModel = Extract<ModelDef, { kind: "image" | "video" }>;
 
-function findDeclaredModel(modelRef: string, kind: ModelKind): CapabilityModel | null {
+function findDeclaredModel(
+  defs: readonly ProviderDef[],
+  modelRef: string,
+  kind: ModelKind,
+): CapabilityModel | null {
   const [providerHint, modelName] = modelRef.includes("::")
     ? modelRef.split("::", 2)
     : [null, modelRef];
-  for (const provider of BUILTIN_PROVIDERS) {
+  for (const provider of defs) {
     if (providerHint && provider.id !== providerHint) continue;
     const model = provider.models.find(
       (candidate) => candidate.kind === kind && candidate.modelName === modelName,
@@ -44,9 +49,12 @@ function findDeclaredModel(modelRef: string, kind: ModelKind): CapabilityModel |
 }
 
 /** D-001 wiring: the generation bar's model dropdown for this target kind. */
-function modelsForKind(kind: ModelKind): { ref: string; name: string }[] {
+function modelsForKind(
+  defs: readonly ProviderDef[],
+  kind: ModelKind,
+): { ref: string; name: string }[] {
   const options: { ref: string; name: string }[] = [];
-  for (const provider of BUILTIN_PROVIDERS) {
+  for (const provider of defs) {
     for (const model of provider.models) {
       if (model.kind !== kind) continue;
       options.push({ ref: `${provider.id}::${model.modelName}`, name: model.name });
@@ -71,13 +79,18 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const targetKind = PromptTargetKind.parse(kind);
   const modelKind = TARGET_MODEL_KIND[targetKind];
 
+  // Definitions are resolved per the project's owner (D-005), so this project's
+  // own model dropdown offers the connections that user actually has.
+  const ownerId = resolveOwnerIdForProject(db, projectId);
+  const definitions = visibleProviderDefinitions(db, ownerId);
+
   const effectiveRef = candidateModelRef ?? defaultModelRefForKind(db, projectId, modelKind);
-  const model = effectiveRef ? findDeclaredModel(effectiveRef, modelKind) : null;
+  const model = effectiveRef ? findDeclaredModel(definitions, effectiveRef, modelKind) : null;
 
   return NextResponse.json({
     supportsNegativePrompt: model?.supportsNegativePrompt === true,
     promptLanguage: model?.promptLanguage ?? "auto",
     referenceStrengthSupported: model?.referenceStrengthSupported === true,
-    videoModels: modelKind === "video" ? modelsForKind("video") : [],
+    videoModels: modelKind === "video" ? modelsForKind(definitions, "video") : [],
   });
 }

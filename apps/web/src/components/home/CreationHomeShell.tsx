@@ -70,7 +70,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { AtSign, PanelLeft, PanelRight, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AssetPicker } from "./AssetPicker";
 import { CreationAssetInspector } from "./CreationAssetInspector";
 import { CreationScopeShelf } from "./CreationScopeShelf";
@@ -703,9 +703,13 @@ export function CreationHomeShell({
       const candidateId = output.mediaVersionId ?? output.id;
       if (!candidateId) return;
       try {
+        // One fresh idempotency key per user action: a retried POST replays
+        // the same request/task instead of executing twice (D-002).
+        const clientRequestId = `derive-${operation}-${crypto.randomUUID()}`;
         const result = await createDerivation({
           sourceCandidateId: candidateId,
           operation,
+          clientRequestId,
         });
         // Refresh the timeline to show the new derived request.
         void queryClient.invalidateQueries({
@@ -903,6 +907,28 @@ export function CreationHomeShell({
   const scrimVisible =
     (tier === "tablet" || tier === "mobile") && (drawers.historyOpen || drawers.assetsOpen);
 
+  // D-014 (UI-06): in scrim (drawer) mode the open panel receives focus, the
+  // background becomes inert (Tab is thereby circled by the browser), and
+  // closing restores focus to the trigger. Desktop persistent panels never
+  // take focus or block the main area.
+  const railDrawerRef = useRef<HTMLElement | null>(null);
+  const inspectorRef = useRef<HTMLElement | null>(null);
+  const lastDrawerTriggerRef = useRef<HTMLElement | null>(null);
+  const prevScrimVisibleRef = useRef(false);
+  useEffect(() => {
+    if (scrimVisible && !prevScrimVisibleRef.current) {
+      lastDrawerTriggerRef.current = document.activeElement as HTMLElement | null;
+      const target =
+        drawers.historyOpen && railMode === "drawer" ? railDrawerRef.current : inspectorRef.current;
+      target?.focus();
+    }
+    if (!scrimVisible && prevScrimVisibleRef.current) {
+      lastDrawerTriggerRef.current?.focus();
+      lastDrawerTriggerRef.current = null;
+    }
+    prevScrimVisibleRef.current = scrimVisible;
+  }, [scrimVisible, drawers.historyOpen, railMode]);
+
   /** D-011 drawer mutual exclusion lives in the model; the shell owns state. */
   function openDrawer(drawer: DrawerId, open: boolean) {
     setDrawers((current) => resolveExclusiveDrawer(current, drawer, open));
@@ -946,7 +972,7 @@ export function CreationHomeShell({
         if (event.key === "Escape") setDrawers({ historyOpen: false, assetsOpen: false });
       }}
     >
-      <header className="creation-topbar">
+      <header className="creation-topbar" inert={scrimVisible || undefined}>
         {hasRailToggle(tier) && (
           <button
             type="button"
@@ -982,6 +1008,7 @@ export function CreationHomeShell({
         ariaLabel={t.creationHomeSessionRail}
         ariaHidden={!railVisible}
         inert={!railVisible}
+        panelRef={railDrawerRef}
         brand={
           <div className="space-y-1">
             <Link href="/" className="block truncate text-sm font-semibold text-white">
@@ -1016,6 +1043,8 @@ export function CreationHomeShell({
             hasMore={threadsQuery.hasNextPage ?? false}
             loadMorePending={threadsQuery.isFetchingNextPage}
             onLoadMore={() => void threadsQuery.fetchNextPage().catch(() => {})}
+            loadError={threadsQuery.isError}
+            onRetryLoad={() => void threadsQuery.refetch()}
           />
         }
         status={<ConnectionStatusLight />}
@@ -1023,7 +1052,7 @@ export function CreationHomeShell({
       />
 
       {/* Grid row 2, column 2 (>=768): hero + composer / timeline. */}
-      <main className="creation-center">
+      <main className="creation-center" inert={scrimVisible || undefined}>
         {operationMessage && (
           <div className="mx-4 mt-3 rounded-md border border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
             {operationMessage}
@@ -1033,6 +1062,8 @@ export function CreationHomeShell({
       </main>
 
       <aside
+        ref={inspectorRef}
+        tabIndex={-1}
         className="creation-inspector"
         aria-label={t.creationHomeAssetInspector}
         aria-hidden={!inspectorVisible}

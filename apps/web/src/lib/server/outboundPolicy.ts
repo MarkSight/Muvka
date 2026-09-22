@@ -97,7 +97,13 @@ export async function fetchWithOutboundPolicy(
     const location = response.headers.get("location");
     if (!location) return response;
     await response.body?.cancel().catch(() => {});
-    current = new URL(location, url).toString();
+    const next = new URL(location, url);
+    // Provider requests carry credentials and prompts. Redirects may only
+    // reuse those values within the same origin.
+    if (options.purpose === "provider" && next.origin !== url.origin) {
+      throw new OutboundPolicyError("url_forbidden");
+    }
+    current = next.toString();
   }
   throw new OutboundPolicyError("redirect_limit");
 }

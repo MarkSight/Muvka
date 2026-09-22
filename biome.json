@@ -13,7 +13,11 @@
       "**/*.app",
       "apps/desktop",
       "tmp",
-      ".tmp"
+      ".tmp",
+      ".markgate/logs",
+      ".markgate/backlogs/**/epic-*.md",
+      ".markgate/backlogs/**/_*.md",
+      ".markgate/backlogs/**/_*.tsv"
     ]
   },
   "formatter": {

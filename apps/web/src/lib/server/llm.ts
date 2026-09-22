@@ -13,7 +13,7 @@ import {
   errorCodeForFinishReason,
 } from "@markartland/agent";
 import { type MarkArtLandDb, materializeForProvider, modelBindings } from "@markartland/db";
-import { BUILTIN_PROVIDERS, resolveTextModel } from "@markartland/providers";
+import { resolveTextModel } from "@markartland/providers";
 import {
   type ProviderConfig,
   type ProviderDef,
@@ -36,6 +36,7 @@ import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
 } from "./providerConfigResolution";
+import { visibleProviderDefinitions } from "./providerDefinitions";
 import {
   type ProviderSkillSourceForUpload,
   anthropicSkillProviderOptions,
@@ -168,7 +169,10 @@ export function resolveTextLlm(
       lastTestAt: null,
       lastTestOk: null,
     })),
-    BUILTIN_PROVIDERS,
+    // Definitions are resolved per owner (D-005): a text model the user
+    // registered themselves is a first-class target here, and another user's
+    // definition is never visible so it can never be picked.
+    visibleProviderDefinitions(db, ownerId),
     modelName,
   );
   if (match) {
@@ -231,7 +235,11 @@ export function defaultTextModelName(db: MarkArtLandDb, projectId: string): stri
     lastTestOk: null,
   }));
   const resolveEnabledRef = (modelRef?: string | null): string | undefined => {
-    const match = resolveTextModelCandidate(configs, BUILTIN_PROVIDERS, modelRef);
+    const match = resolveTextModelCandidate(
+      configs,
+      visibleProviderDefinitions(db, ownerId),
+      modelRef,
+    );
     return match ? encodeModelRef(match.providerId, match.modelName) : undefined;
   };
 

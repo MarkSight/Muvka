@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { ClassifiedConnections } from "./ClassifiedConnections";
 import { AccountSection, CommerceSection } from "./CommerceSection";
 import { ConnectionModels } from "./ConnectionModels";
 import { MemorySection } from "./MemorySection";
@@ -139,12 +140,11 @@ export function SettingsModal({
       />
       <dialog
         ref={dialogRef}
-        open
-        className="panel relative z-10 flex h-[80vh] w-[860px] max-w-[95vw] overflow-hidden"
+        className="panel relative z-10 flex h-[80vh] w-[860px] max-w-[95vw] overflow-hidden max-md:h-[92vh] max-md:w-[98vw] max-md:flex-col"
         aria-label={t.settings}
       >
-        <nav className="w-44 shrink-0 space-y-1 border-r border-edge bg-surface/50 p-3">
-          <div className="mb-2 flex items-center justify-between px-2">
+        <nav className="w-44 shrink-0 space-y-1 border-r border-edge bg-surface/50 p-3 max-md:flex max-md:w-full max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:border-b max-md:border-r-0 max-md:p-2">
+          <div className="mb-2 flex items-center justify-between px-2 max-md:mb-0 max-md:hidden">
             <span className="text-sm font-semibold text-white">{t.settings}</span>
           </div>
           {sections.map(({ id, label, icon: Icon }) => (
@@ -383,42 +383,19 @@ interface ProviderConfig {
 function ConnectionsSection({ isAdmin }: { isAdmin: boolean }) {
   const { locale } = useI18n();
   const [scope, setScope] = useState<"user" | "system">("user");
+  // D-001: the classified view is the connection surface — four category tabs,
+  // per-category cards, search/filter and the add drawer. The unclassified
+  // panel below stays reachable for the official scope's pool limits and
+  // ComfyUI workflow management, which D-004 requires to keep working.
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-base font-semibold text-white">
-          {commerceText(locale, "apiConnections")}
-        </h2>
-        {isAdmin && (
-          <div className="flex items-center gap-1 text-xs">
-            <span className="text-zinc-500">{commerceText(locale, "scopeLabel")}</span>
-            <button
-              type="button"
-              className={`chip ${
-                scope === "user" ? "bg-accent/20 text-white" : "bg-zinc-800 text-zinc-400"
-              }`}
-              onClick={() => setScope("user")}
-            >
-              {commerceText(locale, "scopePersonal")}
-            </button>
-            <button
-              type="button"
-              className={`chip ${
-                scope === "system" ? "bg-accent/20 text-white" : "bg-zinc-800 text-zinc-400"
-              }`}
-              onClick={() => setScope("system")}
-            >
-              {commerceText(locale, "scopeSystem")}
-            </button>
-          </div>
-        )}
-      </div>
-      <p className="text-xs text-zinc-500">{commerceText(locale, "connectionsHint")}</p>
-      <ConnectionsPanel
-        scope={scope}
-        showPoolLimits={scope === "system"}
-        showComfyFiles={scope === "system"}
-      />
+    <div className="space-y-4">
+      <ClassifiedConnections isAdmin={isAdmin} onScopeChange={setScope} />
+      {isAdmin && scope === "system" && (
+        <div className="space-y-3 border-t border-edge pt-4">
+          <p className="text-xs text-zinc-500">{commerceText(locale, "connectionsHint")}</p>
+          <ConnectionsPanel scope="system" showPoolLimits showComfyFiles />
+        </div>
+      )}
     </div>
   );
 }

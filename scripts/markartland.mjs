@@ -6,7 +6,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -308,7 +311,8 @@ export function hasCurrentRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
   if (!hasRuntimeWebBuild({ rootDir })) return false;
 
   const metadataPath = join(rootDir, "apps", "web", ".next", "markartland-build.json");
-  if (!existsSync(metadataPath)) return !existsSync(join(rootDir, ".git"));
+  if (!existsSync(metadataPath))
+    return !existsSync(join(rootDir, ".git")) && !hasWebSourceTree({ rootDir });
 
   let metadata;
   try {
@@ -320,7 +324,7 @@ export function hasCurrentRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
   if (metadata?.version !== 1) return false;
 
   const gitState = currentGitBuildState(rootDir);
-  if (!gitState) return !existsSync(join(rootDir, ".git"));
+  if (!gitState) return hasCurrentBuildWithoutGit({ rootDir, metadata });
 
   return (
     typeof metadata.gitHead === "string" &&
@@ -328,6 +332,96 @@ export function hasCurrentRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
     metadata.workingTree === "clean" &&
     gitState.workingTree === "clean"
   );
+}
+
+/**
+ * `apps/web/src` only exists in a source tree: scripts/package-portable.mjs strips it and
+ * then refuses to ship a runtime that still has it. So its presence — not `.git` — is what
+ * distinguishes "someone can edit this and expect the build to follow" from a shipped
+ * runtime that has no sources to rebuild from.
+ */
+function hasWebSourceTree({ rootDir = ROOT_DIR } = {}) {
+  return existsSync(join(rootDir, "apps", "web", "src"));
+}
+
+// Walking every build input on each launch is cheap (a few thousand files, tens of
+// milliseconds) and needs no curated file list, which would silently rot the moment a
+// workspace package or config file is added. Directories holding generated artifacts,
+// audit output and runtime scratch data are pruned so writing them never looks like a
+// source edit.
+const BUILD_INPUT_IGNORED_DIRS = new Set([
+  ".agents",
+  ".cache",
+  ".codex-bin",
+  ".git",
+  ".markgate",
+  ".next",
+  ".pnpm-store",
+  ".turbo",
+  ".zcode",
+  "audit",
+  "build",
+  "coverage",
+  "dist",
+  "logs",
+  "node_modules",
+  "playwright-report",
+  "temp",
+  "test-results",
+  "tmp",
+]);
+
+/**
+ * Newest modification time among the files a Web build consumes, or null when the tree
+ * holds no build inputs at all. Ignores directory symlinks (Dirent.isDirectory() is false
+ * for them) so a linked workspace cannot spin the walk, and treats unreadable entries as
+ * absent rather than failing the launch.
+ */
+export function newestBuildInputMtimeMs({ rootDir = ROOT_DIR, maxDepth = 16 } = {}) {
+  let newest = null;
+  const visit = (dir, depth) => {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (BUILD_INPUT_IGNORED_DIRS.has(entry.name)) continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        visit(path, depth + 1);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      let mtimeMs;
+      try {
+        mtimeMs = statSync(path).mtimeMs;
+      } catch {
+        continue;
+      }
+      if (newest === null || mtimeMs > newest.mtimeMs) newest = { mtimeMs, path };
+    }
+  };
+  visit(rootDir, 0);
+  return newest;
+}
+
+/**
+ * Freshness in a source tree that carries no Git identity to compare against — an
+ * unpacked copy, or this repository's own workspaces, which ship without `.git`. Falling
+ * back to "no .git means trust the build" served shipped runtimes but silently kept
+ * serving a stale bundle after every source edit, so compare timestamps instead: a source
+ * tree is current only when no build input is newer than the recorded build time. A
+ * missing timestamp cannot prove freshness, so it rebuilds.
+ */
+function hasCurrentBuildWithoutGit({ rootDir, metadata }) {
+  if (!hasWebSourceTree({ rootDir })) return true;
+  const builtAtMs = Date.parse(metadata?.builtAt ?? "");
+  if (!Number.isFinite(builtAtMs)) return false;
+  const newest = newestBuildInputMtimeMs({ rootDir });
+  return newest === null ? false : newest.mtimeMs <= builtAtMs;
 }
 
 function currentGitBuildState(rootDir) {

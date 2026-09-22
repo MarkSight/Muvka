@@ -1,5 +1,16 @@
 import { join } from "node:path";
-import { createDb, modelBindings, providerConfigs, runMigrations, users } from "@markartland/db";
+import {
+  createDb,
+  modelBindings,
+  personalProviderDefinitions,
+  providerConfigs,
+  runMigrations,
+  users,
+} from "@markartland/db";
+import {
+  PersonalProviderDefinitionInputSchema,
+  buildPersonalProviderDefinition,
+} from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { defaultModelRefForKind } from "./defaultModels";
@@ -209,6 +220,72 @@ describe("personal default model resolution (D-004)", () => {
     clearPersonalModelDefault(db, "usr_a", "image");
     const fallback = resolveJobProvider(db, "prj_a", "image", null);
     expect(fallback?.config.id).toBe("pcf_sys_image"); // only enabled image provider anyway
+  });
+
+  it("accepts a manually registered model under the kind its definition declares", () => {
+    const db = makeDb();
+    const definition = buildPersonalProviderDefinition(
+      PersonalProviderDefinitionInputSchema.parse({
+        name: "Alice text service",
+        capabilities: ["text"],
+        transport: "openai_compatible",
+        models: [{ kind: "text", modelName: "manual-model", name: "Manual" }],
+      }),
+      "personal_a",
+    );
+    db.insert(personalProviderDefinitions)
+      .values({
+        id: "personal_a",
+        userId: "usr_a",
+        definition,
+        capabilities: ["text"],
+        revision: 1,
+        requestId: "req-a",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(providerConfigs)
+      .values({
+        id: "pcf_a_personal",
+        providerId: "personal_a",
+        userId: "usr_a",
+        enabled: true,
+        inputValues: { apiKey: "a-key", baseUrl: "https://a.example.test/v1" },
+        // `enabledModels` keeps its legacy bare-name semantics: no kind column.
+        enabledModels: ["manual-model"],
+      })
+      .run();
+
+    expect(() =>
+      setPersonalModelDefault(db, "usr_a", {
+        kind: "text",
+        providerId: "personal_a",
+        modelName: "manual-model",
+        scope: "user",
+      }),
+    ).not.toThrow();
+    expect(ownerDefaultModelSource(db, "usr_a", "text")?.ref).toBe("personal_a::manual-model");
+
+    // The bare name is only legal for the kind the definition declares it under.
+    expect(() =>
+      setPersonalModelDefault(db, "usr_a", {
+        kind: "tts",
+        providerId: "personal_a",
+        modelName: "manual-model",
+        scope: "user",
+      }),
+    ).toThrow(/model_not_available/);
+
+    // Another user cannot resolve this definition at all.
+    expect(() =>
+      setPersonalModelDefault(db, "usr_b", {
+        kind: "text",
+        providerId: "personal_a",
+        modelName: "manual-model",
+        scope: "user",
+      }),
+    ).toThrow(/unknown_provider/);
   });
 });
 

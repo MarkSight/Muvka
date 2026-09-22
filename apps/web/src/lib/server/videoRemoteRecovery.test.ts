@@ -13,6 +13,23 @@ import {
 } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const probeMocks = vi.hoisted(() => ({
+  execFile: vi.fn(async () => ({ stdout: "0\n", stderr: "" })),
+  execSync: vi.fn(() => "0\n"),
+}));
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  const { promisify } = await import("node:util");
+  const execFile = Object.assign(vi.fn(), { [promisify.custom]: probeMocks.execFile });
+  return {
+    ...actual,
+    default: { ...actual, execSync: probeMocks.execSync, execFile },
+    execSync: probeMocks.execSync,
+    execFile,
+  };
+});
 import {
   markVideoRemoteSubmitted,
   markVideoRemoteUnknownReceipt,
@@ -111,17 +128,103 @@ function seedRecoverableCandidate(
 
 describe("video remote recovery", () => {
   beforeEach(() => {
-    storageRoot = mkdtempSync(join(tmpdir(), "mal-video-recovery-"));
+    probeMocks.execFile.mockReset().mockResolvedValue({ stdout: "0\n", stderr: "" });
+    probeMocks.execSync.mockClear();
+    storageRoot = mkdtempSync(join(tmpdir(), "mal-video-recovery-&-"));
     originalDataDir = process.env.MARKARTLAND_DATA_DIR;
     process.env.MARKARTLAND_DATA_DIR = storageRoot;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
     else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
     rmSync(storageRoot, { recursive: true, force: true });
   });
+
+  it.each([
+    'x" & echo AUDIT_MARKER & rem "',
+    "storage/videos/existing.mp4",
+    "file:///tmp/out.mp4",
+    "data:video/mp4;base64,AAAA",
+  ])("拒绝供应商返回的非远程视频地址：%s", async (url) => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db);
+    const fetchMock = vi.fn(async () => Response.json({ status: "succeeded", url }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    expect(result.blocked).toBe(1);
+    expect(result.recovered).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(probeMocks.execFile).not.toHaveBeenCalled();
+    expect(probeMocks.execSync).not.toHaveBeenCalled();
+    const candidate = db
+      .select()
+      .from(videoCandidates)
+      .where(eq(videoCandidates.id, "cnd_recover"))
+      .get();
+    expect(candidate?.filePath).toBeNull();
+    expect(candidate?.recoveryState).toBe("blocked");
+  });
+
+  it.each(["0\n", "", null])(
+    "原生音画恢复以参数数组检查实际文件路径，音轨输出 %j",
+    async (stdout) => {
+      const db = makeDb();
+      const timestamp = now();
+      seedProject(db, timestamp);
+      seedTrack(db);
+      seedRecoverableCandidate(db, { remoteProviderId: "seedance-volcengine" });
+      db.update(providerConfigs).set({ providerId: "seedance-volcengine" }).run();
+      if (stdout === null) probeMocks.execFile.mockRejectedValue(new Error("ffprobe unavailable"));
+      else probeMocks.execFile.mockResolvedValue({ stdout, stderr: "" });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string | URL | Request) => {
+          if (String(input).includes("/contents/generations/tasks/remote_1")) {
+            return Response.json({
+              status: "succeeded",
+              content: { video_url: " https://cdn.test/out.mp4 ", generate_audio: true },
+            });
+          }
+          if (String(input) === "https://cdn.test/out.mp4") {
+            return new Response(Buffer.from("mp4"), { headers: { "content-type": "video/mp4" } });
+          }
+          throw new Error(`unexpected fetch: ${String(input)}`);
+        }),
+      );
+      const result = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+      expect(result.recovered).toBe(1);
+      expect(probeMocks.execSync).not.toHaveBeenCalled();
+      const candidate = db
+        .select()
+        .from(videoCandidates)
+        .where(eq(videoCandidates.id, "cnd_recover"))
+        .get();
+      expect(probeMocks.execFile).toHaveBeenCalledWith(
+        "ffprobe",
+        [
+          "-v",
+          "error",
+          "-select_streams",
+          "a:0",
+          "-show_entries",
+          "stream=index",
+          "-of",
+          "csv=p=0",
+          join(storageRoot, candidate?.filePath ?? ""),
+        ],
+        expect.objectContaining({ timeout: 10_000, encoding: "utf-8" }),
+      );
+      expect(candidate?.errorReason?.includes("audio track is missing") ?? false).toBe(
+        stdout === "",
+      );
+    },
+  );
 
   it("regression: recovers a timed-out remote video and auto-selects when no newer candidate exists (2026-06-22)", async () => {
     const db = makeDb();

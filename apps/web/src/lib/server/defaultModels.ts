@@ -13,6 +13,7 @@ import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
 } from "./providerConfigResolution";
+import { visibleProviderDefinitions } from "./providerDefinitions";
 
 interface DefaultBinding {
   kind: string;
@@ -68,6 +69,8 @@ export function repairInvalidDefaultModelBindings(db: MarkArtLandDb): void {
   // The global default binding must stay valid against the SYSTEM tier only:
   // it's every user's fallback, so its validity can't depend on any one
   // user's personal connections (ownerId=null forces system-tier scoping).
+  // For the same reason only BUILT-IN definitions are valid targets here — a
+  // global binding can never point at one user's personal definition.
   const configs = enabledProviderConfigsForOwner(db, null).map((entry) => ({
     ...entry.config,
     lastTestAt: null,
@@ -146,11 +149,15 @@ export function defaultModelRefForOwner(
     lastTestOk: null,
   }));
 
+  // Definitions are resolved PER USER (D-005): the owner's own registered
+  // connections are first-class targets for the "first enabled provider" step,
+  // while the global binding above still has to name a built-in provider (it
+  // is a shared row and may not point at one user's definition).
   return resolveDefaultModelRef({
     kind,
     bindings,
     configs,
-    defs: BUILTIN_PROVIDERS,
+    defs: visibleProviderDefinitions(db, ownerId),
   });
 }
 

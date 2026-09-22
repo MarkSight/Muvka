@@ -20,12 +20,17 @@ export const MODEL_DISCOVERY_CACHE_TTL_MS = 15 * 60 * 1000;
  * user id) and the config row id plus a fingerprint of baseURL + key material,
  * so two users on the same provider never read each other's listings and a
  * credential update naturally lands on a cold key (D-004).
+ *
+ * `definitionToken` additionally binds the DECLARATION (D-007): editing a
+ * definition's models or transport must not keep serving the old listing. It
+ * is an internal revision/counter — never key material.
  */
 export function modelDiscoveryCacheKey(
   def: ProviderDef,
   config: ProviderConfig | null | undefined,
   kind: ModelKind,
   scope: string,
+  definitionToken?: string,
 ): string {
   const baseUrl = config?.inputValues.baseUrl || def.endpoints.baseUrl;
   const apiKey = config?.inputValues.apiKey ?? "";
@@ -38,6 +43,9 @@ export function modelDiscoveryCacheKey(
         authHeader: def.endpoints.authHeader,
         authPrefix: def.endpoints.authPrefix,
         apiKey,
+        // Absent for built-ins with no recorded revision — treated as a stable
+        // constant so existing cache entries are not orphaned needlessly.
+        definition: definitionToken ?? "static",
       }),
     )
     .digest("hex");

@@ -72,7 +72,15 @@ describe("canonical generated prose consumers", () => {
     expect(markdownView).toContain('className="compact-table result-structured');
     expect(markdownEditor).toContain("className={`panel result-surface p-4");
     expect(agentConversation).toContain('className="result-surface rounded-lg px-3 py-2 text-sm"');
-    expect(agentConversation).toContain("<MarkdownView");
+    // Adjudicated 2026-09-21 (ST-05/D-016): 断言过期——最终 Agent 回答已改经
+    // MarkdownView 渲染（markdown-view result-content 提供语义排版与
+    // leading-relaxed），原始 whitespace-pre-wrap 包装层不再用于最终答案。
+    // 行为等价性由 MarkdownView 自身的 result-content 类保证。
+    const answerBlock = agentConversation.slice(
+      agentConversation.indexOf('className="result-surface rounded-lg px-3 py-2 text-sm"'),
+      agentConversation.indexOf("</TranscriptPinButton"),
+    );
+    expect(answerBlock).toContain("<MarkdownView");
   });
 
   it("leaves user messages and transient execution disclosures neutral", () => {
@@ -98,7 +106,12 @@ describe("Novel generated results", () => {
     expect(novelPage).toContain('queryKey: ["chapter", projectId, chapterId]');
     expect(novelPage).toContain("staleTime: 5 * 60_000");
     expect(novelPage).toContain("<LoadingPanel label={t.loading}");
-    expect(novelPage).toContain('className="panel p-6 text-center');
+    // The novel-less surface is now the shared neutral EmptyState (D-009
+    // neutral empty states) instead of a bare panel div; the point of this
+    // assertion is that an empty surface stays neutral, not that it uses one
+    // specific class string.
+    expect(novelPage).toContain('variant: "import"');
+    expect(novelPage).toContain("<EmptyState");
   });
 });
 

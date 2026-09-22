@@ -1,3 +1,4 @@
+import { expectInvalidInputDto } from "@/lib/server/invalidInputDto";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -64,6 +65,31 @@ db.insert(providerConfigs)
       inputValues: { baseUrl: "http://127.0.0.1:8188" },
     },
   ])
+  .run();
+
+// D-004: submissions freeze their comfy workflow binding — the pinned rows
+// must exist for the profiles to resolve (like a registered deployment).
+const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
+db.insert((await import("@markartland/db")).comfyApiFiles)
+  .values(
+    (
+      [
+        ["image", COMFYUI_LOCAL_WORKFLOW_IDS.image],
+        ["video", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v],
+        ["video", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigARef2va],
+      ] as const
+    ).map(([kind, id], index) => ({
+      id,
+      name: `flow-${index}`,
+      kind,
+      json: JSON.stringify({
+        "1": { class_type: "CLIPTextEncode", inputs: { text: "prompt" } },
+        "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } },
+      }),
+      status: "ready",
+      createdAt: index + 1,
+    })),
+  )
   .run();
 
 const GENERATIONS_URL = "http://localhost/api/generations";
@@ -308,7 +334,7 @@ describe("POST /api/generations", () => {
     ]) {
       const response = await post(forged);
       expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: "invalid_input" });
+      expectInvalidInputDto(await response.json(), ["Unrecognized key"]);
     }
     expect(taskRows()).toHaveLength(0);
     expect(requestRows()).toHaveLength(0);

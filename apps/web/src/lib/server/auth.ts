@@ -4,6 +4,8 @@ import { newId, now } from "@markartland/shared";
 import { and, eq, gt, lt, or } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { z } from "zod";
+import { normalizedAccountName } from "./accountName";
+export { normalizedAccountName } from "./accountName";
 import { serverContext } from "./context";
 import { isLocalEdition } from "./deployment";
 
@@ -52,9 +54,6 @@ export const registrationBody = z
     password: z.string().min(8).max(1024),
   })
   .strict();
-export function normalizedAccountName(name: string): string {
-  return name.normalize("NFKC").trim().toLowerCase();
-}
 function matchingAccounts(name: string) {
   const key = normalizedAccountName(name);
   return serverContext()

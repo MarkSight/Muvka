@@ -5,9 +5,10 @@
  * T-E06-F07-037).
  *
  * One candidate output of a generation request:
- *   - ready with a stored version: an inline image, audio or video preview.
- *     Video is muted and never autoplays; images lazy-load.
- *   - otherwise: a placeholder frame with kind and technical metadata.
+ *   - ready: a placeholder media frame — mediaKind icon + technical metadata
+ *     plus the note that real media serving is wired by the project asset
+ *     viewer owner. There is deliberately NO <video>/<img> element, so a list
+ *     of results can never autoplay video (D-011).
  *   - failed/quarantined: the error reason is rendered instead (D-013 可解释).
  *   - lateResult / native-audio badges per D-025.
  *
@@ -82,6 +83,15 @@ function KindIcon({ mediaKind }: { mediaKind: string }) {
   return <ImageIcon size={18} aria-hidden="true" />;
 }
 
+/**
+ * Audio playback for a generated candidate. 生成候选没有可用字幕源（音乐/音效
+ * 本身不含对白），a11y 字幕规则在此显式豁免；播放始终由用户主动触发。
+ */
+function CandidateAudio({ src }: { src: string }) {
+  // biome-ignore lint/a11y/useMediaCaption: 生成候选无字幕源，用户主动播放。
+  return <audio src={src} preload="metadata" controls className="creation-candidate-media" />;
+}
+
 function ActionIcon({ kind }: { kind: TimelineActionKind }) {
   switch (kind) {
     case "download":
@@ -105,17 +115,21 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
   const ready = output.state === "ready";
   const failed =
     output.state === "failed" || output.state === "quarantined" || output.state === "deleted";
+  const mediaKind = output.mediaKind ?? request.modality;
+  const hasMedia =
+    ready && typeof output.mediaVersionId === "string" && output.mediaVersionId !== "";
+  // The authorized media entry (owner-checked GET /api/media-versions/[id]) —
+  // the same serving owner the asset viewer uses, never a raw storage path.
+  const mediaUrl =
+    hasMedia && output.mediaVersionId
+      ? `/api/media-versions/${encodeURIComponent(output.mediaVersionId)}`
+      : null;
   const extent = formatMediaExtent({
-    mediaKind: output.mediaKind ?? request.modality,
+    mediaKind,
     durationMs: output.durationMs,
     width: output.width,
     height: output.height,
   });
-  const mediaKind = output.mediaKind ?? request.modality;
-  const hasMedia = ready && Boolean(output.mediaVersionId);
-  const mediaSrc = output.mediaVersionId
-    ? `/api/media-versions/${encodeURIComponent(output.mediaVersionId)}`
-    : null;
 
   const actionsByKind = useMemo(
     () => new Map(output.actions.map((a) => [a.kind, a])),
@@ -127,7 +141,6 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
       className="creation-candidate-card"
       data-candidate-state={output.state}
       data-candidate-id={output.id}
-      data-candidate-has-media={hasMedia}
     >
       <span className="creation-candidate-state">
         {translateTimelineKey(t, timelineCandidateStateKey(output.state))}
@@ -143,37 +156,64 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
         )}
       </span>
 
-      <span className="creation-candidate-frame" data-candidate-frame="true">
-        {hasMedia && mediaKind === "video" && (
-          <video src={mediaSrc ?? undefined} preload="metadata" muted playsInline controls />
+      {/* D-011/D-009: ready candidates with a stored version render the real
+          media through the authorized entry (video/audio are muted + metadata
+          preload + playsInline so a result list can never autoplay); anything
+          else keeps the explainable placeholder frame. */}
+      <span
+        className="creation-candidate-frame"
+        data-candidate-frame="true"
+        data-candidate-has-media={hasMedia ? "true" : "false"}
+      >
+        {hasMedia && mediaUrl && mediaKind === "image" && (
+          <img
+            src={mediaUrl}
+            alt={output.id}
+            loading="lazy"
+            decoding="async"
+            className="creation-candidate-media"
+          />
         )}
-        {hasMedia && mediaKind === "image" && (
-          <img src={mediaSrc ?? undefined} loading="lazy" alt="" />
+        {hasMedia && mediaUrl && mediaKind === "video" && (
+          <video
+            src={mediaUrl}
+            preload="metadata"
+            muted
+            playsInline
+            controls
+            className="creation-candidate-media"
+          />
         )}
-        {hasMedia && mediaKind === "audio" && (
-          // biome-ignore lint/a11y/useMediaCaption: generated audio versions do not have a caption track.
-          <audio src={mediaSrc ?? undefined} preload="metadata" controls />
-        )}
-        {!hasMedia && <KindIcon mediaKind={mediaKind} />}
+        {hasMedia && mediaUrl && mediaKind === "audio" && <CandidateAudio src={mediaUrl} />}
         {!hasMedia && (
+          <>
+            <KindIcon mediaKind={mediaKind} />
+            <span className="break-words text-xs">
+              {mediaKind}
+              {extent ? ` · ${extent}` : ""}
+              {` · #${output.ordinal + 1}`}
+            </span>
+            {ready && (
+              <span className="creation-timeline-note break-words" data-media-pending-note="true">
+                {t.creationTimelineMediaPendingNote}
+              </span>
+            )}
+            {failed && output.errorReason && (
+              <span
+                className="creation-candidate-error break-words text-red-300"
+                data-candidate-error="true"
+                role="alert"
+              >
+                {output.errorReason}
+              </span>
+            )}
+          </>
+        )}
+        {hasMedia && (
           <span className="break-words text-xs">
             {mediaKind}
             {extent ? ` · ${extent}` : ""}
             {` · #${output.ordinal + 1}`}
-          </span>
-        )}
-        {ready && !hasMedia && (
-          <span className="creation-timeline-note break-words" data-media-pending-note="true">
-            {t.creationTimelineMediaPendingNote}
-          </span>
-        )}
-        {failed && output.errorReason && (
-          <span
-            className="creation-candidate-error break-words text-red-300"
-            data-candidate-error="true"
-            role="alert"
-          >
-            {output.errorReason}
           </span>
         )}
       </span>

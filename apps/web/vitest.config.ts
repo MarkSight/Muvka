@@ -70,6 +70,12 @@ export default defineConfig({
     // timeout while many jsdom workers flush results at once.
     maxWorkers: 4,
     environment: "jsdom",
+    // Server-side suites (real SQLite, workers, dataObjects, API routes) never
+    // touch the DOM and keep running under plain Node by default; component
+    // tests keep jsdom. This replaces per-file environment workarounds.
+    environmentMatchGlobs: ["src/lib/server/**", "src/app/api/**"].map(
+      (glob) => [glob, "node"] as const,
+    ),
     setupFiles: ["./vitest.setup.ts"],
     // Real-browser tests are owned by Playwright; importing them into Vitest
     // would execute the wrong runner and turn browser coverage into a false red.

@@ -545,6 +545,17 @@ export function handleProductionTaskChange(
           ? "failed"
           : null;
   if (!next || operation.state === next) return domainSuccess({ handled: true });
+  // D-003: a production task may only report success over an ALREADY persisted
+  // operation completion (the worker commits typed outputs through
+  // completeProductionOperation before returning). A success event without
+  // that authoritative fact is never converted into a fabricated completion
+  // from task payload data — it is surfaced as an error for recovery.
+  if (next === "succeeded" && operation.state !== "succeeded") {
+    return domainFailure(
+      "operation_failed",
+      "task succeeded without a persisted operation completion (worker must commit outputs first)",
+    );
+  }
   const outputRefs = Array.isArray(event.task.payload?.outputRefs)
     ? event.task.payload.outputRefs.filter((value): value is string => typeof value === "string")
     : undefined;

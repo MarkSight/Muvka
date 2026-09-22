@@ -4,7 +4,8 @@ import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind, defaultModelRefForOwner } from "@/lib/server/defaultModels";
 import { cachedConnectionSnapshot } from "@/lib/server/healthCache";
 import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
-import { BUILTIN_PROVIDERS, type ConnectionStatus } from "@markartland/providers";
+import { visibleProviderDefinitions } from "@/lib/server/providerDefinitions";
+import type { ConnectionStatus } from "@markartland/providers";
 import type { ModelKind } from "@markartland/shared";
 import { NextResponse } from "next/server";
 
@@ -20,6 +21,10 @@ export async function GET(req: Request) {
 
   const { db } = serverContext();
   const configs = enabledProviderConfigsForOwner(db, userId).map((entry) => entry.config);
+  // The indicator must reflect the connection the call will actually use, so
+  // definitions are resolved for this user (D-005) — a personal video
+  // connection shows its own status instead of the official one's.
+  const definitions = visibleProviderDefinitions(db, userId);
 
   const projectId = new URL(req.url).searchParams.get("projectId");
   const kinds: ModelKind[] = ["text", "image", "video", "tts"];
@@ -36,7 +41,7 @@ export async function GET(req: Request) {
       kind as ConnectionModelKind,
       modelRef,
       configs.map((config) => ({ ...config, lastTestAt: null, lastTestOk: null })),
-      BUILTIN_PROVIDERS,
+      definitions,
     );
     result[kind] = provider
       ? cachedConnectionSnapshot(provider.def, {

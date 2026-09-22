@@ -33,6 +33,11 @@ import {
   resolveTextModelCandidate,
 } from "@/lib/server/llm";
 import { buildProjectAgentTurnContext } from "@/lib/server/promptInjectionPolicy";
+import {
+  enabledProviderConfigsForOwner,
+  resolveOwnerIdForProject,
+} from "@/lib/server/providerConfigResolution";
+import { visibleProviderDefinitions } from "@/lib/server/providerDefinitions";
 import { resolveProviderFileReference } from "@/lib/server/providerReferences";
 import {
   API_MUTATION_MAX_BYTES,
@@ -48,9 +53,8 @@ import {
   type WorkflowSurface,
   normalizeSdkErrorCode,
 } from "@markartland/agent";
-import { dataPath, providerConfigs, toDataRef } from "@markartland/db";
+import { dataPath, toDataRef } from "@markartland/db";
 import type { MarkArtLandDb } from "@markartland/db";
-import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { MAX_AGENT_ATTACHMENTS, MAX_AGENT_ATTACHMENT_BYTES } from "@markartland/shared";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { eq } from "drizzle-orm";
@@ -691,7 +695,11 @@ async function buildAgentMessage(
   const sections: string[] = [];
   const transcriptAttachments: z.infer<typeof Attachment>[] = [];
   const agentFiles: AgentMessageFile[] = [];
-  const model = resolveProviderReferenceModel(db, modelRef);
+  const model = resolveProviderReferenceModel(
+    db,
+    resolveOwnerIdForProject(db, projectId),
+    modelRef,
+  );
 
   const referenced = resolveAgentMentionReferences(db, projectId, content);
   if (referenced.text) sections.push(referenced.text);
@@ -745,18 +753,19 @@ async function buildAgentMessage(
   return { text: sections.join("\n\n"), transcriptAttachments, agentFiles };
 }
 
-function resolveProviderReferenceModel(db: MarkArtLandDb, modelRef: string | undefined) {
-  const configs = db
-    .select()
-    .from(providerConfigs)
-    .where(eq(providerConfigs.enabled, true))
-    .all()
-    .map((config) => ({
-      ...hydrateProviderConfig(config),
-      lastTestAt: null,
-      lastTestOk: null,
-    }));
-  return resolveTextModelCandidate(configs, BUILTIN_PROVIDERS, modelRef);
+function resolveProviderReferenceModel(
+  db: MarkArtLandDb,
+  ownerId: string | null,
+  modelRef: string | undefined,
+) {
+  const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) => ({
+    ...hydrateProviderConfig(entry.config),
+    lastTestAt: null,
+    lastTestOk: null,
+  }));
+  // Per-owner definitions (D-005): attachment uploads must resolve the same
+  // provider/model the turn will actually run on, including a personal one.
+  return resolveTextModelCandidate(configs, visibleProviderDefinitions(db, ownerId), modelRef);
 }
 
 async function resolveAgentAttachmentFile(

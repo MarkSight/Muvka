@@ -1159,6 +1159,9 @@ export interface ComfyInjectValues {
   width?: number;
   height?: number;
   seed?: number;
+  /** D-005 frame-rate policy: "24fps" forces 24 fps in the frame math and any
+   * workflow fps widget; "provider_native" keeps the workflow's own value. */
+  frameRatePolicy?: "provider_native" | "24fps";
 }
 
 function isMissingWorkflowInput(value: unknown): boolean {
@@ -1330,19 +1333,33 @@ export function applyWorkflowInputs(
 
   // Duration → seconds node verbatim; AND (separately) → a frame-length node as
   // a 4n+1 frame count using the workflow's own fps. A graph may expose either,
-  // both, or neither.
+  // both, or neither. D-005: the "24fps" policy forces 24 fps in the frame
+  // math; "provider_native" keeps the workflow's declared value untouched.
+  const effectiveFps = values.frameRatePolicy === "24fps" ? 24 : (mapping.fps ?? DEFAULT_FPS);
   if (values.durationSec !== undefined) {
     if (mapping.durationPath) setByPath(clone, mapping.durationPath, values.durationSec);
     if (mapping.frameLengthPath) {
       setByPath(
         clone,
         mapping.frameLengthPath,
-        framesForGrid(values.durationSec, mapping.fps ?? DEFAULT_FPS, mapping.frameGrid),
+        framesForGrid(values.durationSec, effectiveFps, mapping.frameGrid),
       );
     }
   }
   if (values.seed !== undefined) {
     for (const path of mapping.seedPaths) setByPath(clone, path, values.seed);
+  }
+  // D-005: "24fps" also pins any workflow fps widget so the rendered clip's
+  // declared rate matches the frame math; provider_native leaves it alone.
+  if (values.frameRatePolicy === "24fps") {
+    for (const node of Object.values(clone)) {
+      if (
+        node.class_type === "CreateVideo" &&
+        (isMissingWorkflowInput(node.inputs.fps) || typeof node.inputs.fps === "number")
+      ) {
+        node.inputs.fps = 24;
+      }
+    }
   }
   // Pruning last keeps the sampler (and its seed) but removes the now-orphaned
   // reference groups — the same minimal graph the reference vendor builds.

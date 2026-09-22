@@ -95,6 +95,14 @@ export type WorkflowTodoItem = z.infer<typeof WorkflowTodoItemSchema>;
 
 export const WorkflowTodoResultSchema = z.object({
   kinds: z.array(WorkflowTodoItemSchema).length(WORKFLOW_TODO_KINDS.length),
+  /**
+   * D-007 onboarding stage: an EMPTY project is "not_started" — the UI must
+   * offer a create/import entry instead of a celebratory "all caught up".
+   * "no_pending" means content exists with nothing actionable visible (some
+   * work suppressed, e.g. fast-track); "completed" is a genuinely finished
+   * pipeline. Defaults to "in_progress" for old persisted readers.
+   */
+  stage: z.enum(["not_started", "in_progress", "no_pending", "completed"]).default("in_progress"),
 });
 export type WorkflowTodoResult = z.infer<typeof WorkflowTodoResultSchema>;
 

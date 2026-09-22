@@ -1,4 +1,6 @@
+import { execFile as execFileCallback } from "node:child_process";
 import { createHash } from "node:crypto";
+import { promisify } from "node:util";
 /**
  * VRR — video remote recovery (D-010, T-E01-F01-014).
  *
@@ -24,11 +26,11 @@ import {
   and,
   comfyApiFiles,
   eq,
+  materializeForProvider,
   videoCandidates,
   videoTracks,
 } from "@markartland/db";
 import {
-  BUILTIN_PROVIDERS,
   createAsyncJobTransport,
   isVendorVideoTransport,
   pollVendorVideoJob,
@@ -44,6 +46,7 @@ import {
   resolveOwnerIdForProject,
   resolveProviderConfigForOwner,
 } from "./providerConfigResolution";
+import { findVisibleProviderDefinition } from "./providerDefinitions";
 import { hydrateProviderConfig } from "./secrets";
 import { storeRemoteAsset } from "./storage";
 
@@ -52,6 +55,7 @@ type Track = typeof videoTracks.$inferSelect;
 
 const RECOVERABLE_STATES = ["remote_pending", "abandoned_pending", "generating"];
 const RECOVERY_INTERVAL_MS = 30_000;
+const execFile = promisify(execFileCallback);
 
 /**
  * Provider families that support native audio+video combined generation.
@@ -505,11 +509,35 @@ async function recoverOneVideoCandidate(
     return "blocked";
   }
 
+  // A provider result must be a downloadable URL, never a local storage ref
+  // or a command-like string accepted by the storage helper's local fast path.
+  let remoteResultUrl: string;
+  try {
+    const resultUrl = new URL(polled.resultUrl);
+    if (
+      !["http:", "https:"].includes(resultUrl.protocol) ||
+      resultUrl.username ||
+      resultUrl.password
+    ) {
+      throw new Error("invalid_remote_video_url");
+    }
+    remoteResultUrl = resultUrl.toString();
+  } catch {
+    blockCandidate(
+      db,
+      candidate.projectId,
+      candidate.id,
+      "Remote video returned an invalid URL.",
+      timestamp,
+    );
+    return "blocked";
+  }
+
   // Store the remote asset and validate audio track for native
   // audio+video providers (H3, Seedance, etc.)
   const { filePath, audioValidated, audioMissing } = await storeRemoteAssetWithAudioValidation(
     db,
-    polled.resultUrl,
+    remoteResultUrl,
     polled.hasNativeAudio,
     candidate.id,
     candidate.projectId,
@@ -609,7 +637,12 @@ async function pollRemoteCandidate(
   /** Whether the result is expected to contain an audio track (H3/Seedance). */
   hasNativeAudio?: boolean;
 }> {
-  const def = BUILTIN_PROVIDERS.find((provider) => provider.id === providerId);
+  // Recovery re-reads the definition for the TASK'S owner after a restart
+  // (D-010): a personal connection whose video job is still running remotely
+  // must resume with its own base URL, key and protocol, and a definition the
+  // owner can no longer see fails closed instead of polling someone else's
+  // endpoint.
+  const def = findVisibleProviderDefinition(db, ownerId, providerId);
   const resolved = resolveProviderConfigForOwner(db, providerId, ownerId);
   if (!def || !resolved) {
     return { state: "failed", error: "Provider is not enabled for remote recovery." };
@@ -717,12 +750,22 @@ async function validateAudioTrack(
   timestamp: number,
 ): Promise<{ audioValidated: boolean; audioMissing: boolean }> {
   try {
-    const { execSync } = await import("node:child_process");
-    const result = execSync(
-      `ffprobe -v error -select_streams a:0 -show_entries stream=index -of csv=p=0 "${filePath}"`,
-      { timeout: 10_000, encoding: "utf-8" },
+    const result = await execFile(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=index",
+        "-of",
+        "csv=p=0",
+        materializeForProvider(filePath),
+      ],
+      { timeout: 10_000, encoding: "utf-8", windowsHide: true },
     );
-    const hasAudio = result.trim().length > 0;
+    const hasAudio = result.stdout.trim().length > 0;
     return {
       audioValidated: hasAudio,
       audioMissing: !hasAudio,

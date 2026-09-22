@@ -12,11 +12,13 @@ export default function ProductionLoading() {
         <div className="input h-9 min-w-56 max-w-96 flex-1 opacity-60" />
       </div>
       <div className="flex items-center gap-1 border-b border-edge">
-        {["overview", "assets", "storyboards", "tracks"].map((tab, index) => (
-          <span key={tab} className={`tab ${index === 0 ? "tab-active" : ""}`}>
-            <span className="inline-block h-4 w-20 animate-pulse rounded bg-zinc-700" />
-          </span>
-        ))}
+        {["asset_list", "storyboard_table", "video_tracks", "shooting_plan"].map(
+          (tabKind, index) => (
+            <span key={tabKind} className={`tab ${index === 0 ? "tab-active" : ""}`}>
+              <span className="inline-block h-4 w-20 animate-pulse rounded bg-zinc-700" />
+            </span>
+          ),
+        )}
       </div>
       <LoadingPanel label="" />
     </div>

@@ -225,7 +225,29 @@ export function computeWorkflowTodo(
         : [],
     ),
   ];
-  return { kinds };
+
+  // D-007: an explicit onboarding stage — an empty project is "not started",
+  // never "all caught up". Items suppressed by the track mode are not
+  // actionable: a project whose only remaining work is suppressed is
+  // "no_pending", not "completed".
+  const hasContent =
+    projectChapters.length > 0 ||
+    episodes.length > 0 ||
+    storyboardRows.length > 0 ||
+    tracks.length > 0;
+  const visiblePendingCount = kinds.reduce(
+    (sum, item) => sum + (item.count - item.suppressedCount),
+    0,
+  );
+  const suppressedCount = kinds.reduce((sum, item) => sum + item.suppressedCount, 0);
+  const stage: WorkflowTodoResult["stage"] = !hasContent
+    ? "not_started"
+    : visiblePendingCount > 0
+      ? "in_progress"
+      : suppressedCount > 0
+        ? "no_pending"
+        : "completed";
+  return { kinds, stage };
 }
 
 function searchItem(

@@ -8,7 +8,7 @@ import { isStreaming, useGenerationStream } from "@/lib/client/generationStream"
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 /** Project-level planning docs the agent streams live, keyed by `${kind}:${projectId}`. */
 const STREAMED_WORKSPACE_KINDS = new Set(["skeleton", "strategy"]);
@@ -46,6 +46,14 @@ export function WorkspaceTabs({
   const activeTab = tabs.find((tab) => tab.kind === active) ?? tabs[0];
   const isWorkspaceTab = !activeTab?.children;
 
+  // D-008: unsaved drafts survive tab switches. Keyed `${projectId}:${kind}`
+  // so drafts never cross projects; a successful save clears the entry, a
+  // failed save keeps it (the editor stays in edit mode with the draft).
+  const draftsRef = useRef(new Map<string, { draft: string; editing: boolean }>());
+  const [, setDraftVersion] = useState(0);
+  const draftKey = `${projectId}:${active}`;
+  const touchDrafts = () => setDraftVersion((version) => version + 1);
+
   const workspace = useQuery({
     queryKey: ["workspace", projectId, active],
     queryFn: () =>
@@ -60,6 +68,7 @@ export function WorkspaceTabs({
         json: { content, expectedVersion: workspace.data?.workspace?.version ?? 0 },
       }),
     onSuccess: () => {
+      draftsRef.current.delete(draftKey);
       queryClient.invalidateQueries({ queryKey: ["workspace", projectId, active] });
     },
     onError: (error) => {
@@ -72,6 +81,7 @@ export function WorkspaceTabs({
     isWorkspaceTab && STREAMED_WORKSPACE_KINDS.has(active) ? `${active}:${projectId}` : null,
   );
   const content = workspace.data?.workspace?.content ?? "";
+  const cached = draftsRef.current.get(draftKey);
 
   return (
     <div className="space-y-3">
@@ -88,7 +98,25 @@ export function WorkspaceTabs({
         ))}
       </div>
       {activeTab?.children ??
-        (workspace.isLoading ? (
+        (workspace.isError ? (
+          // D-012: a failed read is NOT an empty document — no editable editor,
+          // no generate entry; offer retry and keep the previous cache hidden
+          // behind an explicit stale notice.
+          <div
+            className="panel min-h-[60vh] space-y-3 p-4"
+            data-testid="workspace-load-error"
+            role="alert"
+          >
+            <p className="text-sm text-amber-300">{t.failedToLoadWorkspace}</p>
+            <button
+              type="button"
+              className="btn-ghost px-3 py-1.5 text-xs"
+              onClick={() => void workspace.refetch()}
+            >
+              {t.retry}
+            </button>
+          </div>
+        ) : workspace.isLoading ? (
           <LoadingPanel label={t.loading} className="min-h-[60vh]" />
         ) : (
           <MarkdownEditor
@@ -98,6 +126,25 @@ export function WorkspaceTabs({
             saving={save.isPending}
             onSave={({ content }) => save.mutateAsync(content)}
             heightClass="min-h-[60vh]"
+            draftState={{
+              value: cached?.draft ?? "",
+              editing: cached?.editing ?? false,
+              onChange: (value) => {
+                draftsRef.current.set(draftKey, { draft: value, editing: true });
+                touchDrafts();
+              },
+              onEditingChange: (editing) => {
+                if (editing) {
+                  draftsRef.current.set(draftKey, {
+                    draft: cached?.draft ?? "",
+                    editing: true,
+                  });
+                } else {
+                  draftsRef.current.delete(draftKey);
+                }
+                touchDrafts();
+              },
+            }}
             streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
             viewToolbar={
               !content.trim() &&

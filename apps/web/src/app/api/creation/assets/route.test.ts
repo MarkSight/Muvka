@@ -1,3 +1,4 @@
+import { expectInvalidInputDto } from "@/lib/server/invalidInputDto";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -519,7 +520,7 @@ describe("POST /api/media-versions/[id]/copy-to-project", () => {
     ]) {
       const response = await copyToProject(versionId, forged);
       expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: "invalid_input" });
+      expectInvalidInputDto(await response.json(), ["Unrecognized key"]);
     }
   });
 

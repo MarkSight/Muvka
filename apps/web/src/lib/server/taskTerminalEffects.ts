@@ -1,4 +1,12 @@
-import { type MarkArtLandDb, and, assets, eq, inArray, videoCandidates } from "@markartland/db";
+import {
+  type MarkArtLandDb,
+  and,
+  assets,
+  eq,
+  generationAttempts,
+  inArray,
+  videoCandidates,
+} from "@markartland/db";
 import { type TaskType, TaskType as TaskTypeSchema, newId, now } from "@markartland/shared";
 import { ACTIVE_GENERATION_STATES } from "@markartland/shared/enums";
 import type { TaskRow } from "@markartland/tasks";
@@ -10,6 +18,7 @@ import {
   transitionStoryboardGeneration,
   transitionTrackGeneration,
 } from "./dataObjects/generationStateTransitions";
+import { transitionGenerationAttempt } from "./dataObjects/mediaVersionCommands";
 import { updateChapter } from "./dataObjects/narrativeCommands";
 import { discardVideoCandidate, markVideoRemoteAwaitingRecovery } from "./videoRemoteRecovery";
 
@@ -31,7 +40,8 @@ export type TaskTerminalEffect =
   | "voice_fail"
   | "voice_cancel"
   | "chapter_write_cancel"
-  | "chapter_event_cancel";
+  | "chapter_event_cancel"
+  | "creation_cancel";
 
 export interface TaskTerminalEffectPolicy {
   failed: TaskTerminalEffect;
@@ -59,9 +69,9 @@ export const TASK_TERMINAL_EFFECT_POLICIES = {
   image_flow_generation: { failed: "image_flow_fail", cancelled: "image_flow_cancel" },
   video_prompt_generation: { failed: "track_fail", cancelled: "video_cancel" },
   video_generation: { failed: "track_fail", cancelled: "video_cancel" },
-  // Creation-home requests own their request/attempt state machine inside the
-  // worker; the task terminal state must not write it a second time.
-  creation_generation: NO_TERMINAL_EFFECTS,
+  // Queued cancellations never enter the worker; both paths share the same
+  // idempotent attempt owner, which also preserves already-ready outputs.
+  creation_generation: { failed: "none", cancelled: "creation_cancel" },
   // Disabled at every entrypoint until the reconciler/dispatch worker exists
   // (see taskCapabilities.ts) — no row of this type can exist yet.
   native_av_generation: NO_TERMINAL_EFFECTS,
@@ -103,6 +113,18 @@ export function applyTaskTerminalEffects(db: MarkArtLandDb, task: TaskRow): void
   const failureReason = task.failureReason ?? "Task failed before generation started";
 
   switch (effect) {
+    case "creation_cancel": {
+      const attemptId = task.payload?.attemptId;
+      if (task.relatedObject?.kind !== "generation_request" || typeof attemptId !== "string")
+        return;
+      const attempt = db
+        .select({ id: generationAttempts.id })
+        .from(generationAttempts)
+        .where(and(eq(generationAttempts.id, attemptId), eq(generationAttempts.requestId, id)))
+        .get();
+      if (attempt) transitionGenerationAttempt(db, attempt.id, { state: "cancelled" });
+      return;
+    }
     case "asset_fail":
       transitionAssetGeneration(db, context, { kind: "asset", id }, "fail", {
         errorReason: failureReason,

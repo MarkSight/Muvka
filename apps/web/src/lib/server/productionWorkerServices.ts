@@ -6,9 +6,9 @@ import {
   comfyApiFiles,
   derivedAssets,
   materializeForProvider,
+  modelBindings,
 } from "@markartland/db";
 import {
-  BUILTIN_PROVIDERS,
   type VendorVideoTransport,
   type VideoJobParams,
   createAsyncJobTransport,
@@ -36,13 +36,14 @@ import {
   type PlanSlice,
   type ProductionResult,
   type ProductionServices,
+  type ProviderDef,
   type QualityEvidence,
   productionError,
   productionOk,
   validateCreativePlan,
   validateMaterialManifest,
 } from "@markartland/shared";
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { runComfyJob } from "./comfyClient";
 import type { OperationActor, OperationSource } from "./dataObjects/contracts";
 import { commitPlanPatch, readCreativePlanRevision } from "./dataObjects/creativePlanCommands";
@@ -58,6 +59,7 @@ import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
 } from "./providerConfigResolution";
+import { visibleProviderDefinitions } from "./providerDefinitions";
 import { hydrateProviderConfig } from "./secrets";
 import { storeRemoteAsset } from "./storage";
 
@@ -226,8 +228,15 @@ function materialLocations(
   snapshot: GenerationSnapshot,
 ): ProductionResult<Record<string, string>> {
   const locations: Record<string, string> = {};
+  // Snapshot references carry manifest ids (`mat_<group>_<anchor>`), not asset
+  // ids — resolve the backing asset through the frozen plan's anchor → asset
+  // mapping, falling back to a direct asset-id match.
+  const planResult = planFor(db, projectId, snapshot.planRef);
+  const anchors = planResult.ok ? planResult.value.anchors : [];
   for (const reference of snapshot.references) {
-    const path = assetLocation(db, projectId, reference.materialId);
+    const anchor = anchors.find((candidate) => reference.materialId.endsWith(candidate.id));
+    const assetId = anchor?.assetId ?? reference.materialId;
+    const path = assetLocation(db, projectId, assetId);
     if (!path) {
       return fail("frozen material location is unavailable", { materialId: reference.materialId });
     }
@@ -249,10 +258,11 @@ function roleForSnapshot(
 function resolveVideoProvider(db: MarkArtLandDb, projectId: string, profile: CapabilityProfile) {
   const ownerId = resolveOwnerIdForProject(db, projectId);
   const configs = enabledProviderConfigsForOwner(db, ownerId);
+  // Per-owner definitions (D-005): a personal connection that declares a video
+  // model can satisfy the frozen capability profile just like a built-in.
+  const definitions = visibleProviderDefinitions(db, ownerId);
   for (const entry of configs) {
-    const definition = BUILTIN_PROVIDERS.find(
-      (candidate) => candidate.id === entry.config.providerId,
-    );
+    const definition = definitions.find((candidate) => candidate.id === entry.config.providerId);
     if (!definition) continue;
     const model = definition.models.find(
       (candidate) => candidate.kind === "video" && candidate.modelName === profile.modelId,
@@ -271,6 +281,7 @@ async function submitFrozenGeneration(
   db: MarkArtLandDb,
   projectId: string,
   input: SubmitInput,
+  ctx: ProductionExecutionContext = {},
 ): Promise<ProductionResult<{ outcome: { state: "succeeded"; media: GeneratedMedia } }>> {
   const snapshot = GenerationSnapshotSchema.safeParse(input.snapshot);
   const profile = input.profile;
@@ -316,6 +327,10 @@ async function submitFrozenGeneration(
       },
     );
   const intent = intentResult.data;
+  // D-006: side-effect checkpoints — once cancellation is observed, no further
+  // blocking step (submit / download / store) is started.
+  const aborted = () => ctx.signal?.aborted ?? false;
+  if (aborted()) return fail("cancelled before the provider submit");
   try {
     let storedPath: string;
     if (isVendorVideoTransport(provider.def.transport)) {
@@ -336,25 +351,51 @@ async function submitFrozenGeneration(
         provider.def,
         { ...provider.config, lastTestAt: null, lastTestOk: null },
         params,
-        { fetchImpl: providerPolicyFetch },
+        {
+          fetchImpl: providerPolicyFetch,
+          signal: ctx.signal,
+          // The receipt is durable before any poll/download starts, so a retry
+          // after a crash can see the accepted submission (D-006).
+          onSubmitted: ctx.onSubmitted,
+        },
       );
-      storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [
+      if (aborted()) return fail("cancelled after the provider submit");
+      storedPath = await storeRemoteAsset(db, remote, "videos", ctx.signal, [
         new URL(providerBaseUrl(provider.def, provider.config, provider.model)).origin,
       ]);
     } else if (provider.def.transport === "comfyui") {
-      const workflow = db
-        .select({ json: comfyApiFiles.json })
-        .from(comfyApiFiles)
-        .where(eq(comfyApiFiles.kind, "video"))
-        .orderBy(desc(comfyApiFiles.createdAt))
-        .get();
-      if (!workflow) return fail("no ComfyUI video workflow is registered");
+      // D-004: the workflow is the one bound in the profile (resolved from the
+      // admin's default video model binding) and verified against the hash
+      // frozen with the snapshot — never "the latest registered workflow".
+      const bound = input.profile?.workflow;
+      const workflow = bound
+        ? db
+            .select({ json: comfyApiFiles.json })
+            .from(comfyApiFiles)
+            .where(eq(comfyApiFiles.id, bound.workflowId))
+            .get()
+        : undefined;
+      if (!workflow) {
+        return fail(
+          "no ComfyUI video workflow is bound for production — bind a default video model in Settings",
+        );
+      }
+      if (
+        bound?.workflowHash &&
+        createHash("sha256").update(workflow.json).digest("hex") !== bound.workflowHash
+      ) {
+        return fail(
+          "the bound ComfyUI video workflow changed after the run froze it — re-bind it in Settings and restart the run",
+        );
+      }
       const remote = await runComfyJob(
         providerBaseUrl(provider.def, provider.config, provider.model),
         workflow.json,
         intent,
-        undefined,
+        ctx.signal,
+        ctx.onSubmitted,
       );
+      if (aborted()) return fail("cancelled after the provider submit");
       storedPath = remote;
     } else if (provider.def.transport === "generic_async_job") {
       const model = provider.def.models.find(
@@ -374,11 +415,16 @@ async function submitFrozenGeneration(
         { ...provider.config, lastTestAt: null, lastTestOk: null },
         providerPolicyFetch,
       );
-      const remote = await runAsyncJobTransport(transport, {
-        model: provider.model.modelName,
-        ...projected.payload,
-      });
-      storedPath = await storeRemoteAsset(db, remote, "videos", undefined, [
+      const remote = await runAsyncJobTransport(
+        transport,
+        {
+          model: provider.model.modelName,
+          ...projected.payload,
+        },
+        { signal: ctx.signal },
+      );
+      if (aborted()) return fail("cancelled after the provider submit");
+      storedPath = await storeRemoteAsset(db, remote, "videos", ctx.signal, [
         new URL(providerBaseUrl(provider.def, provider.config, model)).origin,
       ]);
     } else {
@@ -409,16 +455,28 @@ async function submitFrozenGeneration(
     });
     return productionOk({ outcome: { state: "succeeded", media } });
   } catch (error) {
-    return fail("provider generation failed", {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    return fail(
+      `provider generation failed: ${error instanceof Error ? error.message : String(error)}`,
+      {},
+    );
   }
+}
+
+/** D-006 execution context: the worker's abort signal and the remote-receipt
+ * sink ride with the services so every blocking step is cancellable and an
+ * accepted remote submission leaves a durable receipt behind. */
+export interface ProductionExecutionContext {
+  signal?: AbortSignal;
+  /** Called with the remote job id as soon as the provider accepts a submit. */
+  onSubmitted?: (remoteHandle: string) => void;
 }
 
 export function createProductionWorkerServices(
   db: MarkArtLandDb,
   projectId: string,
+  execution: ProductionExecutionContext = {},
 ): ProductionServices {
+  const ctx = execution;
   return {
     // Planning is a separate C command/agent entrypoint. Keeping this port
     // explicit prevents E from turning an absent planner into a fake patch.
@@ -506,7 +564,8 @@ export function createProductionWorkerServices(
       if (!compiled.ok) return compiled;
       return productionOk({ snapshot: compiled.value.snapshot });
     },
-    submitGeneration: async (input) => submitFrozenGeneration(db, projectId, input as SubmitInput),
+    submitGeneration: async (input) =>
+      submitFrozenGeneration(db, projectId, input as SubmitInput, ctx),
     assessQuality: async (input) => {
       const extended = input as AssessInput;
       const snapshot = GenerationSnapshotSchema.safeParse(input.snapshot);
@@ -598,4 +657,118 @@ export function parseProductionSnapshot(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Map one enabled video model onto the production CapabilityProfile contract.
+ *
+ * D-004: the comfy workflow is the one the admin's default video model binding
+ * pins (modelBindings kind=video slot=default) — never "the latest registered
+ * workflow". Without an explicit binding the profile cannot resolve and
+ * production generation fails typed until the model is bound in Settings.
+ */
+export function resolveProductionExecutionProfile(
+  db: MarkArtLandDb,
+  projectId: string,
+): CapabilityProfile | null {
+  const ownerId = resolveOwnerIdForProject(db, projectId);
+  const definitions = visibleProviderDefinitions(db, ownerId);
+  for (const entry of enabledProviderConfigsForOwner(db, ownerId)) {
+    const definition = definitions.find((candidate) => candidate.id === entry.config.providerId);
+    if (!definition) continue;
+    const model = definition.models.find((candidate) => candidate.kind === "video");
+    if (!model) continue;
+    const workflow = definition.transport === "comfyui" ? resolveBoundVideoWorkflow(db) : null;
+    if (definition.transport === "comfyui" && !workflow) return null;
+    return videoModelToCapabilityProfile(definition, model, workflow);
+  }
+  return null;
+}
+
+const COMFY_MODEL_WORKFLOW_RE = /^(comfyui-[a-z0-9-]+):(.+)$/;
+
+/** The workflow row pinned by the admin's global default video model binding. */
+function resolveBoundVideoWorkflow(db: MarkArtLandDb): { id: string; hash: string } | null {
+  const binding = db
+    .select()
+    .from(modelBindings)
+    .where(
+      and(
+        isNull(modelBindings.projectId),
+        eq(modelBindings.kind, "video"),
+        eq(modelBindings.slot, "default"),
+      ),
+    )
+    .get();
+  if (!binding || binding.providerId !== "comfyui") return null;
+  const parsed = COMFY_MODEL_WORKFLOW_RE.exec(binding.modelName);
+  if (!parsed?.[2]) return null;
+  const workflowId = parsed[2];
+  const row = db
+    .select({ json: comfyApiFiles.json })
+    .from(comfyApiFiles)
+    .where(eq(comfyApiFiles.id, workflowId))
+    .get();
+  if (!row) return null;
+  return { id: workflowId, hash: createHash("sha256").update(row.json).digest("hex") };
+}
+
+function videoModelToCapabilityProfile(
+  definition: ProviderDef,
+  model: Extract<ProviderDef["models"][number], { kind: "video" }>,
+  workflow: { id: string; hash: string } | null,
+): CapabilityProfile {
+  const isComfy = definition.transport === "comfyui";
+  // Interim seam envelope (D-004 replaces it with the frozen binding): the
+  // builtin model numbers describe the legacy direct-model path, not the
+  // adapted production workflow — a falsely tight profile would silently
+  // reject valid plans, so the envelope is generous instead.
+  const maxReferenceImages = Math.max(model.maxReferenceImages, 9);
+  return {
+    profileId: `prof_${model.modelName}`,
+    profileVersion: 1,
+    provider: definition.id,
+    service: isComfy
+      ? "comfyui_local"
+      : definition.transport === "generic_async_job"
+        ? definition.id
+        : "minimax_h3_v2",
+    modelId: model.modelName,
+    modes:
+      model.promptFormat === "minimax_h3_reference"
+        ? ["reference"]
+        : model.promptFormat === "ltx_paragraph"
+          ? ["text"]
+          : ["text", "first", "last", "first_last", "reference"],
+    promptStage:
+      model.promptFormat === "minimax_h3_reference" ? "h3_rewrite" : "creative_instruction",
+    constraints: {
+      minDurationMs: 1000,
+      maxDurationMs: Math.max(
+        model.durations.length > 0 ? Math.max(...model.durations) * 1000 : 5000,
+        300_000,
+      ),
+      maxImages: maxReferenceImages,
+      maxVideos: 0,
+      maxAudios: 0,
+      maxTotalReferences: maxReferenceImages,
+      audio: model.supportsAudio ? "optional" : "none",
+      resolutions: [...new Set([...model.resolutions, "768P", "2K", "720p", "1080p", "auto"])],
+      aspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"],
+    },
+    exclusiveModePairs: [],
+    // D-004: the workflow binding comes from the admin's default video model
+    // binding and its content hash is frozen with every execution snapshot.
+    ...(isComfy && workflow
+      ? {
+          workflow: {
+            workflowId: workflow.id,
+            workflowHash: workflow.hash,
+            nodeMappingVersion: "runtime",
+          },
+        }
+      : {}),
+    accountEnabled: true,
+    health: { status: "unknown", checkedAtMs: 0 },
+  };
 }

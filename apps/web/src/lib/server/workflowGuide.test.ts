@@ -260,3 +260,212 @@ describe("workflow guide server contracts", () => {
     expect(workflowAnchorTargetExists(db, PROJECT_ID, anchor)).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// D-007 起步引导阶段：空项目不误报全部完成，六类场景落入正确阶段
+// ---------------------------------------------------------------------------
+
+describe("D-007 workflow guide stages", () => {
+  function emptyProjectFixture() {
+    const db = createDb(":memory:");
+    runMigrations(db);
+    const now = Date.now();
+    db.insert(users)
+      .values({ id: "user-1", name: "workflow-user", passwordHash: "hash", createdAt: now })
+      .run();
+    db.insert(projects)
+      .values({
+        id: PROJECT_ID,
+        userId: "user-1",
+        name: "Workflow project",
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    // A novel row alone does not make content — chapters/episodes/tracks do.
+    db.insert(novels)
+      .values({ id: "novel-1", projectId: PROJECT_ID, title: "Novel", createdAt: now })
+      .run();
+    return { db, now };
+  }
+
+  function insertChapter(
+    db: ReturnType<typeof emptyProjectFixture>["db"],
+    id: string,
+    index: number,
+    withEvent = false,
+  ) {
+    db.insert(chapters)
+      .values({
+        id,
+        novelId: "novel-1",
+        projectId: PROJECT_ID,
+        index,
+        title: `Chapter ${index}`,
+        content: "",
+      })
+      .run();
+    if (withEvent) {
+      db.insert(chapterEvents)
+        .values({
+          id: `event-${id}`,
+          projectId: PROJECT_ID,
+          chapterId: id,
+          order: 0,
+          chapterTitle: `Chapter ${index}`,
+          coreEvent: "An event",
+        })
+        .run();
+    }
+  }
+
+  function insertEpisode(
+    db: ReturnType<typeof emptyProjectFixture>["db"],
+    now: number,
+    id: string,
+    episode: number,
+    withStoryboard = false,
+  ) {
+    db.insert(scriptEpisodes)
+      .values({
+        id,
+        projectId: PROJECT_ID,
+        episode,
+        name: `Episode ${episode}`,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    if (withStoryboard) {
+      db.insert(storyboards)
+        .values({
+          id: `sb-${id}`,
+          projectId: PROJECT_ID,
+          scriptEpisodeId: id,
+          episode,
+          sceneNo: 0,
+          order: 0,
+          visualPrompt: "Ready",
+          imagePath: "ready.png",
+          generationState: "succeeded",
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+    }
+  }
+
+  function insertTrack(
+    db: ReturnType<typeof emptyProjectFixture>["db"],
+    now: number,
+    id: string,
+    withCandidate = false,
+  ) {
+    db.insert(videoTracks)
+      .values({
+        id,
+        projectId: PROJECT_ID,
+        scriptEpisodeId: "episode-1",
+        order: 0,
+        prompt: "Track",
+        state: withCandidate ? "succeeded" : "idle",
+        selectedCandidateId: withCandidate ? `candidate-${id}` : null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+  }
+
+  it("空项目：stage=not_started（不再误报 All caught up），无待办计数", () => {
+    const { db } = emptyProjectFixture();
+    const result = computeWorkflowTodo(db, PROJECT_ID);
+    expect(result.stage).toBe("not_started");
+    expect(result.kinds.every((item) => item.count === 0)).toBe(true);
+  });
+
+  it("只有章节：stage=in_progress，缺事件待办可到达可操作表单", () => {
+    const { db, now } = emptyProjectFixture();
+    insertChapter(db, "chapter-1", 0);
+    const result = computeWorkflowTodo(db, PROJECT_ID);
+    expect(result.stage).toBe("in_progress");
+    const missing = result.kinds.find((item) => item.kind === "chapter_events_missing")!;
+    expect(missing.count).toBe(1);
+    // 入口一次到达：sample.route 指向 novel 舞台并携带对象定位参数。
+    expect(missing.sample[0]?.route).toContain("/novel?");
+    expect(missing.sample[0]?.route).toContain("objectId=chapter-1");
+  });
+
+  it("只有剧本：stage=in_progress，缺分镜待办可见", () => {
+    const { db, now } = emptyProjectFixture();
+    insertEpisode(db, now, "episode-1", 1);
+    const result = computeWorkflowTodo(db, PROJECT_ID);
+    expect(result.stage).toBe("in_progress");
+    expect(
+      result.kinds.find((item) => item.kind === "script_episode_storyboards_missing")?.count,
+    ).toBe(1);
+  });
+
+  it("fast track：分镜被抑制且无其他待办 → stage=no_pending（而非完成）", () => {
+    const { db, now } = emptyProjectFixture();
+    insertChapter(db, "chapter-1", 0, true);
+    insertEpisode(db, now, "episode-1", 1, true);
+    insertEpisode(db, now, "episode-2", 2, false);
+    insertTrack(db, now, "track-1", true);
+    const result = computeWorkflowTodo(db, PROJECT_ID, { "episode-2": "fast" });
+    const storyboardsTodo = result.kinds.find(
+      (item) => item.kind === "script_episode_storyboards_missing",
+    )!;
+    expect(storyboardsTodo.suppressedByTrackMode).toBe(true);
+    expect(storyboardsTodo.suppressedCount).toBe(1);
+    expect(result.stage).toBe("no_pending");
+  });
+
+  it("真正完成：内容齐备且零待办零抑制 → stage=completed", () => {
+    const { db, now } = emptyProjectFixture();
+    insertChapter(db, "chapter-1", 0, true);
+    insertEpisode(db, now, "episode-1", 1, true);
+    insertTrack(db, now, "track-1", true);
+    const result = computeWorkflowTodo(db, PROJECT_ID);
+    expect(result.stage).toBe("completed");
+    expect(result.kinds.every((item) => item.count === 0 && item.suppressedCount === 0)).toBe(true);
+  });
+
+  it("请求失败：失败分镜/轨道计入待办，stage=in_progress", () => {
+    const { db, now } = emptyProjectFixture();
+    insertChapter(db, "chapter-1", 0, true);
+    insertEpisode(db, now, "episode-1", 1, true);
+    insertTrack(db, now, "track-1", true);
+    db.insert(storyboards)
+      .values({
+        id: "sb-failed",
+        projectId: PROJECT_ID,
+        scriptEpisodeId: "episode-1",
+        episode: 1,
+        sceneNo: 1,
+        order: 0,
+        visualPrompt: "Failed",
+        imagePath: "failed.png",
+        generationState: "failed",
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    db.update(videoTracks).set({ state: "failed" }).where(eq(videoTracks.id, "track-1")).run();
+    const result = computeWorkflowTodo(db, PROJECT_ID);
+    expect(result.stage).toBe("in_progress");
+    expect(result.kinds.find((item) => item.kind === "storyboard_generation_failed")?.count).toBe(
+      1,
+    );
+    expect(result.kinds.find((item) => item.kind === "video_track_generation_failed")?.count).toBe(
+      1,
+    );
+  });
+
+  it("旧项目（全部齐备）不新增重复待办：两次计算结果一致", () => {
+    const { db, now } = emptyProjectFixture();
+    insertChapter(db, "chapter-1", 0, true);
+    insertEpisode(db, now, "episode-1", 1, true);
+    insertTrack(db, now, "track-1", true);
+    expect(computeWorkflowTodo(db, PROJECT_ID)).toEqual(computeWorkflowTodo(db, PROJECT_ID));
+  });
+});

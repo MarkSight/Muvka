@@ -22,7 +22,13 @@ describe("duration estimate route", () => {
   it("rejects unknown task types at the HTTP boundary", async () => {
     const response = await GET(new Request("http://localhost?type=unknown"), ctx);
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toMatchObject({ error: "invalid_input" });
+    // D-015: the enum failure on a bare query value lands in formErrors.
+    const body = (await response.json()) as {
+      error: string;
+      fields: { formErrors: string[]; fieldErrors: Record<string, string[]> };
+    };
+    expect(body.error).toBe("invalid_input");
+    expect(body.fields.formErrors.join(" ")).toContain("Invalid enum value");
     expect(mocks.estimateTaskDuration).not.toHaveBeenCalled();
   });
 

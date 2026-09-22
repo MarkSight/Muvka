@@ -47,6 +47,14 @@ export interface CreationSessionRailProps {
   hasMore: boolean;
   loadMorePending: boolean;
   onLoadMore: () => void;
+  /**
+   * D-012: the parent data container owns the query contract. `loadError`
+   * distinguishes a FAILED read from a successful empty list — with no items
+   * the rail shows an error + retry instead of "no sessions"; with cached
+   * items it shows a stale-cache notice instead of silently hiding the error.
+   */
+  loadError?: boolean;
+  onRetryLoad?: () => void;
   /** Shared AppSidebar supplies these fixed slots when true. */
   hideHeader?: boolean;
 }
@@ -119,6 +127,22 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
       )}
 
       <ul className="flex min-h-0 flex-1 list-none flex-col gap-0.5 overflow-y-auto p-2 pt-0">
+        {props.loadError && props.items.length > 0 && (
+          <li className="px-2 py-2" data-rail-cached-stale="true">
+            <div className="rounded-md border border-amber-900/50 bg-amber-950/20 px-2 py-1.5 text-[11px] text-amber-300">
+              {t.creationHomeRailStale}
+            </div>
+            {props.onRetryLoad && (
+              <button
+                type="button"
+                className="mt-1 w-full rounded-md px-2 py-1 text-left text-[11px] text-amber-300 hover:bg-amber-950/30"
+                onClick={props.onRetryLoad}
+              >
+                {t.retry}
+              </button>
+            )}
+          </li>
+        )}
         {props.items.map((item) => {
           const deleting = props.pendingDeleteId === item.id;
           const renaming = rename.editingId === item.id;
@@ -217,7 +241,23 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
             </li>
           );
         })}
-        {props.items.length === 0 && (
+        {props.items.length === 0 && props.loadError && (
+          <li className="px-2 py-3" data-rail-load-error="true">
+            <div className="rounded-md border border-amber-900/50 bg-amber-950/20 px-2 py-2 text-xs text-amber-300">
+              {t.creationHomeRailUnavailable}
+            </div>
+            {props.onRetryLoad && (
+              <button
+                type="button"
+                className="mt-1 w-full rounded-md border border-edge px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-900"
+                onClick={props.onRetryLoad}
+              >
+                {t.retry}
+              </button>
+            )}
+          </li>
+        )}
+        {props.items.length === 0 && !props.loadError && (
           <li className="px-2 py-3 text-xs text-zinc-400" data-rail-collapsible>
             {t.creationHomeSessionEmpty}
           </li>

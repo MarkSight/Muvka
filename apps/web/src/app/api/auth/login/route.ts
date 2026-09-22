@@ -3,6 +3,8 @@ import { emitAuthAudit } from "@/lib/server/authAudit";
 import {
   consumeLoginAttempts,
   loginAttemptKeys,
+  loginIpAttemptKey,
+  refundSuccessfulLoginIp,
   resetLoginAttempts,
 } from "@/lib/server/loginRateLimit";
 import {
@@ -33,14 +35,17 @@ export async function POST(req: Request) {
   }
   const ip = clientIp(req);
   const attemptKeys = loginAttemptKeys(parsed.data.name, ip);
-  if (!consumeLoginAttempts(attemptKeys)) {
+  const attemptTime = Date.now();
+  if (!consumeLoginAttempts(attemptKeys, attemptTime)) {
     emitAuthAudit({ event: "login_rate_limited", username: parsed.data.name, ip });
     return NextResponse.json({ error: "too_many_attempts" }, { status: 429 });
   }
   try {
     const user = loginOrRegister(parsed.data.name, parsed.data.password);
     await setSession(user.id);
-    resetLoginAttempts(attemptKeys);
+    // A known account must not reset the source budget for attacks on others.
+    resetLoginAttempts(attemptKeys.filter((key) => key !== loginIpAttemptKey(ip)));
+    refundSuccessfulLoginIp(ip, attemptTime);
     emitAuthAudit({ event: "login_success", username: user.name, userId: user.id, ip });
     return NextResponse.json({ id: user.id, name: user.name, locale: user.locale });
   } catch (err) {

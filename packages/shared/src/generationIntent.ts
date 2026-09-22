@@ -66,6 +66,14 @@ export const GenerationIntentSchema = z.object({
   durationSec: z.number().positive().nullable().default(null),
   resolution: z.string().nullable().default(null),
   styleTarget: StyleTargetSchema.nullable().default(null),
+  // --- D-005 explicit execution parameters: the recipe compiler maps the
+  // user's frozen controls onto provider inputs instead of dropping them.
+  /** Frozen sampler seed for this request; null = the provider picks its own
+   * (legacy direct intents). The submission owner generates and freezes one
+   * when the user left it unspecified. */
+  seed: z.number().int().min(0).max(4_294_967_295).nullable().default(null),
+  /** Output frame-rate policy; null = provider default (legacy intents). */
+  frameRatePolicy: z.enum(["provider_native", "24fps"]).nullable().default(null),
   // --- unified production chain (design §20): the same intent is the one
   // submission path for plan-driven requests. Null for legacy callers.
   /** Closed production mode for this request; null = legacy ad-hoc request. */
