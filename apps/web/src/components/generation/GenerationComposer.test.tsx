@@ -277,9 +277,12 @@ describe("GenerationComposer conflicts and suggested fix (D-009)", () => {
     expect(html).toContain('data-capability-conflict="mode_unsupported"');
   });
 
-  it("suppresses the validate API's recipe_incomplete complaint on the pristine draft", () => {
-    // 20260912 fix: the empty draft's validate answer (recipe_incomplete)
-    // is implied by the placeholder and never renders as an error.
+  it("never renders the validate API's recipe_incomplete complaint, in any draft state", () => {
+    // 20260912 fix: the empty draft's validate answer (recipe_incomplete) is
+    // implied by the placeholder and is never user-actionable, so it renders no
+    // error at all. The parent keeps the last validate answer until a new one
+    // lands, so this complaint is still in the props when the user types the
+    // first character — it must not pop up mid-typing either (打字时不弹任何文字).
     // Wire-only code: emitted by the validate API for the empty draft, not a
     // shared capability code — cast to the conflict type for the props.
     const remote = {
@@ -294,14 +297,14 @@ describe("GenerationComposer conflicts and suggested fix (D-009)", () => {
     expect(pristine).not.toContain('data-composer-conflicts="true"');
     expect(pristine).not.toContain("generation.capability.recipe_incomplete");
 
-    // A non-pristine draft shows the translated inline hint, never the raw key.
+    // Typing must not reveal the stale empty-draft complaint (regression).
     const typed = renderToStaticMarkup(
       <GenerationComposer
         {...composerProps({ recipe: makeImageRecipe(), remoteConflicts: [remote] })}
       />,
     );
-    expect(typed).toContain('data-composer-conflicts="true"');
-    expect(typed).toContain("Write a prompt or add a reference.");
+    expect(typed).not.toContain('data-composer-conflicts="true"');
+    expect(typed).not.toContain("Write a prompt or add a reference.");
   });
 });
 

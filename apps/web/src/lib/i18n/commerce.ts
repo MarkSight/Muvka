@@ -7,18 +7,9 @@ import type { Locale } from "./dictionaries";
  */
 export const COMMERCE_STRINGS = {
   apiConnections: { en: "API Connections", zh: "API 连接", ja: "API 接続" },
-  connectionsHint: {
-    en: "Personal connections run on your own key and never cost platform credits. Official connections bill platform credits per use.",
-    zh: "个人连接使用你自己的密钥，不消耗平台积分；官方连接按用量扣除平台积分。",
-    ja: "個人接続は自分のキーで動作しプラットフォームクレジットを消費しません。公式接続は利用量に応じてクレジットを消費します。",
-  },
-  scopeSystem: { en: "Official", zh: "官方", ja: "公式" },
-  scopePersonal: { en: "Personal", zh: "个人", ja: "個人" },
-  scopeLabel: { en: "Scope", zh: "管理范围", ja: "管理範囲" },
   savedSecret: { en: "saved", zh: "已保存", ja: "保存済み" },
   clear: { en: "Clear", zh: "清除", ja: "クリア" },
   discoverModels: { en: "Fetch models", zh: "拉取模型", ja: "モデル取得" },
-  discoverFailed: { en: "Discovery failed", zh: "发现失败", ja: "モデル取得に失敗" },
   stateUnknown: { en: "Unknown", zh: "未知", ja: "不明" },
   stateConnected: { en: "Connected", zh: "已连接", ja: "接続済み" },
   stateDisconnected: { en: "Disconnected", zh: "已断开", ja: "切断" },

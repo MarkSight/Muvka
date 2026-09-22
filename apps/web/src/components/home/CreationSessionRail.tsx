@@ -199,7 +199,10 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
                     title={item.title}
                     aria-current={props.activeThreadId === item.id ? "true" : undefined}
                   >
-                    <span className="block truncate text-sm text-zinc-200">{item.title}</span>
+                    {/* Auto-titling fills the title asynchronously; the placeholder covers the untitled window. */}
+                    <span className="block truncate text-sm text-zinc-200">
+                      {item.title.trim() || t.creationHomeUntitledSession}
+                    </span>
                     <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
                       <SessionScopeBadge item={item} />
                     </span>

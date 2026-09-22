@@ -1,6 +1,5 @@
 "use client";
 
-import { useConfirm } from "@/components/ConfirmDialog";
 import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
@@ -26,33 +25,27 @@ import {
   KeyRound,
   Layers,
   Palette,
-  Plug,
   Route,
   Server,
+  Settings2,
   Wallet,
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ClassifiedConnections } from "./ClassifiedConnections";
 import { AccountSection, CommerceSection } from "./CommerceSection";
-import { ConnectionModels } from "./ConnectionModels";
+import { GeneralSection } from "./GeneralSection";
 import { MemorySection } from "./MemorySection";
 import { ModelPicker } from "./ModelPicker";
 import { PersonaSection } from "./PersonaSection";
 import { ScenariosSection } from "./ScenariosSection";
 import { SkillRoutesSection } from "./SkillRoutesSection";
 import { UsageSection } from "./UsageSection";
-import {
-  modelDisplayName,
-  modelKindLabel,
-  providerDescription,
-  providerInputPlaceholder,
-} from "./modelDisplay";
 import { pickerValueToStoredTextModel, storedTextModelToPickerValue } from "./modelPickerState";
-import { providerInputAttributes } from "./providerInputState";
 
 type Section =
+  | "general"
   | "project"
   | "persona"
   | "memory"
@@ -78,8 +71,8 @@ interface CurrentUser {
  * "Project"; model selection — including the sub-agent model — lives ONLY in
  * the admin "Model Services" tab so there is a single global source of truth.
  *
- * "API Connections" (D-003) is ONE tab for every signed-in user: personal
- * keys by default, with an official/personal scope switch for admins.
+ * "API Connections" (D-003) is ONE tab for every signed-in user, always on
+ * the personal scope — there is no official/personal switch to reason about.
  * Admin-only system tabs (services, scenarios, skill routes, storage) are
  * hidden from non-admins entirely (the API would 403 them anyway).
  */
@@ -104,6 +97,7 @@ export function SettingsModal({
   const isAdmin = me.data?.user?.role === "admin";
 
   const sections: { id: Section; label: string; icon: typeof FolderCog }[] = [
+    { id: "general", label: t.generalSection, icon: Settings2 },
     ...(projectId ? [{ id: "project" as const, label: t.projectSettings, icon: FolderCog }] : []),
     ...(projectId ? [{ id: "persona" as const, label: t.personaSection, icon: Palette }] : []),
     ...(projectId ? [{ id: "memory" as const, label: t.memorySection, icon: Brain }] : []),
@@ -166,16 +160,17 @@ export function SettingsModal({
         <div className="relative min-w-0 flex-1 overflow-y-auto p-5">
           <button
             type="button"
-            className="absolute right-4 top-4 text-zinc-500 hover:text-white"
+            className="absolute right-3 top-3 rounded p-1.5 text-zinc-500 hover:bg-black/10 hover:text-white"
             onClick={onClose}
             aria-label={t.close}
           >
-            <X size={16} />
+            <X size={22} />
           </button>
+          {activeSection === "general" && <GeneralSection />}
           {activeSection === "project" && projectId && <ProjectSection projectId={projectId} />}
           {activeSection === "persona" && projectId && <PersonaSection projectId={projectId} />}
           {activeSection === "memory" && projectId && <MemorySection projectId={projectId} />}
-          {activeSection === "connections" && <ConnectionsSection isAdmin={isAdmin} />}
+          {activeSection === "connections" && <ConnectionsSection />}
           {activeSection === "services" && isAdmin && <ServicesSection />}
           {activeSection === "scenarios" && isAdmin && <ScenariosSection />}
           {activeSection === "skillRoutes" && isAdmin && <SkillRoutesSection />}
@@ -362,584 +357,11 @@ function ProjectSection({ projectId }: { projectId: string }) {
 
 /* ── Model Connections (global) ───────────────────────────────────────── */
 
-interface ProviderDef {
-  id: string;
-  name: string;
-  description: string;
-  inputs: { key: string; label: string; type: string; required: boolean; placeholder: string }[];
-  models: { kind: string; name: string; modelName: string }[];
-  defaultConcurrency: number;
-  defaultRateLimitPerMin: number;
-}
-interface ProviderConfig {
-  providerId: string;
-  enabled: boolean;
-  setKeys: string[];
-  lastTestOk: boolean | null;
-  concurrency: number | null;
-  rateLimitPerMin: number | null;
-}
-
-function ConnectionsSection({ isAdmin }: { isAdmin: boolean }) {
-  const { locale } = useI18n();
-  const [scope, setScope] = useState<"user" | "system">("user");
-  // D-001: the classified view is the connection surface — four category tabs,
-  // per-category cards, search/filter and the add drawer. The unclassified
-  // panel below stays reachable for the official scope's pool limits and
-  // ComfyUI workflow management, which D-004 requires to keep working.
-  return (
-    <div className="space-y-4">
-      <ClassifiedConnections isAdmin={isAdmin} onScopeChange={setScope} />
-      {isAdmin && scope === "system" && (
-        <div className="space-y-3 border-t border-edge pt-4">
-          <p className="text-xs text-zinc-500">{commerceText(locale, "connectionsHint")}</p>
-          <ConnectionsPanel scope="system" showPoolLimits showComfyFiles />
-        </div>
-      )}
-    </div>
-  );
-}
-
-interface ProviderDef {
-  id: string;
-  name: string;
-  description: string;
-  inputs: { key: string; label: string; type: string; required: boolean; placeholder: string }[];
-  models: { kind: string; name: string; modelName: string }[];
-  defaultConcurrency: number;
-  defaultRateLimitPerMin: number;
-}
-interface ProviderConfig {
-  providerId: string;
-  enabled: boolean;
-  setKeys: string[];
-  lastTestOk: boolean | null;
-  concurrency: number | null;
-  rateLimitPerMin: number | null;
-}
-
-/**
- * One connection editor per management scope (D-003): the same component
- * drives the admin's official scope (/api/providers) and every user's
- * personal scope (/api/me/providers) — the draft survives failed saves, the
- * test button stays disabled until the draft is saved, and every connection
- * change invalidates the status lights, the model catalog and the bindings.
- */
-function ConnectionsPanel({
-  scope,
-  showPoolLimits,
-  showComfyFiles,
-}: {
-  scope: "user" | "system";
-  showPoolLimits: boolean;
-  showComfyFiles: boolean;
-}) {
-  const { t, locale } = useI18n();
-  const queryClient = useQueryClient();
-  const apiBase = scope === "user" ? "/api/me/providers" : "/api/providers";
-  const queryKeyPrefix = scope === "user" ? "my-providers" : "providers";
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
-  const [testResult, setTestResult] = useState<Record<string, string>>({});
-  const [rowError, setRowError] = useState<Record<string, string | null>>({});
-
-  const data = useQuery({
-    queryKey: [queryKeyPrefix],
-    queryFn: () => api<{ providers: ProviderDef[]; configs: ProviderConfig[] }>(apiBase),
-  });
-
-  const invalidateConnectionViews = () => {
-    queryClient.invalidateQueries({ queryKey: [queryKeyPrefix] });
-    queryClient.invalidateQueries({ queryKey: ["connections"] });
-    queryClient.invalidateQueries({ queryKey: ["me-catalog"] });
-    queryClient.invalidateQueries({ queryKey: ["bindings"] });
-    queryClient.invalidateQueries({ queryKey: ["connection-models"] });
-  };
-
-  const errorText = (message: string): string => {
-    if (message.includes("missing_required_inputs"))
-      return commerceText(locale, "missingRequiredInputs");
-    if (message.includes("invalid_input")) return commerceText(locale, "invalidInput");
-    if (message.includes("network_unreachable")) return commerceText(locale, "stateDisconnected");
-    return message;
-  };
-
-  const save = useMutation({
-    mutationFn: ({ providerId, body }: { providerId: string; body: unknown }) =>
-      api(`${apiBase}/${providerId}`, { method: "PUT", json: body }),
-    // The draft is cleared only after a successful save (D-003); a failed
-    // save keeps it so the user can fix the flagged fields and retry.
-    onSuccess: (_result, variables) => {
-      setDrafts((prev) => ({ ...prev, [variables.providerId]: {} }));
-      setRowError((prev) => ({ ...prev, [variables.providerId]: null }));
-      invalidateConnectionViews();
-    },
-    onError: (error, variables) => {
-      setRowError((prev) => ({
-        ...prev,
-        [variables.providerId]: errorText((error as Error)?.message ?? String(error)),
-      }));
-    },
-  });
-
-  const test = useMutation({
-    mutationFn: (providerId: string) =>
-      api<{ status: { state: string; detail: string } }>(`${apiBase}/${providerId}/test`, {
-        method: "POST",
-      }),
-    onSuccess: (result, providerId) => {
-      setTestResult((prev) => ({ ...prev, [providerId]: result.status.state }));
-      invalidateConnectionViews();
-    },
-    onError: (error, providerId) => {
-      setTestResult((prev) => ({ ...prev, [providerId]: "disconnected" }));
-      const message = error instanceof Error ? error.message : t.connectionTestFailed;
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: `settings-test-${providerId}` });
-    },
-  });
-
-  const configFor = (id: string) => data.data?.configs.find((c) => c.providerId === id);
-  const stateLabel = (state: string): string =>
-    state === "connected"
-      ? commerceText(locale, "stateConnected")
-      : state === "disconnected"
-        ? commerceText(locale, "stateDisconnected")
-        : commerceText(locale, "stateUnknown");
-
-  return (
-    <div className="space-y-3">
-      <div className="divide-y divide-edge rounded-md border border-edge">
-        {data.data?.providers?.map((provider) => {
-          const config = configFor(provider.id);
-          const draft = drafts[provider.id] ?? {};
-          const draftDirty = Object.keys(draft).length > 0;
-          const isOpen = expanded === provider.id;
-          const state = testResult[provider.id];
-          const passwordInputs = provider.inputs.filter((input) => input.type === "password");
-          return (
-            <div key={provider.id}>
-              {/* Compact row: name + small description on the same line */}
-              <div className="flex w-full items-center gap-3 px-3 py-2 hover:bg-surface/60">
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                  onClick={() => setExpanded(isOpen ? null : provider.id)}
-                >
-                  <span className="text-sm font-medium text-white">{provider.name}</span>
-                  <span className="min-w-0 flex-1 truncate text-xs text-zinc-500">
-                    {providerDescription(provider.id, provider.description, t)}
-                  </span>
-                  {test.isPending && test.variables === provider.id ? (
-                    <span className="chip bg-zinc-800 text-zinc-400">…</span>
-                  ) : (
-                    state && (
-                      <span
-                        className={`chip ${
-                          state === "connected"
-                            ? "bg-emerald-900 text-emerald-300"
-                            : state === "disconnected"
-                              ? "bg-red-900 text-red-300"
-                              : "bg-zinc-800 text-zinc-400"
-                        }`}
-                      >
-                        {stateLabel(state)}
-                      </span>
-                    )
-                  )}
-                </button>
-                <label className="flex shrink-0 items-center gap-1.5 text-xs text-zinc-400">
-                  <input
-                    type="checkbox"
-                    checked={config?.enabled ?? false}
-                    onChange={(e) =>
-                      save.mutate({ providerId: provider.id, body: { enabled: e.target.checked } })
-                    }
-                  />
-                  {t.enabled}
-                </label>
-              </div>
-
-              {isOpen && (
-                <div className="space-y-3 border-t border-edge bg-surface/40 px-3 py-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {provider.inputs.map((input) => {
-                      const saved = config?.setKeys.includes(input.key) ?? false;
-                      return (
-                        <span key={input.key} className="flex items-center gap-1">
-                          <input
-                            className="input w-60"
-                            type={input.type === "password" ? "password" : "text"}
-                            {...providerInputAttributes(provider.id, input)}
-                            placeholder={
-                              input.placeholder && !saved
-                                ? input.placeholder
-                                : providerInputPlaceholder(input.key, input.label, saved, t)
-                            }
-                            value={draft[input.key] ?? ""}
-                            onChange={(e) =>
-                              setDrafts((prev) => ({
-                                ...prev,
-                                [provider.id]: {
-                                  ...prev[provider.id],
-                                  [input.key]: e.target.value,
-                                },
-                              }))
-                            }
-                          />
-                          {input.type === "password" && saved && (
-                            <button
-                              type="button"
-                              className="btn-ghost h-8 px-1.5 text-[10px] text-zinc-500"
-                              onClick={() => {
-                                save.mutate({
-                                  providerId: provider.id,
-                                  body: { clearKeys: [input.key] },
-                                });
-                                setDrafts((prev) => ({
-                                  ...prev,
-                                  [provider.id]: { ...prev[provider.id], [input.key]: "" },
-                                }));
-                              }}
-                            >
-                              {commerceText(locale, "clear")}
-                            </button>
-                          )}
-                        </span>
-                      );
-                    })}
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={draftDirty || save.isPending}
-                      onClick={() =>
-                        save.mutate({ providerId: provider.id, body: { inputValues: draft } })
-                      }
-                    >
-                      {t.save}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      title={draftDirty ? commerceText(locale, "saveFirstHint") : undefined}
-                      disabled={draftDirty || test.isPending || !config}
-                      onClick={() => test.mutate(provider.id)}
-                    >
-                      {t.test}
-                    </button>
-                  </div>
-                  {rowError[provider.id] && (
-                    <p className="text-xs text-red-400">{rowError[provider.id]}</p>
-                  )}
-                  {passwordInputs.some((input) => config?.setKeys.includes(input.key)) && (
-                    <p className="text-xs text-zinc-500">
-                      {commerceText(locale, "savedSecret")}:{" "}
-                      {passwordInputs
-                        .filter((input) => config?.setKeys.includes(input.key))
-                        .map((input) => input.label)
-                        .join(", ")}
-                    </p>
-                  )}
-                  {showPoolLimits && (
-                    <PoolLimits
-                      def={provider}
-                      config={config}
-                      onSave={(body) => save.mutate({ providerId: provider.id, body })}
-                    />
-                  )}
-                  <ConnectionModels
-                    providerId={provider.id}
-                    supportedKinds={provider.models.map((model) => model.kind)}
-                    scope={scope}
-                  />
-                  {showComfyFiles && provider.id === "comfyui" && <ComfyFilesManager />}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-/**
- * Per-connection scheduler pool limits. Blank input clears the override → the
- * provider default applies. Saved on blur/Enter and effective on the next
- * dispatch (running jobs are never disturbed).
- */
-function PoolLimits({
-  def,
-  config,
-  onSave,
-}: {
-  def: ProviderDef;
-  config: ProviderConfig | undefined;
-  onSave: (body: { concurrency?: number | null; rateLimitPerMin?: number | null }) => void;
-}) {
-  const { t } = useI18n();
-  const [conc, setConc] = useState(config?.concurrency != null ? String(config.concurrency) : "");
-  const [rate, setRate] = useState(
-    config?.rateLimitPerMin != null ? String(config.rateLimitPerMin) : "",
-  );
-
-  function commitConc() {
-    const raw = conc.trim();
-    if (raw === "") return onSave({ concurrency: null });
-    const n = Math.floor(Number(raw));
-    if (Number.isFinite(n) && n >= 1) onSave({ concurrency: n });
-  }
-  function commitRate() {
-    const raw = rate.trim();
-    if (raw === "") return onSave({ rateLimitPerMin: null });
-    const n = Math.floor(Number(raw));
-    if (Number.isFinite(n) && n >= 0) onSave({ rateLimitPerMin: n });
-  }
-
-  return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-zinc-400">
-      <label className="flex items-center gap-1.5 whitespace-nowrap">
-        {t.concurrencyLimit}
-        <input
-          type="number"
-          min={1}
-          className="input h-7 w-12 py-0 text-xs"
-          placeholder={String(def.defaultConcurrency)}
-          value={conc}
-          onChange={(e) => setConc(e.target.value)}
-          onBlur={commitConc}
-          onKeyDown={(e) => e.key === "Enter" && commitConc()}
-        />
-      </label>
-      <label className="flex items-center gap-1.5 whitespace-nowrap">
-        {t.rateLimitPerMin}
-        <input
-          type="number"
-          min={0}
-          className="input h-7 w-14 py-0 text-xs"
-          placeholder={
-            def.defaultRateLimitPerMin > 0 ? String(def.defaultRateLimitPerMin) : t.unlimited
-          }
-          value={rate}
-          onChange={(e) => setRate(e.target.value)}
-          onBlur={commitRate}
-          onKeyDown={(e) => e.key === "Enter" && commitRate()}
-        />
-      </label>
-      <span className="whitespace-nowrap text-zinc-600">{t.poolLimitsHint}</span>
-    </div>
-  );
-}
-
-/** Small circle: spinner while the workflow adapts, then a ready/failed dot. */
-function ComfyFileStatus({ status, errorReason }: { status: string; errorReason: string | null }) {
-  const { t } = useI18n();
-  if (status === "adapting") {
-    return (
-      <span
-        title={t.adaptingWorkflow}
-        className="inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-zinc-600 border-t-sky-400"
-      />
-    );
-  }
-  if (status === "failed") {
-    return (
-      <span
-        title={errorReason ?? t.adaptationFailed}
-        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-red-500"
-      />
-    );
-  }
-  return (
-    <span
-      title={t.ready}
-      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
-    />
-  );
-}
-
-interface ComfyFileRow {
-  id: string;
-  name: string;
-  kind: string;
-  status: string;
-  errorReason: string | null;
-}
-
-/**
- * ComfyUI workflow registry (global, not project-scoped). Importing the API
- * JSON you export from ComfyUI is the primary action — image vs. video is
- * detected during adaptation, so there's nothing to classify by hand. A paste
- * box stays available for copy-paste, but it's secondary.
- */
-function ComfyFilesManager() {
-  const { t } = useI18n();
-  const queryClient = useQueryClient();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [pasteName, setPasteName] = useState("");
-  const [pasteJson, setPasteJson] = useState("");
-  const [importError, setImportError] = useState<string | null>(null);
-  const { confirm: confirmDelete, dialog: deleteDialog } = useConfirm();
-
-  const files = useQuery({
-    queryKey: ["comfy-files"],
-    queryFn: () => api<{ files: ComfyFileRow[] }>("/api/comfy-files"),
-    // Poll only while a workflow is still being adapted, then stop.
-    refetchInterval: (query) =>
-      query.state.data?.files.some((f) => f.status === "adapting") ? 1500 : false,
-  });
-
-  // kind is a placeholder here — adaptation detects and overwrites it.
-  const add = useMutation({
-    mutationFn: (body: { name: string; json: string }) =>
-      api("/api/comfy-files", { method: "POST", json: { kind: "image", ...body } }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
-    onError: (error) => {
-      const message = error instanceof Error ? error.message : t.failedToImportWorkflow;
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "settings-comfy-add" });
-    },
-  });
-
-  const remove = useMutation({
-    mutationFn: (id: string) => api(`/api/comfy-files/${id}`, { method: "DELETE" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["comfy-files"] }),
-    onError: (error) => {
-      const message = error instanceof Error ? error.message : t.failedToRemoveWorkflow;
-      useFeedbackStore
-        .getState()
-        .notify({ tone: "error", message, mergeKey: "settings-comfy-remove" });
-    },
-  });
-
-  /** Register one workflow, validating JSON client-side so failures are visible. */
-  async function register(name: string, json: string): Promise<boolean> {
-    try {
-      JSON.parse(json);
-    } catch {
-      setImportError(`${name}: ${t.importInvalidJson}`);
-      return false;
-    }
-    try {
-      await add.mutateAsync({ name, json });
-      return true;
-    } catch (err) {
-      setImportError(`${name}: ${err instanceof Error ? err.message : t.importFailed}`);
-      return false;
-    }
-  }
-
-  async function importFiles(list: FileList | null) {
-    if (!list) return;
-    setImportError(null);
-    for (const file of Array.from(list)) {
-      await register(file.name.replace(/\.json$/i, ""), await file.text());
-    }
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  }
-
-  const rows = files.data?.files ?? [];
-
-  return (
-    <div className="space-y-3 border-t border-edge pt-3">
-      <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">{t.comfyFiles}</p>
-      <p className="text-xs text-zinc-500">{t.comfyFilesHint}</p>
-
-      {rows.length > 0 ? (
-        <div className="space-y-1">
-          {rows.map((file) => (
-            <div
-              key={file.id}
-              className="rounded-md bg-surface/60 px-2 py-1.5 text-sm text-zinc-300"
-            >
-              <div className="flex items-center gap-2">
-                <ComfyFileStatus status={file.status} errorReason={file.errorReason} />
-                <span className="chip bg-zinc-800 text-zinc-400">{file.kind}</span>
-                <span className="flex-1 truncate">{file.name}</span>
-                <button
-                  type="button"
-                  className="text-xs text-zinc-500 hover:text-red-400"
-                  onClick={async () => {
-                    if (await confirmDelete(t.comfyFilesDeleteConfirm.replace("{name}", file.name)))
-                      remove.mutate(file.id);
-                  }}
-                >
-                  {t.delete}
-                </button>
-              </div>
-              {file.status === "failed" && file.errorReason && (
-                <p className="mt-1 pl-5 text-xs text-red-400">{file.errorReason}</p>
-              )}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="text-xs text-zinc-600">{t.comfyFilesEmpty}</p>
-      )}
-
-      {importError && (
-        <p className="rounded-md bg-red-950/50 px-2 py-1.5 text-xs text-red-400">{importError}</p>
-      )}
-
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="application/json,.json"
-        multiple
-        className="hidden"
-        onChange={(e) => importFiles(e.target.files)}
-      />
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          className="btn"
-          disabled={add.isPending}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          {t.importApiFile}
-        </button>
-        <button type="button" className="btn-ghost text-xs" onClick={() => setPasteOpen((v) => !v)}>
-          {t.orPasteJson}
-        </button>
-      </div>
-
-      {pasteOpen && (
-        <div className="space-y-2 rounded-md border border-edge bg-surface/40 p-2">
-          <input
-            className="input w-full"
-            placeholder={t.workflowName}
-            value={pasteName}
-            onChange={(e) => setPasteName(e.target.value)}
-          />
-          <textarea
-            className="input min-h-28 w-full resize-y font-mono text-xs"
-            placeholder={t.workflowJson}
-            value={pasteJson}
-            onChange={(e) => setPasteJson(e.target.value)}
-          />
-          <button
-            type="button"
-            className="btn"
-            disabled={!pasteName || !pasteJson || add.isPending}
-            onClick={async () => {
-              setImportError(null);
-              if (await register(pasteName, pasteJson)) {
-                setPasteName("");
-                setPasteJson("");
-                setPasteOpen(false);
-              }
-            }}
-          >
-            {t.addComfyFile}
-          </button>
-        </div>
-      )}
-
-      {deleteDialog}
-    </div>
-  );
+function ConnectionsSection() {
+  // D-001: the classified view is the connection surface — four category
+  // tabs, per-category cards, search/filter and the add drawer. There is a
+  // single scope: everyone manages their own personal connections.
+  return <ClassifiedConnections />;
 }
 
 /* ── Model Services (global default bindings) ─────────────────────────── */

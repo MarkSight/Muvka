@@ -13,9 +13,12 @@ import { useEffect, useState } from "react";
  *
  * 20260912 最终修正：the session rail keeps the complete session list at every
  * non-mobile tier (248px on desktop, 232px on laptop/tablet; drawer below 768).
- * There is no 72px icon-only rail. Only the asset
- * inspector changed: it is an overlay slide-over at every tier now (default
- * collapsed), so `resolveInspectorMode` no longer returns "persistent".
+ * There is no 72px icon-only rail.
+ *
+ * 资产库面板移除: the asset inspector / library drawer and its
+ * `resolveInspectorMode` helper were removed with the panel so the asset
+ * library can be redesigned; `DrawerId` now covers only the drawers that
+ * still exist.
  */
 
 export type ViewportTier = "desktop" | "laptop" | "tablet" | "mobile";
@@ -44,39 +47,28 @@ export function resolveRailMode(tier: ViewportTier): RailMode {
   return tier === "mobile" ? "drawer" : "persistent";
 }
 
-export type InspectorMode = "persistent" | "overlay";
-
-/**
- * 20260912: the asset inspector is an overlay slide-over (360px, default
- * collapsed) at every tier so the composer is never squeezed.
- */
-export function resolveInspectorMode(_tier: ViewportTier): InspectorMode {
-  return "overlay";
-}
-
 /** Whether the top bar must offer a history-drawer toggle (mobile only). */
 export function hasRailToggle(tier: ViewportTier): boolean {
   return tier === "mobile";
 }
 
-// ── Drawer mutual exclusion ──────────────────────────────────────────────
+// ── Drawer exclusivity ───────────────────────────────────────────────────
 
-/** The three exclusive drawer panels on mobile (<768). */
-export type DrawerId = "history" | "assets" | "account";
+/** The exclusive drawer panels on mobile (<768). The asset drawer was removed. */
+export type DrawerId = "history" | "account";
 
 export type DrawerState = {
   historyOpen: boolean;
-  assetsOpen: boolean;
   accountOpen: boolean;
 };
 
 /**
- * Open or close a drawer. Opening one drawer closes the other two
+ * Open or close a drawer. Opening one drawer closes the other
  * (mutual exclusion per D-004). Returns a new DrawerState object.
  *
  * @example
- *   resolveExclusiveDrawer(state, "assets", true)
- *   // => { historyOpen: false, assetsOpen: true, accountOpen: false }
+ *   resolveExclusiveDrawer(state, "account", true)
+ *   // => { historyOpen: false, accountOpen: true }
  */
 export function resolveExclusiveDrawer(
   state: DrawerState,
@@ -84,20 +76,18 @@ export function resolveExclusiveDrawer(
   open: boolean,
 ): DrawerState {
   if (!open) {
-    const key =
-      drawer === "history" ? "historyOpen" : drawer === "assets" ? "assetsOpen" : "accountOpen";
+    const key = drawer === "history" ? "historyOpen" : "accountOpen";
     return { ...state, [key]: false };
   }
   return {
     historyOpen: drawer === "history",
-    assetsOpen: drawer === "assets",
     accountOpen: drawer === "account",
   };
 }
 
 /** Close every drawer — used on Escape keydown and resize-to-desktop. */
 export function closeAllDrawers(): DrawerState {
-  return { historyOpen: false, assetsOpen: false, accountOpen: false };
+  return { historyOpen: false, accountOpen: false };
 }
 
 /**

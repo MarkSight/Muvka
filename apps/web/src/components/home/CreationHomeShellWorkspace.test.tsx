@@ -54,9 +54,9 @@ describe("CreationHomeShell default workspace wiring (T-E06-F02-032)", () => {
     expect(html).toContain("Generate");
     expect(html).toContain('aria-label="Prompt"');
     expect(html).toContain('aria-pressed="true" data-modality-tab="video"');
-    // 20260912: the glass card frame carries the upload/reference quick actions.
-    expect(html).toContain('aria-label="Upload asset"');
-    expect(html).toContain('aria-label="Add reference"');
+    // 资产库面板移除：玻璃卡上的 upload/reference 快捷入口一并删除。
+    expect(html).not.toContain('aria-label="Upload asset"');
+    expect(html).not.toContain('aria-label="Add reference"');
   });
 
   it("lets children override the central slot (T031 slot contract)", () => {

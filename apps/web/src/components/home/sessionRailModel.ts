@@ -81,28 +81,26 @@ export function sessionThreadsUrl(options: {
   return `/api/creation/threads${queryString ? `?${queryString}` : ""}`;
 }
 
-export type DrawerId = "history" | "assets";
+/** The remaining exclusive drawer panel (the asset library drawer was removed). */
+export type DrawerId = "history";
 
 export interface DrawerState {
   historyOpen: boolean;
-  assetsOpen: boolean;
 }
 
 /**
- * D-011 mobile/tablet drawer mutual exclusion: opening one drawer closes the
- * other; closing one never opens the other.
+ * D-011 mobile drawer mutual exclusion. Only the history drawer remains after
+ * the asset-library panel was removed; the helper keeps its `(state, drawer,
+ * open)` shape so a future drawer can be added back without touching callers.
  */
 export function resolveExclusiveDrawer(
   current: DrawerState,
   drawer: DrawerId,
   open: boolean,
 ): DrawerState {
-  if (!open) {
-    return drawer === "history"
-      ? { ...current, historyOpen: false }
-      : { ...current, assetsOpen: false };
-  }
-  return { historyOpen: drawer === "history", assetsOpen: drawer === "assets" };
+  void drawer;
+  if (!open) return { ...current, historyOpen: false };
+  return { historyOpen: true };
 }
 
 export interface RenameState {

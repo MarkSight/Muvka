@@ -1,5 +1,6 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { scheduleThreadTitleGeneration } from "@/lib/server/creationThreadTitle";
 import {
   type GenerationRequestFailure,
   createGenerationRequest,
@@ -127,6 +128,13 @@ export async function POST(req: Request) {
     availability: resolveAvailability(db, userId),
   });
   if (!outcome.ok) return failureResponse(outcome);
+
+  // Fill the auto-title slot when the synchronous heuristic found no usable
+  // topic (e.g. a prompt that is only a hex fragment). Fire-and-forget, guarded
+  // server-side on titleSource='auto' AND title='' — see creationThreadTitle.ts.
+  scheduleThreadTitleGeneration(db, outcome.threadId, {
+    promptText: outcome.normalizedRecipe.prompt.text,
+  });
 
   // Scope truth comes from the frozen request's scope — never from the client.
   // Private scopes project the "" projectId sentinel (NOT NULL column, D-022).

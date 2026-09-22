@@ -46,13 +46,17 @@ export interface ProviderReferenceSummary {
   references: ProviderReference[];
 }
 
-/** A task that is queued/running or that a restart could still resume. */
-const REFERENCING_TASK_STATES = new Set<string>([
-  ...ACTIVE_GENERATION_STATES,
-  "pending",
-  "paused",
-  "failed",
-]);
+/**
+ * A task that could still RUN against the connection. Only dispatchable
+ * states count: the scheduler picks up "pending" rows and restart recovery
+ * leaves running work cancelled — a "failed" row is terminal and never
+ * resumes on its own. The only way a failed task runs again is the user
+ * clicking 重试, and a text-kind retry re-resolves the CURRENT default model
+ * (`retryTaskWithCurrentModel`) rather than the frozen reference, so counting
+ * failed rows here would block deletion forever on a tombstone the user
+ * cannot otherwise clear (there is no task delete).
+ */
+const REFERENCING_TASK_STATES = new Set<string>([...ACTIVE_GENERATION_STATES, "pending", "paused"]);
 
 interface SettingsRow {
   key: string;

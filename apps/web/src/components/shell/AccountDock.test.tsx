@@ -8,7 +8,6 @@ import { AccountDock } from "./AccountDock";
 
 const mockRouterReplace = vi.hoisted(() => vi.fn());
 const mockClearCurrentUserCache = vi.hoisted(() => vi.fn());
-const mockToggleTheme = vi.hoisted(() => vi.fn());
 const mockSetLocale = vi.hoisted(() => vi.fn());
 const mockUseCurrentUser = vi.hoisted(() => vi.fn());
 const mockQueryClientClear = vi.hoisted(() => vi.fn());
@@ -32,19 +31,11 @@ vi.mock("@tanstack/react-query", () => ({
   useQueryClient: mockUseQueryClient,
 }));
 
-vi.mock("@/lib/theme/provider", () => ({
-  useTheme: () => ({ theme: "dark", setTheme: vi.fn(), toggleTheme: mockToggleTheme }),
-}));
-
 vi.mock("@/lib/i18n/provider", () => ({
   useI18n: () => ({
     locale: "en",
     t: {
       settings: "Settings",
-      theme: "Theme",
-      themeLight: "Light",
-      themeDark: "Dark",
-      language: "Language",
       logout: "Log out",
       notSignedIn: "Not signed in",
       account: "Account",
@@ -230,8 +221,16 @@ describe("AccountDock", () => {
       // Menu should now be visible with menu items
       expect(screen.getByRole("menu")).toBeInTheDocument();
       expect(screen.getByText("Settings")).toBeInTheDocument();
-      expect(screen.getByText("Theme")).toBeInTheDocument();
-      expect(screen.getByText("Language")).toBeInTheDocument();
+    });
+
+    it("does NOT offer theme or language controls (they live in Settings → General)", () => {
+      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
+      render(<AccountDock />);
+
+      fireEvent.click(screen.getByRole("button", { name: /account/i }));
+
+      expect(screen.queryByRole("menuitem", { name: /theme/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("combobox", { name: /language/i })).not.toBeInTheDocument();
     });
 
     it("closes menu on second trigger click", () => {
@@ -323,66 +322,6 @@ describe("AccountDock", () => {
 
       fireEvent.click(screen.getByRole("menuitem", { name: /settings/i }));
       expect(screen.getByTestId("settings-modal")).toBeInTheDocument();
-    });
-  });
-
-  describe("action: theme toggle", () => {
-    it("calls toggleTheme when clicking Theme", () => {
-      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
-      render(<AccountDock />);
-
-      fireEvent.click(screen.getByRole("button", { name: /account/i }));
-
-      fireEvent.click(screen.getByRole("menuitem", { name: /theme/i }));
-      expect(mockToggleTheme).toHaveBeenCalledTimes(1);
-    });
-
-    it("shows current theme label (Dark/ Light)", () => {
-      // Light theme variant
-      vi.mocked(vi.importActual("@/lib/theme/provider")).then((mod) => {
-        // Not needed - we override in the mock factory directly
-      });
-      // Instead just check with our dark mock
-      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
-      render(<AccountDock />);
-
-      fireEvent.click(screen.getByRole("button", { name: /account/i }));
-
-      // With theme="dark" in the mock, "Dark" label should appear
-      expect(screen.getByText("Dark")).toBeInTheDocument();
-    });
-  });
-
-  describe("action: language selector", () => {
-    it("calls setLocale when changing language", () => {
-      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
-      render(<AccountDock />);
-
-      fireEvent.click(screen.getByRole("button", { name: /account/i }));
-
-      const select = screen.getByRole("combobox", { name: /language/i });
-      fireEvent.change(select, { target: { value: "zh" } });
-
-      expect(mockSetLocale).toHaveBeenCalledWith("zh");
-    });
-
-    it("renders all LOCALES as options", () => {
-      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
-      render(<AccountDock />);
-
-      fireEvent.click(screen.getByRole("button", { name: /account/i }));
-
-      const select = screen.getByRole("combobox", { name: /language/i });
-      const options = Array.from(select.querySelectorAll("option"));
-      const optionValues = options.map((opt) => (opt as HTMLOptionElement).value);
-      const optionLabels = options.map((opt) => (opt as HTMLOptionElement).textContent);
-
-      expect(optionValues).toContain("en");
-      expect(optionValues).toContain("zh");
-      expect(optionValues).toContain("ja");
-      expect(optionLabels).toContain("English");
-      expect(optionLabels).toContain("中文");
-      expect(optionLabels).toContain("日本語");
     });
   });
 });

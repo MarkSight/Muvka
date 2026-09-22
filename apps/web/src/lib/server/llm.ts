@@ -160,7 +160,21 @@ export function resolveTextLlm(
   projectId: string,
   modelName?: string | null,
 ): ResolvedText {
-  const ownerId = resolveOwnerIdForProject(db, projectId);
+  return resolveTextLlmForOwner(db, resolveOwnerIdForProject(db, projectId), modelName);
+}
+
+/**
+ * Owner-scoped variant of {@link resolveTextLlm} for features that know the
+ * owning user directly instead of through a project (e.g. creation threads in
+ * a private scope, whose scope carries `ownerUserId` but no projectId).
+ * `ownerId` may be null (unknown owner) — the same system-shared-only
+ * visibility a missing project produces.
+ */
+export function resolveTextLlmForOwner(
+  db: MarkArtLandDb,
+  ownerId: string | null,
+  modelName?: string | null,
+): ResolvedText {
   const tiered = enabledProviderConfigsForOwner(db, ownerId);
   const tierByProvider = new Map(tiered.map((entry) => [entry.config.providerId, entry.tier]));
   const match = resolveTextModelCandidate(
@@ -301,6 +315,14 @@ export function buildRecordingLlmClient(
   projectId: string,
   source: string,
   innerOverride?: LlmClient,
+  /**
+   * Optional model-resolution override for callers that resolve the model
+   * against an owner rather than the `projectId` above (e.g. private creation
+   * threads — owner-scoped credentials, but no project to bill, so `projectId`
+   * stays "" and the call runs uncharged). Receives the call's requested model
+   * ref; defaults to the project-scoped `resolveTextLlm`.
+   */
+  resolveOverride?: (modelName?: string | null) => ResolvedText,
 ): LlmClient {
   const inner =
     innerOverride ?? new AiSdkClient((modelName) => resolveTextLlm(db, projectId, modelName).model);
@@ -474,7 +496,9 @@ export function buildRecordingLlmClient(
 
   return {
     async call(input) {
-      const resolved = resolveTextLlm(db, projectId, input.model);
+      const resolved = resolveOverride
+        ? resolveOverride(input.model)
+        : resolveTextLlm(db, projectId, input.model);
       const prepared = await prepareProviderSkillUploadOptions(db, input, resolved);
       const collector = createLifecyclePerformanceCollector();
       const audited = withLifecycleAudit(prepared, resolved, source, collector);

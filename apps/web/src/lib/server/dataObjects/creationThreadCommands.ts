@@ -382,6 +382,36 @@ export function softDeleteCreationThread(
   return domainSuccess({ deleted: true });
 }
 
+/** Tokens the composer injects into prompt text; they never make a good title. */
+const ASSET_MENTION_TOKEN_RE = /@\[asset:[^\]]+\]/g;
+const POSITIONAL_MENTION_TOKEN_RE = /@图\d+/g;
+/** Leading markdown header marker ("# 画一只狼" titles as "画一只狼"). */
+const MARKDOWN_HEADER_PREFIX_RE = /^\s{0,3}#{1,6}\s+/;
+/** A prompt that is only a hex color fragment (e.g. "#94e1") carries no topic. */
+const HEX_COLOR_ONLY_RE = /^#[0-9a-f]{3,8}$/i;
+/** Pure punctuation/symbols ("。。。", "---") carry no topic either. */
+const HAS_WORD_CHARACTER_RE = /[\p{L}\p{N}]/u;
+
+/**
+ * Derive a thread's automatic title from the first submitted prompt: strip
+ * composer noise (asset mentions, markdown headers), collapse whitespace and
+ * cap the length. Returns "" when the prompt carries no usable topic — the
+ * thread then stays untitled for the async title generation to fill
+ * (creationThreadTitle.ts), with the rail showing an untitled placeholder.
+ */
+export function deriveAutoTitle(promptText: string): string {
+  const cleaned = promptText
+    .replace(ASSET_MENTION_TOKEN_RE, " ")
+    .replace(POSITIONAL_MENTION_TOKEN_RE, " ")
+    .replace(MARKDOWN_HEADER_PREFIX_RE, "")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (!cleaned || !HAS_WORD_CHARACTER_RE.test(cleaned) || HEX_COLOR_ONLY_RE.test(cleaned)) {
+    return "";
+  }
+  return cleaned.slice(0, 80);
+}
+
 /** Touch activity + apply the automatic title on first submission. */
 export function touchThreadOnSubmission(
   db: MarkArtLandDb,
@@ -396,7 +426,7 @@ export function touchThreadOnSubmission(
     updatedAt: submittedAt,
   };
   if (thread.titleSource === "auto" && !thread.title.trim()) {
-    const derived = promptText.trim().replace(/\s+/g, " ").slice(0, 80);
+    const derived = deriveAutoTitle(promptText);
     if (derived) updates.title = derived;
   }
   db.update(creationThreads).set(updates).where(eq(creationThreads.id, threadId)).run();

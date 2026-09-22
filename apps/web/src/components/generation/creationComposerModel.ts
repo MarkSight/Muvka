@@ -392,20 +392,27 @@ export type ComposerConflictField =
   | "inputs";
 
 /**
- * Capability conflicts that render in the inline hint. The pristine empty
- * draft is the resting state — the validate API answers it with the
- * `recipe_incomplete` complaint, which is implied by the placeholder and
- * never renders as an error there (空草稿无报错). Every other conflict (local
- * or remote) stays visible in any state.
+ * Capability conflicts that render in the inline hint. `recipe_incomplete` is
+ * the validate API's statement about the EMPTY draft only (wire contract in
+ * app/api/generations/validate); it is implied by the placeholder and is never
+ * user-actionable, so it never renders — in any state (空草稿无报错).
+ *
+ * 20260912 fix: the complaint used to be filtered only while the draft was
+ * still pristine. Because the parent keeps the last validate answer until a
+ * new one lands, the empty draft's `recipe_incomplete` was still in
+ * `props.remoteConflicts` when the user typed the first character; the draft
+ * then stopped being pristine and the stale complaint popped up as an error
+ * box mid-typing. Dropping it unconditionally closes that window.
+ *
+ * Every other conflict (local or remote) stays visible in any state.
  */
 export function visibleComposerConflicts(
   recipe: GenerationRecipe,
   conflicts: readonly GenerationCapabilityConflict[],
 ): GenerationCapabilityConflict[] {
-  if (!isPristineDraft(recipe)) return [...conflicts];
-  // `recipe_incomplete` is emitted by the validate API for the empty draft
-  // (wire contract in app/api/generations/validate) but is deliberately not a
-  // shared capability code — compare on the wire string.
+  void recipe;
+  // `recipe_incomplete` is not part of the shared capability-code union, so
+  // compare on the wire string.
   return conflicts.filter((conflict) => (conflict.code as string) !== "recipe_incomplete");
 }
 

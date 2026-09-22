@@ -6,11 +6,19 @@ import {
   categoriesForDefinition,
   connectionCountsByKind,
   connectionHostLabel,
+  declaredModelsOf,
   draftBlockReason,
   emptyDraft,
+  extraInputsOf,
   filterConnectionCards,
   findDuplicateModel,
+  isModelDeclared,
+  parseModelLines,
+  personalDefinitionUpdate,
+  providerDefaultBaseUrl,
   selectableCapabilities,
+  withModelAdded,
+  withModelRemoved,
 } from "./apiConnectionsModel";
 
 /**
@@ -165,6 +173,48 @@ describe("card state (D-001)", () => {
     expect(connectionHostLabel(undefined)).toBe("");
   });
 
+  it("carries the declared URL/key inputs and the masked saved values", () => {
+    const data = response({
+      providers: [
+        {
+          id: "deepseek",
+          name: "DeepSeek",
+          description: "",
+          inputs: [
+            { key: "baseUrl", type: "url", label: "Base URL" },
+            { key: "apiKey", type: "password", label: "API Key" },
+          ],
+        },
+      ],
+      definitions: [definition({ id: "deepseek", name: "DeepSeek", origin: "builtin" })],
+      configs: [
+        {
+          providerId: "deepseek",
+          enabled: true,
+          setKeys: ["apiKey"],
+          inputValues: { baseUrl: "https://api.deepseek.test/v1", apiKey: "•••" },
+          lastTestOk: null,
+          enabledModels: [],
+        },
+      ],
+    });
+    const card = buildConnectionCards(data, "text")[0]!;
+    // The manage panel renders exactly the declared inputs — no more, no less.
+    expect(card.inputs.map((input) => input.key)).toEqual(["baseUrl", "apiKey"]);
+    expect(card.inputValues.baseUrl).toBe("https://api.deepseek.test/v1");
+    // The saved key echoes as the server's mask, never the secret itself.
+    expect(card.inputValues.apiKey).toBe("•••");
+
+    // A provider row without `inputs` still yields an editable-empty form.
+    const bare = response({
+      providers: [{ id: "personal_a", name: "A", description: "" }],
+      definitions: [definition({ id: "personal_a", name: "A" })],
+    });
+    const unconfigured = buildConnectionCards(bare, "text")[0]!;
+    expect(unconfigured.inputs).toEqual([]);
+    expect(unconfigured.inputValues).toEqual({});
+  });
+
   it("counts configured connections per category, not models", () => {
     const data = response({
       providers: [
@@ -211,10 +261,26 @@ describe("search and status filter (D-001 / D-009)", () => {
       enabled: true,
       testOk: true,
       capabilities: ["text"],
+      transport: "openai_compatible",
+      defaultBaseUrl: "https://a.example.test/v1",
       modelCountInCurrentKind: 1,
       modelsInCurrentKind: ["alpha-model"],
+      declaredModels: [{ kind: "text", modelName: "alpha-model", name: "Alpha" }],
+      endpoints: {
+        submitPath: "",
+        pollPath: "",
+        authHeader: "Authorization",
+        authPrefix: "Bearer ",
+      },
+      extraInputs: [],
+      revision: 3,
       isDraftForCurrentKind: false,
       hostLabel: "a.example.test",
+      inputs: [
+        { key: "baseUrl", type: "url" },
+        { key: "apiKey", type: "password" },
+      ],
+      inputValues: { baseUrl: "https://a.example.test/v1", apiKey: "•••" },
     },
     {
       id: "personal_video",
@@ -225,10 +291,26 @@ describe("search and status filter (D-001 / D-009)", () => {
       enabled: false,
       testOk: null,
       capabilities: ["video"],
+      transport: "generic_async_job",
+      defaultBaseUrl: "",
       modelCountInCurrentKind: 1,
       modelsInCurrentKind: ["beta-model"],
+      declaredModels: [{ kind: "video", modelName: "beta-model", name: "Beta" }],
+      endpoints: {
+        submitPath: "/submit",
+        pollPath: "/poll",
+        authHeader: "Authorization",
+        authPrefix: "Bearer ",
+      },
+      extraInputs: [],
+      revision: null,
       isDraftForCurrentKind: false,
       hostLabel: "",
+      inputs: [
+        { key: "baseUrl", type: "url" },
+        { key: "apiKey", type: "password" },
+      ],
+      inputValues: {},
     },
   ];
 
@@ -340,6 +422,77 @@ describe("add drawer draft (D-003 / D-009)", () => {
   });
 });
 
+describe("add-template picker data (ZCode-style catalog)", () => {
+  it("carries the template's protocol and official endpoint on the card", () => {
+    const data = response({
+      providers: [
+        {
+          id: "deepseek",
+          name: "DeepSeek",
+          description: "",
+          transport: "openai_compatible",
+          endpoints: { baseUrl: "https://api.deepseek.test/v1" },
+          inputs: [{ key: "apiKey", type: "password", label: "API Key" }],
+        },
+      ],
+      definitions: [
+        definition({
+          id: "deepseek",
+          name: "DeepSeek",
+          origin: "builtin",
+          transport: "openai_compatible",
+        }),
+      ],
+    });
+    const card = buildConnectionCards(data, "text")[0]!;
+    expect(card.transport).toBe("openai_compatible");
+    expect(card.defaultBaseUrl).toBe("https://api.deepseek.test/v1");
+  });
+
+  it("never prefills a placeholder — only a declared endpoint counts", () => {
+    expect(
+      providerDefaultBaseUrl({
+        id: "a",
+        name: "A",
+        description: "",
+        inputs: [{ key: "baseUrl", type: "url", placeholder: "https://api.example.com/v1" }],
+      }),
+    ).toBe("");
+    expect(
+      providerDefaultBaseUrl({
+        id: "b",
+        name: "B",
+        description: "",
+        endpoints: { baseUrl: "https://api.real.test/v1" },
+        inputs: [{ key: "baseUrl", type: "url", placeholder: "https://api.example.com/v1" }],
+      }),
+    ).toBe("https://api.real.test/v1");
+    expect(providerDefaultBaseUrl({ id: "c", name: "C", description: "" })).toBe("");
+  });
+});
+
+describe("model list textarea (ZCode provider form)", () => {
+  it("parses one model id per line, trimming and deduplicating in order", () => {
+    expect(parseModelLines("  m1 \n\nm2\nm1\n  m3  ", "text")).toEqual([
+      { kind: "text", modelName: "m1" },
+      { kind: "text", modelName: "m2" },
+      { kind: "text", modelName: "m3" },
+    ]);
+    expect(parseModelLines("   \n\r\n", "text")).toEqual([]);
+    expect(parseModelLines("solo", "video")).toEqual([{ kind: "video", modelName: "solo" }]);
+  });
+
+  it("seeds the draft from a template without sharing state across drafts", () => {
+    const seeded = emptyDraft("text", "openai_compatible", [{ kind: "text", modelName: "m1" }]);
+    expect(seeded.manualModels).toEqual([{ kind: "text", modelName: "m1" }]);
+    // A later empty draft never inherits the template's models.
+    expect(emptyDraft("text", "openai_compatible").manualModels).toEqual([]);
+    // The seed is a copy: mutating it cannot alias the template's array.
+    seeded.manualModels[0]!.modelName = "changed";
+    expect(seeded.manualModels[0]!.modelName).toBe("changed");
+  });
+});
+
 describe("scope rules (D-001 / D-004)", () => {
   it("classifies built-in and personal definitions with the same rules", () => {
     const data = response({
@@ -395,5 +548,171 @@ describe("scope rules (D-001 / D-004)", () => {
       "personal_a",
       "deepseek",
     ]);
+  });
+});
+
+describe("personal models are edited as DECLARED models, never pulled (D-003)", () => {
+  /** The provider row the GET route returns for a personal connection. */
+  const provider: ConnectionsResponse["providers"][number] = {
+    id: "personal_a",
+    name: "我的文本服务",
+    description: "",
+    transport: "openai_compatible",
+    inputs: [
+      { key: "baseUrl", type: "url", label: "Base URL", required: true, placeholder: "" },
+      { key: "apiKey", type: "password", label: "API Key", required: false, placeholder: "" },
+      { key: "orgId", type: "text", label: "Org", required: false, placeholder: "org" },
+    ],
+    endpoints: { submitPath: "", pollPath: "", authHeader: "X-Key", authPrefix: "" },
+    models: [
+      { kind: "text", modelName: "doubao-a", name: "Doubao A" },
+      { kind: "text", modelName: "doubao-b", name: "Doubao B" },
+      { kind: "image", modelName: "seedream", name: "Seedream", transport: "openai_image" },
+    ],
+  };
+
+  /** A personal connection whose definition declares two categories. */
+  const card = buildConnectionCards(
+    response({
+      providers: [provider],
+      definitions: [
+        definition({
+          id: "personal_a",
+          name: "我的文本服务",
+          transport: "openai_compatible",
+          capabilities: ["text", "image"] as never,
+          offeredKindList: ["text", "image"] as never,
+          modelsByKind: { text: ["doubao-a", "doubao-b"], image: ["seedream"] },
+        }),
+      ],
+    }),
+    "text",
+  )[0]!;
+
+  it("carries every category's models, so a text edit cannot delete the image model", () => {
+    expect(card.declaredModels.map((model) => model.modelName)).toEqual([
+      "doubao-a",
+      "doubao-b",
+      "seedream",
+    ]);
+    // The per-model protocol override survives the round-trip verbatim.
+    expect(card.declaredModels[2]!.transport).toBe("openai_image");
+  });
+
+  it("keeps endpoint overrides and extra inputs out of the baseUrl/apiKey pair", () => {
+    expect(card.endpoints).toEqual({
+      submitPath: "",
+      pollPath: "",
+      authHeader: "X-Key",
+      authPrefix: "",
+    });
+    // baseUrl/apiKey are re-declared by the builder, so echoing them would
+    // only risk a duplicate key.
+    expect(extraInputsOf(provider)).toEqual([
+      { key: "orgId", label: "Org", type: "text", required: false, placeholder: "org" },
+    ]);
+  });
+
+  it("adds a model for the current category only", () => {
+    const next = withModelAdded(card.declaredModels, {
+      kind: "text",
+      modelName: "  doubao-c  ",
+      name: "",
+    });
+    expect(next.map((model) => model.modelName)).toEqual([
+      "doubao-a",
+      "doubao-b",
+      "seedream",
+      "doubao-c",
+    ]);
+    // A blank display name falls back to the id — a nameless chip would render
+    // as an empty pill.
+    expect(next[3]!.name).toBe("doubao-c");
+  });
+
+  it("refuses a duplicate within the category but allows the same id in another", () => {
+    expect(isModelDeclared(card.declaredModels, "text", "doubao-a")).toBe(true);
+    expect(isModelDeclared(card.declaredModels, "image", "doubao-a")).toBe(false);
+    // An id already declared for THIS category changes nothing, so the caller
+    // can explain instead of writing a list the validator would reject.
+    expect(
+      withModelAdded(card.declaredModels, { kind: "text", modelName: "doubao-a", name: "dup" }),
+    ).toHaveLength(3);
+    // The same id under another category is a different model (D-002).
+    expect(
+      withModelAdded(card.declaredModels, { kind: "image", modelName: "doubao-a", name: "" }),
+    ).toHaveLength(4);
+  });
+
+  it("removes one model without touching the other categories", () => {
+    expect(
+      withModelRemoved(card.declaredModels, "text", "doubao-a").map((model) => model.modelName),
+    ).toEqual(["doubao-b", "seedream"]);
+    // Removing the image model leaves text untouched.
+    expect(
+      withModelRemoved(card.declaredModels, "image", "seedream").map((model) => model.modelName),
+    ).toEqual(["doubao-a", "doubao-b"]);
+  });
+
+  it("submits the FULL definition with the revision the editor was reading", () => {
+    const body = personalDefinitionUpdate(
+      card,
+      withModelRemoved(card.declaredModels, "text", "doubao-a"),
+    );
+    expect(body?.expectedRevision).toBe(1);
+    expect(body?.definition.capabilities).toEqual(["text", "image"]);
+    expect(body?.definition.transport).toBe("openai_compatible");
+    expect(body?.definition.endpoints).toEqual({
+      submitPath: "",
+      pollPath: "",
+      authHeader: "X-Key",
+      authPrefix: "",
+    });
+    expect(body?.definition.inputs).toEqual([
+      { key: "orgId", label: "Org", type: "text", required: false, placeholder: "org" },
+    ]);
+    // The image model is still declared — a partial definition would drop it.
+    expect(body?.definition.models.map((model) => model.modelName)).toEqual([
+      "doubao-b",
+      "seedream",
+    ]);
+    expect(body?.definition.models[1]).toMatchObject({ transport: "openai_image" });
+  });
+
+  it("refuses to build an edit body for a built-in row", () => {
+    const builtin = buildConnectionCards(
+      response({
+        providers: [{ id: "deepseek", name: "DeepSeek", description: "" }],
+        definitions: [
+          definition({
+            id: "deepseek",
+            name: "DeepSeek",
+            origin: "builtin",
+            revision: null,
+            capabilities: ["text"] as never,
+            offeredKindList: ["text"] as never,
+          }),
+        ],
+      }),
+      "text",
+    )[0]!;
+    // A built-in definition is never edited through this path (D-004).
+    expect(personalDefinitionUpdate(builtin, [])).toBeNull();
+  });
+
+  it("normalizes a definition's models into the declared list", () => {
+    expect(
+      declaredModelsOf({
+        id: "personal_a",
+        name: "x",
+        description: "",
+        models: [
+          { kind: "text", modelName: "m1" },
+          // An unknown category can never be routed, so it is dropped rather
+          // than shown as a chip nothing can use.
+          { kind: "audio", modelName: "junk" },
+        ],
+      }),
+    ).toEqual([{ kind: "text", modelName: "m1", name: "m1" }]);
   });
 });

@@ -332,7 +332,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "generationEvents",
     ],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/creationThreadCommands.ts; apps/web/src/lib/server/dataObjects/generationRequestCommands.ts; apps/web/src/lib/server/dataObjects/mediaVersionCommands.ts; apps/web/src/lib/server/dataObjects/mediaMembershipCommands.ts; apps/web/src/lib/server/dataObjects/mediaVersionGc.ts; apps/web/src/lib/server/privateCreationDeletion.ts",
+      "apps/web/src/lib/server/dataObjects/creationThreadCommands.ts; apps/web/src/lib/server/creationThreadTitle.ts; apps/web/src/lib/server/dataObjects/generationRequestCommands.ts; apps/web/src/lib/server/dataObjects/mediaVersionCommands.ts; apps/web/src/lib/server/dataObjects/mediaMembershipCommands.ts; apps/web/src/lib/server/dataObjects/mediaVersionGc.ts; apps/web/src/lib/server/privateCreationDeletion.ts",
     queryOwner:
       "apps/web/src/lib/server/creationScopeGuard.ts; apps/web/src/lib/server/dataObjects/creationScopeAudit.ts",
     adapters: [

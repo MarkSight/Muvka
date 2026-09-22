@@ -93,6 +93,18 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
     onError: () => setFeedback(t.operationFailed),
   });
 
+  const deleteTask = useMutation({
+    mutationFn: (taskId: string) =>
+      api(
+        `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/delete`,
+        {
+          method: "POST",
+        },
+      ),
+    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onError: () => setFeedback(t.operationFailed),
+  });
+
   const retryBatch = useMutation({
     mutationFn: (taskIds: string[]) =>
       api<BatchRetryResponse>(`/api/projects/${encodeURIComponent(projectId)}/tasks`, {
@@ -256,13 +268,24 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
                     task={task}
                     onCancel={(nextTask) => cancelTask.mutate(nextTask.id)}
                     onRetry={(nextTask) => retryTask.mutate(nextTask.id)}
+                    onDelete={(nextTask) =>
+                      void confirm({
+                        message: t.queueDeleteConfirm,
+                        confirmLabel: t.queueDelete,
+                        destructive: true,
+                      }).then((ok) => {
+                        if (ok) deleteTask.mutate(nextTask.id);
+                      })
+                    }
                     onNavigate={navigateToTask}
                     pendingAction={
                       cancelTask.isPending && cancelTask.variables === task.id
                         ? "cancel"
                         : retryTask.isPending && retryTask.variables === task.id
                           ? "retry"
-                          : null
+                          : deleteTask.isPending && deleteTask.variables === task.id
+                            ? "delete"
+                            : null
                     }
                   />
                 </div>

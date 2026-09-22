@@ -31,6 +31,7 @@ vi.mock("@/lib/i18n/provider", () => ({
   useI18n: () => ({ t: DICTIONARIES.zh, locale: "zh", setLocale: vi.fn() }),
 }));
 
+import { GeneralSection } from "./GeneralSection";
 import { SettingsModal } from "./SettingsModal";
 
 function renderSettings(role: "user" | "admin"): string {
@@ -57,22 +58,41 @@ describe("settings section gating and commerce i18n (D-003)", () => {
   it("shows exactly one API-connections entry and hides admin tabs from users", () => {
     const html = renderSettings("user");
     expect(html).toContain(COMMERCE_STRINGS.apiConnections.zh);
-    expect(html).toContain(COMMERCE_STRINGS.scopePersonal.zh);
     expect(html).not.toContain(DICTIONARIES.zh.modelServices);
     expect(html).not.toContain(DICTIONARIES.zh.scenariosSection);
     expect(html).not.toContain(DICTIONARIES.zh.skillRoutesSection);
     expect(html).not.toContain(DICTIONARIES.zh.storage);
-    // The user never sees the official/personal scope switch — they edit personal only.
-    expect(html).not.toContain(COMMERCE_STRINGS.scopeLabel.zh);
+    // There is no scope switch anywhere: the label would imply a choice that
+    // no longer exists.
+    expect(html).not.toContain("管理范围");
   });
 
-  it("shows the official scope switch and system tabs for admins", () => {
+  it("shows the system tabs for admins (still no scope switch)", () => {
     const html = renderSettings("admin");
     expect(html).toContain(COMMERCE_STRINGS.apiConnections.zh);
-    expect(html).toContain(COMMERCE_STRINGS.scopeSystem.zh);
     expect(html).toContain(DICTIONARIES.zh.modelServices);
     expect(html).toContain(DICTIONARIES.zh.scenariosSection);
     expect(html).toContain(DICTIONARIES.zh.skillRoutesSection);
     expect(html).toContain(DICTIONARIES.zh.storage);
+    expect(html).not.toContain("管理范围");
+  });
+
+  it("offers the General tab (theme + language) to users and admins alike", () => {
+    for (const role of ["user", "admin"] as const) {
+      const html = renderSettings(role);
+      expect(html).toContain(DICTIONARIES.zh.generalSection);
+    }
+  });
+
+  it("renders theme choices and every locale inside the General section", () => {
+    const html = renderToStaticMarkup(<GeneralSection />);
+    expect(html).toContain(DICTIONARIES.zh.theme);
+    expect(html).toContain(DICTIONARIES.zh.themeLight);
+    expect(html).toContain(DICTIONARIES.zh.themeDark);
+    expect(html).toContain(DICTIONARIES.zh.language);
+    // The language selector lists every supported locale.
+    expect(html).toContain("English");
+    expect(html).toContain("中文");
+    expect(html).toContain("日本語");
   });
 });

@@ -21,6 +21,7 @@
 
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { scheduleThreadTitleGeneration } from "@/lib/server/creationThreadTitle";
 import {
   DeriveRecipeError,
   type GenerationRequestFailure,
@@ -241,6 +242,12 @@ export async function POST(req: Request) {
     },
   });
   if (!outcome.ok) return failureResponse(outcome);
+
+  // Same auto-title fill as the submit route: harmless no-op once the thread
+  // carries a heuristic or user title. Fire-and-forget — see creationThreadTitle.ts.
+  scheduleThreadTitleGeneration(db, outcome.threadId, {
+    promptText: outcome.normalizedRecipe.prompt.text,
+  });
 
   // D-002: the durable handoff — exactly one creation_generation task per
   // frozen request, through the shared submission owner. A replay after a

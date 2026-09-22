@@ -1,7 +1,7 @@
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
-import { checkConnection } from "../status.js";
+import { checkConnection, probeProviderModel } from "../status.js";
 
 function config(overrides: Partial<ProviderConfig> = {}): ProviderConfig {
   return {
@@ -121,5 +121,96 @@ describe("checkConnection", () => {
       fakeFetch(500),
     );
     expect(disconnected.state).toBe("disconnected");
+  });
+});
+
+describe("probeProviderModel", () => {
+  const openaiDef: ProviderDef = {
+    id: "personal_test",
+    version: "1.0",
+    name: "Test",
+    description: "",
+    transport: "openai_compatible",
+    defaultConcurrency: 1,
+    defaultRateLimitPerMin: 0,
+    inputs: [],
+    endpoints: { baseUrl: "", submitPath: "", pollPath: "", authHeader: "", authPrefix: "" },
+    models: [],
+  };
+
+  function listingFetch(ids: string[], status = 200): typeof fetch {
+    return (async () => ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => ({ data: ids.map((id) => ({ id })) }),
+    })) as unknown as typeof fetch;
+  }
+
+  it("confirms a hand-typed model that the endpoint really lists", async () => {
+    const result = await probeProviderModel(
+      openaiDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test/api/v3" } }),
+      "doubao-pro-32k",
+      listingFetch(["doubao-pro-32k", "doubao-lite-32k"]),
+    );
+    expect(result).toMatchObject({ ok: true, code: null, httpStatus: 200 });
+    expect(result.listedModelNames).toEqual(["doubao-pro-32k", "doubao-lite-32k"]);
+  });
+
+  it("reports a typo'd model id as not found rather than as a broken connection", async () => {
+    const result = await probeProviderModel(
+      openaiDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test/api/v3" } }),
+      "doubao-pro-33k",
+      listingFetch(["doubao-pro-32k"]),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("model_probe_not_found");
+  });
+
+  it("distinguishes an auth failure from an unreachable host", async () => {
+    const unauthorized = await probeProviderModel(
+      openaiDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test", apiKey: "bad" } }),
+      "m",
+      fakeFetch(401),
+    );
+    expect(unauthorized.code).toBe("model_probe_auth_failed");
+
+    const unreachable = await probeProviderModel(
+      openaiDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test" } }),
+      "m",
+      fakeFetch(new Error("ECONNREFUSED")),
+    );
+    expect(unreachable.code).toBe("model_probe_unreachable");
+    expect(unreachable.httpStatus).toBeNull();
+  });
+
+  it("never reports success without a base URL", async () => {
+    let called = false;
+    const result = await probeProviderModel(
+      openaiDef,
+      config({ inputValues: {} }),
+      "m",
+      (async () => {
+        called = true;
+        return { ok: true, status: 200 } as Response;
+      }) as typeof fetch,
+    );
+    expect(result).toMatchObject({ ok: false, code: "model_probe_no_endpoint" });
+    expect(called).toBe(false);
+  });
+
+  it("refuses to fake a verdict for a transport with no listing endpoint", async () => {
+    const comfyDef: ProviderDef = { ...openaiDef, id: "comfyui", transport: "comfyui" };
+    const result = await probeProviderModel(
+      comfyDef,
+      config({ inputValues: { baseUrl: "http://example.test" } }),
+      "anything",
+      fakeFetch(200),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe("model_probe_not_found");
   });
 });

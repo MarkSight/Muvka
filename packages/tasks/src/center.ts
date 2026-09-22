@@ -330,6 +330,19 @@ export class TaskCenter {
     return { cancelled: unfinished.length };
   }
 
+  /**
+   * Remove a settled task row from the queue history (the queue delete entry).
+   * Never deletes a pending/running task: its result (or its failure record) is
+   * still owned by a worker. Returns whether a row was deleted.
+   */
+  remove(id: string, projectId: string): boolean {
+    const task = this.get(id);
+    if (!task || task.projectId !== projectId) return false;
+    if (task.state === "pending" || task.state === "running") return false;
+    this.db.delete(tasks).where(eq(tasks.id, id)).run();
+    return true;
+  }
+
   start(): void {
     if (this.timer) return;
     // A process restart is not enough evidence that another worker died: a
@@ -468,7 +481,7 @@ export class TaskCenter {
     for (const f of this.inFlight.values()) {
       if (!f.slotReleased) {
         active.set(f.pool, (active.get(f.pool) ?? 0) + 1);
-        const k = `${f.pool} ${f.project}`;
+        const k = `${f.pool}\0${f.project}`;
         activePP.set(k, (activePP.get(k) ?? 0) + 1);
       }
       if (f.serialKey) activeSerial.add(f.serialKey);
@@ -509,7 +522,7 @@ export class TaskCenter {
         ) {
           continue;
         }
-        const fairness = activePP.get(`${pool} ${task.projectId}`) ?? 0;
+        const fairness = activePP.get(`${pool}\0${task.projectId}`) ?? 0;
         const rank: [number, number, number] = [
           this.policy.priority(task),
           fairness,
@@ -526,7 +539,7 @@ export class TaskCenter {
       const pool = this.poolOf(best);
       const serialKey = this.policy.serialKey(best);
       active.set(pool, (active.get(pool) ?? 0) + 1);
-      activePP.set(`${pool} ${best.projectId}`, fairnessNext(activePP, pool, best.projectId));
+      activePP.set(`${pool}\0${best.projectId}`, fairnessNext(activePP, pool, best.projectId));
       dispatchedThisTick.set(pool, (dispatchedThisTick.get(pool) ?? 0) + 1);
       if (serialKey) serialThisTick.add(serialKey);
       toRun.push(best);
@@ -745,7 +758,7 @@ function lessThan(a: readonly number[], b: readonly number[]): boolean {
 }
 
 function fairnessNext(map: Map<string, number>, pool: string, project: string): number {
-  return (map.get(`${pool} ${project}`) ?? 0) + 1;
+  return (map.get(`${pool}\0${project}`) ?? 0) + 1;
 }
 
 function equivalentTask(task: TaskRow, input: CreateTaskInput): boolean {

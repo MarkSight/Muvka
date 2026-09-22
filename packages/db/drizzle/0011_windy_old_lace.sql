@@ -1,4 +1,4 @@
-CREATE TABLE `personal_provider_definitions` (
+CREATE TABLE IF NOT EXISTS `personal_provider_definitions` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,
 	`definition` text DEFAULT '{}' NOT NULL,
@@ -10,5 +10,5 @@ CREATE TABLE `personal_provider_definitions` (
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `personal_provider_defs_request_unique` ON `personal_provider_definitions` (`user_id`,`request_id`);--> statement-breakpoint
-CREATE INDEX `personal_provider_defs_user_idx` ON `personal_provider_definitions` (`user_id`,`created_at`);
+CREATE UNIQUE INDEX IF NOT EXISTS `personal_provider_defs_request_unique` ON `personal_provider_definitions` (`user_id`,`request_id`);--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS `personal_provider_defs_user_idx` ON `personal_provider_definitions` (`user_id`,`created_at`);

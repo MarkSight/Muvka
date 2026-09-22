@@ -578,6 +578,41 @@ describe("DELETE /api/me/providers/[providerId]", () => {
     expect(body.references.map((r) => r.kind)).toContain("active_task");
   });
 
+  it("does not count a FAILED task as a blocking reference", async () => {
+    const created = await createProvider();
+    const providerId = (created.body.provider as { id: string }).id;
+    const { tasks } = await import("@markartland/db");
+    const { projects } = await import("@markartland/db");
+    state.db
+      .insert(projects)
+      .values({ id: "prj_a", userId: "uA", name: "P", createdAt: 1, updatedAt: 1 })
+      .run();
+    state.db
+      .insert(tasks)
+      .values({
+        id: "tsk_failed",
+        projectId: "prj_a",
+        type: "story_bible_generation",
+        state: "failed",
+        model: `${providerId}::my-text`,
+        payload: {},
+        createdAt: 1,
+      })
+      .run();
+
+    // A failed row is terminal: the scheduler never dispatches it and restart
+    // recovery never resumes it. The only way back is the user's explicit
+    // 重试 — which for a text task re-resolves the CURRENT default model —
+    // so a tombstone task must not block removing the connection forever
+    // (there is no task delete to clear it with).
+    const response = await DELETE(
+      new Request("http://localhost", { method: "DELETE" }),
+      params(providerId),
+    );
+    expect(response.status).toBe(204);
+    expect(state.db.select().from(personalProviderDefinitions).all()).toHaveLength(0);
+  });
+
   it("404s another user's definition and 204s an already-removed one", async () => {
     const created = await createProvider();
     const providerId = (created.body.provider as { id: string }).id;

@@ -171,6 +171,33 @@ describe("TaskCenter", () => {
     expect(center.list("p1", ["cancelled"])).toHaveLength(1);
   });
 
+  it("removes only settled tasks and only within the owning project", async () => {
+    const center = new TaskCenter(makeDb());
+    center.registerWorker("export", () => {
+      throw new Error("boom");
+    });
+    const gates = new Map<string, () => void>();
+    center.registerWorker("chapter_writing", gatedWorker(gates));
+    const failed = center.create({ projectId: "p1", type: "export", maxRetries: 0 });
+    const running = center.create({ projectId: "p1", type: "chapter_writing" });
+
+    center.tick();
+    await flush();
+    expect(center.get(failed.id)?.state).toBe("failed");
+    expect(center.get(running.id)?.state).toBe("running");
+
+    // Unfinished tasks and other projects' rows are never deletable.
+    expect(center.remove(running.id, "p1")).toBe(false);
+    expect(center.remove(failed.id, "p2")).toBe(false);
+    expect(center.get(failed.id)).toBeDefined();
+
+    expect(center.remove(failed.id, "p1")).toBe(true);
+    expect(center.get(failed.id)).toBeUndefined();
+    expect(center.list("p1").some((t) => t.id === failed.id)).toBe(false);
+
+    gates.get(running.id)?.();
+  });
+
   it("reuses an active equivalent task instead of creating a duplicate", () => {
     const center = new TaskCenter(makeDb());
     const first = center.create({

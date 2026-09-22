@@ -4,6 +4,7 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   CONNECTION_KINDS,
+  CONNECTION_MAX_MODELS,
   type ConnectionKind,
   CreatePersonalProviderBodySchema,
   type PersonalProviderDefinitionInput,
@@ -45,6 +46,75 @@ export interface ConnectionDefinitionDto {
   requestId: string | null;
 }
 
+/**
+ * The full definition row the GET returns; only the fields the view renders
+ * are typed. `inputs` drives the manage panel's URL/key form.
+ */
+export interface ConnectionProviderDto {
+  id: string;
+  name: string;
+  description: string;
+  inputs?: {
+    key: string;
+    type?: string;
+    label?: string;
+    placeholder?: string;
+    required?: boolean;
+  }[];
+  /**
+   * The GET route returns the full definition rows, so the protocol and the
+   * declared endpoint travel with the provider — the add-template picker
+   * prefills the form from them without a second request.
+   */
+  transport?: string;
+  endpoints?: {
+    baseUrl?: string;
+    submitPath?: string;
+    pollPath?: string;
+    authHeader?: string;
+    authPrefix?: string;
+  };
+  models?: {
+    kind: string;
+    modelName: string;
+    name?: string;
+    /** Per-model protocol override; absent means "inherit the provider's". */
+    transport?: string;
+    /** Video-only prompt dialect. */
+    promptFormat?: string;
+  }[];
+}
+
+/**
+ * One model a connection DECLARES, normalized for an edit round-trip. This is
+ * the authoritative list for a personal connection: its models are what the
+ * owner registered, never what a remote endpoint happened to advertise.
+ */
+export interface DeclaredConnectionModel {
+  kind: ConnectionKind;
+  modelName: string;
+  name: string;
+  transport?: string;
+  promptFormat?: string;
+}
+
+/** Endpoint overrides a definition declares; preserved verbatim on every edit. */
+export interface ConnectionEndpointOverrides {
+  submitPath: string;
+  pollPath: string;
+  authHeader: string;
+  authPrefix: string;
+}
+
+/** A declared input beyond the base URL / API key pair (D-003 advanced). */
+export interface ConnectionExtraInput {
+  key: string;
+  label: string;
+  type: string;
+  required: boolean;
+  placeholder: string;
+}
+
 export interface ConnectionConfigDto {
   providerId: string;
   enabled: boolean;
@@ -56,9 +126,28 @@ export interface ConnectionConfigDto {
 }
 
 export interface ConnectionsResponse {
-  providers: { id: string; name: string; description: string }[];
+  providers: ConnectionProviderDto[];
   definitions?: ConnectionDefinitionDto[];
   configs: ConnectionConfigDto[];
+}
+
+/**
+ * One blocking reference from the delete route's 409 body (`provider_in_use`)
+ * — mirrors the server's ProviderReference summary (D-006) so the list can
+ * show WHAT still points at the connection instead of a bare "in use".
+ */
+export interface ConnectionReferenceDto {
+  kind: "default_model" | "project_binding" | "active_task" | "external_file";
+  label: string;
+  href: string | null;
+  id: string;
+  scope: "user" | "system";
+}
+
+/** Body the delete route answers with when the connection is still in use. */
+export interface DeleteBlockedBody {
+  error: "provider_in_use";
+  references: ConnectionReferenceDto[];
 }
 
 /** One row in the "我的连接" list, already classified and annotated. */
@@ -73,14 +162,45 @@ export interface ConnectionCard {
   testOk: boolean | null;
   /** Categories declared for this connection (drives "待添加模型"). */
   capabilities: ConnectionKind[];
+  /** Provider-level protocol (the definition's transport). */
+  transport: string;
+  /**
+   * Official endpoint this row would prefill into the add form when used as a
+   * template — the definition's declared base URL, else its URL placeholder.
+   */
+  defaultBaseUrl: string;
   /** Model count for the category currently being viewed. */
   modelCountInCurrentKind: number;
   /** Ids of the models declared for the current category. */
   modelsInCurrentKind: string[];
+  /**
+   * EVERY model the definition declares, across all categories. This — not
+   * `modelsInCurrentKind` — is the base a personal edit rebuilds from: sending
+   * only the current category's models would silently delete the connection's
+   * models for the other categories.
+   */
+  declaredModels: DeclaredConnectionModel[];
+  /** Endpoint overrides the definition declares; preserved on every edit. */
+  endpoints: ConnectionEndpointOverrides;
+  /** Declared inputs beyond baseUrl/apiKey; preserved on every edit. */
+  extraInputs: ConnectionExtraInput[];
+  /**
+   * Optimistic-lock counter for a personal definition (null for built-ins).
+   * Every definition edit must name it, so a concurrent edit answers 409
+   * instead of being silently overwritten.
+   */
+  revision: number | null;
   /** The connection declares this category but has no model for it yet. */
   isDraftForCurrentKind: boolean;
   /** Address with no credentials; full value stays in the edit form (D-001). */
   hostLabel: string;
+  /**
+   * Declared URL/key inputs — the manage panel renders exactly these fields,
+   * so an undeclared key can never be submitted (the API rejects it).
+   */
+  inputs: { key: string; type: string; label?: string }[];
+  /** Masked saved values: URLs echo verbatim, password fields echo the mask. */
+  inputValues: Record<string, string>;
 }
 
 /** Categories this definition serves, per the shared D-002 matrix. */
@@ -101,6 +221,15 @@ export function connectionHostLabel(baseUrl: string | undefined): string {
   } catch {
     return "";
   }
+}
+
+/**
+ * The endpoint an add-template prefills: the definition's DECLARED base URL
+ * only. Input placeholders are deliberately ignored — "https://api.example.com/v1"
+ * is a URL-shaped fake, and no template may prefill it as a vendor endpoint.
+ */
+export function providerDefaultBaseUrl(provider: ConnectionProviderDto): string {
+  return provider.endpoints?.baseUrl?.trim() ?? "";
 }
 
 export function buildConnectionCards(
@@ -131,10 +260,22 @@ export function buildConnectionCards(
       enabled: config?.enabled ?? false,
       testOk: config?.lastTestOk ?? null,
       capabilities: categories,
+      transport: def.transport,
+      defaultBaseUrl: providerDefaultBaseUrl(provider),
       modelCountInCurrentKind: modelsInCurrentKind.length,
       modelsInCurrentKind,
+      declaredModels: declaredModelsOf(provider),
+      endpoints: endpointOverridesOf(provider),
+      extraInputs: extraInputsOf(provider),
+      revision: def.revision,
       isDraftForCurrentKind: modelsInCurrentKind.length === 0,
       hostLabel: connectionHostLabel(config?.inputValues.baseUrl),
+      inputs: (provider.inputs ?? []).map((input) => ({
+        key: input.key,
+        type: input.type ?? "text",
+        label: input.label,
+      })),
+      inputValues: config?.inputValues ?? {},
     });
   }
 
@@ -182,6 +323,133 @@ export function connectionCountsByKind(data: ConnectionsResponse): Record<Connec
     for (const kind of categoriesForDefinition(def)) counts[kind] += 1;
   }
   return counts;
+}
+
+/* ── declared models of one definition ─────────────────────────────────── */
+
+/** The definition's declared models, normalized for an edit round-trip. */
+export function declaredModelsOf(provider: ConnectionProviderDto): DeclaredConnectionModel[] {
+  const out: DeclaredConnectionModel[] = [];
+  for (const model of provider.models ?? []) {
+    if (!(CONNECTION_KINDS as readonly string[]).includes(model.kind)) continue;
+    out.push({
+      kind: model.kind as ConnectionKind,
+      modelName: model.modelName,
+      name: model.name ?? model.modelName,
+      ...(model.transport ? { transport: model.transport } : {}),
+      ...(model.promptFormat ? { promptFormat: model.promptFormat } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Endpoint overrides of a definition, defaulted exactly like
+ * `PersonalProviderDefinitionInputSchema.endpoints` so an edit that does not
+ * touch them writes back the same values instead of resetting them.
+ */
+export function endpointOverridesOf(provider: ConnectionProviderDto): ConnectionEndpointOverrides {
+  return {
+    submitPath: provider.endpoints?.submitPath ?? "",
+    pollPath: provider.endpoints?.pollPath ?? "",
+    authHeader: provider.endpoints?.authHeader ?? "Authorization",
+    authPrefix: provider.endpoints?.authPrefix ?? "Bearer ",
+  };
+}
+
+/**
+ * Declared inputs BEYOND the base URL / API key pair. The definition DTO is
+ * the full `ProviderDef` input list, which always starts with those two — they
+ * are re-declared by `personalProviderInputs` on every build, so echoing them
+ * back would only risk a duplicate key.
+ */
+export function extraInputsOf(provider: ConnectionProviderDto): ConnectionExtraInput[] {
+  return (provider.inputs ?? [])
+    .filter((input) => input.key !== "baseUrl" && input.key !== "apiKey")
+    .map((input) => ({
+      key: input.key,
+      label: input.label ?? input.key,
+      type: input.type ?? "text",
+      required: input.required ?? true,
+      placeholder: input.placeholder ?? "",
+    }));
+}
+
+/* ── personal model editing (manage panel) ─────────────────────────────── */
+
+/** Whether `modelName` is already declared for `kind` on this connection. */
+export function isModelDeclared(
+  models: readonly DeclaredConnectionModel[],
+  kind: ConnectionKind,
+  modelName: string,
+): boolean {
+  const target = modelName.trim();
+  return models.some((model) => model.kind === kind && model.modelName === target);
+}
+
+/**
+ * The declared list with one model appended. A blank id — or one already
+ * declared for THIS category — changes nothing; the caller checks
+ * {@link isModelDeclared} first so it can explain why instead of looking inert.
+ * The same id under a different category stays legal (D-002: it is always
+ * routed together with the provider id).
+ */
+export function withModelAdded(
+  models: readonly DeclaredConnectionModel[],
+  input: { kind: ConnectionKind; modelName: string; name: string; transport?: string },
+): DeclaredConnectionModel[] {
+  const modelName = input.modelName.trim();
+  if (!modelName || isModelDeclared(models, input.kind, modelName)) return [...models];
+  return [
+    ...models,
+    {
+      kind: input.kind,
+      modelName,
+      name: input.name.trim() || modelName,
+      ...(input.transport ? { transport: input.transport } : {}),
+    },
+  ];
+}
+
+/** The declared list without `modelName` in `kind`; other categories untouched. */
+export function withModelRemoved(
+  models: readonly DeclaredConnectionModel[],
+  kind: ConnectionKind,
+  modelName: string,
+): DeclaredConnectionModel[] {
+  return models.filter((model) => !(model.kind === kind && model.modelName === modelName));
+}
+
+/**
+ * The PUT body a personal connection edit must send.
+ *
+ * It carries the FULL definition plus the revision the editor was looking at:
+ * a partial definition would delete every field it omits, and without the
+ * revision a concurrent edit would be silently overwritten instead of
+ * answering `revision_conflict` (D-006/D-008). Returns null when the card is
+ * not an editable personal row.
+ */
+export function personalDefinitionUpdate(
+  card: ConnectionCard,
+  models: readonly DeclaredConnectionModel[],
+): { expectedRevision: number; definition: PersonalProviderDefinitionInput } | null {
+  if (card.origin !== "personal" || card.revision === null) return null;
+  const parsed = definitionInputSchema.safeParse({
+    name: card.name,
+    description: card.description,
+    capabilities: card.capabilities,
+    transport: card.transport,
+    endpoints: card.endpoints,
+    inputs: card.extraInputs,
+    models: models.map((model) => ({
+      kind: model.kind,
+      modelName: model.modelName,
+      name: model.name,
+      ...(model.transport ? { transport: model.transport } : {}),
+      ...(model.promptFormat ? { promptFormat: model.promptFormat } : {}),
+    })),
+  });
+  return parsed.success ? { expectedRevision: card.revision, definition: parsed.data } : null;
 }
 
 /* ── add / edit drawer draft (D-003) ───────────────────────────────────── */
@@ -247,8 +515,13 @@ export function findDuplicateModel(
   return null;
 }
 
-/** Stable empty draft for a category, so switching kinds never inherits state. */
-export function emptyDraft(kind: ConnectionKind, transport: string): ConnectionDraft {
+/** Stable empty draft for a category, so switching kinds never inherits state.
+ *  `models` seeds the textarea when the draft opens from an add-template. */
+export function emptyDraft(
+  kind: ConnectionKind,
+  transport: string,
+  models: readonly { kind: ConnectionKind; modelName: string }[] = [],
+): ConnectionDraft {
   return {
     kind,
     name: "",
@@ -256,9 +529,31 @@ export function emptyDraft(kind: ConnectionKind, transport: string): ConnectionD
     transport,
     baseUrl: "",
     apiKey: "",
-    manualModels: [],
+    manualModels: models.map((model) => ({ ...model })),
     requestId: newRequestId(),
   };
+}
+
+/**
+ * The add form's model list is a textarea, one model id per line (ZCode's
+ * provider form). Parsing lives here so trimming, deduplication and the
+ * 200-model ceiling are testable without a DOM: an id repeated on two lines
+ * is one model, and whitespace-only lines vanish.
+ */
+export function parseModelLines(
+  text: string,
+  kind: ConnectionKind,
+): { kind: ConnectionKind; modelName: string }[] {
+  const seen = new Set<string>();
+  const out: { kind: ConnectionKind; modelName: string }[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const modelName = raw.trim();
+    if (!modelName || seen.has(modelName)) continue;
+    seen.add(modelName);
+    out.push({ kind, modelName });
+    if (out.length >= CONNECTION_MAX_MODELS) break;
+  }
+  return out;
 }
 
 function newRequestId(): string {
@@ -268,18 +563,22 @@ function newRequestId(): string {
 /** Reuses the shared create-body schema so the form cannot drift from the API. */
 const definitionInputSchema = CreatePersonalProviderBodySchema.shape.definition;
 
-/** Query hook shared by the classified view. */
-export function useConnectionsQuery(scope: "user" | "system") {
-  const apiBase = scope === "user" ? "/api/me/providers" : "/api/providers";
+/** Query hook shared by the classified view (single personal scope). */
+export function useConnectionsQuery() {
   return useQuery({
-    queryKey: ["connections-classified", scope],
-    queryFn: () => api<ConnectionsResponse>(apiBase),
+    queryKey: ["connections-classified", "user"],
+    queryFn: () => api<ConnectionsResponse>("/api/me/providers"),
   });
 }
 
 /** Category labels keep the stable key as the value and localize the label. */
 export function connectionKindLabel(kind: ConnectionKind, t: (key: string) => string): string {
   return t(`connectionKind_${kind}`);
+}
+
+/** Protocol names get localized labels; the raw id is the stable fallback. */
+export function transportLabel(transport: string, t: (key: string) => string): string {
+  return t(`connectionsTransport_${transport}`);
 }
 
 export function useConnectionKindLabels() {

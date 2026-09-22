@@ -28,6 +28,7 @@ import { runInstallProcess } from "./install-process.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 import {
   acquireRuntimeInstance,
+  hasLiveRuntimeProcess,
   resolveRuntimeLayout,
   startRuntime,
   stopRuntime,
@@ -328,14 +329,15 @@ export function hasCurrentRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
   if (metadata?.version !== 1) return false;
 
   const gitState = currentGitBuildState(rootDir);
-  if (!gitState) return hasCurrentBuildWithoutGit({ rootDir, metadata });
+  if (!gitState) return hasCurrentBuildByMtime({ rootDir, metadata });
 
-  return (
-    typeof metadata.gitHead === "string" &&
-    metadata.gitHead === gitState.head &&
-    metadata.workingTree === "clean" &&
-    gitState.workingTree === "clean"
-  );
+  if (metadata.gitHead !== gitState.head) return false;
+  if (metadata.workingTree === "clean" && gitState.workingTree === "clean") return true;
+  // A dirty tree (at build time, now, or both) cannot be summarized by HEAD: the two
+  // dirty states may be entirely different edits. Judge by timestamps, as in a tree
+  // with no Git identity — rebuilding on every launch otherwise turns any transient
+  // Windows file lock during one of those rebuilds into a failed startup.
+  return hasCurrentBuildByMtime({ rootDir, metadata });
 }
 
 /**
@@ -413,14 +415,16 @@ export function newestBuildInputMtimeMs({ rootDir = ROOT_DIR, maxDepth = 16 } = 
 }
 
 /**
- * Freshness in a source tree that carries no Git identity to compare against — an
- * unpacked copy, or this repository's own workspaces, which ship without `.git`. Falling
- * back to "no .git means trust the build" served shipped runtimes but silently kept
- * serving a stale bundle after every source edit, so compare timestamps instead: a source
- * tree is current only when no build input is newer than the recorded build time. A
- * missing timestamp cannot prove freshness, so it rebuilds.
+ * Freshness by timestamp for trees Git cannot summarize: one with no `.git` at all (an
+ * unpacked copy, or this repository's own workspaces, which ship without it), or one
+ * whose working tree is dirty — the recorded "dirty" and the current "dirty" may be
+ * entirely different edits, so HEAD alone proves nothing. Falling back to "trust the
+ * build" served shipped runtimes but silently kept serving a stale bundle after every
+ * source edit, so compare timestamps instead: a source tree is current only when no
+ * build input is newer than the recorded build time. A missing timestamp cannot prove
+ * freshness, so it rebuilds.
  */
-function hasCurrentBuildWithoutGit({ rootDir, metadata }) {
+function hasCurrentBuildByMtime({ rootDir, metadata }) {
   if (!hasWebSourceTree({ rootDir })) return true;
   const builtAtMs = Date.parse(metadata?.builtAt ?? "");
   if (!Number.isFinite(builtAtMs)) return false;
@@ -809,7 +813,6 @@ async function startWeb() {
   ensureDependencies();
   // Keep production navigation responsive without rebuilding unchanged sources.
   // Developers who need hot reload can still run `pnpm --filter @markartland/web dev` directly.
-  ensureRuntimeWebBuild();
   const runtime = await launchRuntime();
   console.log(`Web app is ready at ${runtime.origin}`);
   openSystemBrowser(runtime.origin);
@@ -885,7 +888,6 @@ function isDesktopRuntimePrepared() {
 async function startWebDesktop() {
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
-  ensureRuntimeWebBuild();
   const runtime = await launchRuntime();
   openSystemBrowser(runtime.origin);
   if (!runtime.child) return;
