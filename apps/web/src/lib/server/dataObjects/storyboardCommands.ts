@@ -8,7 +8,13 @@ import {
   videoTrackStoryboards,
   videoTracks,
 } from "@markartland/db";
-import { newId, now, projectChange } from "@markartland/shared";
+import {
+  StoryboardBlockingSchema,
+  newId,
+  now,
+  projectChange,
+  projectStoryboardRowAssociatedAssetIds,
+} from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
 import { and, eq, inArray } from "drizzle-orm";
 import { deleteStoryboardRows } from "../mediaMutations";
@@ -137,6 +143,117 @@ export function detachProjectedStoryboards(
 
 function projectIdFrom(context: OperationContext) {
   return context.projectId?.trim() || null;
+}
+
+interface StructuredCharacterBinding {
+  characterAssetId: string;
+  effectiveAssetId?: string;
+  effectiveAssetKind: "asset" | "derived_asset";
+  stateNote: string;
+}
+
+function structuredBindings(value: unknown): StructuredCharacterBinding[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const bindings: StructuredCharacterBinding[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") return null;
+    const record = item as Record<string, unknown>;
+    if (
+      typeof record.characterAssetId !== "string" ||
+      (record.effectiveAssetId !== undefined && typeof record.effectiveAssetId !== "string") ||
+      (record.effectiveAssetKind !== "asset" && record.effectiveAssetKind !== "derived_asset")
+    ) {
+      return null;
+    }
+    bindings.push({
+      characterAssetId: record.characterAssetId,
+      ...(typeof record.effectiveAssetId === "string"
+        ? { effectiveAssetId: record.effectiveAssetId }
+        : {}),
+      effectiveAssetKind: record.effectiveAssetKind,
+      stateNote: typeof record.stateNote === "string" ? record.stateNote : "",
+    });
+  }
+  return bindings;
+}
+
+/** Validate every structured relation against the same transaction that writes the rows. */
+export function validateStructuredStoryboardRows(
+  db: RelationDb,
+  projectId: string,
+  rows: readonly Record<string, unknown>[],
+): string | null {
+  const baseRows = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
+  const baseById = new Map(baseRows.map((asset) => [asset.id, asset]));
+  const derivedRows = db
+    .select()
+    .from(derivedAssets)
+    .where(eq(derivedAssets.projectId, projectId))
+    .all();
+  const derivedById = new Map(derivedRows.map((asset) => [asset.id, asset]));
+
+  for (const [index, row] of rows.entries()) {
+    const sceneAssetId = row.sceneAssetId;
+    if (sceneAssetId !== undefined) {
+      if (typeof sceneAssetId !== "string" || baseById.get(sceneAssetId)?.type !== "scene") {
+        return `Storyboard row ${index} sceneAssetId must reference a project scene asset`;
+      }
+    }
+    const bindings = structuredBindings(row.characterBindings);
+    if (!bindings) return `Storyboard row ${index} has invalid characterBindings`;
+    const effectiveCharacterIds = new Set<string>();
+    for (const binding of bindings) {
+      const base = baseById.get(binding.characterAssetId);
+      if (base?.type !== "character") {
+        return `Storyboard row ${index} characterAssetId must reference a project character asset`;
+      }
+      const effectiveId = binding.effectiveAssetId ?? binding.characterAssetId;
+      if (binding.effectiveAssetKind === "derived_asset") {
+        const derived = derivedById.get(effectiveId);
+        if (!derived || derived.baseAssetId !== binding.characterAssetId) {
+          return `Storyboard row ${index} derived character binding does not belong to its base character`;
+        }
+      } else if (baseById.get(effectiveId)?.type !== "character") {
+        return `Storyboard row ${index} effective character asset is invalid`;
+      }
+      effectiveCharacterIds.add(effectiveId);
+    }
+    const propAssetIds = row.propAssetIds ?? [];
+    if (!Array.isArray(propAssetIds) || propAssetIds.some((id) => typeof id !== "string")) {
+      return `Storyboard row ${index} has invalid propAssetIds`;
+    }
+    for (const propAssetId of propAssetIds as string[]) {
+      if (baseById.get(propAssetId)?.type !== "prop") {
+        return `Storyboard row ${index} propAssetIds must reference project prop assets`;
+      }
+    }
+
+    const blocking = StoryboardBlockingSchema.safeParse(row.blocking ?? {});
+    if (!blocking.success) return `Storyboard row ${index} has invalid blocking`;
+    if ("version" in blocking.data) {
+      for (const actor of blocking.data.actors) {
+        if (actor.assetId !== null && !effectiveCharacterIds.has(actor.assetId)) {
+          return `Storyboard row ${index} blocking actor does not match an effective character binding`;
+        }
+      }
+    }
+
+    const projected = projectStoryboardRowAssociatedAssetIds({
+      ...(typeof sceneAssetId === "string" ? { sceneAssetId } : {}),
+      characterBindings: bindings,
+      propAssetIds: propAssetIds as string[],
+    });
+    if (
+      row.associatedAssetsIds !== undefined &&
+      (!Array.isArray(row.associatedAssetsIds) ||
+        row.associatedAssetsIds.length !== projected.length ||
+        row.associatedAssetsIds.some((id, position) => id !== projected[position]))
+    ) {
+      return `Storyboard row ${index} associatedAssetsIds conflicts with structured references`;
+    }
+  }
+  return null;
 }
 
 export function createStoryboard(
@@ -321,7 +438,18 @@ export function writeStoryboards(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
-  const result = writeEpisodeStoryboardRows(db, projectId, episode, rows, { replace }, taskCenter);
+  const result = writeEpisodeStoryboardRows(
+    db,
+    projectId,
+    episode,
+    rows,
+    {
+      replace,
+      validateRows: (tx, candidateRows) =>
+        validateStructuredStoryboardRows(tx, projectId, candidateRows),
+    },
+    taskCenter,
+  );
   if ("error" in result) return domainFailure("invalid_relation", result.error);
   return domainSuccess(result, [
     projectChange("storyboards", { projectId, scriptEpisodeId: episode.id }),

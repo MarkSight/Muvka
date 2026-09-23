@@ -1,0 +1,292 @@
+import { join } from "node:path";
+import {
+  assets,
+  createDb,
+  mediaAssetVersions,
+  mediaCandidates,
+  projects,
+  runMigrations,
+  users,
+} from "@markartland/db";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+  db: null as unknown,
+  authorized: true,
+  created: [] as Record<string, unknown>[],
+  transitions: [] as unknown[][],
+  nextTask: 0,
+}));
+
+vi.mock("@/lib/server/context", () => ({
+  serverContext: () => ({
+    db: state.db,
+    taskCenter: {
+      createOrReuseActive: (input: Record<string, unknown>) => {
+        state.created.push(input);
+        state.nextTask += 1;
+        return { task: { id: `task-${state.nextTask}` }, reused: false };
+      },
+    },
+  }),
+}));
+vi.mock("@/lib/server/guard", () => ({
+  requireProject: async () => (state.authorized ? { id: "project", userId: "user" } : null),
+}));
+vi.mock("@/lib/server/defaultModels", () => ({
+  defaultModelRefForKind: () => "provider::image-model",
+}));
+vi.mock("@/lib/server/taskCreationPolicy", () => ({ assertTaskEntrypoint: vi.fn() }));
+vi.mock("@/lib/server/dataObjects/generationStateTransitions", () => ({
+  transitionAssetGeneration: (...args: unknown[]) => {
+    state.transitions.push(args);
+    return { ok: true, value: {} };
+  },
+}));
+
+import { POST } from "./route";
+
+function visualSpec(name: string) {
+  return {
+    visualSpec: {
+      version: 1 as const,
+      kind: "character" as const,
+      canonicalName: name,
+      aliases: [],
+      sourceRefs: [],
+      lockedFields: [],
+      negativeTraits: [],
+      immutableTraits: ["silver hair"],
+      defaultCostume: ["navy coat"],
+      signatureMarks: [],
+    },
+  };
+}
+
+function setupDb() {
+  const db = createDb(":memory:");
+  runMigrations(
+    db,
+    join(
+      __dirname,
+      "..",
+      "..",
+      "..",
+      "..",
+      "..",
+      "..",
+      "..",
+      "..",
+      "..",
+      "packages",
+      "db",
+      "drizzle",
+    ),
+  );
+  db.insert(users)
+    .values({ id: "user", name: "User", passwordHash: "hash", locale: "en", createdAt: 1 })
+    .run();
+  db.insert(projects)
+    .values({ id: "project", userId: "user", name: "Project", createdAt: 1, updatedAt: 1 })
+    .run();
+  db.insert(assets)
+    .values([
+      {
+        id: "initial",
+        projectId: "project",
+        type: "character",
+        name: "Initial",
+        structured: visualSpec("Initial"),
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: "canonical",
+        projectId: "project",
+        type: "character",
+        name: "Canonical",
+        structured: visualSpec("Canonical"),
+        generatedImagePath: "images/canonical.png",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: "invalid",
+        projectId: "project",
+        type: "character",
+        name: "Missing visual spec",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ])
+    .run();
+  db.insert(mediaAssetVersions)
+    .values({
+      id: "media-canonical",
+      ownerUserId: "user",
+      dataRef: "images/canonical.png",
+      sha256: "sha-canonical",
+      byteLength: 99,
+      mediaKind: "image",
+      mediaType: "image/png",
+      createdAt: 1,
+    })
+    .run();
+  db.insert(mediaCandidates)
+    .values({
+      id: "candidate-current",
+      projectId: "project",
+      targetKind: "asset",
+      targetId: "canonical",
+      mediaKind: "image",
+      filePath: "images/canonical.png",
+      state: "succeeded",
+      selected: true,
+      createdAt: 1,
+      selectedAt: 1,
+    })
+    .run();
+  return db;
+}
+
+function request(body: unknown) {
+  return new Request("http://localhost/api/projects/project/assets/generate", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+const context = { params: Promise.resolve({ projectId: "project" }) };
+
+describe("asset generation continuity admission route", () => {
+  beforeEach(() => {
+    state.db = setupDb();
+    state.authorized = true;
+    state.created = [];
+    state.transitions = [];
+    state.nextTask = 0;
+  });
+
+  it("keeps legacy request bodies and defaults no-image targets to initial", async () => {
+    const response = await POST(request({ assetIds: ["initial"] }), context);
+    expect(response.status).toBe(200);
+    expect(state.created).toHaveLength(1);
+    expect(state.created[0]).toMatchObject({
+      payload: {
+        promptMode: "reuse",
+        assetGenerationPlan: {
+          mode: "initial",
+          manifest: { materials: [{ modality: "text", required: true }] },
+        },
+      },
+    });
+  });
+
+  it("defaults a selected canonical image to preserve and keeps promptMode orthogonal", async () => {
+    const response = await POST(
+      request({ assetIds: ["canonical"], promptMode: "regenerate", confirmed: true }),
+      context,
+    );
+    expect(response.status).toBe(200);
+    expect(state.created[0]).toMatchObject({
+      payload: {
+        promptMode: "regenerate",
+        assetGenerationPlan: {
+          mode: "preserve_identity",
+          manifest: {
+            materials: [
+              {
+                candidateId: "candidate-current",
+                contentHash: "sha-canonical",
+                semanticRole: "identity",
+              },
+            ],
+          },
+        },
+      },
+    });
+  });
+
+  it("requires strict confirmation for replace_identity", async () => {
+    const unconfirmed = await POST(
+      request({
+        assetIds: ["canonical"],
+        generationMode: "replace_identity",
+        expectedSelectedCandidateId: "candidate-current",
+      }),
+      context,
+    );
+    expect(unconfirmed.status).toBe(409);
+    await expect(unconfirmed.json()).resolves.toMatchObject({
+      error: "replace_confirmation_required",
+      code: "replace_confirmation_required",
+    });
+    expect(state.created).toHaveLength(0);
+
+    const stringConfirmation = await POST(
+      request({
+        assetIds: ["canonical"],
+        generationMode: "replace_identity",
+        expectedSelectedCandidateId: "candidate-current",
+        confirmed: "true",
+      }),
+      context,
+    );
+    expect(stringConfirmation.status).toBe(400);
+    expect(state.created).toHaveLength(0);
+
+    const confirmed = await POST(
+      request({
+        assetIds: ["canonical"],
+        generationMode: "replace_identity",
+        expectedSelectedCandidateId: "candidate-current",
+        confirmed: true,
+      }),
+      context,
+    );
+    expect(confirmed.status).toBe(200);
+    expect(state.created[0]).toMatchObject({
+      payload: { assetGenerationPlan: { mode: "replace_identity" } },
+    });
+  });
+
+  it("rejects a stale optimistic selection before task creation", async () => {
+    const response = await POST(
+      request({
+        assetIds: ["canonical"],
+        generationMode: "replace_identity",
+        expectedSelectedCandidateId: "candidate-old",
+        confirmed: true,
+      }),
+      context,
+    );
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ error: "selected_candidate_changed" });
+    expect(state.created).toHaveLength(0);
+    expect(state.transitions).toHaveLength(0);
+  });
+
+  it("admits a batch atomically before creating any task", async () => {
+    const response = await POST(request({ assetIds: ["initial", "invalid"] }), context);
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: "visual_spec_unavailable",
+      targetId: "invalid",
+    });
+    expect(state.created).toHaveLength(0);
+    expect(state.transitions).toHaveLength(0);
+  });
+
+  it("preserves project authorization and rejects foreign ids as a whole", async () => {
+    state.authorized = false;
+    const denied = await POST(request({ assetIds: ["initial"] }), context);
+    expect(denied.status).toBe(404);
+    expect(state.created).toHaveLength(0);
+
+    state.authorized = true;
+    const missing = await POST(request({ assetIds: ["initial", "foreign-id"] }), context);
+    expect(missing.status).toBe(404);
+    expect(state.created).toHaveLength(0);
+  });
+});

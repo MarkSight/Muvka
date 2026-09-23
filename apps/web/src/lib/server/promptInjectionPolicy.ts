@@ -3,8 +3,9 @@ import {
   assets,
   derivedAssets,
   imageFlows,
+  mediaAssetVersions,
+  mediaCandidates,
   projects,
-  storyboardAssets,
   storyboards,
 } from "@markartland/db";
 import {
@@ -12,18 +13,24 @@ import {
   type GenerationIntent,
   GenerationIntentSchema,
   type IntentMaterial,
+  type MaterialRef,
   type StoryboardAssetRef,
   assetSheetAspectForType,
   compileStoryboardImagePrompt,
   normalizeResolution,
 } from "@markartland/shared";
-import { and, asc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   type AgentRecallContext,
   type BuildAgentRecallContextInput,
   buildAgentRecallContext,
 } from "./agentRecallContext";
+import { type AssetGenerationPlan, planAssetGeneration } from "./assetGenerationPolicy";
 import { compileAssetImagePrompt, isArtManualAssetType, promptLooksPolished } from "./assetPrompt";
+import {
+  type CompiledContinuityMaterials,
+  compileContinuityMaterials,
+} from "./continuityMaterialCompiler";
 import { resolveStoryboardContinuityMaterial } from "./continuityResolver";
 import {
   type DomainResult,
@@ -146,16 +153,231 @@ export function buildGenerationEnvelope(
   };
 }
 
-export function compileImageGenerationIntent(
+export interface ImageMaterialProjectionDiagnostic {
+  code:
+    | "legacy_projection"
+    | "semantic_role_projected"
+    | "text_material_not_transportable"
+    | "continuity_compilation_unavailable";
+  materialId?: string;
+  semanticRole?: string;
+  message: string;
+}
+
+export interface CompiledImageGenerationIntent {
+  intent: GenerationIntent;
+  continuity: CompiledContinuityMaterials | null;
+  projectionDiagnostics: ImageMaterialProjectionDiagnostic[];
+}
+
+export interface CompileImageGenerationInput {
+  projectId: string;
+  targetKind: GenerationTargetKind;
+  targetId: string;
+  instruction?: string;
+  /** Admission result frozen into the task payload by the asset route. */
+  generationPlan?: AssetGenerationPlan;
+  /** Workers set this before billing/submission; legacy UI callers may still project old rows. */
+  strictContinuity?: boolean;
+}
+
+function contentHashForLocation(db: MarkArtLandDb, location: string | null): string | null {
+  if (!location) return null;
+  const hashes = [
+    ...new Set(
+      db
+        .select({ sha256: mediaAssetVersions.sha256 })
+        .from(mediaAssetVersions)
+        .where(eq(mediaAssetVersions.dataRef, location))
+        .all()
+        .map((row) => row.sha256),
+    ),
+  ];
+  return hashes.length === 1 ? (hashes[0] ?? null) : null;
+}
+
+function selectedCandidate(
   db: MarkArtLandDb,
-  input: {
-    projectId: string;
-    targetKind: GenerationTargetKind;
-    targetId: string;
-    instruction?: string;
-  },
-): GenerationIntent {
-  const target = imageIntentTarget(db, input.projectId, input.targetKind, input.targetId);
+  projectId: string,
+  targetKind: "asset" | "derived_asset",
+  targetId: string,
+): { candidateId: string | null; contentHash: string | null } | null {
+  const candidates = db
+    .select({ id: mediaCandidates.id, filePath: mediaCandidates.filePath })
+    .from(mediaCandidates)
+    .where(
+      and(
+        eq(mediaCandidates.projectId, projectId),
+        eq(mediaCandidates.targetKind, targetKind),
+        eq(mediaCandidates.targetId, targetId),
+        eq(mediaCandidates.mediaKind, "image"),
+        eq(mediaCandidates.selected, true),
+      ),
+    )
+    .all();
+  if (candidates.length !== 1) return null;
+  const candidate = candidates[0];
+  if (!candidate) return null;
+  return {
+    candidateId: candidate.id,
+    contentHash: contentHashForLocation(db, candidate.filePath),
+  };
+}
+
+function inferredAssetGenerationPlan(
+  db: MarkArtLandDb,
+  input: CompileImageGenerationInput,
+): AssetGenerationPlan | null {
+  if (input.generationPlan) return input.generationPlan;
+  if (input.targetKind !== "asset" && input.targetKind !== "derived_asset") return null;
+  if (input.targetKind === "asset") {
+    const row = db
+      .select()
+      .from(assets)
+      .where(and(eq(assets.projectId, input.projectId), eq(assets.id, input.targetId)))
+      .get();
+    if (!row || !["character", "scene", "prop"].includes(row.type)) return null;
+    const current = row.generatedImagePath ?? row.referenceImagePath ?? row.filePath;
+    const canonical =
+      selectedCandidate(db, input.projectId, "asset", row.id) ??
+      (current ? { candidateId: null, contentHash: contentHashForLocation(db, current) } : null);
+    const planned = planAssetGeneration({
+      asset: {
+        id: row.id,
+        type: row.type as "character" | "scene" | "prop",
+        structured: row.structured,
+      },
+      canonicalImage: canonical,
+    });
+    return planned.ok ? planned.value : null;
+  }
+  const row = db
+    .select()
+    .from(derivedAssets)
+    .where(and(eq(derivedAssets.projectId, input.projectId), eq(derivedAssets.id, input.targetId)))
+    .get();
+  if (!row) return null;
+  const base = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, input.projectId), eq(assets.id, row.baseAssetId)))
+    .get();
+  if (!base || !["character", "scene", "prop"].includes(base.type)) return null;
+  const current = row.generatedImagePath ?? row.referenceImagePath;
+  const canonical =
+    selectedCandidate(db, input.projectId, "derived_asset", row.id) ??
+    (current ? { candidateId: null, contentHash: contentHashForLocation(db, current) } : null);
+  const planned = planAssetGeneration({
+    asset: {
+      id: row.id,
+      type: base.type as "character" | "scene" | "prop",
+      structured: base.structured,
+    },
+    canonicalImage: canonical,
+  });
+  return planned.ok ? planned.value : null;
+}
+
+function compileTargetContinuity(
+  db: MarkArtLandDb,
+  input: CompileImageGenerationInput,
+): ReturnType<typeof compileContinuityMaterials> | null {
+  if (input.targetKind === "image_flow") return null;
+  if (input.targetKind === "storyboard") {
+    return compileContinuityMaterials(db, {
+      projectId: input.projectId,
+      target: { kind: "storyboard", id: input.targetId },
+    });
+  }
+  const generationPlan = inferredAssetGenerationPlan(db, input);
+  if (!generationPlan) return null;
+  return compileContinuityMaterials(db, {
+    projectId: input.projectId,
+    target: { kind: input.targetKind, id: input.targetId, generationPlan },
+  });
+}
+
+function legacyRole(material: MaterialRef): IntentMaterial["role"] | null {
+  if (material.semanticRole === "identity") return "identity_ref";
+  if (material.semanticRole === "style") return "style_ref";
+  if (material.semanticRole === "first_frame") return "first_frame";
+  if (material.semanticRole === "last_frame") return "last_frame";
+  if (material.semanticRole === "scene" || material.semanticRole === "prop") return "identity_ref";
+  return null;
+}
+
+function projectContinuityForLegacyTransport(
+  db: MarkArtLandDb,
+  compiled: CompiledContinuityMaterials,
+): {
+  material: IntentMaterial[];
+  diagnostics: ImageMaterialProjectionDiagnostic[];
+} {
+  const material: IntentMaterial[] = [];
+  const diagnostics: ImageMaterialProjectionDiagnostic[] = [];
+  for (const reference of compiled.manifest.materials) {
+    const value = compiled.locations[reference.materialId];
+    if (!value) {
+      if (reference.modality === "text") {
+        diagnostics.push({
+          code: "text_material_not_transportable",
+          materialId: reference.materialId,
+          semanticRole: reference.semanticRole,
+          message: "canonical text evidence remains in the manifest and has no legacy media slot",
+        });
+      }
+      continue;
+    }
+    const role = legacyRole(reference);
+    if (!role) continue;
+    if (reference.semanticRole === "scene" || reference.semanticRole === "prop") {
+      diagnostics.push({
+        code: "semantic_role_projected",
+        materialId: reference.materialId,
+        semanticRole: reference.semanticRole,
+        message: `${reference.semanticRole} is projected to identity_ref only at the legacy transport boundary`,
+      });
+    }
+    let label: string | undefined;
+    if (reference.assetId) {
+      label =
+        db.select({ name: assets.name }).from(assets).where(eq(assets.id, reference.assetId)).get()
+          ?.name ??
+        db
+          .select({ name: derivedAssets.name })
+          .from(derivedAssets)
+          .where(eq(derivedAssets.id, reference.assetId))
+          .get()?.name;
+    }
+    material.push({ role, value, ...(label ? { label } : {}) });
+  }
+  return { material, diagnostics };
+}
+
+export function compileImageGenerationRequest(
+  db: MarkArtLandDb,
+  input: CompileImageGenerationInput,
+): CompiledImageGenerationIntent {
+  const continuityResult = compileTargetContinuity(db, input);
+  let continuity: CompiledContinuityMaterials | null = null;
+  const projectionDiagnostics: ImageMaterialProjectionDiagnostic[] = [];
+  if (continuityResult) {
+    if (continuityResult.ok) continuity = continuityResult.value;
+    else if (input.strictContinuity) throw new Error(continuityResult.code);
+    else {
+      projectionDiagnostics.push({
+        code: "continuity_compilation_unavailable",
+        message: `${continuityResult.code}: ${continuityResult.message}`,
+      });
+    }
+  }
+  const target = imageIntentTarget(
+    db,
+    input.projectId,
+    input.targetKind,
+    input.targetId,
+    continuity,
+  );
   const envelope = buildGenerationEnvelope(db, input.projectId, input.targetKind, {
     aspect: target.aspect,
     resolution: target.resolution,
@@ -165,15 +387,24 @@ export function compileImageGenerationIntent(
     : target.prompt;
   const instruction = input.instruction?.trim() ?? "";
   const text = instruction ? [basePrompt, instruction].filter(Boolean).join("\n\n") : basePrompt;
+  const projected = continuity ? projectContinuityForLegacyTransport(db, continuity) : null;
+  if (projected) projectionDiagnostics.push(...projected.diagnostics);
+  else if (input.targetKind !== "image_flow") {
+    projectionDiagnostics.push({
+      code: "legacy_projection",
+      message: "canonical continuity was unavailable; legacy target material was retained",
+    });
+  }
+  const targetMaterial = projected?.material ?? target.material;
   const material =
     instruction && target.currentImage
       ? [
           { role: "identity_ref" as const, value: target.currentImage },
-          ...target.material.filter(
+          ...targetMaterial.filter(
             (ref) => !(ref.role === "identity_ref" && ref.value === target.currentImage),
           ),
         ]
-      : target.material;
+      : targetMaterial;
   const dedupedMaterial = material.filter(
     (ref, index, refs) =>
       refs.findIndex(
@@ -181,13 +412,22 @@ export function compileImageGenerationIntent(
       ) === index,
   );
 
-  return GenerationIntentSchema.parse({
+  const intent = GenerationIntentSchema.parse({
     modality: "image",
     content: { text, negative: envelope.negativeStyle ?? "" },
     aspect: envelope.aspect,
     resolution: envelope.resolution,
     material: dedupedMaterial,
   });
+  return { intent, continuity, projectionDiagnostics };
+}
+
+/** Compatibility wrapper for legacy callers; T024 consumes the detailed request. */
+export function compileImageGenerationIntent(
+  db: MarkArtLandDb,
+  input: CompileImageGenerationInput,
+): GenerationIntent {
+  return compileImageGenerationRequest(db, input).intent;
 }
 
 function projectImageQuality(db: MarkArtLandDb, projectId: string): string | null {
@@ -247,6 +487,7 @@ function imageIntentTarget(
   projectId: string,
   kind: GenerationTargetKind,
   id: string,
+  continuity: CompiledContinuityMaterials | null,
 ): {
   prompt: string;
   aspect: string | null;
@@ -307,16 +548,20 @@ function imageIntentTarget(
         .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, id)))
         .get();
       if (!row) throw new Error(`Storyboard not found: ${id}`);
-      const refs = storyboardReferenceMaterial(db, projectId, id);
+      const refs = continuity
+        ? storyboardPromptRefsFromManifest(db, continuity.manifest.materials)
+        : [];
       return {
         prompt: compileStoryboardImagePrompt({
           prompt: row.visualPrompt,
-          refs: refs.refs,
+          refs,
           catalog: assetMentionCatalog(db, row.projectId),
         }).prompt,
         aspect: projectVideoRatio(db, row.projectId),
         resolution: null,
-        material: resolveStoryboardContinuityMaterial(db, { projectId, storyboardId: id }),
+        material: continuity
+          ? []
+          : resolveStoryboardContinuityMaterial(db, { projectId, storyboardId: id }),
         currentImage: row.imagePath,
       };
     }
@@ -363,52 +608,24 @@ function assetMentionCatalog(db: MarkArtLandDb, projectId: string) {
   ];
 }
 
-function storyboardReferenceMaterial(
+function storyboardPromptRefsFromManifest(
   db: MarkArtLandDb,
-  projectId: string,
-  storyboardId: string,
-): { refs: StoryboardAssetRef[]; material: IntentMaterial[] } {
-  const links = db
-    .select()
-    .from(storyboardAssets)
-    .where(
-      and(
-        eq(storyboardAssets.projectId, projectId),
-        eq(storyboardAssets.storyboardId, storyboardId),
-      ),
-    )
-    .orderBy(asc(storyboardAssets.order))
-    .all();
-  const refs: StoryboardAssetRef[] = [];
-  const material: IntentMaterial[] = [];
-  for (const link of links) {
-    if (link.assetKind === "derived_asset") {
-      const row = db
-        .select({
-          generated: derivedAssets.generatedImagePath,
-          reference: derivedAssets.referenceImagePath,
-          name: derivedAssets.name,
-        })
-        .from(derivedAssets)
-        .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, link.assetId)))
-        .get();
-      const path = row?.generated ?? row?.reference;
-      refs.push({ assetId: link.assetId, assetKind: "derived_asset", order: link.order });
-      if (path) material.push({ role: "identity_ref", value: path, label: row?.name });
-    } else {
-      const row = db
-        .select({
-          generated: assets.generatedImagePath,
-          reference: assets.referenceImagePath,
-          name: assets.name,
-        })
-        .from(assets)
-        .where(and(eq(assets.projectId, projectId), eq(assets.id, link.assetId)))
-        .get();
-      const path = row?.generated ?? row?.reference;
-      refs.push({ assetId: link.assetId, assetKind: "asset", order: link.order });
-      if (path) material.push({ role: "identity_ref", value: path, label: row?.name });
-    }
-  }
-  return { refs, material };
+  materials: readonly MaterialRef[],
+): StoryboardAssetRef[] {
+  return materials.flatMap((material): StoryboardAssetRef[] => {
+    if (!material.assetId || material.modality !== "image") return [];
+    if (!["scene", "identity", "prop"].includes(material.semanticRole)) return [];
+    const derived = db
+      .select({ id: derivedAssets.id })
+      .from(derivedAssets)
+      .where(eq(derivedAssets.id, material.assetId))
+      .get();
+    return [
+      {
+        assetId: material.assetId,
+        assetKind: derived ? "derived_asset" : "asset",
+        order: material.order,
+      },
+    ];
+  });
 }

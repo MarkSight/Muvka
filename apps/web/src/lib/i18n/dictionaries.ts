@@ -2086,6 +2086,303 @@ const en = {
   connectionsTransport_vidu_video: "Vidu",
   connectionsTransport_dashscope_video: "DashScope Video",
   connectionsTransport_generic_tts: "Generic TTS",
+  // Visual continuity closure (D-016/D-017): the seven stable admission codes
+  // and the sibling codes landed next to them, each with its remediation.
+  continuityError_ambiguous_identity:
+    "{name} matches more than one asset, so the visual reference is ambiguous.",
+  continuityErrorAction_ambiguous_identity:
+    "Merge the duplicate assets or rename the alias before generating.",
+  continuityError_reference_unavailable: "The required reference for {name} has no readable image.",
+  continuityErrorAction_reference_unavailable:
+    "Generate or upload the missing image, then try again.",
+  continuityError_reference_capacity_insufficient:
+    "The selected model cannot carry all {count} required references.",
+  continuityErrorAction_reference_capacity_insufficient:
+    "Choose a model with more reference capacity, or reduce the required subjects.",
+  continuityError_continuity_state_conflict:
+    "Shot {shot} breaks the continuity declared by its previous shot.",
+  continuityErrorAction_continuity_state_conflict:
+    "Declare the state change reason, or align the shot with its predecessor.",
+  continuityError_visual_gate_confirmation_required:
+    "The visual check for {name} did not pass, so a human decision is required.",
+  continuityErrorAction_visual_gate_confirmation_required:
+    "Review the evidence and confirm explicitly, or generate a new candidate.",
+  continuityError_candidate_visual_mismatch:
+    "This candidate does not match the reference ({count} checks failed).",
+  continuityErrorAction_candidate_visual_mismatch:
+    "Generate again or adjust the references; it is never selected automatically.",
+  continuityError_unverifiable_legacy:
+    "This item predates continuity evidence, so it cannot be verified.",
+  continuityErrorAction_unverifiable_legacy:
+    "Repair the continuity data if you need a checked result.",
+  continuityError_identity_conflict: "The name conflicts with another asset's canonical identity.",
+  continuityErrorAction_identity_conflict:
+    "Choose a different canonical name, or merge the two assets.",
+  continuityError_invalid_asset_type:
+    "Only character, scene and prop assets are generated this way.",
+  continuityErrorAction_invalid_asset_type: "Select a character, scene or prop asset.",
+  continuityError_invalid_input: "The continuity request is incomplete or contradictory.",
+  continuityErrorAction_invalid_input: "Reload the shot data and submit again.",
+  continuityError_replace_confirmation_required:
+    "Replacing the visual baseline requires an explicit confirmation.",
+  continuityErrorAction_replace_confirmation_required:
+    "Confirm the replacement, or keep the current baseline image.",
+  continuityError_selected_candidate_changed:
+    "The baseline image changed while this page was open.",
+  continuityErrorAction_selected_candidate_changed:
+    "Reload the page and confirm again against the current baseline.",
+  continuityError_visual_spec_unavailable:
+    "The visual specification for this asset is unavailable.",
+  continuityErrorAction_visual_spec_unavailable:
+    "Complete the asset description before generating.",
+  continuityError_candidate_not_found: "Candidate {candidateId} no longer exists.",
+  continuityErrorAction_candidate_not_found: "Refresh the candidate list and choose again.",
+  continuityError_candidate_not_selectable: "This candidate cannot become the current image.",
+  continuityErrorAction_candidate_not_selectable:
+    "Wait for generation to finish, or choose another candidate.",
+  continuityError_selected_candidate_conflict: "The baseline is {current}, not {expected}.",
+  continuityErrorAction_selected_candidate_conflict: "Reload before replacing the baseline.",
+
+  continuityStateIssue_ambiguous_order: "Shot order is ambiguous.",
+  continuityStateIssue_continuity_state_unverifiable:
+    "This shot has no structured continuity state.",
+  continuityStateIssue_predecessor_mismatch: "The declared predecessor is not the previous shot.",
+  continuityStateIssue_time_of_day_jump: "Time of day changes without a declared reason.",
+  continuityStateIssue_weather_jump: "Weather changes without a declared reason.",
+  continuityStateIssue_costume_jump: "Costume changes without a declared reason.",
+  continuityStateIssue_injury_jump: "Injury state changes without a declared reason.",
+  continuityStateIssue_held_props_jump: "Held props change without a declared reason.",
+  continuityStateIssue_blocking_unverifiable: "Blocking cannot be verified for this shot.",
+  continuityStateIssue_blocking_position_jump: "Actor positions jump from the previous shot.",
+  continuityStateIssue_blocking_facing_jump: "Actor facing jumps from the previous shot.",
+  continuityStateIssue_blocking_facing_conflict: "Blocking facing contradicts itself in this shot.",
+  continuityStateIssue_camera_axis_cross: "The camera crosses the axis between shots.",
+
+  continuityGateTitle: "Visual quality check",
+  continuityGate_pass: "Passed",
+  continuityGateHint_pass: "The candidate matches the referenced subjects.",
+  continuityGate_manual: "Manual decision",
+  continuityGateHint_manual: "A reviewer approved or rejected this candidate.",
+  continuityGate_warn: "Warning",
+  continuityGateHint_warn: "The candidate only partly matches; policy requires confirmation.",
+  continuityGate_unavailable: "No visual evidence",
+  continuityGateHint_unavailable: "No check ran, so this is not a pass. Confirmation is required.",
+  continuityGate_fail: "Failed",
+  continuityGateHint_fail: "The candidate does not match the reference and cannot be selected.",
+  continuityGate_legacy_unverifiable: "Legacy record",
+  continuityGateHint_legacy_unverifiable:
+    "Created before visual evidence existed; never shown as a pass.",
+  continuityGateStale: "Evidence out of date",
+  continuityGateStaleHint: "References changed after this check ran. Run the check again.",
+  continuityGateNotRun: "No visual quality check has run for this candidate.",
+  continuityGateConfirmAction: "Confirm and keep this candidate",
+  continuityGateRejectAction: "Generate another candidate",
+  continuityGateManual_approve: "Approved manually",
+  continuityGateManual_reject: "Rejected manually",
+  continuityGateReviewer: "Reviewer",
+  continuityGateReasonLabel: "Reason",
+
+  continuityQualityNoChecks: "No visual checks were recorded.",
+  continuityQualityReason_vision_model_unavailable: "No vision model was available for the check.",
+  continuityQualityReason_frame_extraction_unavailable:
+    "Frames could not be extracted from the video.",
+  continuityQualityReason_required_subjects_missing:
+    "Some required subjects were not visible in the frames.",
+  continuityQualityFacet_immutableTraits: "Immutable traits",
+  continuityQualityFacet_signatureMarks: "Signature marks",
+  continuityQualityFacet_topology: "Topology",
+  continuityQualityFacet_anchors: "Anchors",
+  continuityQualityFacet_palette: "Palette",
+  continuityQualityFacet_geometry: "Geometry",
+  continuityQualityFacet_scale: "Scale",
+  continuityQualityFacet_ownership: "Ownership",
+  continuityQualityFacetStatus_match: "Matches",
+  continuityQualityFacetStatus_mismatch: "Mismatch",
+  continuityQualityFacetStatus_unavailable: "Not verifiable",
+
+  continuityStaleTitle: "Staleness",
+  continuityStaleStatus_fresh: "Up to date",
+  continuityStaleStatusHint_fresh: "The frozen request still matches the current references.",
+  continuityStaleStatus_stale: "Stale",
+  continuityStaleStatusHint_stale: "References changed after this request was frozen.",
+  continuityStaleStatus_unverifiable: "Cannot compare",
+  continuityStaleStatusHint_unverifiable:
+    "The frozen snapshot cannot be read; nothing is assumed unchanged.",
+  continuityStaleReason_material_changed: "A referenced material changed.",
+  continuityStaleReason_material_added: "A new material joined the closure.",
+  continuityStaleReason_material_removed: "A referenced material left the closure.",
+  continuityStaleReason_current_hash_unavailable:
+    "A current reference has no readable content hash.",
+  continuityStaleReason_mode_changed: "The generation mode changed.",
+  continuityStaleReason_profile_changed: "The provider profile changed.",
+  continuityStaleReason_workflow_changed: "The workflow version changed.",
+  continuityStaleReason_no_snapshot: "This request was frozen before snapshots were recorded.",
+  continuityStaleReason_snapshot_unverifiable:
+    "The frozen snapshot cannot be read or does not match its hash.",
+  continuityStaleReason_target_not_found: "The compared object no longer exists.",
+  continuityStaleReason_closure_unavailable: "The current reference closure could not be resolved.",
+  continuityStaleFrontier: "Regenerate from",
+  continuityStaleChangedMaterials: "Changed references: {count}",
+  continuityStaleRegenerateAction: "Regenerate from the earliest stale step",
+  continuityStaleFrozenNotice:
+    "This request is still in flight; its frozen references are unchanged.",
+  continuityStaleIntegrity_verified: "Snapshot verified",
+  continuityStaleIntegrity_legacy_unverifiable: "Legacy snapshot, unverifiable",
+  continuityStaleIntegrity_snapshot_unverifiable: "Snapshot unverifiable",
+
+  continuityCarrierTitle: "Reference coverage",
+  continuityCarrierSubjectCoverage: "Required subjects",
+  continuityCarrierActualCarrier: "Carried by",
+  continuityCarrierRequired: "Required",
+  continuityCarrierOptional: "Optional",
+  continuityCarrierCoverageSummary: "{required} required · {optional} optional",
+  continuityCarrierRequiredCount: "{count} required references",
+  continuityCarrierOptionalReduced: "{count} optional references were reduced.",
+  continuityCarrierEmpty: "None",
+  continuityCarrierKeyframeUsed: "Validated keyframe carrier",
+  continuityCarrierKeyframeNone: "No keyframe passed the visual check.",
+  continuityCarrierDischargedByKeyframe: "Covered by the keyframe",
+  continuityCarrierPreservedConstraints: "Preserved constraints",
+  continuityCarrierUncoveredSubject: "{name} is not covered by any carrier.",
+  continuityCarrierCoverage_material: "Reference image",
+  continuityCarrierCoverage_keyframe: "Keyframe",
+  continuityCarrierMode_text: "Text only",
+  continuityCarrierMode_first: "First frame",
+  continuityCarrierMode_last: "Last frame",
+  continuityCarrierMode_first_last: "First and last frames",
+  continuityCarrierMode_reference: "Reference images",
+  continuityCarrierMode_edit: "Edit",
+  continuityCarrierMode_extend: "Extend",
+  continuityCarrierMode_fl2va: "Frame to video and audio",
+  continuityCarrierMode_ref2va: "References to video and audio",
+  continuityCarrierReduction_missing_content_hash: "The reference has no readable content hash.",
+  continuityCarrierReduction_over_capacity: "Exceeds the remaining reference capacity.",
+  continuityCarrierReduction_not_carried_by_reference_mode:
+    "The reference mode cannot carry this material.",
+  continuityCarrierReduction_not_carried_by_frame_mode:
+    "The frame mode cannot carry this material.",
+  continuityCarrierReduction_text_mode_carries_no_media: "Text mode carries no media reference.",
+  continuityCarrierFrameRejection_frame_mode_not_declared: "The provider declares no frame mode.",
+  continuityCarrierFrameRejection_no_gate_passed_keyframe:
+    "No keyframe passed the visual quality check.",
+  continuityCarrierFrameRejection_keyframe_does_not_cover_required_subjects:
+    "The keyframe does not cover all required subjects.",
+  continuityCarrierFrameRejection_required_material_has_no_subject_to_cover:
+    "A required material names no subject.",
+  continuityCarrierFrameRejection_frame_carrier_cannot_cover_audio_material:
+    "A frame carrier cannot cover audio material.",
+  continuityCarrierFrameRejection_frame_mode_capacity_insufficient:
+    "Frame mode capacity is too small.",
+  continuityCarrierFrameRejection_frame_mode_shape_illegal:
+    "The resulting frame request shape is not allowed.",
+  continuityCarrierFrameRejection_required_first_frame_conflicts_with_keyframe:
+    "A required first frame conflicts with the validated keyframe.",
+  continuityCarrierReferenceRejection_reference_mode_not_declared:
+    "The provider declares no reference mode.",
+  continuityCarrierReferenceRejection_no_media_material:
+    "The request has no media material to carry.",
+  continuityCarrierReferenceRejection_required_frame_material_not_reference_carried:
+    "A required frame material cannot ride a reference.",
+  continuityCarrierReferenceRejection_required_reference_exceeds_capacity:
+    "Required references exceed the profile capacity.",
+  continuityCarrierReferenceRejection_reference_shape_illegal:
+    "The resulting reference request shape is not allowed.",
+
+  continuityMaterialRole_identity: "Character identity",
+  continuityMaterialRole_style: "Visual style",
+  continuityMaterialRole_scene: "Scene",
+  continuityMaterialRole_prop: "Prop",
+  continuityMaterialRole_product_reference: "Product reference",
+  continuityMaterialRole_gameplay_evidence: "Gameplay evidence",
+  continuityMaterialRole_first_frame: "First frame",
+  continuityMaterialRole_last_frame: "Last frame",
+  continuityMaterialRole_motion_reference: "Motion reference",
+  continuityMaterialRole_audio_follow: "Audio follow",
+  continuityMaterialRole_audio_reference: "Audio reference",
+  continuityMaterialRole_video_reference: "Video reference",
+  continuityMaterialRole_voice: "Voice",
+  continuityMaterialRole_narration: "Narration",
+  continuityMaterialRole_sfx: "Sound effect",
+  continuityMaterialRole_video_reference_audio_track: "Audio track from a video reference",
+
+  assetGenerationIntent_initial: "First generation",
+  assetGenerationIntentHint_initial:
+    "No baseline image exists; the visual specification is sent as a required text constraint.",
+  assetGenerationIntent_preserve_identity: "Keep identity",
+  assetGenerationIntentHint_preserve_identity:
+    "The current baseline image is sent as a required reference.",
+  assetGenerationIntent_replace_identity: "Replace baseline",
+  assetGenerationIntentHint_replace_identity:
+    "Replaces the baseline that downstream shots reference.",
+  assetRegenerateReplaceConfirmTitle: "Replace the visual baseline?",
+  assetRegenerateReplaceConfirmBody:
+    "The new image of {name} becomes the baseline for downstream shots, which are then marked stale.",
+  assetRegenerateReplaceConfirmAction: "Replace baseline",
+  assetRegenerateReplaceCancel: "Cancel",
+  assetRegenerateExpectedBaseline: "Current baseline: {candidateId}",
+  assetRegeneratePreserveNotice:
+    "Keeping identity is the default. Replace the baseline only when the character must change.",
+
+  continuityLegacyTitle: "Legacy continuity data",
+  continuityLegacyBody:
+    "Some items were created before continuity evidence existed. They stay readable, but they are never shown as passed.",
+  continuityLegacyAffected: "{count} items have no continuity evidence.",
+  continuityLegacyRepairAction: "Repair continuity data",
+  continuityLegacyRepairHint:
+    "Repair only adds missing normalized relations and keeps existing fields.",
+  continuityLegacyRepairConfirmTitle: "Repair continuity data?",
+  continuityLegacyRepairConfirmBody:
+    "Repair is idempotent and limited to this project. Nothing is deleted or rewritten.",
+  continuityLegacyRepairRunning: "Repairing continuity data…",
+  continuityLegacyRepairDone: "Repair finished. {count} items updated.",
+  continuityLegacyRepairFailed: "Repair failed. Nothing was changed.",
+  continuityLegacyUpgradeTitle: "Continuity enforcement upgrade available",
+  continuityLegacyUpgradeBody:
+    "This episode still uses {current}. New episodes default to {target}.",
+  continuityLegacyUpgradeApply: "Upgrade to {target}",
+  continuityLegacyUpgradeKeep: "Keep {current}",
+  continuityLegacyUpgradeDone: "Continuity enforcement is now {target}.",
+
+  continuityAdmissionTitle: "Continuity admission",
+  continuityAdmission_ready: "Ready to generate",
+  continuityAdmissionHint_ready: "Required references and continuity checks are ready.",
+  continuityAdmission_requires_confirmation: "Confirmation required",
+  continuityAdmissionHint_requires_confirmation:
+    "Warnings do not block generation, but they must be confirmed.",
+  continuityAdmission_blocked: "Blocked by continuity",
+  continuityAdmissionHint_blocked: "Fix the blocked checks before generating.",
+  continuityAdmission_unavailable: "Continuity data unavailable",
+  continuityAdmissionHint_unavailable:
+    "The continuity read model is unavailable; do not treat this as a pass.",
+  continuityAdmissionConfirmAction: "Confirm and generate",
+  continuityAdmissionCancelAction: "Cancel",
+
+  continuitySelectionProvenance_gate_pass: "Selected after a passed visual check",
+  continuitySelectionProvenance_manual_gate_decision: "Selected by a manual review decision",
+  continuitySelectionProvenance_confirmed_override: "Selected after an explicit confirmation",
+  continuitySelectionProvenance_legacy_unverifiable: "Selected before visual evidence existed",
+  continuitySelectionProvenance_already_selected: "Already the current selection",
+  continuityCandidateCurrent: "Current image",
+  ui_ambiguous_identity:
+    "The same name matches several assets. Merge them or fix the alias, then check again.",
+  ui_reference_unavailable:
+    "A required reference has no readable image. Generate or upload it, then check again.",
+  ui_reference_capacity_insufficient:
+    "The selected model cannot carry every required reference. Change the model or reduce the subjects.",
+  ui_reference_capacity_unverifiable:
+    "Reference capacity cannot be proven for this profile. Review the plan before generating.",
+  ui_continuity_state_conflict:
+    "A shot breaks declared continuity. Declare the change reason or align the shot.",
+  ui_continuity_stale:
+    "The frozen request no longer matches current references. Regenerate from the earliest stale step.",
+  ui_visual_gate_confirmation_required:
+    "The visual check did not pass. Review the evidence and confirm, or generate again.",
+  ui_candidate_visual_mismatch:
+    "A candidate does not match its reference. It is not selected automatically.",
+  ui_unverifiable_legacy:
+    "This item predates continuity evidence. Repair the data or confirm before generating.",
+  continuityAuditDeterminism_deterministic: "Provable from normalized data",
+  continuityAuditDeterminism_unverifiable: "Not proven, needs confirmation",
 };
 
 export type Dict = typeof en;
@@ -4106,6 +4403,245 @@ const zh: Dict = {
   failedToSaveSubAgentModel: "保存子代理模型失败",
   failedToSaveStorageRoot: "保存存储根目录失败",
   failedToClearStorage: "清理存储失败",
+
+  continuityError_ambiguous_identity: "{name} 匹配到多个资产，视觉引用存在歧义。",
+  continuityErrorAction_ambiguous_identity: "请先合并重复资产或修改别名，再生成。",
+  continuityError_reference_unavailable: "必需的引用 {name} 没有可用图片。",
+  continuityErrorAction_reference_unavailable: "请先生成或上传缺失图片，然后重试。",
+  continuityError_reference_capacity_insufficient: "所选模型无法承载全部 {count} 个必需引用。",
+  continuityErrorAction_reference_capacity_insufficient:
+    "请改用引用容量更大的模型，或减少必需主体。",
+  continuityError_continuity_state_conflict: "镜头 {shot} 破坏了前一镜头声明的连贯性。",
+  continuityErrorAction_continuity_state_conflict:
+    "请声明状态变化原因，或让该镜头与前一镜头保持一致。",
+  continuityError_visual_gate_confirmation_required: "{name} 未通过视觉检查，需要人工决定。",
+  continuityErrorAction_visual_gate_confirmation_required: "请查看证据后显式确认，或重新生成候选。",
+  continuityError_candidate_visual_mismatch: "该候选与引用不匹配（{count} 项检查失败）。",
+  continuityErrorAction_candidate_visual_mismatch: "请重新生成或调整引用；该候选不会被自动选中。",
+  continuityError_unverifiable_legacy: "该数据早于连贯性证据，无法验证。",
+  continuityErrorAction_unverifiable_legacy: "如需可验证的结果，请执行连贯性数据修复。",
+  continuityError_identity_conflict: "该名称与其他资产的规范身份冲突。",
+  continuityErrorAction_identity_conflict: "请更换规范名称，或合并这两个资产。",
+  continuityError_invalid_asset_type: "仅角色、场景和道具资产可以这样生成。",
+  continuityErrorAction_invalid_asset_type: "请选择角色、场景或道具资产。",
+  continuityError_invalid_input: "连贯性请求不完整或自相矛盾。",
+  continuityErrorAction_invalid_input: "请重新加载镜头数据后再次提交。",
+  continuityError_replace_confirmation_required: "替换视觉基准需要显式确认。",
+  continuityErrorAction_replace_confirmation_required: "请确认替换，或保留当前基准图片。",
+  continuityError_selected_candidate_changed: "基准图片在页面打开期间已变化。",
+  continuityErrorAction_selected_candidate_changed: "请重新加载页面，并针对当前基准再次确认。",
+  continuityError_visual_spec_unavailable: "该资产的视觉规范不可用。",
+  continuityErrorAction_visual_spec_unavailable: "请先补全资产描述再生成。",
+  continuityError_candidate_not_found: "候选 {candidateId} 已不存在。",
+  continuityErrorAction_candidate_not_found: "请刷新候选列表后重新选择。",
+  continuityError_candidate_not_selectable: "该候选无法成为当前图片。",
+  continuityErrorAction_candidate_not_selectable: "请等待生成完成，或选择其他候选。",
+  continuityError_selected_candidate_conflict: "当前基准是 {current}，不是 {expected}。",
+  continuityErrorAction_selected_candidate_conflict: "请重新加载后再替换基准。",
+
+  continuityStateIssue_ambiguous_order: "镜头顺序不明确。",
+  continuityStateIssue_continuity_state_unverifiable: "该镜头缺少结构化连贯性状态。",
+  continuityStateIssue_predecessor_mismatch: "声明的前驱镜头不是上一个镜头。",
+  continuityStateIssue_time_of_day_jump: "时段变化未声明原因。",
+  continuityStateIssue_weather_jump: "天气变化未声明原因。",
+  continuityStateIssue_costume_jump: "服装变化未声明原因。",
+  continuityStateIssue_injury_jump: "伤势状态变化未声明原因。",
+  continuityStateIssue_held_props_jump: "持有道具变化未声明原因。",
+  continuityStateIssue_blocking_unverifiable: "该镜头的走位无法验证。",
+  continuityStateIssue_blocking_position_jump: "演员位置相对上一镜头发生跳变。",
+  continuityStateIssue_blocking_facing_jump: "演员朝向相对上一镜头发生跳变。",
+  continuityStateIssue_blocking_facing_conflict: "该镜头内的走位朝向自相矛盾。",
+  continuityStateIssue_camera_axis_cross: "镜头之间越过了轴线。",
+
+  continuityGateTitle: "视觉质量检查",
+  continuityGate_pass: "通过",
+  continuityGateHint_pass: "候选与引用主体一致。",
+  continuityGate_manual: "人工决定",
+  continuityGateHint_manual: "该候选已由人工审核通过或拒绝。",
+  continuityGate_warn: "警告",
+  continuityGateHint_warn: "候选仅部分一致，按策略需要确认。",
+  continuityGate_unavailable: "无视觉证据",
+  continuityGateHint_unavailable: "未执行检查，因此不算通过，需要确认。",
+  continuityGate_fail: "未通过",
+  continuityGateHint_fail: "候选与引用不匹配，无法被选中。",
+  continuityGate_legacy_unverifiable: "旧记录",
+  continuityGateHint_legacy_unverifiable: "早于视觉证据的数据，绝不显示为通过。",
+  continuityGateStale: "证据已过期",
+  continuityGateStaleHint: "检查执行后引用发生变化，请重新检查。",
+  continuityGateNotRun: "该候选尚未执行视觉质量检查。",
+  continuityGateConfirmAction: "确认并保留该候选",
+  continuityGateRejectAction: "重新生成候选",
+  continuityGateManual_approve: "人工通过",
+  continuityGateManual_reject: "人工拒绝",
+  continuityGateReviewer: "审核人",
+  continuityGateReasonLabel: "原因",
+
+  continuityQualityNoChecks: "未记录任何视觉检查结果。",
+  continuityQualityReason_vision_model_unavailable: "检查时没有可用的视觉模型。",
+  continuityQualityReason_frame_extraction_unavailable: "无法从视频中抽取帧。",
+  continuityQualityReason_required_subjects_missing: "部分必需主体未出现在画面中。",
+  continuityQualityFacet_immutableTraits: "不可变特征",
+  continuityQualityFacet_signatureMarks: "标志性特征",
+  continuityQualityFacet_topology: "空间结构",
+  continuityQualityFacet_anchors: "锚点",
+  continuityQualityFacet_palette: "色调",
+  continuityQualityFacet_geometry: "几何形态",
+  continuityQualityFacet_scale: "尺度",
+  continuityQualityFacet_ownership: "归属关系",
+  continuityQualityFacetStatus_match: "一致",
+  continuityQualityFacetStatus_mismatch: "不一致",
+  continuityQualityFacetStatus_unavailable: "无法验证",
+
+  continuityStaleTitle: "陈旧状态",
+  continuityStaleStatus_fresh: "最新",
+  continuityStaleStatusHint_fresh: "冻结的请求与当前引用仍然一致。",
+  continuityStaleStatus_stale: "已陈旧",
+  continuityStaleStatusHint_stale: "冻结后引用发生变化。",
+  continuityStaleStatus_unverifiable: "无法比较",
+  continuityStaleStatusHint_unverifiable: "冻结快照不可读，不假定任何内容未变。",
+  continuityStaleReason_material_changed: "被引用的素材发生变化。",
+  continuityStaleReason_material_added: "新素材加入了引用闭包。",
+  continuityStaleReason_material_removed: "被引用的素材离开了引用闭包。",
+  continuityStaleReason_current_hash_unavailable: "当前引用缺少可读的内容哈希。",
+  continuityStaleReason_mode_changed: "生成模式发生变化。",
+  continuityStaleReason_profile_changed: "提供方配置发生变化。",
+  continuityStaleReason_workflow_changed: "工作流版本发生变化。",
+  continuityStaleReason_no_snapshot: "该请求在记录快照之前就已冻结。",
+  continuityStaleReason_snapshot_unverifiable: "冻结快照不可读，或与其哈希不一致。",
+  continuityStaleReason_target_not_found: "比较对象已不存在。",
+  continuityStaleReason_closure_unavailable: "无法解析当前引用闭包。",
+  continuityStaleFrontier: "从以下位置重新生成",
+  continuityStaleChangedMaterials: "变化的引用：{count}",
+  continuityStaleRegenerateAction: "从最早的陈旧环节开始重新生成",
+  continuityStaleFrozenNotice: "该请求仍在执行中，其冻结引用未被改写。",
+  continuityStaleIntegrity_verified: "快照已验证",
+  continuityStaleIntegrity_legacy_unverifiable: "旧快照，无法验证",
+  continuityStaleIntegrity_snapshot_unverifiable: "快照无法验证",
+
+  continuityCarrierTitle: "引用覆盖",
+  continuityCarrierSubjectCoverage: "必需主体",
+  continuityCarrierActualCarrier: "实际载体",
+  continuityCarrierRequired: "必需",
+  continuityCarrierOptional: "可选",
+  continuityCarrierCoverageSummary: "必需 {required} 项 · 可选 {optional} 项",
+  continuityCarrierRequiredCount: "{count} 个必需引用",
+  continuityCarrierOptionalReduced: "已降级 {count} 个可选引用。",
+  continuityCarrierEmpty: "无",
+  continuityCarrierKeyframeUsed: "使用已验证关键帧载体",
+  continuityCarrierKeyframeNone: "没有通过视觉检查的关键帧。",
+  continuityCarrierDischargedByKeyframe: "由关键帧覆盖",
+  continuityCarrierPreservedConstraints: "保留的约束",
+  continuityCarrierUncoveredSubject: "{name} 没有任何载体覆盖。",
+  continuityCarrierCoverage_material: "引用图片",
+  continuityCarrierCoverage_keyframe: "关键帧",
+  continuityCarrierMode_text: "纯文本",
+  continuityCarrierMode_first: "首帧",
+  continuityCarrierMode_last: "尾帧",
+  continuityCarrierMode_first_last: "首尾帧",
+  continuityCarrierMode_reference: "引用图片",
+  continuityCarrierMode_edit: "编辑",
+  continuityCarrierMode_extend: "延长",
+  continuityCarrierMode_fl2va: "帧生成音视频",
+  continuityCarrierMode_ref2va: "引用生成音视频",
+  continuityCarrierReduction_missing_content_hash: "引用缺少可读的内容哈希。",
+  continuityCarrierReduction_over_capacity: "超出剩余引用容量。",
+  continuityCarrierReduction_not_carried_by_reference_mode: "引用模式无法承载该素材。",
+  continuityCarrierReduction_not_carried_by_frame_mode: "帧模式无法承载该素材。",
+  continuityCarrierReduction_text_mode_carries_no_media: "文本模式不承载媒体引用。",
+  continuityCarrierFrameRejection_frame_mode_not_declared: "提供方未声明帧模式。",
+  continuityCarrierFrameRejection_no_gate_passed_keyframe: "没有关键帧通过视觉质量检查。",
+  continuityCarrierFrameRejection_keyframe_does_not_cover_required_subjects:
+    "关键帧未覆盖全部必需主体。",
+  continuityCarrierFrameRejection_required_material_has_no_subject_to_cover: "必需素材未指明主体。",
+  continuityCarrierFrameRejection_frame_carrier_cannot_cover_audio_material:
+    "帧载体无法承载音频素材。",
+  continuityCarrierFrameRejection_frame_mode_capacity_insufficient: "帧模式容量不足。",
+  continuityCarrierFrameRejection_frame_mode_shape_illegal: "生成的帧请求形态不被允许。",
+  continuityCarrierFrameRejection_required_first_frame_conflicts_with_keyframe:
+    "必需的首帧与已验证关键帧冲突。",
+  continuityCarrierReferenceRejection_reference_mode_not_declared: "提供方未声明引用模式。",
+  continuityCarrierReferenceRejection_no_media_material: "请求中没有可承载的媒体素材。",
+  continuityCarrierReferenceRejection_required_frame_material_not_reference_carried:
+    "必需的帧素材无法用作引用。",
+  continuityCarrierReferenceRejection_required_reference_exceeds_capacity: "必需引用超出配置容量。",
+  continuityCarrierReferenceRejection_reference_shape_illegal: "生成的引用请求形态不被允许。",
+
+  continuityMaterialRole_identity: "角色形象",
+  continuityMaterialRole_style: "视觉风格",
+  continuityMaterialRole_scene: "场景",
+  continuityMaterialRole_prop: "道具",
+  continuityMaterialRole_product_reference: "产品参考",
+  continuityMaterialRole_gameplay_evidence: "玩法证据",
+  continuityMaterialRole_first_frame: "首帧",
+  continuityMaterialRole_last_frame: "尾帧",
+  continuityMaterialRole_motion_reference: "运动参考",
+  continuityMaterialRole_audio_follow: "跟随音频",
+  continuityMaterialRole_audio_reference: "音频参考",
+  continuityMaterialRole_video_reference: "视频参考",
+  continuityMaterialRole_voice: "人声",
+  continuityMaterialRole_narration: "旁白",
+  continuityMaterialRole_sfx: "音效",
+  continuityMaterialRole_video_reference_audio_track: "视频参考的音轨",
+
+  assetGenerationIntent_initial: "首次生成",
+  assetGenerationIntentHint_initial: "尚无基准图片，视觉规范将作为必需的文本约束发送。",
+  assetGenerationIntent_preserve_identity: "保持形象",
+  assetGenerationIntentHint_preserve_identity: "当前基准图片将作为必需引用发送。",
+  assetGenerationIntent_replace_identity: "替换基准",
+  assetGenerationIntentHint_replace_identity: "将替换下游镜头所引用的基准。",
+  assetRegenerateReplaceConfirmTitle: "替换视觉基准？",
+  assetRegenerateReplaceConfirmBody:
+    "{name} 的新图片将成为下游镜头的基准，并使这些镜头标记为陈旧。",
+  assetRegenerateReplaceConfirmAction: "替换基准",
+  assetRegenerateReplaceCancel: "取消",
+  assetRegenerateExpectedBaseline: "当前基准：{candidateId}",
+  assetRegeneratePreserveNotice: "默认保持形象。仅当角色必须改变时才替换基准。",
+
+  continuityLegacyTitle: "旧版连贯性数据",
+  continuityLegacyBody: "部分数据早于连贯性证据。它们仍可查看，但绝不会显示为通过。",
+  continuityLegacyAffected: "有 {count} 项缺少连贯性证据。",
+  continuityLegacyRepairAction: "修复连贯性数据",
+  continuityLegacyRepairHint: "修复只补齐缺失的规范化关系，并保留原有字段。",
+  continuityLegacyRepairConfirmTitle: "修复连贯性数据？",
+  continuityLegacyRepairConfirmBody: "修复可重复执行，且仅作用于本项目。不会删除或改写内容。",
+  continuityLegacyRepairRunning: "正在修复连贯性数据…",
+  continuityLegacyRepairDone: "修复完成，更新了 {count} 项。",
+  continuityLegacyRepairFailed: "修复失败，未做任何修改。",
+  continuityLegacyUpgradeTitle: "可升级连贯性检查执行方式",
+  continuityLegacyUpgradeBody: "该剧集仍使用 {current}。新剧集默认使用 {target}。",
+  continuityLegacyUpgradeApply: "升级为 {target}",
+  continuityLegacyUpgradeKeep: "保留 {current}",
+  continuityLegacyUpgradeDone: "连贯性检查执行方式现为 {target}。",
+
+  continuityAdmissionTitle: "连贯性准入",
+  continuityAdmission_ready: "可以生成",
+  continuityAdmissionHint_ready: "必需引用与连贯性检查均已就绪。",
+  continuityAdmission_requires_confirmation: "需要确认",
+  continuityAdmissionHint_requires_confirmation: "警告不阻止生成，但必须确认。",
+  continuityAdmission_blocked: "已被连贯性阻止",
+  continuityAdmissionHint_blocked: "请先修复被阻止的检查项。",
+  continuityAdmission_unavailable: "连贯性数据不可用",
+  continuityAdmissionHint_unavailable: "连贯性读取模型不可用，请勿视为通过。",
+  continuityAdmissionConfirmAction: "确认并生成",
+  continuityAdmissionCancelAction: "取消",
+
+  continuitySelectionProvenance_gate_pass: "视觉检查通过后选中",
+  continuitySelectionProvenance_manual_gate_decision: "由人工审核决定选中",
+  continuitySelectionProvenance_confirmed_override: "显式确认后选中",
+  continuitySelectionProvenance_legacy_unverifiable: "在视觉证据出现前选中",
+  continuitySelectionProvenance_already_selected: "已是当前选择",
+  continuityCandidateCurrent: "当前图片",
+  ui_ambiguous_identity: "同一名称匹配到多个资产，请合并或修正别名后重新检查。",
+  ui_reference_unavailable: "必需的引用没有可用图片，请生成或上传后重新检查。",
+  ui_reference_capacity_insufficient: "所选模型无法承载全部必需引用，请更换模型或减少主体。",
+  ui_reference_capacity_unverifiable: "该配置的引用容量无法证明，请在生成前人工确认。",
+  ui_continuity_state_conflict: "镜头破坏了已声明的连贯性，请声明变化原因或调整镜头。",
+  ui_continuity_stale: "冻结请求与当前引用不再一致，请从最早的陈旧环节重新生成。",
+  ui_visual_gate_confirmation_required: "视觉检查未通过，请查看证据后确认，或重新生成。",
+  ui_candidate_visual_mismatch: "候选与引用不匹配，不会被自动选中。",
+  ui_unverifiable_legacy: "该数据早于连贯性证据，请修复数据或在生成前确认。",
+  continuityAuditDeterminism_deterministic: "可由规范化数据证明",
+  continuityAuditDeterminism_unverifiable: "无法证明，需要确认",
 };
 
 const ja: Dict = {
@@ -6189,6 +6725,296 @@ const ja: Dict = {
   connectionsTransport_vidu_video: "Vidu 動画",
   connectionsTransport_dashscope_video: "DashScope 動画",
   connectionsTransport_generic_tts: "汎用 TTS",
+  continuityError_ambiguous_identity: "{name} は複数のアセットに一致するため、視覚参照が曖昧です。",
+  continuityErrorAction_ambiguous_identity:
+    "重複アセットを統合するか、別名を変更してから生成してください。",
+  continuityError_reference_unavailable: "必須参照 {name} に読み込める画像がありません。",
+  continuityErrorAction_reference_unavailable:
+    "不足している画像を生成またはアップロードしてから再試行してください。",
+  continuityError_reference_capacity_insufficient:
+    "選択したモデルは必須参照 {count} 件をすべて保持できません。",
+  continuityErrorAction_reference_capacity_insufficient:
+    "参照容量の大きいモデルに変更するか、必須主体を減らしてください。",
+  continuityError_continuity_state_conflict:
+    "ショット {shot} は前のショットが宣言した連続性を壊しています。",
+  continuityErrorAction_continuity_state_conflict:
+    "状態変化の理由を宣言するか、前のショットに合わせてください。",
+  continuityError_visual_gate_confirmation_required:
+    "{name} は視覚チェックに合格していないため、人の判断が必要です。",
+  continuityErrorAction_visual_gate_confirmation_required:
+    "証拠を確認して明示的に承認するか、候補を再生成してください。",
+  continuityError_candidate_visual_mismatch:
+    "この候補は参照と一致しません（{count} 件のチェックが失敗）。",
+  continuityErrorAction_candidate_visual_mismatch:
+    "再生成するか参照を調整してください。自動では選択されません。",
+  continuityError_unverifiable_legacy: "この項目は連続性の証拠より前のデータで、検証できません。",
+  continuityErrorAction_unverifiable_legacy:
+    "検証済みの結果が必要な場合は連続性データを修復してください。",
+  continuityError_identity_conflict: "この名前は別のアセットの正規 ID と競合しています。",
+  continuityErrorAction_identity_conflict: "別の正規名を選ぶか、2 つのアセットを統合してください。",
+  continuityError_invalid_asset_type:
+    "この方法で生成できるのはキャラクター、シーン、小道具のアセットのみです。",
+  continuityErrorAction_invalid_asset_type:
+    "キャラクター、シーン、小道具のいずれかを選択してください。",
+  continuityError_invalid_input: "連続性リクエストが不完全か矛盾しています。",
+  continuityErrorAction_invalid_input: "ショットデータを再読み込みして再送信してください。",
+  continuityError_replace_confirmation_required:
+    "視覚ベースラインの置き換えには明示的な確認が必要です。",
+  continuityErrorAction_replace_confirmation_required:
+    "置き換えを確認するか、現在のベースライン画像を維持してください。",
+  continuityError_selected_candidate_changed:
+    "ページを開いている間にベースライン画像が変更されました。",
+  continuityErrorAction_selected_candidate_changed:
+    "ページを再読み込みし、現在のベースラインに対して再確認してください。",
+  continuityError_visual_spec_unavailable: "このアセットの視覚仕様は利用できません。",
+  continuityErrorAction_visual_spec_unavailable: "生成する前にアセットの説明を完成させてください。",
+  continuityError_candidate_not_found: "候補 {candidateId} はすでに存在しません。",
+  continuityErrorAction_candidate_not_found: "候補一覧を更新して選び直してください。",
+  continuityError_candidate_not_selectable: "この候補は現在の画像にはなれません。",
+  continuityErrorAction_candidate_not_selectable: "生成の完了を待つか、別の候補を選んでください。",
+  continuityError_selected_candidate_conflict:
+    "現在のベースラインは {expected} ではなく {current} です。",
+  continuityErrorAction_selected_candidate_conflict:
+    "ベースラインを置き換える前に再読み込みしてください。",
+
+  continuityStateIssue_ambiguous_order: "ショットの順序が不明確です。",
+  continuityStateIssue_continuity_state_unverifiable:
+    "このショットには構造化された連続性状態がありません。",
+  continuityStateIssue_predecessor_mismatch:
+    "宣言された前ショットが実際の前ショットと一致しません。",
+  continuityStateIssue_time_of_day_jump: "時間帯が理由の宣言なしに変化しています。",
+  continuityStateIssue_weather_jump: "天候が理由の宣言なしに変化しています。",
+  continuityStateIssue_costume_jump: "衣装が理由の宣言なしに変化しています。",
+  continuityStateIssue_injury_jump: "負傷状態が理由の宣言なしに変化しています。",
+  continuityStateIssue_held_props_jump: "手持ちの小道具が理由の宣言なしに変化しています。",
+  continuityStateIssue_blocking_unverifiable: "このショットのブロッキングは検証できません。",
+  continuityStateIssue_blocking_position_jump: "前のショットから俳優の位置が飛んでいます。",
+  continuityStateIssue_blocking_facing_jump: "前のショットから俳優の向きが飛んでいます。",
+  continuityStateIssue_blocking_facing_conflict:
+    "このショット内でブロッキングの向きが矛盾しています。",
+  continuityStateIssue_camera_axis_cross: "ショット間でカメラがアクシスを越えています。",
+
+  continuityGateTitle: "視覚品質チェック",
+  continuityGate_pass: "合格",
+  continuityGateHint_pass: "候補は参照主体と一致しています。",
+  continuityGate_manual: "手動判断",
+  continuityGateHint_manual: "レビュー担当者がこの候補を承認または却下しました。",
+  continuityGate_warn: "警告",
+  continuityGateHint_warn: "候補は部分的にしか一致せず、ポリシー上確認が必要です。",
+  continuityGate_unavailable: "視覚的証拠なし",
+  continuityGateHint_unavailable:
+    "チェックが実行されていないため合格ではありません。確認が必要です。",
+  continuityGate_fail: "不合格",
+  continuityGateHint_fail: "候補は参照と一致せず、選択できません。",
+  continuityGate_legacy_unverifiable: "旧記録",
+  continuityGateHint_legacy_unverifiable: "視覚的証拠より前のデータで、合格として表示されません。",
+  continuityGateStale: "証拠が古い",
+  continuityGateStaleHint: "チェック後に参照が変化しました。もう一度実行してください。",
+  continuityGateNotRun: "この候補には視覚品質チェックの記録がありません。",
+  continuityGateConfirmAction: "確認してこの候補を保持",
+  continuityGateRejectAction: "候補を再生成",
+  continuityGateManual_approve: "手動承認",
+  continuityGateManual_reject: "手動却下",
+  continuityGateReviewer: "レビュー担当",
+  continuityGateReasonLabel: "理由",
+
+  continuityQualityNoChecks: "視覚チェックの記録がありません。",
+  continuityQualityReason_vision_model_unavailable:
+    "チェックに利用できる視覚モデルがありませんでした。",
+  continuityQualityReason_frame_extraction_unavailable: "動画からフレームを抽出できませんでした。",
+  continuityQualityReason_required_subjects_missing: "必須主体の一部がフレームに写っていません。",
+  continuityQualityFacet_immutableTraits: "不変特徴",
+  continuityQualityFacet_signatureMarks: "標識的特徴",
+  continuityQualityFacet_topology: "トポロジー",
+  continuityQualityFacet_anchors: "アンカー",
+  continuityQualityFacet_palette: "パレット",
+  continuityQualityFacet_geometry: "形状",
+  continuityQualityFacet_scale: "スケール",
+  continuityQualityFacet_ownership: "所有関係",
+  continuityQualityFacetStatus_match: "一致",
+  continuityQualityFacetStatus_mismatch: "不一致",
+  continuityQualityFacetStatus_unavailable: "検証不能",
+
+  continuityStaleTitle: "陳腐化",
+  continuityStaleStatus_fresh: "最新",
+  continuityStaleStatusHint_fresh: "凍結したリクエストは現在の参照と一致しています。",
+  continuityStaleStatus_stale: "陳腐化",
+  continuityStaleStatusHint_stale: "凍結後に参照が変化しました。",
+  continuityStaleStatus_unverifiable: "比較不能",
+  continuityStaleStatusHint_unverifiable:
+    "凍結スナップショットが読めないため、変化なしとはみなしません。",
+  continuityStaleReason_material_changed: "参照素材が変化しました。",
+  continuityStaleReason_material_added: "新しい素材がクロージャに加わりました。",
+  continuityStaleReason_material_removed: "参照素材がクロージャから外れました。",
+  continuityStaleReason_current_hash_unavailable:
+    "現在の参照に読み込める内容ハッシュがありません。",
+  continuityStaleReason_mode_changed: "生成モードが変化しました。",
+  continuityStaleReason_profile_changed: "プロバイダープロファイルが変化しました。",
+  continuityStaleReason_workflow_changed: "ワークフローのバージョンが変化しました。",
+  continuityStaleReason_no_snapshot: "このリクエストはスナップショット記録より前に凍結されました。",
+  continuityStaleReason_snapshot_unverifiable:
+    "凍結スナップショットが読めないか、ハッシュと一致しません。",
+  continuityStaleReason_target_not_found: "比較対象が存在しません。",
+  continuityStaleReason_closure_unavailable: "現在の参照クロージャを解決できませんでした。",
+  continuityStaleFrontier: "再生成の起点",
+  continuityStaleChangedMaterials: "変化した参照：{count}",
+  continuityStaleRegenerateAction: "最も上流の陳腐化した箇所から再生成",
+  continuityStaleFrozenNotice: "このリクエストはまだ処理中で、凍結した参照は変更されていません。",
+  continuityStaleIntegrity_verified: "スナップショット検証済み",
+  continuityStaleIntegrity_legacy_unverifiable: "旧スナップショット、検証不能",
+  continuityStaleIntegrity_snapshot_unverifiable: "スナップショット検証不能",
+
+  continuityCarrierTitle: "参照カバレッジ",
+  continuityCarrierSubjectCoverage: "必須主体",
+  continuityCarrierActualCarrier: "実際のキャリア",
+  continuityCarrierRequired: "必須",
+  continuityCarrierOptional: "任意",
+  continuityCarrierCoverageSummary: "必須 {required} 件 · 任意 {optional} 件",
+  continuityCarrierRequiredCount: "必須参照 {count} 件",
+  continuityCarrierOptionalReduced: "任意参照 {count} 件を縮小しました。",
+  continuityCarrierEmpty: "なし",
+  continuityCarrierKeyframeUsed: "検証済みキーフレームキャリア",
+  continuityCarrierKeyframeNone: "視覚チェックに合格したキーフレームがありません。",
+  continuityCarrierDischargedByKeyframe: "キーフレームでカバー",
+  continuityCarrierPreservedConstraints: "維持された制約",
+  continuityCarrierUncoveredSubject: "{name} をカバーするキャリアがありません。",
+  continuityCarrierCoverage_material: "参照画像",
+  continuityCarrierCoverage_keyframe: "キーフレーム",
+  continuityCarrierMode_text: "テキストのみ",
+  continuityCarrierMode_first: "先頭フレーム",
+  continuityCarrierMode_last: "末尾フレーム",
+  continuityCarrierMode_first_last: "先頭と末尾のフレーム",
+  continuityCarrierMode_reference: "参照画像",
+  continuityCarrierMode_edit: "編集",
+  continuityCarrierMode_extend: "延長",
+  continuityCarrierMode_fl2va: "フレームから動画と音声",
+  continuityCarrierMode_ref2va: "参照から動画と音声",
+  continuityCarrierReduction_missing_content_hash: "参照に読み込める内容ハッシュがありません。",
+  continuityCarrierReduction_over_capacity: "残りの参照容量を超えています。",
+  continuityCarrierReduction_not_carried_by_reference_mode:
+    "参照モードではこの素材を保持できません。",
+  continuityCarrierReduction_not_carried_by_frame_mode:
+    "フレームモードではこの素材を保持できません。",
+  continuityCarrierReduction_text_mode_carries_no_media:
+    "テキストモードはメディア参照を保持しません。",
+  continuityCarrierFrameRejection_frame_mode_not_declared:
+    "プロバイダーがフレームモードを宣言していません。",
+  continuityCarrierFrameRejection_no_gate_passed_keyframe:
+    "視覚品質チェックに合格したキーフレームがありません。",
+  continuityCarrierFrameRejection_keyframe_does_not_cover_required_subjects:
+    "キーフレームが必須主体をすべてカバーしていません。",
+  continuityCarrierFrameRejection_required_material_has_no_subject_to_cover:
+    "必須素材に主体が指定されていません。",
+  continuityCarrierFrameRejection_frame_carrier_cannot_cover_audio_material:
+    "フレームキャリアは音声素材を保持できません。",
+  continuityCarrierFrameRejection_frame_mode_capacity_insufficient:
+    "フレームモードの容量が不足しています。",
+  continuityCarrierFrameRejection_frame_mode_shape_illegal:
+    "生成されるフレームリクエストの形が許可されていません。",
+  continuityCarrierFrameRejection_required_first_frame_conflicts_with_keyframe:
+    "必須の先頭フレームが検証済みキーフレームと競合しています。",
+  continuityCarrierReferenceRejection_reference_mode_not_declared:
+    "プロバイダーが参照モードを宣言していません。",
+  continuityCarrierReferenceRejection_no_media_material:
+    "リクエストに保持できるメディア素材がありません。",
+  continuityCarrierReferenceRejection_required_frame_material_not_reference_carried:
+    "必須のフレーム素材は参照として使用できません。",
+  continuityCarrierReferenceRejection_required_reference_exceeds_capacity:
+    "必須参照がプロファイル容量を超えています。",
+  continuityCarrierReferenceRejection_reference_shape_illegal:
+    "生成される参照リクエストの形が許可されていません。",
+
+  continuityMaterialRole_identity: "キャラクター同一性",
+  continuityMaterialRole_style: "視覚スタイル",
+  continuityMaterialRole_scene: "シーン",
+  continuityMaterialRole_prop: "小道具",
+  continuityMaterialRole_product_reference: "製品リファレンス",
+  continuityMaterialRole_gameplay_evidence: "ゲームプレイ根拠",
+  continuityMaterialRole_first_frame: "先頭フレーム",
+  continuityMaterialRole_last_frame: "末尾フレーム",
+  continuityMaterialRole_motion_reference: "モーション参照",
+  continuityMaterialRole_audio_follow: "音声追従",
+  continuityMaterialRole_audio_reference: "音声参照",
+  continuityMaterialRole_video_reference: "動画参照",
+  continuityMaterialRole_voice: "ボイス",
+  continuityMaterialRole_narration: "ナレーション",
+  continuityMaterialRole_sfx: "効果音",
+  continuityMaterialRole_video_reference_audio_track: "動画参照の音声トラック",
+
+  assetGenerationIntent_initial: "初回生成",
+  assetGenerationIntentHint_initial:
+    "ベースライン画像がないため、視覚仕様を必須のテキスト制約として送信します。",
+  assetGenerationIntent_preserve_identity: "同一性を維持",
+  assetGenerationIntentHint_preserve_identity: "現在のベースライン画像を必須参照として送信します。",
+  assetGenerationIntent_replace_identity: "ベースラインを置き換え",
+  assetGenerationIntentHint_replace_identity: "下流ショットが参照するベースラインを置き換えます。",
+  assetRegenerateReplaceConfirmTitle: "視覚ベースラインを置き換えますか？",
+  assetRegenerateReplaceConfirmBody:
+    "{name} の新しい画像が下流ショットのベースラインとなり、それらは陳腐化として表示されます。",
+  assetRegenerateReplaceConfirmAction: "ベースラインを置き換え",
+  assetRegenerateReplaceCancel: "キャンセル",
+  assetRegenerateExpectedBaseline: "現在のベースライン：{candidateId}",
+  assetRegeneratePreserveNotice:
+    "既定では同一性を維持します。キャラクターを変更する必要がある場合のみベースラインを置き換えてください。",
+
+  continuityLegacyTitle: "旧形式の連続性データ",
+  continuityLegacyBody:
+    "一部の項目は連続性の証拠より前に作成されました。閲覧はできますが、合格として表示されることはありません。",
+  continuityLegacyAffected: "{count} 件に連続性の証拠がありません。",
+  continuityLegacyRepairAction: "連続性データを修復",
+  continuityLegacyRepairHint:
+    "修復は不足している正規化リレーションを追加するだけで、既存フィールドは保持します。",
+  continuityLegacyRepairConfirmTitle: "連続性データを修復しますか？",
+  continuityLegacyRepairConfirmBody:
+    "修復は冪等で、このプロジェクト内だけに適用されます。削除や書き換えは行いません。",
+  continuityLegacyRepairRunning: "連続性データを修復しています…",
+  continuityLegacyRepairDone: "修復が完了しました。{count} 件を更新しました。",
+  continuityLegacyRepairFailed: "修復に失敗しました。変更はありません。",
+  continuityLegacyUpgradeTitle: "連続性チェックの適用方法を更新できます",
+  continuityLegacyUpgradeBody:
+    "このエピソードはまだ {current} を使用しています。新しいエピソードの既定は {target} です。",
+  continuityLegacyUpgradeApply: "{target} に更新",
+  continuityLegacyUpgradeKeep: "{current} を維持",
+  continuityLegacyUpgradeDone: "連続性チェックの適用方法は {target} になりました。",
+
+  continuityAdmissionTitle: "連続性の受入",
+  continuityAdmission_ready: "生成可能",
+  continuityAdmissionHint_ready: "必須参照と連続性チェックが整っています。",
+  continuityAdmission_requires_confirmation: "確認が必要",
+  continuityAdmissionHint_requires_confirmation: "警告は生成を妨げませんが、確認が必要です。",
+  continuityAdmission_blocked: "連続性によりブロック",
+  continuityAdmissionHint_blocked: "ブロックされたチェックを修正してください。",
+  continuityAdmission_unavailable: "連続性データが利用不可",
+  continuityAdmissionHint_unavailable:
+    "連続性の読み取りモデルが利用できません。合格とはみなさないでください。",
+  continuityAdmissionConfirmAction: "確認して生成",
+  continuityAdmissionCancelAction: "キャンセル",
+
+  continuitySelectionProvenance_gate_pass: "視覚チェック合格後に選択",
+  continuitySelectionProvenance_manual_gate_decision: "手動レビューの判断で選択",
+  continuitySelectionProvenance_confirmed_override: "明示的な確認後に選択",
+  continuitySelectionProvenance_legacy_unverifiable: "視覚的証拠より前に選択",
+  continuitySelectionProvenance_already_selected: "すでに現在の選択",
+  continuityCandidateCurrent: "現在の画像",
+  ui_ambiguous_identity:
+    "同じ名前が複数のアセットに一致します。統合するか別名を直して再確認してください。",
+  ui_reference_unavailable:
+    "必須参照に読み込める画像がありません。生成またはアップロードして再確認してください。",
+  ui_reference_capacity_insufficient:
+    "選択したモデルは必須参照をすべて保持できません。モデルを変更するか主体を減らしてください。",
+  ui_reference_capacity_unverifiable:
+    "このプロファイルの参照容量は証明できません。生成前に確認してください。",
+  ui_continuity_state_conflict:
+    "ショットが宣言済みの連続性を壊しています。変化の理由を宣言するか合わせてください。",
+  ui_continuity_stale:
+    "凍結したリクエストは現在の参照と一致しません。最も上流から再生成してください。",
+  ui_visual_gate_confirmation_required:
+    "視覚チェックに合格していません。証拠を確認して承認するか再生成してください。",
+  ui_candidate_visual_mismatch: "候補が参照と一致しません。自動では選択されません。",
+  ui_unverifiable_legacy:
+    "この項目は連続性の証拠より前のデータです。修復するか生成前に確認してください。",
+  continuityAuditDeterminism_deterministic: "正規化データで証明可能",
+  continuityAuditDeterminism_unverifiable: "証明不能、確認が必要",
 };
 
 export const DICTIONARIES: Record<Locale, Dict> = { en, zh, ja };

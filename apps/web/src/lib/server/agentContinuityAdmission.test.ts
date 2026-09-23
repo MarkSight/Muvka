@@ -1,29 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  track: undefined as
-    | { scriptEpisodeId: string | null; legacyScriptEpisodeId: string | null }
-    | undefined,
   createOrReuseActive: vi.fn(),
-  admitEpisodeContinuity: vi.fn(),
+  admitGenerationConsumer: vi.fn(),
 }));
 
 vi.mock("./context", () => ({
-  serverContext: () => ({
-    db: {
-      select: () => ({
-        from: () => ({
-          leftJoin: () => ({
-            where: () => ({ get: () => mocks.track }),
-          }),
-        }),
-      }),
-    },
-    taskCenter: { createOrReuseActive: mocks.createOrReuseActive },
-  }),
+  serverContext: () => ({ db: {}, taskCenter: { createOrReuseActive: mocks.createOrReuseActive } }),
 }));
-vi.mock("./continuityAdmission", () => ({
-  admitEpisodeContinuity: mocks.admitEpisodeContinuity,
+vi.mock("./continuityGenerationConsumers", () => ({
+  admitGenerationConsumer: mocks.admitGenerationConsumer,
 }));
 vi.mock("./taskCreationPolicy", () => ({
   resolveProjectTaskBinding: () => ({}),
@@ -36,17 +22,12 @@ import { stateAccess } from "./agent";
 
 describe("Agent continuity admission runtime guard", () => {
   beforeEach(() => {
-    mocks.track = undefined;
     mocks.createOrReuseActive.mockReset();
-    mocks.admitEpisodeContinuity.mockReset();
+    mocks.admitGenerationConsumer.mockReset();
   });
 
-  it.each([
-    ["missing track", undefined],
-    ["track without episode", { scriptEpisodeId: null, legacyScriptEpisodeId: null }],
-  ])("fails closed before queueing for %s", async (_label, track) => {
-    mocks.track = track;
-
+  it("fails closed before queueing when shared admission cannot read the target", async () => {
+    mocks.admitGenerationConsumer.mockReturnValue({ ok: false, code: "continuity_unavailable" });
     const result = await stateAccess("prj_1").createTask({
       type: "video_generation",
       relatedObject: { kind: "video_track", id: "track_missing_episode" },
@@ -61,36 +42,68 @@ describe("Agent continuity admission runtime guard", () => {
     ["confirm", "continuity_confirmation_required", false],
     ["blocked", "continuity_blocked", false],
     ["ready", null, true],
-  ] as const)("保持 %s 决策与页面入口一致", async (decision, code, queues) => {
-    mocks.track = { scriptEpisodeId: "episode_1", legacyScriptEpisodeId: null };
-    mocks.admitEpisodeContinuity.mockReturnValue({
+  ] as const)("keeps the shared %s decision before queueing", async (decision, code, queues) => {
+    const admission = {
+      decision,
+      requiresConfirmation: decision === "confirm",
+      errorCode: code,
+      audit: { status: decision === "ready" ? "pass" : "fail", items: [] },
+    };
+    mocks.admitGenerationConsumer.mockReturnValue({
       ok: true,
-      value: {
-        decision,
-        requiresConfirmation: decision === "confirm",
-        errorCode: code,
-        audit: { status: decision === "ready" ? "pass" : "fail", issues: [], remediation: [] },
-      },
+      value: admission,
     });
     mocks.createOrReuseActive.mockReturnValue({
       task: { id: "task_1", state: "pending" },
       reused: false,
     });
 
+    const confirmation = {
+      confirmed: true,
+      actor: "usr_1",
+      reason: "Accepted the visual warning.",
+    };
+    const result = await stateAccess("prj_1").createTask({
+      type: "video_generation",
+      relatedObject: { kind: "video_track", id: "track_1" },
+      description: "Generate video",
+      payload: { confirmation },
+    });
+
+    expect(mocks.admitGenerationConsumer).toHaveBeenCalledWith(
+      {},
+      {
+        projectId: "prj_1",
+        target: { kind: "video_track", videoTrackId: "track_1" },
+        confirmed: true,
+        actor: "usr_1",
+        reason: "Accepted the visual warning.",
+      },
+    );
+    expect(mocks.createOrReuseActive).toHaveBeenCalledTimes(queues ? 1 : 0);
+    if (queues) expect(result).toMatchObject({ taskId: "task_1", state: "pending" });
+    else expect(result).toMatchObject({ error: code, admission: { decision } });
+  });
+
+  it("does not let a bare boolean masquerade as confirmation provenance", async () => {
+    mocks.admitGenerationConsumer.mockReturnValue({
+      ok: true,
+      value: {
+        decision: "requires_confirmation",
+        errorCode: "continuity_confirmation_required",
+      },
+    });
     const result = await stateAccess("prj_1").createTask({
       type: "video_generation",
       relatedObject: { kind: "video_track", id: "track_1" },
       description: "Generate video",
       payload: { confirmed: true },
     });
-
-    expect(mocks.admitEpisodeContinuity).toHaveBeenCalledWith(expect.anything(), {
-      projectId: "prj_1",
-      episodeId: "episode_1",
-      confirmed: true,
-    });
-    expect(mocks.createOrReuseActive).toHaveBeenCalledTimes(queues ? 1 : 0);
-    if (queues) expect(result).toMatchObject({ taskId: "task_1", state: "pending" });
-    else expect(result).toMatchObject({ error: code, admission: { decision } });
+    expect(mocks.admitGenerationConsumer).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({ confirmed: undefined, actor: undefined, reason: undefined }),
+    );
+    expect(result).toMatchObject({ error: "continuity_confirmation_required" });
+    expect(mocks.createOrReuseActive).not.toHaveBeenCalled();
   });
 });

@@ -11,6 +11,94 @@ export const MotionRegionSchema = z.object({
 });
 export type MotionRegion = z.infer<typeof MotionRegionSchema>;
 
+const continuityText = z.string().trim().min(1).max(1_000);
+
+export const ShotCharacterContinuityStateSchema = z
+  .object({
+    characterAssetId: z.string().trim().min(1).max(200),
+    costume: z
+      .object({
+        assetId: z.string().trim().min(1).max(200).nullable().default(null),
+        description: z.string().trim().max(1_000).default(""),
+      })
+      .strict()
+      .default({}),
+    injury: z.string().trim().max(1_000).default(""),
+    heldPropAssetIds: z.array(z.string().trim().min(1).max(200)).max(32).default([]),
+  })
+  .strict();
+export type ShotCharacterContinuityState = z.infer<typeof ShotCharacterContinuityStateSchema>;
+
+export const ShotContinuityAllowedChangeSchema = z
+  .object({
+    field: z.string().trim().min(1).max(200),
+    reason: continuityText,
+  })
+  .strict();
+export type ShotContinuityAllowedChange = z.infer<typeof ShotContinuityAllowedChangeSchema>;
+
+const PopulatedShotContinuityStateSchema = z
+  .object({
+    version: z.literal(1),
+    timeOfDay: continuityText.optional(),
+    weather: continuityText.optional(),
+    characters: z
+      .array(ShotCharacterContinuityStateSchema)
+      .max(32)
+      .default([])
+      .superRefine((characters, context) => {
+        const seen = new Set<string>();
+        for (const character of characters) {
+          if (seen.has(character.characterAssetId)) {
+            context.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `duplicate character continuity state: ${character.characterAssetId}`,
+            });
+          }
+          seen.add(character.characterAssetId);
+        }
+      }),
+    predecessorStoryboardId: z.string().trim().min(1).max(200).nullable().default(null),
+    allowedChanges: z.array(ShotContinuityAllowedChangeSchema).max(64).default([]),
+  })
+  .strict();
+
+/**
+ * Versioned continuity facts attached to a shot's VideoDesc. `{}` is an
+ * explicit legacy/unavailable value; it must never be interpreted as a pass.
+ */
+export const ShotContinuityStateSchema = z.union([
+  z.object({}).strict(),
+  PopulatedShotContinuityStateSchema,
+]);
+export type ShotContinuityState = z.infer<typeof ShotContinuityStateSchema>;
+
+export type ShotContinuityStateReadResult =
+  | { status: "available"; value: z.infer<typeof PopulatedShotContinuityStateSchema> }
+  | {
+      status: "unavailable";
+      reason: "missing" | "legacy_empty" | "invalid" | "unsupported_version";
+    };
+
+export function readShotContinuityState(value: unknown): ShotContinuityStateReadResult {
+  if (value === undefined || value === null) {
+    return { status: "unavailable", reason: "missing" };
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return { status: "unavailable", reason: "invalid" };
+  }
+  if (Object.keys(value).length === 0) {
+    return { status: "unavailable", reason: "legacy_empty" };
+  }
+  if ((value as { version?: unknown }).version !== 1) {
+    return { status: "unavailable", reason: "unsupported_version" };
+  }
+  const parsed = PopulatedShotContinuityStateSchema.safeParse(value);
+  return parsed.success
+    ? { status: "available", value: parsed.data }
+    : { status: "unavailable", reason: "invalid" };
+}
+
 /**
  * Structured video description for one storyboard shot. This is the single
  * source of truth from which model-specific video prompts are generated.
@@ -41,6 +129,8 @@ export const VideoDescSchema = z.object({
     )
     .default([]),
   soundEffects: z.array(z.string()).default([]),
+  /** Durable, provider-neutral continuity facts for this shot. */
+  continuityState: ShotContinuityStateSchema.optional(),
 });
 export type VideoDesc = Omit<
   z.infer<typeof VideoDescSchema>,

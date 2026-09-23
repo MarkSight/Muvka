@@ -28,7 +28,6 @@ import { runInstallProcess } from "./install-process.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 import {
   acquireRuntimeInstance,
-  hasLiveRuntimeProcess,
   resolveRuntimeLayout,
   startRuntime,
   stopRuntime,

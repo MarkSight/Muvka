@@ -15,7 +15,7 @@ import {
 import { newId } from "@markartland/shared";
 import type { TaskCenter, TaskChangeEvent, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { admitEpisodeContinuity } from "./continuityAdmission";
+import { admitGenerationConsumer } from "./continuityGenerationConsumers";
 import { enqueueCreativeDocumentGeneration } from "./creativeDocumentTasks";
 import {
   transitionStoryboardGeneration,
@@ -111,6 +111,47 @@ function payloadOf(task: TaskRow): Record<string, unknown> {
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function batchContinuityConfirmation(
+  db: MarkArtLandDb,
+  batchId: string,
+): { confirmed: boolean; actor?: string; reason?: string } {
+  const batch = db
+    .select({ params: promoBatchRuns.params })
+    .from(promoBatchRuns)
+    .where(eq(promoBatchRuns.id, batchId))
+    .get();
+  const confirmation = (batch?.params as Record<string, unknown> | undefined)
+    ?.continuityConfirmation;
+  if (!confirmation || typeof confirmation !== "object") return { confirmed: false };
+  const value = confirmation as Record<string, unknown>;
+  if (
+    value.confirmed !== true ||
+    typeof value.actor !== "string" ||
+    !value.actor.trim() ||
+    typeof value.reason !== "string" ||
+    !value.reason.trim()
+  ) {
+    return { confirmed: false };
+  }
+  return { confirmed: true, actor: value.actor, reason: value.reason };
+}
+
+function requirePromoTargetAdmission(
+  db: MarkArtLandDb,
+  projectId: string,
+  batchId: string,
+  target:
+    | { kind: "storyboard"; storyboardId: string }
+    | { kind: "video_track"; videoTrackId: string },
+): void {
+  const confirmation = batchContinuityConfirmation(db, batchId);
+  const admission = admitGenerationConsumer(db, { projectId, target, ...confirmation });
+  if (!admission.ok) throw new Error(admission.code);
+  if (admission.value.decision !== "ready") {
+    throw new Error(admission.value.errorCode ?? "continuity_unavailable");
+  }
 }
 
 function findLegacyBatch(db: MarkArtLandDb, task: TaskRow): string | null {
@@ -303,6 +344,14 @@ function queueStoryboardStage(
   const model = defaultModelRefForKind(db, task.projectId, "image");
   if (!model) throw new Error("image_model_not_configured");
   for (const storyboard of rows) {
+    if (!storyboard.imagePath || storyboard.generationState !== "succeeded") {
+      requirePromoTargetAdmission(db, task.projectId, metadata.batchId, {
+        kind: "storyboard",
+        storyboardId: storyboard.id,
+      });
+    }
+  }
+  for (const storyboard of rows) {
     const relatedTracks = db
       .select({ id: videoTracks.id })
       .from(videoTracks)
@@ -366,16 +415,10 @@ function queueVideoStage(
     .where(and(eq(videoTracks.projectId, task.projectId), eq(videoTracks.id, trackId)))
     .get();
   if (!track) throw new Error("promo_video_track_missing");
-  const continuity = admitEpisodeContinuity(db, {
-    projectId: task.projectId,
-    episodeId: metadata.scriptEpisodeId,
-    confirmed: true,
+  requirePromoTargetAdmission(db, task.projectId, metadata.batchId, {
+    kind: "video_track",
+    videoTrackId: trackId,
   });
-  if (!continuity.ok || continuity.value.decision !== "ready") {
-    throw new Error(
-      continuity.ok ? (continuity.value.errorCode ?? "continuity_unavailable") : continuity.code,
-    );
-  }
   const model = track.model ?? defaultModelRefForKind(db, task.projectId, "video");
   if (!model) throw new Error("video_model_not_configured");
   const videoMetadata = stageMetadata(

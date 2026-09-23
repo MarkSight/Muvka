@@ -4484,6 +4484,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "generation_snapshot_ref": {
+          "name": "generation_snapshot_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "input_fingerprint": {
+          "name": "input_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "has_native_audio": {
           "name": "has_native_audio",
           "type": "integer",

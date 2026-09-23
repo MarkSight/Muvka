@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { assets, createDb, eq, projects, runMigrations, users, videoTracks } from "@markartland/db";
 import { type GenerationSnapshot, computeSnapshotCanonicalHash } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
+import { verifyFrozenVideoSnapshot } from "../videoRemoteRecovery";
 import {
   freezeTrackGenerationSnapshot,
   transitionAssetGeneration,
@@ -247,6 +248,14 @@ describe("video track generation transitions", () => {
 
 describe("freezeTrackGenerationSnapshot", () => {
   it("produces a valid GenerationSnapshot JSON string", () => {
+    const continuity = {
+      source: "carrier_plan" as const,
+      requiredSubjects: ["char_1"],
+      coverage: [{ subjectId: "char_1", kind: "material" as const, materialId: "mat_1" }],
+      dischargedByKeyframe: [],
+      keyframeCarrier: null,
+      optionalReductions: [],
+    };
     const input: Parameters<typeof freezeTrackGenerationSnapshot>[0] = {
       snapshotId: "snap_unit_1",
       mode: "extend",
@@ -256,6 +265,7 @@ describe("freezeTrackGenerationSnapshot", () => {
       profileId: "prof_u1",
       profileVersion: 1,
       adapter: "testAdapter@1.0.0",
+      continuity,
       track: {
         prompt: "action scene",
         durationSec: 10,
@@ -269,6 +279,7 @@ describe("freezeTrackGenerationSnapshot", () => {
             contentHash: "hash_1",
             semanticRole: "identity",
             providerRole: "reference_image",
+            subjectIds: ["char_1"],
             order: 0,
           },
         ],
@@ -282,6 +293,8 @@ describe("freezeTrackGenerationSnapshot", () => {
     expect(parsed.parameters.targetDurationMs).toBe(10000);
     expect(parsed.references).toHaveLength(1);
     expect(parsed.references[0]?.materialId).toBe("mat_1");
+    expect(parsed.references[0]?.subjectIds).toEqual(["char_1"]);
+    expect(parsed.continuity).toEqual(continuity);
     // canonicalHash must be computed and stable
     expect(parsed.canonicalHash).toBeTruthy();
     expect(typeof parsed.canonicalHash).toBe("string");
@@ -312,5 +325,86 @@ describe("freezeTrackGenerationSnapshot", () => {
     expect(parsed.mode).toBe("reference");
     expect(parsed.references).toEqual([]);
     expect(parsed.canonicalHash).toBeTruthy();
+  });
+
+  /**
+   * Manifest-built requests routinely carry neither a negative prompt nor a
+   * compiled provider role. Writing those absent optionals as `undefined`
+   * keys made the stored `canonicalHash` a hash of a body that JSON cannot
+   * serialize, so `verifyFrozenVideoSnapshot` reported `snapshot_unverifiable`
+   * for a snapshot that was never tampered with (D-013: retry the same
+   * fingerprint recovers).
+   */
+  it("round-trips a manifest-built snapshot without providerRole/negative through verification", () => {
+    const fallback = {
+      prompt: "林砚与乔在旧站台寻找黄铜钥匙",
+      durationSec: 6,
+      model: "MiniMax-H3",
+    };
+    const json = freezeTrackGenerationSnapshot({
+      snapshotId: "snap_manifest_1",
+      mode: "reference",
+      planId: "manifest_1",
+      planRevision: 0,
+      groupId: "track_ep1_visual",
+      profileId: "minimax.h3:video",
+      profileVersion: 2,
+      adapter: "vendorVideo@test",
+      workflowHash: "workflow:video:v1",
+      track: {
+        prompt: fallback.prompt,
+        durationSec: 6,
+        model: "MiniMax-H3",
+        resolution: null,
+        aspectRatio: null,
+        generateAudio: false,
+        references: [
+          {
+            materialId: "mat_scene",
+            contentHash: "sha256-scene",
+            semanticRole: "scene",
+            order: 0,
+          },
+          {
+            materialId: "mat_lin",
+            contentHash: "sha256-lin",
+            semanticRole: "identity",
+            providerRole: "reference_image",
+            order: 1,
+          },
+        ],
+      },
+    });
+
+    // The absent optional keys are omitted, not written with an undefined value:
+    // the canonical projection and the serialized body must agree.
+    const body = JSON.parse(json) as GenerationSnapshot;
+    expect(Object.hasOwn(body.prompt, "negative")).toBe(false);
+    expect(Object.hasOwn(body.references[0]!, "providerRole")).toBe(false);
+    expect(body.references[1]!.providerRole).toBe("reference_image");
+    expect(computeSnapshotCanonicalHash(body)).toBe(body.canonicalHash);
+
+    expect(verifyFrozenVideoSnapshot(json, fallback)).toMatchObject({ status: "verified" });
+
+    // Backward compatibility: a tampered body is rejected, and a body stored by
+    // the old writer — whose hash was computed over a projection that still
+    // carried the absent optional key — keeps reporting unverifiable.
+    const tampered = JSON.parse(json) as GenerationSnapshot;
+    tampered.references[0] = { ...tampered.references[0]!, contentHash: "sha256-other" };
+    expect(verifyFrozenVideoSnapshot(JSON.stringify(tampered), fallback)).toEqual({
+      status: "snapshot_unverifiable",
+    });
+
+    const legacyShape: GenerationSnapshot = {
+      ...(JSON.parse(json) as GenerationSnapshot),
+      prompt: { stage: "creative_instruction", final: fallback.prompt, negative: undefined },
+    };
+    const legacyStored = JSON.stringify({
+      ...legacyShape,
+      canonicalHash: computeSnapshotCanonicalHash(legacyShape),
+    });
+    expect(verifyFrozenVideoSnapshot(legacyStored, fallback)).toEqual({
+      status: "snapshot_unverifiable",
+    });
   });
 });

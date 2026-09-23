@@ -4,7 +4,6 @@ import {
   TaskType,
   assertTaskCreatable,
   stableStringify,
-  storyboardRowInputToWriteRow,
 } from "@markartland/shared";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
@@ -320,6 +319,9 @@ function toolArgumentRetryHint(name: string): string {
   if (name === "create_generation_task") {
     return 'Retry with a task type from expectedSchema. For a derived asset image use {"type":"derived_asset_generation","relatedObject":{"kind":"derived_asset","id":"<derived asset id>"},"model":null,"description":"Generate derived image","payload":{}}. Do not use "image" as the task type.';
   }
+  if (name === "write_storyboard_rows") {
+    return "Repair each field named in error.issues[].path (for example rows.0.characterBindings.0.characterAssetId), then retry the complete episode row set.";
+  }
   return "Retry with a JSON object that satisfies expectedSchema.";
 }
 
@@ -451,7 +453,7 @@ export function buildCoreTools(): ToolDef<any>[] {
     {
       name: "write_storyboard_rows",
       description:
-        "Write an episode's full storyboard shot set as structured, validated rows (replaces authoring a Markdown <storyboardTable>). Each row is schema-checked: shotSize/cameraMovement are enums, identity fields are required. This REPLACES the episode's existing shots atomically — no leftover from a previous extraction. Pass scriptEpisodeId explicitly. To tweak one existing shot, edit it directly rather than rewriting the whole set.",
+        "Write an episode's full storyboard shot set as structured, validated rows (replaces authoring a Markdown <storyboardTable>). Each row carries typed sceneAssetId, characterBindings, propAssetIds, blocking and continuityState. Validation failures return row/field issue paths for repair. This REPLACES the episode's existing shots atomically — no leftover from a previous extraction. Pass scriptEpisodeId explicitly.",
       parameters: z.object({
         scriptEpisodeId: z.string(),
         rows: z.array(StoryboardRowInputSchema).min(1),
@@ -464,7 +466,11 @@ export function buildCoreTools(): ToolDef<any>[] {
               "storyboards",
               {
                 scriptEpisodeId: args.scriptEpisodeId,
-                rows: args.rows.map(storyboardRowInputToWriteRow),
+                storyboardSchemaVersion: 1,
+                // Preserve the complete validated schema across the tool/host
+                // boundary. The DB host owns the sole projection into its
+                // loose write shape and all transactional relation checks.
+                rows: args.rows,
               },
               "replace",
             ),

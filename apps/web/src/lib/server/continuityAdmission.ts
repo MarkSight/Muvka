@@ -2,6 +2,7 @@ import { type MarkArtLandDb, scriptEpisodes } from "@markartland/db";
 import {
   type ContinuityAdmissionResult,
   ContinuityAdmissionResultSchema,
+  type ContinuityAuditResult,
   ContinuityEnforcement,
 } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
@@ -23,9 +24,16 @@ export type ContinuityAdmissionInput = z.input<typeof ContinuityAdmissionInputSc
  * Sole server-side owner for continuity admission decisions.
  *
  * The function is read-only and idempotent. Callers must invoke it after the
- * ordinary task-entrypoint policy and before `createOrReuseActive`. A warning
- * can only be bypassed by the typed `confirmed` flag; deterministic blocks and
- * unavailable evidence never become ready through confirmation.
+ * ordinary task-entrypoint policy and before `createOrReuseActive`. Enforcement
+ * is applied to the audit's own determinism tags and never re-derives a visual
+ * rule:
+ * - `off`: audit `pass` or findings are admitted as-is, but an `unavailable`
+ *   read model never becomes ready;
+ * - `warn`: deterministic blocks and every unverifiable item require the typed
+ *   `confirmed` flag;
+ * - `block_deterministic`: a `blocked` finding tagged `deterministic` is not
+ *   bypassable by confirmation, while `unverifiable` items still surface as a
+ *   confirmation requirement instead of a pass.
  */
 export function admitEpisodeContinuity(
   db: MarkArtLandDb,
@@ -66,21 +74,7 @@ export function admitEpisodeContinuity(
       decision: "unavailable",
       requiresConfirmation: false,
       errorCode: "continuity_unavailable",
-      audit: {
-        episodeId,
-        status: "unavailable",
-        items: [
-          {
-            code: "continuity_audit_unavailable",
-            status: "unavailable",
-            episodeId,
-            object: { kind: "episode", id: episodeId },
-            reason: "The deterministic continuity read model is unavailable.",
-            remediation:
-              "Retry after the episode data is available; do not treat this result as a pass.",
-          },
-        ],
-      },
+      audit: unavailableAudit(episodeId),
     });
   }
 
@@ -93,7 +87,10 @@ export function admitEpisodeContinuity(
     });
   }
 
-  if (enforcement === "block_deterministic" && audit.status === "blocked") {
+  // A deterministic block is the only finding that may not be confirmed away,
+  // and only `block_deterministic` turns it into a hard decision.
+  const deterministicBlock = hasDeterministicBlock(audit);
+  if (enforcement === "block_deterministic" && deterministicBlock) {
     return admissionResult({
       decision: "blocked",
       requiresConfirmation: false,
@@ -117,6 +114,36 @@ export function admitEpisodeContinuity(
     errorCode: "continuity_confirmation_required",
     audit,
   });
+}
+
+/**
+ * A `blocked` finding whose determinism tag says it is provable. An untagged
+ * item is treated as not proven, so it can require confirmation but never
+ * becomes a hard block.
+ */
+function hasDeterministicBlock(audit: ContinuityAuditResult): boolean {
+  return audit.items.some(
+    (item) => item.status === "blocked" && item.determinism === "deterministic",
+  );
+}
+
+function unavailableAudit(episodeId: string): ContinuityAuditResult {
+  return {
+    episodeId,
+    status: "unavailable",
+    items: [
+      {
+        code: "continuity_audit_unavailable",
+        status: "unavailable",
+        episodeId,
+        determinism: "unverifiable",
+        object: { kind: "episode", id: episodeId },
+        reason: "The deterministic continuity read model is unavailable.",
+        remediation:
+          "Retry after the episode data is available; do not treat this result as a pass.",
+      },
+    ],
+  };
 }
 
 function admissionResult(
