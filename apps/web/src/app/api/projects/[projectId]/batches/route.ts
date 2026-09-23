@@ -36,6 +36,9 @@ const CreateBatchSchema = z
      * seed replays the same lineups.
      */
     recipe: z.unknown().optional(),
+    confirmation: z
+      .object({ confirmed: z.literal(true), reason: z.string().trim().min(1).max(500) })
+      .optional(),
   })
   .superRefine((input, ctx) => {
     if (input.mode === "existing" && !input.episodeIds) {
@@ -217,11 +220,24 @@ export async function POST(req: Request, ctx: Params) {
     ...(inputValue.generateCount === undefined ? {} : { generateCount: inputValue.generateCount }),
     ...(frozenRecipe ? { recipe: frozenRecipe } : {}),
     ...(castingPlan ? { castingPlan } : {}),
+    ...(inputValue.confirmation
+      ? {
+          continuityConfirmation: {
+            confirmed: true,
+            actor: project.userId,
+            reason: inputValue.confirmation.reason,
+          },
+        }
+      : {}),
   };
   const created = createPromoBatchRun(
     db,
     { projectId, actor: "user", source: "api", operationId },
-    { name: inputValue.name, params: batchParams },
+    {
+      name: inputValue.name,
+      params: batchParams,
+      confirmed: inputValue.confirmation?.confirmed === true,
+    },
   );
   if (!created.ok) return responseForBatchFailure(created);
 

@@ -1,4 +1,5 @@
 import { serverContext } from "@/lib/server/context";
+import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
 import { transitionStoryboardGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
@@ -19,6 +20,7 @@ const Body = z.object({
   // Defaults to "reuse" (today's behavior) so any caller not yet updated to
   // pass this explicitly keeps working unchanged.
   promptMode: z.enum(["reuse", "regenerate"]).default("reuse"),
+  confirmed: z.boolean().optional(),
 });
 
 /** Enqueue storyboard image (re)generation — same task the worker drives for the `storyboard` image target. */
@@ -53,6 +55,30 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     .all();
 
   const submission = emptyTaskSubmission();
+  const denials = [];
+  for (const row of rows) {
+    const admission = admitGenerationConsumer(db, {
+      projectId,
+      target: { kind: "storyboard", storyboardId: row.id },
+      confirmed: parsed.data.confirmed,
+      actor: parsed.data.confirmed ? project.userId : undefined,
+      reason: parsed.data.confirmed ? "Confirmed from the storyboard generation form." : undefined,
+    });
+    if (!admission.ok || admission.value.decision !== "ready") {
+      denials.push({
+        storyboardId: row.id,
+        code: admission.ok
+          ? (admission.value.errorCode ?? "continuity_unavailable")
+          : admission.code,
+        details: admission.ok ? admission.value.details : undefined,
+        confirmation: admission.ok ? admission.value.confirmation : undefined,
+      });
+    }
+  }
+  if (denials.length > 0) {
+    const code = denials[0]?.code ?? "continuity_unavailable";
+    return NextResponse.json({ error: code, code, failures: denials }, { status: 409 });
+  }
   assertTaskEntrypoint("storyboard_image_generation", "page_route");
   for (const row of rows) {
     const result = taskCenter.createOrReuseActive({

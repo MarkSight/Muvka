@@ -1,4 +1,11 @@
-import type { GenerationMode, ProviderConfig, ProviderDef } from "@markartland/shared";
+import type {
+  CapabilityProfile,
+  GenerationMode,
+  ProviderConfig,
+  ProviderDef,
+  SnapshotReference,
+} from "@markartland/shared";
+import type { CompiledRequest } from "./productionPromptCompiler.js";
 
 /**
  * First-party per-vendor video transports. Each matches one provider's exact
@@ -64,6 +71,32 @@ export interface VideoJobParams {
   /** e.g. "16:9" */
   aspect: string;
   generateAudio: boolean;
+}
+
+/**
+ * Transport-only inputs layered onto a frozen compiler result. Media locations
+ * deliberately live here instead of `GenerationSnapshot`: signed URLs and
+ * local paths are mutable delivery details, while the snapshot identifies
+ * their immutable content hashes.
+ */
+export interface CompiledVideoJobInput {
+  transport: VendorVideoTransport;
+  compiled: CompiledRequest;
+  profile: CapabilityProfile;
+  /** Resolved body for each compiled material id. Missing entries fail closed. */
+  materialLocations: Readonly<Record<string, string>>;
+  params: Omit<
+    VideoJobParams,
+    | "modelName"
+    | "prompt"
+    | "negativePrompt"
+    | "mode"
+    | "firstFrame"
+    | "lastFrame"
+    | "referenceImages"
+    | "referenceVideos"
+    | "referenceAudios"
+  >;
 }
 
 export interface VendorJobDeps {
@@ -230,6 +263,128 @@ function nonEmptyValues(
   return (values ?? []).filter((value) => typeof value.url === "string" && value.url.length > 0);
 }
 
+const GENERIC_IMAGE_ROLES = new Set(["identity", "scene", "prop", "style"]);
+const GENERIC_PROVIDER_ROLES = new Set(["reference_image", "reference_video", "reference_audio"]);
+
+function compiledReferenceLocation(
+  input: CompiledVideoJobInput,
+  reference: SnapshotReference,
+): string {
+  const keyframe = input.compiled.continuity.keyframeCarrier;
+  const isKeyframe =
+    reference.providerRole === "first_frame" &&
+    keyframe !== null &&
+    (reference.materialId === keyframe.materialId ||
+      reference.materialId === keyframe.storyboardId);
+  const location = isKeyframe
+    ? (keyframe.imagePath ?? input.materialLocations[reference.materialId])
+    : input.materialLocations[reference.materialId];
+  if (typeof location !== "string" || location.trim().length === 0) {
+    throw new VendorRequestError(
+      "reference_unavailable",
+      `compiled reference ${reference.materialId} has no resolved transport location`,
+    );
+  }
+  return location;
+}
+
+/**
+ * Map the compiler's explicit provider roles onto vendor transport slots.
+ * This function never infers first/last frames from reference position or
+ * semantic role. A compiled reference with an unknown/missing provider role,
+ * missing body, illegal image duty or duplicate frame slot is rejected.
+ */
+export function mapCompiledVideoRequestToParams(input: CompiledVideoJobInput): VideoJobParams {
+  if (
+    input.compiled.snapshot.profileRef.profileId !== input.profile.profileId ||
+    input.compiled.snapshot.profileRef.profileVersion !== input.profile.profileVersion
+  ) {
+    throw new VendorRequestError(
+      "profile_mismatch",
+      "compiled request and transport capability profile do not identify the same contract",
+    );
+  }
+  if (input.compiled.snapshot.canonicalHash.length === 0) {
+    throw new VendorRequestError("invalid_compiled_request", "compiled snapshot is not frozen");
+  }
+
+  const params: VideoJobParams = {
+    ...input.params,
+    modelName: input.profile.modelId,
+    prompt: input.compiled.prompt,
+    ...(input.compiled.negative ? { negativePrompt: input.compiled.negative } : {}),
+    mode: input.compiled.mode,
+  };
+  const ordered = [...input.compiled.references].sort(
+    (left, right) => left.order - right.order || left.materialId.localeCompare(right.materialId),
+  );
+  const referenceImages: NonNullable<VideoJobParams["referenceImages"]> = [];
+  const referenceVideos: NonNullable<VideoJobParams["referenceVideos"]> = [];
+  const referenceAudios: NonNullable<VideoJobParams["referenceAudios"]> = [];
+
+  for (const reference of ordered) {
+    const providerRole = reference.providerRole;
+    if (!providerRole) {
+      throw new VendorRequestError(
+        "provider_role_missing",
+        `compiled reference ${reference.materialId} has no provider role`,
+      );
+    }
+    if (
+      providerRole !== "first_frame" &&
+      providerRole !== "last_frame" &&
+      !GENERIC_PROVIDER_ROLES.has(providerRole)
+    ) {
+      throw new VendorRequestError(
+        "unsupported_provider_role",
+        `compiled reference ${reference.materialId} uses unsupported provider role ${providerRole}`,
+      );
+    }
+    const location = compiledReferenceLocation(input, reference);
+    if (providerRole === "first_frame") {
+      if (params.firstFrame !== undefined) {
+        throw new VendorRequestError(
+          "duplicate_frame_role",
+          "compiled request has two first frames",
+        );
+      }
+      params.firstFrame = location;
+      continue;
+    }
+    if (providerRole === "last_frame") {
+      if (params.lastFrame !== undefined) {
+        throw new VendorRequestError(
+          "duplicate_frame_role",
+          "compiled request has two last frames",
+        );
+      }
+      params.lastFrame = location;
+      continue;
+    }
+    if (providerRole === "reference_image") {
+      if (!GENERIC_IMAGE_ROLES.has(reference.semanticRole)) {
+        throw new VendorRequestError(
+          "unsupported_reference_role",
+          `reference image ${reference.materialId} has unsupported semantic duty ${reference.semanticRole}`,
+        );
+      }
+      referenceImages.push({ url: location, role: reference.semanticRole });
+      continue;
+    }
+    if (providerRole === "reference_video") {
+      referenceVideos.push({ url: location, role: reference.semanticRole });
+      continue;
+    }
+    referenceAudios.push({ url: location, role: reference.semanticRole });
+  }
+
+  if (referenceImages.length > 0) params.referenceImages = referenceImages;
+  if (referenceVideos.length > 0) params.referenceVideos = referenceVideos;
+  if (referenceAudios.length > 0) params.referenceAudios = referenceAudios;
+  validateVendorVideoParams(input.transport, params, input.profile);
+  return params;
+}
+
 /**
  * Validate the cross-vendor parts before serialisation. In particular, a
  * provider model id is never silently sent to another service family and
@@ -240,11 +395,101 @@ function nonEmptyValues(
 export function validateVendorVideoParams(
   transport: VendorVideoTransport,
   p: VideoJobParams,
+  profile?: CapabilityProfile,
 ): void {
   const imageRefs = nonEmptyValues(p.referenceImages);
   const videoRefs = nonEmptyValues(p.referenceVideos);
   const audioRefs = nonEmptyValues(p.referenceAudios);
   const frameCount = (p.firstFrame ? 1 : 0) + (p.lastFrame ? 1 : 0);
+  const genericReferenceCount = imageRefs.length + videoRefs.length + audioRefs.length;
+
+  if (profile) {
+    if (p.modelName !== profile.modelId) {
+      throw new VendorRequestError(
+        "profile_mismatch",
+        `request model ${p.modelName} does not match profile model ${profile.modelId}`,
+      );
+    }
+    if (p.mode === undefined || !profile.modes.includes(p.mode)) {
+      throw new VendorRequestError(
+        "unsupported_mode",
+        `mode ${p.mode ?? "<missing>"} is not declared by profile ${profile.profileId}`,
+      );
+    }
+    const imageCount = imageRefs.length + frameCount;
+    const total = imageCount + videoRefs.length + audioRefs.length;
+    if (
+      imageCount > profile.constraints.maxImages ||
+      videoRefs.length > profile.constraints.maxVideos ||
+      audioRefs.length > profile.constraints.maxAudios ||
+      total > profile.constraints.maxTotalReferences
+    ) {
+      throw new VendorRequestError(
+        "reference_capacity_insufficient",
+        `compiled references exceed capability profile ${profile.profileId}`,
+      );
+    }
+  }
+
+  if (p.mode === "text" && frameCount + genericReferenceCount > 0) {
+    throw new VendorRequestError(
+      "mode_reference_mismatch",
+      "text mode cannot carry media references",
+    );
+  }
+  // Vidu's reference endpoint has a more specific body contract than the
+  // generic reference-mode check: empty reference images are unavailable, and
+  // frame slots are an exclusive mode conflict. Preserve those diagnostics
+  // while retaining the common no-mixing rule for every provider.
+  if (transport === "vidu_video" && p.mode === "reference") {
+    if (frameCount > 0) {
+      throw new VendorRequestError(
+        "exclusive_reference_mode",
+        "Vidu reference mode cannot combine explicit first/last-frame inputs",
+      );
+    }
+    if (imageRefs.length === 0) {
+      throw new VendorRequestError(
+        "reference_unavailable",
+        "Vidu reference mode requires at least one reference image",
+      );
+    }
+  }
+  if (
+    (p.mode === "reference" || p.mode === "ref2va") &&
+    (frameCount > 0 || genericReferenceCount === 0)
+  ) {
+    throw new VendorRequestError(
+      "mode_reference_mismatch",
+      frameCount > 0
+        ? `${p.mode} mode cannot combine generic references and explicit frame slots`
+        : `${p.mode} mode requires generic references`,
+    );
+  }
+  if (p.mode === "first" && (!p.firstFrame || p.lastFrame || genericReferenceCount > 0)) {
+    throw new VendorRequestError(
+      "mode_reference_mismatch",
+      "first mode requires only an explicit first frame",
+    );
+  }
+  if (p.mode === "last" && (!p.lastFrame || p.firstFrame || genericReferenceCount > 0)) {
+    throw new VendorRequestError(
+      "mode_reference_mismatch",
+      "last mode requires only an explicit last frame",
+    );
+  }
+  if (p.mode === "first_last" && (!p.firstFrame || !p.lastFrame || genericReferenceCount > 0)) {
+    throw new VendorRequestError(
+      "mode_reference_mismatch",
+      "first_last mode requires both explicit frame slots",
+    );
+  }
+  if (p.mode === "fl2va" && (frameCount === 0 || genericReferenceCount > 0)) {
+    throw new VendorRequestError(
+      "mode_reference_mismatch",
+      "fl2va mode requires frame inputs and cannot carry generic references",
+    );
+  }
 
   if (transport === "minimax_video" && /^(?:doubao|seedance|Vidu|wan-)/i.test(p.modelName)) {
     throw new VendorRequestError(
@@ -301,25 +546,6 @@ export function validateVendorVideoParams(
         "exclusive_reference_mode",
         "MiniMax H3 first/last-frame inputs cannot be combined with reference media",
       );
-    }
-  }
-
-  if (transport === "vidu_video") {
-    // Reference mode is its own endpoint: frames and references never mix,
-    // and at least one reference image is required (D-019).
-    if (p.mode === "reference") {
-      if (frameCount > 0) {
-        throw new VendorRequestError(
-          "exclusive_reference_mode",
-          "Vidu reference mode cannot combine explicit first/last-frame inputs",
-        );
-      }
-      if (imageRefs.length === 0) {
-        throw new VendorRequestError(
-          "reference_unavailable",
-          "Vidu reference mode requires at least one reference image",
-        );
-      }
     }
   }
 

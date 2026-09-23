@@ -9,6 +9,7 @@ import {
   scriptEpisodes,
   users,
 } from "@markartland/db";
+import { AssetVisualSpecSchema, readAssetVisualSpec } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
@@ -16,7 +17,9 @@ import {
   deleteAssets,
   deriveAsset,
   deriveThreeViewPoses,
+  enrichAssetVisualSpec,
   linkEpisodeAsset,
+  mergeAssetVisualSpec,
   promoteDerivedAsset,
   updateAsset,
 } from "./assetCommands";
@@ -219,5 +222,604 @@ describe("asset commands", () => {
     expect(db.select().from(assets).all()).toHaveLength(0);
     expect(db.select().from(derivedAssets).all()).toHaveLength(0);
     expect(db.select().from(scriptEpisodeAssets).all()).toHaveLength(0);
+  });
+});
+
+function visualSpec(kind: "character" | "scene" | "prop", fields: Record<string, unknown> = {}) {
+  return AssetVisualSpecSchema.parse({ version: 1, kind, canonicalName: "未命名", ...fields });
+}
+
+function sourceRef(contentHash: string, sourceId = "ep-1") {
+  return { sourceType: "script" as const, sourceId, contentHash, episodeNumber: 1 };
+}
+
+const HASH_A = "a".repeat(64);
+const HASH_B = "b".repeat(64);
+const HASH_C = "c".repeat(64);
+
+function assetRow(db: ReturnType<typeof makeDb>, id: string) {
+  return db.select().from(assets).where(eq(assets.id, id)).get();
+}
+
+/** Everything in `structured` except the visualSpec envelope this task owns. */
+function structuredWithoutVisualSpec(structured: Record<string, unknown> | null | undefined) {
+  const { visualSpec: _visualSpec, ...rest } = structured ?? {};
+  return rest;
+}
+
+describe("asset visual enrichment", () => {
+  it("enriches once and replays the same source hash without churn", () => {
+    const db = makeDb();
+    const input = {
+      type: "character" as const,
+      visualSpec: visualSpec("character", {
+        canonicalName: "林砚",
+        aliases: ["阿砚", "Lin Yan"],
+        immutableTraits: ["右眼下泪痣"],
+        face: "窄脸",
+      }),
+      sourceRefs: [sourceRef(HASH_A)],
+      scriptEpisodeIds: ["sep_prj_1"],
+    };
+
+    const first = enrichAssetVisualSpec(db, context(), input);
+    expect(first).toMatchObject({ ok: true, value: { created: true, changed: false } });
+    if (!first.ok) throw new Error("first enrichment must succeed");
+    const assetId = first.value.assetId;
+    const rowsAfterFirst = db.select().from(assets).all();
+    expect(rowsAfterFirst).toHaveLength(1);
+    expect(rowsAfterFirst[0]).toMatchObject({
+      id: assetId,
+      name: "林砚",
+      structured: {
+        visualSpec: {
+          canonicalName: "林砚",
+          aliases: ["Lin Yan", "阿砚"],
+          sourceRefs: [{ sourceId: "ep-1", contentHash: HASH_A }],
+        },
+      },
+    });
+
+    const second = enrichAssetVisualSpec(db, context(), input);
+    expect(second).toMatchObject({
+      ok: true,
+      reused: true,
+      value: {
+        assetId,
+        created: false,
+        changed: false,
+        appliedFields: [],
+        appliedSourceHashes: [],
+        linkedEpisodeIds: ["sep_prj_1"],
+      },
+    });
+    expect(db.select().from(assets).all()).toEqual(rowsAfterFirst);
+    expect(db.select().from(scriptEpisodeAssets).all()).toHaveLength(1);
+  });
+
+  it("keeps locked fields, the authored prompt and the selected image", () => {
+    const db = makeDb();
+    createAsset(db, context(), {
+      id: "ast_lin",
+      type: "character",
+      name: "林砚",
+      prompt: "用户手写的身份提示词",
+      referenceImagePath: "reference://lin.png",
+      generatedImagePath: "local://lin.png",
+      visualSpec: visualSpec("character", {
+        canonicalName: "林砚",
+        aliases: ["阿砚"],
+        lockedFields: ["canonicalName", "aliases", "face"],
+        face: "窄脸、右眼下泪痣",
+      }),
+    });
+
+    const result = enrichAssetVisualSpec(db, context(), {
+      type: "character",
+      assetId: "ast_lin",
+      visualSpec: visualSpec("character", {
+        canonicalName: "林砚",
+        aliases: ["小砚"],
+        lockedFields: ["silhouette"],
+        face: "圆脸",
+        silhouette: "瘦高，长风衣",
+      }),
+      sourceRefs: [sourceRef(HASH_B)],
+      prompt: "模型生成的提示词",
+      description: "来自第一集剧本",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        created: false,
+        changed: true,
+        appliedFields: ["silhouette", "sourceRefs"],
+        skippedFields: ["canonicalName", "face", "aliases", "lockedFields"],
+      },
+    });
+    expect(assetRow(db, "ast_lin")).toMatchObject({
+      prompt: "用户手写的身份提示词",
+      referenceImagePath: "reference://lin.png",
+      generatedImagePath: "local://lin.png",
+      description: "来自第一集剧本",
+      structured: {
+        visualSpec: {
+          canonicalName: "林砚",
+          aliases: ["阿砚"],
+          face: "窄脸、右眼下泪痣",
+          silhouette: "瘦高，长风衣",
+          lockedFields: ["canonicalName", "aliases", "face"],
+        },
+      },
+    });
+    expect(db.select().from(assets).all()).toHaveLength(1);
+  });
+
+  it("merges an alias arrival into the asset that already owns the name", () => {
+    const db = makeDb();
+    createAsset(db, context(), {
+      id: "ast_lin",
+      type: "character",
+      name: "林砚",
+      visualSpec: visualSpec("character", { canonicalName: "林砚", aliases: ["阿砚"] }),
+    });
+
+    const result = enrichAssetVisualSpec(db, context(), {
+      type: "character",
+      visualSpec: visualSpec("character", { canonicalName: "阿砚", silhouette: "瘦高" }),
+      sourceRefs: [sourceRef(HASH_A)],
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      reused: false,
+      value: { created: false, changed: true, appliedFields: ["silhouette", "sourceRefs"] },
+    });
+    expect(db.select().from(assets).all()).toHaveLength(1);
+    expect(assetRow(db, "ast_lin")?.structured).toMatchObject({
+      visualSpec: { canonicalName: "林砚", silhouette: "瘦高" },
+    });
+  });
+
+  it("preserves unknown structured keys while merging facts", () => {
+    const db = makeDb();
+    createAsset(db, context(), {
+      id: "ast_lin",
+      type: "character",
+      name: "林砚",
+      structured: { customPluginState: { keep: true }, note: "手写备注" },
+    });
+
+    expect(
+      enrichAssetVisualSpec(db, context(), {
+        type: "character",
+        assetId: "ast_lin",
+        visualSpec: visualSpec("character", {
+          canonicalName: "林砚",
+          immutableTraits: ["右眼下泪痣"],
+        }),
+        sourceRefs: [sourceRef(HASH_A)],
+      }),
+    ).toMatchObject({ ok: true });
+
+    expect(assetRow(db, "ast_lin")?.structured).toMatchObject({
+      provenance: "imported",
+      customPluginState: { keep: true },
+      note: "手写备注",
+      visualSpec: { kind: "character", canonicalName: "林砚", immutableTraits: ["右眼下泪痣"] },
+    });
+  });
+
+  it("stores a validated visual spec on create and rejects a type mismatch", () => {
+    const db = makeDb();
+    expect(
+      createAsset(db, context(), {
+        id: "ast_lin",
+        type: "character",
+        name: "林砚",
+        structured: { customPluginState: { keep: true } },
+        visualSpec: visualSpec("character", { canonicalName: "林砚", aliases: ["阿砚"] }),
+      }),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        structured: {
+          provenance: "imported",
+          customPluginState: { keep: true },
+          visualSpec: { kind: "character", canonicalName: "林砚", aliases: ["阿砚"] },
+        },
+      },
+    });
+    expect(
+      createAsset(db, context(), {
+        id: "ast_bad",
+        type: "scene",
+        name: "站台",
+        visualSpec: visualSpec("character", { canonicalName: "林砚" }),
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_input" });
+    expect(db.select().from(assets).all()).toHaveLength(1);
+  });
+
+  it("requires at least one source reference", () => {
+    const db = makeDb();
+    expect(
+      enrichAssetVisualSpec(db, context(), {
+        type: "character",
+        visualSpec: visualSpec("character"),
+        sourceRefs: [],
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_input" });
+    expect(db.select().from(assets).all()).toHaveLength(0);
+  });
+
+  it("fails an ambiguous alias without writing anything", () => {
+    const db = makeDb();
+    createAsset(db, context(), {
+      id: "ast_a",
+      type: "character",
+      name: "林砚",
+      visualSpec: visualSpec("character", { canonicalName: "林砚", aliases: ["队长"] }),
+    });
+    createAsset(db, context(), {
+      id: "ast_b",
+      type: "character",
+      name: "乔安",
+      visualSpec: visualSpec("character", { canonicalName: "乔安", aliases: ["队长"] }),
+    });
+    const before = db.select().from(assets).all();
+
+    const result = enrichAssetVisualSpec(db, context(), {
+      type: "character",
+      visualSpec: visualSpec("character", { canonicalName: "队长", silhouette: "瘦高" }),
+      sourceRefs: [sourceRef(HASH_A)],
+    });
+
+    expect(result).toMatchObject({ ok: false, code: "ambiguous_identity" });
+    if (result.ok) throw new Error("ambiguous identity must fail");
+    expect(result.details).toEqual({ candidateAssetIds: ["ast_a", "ast_b"] });
+    expect(db.select().from(assets).all()).toEqual(before);
+  });
+
+  it("fails when a payload name already identifies another asset", () => {
+    const db = makeDb();
+    createAsset(db, context(), {
+      id: "ast_lin",
+      type: "character",
+      name: "林砚",
+      visualSpec: visualSpec("character", { canonicalName: "林砚" }),
+    });
+    createAsset(db, context(), {
+      id: "ast_qiao",
+      type: "character",
+      name: "乔安",
+      visualSpec: visualSpec("character", { canonicalName: "乔安" }),
+    });
+    const before = db.select().from(assets).all();
+
+    expect(
+      enrichAssetVisualSpec(db, context(), {
+        type: "character",
+        assetId: "ast_lin",
+        visualSpec: visualSpec("character", { canonicalName: "乔安" }),
+        sourceRefs: [sourceRef(HASH_A)],
+      }),
+    ).toMatchObject({ ok: false, code: "identity_conflict" });
+    expect(db.select().from(assets).all()).toEqual(before);
+  });
+
+  it("refuses a payload whose kind conflicts with the target asset type", () => {
+    const db = makeDb();
+    createAsset(db, context(), { id: "ast_lin", type: "character", name: "林砚" });
+    const before = db.select().from(assets).all();
+
+    expect(
+      enrichAssetVisualSpec(db, context(), {
+        type: "scene",
+        assetId: "ast_lin",
+        visualSpec: visualSpec("scene", { canonicalName: "旧火车站·白昼" }),
+        sourceRefs: [sourceRef(HASH_A)],
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_relation" });
+    expect(db.select().from(assets).all()).toEqual(before);
+  });
+
+  it("refuses to rewrite an unreadable stored specification", () => {
+    const db = makeDb();
+    createAsset(db, context(), {
+      id: "ast_future",
+      type: "character",
+      name: "林砚",
+      structured: { visualSpec: { version: 2, opaque: true }, custom: 1 },
+    });
+    const before = db.select().from(assets).all();
+
+    expect(
+      enrichAssetVisualSpec(db, context(), {
+        type: "character",
+        assetId: "ast_future",
+        visualSpec: visualSpec("character", { canonicalName: "林砚" }),
+        sourceRefs: [sourceRef(HASH_A)],
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_transition" });
+    expect(db.select().from(assets).all()).toEqual(before);
+  });
+
+  it("rolls back the asset it just created when an episode reference is foreign", () => {
+    const db = makeDb();
+    expect(
+      enrichAssetVisualSpec(db, context(), {
+        type: "scene",
+        visualSpec: visualSpec("scene", { canonicalName: "旧火车站·白昼" }),
+        sourceRefs: [sourceRef(HASH_A)],
+        scriptEpisodeIds: ["sep_prj_2"],
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_relation" });
+    expect(db.select().from(assets).all()).toHaveLength(0);
+    expect(db.select().from(scriptEpisodeAssets).all()).toHaveLength(0);
+  });
+
+  it("rejects an asset id from another project without creating a local copy", () => {
+    const db = makeDb();
+    createAsset(db, context("prj_2"), {
+      id: "ast_foreign",
+      type: "character",
+      name: "林砚",
+      visualSpec: visualSpec("character", { canonicalName: "林砚" }),
+    });
+
+    expect(
+      enrichAssetVisualSpec(db, context(), {
+        type: "character",
+        assetId: "ast_foreign",
+        visualSpec: visualSpec("character", { canonicalName: "林砚" }),
+        sourceRefs: [sourceRef(HASH_A)],
+      }),
+    ).toMatchObject({ ok: false, code: "not_found" });
+    expect(db.select().from(assets).where(eq(assets.projectId, "prj_1")).all()).toHaveLength(0);
+    expect(db.select().from(assets).where(eq(assets.projectId, "prj_2")).all()).toHaveLength(1);
+  });
+
+  it("replays a semantically identical payload without a single write", () => {
+    const db = makeDb();
+    const first = enrichAssetVisualSpec(db, context(), {
+      type: "character",
+      visualSpec: visualSpec("character", { canonicalName: "林砚", aliases: ["阿砚"] }),
+      sourceRefs: [sourceRef(HASH_A), sourceRef(HASH_B, "ep-2")],
+      scriptEpisodeIds: ["sep_prj_1"],
+    });
+    expect(first).toMatchObject({ ok: true, value: { created: true } });
+    if (!first.ok) throw new Error("first enrichment must succeed");
+    const assetId = first.value.assetId;
+    const rowsAfterFirst = db.select().from(assets).all();
+    const joinsAfterFirst = db.select().from(scriptEpisodeAssets).all();
+    const updatedAtAfterFirst = rowsAfterFirst[0]?.updatedAt;
+    expect(joinsAfterFirst).toHaveLength(1);
+
+    // A fresh, semantically identical payload: refs reversed and repeated,
+    // episode ids repeated. Only a deterministic merge stays write-free here.
+    const replay = enrichAssetVisualSpec(db, context(), {
+      type: "character",
+      visualSpec: visualSpec("character", { canonicalName: "林砚", aliases: ["阿砚"] }),
+      sourceRefs: [sourceRef(HASH_B, "ep-2"), sourceRef(HASH_A), sourceRef(HASH_A)],
+      scriptEpisodeIds: ["sep_prj_1", "sep_prj_1"],
+    });
+
+    expect(replay).toMatchObject({
+      ok: true,
+      reused: true,
+      value: {
+        assetId,
+        created: false,
+        changed: false,
+        appliedFields: [],
+        appliedSourceHashes: [],
+        linkedEpisodeIds: ["sep_prj_1"],
+      },
+    });
+    expect(db.select().from(assets).all()).toEqual(rowsAfterFirst);
+    expect(assetRow(db, assetId)?.updatedAt).toBe(updatedAtAfterFirst);
+    // No duplicated join and no join churn: the same row, same timestamp.
+    expect(db.select().from(scriptEpisodeAssets).all()).toEqual(joinsAfterFirst);
+  });
+
+  it("keeps a locked field empty when the payload is the only value available", () => {
+    const db = makeDb();
+    createAsset(db, context(), {
+      id: "ast_lin",
+      type: "character",
+      name: "林砚",
+      visualSpec: visualSpec("character", {
+        canonicalName: "林砚",
+        lockedFields: ["silhouette", "face"],
+      }),
+    });
+
+    const result = enrichAssetVisualSpec(db, context(), {
+      type: "character",
+      assetId: "ast_lin",
+      visualSpec: visualSpec("character", {
+        canonicalName: "林砚",
+        silhouette: "瘦高，长风衣",
+        face: "窄脸",
+        bodyProportions: "七头身",
+      }),
+      sourceRefs: [sourceRef(HASH_A)],
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        appliedFields: ["bodyProportions", "sourceRefs"],
+        skippedFields: ["canonicalName", "silhouette", "face"],
+      },
+    });
+    const read = readAssetVisualSpec(assetRow(db, "ast_lin")?.structured);
+    if (read.status !== "available") throw new Error("visual spec must stay readable");
+    expect(read.value).toMatchObject({ bodyProportions: "七头身" });
+    expect(read.value.kind === "character" ? read.value.silhouette : "unset").toBeUndefined();
+    expect(read.value.kind === "character" ? read.value.face : "unset").toBeUndefined();
+  });
+
+  it("rolls back a partial merge when a later episode reference is foreign", () => {
+    const db = makeDb();
+    createAsset(db, context(), {
+      id: "ast_lin",
+      type: "character",
+      name: "林砚",
+      structured: { customPluginState: { keep: true } },
+      visualSpec: visualSpec("character", { canonicalName: "林砚", aliases: ["阿砚"] }),
+    });
+    const before = assetRow(db, "ast_lin");
+
+    const result = enrichAssetVisualSpec(db, context(), {
+      type: "character",
+      assetId: "ast_lin",
+      visualSpec: visualSpec("character", {
+        canonicalName: "林砚",
+        aliases: ["小砚"],
+        silhouette: "瘦高",
+      }),
+      sourceRefs: [sourceRef(HASH_A)],
+      // Sorted before the foreign id: the local join is written first and must
+      // be rolled back together with the merged specification.
+      scriptEpisodeIds: ["sep_prj_2", "sep_prj_1"],
+    });
+
+    expect(result).toMatchObject({ ok: false, code: "invalid_relation" });
+    expect(assetRow(db, "ast_lin")).toEqual(before);
+    expect(db.select().from(scriptEpisodeAssets).all()).toHaveLength(0);
+  });
+
+  it("keeps unknown structured keys byte-identical while merging facts", () => {
+    const db = makeDb();
+    createAsset(db, context(), {
+      id: "ast_lin",
+      type: "character",
+      name: "林砚",
+      structured: { customPluginState: { keep: true, nested: [1, 2, 3] }, note: "手写备注" },
+    });
+    const before = assetRow(db, "ast_lin");
+    const unknownBefore = structuredWithoutVisualSpec(before?.structured);
+
+    expect(
+      enrichAssetVisualSpec(db, context(), {
+        type: "character",
+        assetId: "ast_lin",
+        visualSpec: visualSpec("character", { canonicalName: "林砚", face: "窄脸" }),
+        sourceRefs: [sourceRef(HASH_A)],
+      }),
+    ).toMatchObject({ ok: true, value: { changed: true } });
+
+    const after = assetRow(db, "ast_lin");
+    expect(structuredWithoutVisualSpec(after?.structured)).toEqual(unknownBefore);
+    expect(Object.keys(after?.structured ?? {})).toEqual(
+      expect.arrayContaining(Object.keys(before?.structured ?? {})),
+    );
+  });
+
+  it("does not resolve an identity that only exists in another project", () => {
+    const db = makeDb();
+    createAsset(db, context("prj_2"), {
+      id: "ast_foreign",
+      type: "character",
+      name: "林砚",
+      visualSpec: visualSpec("character", { canonicalName: "林砚", aliases: ["阿砚"] }),
+    });
+    const foreignBefore = db.select().from(assets).where(eq(assets.projectId, "prj_2")).all();
+
+    // "阿砚" is a foreign alias; locally it must be an unseen name, so the
+    // payload creates a new project-local asset instead of merging or failing.
+    const result = enrichAssetVisualSpec(db, context(), {
+      type: "character",
+      visualSpec: visualSpec("character", { canonicalName: "阿砚", silhouette: "瘦高" }),
+      sourceRefs: [sourceRef(HASH_A)],
+    });
+
+    expect(result).toMatchObject({ ok: true, value: { created: true, changed: false } });
+    const local = db.select().from(assets).where(eq(assets.projectId, "prj_1")).all();
+    expect(local).toHaveLength(1);
+    expect(local[0]).toMatchObject({ name: "阿砚", projectId: "prj_1" });
+    expect(db.select().from(assets).where(eq(assets.projectId, "prj_2")).all()).toEqual(
+      foreignBefore,
+    );
+  });
+
+  it("merges scene and prop facts through the same locked-field rules", () => {
+    const db = makeDb();
+    const scene = enrichAssetVisualSpec(db, context(), {
+      type: "scene",
+      visualSpec: visualSpec("scene", {
+        canonicalName: "旧火车站·白昼",
+        topology: "两条平行站台",
+        zones: ["站台", "候车厅"],
+      }),
+      sourceRefs: [sourceRef(HASH_A)],
+    });
+    const prop = enrichAssetVisualSpec(db, context(), {
+      type: "prop",
+      visualSpec: visualSpec("prop", {
+        canonicalName: "黄铜钥匙",
+        material: "黄铜",
+        ownerCharacterIds: ["林砚"],
+      }),
+      sourceRefs: [sourceRef(HASH_B, "ep-2")],
+    });
+
+    expect(scene).toMatchObject({ ok: true, value: { created: true } });
+    expect(prop).toMatchObject({ ok: true, value: { created: true } });
+    if (!scene.ok || !prop.ok) throw new Error("scene and prop enrichment must succeed");
+    expect(readAssetVisualSpec(assetRow(db, scene.value.assetId)?.structured)).toMatchObject({
+      status: "available",
+      value: {
+        kind: "scene",
+        topology: "两条平行站台",
+        // Code-point order, never insertion or locale order.
+        zones: ["候车厅", "站台"],
+        sourceRefs: [{ contentHash: HASH_A }],
+      },
+    });
+    expect(readAssetVisualSpec(assetRow(db, prop.value.assetId)?.structured)).toMatchObject({
+      status: "available",
+      value: { kind: "prop", material: "黄铜", ownerCharacterIds: ["林砚"] },
+    });
+  });
+
+  it("merges lists deterministically and reports what locks kept", () => {
+    const merged = mergeAssetVisualSpec(
+      visualSpec("character", {
+        canonicalName: "林砚",
+        aliases: ["阿砚", "Lin Yan"],
+        lockedFields: ["face"],
+        face: "窄脸",
+        immutableTraits: ["右眼下泪痣"],
+      }),
+      visualSpec("character", {
+        canonicalName: "林砚",
+        aliases: ["小砚", "阿砚"],
+        face: "圆脸",
+        immutableTraits: ["右眼下泪痣", "左眉疤"],
+        negativeTraits: ["圆脸"],
+      }),
+      [sourceRef(HASH_C), sourceRef(HASH_A)],
+    );
+
+    expect(merged.spec).toMatchObject({
+      canonicalName: "林砚",
+      aliases: ["阿砚", "Lin Yan", "小砚"],
+      face: "窄脸",
+      immutableTraits: ["右眼下泪痣", "左眉疤"],
+      negativeTraits: ["圆脸"],
+    });
+    expect(merged.skippedFields).toEqual(["canonicalName", "face"]);
+    expect(merged.appliedFields).toEqual([
+      "aliases",
+      "negativeTraits",
+      "immutableTraits",
+      "sourceRefs",
+    ]);
+    expect(merged.appliedSourceHashes).toEqual([HASH_A, HASH_C]);
+    expect(merged.spec.sourceRefs.map((ref) => ref.contentHash)).toEqual([HASH_A, HASH_C]);
   });
 });

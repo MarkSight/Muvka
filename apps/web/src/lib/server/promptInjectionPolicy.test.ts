@@ -6,8 +6,10 @@ import {
   createDb,
   derivedAssets,
   imageFlows,
+  mediaAssetVersions,
   projects,
   runMigrations,
+  storyboardAssets,
   storyboards,
   users,
 } from "@markartland/db";
@@ -17,6 +19,7 @@ import {
   buildGenerationEnvelope,
   buildProjectAgentTurnContext,
   compileImageGenerationIntent,
+  compileImageGenerationRequest,
 } from "./promptInjectionPolicy";
 
 function makeDb(): MarkArtLandDb {
@@ -372,5 +375,163 @@ describe("prompt injection policy", () => {
         targetId: "ast_foreign",
       }),
     ).toThrow("Asset not found");
+  });
+
+  it("keeps storyboard scene/character/prop semantics canonical and diagnoses legacy projection", () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values([
+        {
+          id: "scene_1",
+          projectId: "prj_1",
+          type: "scene",
+          name: "Lobby",
+          generatedImagePath: "https://assets.test/lobby.png",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "char_1",
+          projectId: "prj_1",
+          type: "character",
+          name: "Lead",
+          generatedImagePath: "https://assets.test/lead.png",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "prop_1",
+          projectId: "prj_1",
+          type: "prop",
+          name: "Briefcase",
+          generatedImagePath: "https://assets.test/briefcase.png",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ])
+      .run();
+    db.insert(mediaAssetVersions)
+      .values(
+        [
+          ["scene", "https://assets.test/lobby.png"],
+          ["char", "https://assets.test/lead.png"],
+          ["prop", "https://assets.test/briefcase.png"],
+        ].map(([id, dataRef], index) => ({
+          id: `media_${id}`,
+          ownerUserId: "usr_1",
+          dataRef: dataRef!,
+          sha256: `sha256_${id}`,
+          byteLength: 100 + index,
+          mediaKind: "image",
+          mediaType: "image/png",
+          createdAt: 1,
+        })),
+      )
+      .run();
+    db.insert(storyboards)
+      .values({
+        id: "sb_semantic",
+        projectId: "prj_1",
+        episode: 1,
+        sceneNo: 1,
+        order: 0,
+        visualPrompt: "Lead enters the lobby carrying a briefcase",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(storyboardAssets)
+      .values(
+        ["scene_1", "char_1", "prop_1"].map((assetId, order) => ({
+          id: `join_${order}`,
+          projectId: "prj_1",
+          storyboardId: "sb_semantic",
+          assetId,
+          assetKind: "asset",
+          order,
+        })),
+      )
+      .run();
+
+    const result = compileImageGenerationRequest(db, {
+      projectId: "prj_1",
+      targetKind: "storyboard",
+      targetId: "sb_semantic",
+      strictContinuity: true,
+    });
+
+    expect(result.continuity?.manifest.materials.map((item) => item.semanticRole)).toEqual([
+      "scene",
+      "identity",
+      "prop",
+    ]);
+    expect(result.intent.material.map((item) => item.value)).toEqual([
+      "https://assets.test/lobby.png",
+      "https://assets.test/lead.png",
+      "https://assets.test/briefcase.png",
+    ]);
+    expect(result.projectionDiagnostics).toEqual([
+      expect.objectContaining({ code: "semantic_role_projected", semanticRole: "scene" }),
+      expect.objectContaining({ code: "semantic_role_projected", semanticRole: "prop" }),
+    ]);
+  });
+
+  it("preserves an existing base asset image through the canonical manifest", () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_preserve",
+        projectId: "prj_1",
+        type: "character",
+        name: "Lead",
+        prompt: "character turnaround",
+        generatedImagePath: "https://assets.test/lead-current.png",
+        structured: {
+          visualSpec: {
+            version: 1,
+            kind: "character",
+            canonicalName: "Lead",
+            aliases: [],
+            sourceRefs: [],
+            face: "oval face",
+            immutableTraits: ["silver ear cuff"],
+          },
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(mediaAssetVersions)
+      .values({
+        id: "media_preserve",
+        ownerUserId: "usr_1",
+        dataRef: "https://assets.test/lead-current.png",
+        sha256: "sha256_current",
+        byteLength: 100,
+        mediaKind: "image",
+        mediaType: "image/png",
+        createdAt: 1,
+      })
+      .run();
+
+    const result = compileImageGenerationRequest(db, {
+      projectId: "prj_1",
+      targetKind: "asset",
+      targetId: "ast_preserve",
+      strictContinuity: true,
+    });
+
+    expect(result.continuity?.manifest.materials[0]).toMatchObject({
+      semanticRole: "identity",
+      contentHash: "sha256_current",
+      required: true,
+    });
+    expect(result.intent.material).toEqual([
+      {
+        role: "identity_ref",
+        value: "https://assets.test/lead-current.png",
+        label: "Lead",
+      },
+    ]);
   });
 });

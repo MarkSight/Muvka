@@ -47,6 +47,7 @@ import {
   type AssetMentionCatalogItem,
   ProductionWorkspaceKind,
   ScriptWorkspaceKind,
+  StoryboardRowInputSchema,
   type TaskType,
   UNTITLED_NOVEL,
   assertTaskCreatable,
@@ -59,7 +60,9 @@ import {
   parseTaggedOutputs,
   projectChange,
   projectChangeResult,
+  readAssetVisualSpec,
   resolveStoryboardAssetRefs,
+  storyboardRowInputToWriteRow,
 } from "@markartland/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { z } from "zod";
@@ -87,7 +90,7 @@ import { createApprovalContext } from "./approvalHost";
 import { auditOwner } from "./audit/auditOwner";
 import { auditedStateAccess } from "./audit/auditTurn";
 import { serverContext } from "./context";
-import { admitEpisodeContinuity } from "./continuityAdmission";
+import { admitGenerationConsumer } from "./continuityGenerationConsumers";
 import {
   createAsset,
   deleteAssets,
@@ -99,6 +102,7 @@ import {
   updateAsset,
   updateDerivedAsset,
 } from "./dataObjects/assetCommands";
+import { resolveEffectiveCharacterBinding } from "./dataObjects/continuityCommands";
 import {
   deleteEpisodeWorkspaces,
   deleteScriptWorkspaces,
@@ -257,6 +261,70 @@ function resolveEpisode(
       .get();
   }
   return undefined;
+}
+
+export interface StoryboardRowRepairHint {
+  row: number;
+  path: string;
+  message: string;
+}
+
+/**
+ * Re-validate the skill-scoped storyboard contract at the host boundary and
+ * project it exactly once into the loose persistence shape. Legacy
+ * write_project_state callers intentionally bypass this branch.
+ */
+export function normalizeAgentStoryboardRows(
+  rows: unknown[],
+  storyboardSchemaVersion: unknown,
+):
+  | { ok: true; rows: Record<string, unknown>[] }
+  | { ok: false; repairHints: StoryboardRowRepairHint[] } {
+  if (storyboardSchemaVersion !== 1) {
+    return { ok: true, rows: rows as Record<string, unknown>[] };
+  }
+
+  const normalized: Record<string, unknown>[] = [];
+  const repairHints: StoryboardRowRepairHint[] = [];
+  rows.forEach((row, rowIndex) => {
+    const parsed = StoryboardRowInputSchema.safeParse(row);
+    if (parsed.success) {
+      normalized.push(storyboardRowInputToWriteRow(parsed.data));
+      return;
+    }
+    for (const issue of parsed.error.issues) {
+      const suffix = issue.path.length > 0 ? `.${issue.path.join(".")}` : "";
+      repairHints.push({
+        row: rowIndex,
+        path: `rows.${rowIndex}${suffix}`,
+        message: issue.message,
+      });
+    }
+  });
+  return repairHints.length > 0 ? { ok: false, repairHints } : { ok: true, rows: normalized };
+}
+
+function storyboardRelationRepairHints(message: string): StoryboardRowRepairHint[] {
+  const match = /Storyboard row (\d+)/.exec(message);
+  const row = match ? Number(match[1]) : 0;
+  const field = message.includes("sceneAssetId")
+    ? "sceneAssetId"
+    : message.includes("character") || message.includes("binding")
+      ? "characterBindings"
+      : message.includes("propAssetIds")
+        ? "propAssetIds"
+        : message.includes("blocking")
+          ? "blocking"
+          : message.includes("associatedAssetsIds")
+            ? "associatedAssetsIds"
+            : "";
+  return [
+    {
+      row,
+      path: field ? `rows.${row}.${field}` : `rows.${row}`,
+      message,
+    },
+  ];
 }
 
 /**
@@ -706,8 +774,46 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             .from(episodeOutlines)
             .where(eq(episodeOutlines.projectId, projectId))
             .all();
-        case "assets":
-          return db.select().from(assets).where(eq(assets.projectId, projectId)).all();
+        case "assets": {
+          const episode = resolveEpisode(db, projectId, query);
+          return db
+            .select()
+            .from(assets)
+            .where(eq(assets.projectId, projectId))
+            .all()
+            .map((asset) => {
+              const visualSpec = readAssetVisualSpec(asset.structured);
+              const aliases = visualSpec.status === "available" ? visualSpec.value.aliases : [];
+              const effectiveBinding =
+                episode && asset.type === "character"
+                  ? resolveEffectiveCharacterBinding(
+                      db,
+                      {
+                        projectId,
+                        actor: "agent",
+                        source: "agent_tool",
+                        operationId: `read-binding:${episode.id}:${asset.id}`,
+                      },
+                      { scriptEpisodeId: episode.id, characterAssetId: asset.id },
+                    )
+                  : null;
+              return {
+                ...asset,
+                aliases,
+                ...(effectiveBinding === null
+                  ? {}
+                  : effectiveBinding.ok
+                    ? { effectiveBinding: effectiveBinding.value }
+                    : {
+                        effectiveBinding: {
+                          unavailable: true,
+                          code: effectiveBinding.code,
+                          message: effectiveBinding.message,
+                        },
+                      }),
+              };
+            });
+        }
         case "derived_assets":
           return db
             .select()
@@ -1305,8 +1411,20 @@ export function stateAccess(projectId: string): ProjectStateAccess {
               { ok: true, count },
             );
           }
-          const rows = Array.isArray(data.rows) ? (data.rows as Record<string, unknown>[]) : [];
-          if (rows.length === 0) return { error: "Provide rows: [...] to write storyboards" };
+          const rawRows = Array.isArray(data.rows) ? data.rows : [];
+          if (rawRows.length === 0) return { error: "Provide rows: [...] to write storyboards" };
+          const normalizedRows = normalizeAgentStoryboardRows(
+            rawRows,
+            data.storyboardSchemaVersion,
+          );
+          if (!normalizedRows.ok) {
+            return {
+              error: "invalid_storyboard_rows",
+              code: "invalid_input",
+              repairHints: normalizedRows.repairHints,
+            };
+          }
+          const rows = normalizedRows.rows;
           // A full-set write (explicit replace, or an id-less freshly authored
           // batch) replaces the episode's storyboards atomically — no leftover
           // from a previous, longer extraction. Id-bearing rows are a targeted
@@ -1319,7 +1437,13 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             shouldReplaceStoryboardSet(op, rows),
             taskCenter,
           );
-          if (!written.ok) return { error: written.code };
+          if (!written.ok) {
+            return {
+              error: written.code,
+              message: written.message,
+              repairHints: storyboardRelationRepairHints(written.message),
+            };
+          }
           const result = written.value;
           // First-creation injection (design gap #4): each written storyboard's
           // visual prompt is authored through the standard service so it carries
@@ -2596,6 +2720,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
       if (!policy.ok) return { error: policy.error };
       const relatedObject = (input.relatedObject as { kind: string; id: string } | null) ?? null;
       const payload = (input.payload as Record<string, unknown>) ?? {};
+      let continuityPayload: Record<string, unknown> = {};
       if (type === "chapter_writing" && relatedObject?.kind === "chapter") {
         const instruction =
           typeof payload.instruction === "string" ? payload.instruction : undefined;
@@ -2625,35 +2750,39 @@ export function stateAccess(projectId: string): ProjectStateAccess {
           reused: result.reused,
         });
       }
-      if (type === "video_generation" && relatedObject?.kind === "video_track") {
-        const track = db
-          .select({
-            scriptEpisodeId: videoTracks.scriptEpisodeId,
-            legacyScriptEpisodeId: storyboards.scriptEpisodeId,
-          })
-          .from(videoTracks)
-          .leftJoin(
-            storyboards,
-            and(
-              eq(storyboards.projectId, videoTracks.projectId),
-              eq(storyboards.id, videoTracks.storyboardId),
-            ),
-          )
-          .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, relatedObject.id)))
-          .get();
-        const episodeId = track?.scriptEpisodeId ?? track?.legacyScriptEpisodeId;
-        if (!episodeId) return { error: "continuity_unavailable" };
-        const admission = admitEpisodeContinuity(db, {
+      const continuityTarget =
+        type === "asset_image_generation" && relatedObject?.kind === "asset"
+          ? { kind: "asset" as const, assetId: relatedObject.id }
+          : type === "derived_asset_generation" && relatedObject?.kind === "derived_asset"
+            ? { kind: "derived_asset" as const, derivedAssetId: relatedObject.id }
+            : type === "storyboard_image_generation" && relatedObject?.kind === "storyboard"
+              ? { kind: "storyboard" as const, storyboardId: relatedObject.id }
+              : type === "video_generation" && relatedObject?.kind === "video_track"
+                ? { kind: "video_track" as const, videoTrackId: relatedObject.id }
+                : null;
+      if (
+        type === "asset_image_generation" ||
+        type === "derived_asset_generation" ||
+        type === "storyboard_image_generation" ||
+        type === "video_generation"
+      ) {
+        if (!continuityTarget) return { error: "continuity_unavailable" };
+        const confirmed = payload.confirmation as
+          | { confirmed?: unknown; actor?: unknown; reason?: unknown }
+          | undefined;
+        const admission = admitGenerationConsumer(db, {
           projectId,
-          episodeId,
-          confirmed: payload.confirmed === true,
+          target: continuityTarget,
+          confirmed: confirmed?.confirmed,
+          actor: confirmed?.actor,
+          reason: confirmed?.reason,
         });
         if (!admission.ok) return { error: admission.code };
         if (admission.value.decision !== "ready") {
-          return {
-            error: admission.value.errorCode,
-            admission: admission.value,
-          };
+          return { error: admission.value.errorCode, admission: admission.value };
+        }
+        if (admission.value.identityPlan) {
+          continuityPayload = { assetGenerationPlan: admission.value.identityPlan };
         }
       }
       const explicitModel = (input.model as string | null) ?? null;
@@ -2671,7 +2800,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
         relatedObject,
         model: defaultModelRefForTaskType(db, projectId, type, explicitModel, relatedObject?.kind),
         description: String(input.description ?? ""),
-        payload: { ...payload, ...workflowBinding },
+        payload: { ...payload, ...continuityPayload, ...workflowBinding },
       });
       return projectChangeResult([projectChange("tasks", { projectId })], {
         taskId: result.task.id,

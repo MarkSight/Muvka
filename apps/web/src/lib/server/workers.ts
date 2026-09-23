@@ -13,6 +13,7 @@ import {
   creationScopes,
   deliveryGateRuns,
   derivedAssets,
+  episodeProductionWorkspaces,
   generationAttempts,
   generationRequestOutputs,
   generationRequests,
@@ -38,24 +39,34 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
+  worldbuilding,
 } from "@markartland/db";
 import {
+  BUILTIN_PROVIDERS,
+  type CompiledRequest,
   LTX_ARTIFACT_NEGATIVE,
+  MINIMAX_H3_MODEL,
+  type ProductionServiceFamily,
   buildVideoPrompt,
+  compileProductionRequest,
   createAsyncJobTransport,
   createTtsTransport,
   inputContractFromModel,
   isVendorVideoTransport,
+  mapCompiledVideoRequestToParams,
   matchVoice,
+  planContinuityCarriers,
   pollVendorVideoJob,
   project,
   providerBaseUrl,
+  resolveCapabilityProfile,
   runAsyncJobTransport,
   runVendorVideoJob,
   specializeDefForModel,
   submitVendorVideoJob,
 } from "@markartland/providers";
 import type {
+  CompiledVideoJobInput,
   VendorPollResult,
   VendorVideoTransport,
   VideoJobParams,
@@ -64,6 +75,9 @@ import {
   AssetFeatureCardSchema,
   type AssetMentionCatalogItem,
   AssetStructuredSchema,
+  type AssetVisualSourceRef,
+  AssetVisualSpecSchema,
+  type CapabilityProfile,
   ChapterEventSchema,
   ChapterOutlineItemSchema,
   ChapterOutlineSchema,
@@ -71,8 +85,10 @@ import {
   DEFAULT_VIDEO_RATIO,
   type GenerationIntent,
   GenerationIntentSchema,
+  type GenerationMode,
   type GenerationRecipe,
   GenerationRecipeSchema,
+  type MaterialManifest,
   type ModelDef,
   type OperationRecord,
   type ProductionResult,
@@ -85,20 +101,38 @@ import {
   type VideoPromptFormat,
   newId,
   now,
+  readAssetVisualSpec,
   splitNegativeSegment,
   taskCapability,
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
+import {
+  type AssetExtractionChunk,
+  assembleAssetExtractionSources,
+} from "./assetExtractionSources";
+import type { AssetGenerationPlan } from "./assetGenerationPolicy";
 import { compileAssetImagePrompt, isArtManualAssetType } from "./assetPrompt";
 import { auditOwner } from "./audit/auditOwner";
 import { runComfyJob } from "./comfyClient";
 import { withCreditCharge } from "./commerce";
+import {
+  type CompiledContinuityMaterials,
+  compileContinuityMaterials,
+} from "./continuityMaterialCompiler";
+import {
+  type ContinuityQualityEvaluatorDependencies,
+  type ContinuityQualityStatus,
+  type ContinuityQualitySubject,
+  type ContinuityVisionAnalyzer,
+  createContinuityVisionAnalyzer,
+} from "./continuityQualityEvaluator";
 import { runCreativeDocumentGeneration } from "./creativeDocumentTasks";
 import {
   createAsset,
   createAudioBinding,
+  enrichAssetVisualSpec,
   linkEpisodeAsset,
   updateAsset,
 } from "./dataObjects/assetCommands";
@@ -132,11 +166,7 @@ import {
   recordProductionOperationReceipt,
 } from "./dataObjects/productionRunCommands";
 import { updateScriptEpisodeState } from "./dataObjects/scriptEpisodeCommands";
-import {
-  replaceTrackReferences,
-  updateTrack,
-  upsertLastFrameReference,
-} from "./dataObjects/trackCommands";
+import { replaceTrackReferences, updateTrack } from "./dataObjects/trackCommands";
 import { defaultModelRefForKind } from "./defaultModels";
 import { DeliveryGateAssertionError, assertProjectDeliveryGate } from "./deliveryGateAssertion";
 import {
@@ -151,7 +181,6 @@ import {
   type FfmpegCommandRunner,
   buildCompositeFfmpegArgs,
   buildPromoExportFileName,
-  extractLastFrame,
   runFfmpeg,
 } from "./ffmpeg";
 import {
@@ -160,7 +189,12 @@ import {
   generationStreamKey,
 } from "./generationStream";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
-import { recordMediaCandidate } from "./mediaCandidates";
+import {
+  type MediaCandidateGateEvidence,
+  assessGeneratedCandidateContinuity,
+  recordMediaCandidate,
+  selectMediaCandidate,
+} from "./mediaCandidates";
 import {
   buildChapterLengthInstruction,
   buildChapterRewriteInstruction,
@@ -211,7 +245,7 @@ import {
 import {
   type GenerationTargetKind,
   buildGenerationEnvelope,
-  compileImageGenerationIntent,
+  compileImageGenerationRequest,
 } from "./promptInjectionPolicy";
 import { summarizeVideoGenerationInput } from "./promptObservability";
 import {
@@ -223,7 +257,7 @@ import { findVisibleProviderDefinition, visibleProviderDefinitions } from "./pro
 import { shouldReleaseSchedulingSlotAfterProviderSubmission } from "./schedulerPolicy";
 import { hydrateProviderConfig } from "./secrets";
 import { skillSource } from "./skills";
-import { discardStoredFile, storageRoot, storeBytes, storeRemoteAsset } from "./storage";
+import { storageRoot, storeBytes, storeRemoteAsset } from "./storage";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
@@ -2298,21 +2332,99 @@ async function runAssetFeatureExtraction(
 
 /* ── asset extraction (text LLM) ──────────────────────────────────────── */
 
-const ASSET_EXTRACTION_SYSTEM = `You extract a production asset list (characters, scenes, props) from episode scripts of a comic-drama adaptation.
+const ASSET_EXTRACTION_SYSTEM = `You extract durable production assets from bounded story-source chunks.
 
 Rules:
-- Base everything strictly on the provided material. Never invent.
-- Sources are labeled "[EP <number>]". For each asset list every episode number it appears in.
+- Base every field strictly on the supplied chunks. Never invent.
+- Use the exact chunkId values that support the asset; do not fabricate source ids or hashes.
+- canonicalName is the stable identity. Put alternate names in aliases.
+- visualSpec must be a version-1 character, scene, or prop specification matching type.
+- episodes contains only explicitly supported episode numbers. Project-level sources alone do not imply every episode.
 - Respond with ONLY a JSON array. Each element:
 {
   "type": "character" | "scene" | "prop",
-  "name": string,
-  "description": string,   // appearance / look notes for image generation
-  "prompt": string,         // a concise image-generation prompt
-  "episodes": number[]      // episode numbers where this asset appears
+  "canonicalName": string,
+  "aliases": string[],
+  "description": string,
+  "prompt": string,
+  "episodes": number[],
+  "sourceChunkIds": string[],
+  "visualSpec": AssetVisualSpec
 }`;
 
-const EXTRACTION_SOURCE_LIMIT = 12_000;
+const ExtractedAssetRowSchema = z
+  .object({
+    type: z.enum(["character", "scene", "prop"]),
+    canonicalName: z.string().trim().min(1).max(200),
+    aliases: z.array(z.string().trim().min(1).max(200)).max(64).default([]),
+    description: z.string().default(""),
+    prompt: z.string().default(""),
+    episodes: z.array(z.number().int().positive()).max(1_000).default([]),
+    sourceChunkIds: z.array(z.string().min(1)).min(1).max(256),
+    visualSpec: AssetVisualSpecSchema,
+  })
+  .strict()
+  .superRefine((row, context) => {
+    if (row.visualSpec.kind !== row.type) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["visualSpec", "kind"],
+        message: "visualSpec.kind must match type",
+      });
+    }
+    if (row.visualSpec.canonicalName !== row.canonicalName) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["visualSpec", "canonicalName"],
+        message: "visualSpec.canonicalName must match canonicalName",
+      });
+    }
+  });
+
+type ExtractedAssetRow = z.infer<typeof ExtractedAssetRowSchema>;
+
+export interface AssetExtractionWorkerOptions {
+  llm?: LlmClient;
+  enqueuePrompts?: boolean;
+  streamRegistry?: GenerationStreamRegistry;
+  sourceLimits?: { maxChunkChars?: number; maxBatchChars?: number; contextChars?: number };
+}
+
+interface AssetExtractionWorkerDiagnostics {
+  coverage: ReturnType<typeof assembleAssetExtractionSources>["diagnostics"];
+  batchesProcessed: number;
+  extractedRows: number;
+  enrichedAssetIds: string[];
+  usageUnresolved: Array<{ canonicalName: string; sourceChunkIds: string[] }>;
+  ambiguous: Array<{ canonicalName: string; candidateAssetIds: string[] }>;
+}
+
+function compareExtractionRows(
+  left: { row: ExtractedAssetRow; chunks: AssetExtractionChunk[] },
+  right: { row: ExtractedAssetRow; chunks: AssetExtractionChunk[] },
+): number {
+  const leftPriority = Math.min(...left.chunks.map((chunk) => chunk.priority));
+  const rightPriority = Math.min(...right.chunks.map((chunk) => chunk.priority));
+  return (
+    leftPriority - rightPriority ||
+    left.row.type.localeCompare(right.row.type) ||
+    left.row.canonicalName.localeCompare(right.row.canonicalName) ||
+    left.row.sourceChunkIds.join("\u0000").localeCompare(right.row.sourceChunkIds.join("\u0000"))
+  );
+}
+
+function extractionPrompt(chunks: readonly AssetExtractionChunk[]): string {
+  return JSON.stringify(
+    chunks.map((chunk) => ({
+      chunkId: chunk.chunkId,
+      sourceType: chunk.sourceType,
+      sourceLabel: chunk.sourceLabel,
+      episodeNumber: chunk.episodeNumber,
+      contextSummary: chunk.contextSummary,
+      content: chunk.content,
+    })),
+  );
+}
 
 /**
  * Extract base assets from one or more script episodes. Assets stay
@@ -2320,18 +2432,19 @@ const EXTRACTION_SOURCE_LIMIT = 12_000;
  * the script_episode_assets join. Without any episode scripts the worker
  * falls back to the chapter-event digest (pre-script projects).
  */
-async function runAssetExtraction(
+export async function runAssetExtraction(
   db: MarkArtLandDb,
   taskCenter: TaskCenter,
   task: TaskRow,
   signal?: AbortSignal,
+  options: AssetExtractionWorkerOptions = {},
 ): Promise<void> {
   const requestedIds = Array.isArray(task.payload.scriptEpisodeIds)
     ? (task.payload.scriptEpisodeIds as string[])
     : task.relatedObject?.kind === "script_episode"
       ? [task.relatedObject.id]
       : [];
-  const episodes = (
+  const episodes =
     requestedIds.length > 0
       ? db
           .select()
@@ -2349,29 +2462,90 @@ async function runAssetExtraction(
           .from(scriptEpisodes)
           .where(eq(scriptEpisodes.projectId, task.projectId))
           .orderBy(asc(scriptEpisodes.episode))
-          .all()
-  ).filter((ep) => ep.content.trim().length > 0);
+          .all();
 
-  let digest: string;
-  if (episodes.length > 0) {
-    digest = episodes
-      .map(
-        (ep) => `[EP ${ep.episode}] ${ep.name}\n${truncate(ep.content, EXTRACTION_SOURCE_LIMIT)}`,
-      )
-      .join("\n\n---\n\n");
-  } else {
-    const events = selectChapterEventsInStoryOrder(db, task.projectId);
-    if (events.length === 0) {
-      throw new Error(
-        "Nothing to extract assets from — write episode scripts or run event extraction first",
-      );
-    }
-    digest = events
-      .map(
-        (event) =>
-          `- [${event.chapterIndex + 1}.${event.eventIndex + 1} ${event.chapterTitle}] ${event.coreEvent} (characters: ${event.characters.join(", ")})`,
-      )
-      .join("\n");
+  const episodeIds = episodes.map((episode) => episode.id);
+  const workspaces =
+    episodeIds.length > 0
+      ? db
+          .select()
+          .from(episodeProductionWorkspaces)
+          .where(
+            and(
+              eq(episodeProductionWorkspaces.projectId, task.projectId),
+              inArray(episodeProductionWorkspaces.scriptEpisodeId, episodeIds),
+            ),
+          )
+          .orderBy(
+            asc(episodeProductionWorkspaces.scriptEpisodeId),
+            asc(episodeProductionWorkspaces.kind),
+          )
+          .all()
+      : [];
+  const workspacesByEpisode = new Map<string, typeof workspaces>();
+  for (const workspace of workspaces) {
+    const current = workspacesByEpisode.get(workspace.scriptEpisodeId) ?? [];
+    current.push(workspace);
+    workspacesByEpisode.set(workspace.scriptEpisodeId, current);
+  }
+  const bible = db.select().from(storyBible).where(eq(storyBible.projectId, task.projectId)).get();
+  const characters = db
+    .select()
+    .from(characterBios)
+    .where(eq(characterBios.projectId, task.projectId))
+    .orderBy(asc(characterBios.id))
+    .all();
+  const worlds = db
+    .select()
+    .from(worldbuilding)
+    .where(eq(worldbuilding.projectId, task.projectId))
+    .orderBy(asc(worldbuilding.id))
+    .all();
+  const events = selectChapterEventsInStoryOrder(db, task.projectId);
+  const assembly = assembleAssetExtractionSources(
+    {
+      storyBible: bible
+        ? { id: bible.id, content: bible.content, structured: bible.structured }
+        : undefined,
+      characterSettings: characters.map((character) => ({
+        id: character.id,
+        name: character.name,
+        appearance: character.appearance,
+        bio: character.bio,
+      })),
+      worldSettings: worlds.map((world) => ({
+        id: world.id,
+        title: world.title,
+        category: world.category,
+        content: world.content,
+      })),
+      episodes: episodes.map((episode) => ({
+        id: episode.id,
+        episode: episode.episode,
+        name: episode.name,
+        content: episode.content,
+        structured: episode.structured,
+        workspaces: (workspacesByEpisode.get(episode.id) ?? []).map((workspace) => ({
+          id: workspace.id,
+          kind: workspace.kind,
+          content: workspace.content,
+          structured: workspace.structured,
+        })),
+      })),
+      events: events.map((event) => ({
+        id: event.id,
+        chapterTitle: event.chapterTitle,
+        order: event.eventIndex,
+        coreEvent: event.coreEvent,
+        characters: event.characters,
+      })),
+    },
+    options.sourceLimits,
+  );
+  if (assembly.chunks.length === 0) {
+    throw new Error(
+      "Nothing to extract assets from — write story settings, episode scripts, or chapter events first",
+    );
   }
 
   const episodeByNumber = new Map(episodes.map((ep) => [ep.episode, ep]));
@@ -2387,89 +2561,138 @@ async function runAssetExtraction(
   };
   markExtract("generating");
 
+  const streamRegistry = options.streamRegistry ?? generationStream;
   const streamKey = generationStreamKey.assets(task.projectId);
-  generationStream.begin(task.projectId, streamKey);
+  streamRegistry.begin(task.projectId, streamKey);
+  const diagnostics: AssetExtractionWorkerDiagnostics = {
+    coverage: assembly.diagnostics,
+    batchesProcessed: 0,
+    extractedRows: 0,
+    enrichedAssetIds: [],
+    usageUnresolved: [],
+    ambiguous: [],
+  };
+  streamRegistry.pushItem(task.projectId, streamKey, {
+    type: "asset_extraction_coverage",
+    ...assembly.diagnostics,
+  });
+  const persistDiagnostics = () => {
+    db.update(tasks)
+      .set({ payload: { ...task.payload, assetExtractionDiagnostics: diagnostics } })
+      .where(and(eq(tasks.id, task.id), eq(tasks.projectId, task.projectId)))
+      .run();
+  };
   try {
     const model = task.model ?? defaultTextModelName(db, task.projectId);
-    const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
-    const response = await streamGeneration(
-      llm,
-      {
-        system: ASSET_EXTRACTION_SYSTEM,
-        messages: [{ role: "user", content: digest }],
-        tools: [],
-        model: model ?? undefined,
-        purpose: "asset_extract",
-        abortSignal: signal,
-      },
-      generationHandlers(
-        generationStream,
-        task.projectId,
-        streamKey,
-        createJsonArrayStreamer(AssetStreamRowSchema),
-      ),
-    );
-
-    const rows = parseJsonArray(response.text);
-    if (rows.length === 0) throw new Error("Model returned no extractable assets");
-
-    const existing = new Map(
-      db
-        .select({ id: assets.id, name: assets.name })
-        .from(assets)
-        .where(eq(assets.projectId, task.projectId))
-        .all()
-        .map((a) => [a.name, a.id]),
-    );
-    const timestamp = now();
+    const llm = options.llm ?? buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
     const createdAssetIds: string[] = [];
-    for (const row of rows) {
-      const name = String(row.name ?? "").trim();
-      const type = String(row.type ?? "");
-      if (!name || !isArtManualAssetType(type)) continue;
+    for (const batch of assembly.batches) {
+      const response = await streamGeneration(
+        llm,
+        {
+          system: ASSET_EXTRACTION_SYSTEM,
+          messages: [{ role: "user", content: extractionPrompt(batch.chunks) }],
+          tools: [],
+          model: model ?? undefined,
+          purpose: "asset_extract",
+          abortSignal: signal,
+        },
+        generationHandlers(
+          streamRegistry,
+          task.projectId,
+          streamKey,
+          createJsonArrayStreamer(AssetStreamRowSchema),
+        ),
+      );
+      const chunkById = new Map(batch.chunks.map((chunk) => [chunk.chunkId, chunk]));
+      const parsedRows = parseJsonArray(response.text).map((raw) => {
+        const row = ExtractedAssetRowSchema.parse(raw);
+        const sourceChunks = row.sourceChunkIds.map((chunkId) => {
+          const chunk = chunkById.get(chunkId);
+          if (!chunk) throw new Error(`asset_extract_unknown_source_chunk:${chunkId}`);
+          return chunk;
+        });
+        return { row, chunks: sourceChunks };
+      });
+      parsedRows.sort(compareExtractionRows);
+      diagnostics.batchesProcessed += 1;
+      diagnostics.extractedRows += parsedRows.length;
 
-      let assetId = existing.get(name);
-      if (!assetId) {
-        const description = String(row.description ?? "");
-        const imagePrompt = compileAssetImagePrompt(
-          type,
-          String(row.prompt ?? "").trim() || description,
-        );
-        assetId = newId("ast");
-        const created = createAsset(
+      for (const { row, chunks: sourceChunks } of parsedRows) {
+        const sourceRefs = sourceChunks.map((chunk) => chunk.sourceRef);
+        const aliases = [...new Set([...row.visualSpec.aliases, ...row.aliases])].sort();
+        const visualSpec = AssetVisualSpecSchema.parse({
+          ...row.visualSpec,
+          aliases,
+          sourceRefs,
+        });
+        const supportedEpisodes = new Set([
+          ...row.episodes,
+          ...sourceChunks
+            .map((chunk) => chunk.episodeNumber)
+            .filter((episode): episode is number => episode !== null),
+        ]);
+        const scriptEpisodeIds = [...supportedEpisodes]
+          .sort((left, right) => left - right)
+          .map((episode) => episodeByNumber.get(episode)?.id)
+          .filter((id): id is string => Boolean(id));
+        if (scriptEpisodeIds.length === 0) {
+          diagnostics.usageUnresolved.push({
+            canonicalName: row.canonicalName,
+            sourceChunkIds: [...row.sourceChunkIds].sort(),
+          });
+          streamRegistry.pushItem(task.projectId, streamKey, {
+            type: "asset_usage_unresolved",
+            canonicalName: row.canonicalName,
+            sourceChunkIds: row.sourceChunkIds,
+          });
+        }
+        const enrichment = enrichAssetVisualSpec(
           db,
-          { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
           {
-            id: assetId,
-            type,
-            name,
-            description,
-            prompt: imagePrompt,
-            createdAt: timestamp,
-            updatedAt: timestamp,
+            projectId: task.projectId,
+            actor: "worker",
+            source: "task",
+            operationId: `asset-extract:${task.id}:${row.type}:${row.canonicalName}`,
+          },
+          {
+            type: row.type,
+            visualSpec,
+            sourceRefs,
+            description: row.description,
+            prompt: compileAssetImagePrompt(
+              row.type,
+              row.prompt.trim() || row.description.trim() || row.canonicalName,
+            ),
+            scriptEpisodeIds,
           },
         );
-        if (!created.ok) throw new Error(created.code);
-        existing.set(name, assetId);
-        createdAssetIds.push(assetId);
-      }
-
-      // Episode usage joins — also for assets that already existed.
-      const episodeNumbers = Array.isArray(row.episodes)
-        ? row.episodes.map((n) => Number(n)).filter((n) => Number.isFinite(n))
-        : [];
-      const linkedEpisodes =
-        episodeNumbers.length > 0
-          ? episodeNumbers
-              .map((n) => episodeByNumber.get(n))
-              .filter((ep): ep is NonNullable<typeof ep> => !!ep)
-          : episodes; // unlabeled asset: assume it appears in all processed EPs
-      for (const ep of linkedEpisodes) {
-        linkEpisodeAsset(
-          db,
-          { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-          { scriptEpisodeId: ep.id, assetId, assetKind: "asset" },
-        );
+        if (!enrichment.ok) {
+          if (enrichment.code === "ambiguous_identity") {
+            const candidateAssetIds =
+              enrichment.details &&
+              typeof enrichment.details === "object" &&
+              "candidateAssetIds" in enrichment.details &&
+              Array.isArray(enrichment.details.candidateAssetIds)
+                ? enrichment.details.candidateAssetIds.filter(
+                    (id): id is string => typeof id === "string",
+                  )
+                : [];
+            diagnostics.ambiguous.push({
+              canonicalName: row.canonicalName,
+              candidateAssetIds,
+            });
+            streamRegistry.pushItem(task.projectId, streamKey, {
+              type: "asset_identity_ambiguous",
+              canonicalName: row.canonicalName,
+              candidateAssetIds,
+            });
+          }
+          persistDiagnostics();
+          throw new Error(enrichment.code);
+        }
+        diagnostics.enrichedAssetIds.push(enrichment.value.assetId);
+        if (enrichment.value.created) createdAssetIds.push(enrichment.value.assetId);
       }
     }
     // First-creation injection (design gap #2): the deterministic
@@ -2478,33 +2701,38 @@ async function runAssetExtraction(
     // standard service so its stored prompt gets the style section, model
     // profile and validation. Best-effort: a missing style skill must not fail
     // the extraction (the assets still exist; the user can regenerate later).
-    for (const assetId of createdAssetIds) {
-      autoEnqueueObjectPrompt(
-        db,
-        taskCenter,
-        task.projectId,
-        { kind: "asset", id: assetId },
-        { hasPrompt: true },
-      );
+    if (options.enqueuePrompts !== false) {
+      for (const assetId of [...new Set(createdAssetIds)]) {
+        autoEnqueueObjectPrompt(
+          db,
+          taskCenter,
+          task.projectId,
+          { kind: "asset", id: assetId },
+          { hasPrompt: true },
+        );
+      }
     }
+    diagnostics.enrichedAssetIds = [...new Set(diagnostics.enrichedAssetIds)].sort();
+    persistDiagnostics();
     markExtract("succeeded", null);
-    generationStream.finish(task.projectId, streamKey);
+    streamRegistry.finish(task.projectId, streamKey);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
+    persistDiagnostics();
     markExtract("failed", reason);
-    generationStream.fail(task.projectId, streamKey, reason);
+    streamRegistry.fail(task.projectId, streamKey, reason);
     throw err;
   }
 }
 
 /** Permissive element schema so partial asset rows reveal as they stream in. */
 const AssetStreamRowSchema = z
-  .object({ type: z.string().optional(), name: z.string() })
+  .object({ type: z.string().optional(), canonicalName: z.string() })
   .passthrough();
 
 /* ── image generation (async-job providers) ───────────────────────────── */
 
-interface ResolvedJobProvider {
+export interface ResolvedJobProvider {
   /** A built-in definition or one the owning user registered themselves. */
   def: ProviderDef;
   config: typeof providerConfigs.$inferSelect;
@@ -2838,14 +3066,10 @@ async function dispatchVendorVideo(
   );
   if (!model) throw new Error(`Video model ${resolved.modelName} not found on ${resolved.def.id}`);
 
-  const values = intent.material.map((m) => m.value);
-  const lastValue = values.length > 1 ? values[values.length - 1] : undefined;
-  const firstValue =
-    intent.material.find((item) => item.role === "first_frame")?.value ?? values[0];
+  const firstValue = intent.material.find((item) => item.role === "first_frame")?.value;
   const explicitLast = intent.material.find((item) => item.role === "last_frame")?.value;
   const firstFrame = firstValue ? await imageToInlineUrl(firstValue) : undefined;
-  const lastFrame = explicitLast ?? lastValue;
-  const inlinedLastFrame = lastFrame ? await imageToInlineUrl(lastFrame) : undefined;
+  const inlinedLastFrame = explicitLast ? await imageToInlineUrl(explicitLast) : undefined;
 
   // D-020: a negative prompt embedded in the free-text field (joinNegativeSegment)
   // is split back out here so the sent prompt stays clean. The embedded value
@@ -2877,6 +3101,61 @@ async function dispatchVendorVideo(
   );
 }
 
+interface CompiledVideoDispatch {
+  compiled: CompiledRequest;
+  profile: CapabilityProfile;
+  materialLocations: Readonly<Record<string, string>>;
+}
+
+async function inlineVendorVideoParams(params: VideoJobParams): Promise<VideoJobParams> {
+  return {
+    ...params,
+    ...(params.firstFrame ? { firstFrame: await imageToInlineUrl(params.firstFrame) } : {}),
+    ...(params.lastFrame ? { lastFrame: await imageToInlineUrl(params.lastFrame) } : {}),
+    ...(params.referenceImages
+      ? {
+          referenceImages: await Promise.all(
+            params.referenceImages.map(async (reference) => ({
+              ...reference,
+              url: await imageToInlineUrl(reference.url),
+            })),
+          ),
+        }
+      : {}),
+  };
+}
+
+async function dispatchCompiledVendorVideo(
+  resolved: ResolvedJobProvider,
+  dispatch: CompiledVideoDispatch,
+  signal?: AbortSignal,
+  onProviderSubmitted?: (remoteJobId: string) => void,
+): Promise<string> {
+  if (!isVendorVideoTransport(resolved.def.transport)) {
+    throw new Error(`Provider ${resolved.def.id} is not a vendor video transport`);
+  }
+  const snapshot = dispatch.compiled.snapshot;
+  const params = mapCompiledVideoRequestToParams({
+    transport: resolved.def.transport,
+    compiled: dispatch.compiled,
+    profile: dispatch.profile,
+    materialLocations: dispatch.materialLocations,
+    params: {
+      durationSec: snapshot.parameters.providerDurationSec ?? 5,
+      resolution: snapshot.parameters.resolution ?? DEFAULT_RESOLUTION,
+      aspect: snapshot.parameters.aspectRatio ?? DEFAULT_VIDEO_RATIO,
+      generateAudio: snapshot.parameters.generateAudio,
+    },
+  } satisfies CompiledVideoJobInput);
+  return runVendorVideoJob(
+    resolved.def.transport,
+    resolved.def,
+    { ...resolved.config, lastTestAt: null, lastTestOk: null },
+    await inlineVendorVideoParams(params),
+    { signal, onSubmitted: onProviderSubmitted, fetchImpl: providerPolicyFetch },
+  );
+}
+
 /**
  * Run one generation against whichever transport the resolved provider uses
  * (local ComfyUI workflow, vendor REST poll, or generic async-job HTTP API)
@@ -2892,10 +3171,13 @@ export async function dispatchJob(
   intent: GenerationIntent,
   signal?: AbortSignal,
   onProviderSubmitted?: (remoteJobId: string) => void,
+  compiledVideo?: CompiledVideoDispatch,
 ): Promise<string> {
   const providerIntent = materializeIntentForProvider(intent);
   if (isVendorVideoTransport(resolved.def.transport)) {
-    const url = await dispatchVendorVideo(resolved, providerIntent, signal, onProviderSubmitted);
+    const url = compiledVideo
+      ? await dispatchCompiledVendorVideo(resolved, compiledVideo, signal, onProviderSubmitted)
+      : await dispatchVendorVideo(resolved, providerIntent, signal, onProviderSubmitted);
     return storeRemoteAsset(db, url, "videos", signal, [
       new URL(providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved))).origin,
     ]);
@@ -2947,6 +3229,505 @@ function materializeIntentForProvider(intent: GenerationIntent): GenerationInten
 
 type ImageTargetKind = GenerationTargetKind;
 
+function imageCapabilityProfile(
+  resolved: ResolvedJobProvider,
+  resolution: string | null,
+  aspect: string | null,
+): CapabilityProfile {
+  const model = resolved.def.models.find(
+    (candidate): candidate is Extract<ModelDef, { kind: "image" }> =>
+      candidate.kind === "image" && candidate.modelName === resolved.modelName,
+  );
+  if (!model) throw new Error(`Image model ${resolved.modelName} not found on ${resolved.def.id}`);
+  const maxImages = model.modes.includes("multi_reference")
+    ? 8
+    : model.modes.includes("single_image")
+      ? 1
+      : 0;
+  return {
+    profileId: `image:${resolved.def.id}:${resolved.modelName}`,
+    profileVersion: 1,
+    provider: resolved.def.id,
+    service: `image_${resolved.def.transport}`,
+    modelId: resolved.modelName,
+    modes: maxImages > 0 ? ["text", "reference"] : ["text"],
+    promptStage: "creative_instruction",
+    constraints: {
+      minDurationMs: 1,
+      maxDurationMs: 1,
+      maxImages,
+      maxVideos: 0,
+      maxAudios: 0,
+      maxTotalReferences: maxImages,
+      audio: "none",
+      resolutions: [resolution ?? "auto"],
+      aspectRatios: [aspect ?? model.aspectRatios[0] ?? "1:1"],
+    },
+    exclusiveModePairs: [],
+    accountEnabled: true,
+    health: { status: "healthy", checkedAtMs: 0 },
+  };
+}
+
+/**
+ * Production service families (`packages/providers/src/productionProfiles.ts`)
+ * a worker-resolved video deployment binds to. H3 rides the same
+ * `minimax_video` transport as the legacy Hailuo v1 family, so the control
+ * model id — not the transport — names the service.
+ */
+const VIDEO_PRODUCTION_SERVICE_BY_MODEL: Readonly<Record<string, ProductionServiceFamily>> = {
+  [MINIMAX_H3_MODEL]: "minimax_h3_v2",
+};
+
+/**
+ * The modes this worker's video transports actually implement, per production
+ * service. Declared from the transport's own evidence rather than inferred from
+ * `promptFormat`, which names a prompt SHAPE: the H3 v2 body builder emits
+ * `first_frame` / `last_frame` / `reference_image` slots and the validator
+ * admits either carrier alone while rejecting the mixture
+ * (`packages/providers/src/vendorVideo.ts` `buildHailuoV2Body` /
+ * `validateVendorVideoParams`, D-018).
+ */
+const VIDEO_IMPLEMENTED_MODES: Partial<
+  Readonly<Record<ProductionServiceFamily, readonly GenerationMode[]>>
+> = {
+  minimax_h3_v2: ["text", "first", "last", "first_last", "reference"],
+};
+
+/**
+ * The authoritative mode contract for a resolved deployment, taken from the
+ * production admission resolver when the model is bound to a declared service.
+ * Returns `undefined` for deployments production does not declare (generic /
+ * ComfyUI / Vidu / Wan catalog entries), which keep the `promptFormat`
+ * derivation below.
+ *
+ * Account and health are the same claims this profile already makes for the
+ * dispatch that follows: `resolveJobProvider` resolved a configured provider
+ * and the worker has no health probe of its own (the transport re-checks the
+ * real connection). The resolver is used for its declared contract — modes and
+ * `exclusiveModePairs` — not as a second admission gate.
+ */
+function productionVideoContract(
+  resolved: ResolvedJobProvider,
+): Pick<CapabilityProfile, "modes" | "exclusiveModePairs"> | undefined {
+  const service = VIDEO_PRODUCTION_SERVICE_BY_MODEL[resolved.modelName];
+  const implementedModes = service ? VIDEO_IMPLEMENTED_MODES[service] : undefined;
+  if (!service || !implementedModes) return undefined;
+  const admitted = resolveCapabilityProfile({
+    service,
+    modelName: resolved.modelName,
+    accountEnabled: true,
+    health: { status: "healthy", checkedAtMs: 0 },
+    implementedModes,
+  });
+  if (admitted.status !== "available" || admitted.profile === null) return undefined;
+  return {
+    modes: [...admitted.profile.modes],
+    exclusiveModePairs: [...admitted.profile.exclusiveModePairs],
+  };
+}
+
+function videoCapabilityProfile(
+  db: MarkArtLandDb,
+  resolved: ResolvedJobProvider,
+): CapabilityProfile {
+  const model = resolved.def.models.find(
+    (candidate): candidate is Extract<ModelDef, { kind: "video" }> =>
+      candidate.kind === "video" && candidate.modelName === resolved.modelName,
+  );
+  if (!model) throw new Error(`Video model ${resolved.modelName} not found on ${resolved.def.id}`);
+
+  const derivedModes: GenerationMode[] = ["text"];
+  if (
+    model.promptFormat === "multi_reference" ||
+    model.promptFormat === "seedance_2" ||
+    model.promptFormat === "minimax_h3_reference"
+  ) {
+    derivedModes.push("reference");
+  } else if (model.promptFormat === "first_last_frame") {
+    derivedModes.push("first", "last", "first_last");
+  } else {
+    derivedModes.push("first");
+  }
+  if (model.supportsMultiKeyframe && !derivedModes.includes("first_last")) {
+    derivedModes.push("last", "first_last");
+  }
+
+  // `minimax_h3_reference` names the Ref2VA prompt shape, not a reference-only
+  // capability: H3 declares FL2VA first/last frames as well, mutually exclusive
+  // with Ref2VA references (D-009/D-018). Without the authoritative contract a
+  // gate-passed keyframe could never be planned onto a frame carrier here, so
+  // the declared modes and exclusions come from production admission whenever a
+  // binding exists.
+  const production = productionVideoContract(resolved);
+  const modes = production?.modes ?? derivedModes;
+
+  let workflow: CapabilityProfile["workflow"];
+  if (resolved.def.transport === "comfyui") {
+    const selected = resolveComfyWorkflow(db, "video", resolved.workflowFileId);
+    workflow = {
+      workflowId: resolved.workflowFileId ?? "latest-video-workflow",
+      workflowHash: createHash("sha256").update(selected.json, "utf8").digest("hex"),
+      nodeMappingVersion: "workers-video-compiled-v1",
+    };
+  }
+  const durations = (model.durations ?? []).filter(
+    (duration) => Number.isFinite(duration) && duration > 0,
+  );
+  const minDurationSec =
+    resolved.def.transport === "generic_async_job"
+      ? 1
+      : Math.min(...(durations.length > 0 ? durations : [5]));
+  const maxDurationSec = Math.max(...(durations.length > 0 ? durations : [5]));
+  const maxImages = Math.max(0, model.maxReferenceImages ?? 0);
+  return {
+    profileId: `video:${resolved.def.id}:${resolved.modelName}${workflow ? `:${workflow.workflowHash.slice(0, 12)}` : ""}`,
+    profileVersion: 1,
+    provider: resolved.def.id,
+    service:
+      resolved.def.transport === "comfyui" ? "comfyui_local" : `video_${resolved.def.transport}`,
+    modelId: resolved.modelName,
+    modes,
+    promptStage:
+      model.promptFormat === "minimax_h3_reference" ? "h3_rewrite" : "creative_instruction",
+    constraints: {
+      minDurationMs: Math.round(minDurationSec * 1000),
+      maxDurationMs: Math.round(maxDurationSec * 1000),
+      maxImages,
+      maxVideos: 0,
+      maxAudios: 0,
+      maxTotalReferences: maxImages,
+      audio: model.supportsAudio ? "optional" : "none",
+      resolutions: (model.resolutions?.length ?? 0) > 0 ? model.resolutions : [DEFAULT_RESOLUTION],
+      aspectRatios:
+        (model.aspectRatios?.length ?? 0) > 0
+          ? model.aspectRatios
+          : ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+    },
+    exclusiveModePairs: production?.exclusiveModePairs ?? [],
+    accountEnabled: true,
+    health: { status: "healthy", checkedAtMs: 0 },
+    ...(workflow ? { workflow } : {}),
+  };
+}
+
+function selectedVideoIntent(
+  compiled: CompiledRequest,
+  locations: Readonly<Record<string, string>>,
+): GenerationIntent {
+  const material = compiled.references.flatMap((reference): GenerationIntent["material"] => {
+    const value = locations[reference.materialId];
+    if (!value) return [];
+    if (reference.providerRole === "first_frame" || reference.providerRole === "last_frame") {
+      return [{ role: reference.providerRole, value }];
+    }
+    if (reference.providerRole !== "reference_image") return [];
+    return [
+      { role: "identity_ref", value, label: `${reference.semanticRole}:${reference.materialId}` },
+    ];
+  });
+  return GenerationIntentSchema.parse({
+    modality: "video",
+    content: {
+      text: compiled.prompt,
+      ...(compiled.negative ? { negative: compiled.negative } : {}),
+    },
+    material,
+    durationSec: compiled.snapshot.parameters.providerDurationSec,
+    aspect: compiled.snapshot.parameters.aspectRatio ?? undefined,
+    resolution: compiled.snapshot.parameters.resolution ?? undefined,
+  });
+}
+
+function qualifiedTrackKeyframe(
+  db: MarkArtLandDb,
+  projectId: string,
+  trackId: string,
+  continuity: CompiledContinuityMaterials,
+) {
+  const frame = continuity.manifest.materials.find(
+    (material) => material.semanticRole === "first_frame",
+  );
+  if (!frame?.contentHash) return undefined;
+  const location = continuity.locations[frame.materialId];
+  if (!location) return undefined;
+  const trackRef = db
+    .select({ storyboardId: videoTrackReferences.sourceId })
+    .from(videoTrackReferences)
+    .where(
+      and(
+        eq(videoTrackReferences.projectId, projectId),
+        eq(videoTrackReferences.videoTrackId, trackId),
+        eq(videoTrackReferences.sourceKind, "storyboard_image"),
+        eq(videoTrackReferences.role, "first_frame"),
+      ),
+    )
+    .orderBy(asc(videoTrackReferences.order))
+    .get();
+  if (!trackRef) return undefined;
+  const candidate = db
+    .select({ id: mediaCandidates.id })
+    .from(mediaCandidates)
+    .where(
+      and(
+        eq(mediaCandidates.projectId, projectId),
+        eq(mediaCandidates.targetKind, "storyboard"),
+        eq(mediaCandidates.targetId, trackRef.storyboardId),
+        eq(mediaCandidates.mediaKind, "image"),
+        eq(mediaCandidates.state, "succeeded"),
+        eq(mediaCandidates.selected, true),
+      ),
+    )
+    .get();
+  if (!candidate) return undefined;
+  const gate = db
+    .select({ id: deliveryGateRuns.id })
+    .from(deliveryGateRuns)
+    .where(
+      and(
+        eq(deliveryGateRuns.projectId, projectId),
+        eq(deliveryGateRuns.candidateKind, "media_candidate"),
+        eq(deliveryGateRuns.candidateId, candidate.id),
+        eq(deliveryGateRuns.status, "pass"),
+      ),
+    )
+    .orderBy(desc(deliveryGateRuns.updatedAt))
+    .get();
+  if (!gate) return undefined;
+  return {
+    storyboardId: trackRef.storyboardId,
+    contentHash: frame.contentHash,
+    imagePath: location,
+    subjectIds: frame.subjectIds,
+    gatePassed: true,
+  };
+}
+
+function selectedImageIntentMaterial(
+  compiled: CompiledRequest,
+  continuity: NonNullable<ReturnType<typeof compileImageGenerationRequest>["continuity"]>,
+  labels: GenerationIntent["material"],
+): GenerationIntent["material"] {
+  return compiled.references.flatMap((reference) => {
+    const value = continuity.locations[reference.materialId];
+    if (!value) return [];
+    const role =
+      reference.providerRole === "first_frame"
+        ? "first_frame"
+        : reference.providerRole === "last_frame"
+          ? "last_frame"
+          : "identity_ref";
+    const label = labels.find((item) => item.value === value)?.label;
+    return [{ role, value, ...(label ? { label } : {}) }];
+  });
+}
+
+function frozenImageSnapshot(
+  snapshot: Record<string, unknown>,
+  projectionDiagnostics: ReturnType<typeof compileImageGenerationRequest>["projectionDiagnostics"],
+): string {
+  // Diagnostics explain the legacy transport projection but are deliberately
+  // outside snapshot.canonicalHash: they are not request identity.
+  return JSON.stringify({ ...snapshot, projectionDiagnostics });
+}
+
+/**
+ * Injectable continuity-quality seam. Production wiring resolves the project's
+ * text model and lets the T028 evaluator call it; tests inject a deterministic
+ * analyzer so no provider or vision request ever leaves the process.
+ */
+export interface ContinuityQualityWiring {
+  analyzeFrame?: ContinuityVisionAnalyzer;
+  visionModelId?: string | null;
+  runCommand?: FfmpegCommandRunner;
+  extractVideoFrames?: ContinuityQualityEvaluatorDependencies["extractVideoFrames"];
+}
+
+function continuityQualityDependencies(
+  db: MarkArtLandDb,
+  projectId: string,
+  wiring: ContinuityQualityWiring | undefined,
+): {
+  dependencies: ContinuityQualityEvaluatorDependencies;
+  visionModelId: string | null;
+} {
+  const optional = {
+    ...(wiring?.runCommand ? { runCommand: wiring.runCommand } : {}),
+    ...(wiring?.extractVideoFrames ? { extractVideoFrames: wiring.extractVideoFrames } : {}),
+  };
+  if (wiring?.analyzeFrame) {
+    return {
+      dependencies: { analyzeFrame: wiring.analyzeFrame, ...optional },
+      visionModelId: wiring.visionModelId ?? null,
+    };
+  }
+  const model = defaultTextModelName(db, projectId);
+  if (!model) return { dependencies: optional, visionModelId: null };
+  const client = buildRecordingLlmClient(db, projectId, "continuity-quality-gate");
+  return {
+    dependencies: {
+      ...optional,
+      analyzeFrame: createContinuityVisionAnalyzer({
+        model,
+        call: (input) => client.call(input),
+      }),
+    },
+    visionModelId: wiring?.visionModelId ?? model,
+  };
+}
+
+const CONTINUITY_SUBJECT_KINDS = {
+  identity: "character",
+  scene: "scene",
+  prop: "prop",
+} as const;
+
+function subjectVisualSpec(
+  db: MarkArtLandDb,
+  projectId: string,
+  subjectId: string,
+): ContinuityQualitySubject["visualSpec"] | null {
+  const asset = db
+    .select({ structured: assets.structured })
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, subjectId)))
+    .get();
+  if (asset) {
+    const read = readAssetVisualSpec(asset.structured);
+    if (read.status === "available") return read.value;
+  }
+  const derived = db
+    .select({ baseAssetId: derivedAssets.baseAssetId })
+    .from(derivedAssets)
+    .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, subjectId)))
+    .get();
+  if (!derived) return null;
+  const base = db
+    .select({ structured: assets.structured })
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, derived.baseAssetId)))
+    .get();
+  if (!base) return null;
+  const read = readAssetVisualSpec(base.structured);
+  return read.status === "available" ? read.value : null;
+}
+
+/**
+ * Subjects the post-generation gate must verify: every subject the frozen
+ * manifest made responsible for a visual material when a canonical visualSpec
+ * exists to compare against. Subjects without normalized evidence are skipped
+ * (their material stays a text constraint, never a silent pass).
+ */
+export function continuityQualitySubjects(
+  db: MarkArtLandDb,
+  projectId: string,
+  manifest: MaterialManifest,
+): ContinuityQualitySubject[] {
+  const subjects = new Map<string, ContinuityQualitySubject>();
+  for (const material of manifest.materials) {
+    const kind =
+      CONTINUITY_SUBJECT_KINDS[material.semanticRole as keyof typeof CONTINUITY_SUBJECT_KINDS];
+    if (!kind) continue;
+    if (material.modality !== "image" && material.modality !== "text") continue;
+    const ids =
+      material.subjectIds.length > 0
+        ? material.subjectIds
+        : material.assetId
+          ? [material.assetId]
+          : [];
+    for (const subjectId of ids) {
+      if (subjects.has(subjectId)) continue;
+      const visualSpec = subjectVisualSpec(db, projectId, subjectId);
+      if (!visualSpec) continue;
+      subjects.set(subjectId, {
+        subjectId,
+        kind,
+        referenceHash:
+          material.contentHash ??
+          createHash("sha256").update(JSON.stringify(visualSpec), "utf8").digest("hex"),
+        visualSpec,
+      });
+    }
+  }
+  return [...subjects.values()];
+}
+
+/**
+ * Post-generation selection contract (D-010/D-011/D-014): generation success
+ * only produces evidence. `select` is true only when the gate itself permits
+ * selection, and `provisional` keeps a brand-new object usable while its first
+ * image waits for the gate decision the worker cannot give.
+ */
+interface GeneratedCandidateSelection {
+  selectable: boolean;
+  provisional: boolean;
+  gate: MediaCandidateGateEvidence | null;
+  evaluationStatus: ContinuityQualityStatus | null;
+}
+
+async function assessGeneratedCandidate(
+  db: MarkArtLandDb,
+  input: {
+    projectId: string;
+    candidateKind: "media_candidate" | "video_candidate";
+    candidateId: string;
+    mediaKind: "image" | "video";
+    mediaPath: string;
+    durationSec?: number;
+    generationSnapshotRef: string | null;
+    inputFingerprint: string | null;
+    subjects: readonly ContinuityQualitySubject[];
+    wiring: ContinuityQualityWiring | undefined;
+  },
+): Promise<GeneratedCandidateSelection> {
+  const { dependencies, visionModelId } = continuityQualityDependencies(
+    db,
+    input.projectId,
+    input.wiring,
+  );
+  const assessment = await assessGeneratedCandidateContinuity(
+    db,
+    {
+      projectId: input.projectId,
+      candidateKind: input.candidateKind,
+      candidateId: input.candidateId,
+      mediaKind: input.mediaKind,
+      mediaPath: input.mediaPath,
+      ...(input.durationSec !== undefined ? { durationSec: input.durationSec } : {}),
+      generationSnapshotRef: input.generationSnapshotRef,
+      inputFingerprint: input.inputFingerprint,
+      subjects: input.subjects,
+      visionModelId,
+    },
+    dependencies,
+  );
+  return {
+    selectable: assessment.selectable,
+    provisional: assessment.gate.status !== "fail",
+    gate: assessment.gate,
+    evaluationStatus: assessment.evaluation.status,
+  };
+}
+
+function recordContinuitySelectionAudit(input: {
+  candidateId: string;
+  targetKind: string;
+  gateStatus: string | null;
+  evaluationStatus: string | null;
+  stale: boolean;
+  selectable: boolean;
+}): void {
+  auditOwner.event("provider_reference", {
+    phase: "continuity_quality_gate",
+    candidateId: input.candidateId,
+    targetKind: input.targetKind,
+    gateStatus: input.gateStatus,
+    evaluationStatus: input.evaluationStatus,
+    stale: input.stale,
+    selectable: input.selectable,
+  });
+}
+
 /** One worker drives all four image targets — same job, different state rows. */
 export async function runImageGeneration(
   db: MarkArtLandDb,
@@ -2954,6 +3735,7 @@ export async function runImageGeneration(
   targetKind: ImageTargetKind,
   signal?: AbortSignal,
   onProviderSubmitted?: (remoteJobId: string) => void,
+  continuityWiring?: ContinuityQualityWiring,
 ): Promise<void> {
   const id = task.relatedObject?.id;
   if (!id) throw new Error("Task has no related object");
@@ -2996,18 +3778,69 @@ export async function runImageGeneration(
   // into the prompt, leaving the stored prompt untouched.
   const instruction =
     typeof task.payload.instruction === "string" ? task.payload.instruction.trim() : "";
-  const intent = compileImageGenerationIntent(db, {
-    projectId: task.projectId,
-    targetKind,
-    targetId: id,
-    instruction,
-  });
-  const prompt = intent.content.text;
-  if (!prompt.trim()) throw new Error("Target has no image prompt yet");
-
-  target.setState("generating");
+  let prompt = "";
+  let snapshotRef: string | null = null;
+  let inputFingerprint: string | null = null;
+  let continuityManifest: MaterialManifest | null = null;
   try {
     const resolved = resolveJobProvider(db, task.projectId, "image", task.model);
+    const request = compileImageGenerationRequest(db, {
+      projectId: task.projectId,
+      targetKind,
+      targetId: id,
+      instruction,
+      ...(task.payload.assetGenerationPlan
+        ? { generationPlan: task.payload.assetGenerationPlan as AssetGenerationPlan }
+        : {}),
+      strictContinuity: targetKind !== "image_flow",
+    });
+    let intent = request.intent;
+    if (request.continuity) {
+      const profile = imageCapabilityProfile(resolved, intent.resolution, intent.aspect);
+      const carrier = planContinuityCarriers({
+        manifest: request.continuity.manifest,
+        profile,
+      });
+      if (!carrier.ok) throw new Error(carrier.code);
+      const compiled = compileProductionRequest({
+        planRef: { planId: request.continuity.manifest.manifestId, revision: 0 },
+        groupId: request.continuity.slice.groupIds[0] ?? `image:${targetKind}:${id}`,
+        slice: { ...request.continuity.slice, goal: intent.content.text },
+        manifest: request.continuity.manifest,
+        profile,
+        carrierPlan: carrier.value,
+        options: {
+          targetDurationMs: 1,
+          aspectRatio: intent.aspect,
+          resolution: intent.resolution,
+          negative: intent.content.negative,
+        },
+      });
+      if (!compiled.ok) throw new Error(compiled.code);
+      intent = {
+        ...intent,
+        content: {
+          text: compiled.value.prompt,
+          ...(compiled.value.negative ? { negative: compiled.value.negative } : {}),
+        },
+        material: selectedImageIntentMaterial(
+          compiled.value,
+          request.continuity,
+          request.intent.material,
+        ),
+        mode: compiled.value.mode,
+      };
+      snapshotRef = frozenImageSnapshot(
+        compiled.value.snapshot as unknown as Record<string, unknown>,
+        request.projectionDiagnostics,
+      );
+      inputFingerprint = compiled.value.snapshot.canonicalHash;
+      continuityManifest = request.continuity.manifest;
+    }
+    prompt = intent.content.text;
+    if (!prompt.trim()) throw new Error("Target has no image prompt yet");
+
+    target.setState("generating");
     const releaseSchedulingSlot = shouldReleaseSchedulingSlotAfterProviderSubmission(
       resolved.def.id,
     )
@@ -3022,8 +3855,15 @@ export async function runImageGeneration(
       { requestRef: `image:${task.id}`, maxUnits: 1, actualUnits: () => 1 },
       () => dispatchJob(db, resolved, "image", intent, signal, releaseSchedulingSlot),
     );
-    target.finish(resultUrl);
-    recordMediaCandidate(db, {
+    const select = target.currentImage === null;
+    // D-011/D-014: generation success is not selection. A candidate carrying a
+    // frozen snapshot is recorded unverified, its continuity evidence is
+    // evaluated and persisted through the delivery gate, and only a gate
+    // decision may promote it. A first image without a previous canonical stays
+    // usable for its object while it waits for the confirmation a worker cannot
+    // give; a failed gate replaces nothing.
+    const managed = snapshotRef !== null;
+    const candidate = recordMediaCandidate(db, {
       projectId: task.projectId,
       targetKind,
       targetId: id,
@@ -3032,8 +3872,55 @@ export async function runImageGeneration(
       state: "succeeded",
       prompt,
       model: resolved.modelName,
-      select: true,
+      generationSnapshotRef: snapshotRef,
+      inputFingerprint,
+      // Rows without continuity evidence keep the unconditional legacy path.
+      select: select && !managed,
     });
+    if (managed) {
+      const assessed = await assessGeneratedCandidate(db, {
+        projectId: task.projectId,
+        candidateKind: "media_candidate",
+        candidateId: candidate.id,
+        mediaKind: "image",
+        mediaPath: resultUrl,
+        generationSnapshotRef: snapshotRef,
+        inputFingerprint,
+        subjects: continuityManifest
+          ? continuityQualitySubjects(db, task.projectId, continuityManifest)
+          : [],
+        wiring: continuityWiring,
+      });
+      recordContinuitySelectionAudit({
+        candidateId: candidate.id,
+        targetKind,
+        gateStatus: assessed.gate?.status ?? null,
+        evaluationStatus: assessed.evaluationStatus,
+        stale: assessed.gate?.stale ?? false,
+        selectable: assessed.selectable,
+      });
+      target.finish(resultUrl, assessed.selectable || (select && assessed.provisional));
+      if (assessed.selectable) {
+        const selected = selectMediaCandidate(db, {
+          projectId: task.projectId,
+          candidateId: candidate.id,
+        });
+        if ("error" in selected) {
+          // A concurrent writer can make the authorization stale between the
+          // assessment and the write; that must not fail a finished generation.
+          recordContinuitySelectionAudit({
+            candidateId: candidate.id,
+            targetKind,
+            gateStatus: selected.gate?.status ?? null,
+            evaluationStatus: assessed.evaluationStatus,
+            stale: selected.gate?.stale ?? false,
+            selectable: false,
+          });
+        }
+      }
+    } else {
+      target.finish(resultUrl, select);
+    }
     recordUnitUsage(db, {
       projectId: task.projectId,
       source: `task:${task.type}`,
@@ -3066,7 +3953,8 @@ export async function runImageGeneration(
 
 interface ImageTargetHandle {
   setState: (state: string, error?: string | null) => unknown;
-  finish: (url: string) => unknown;
+  finish: (url: string, select: boolean) => unknown;
+  currentImage: string | null;
 }
 
 /** Uniform access to the four image-bearing tables' state/result columns. */
@@ -3085,6 +3973,7 @@ function imageTarget(
         .get();
       if (!row) throw new Error(`Asset not found: ${id}`);
       return {
+        currentImage: row.generatedImagePath ?? row.referenceImagePath ?? row.filePath,
         setState: (state: string, error?: string | null) =>
           transitionAssetGeneration(
             db,
@@ -3093,13 +3982,13 @@ function imageTarget(
             state === "generating" ? "start" : state === "failed" ? "fail" : "interrupt",
             { errorReason: error },
           ),
-        finish: (url: string) =>
+        finish: (url: string, select: boolean) =>
           transitionAssetGeneration(
             db,
             { projectId, actor: "worker", source: "task", operationId: newId("op") },
             { kind: "asset", id },
             "succeed",
-            { generatedImagePath: url },
+            select ? { generatedImagePath: url } : {},
           ),
       };
     }
@@ -3111,6 +4000,7 @@ function imageTarget(
         .get();
       if (!row) throw new Error(`Derived asset not found: ${id}`);
       return {
+        currentImage: row.generatedImagePath ?? row.referenceImagePath,
         setState: (state: string, error?: string | null) =>
           transitionAssetGeneration(
             db,
@@ -3119,13 +4009,13 @@ function imageTarget(
             state === "generating" ? "start" : state === "failed" ? "fail" : "interrupt",
             { errorReason: error },
           ),
-        finish: (url: string) =>
+        finish: (url: string, select: boolean) =>
           transitionAssetGeneration(
             db,
             { projectId, actor: "worker", source: "task", operationId: newId("op") },
             { kind: "derived_asset", id },
             "succeed",
-            { generatedImagePath: url },
+            select ? { generatedImagePath: url } : {},
           ),
       };
     }
@@ -3137,6 +4027,7 @@ function imageTarget(
         .get();
       if (!row) throw new Error(`Storyboard not found: ${id}`);
       return {
+        currentImage: row.imagePath,
         setState: (state: string, error?: string | null) =>
           transitionStoryboardGeneration(
             db,
@@ -3145,14 +4036,15 @@ function imageTarget(
             state === "generating" ? "start" : state === "failed" ? "fail" : "interrupt",
             { failureReason: error },
           ),
-        finish: (url: string) => {
+        finish: (url: string, select: boolean) => {
           transitionStoryboardGeneration(
             db,
             { projectId, actor: "worker", source: "task", operationId: newId("op") },
             id,
             "succeed",
-            { imagePath: url },
+            select ? { imagePath: url } : {},
           );
+          if (!select) return;
           // Keep the downstream video track's first-frame snapshot in sync so the
           // Video tracks tab doesn't show a stale frame after a repaint. Any
           // already-generated video stays put; the panel flags it as stale by
@@ -3185,6 +4077,7 @@ function imageTarget(
         .get();
       if (!row) throw new Error(`Image flow not found: ${id}`);
       return {
+        currentImage: row.resultImagePath,
         setState: (state: string, error?: string | null) =>
           transitionImageFlowGeneration(
             db,
@@ -3193,13 +4086,13 @@ function imageTarget(
             state === "generating" ? "start" : state === "failed" ? "fail" : "interrupt",
             { errorReason: error },
           ),
-        finish: (url: string) =>
+        finish: (url: string, select: boolean) =>
           transitionImageFlowGeneration(
             db,
             { projectId, actor: "worker", source: "task", operationId: newId("op") },
             id,
             "succeed",
-            { resultImagePath: url },
+            select ? { resultImagePath: url } : {},
           ),
       };
     }
@@ -3288,6 +4181,7 @@ export async function runVideoGeneration(
   task: TaskRow,
   signal?: AbortSignal,
   onProviderSubmitted?: (remoteJobId: string) => void,
+  continuityWiring?: ContinuityQualityWiring,
 ): Promise<void> {
   const trackId = task.relatedObject?.id;
   if (!trackId) throw new Error("Task has no related video track");
@@ -3299,7 +4193,97 @@ export async function runVideoGeneration(
   if (!track) throw new Error(`Video track not found: ${trackId}`);
   if (!track.prompt.trim())
     throw new Error("Track has no video prompt — generate the prompt first");
+  const resolved = resolveJobProvider(db, task.projectId, "video", task.model ?? track.model);
+  const modelRef = task.model ?? track.model ?? resolved.modelName;
+  const selectedVideoModel = resolved.def.models.find(
+    (model): model is Extract<ModelDef, { kind: "video" }> =>
+      model.kind === "video" && model.modelName === resolved.modelName,
+  );
+  if (!selectedVideoModel) {
+    throw new Error(`Video model ${resolved.modelName} not found on ${resolved.def.id}`);
+  }
+  const profile = videoCapabilityProfile(db, resolved);
+  const continuity = compileContinuityMaterials(db, {
+    projectId: task.projectId,
+    target: { kind: "video_track", id: trackId },
+  });
+  if (!continuity.ok) throw new Error(`${continuity.code}:${continuity.message}`);
+  const carrierPlan = planContinuityCarriers({
+    manifest: continuity.value.manifest,
+    profile,
+    keyframe: qualifiedTrackKeyframe(db, task.projectId, trackId, continuity.value),
+  });
+  if (!carrierPlan.ok) throw new Error(`${carrierPlan.code}:${carrierPlan.message}`);
 
+  const shotPlan = decodePerShotPromptDocument(track.prompt, track.durationSec);
+  const succeededCandidates = db
+    .select({ id: videoCandidates.id, filePath: videoCandidates.filePath })
+    .from(videoCandidates)
+    .where(
+      and(
+        eq(videoCandidates.taskId, task.id),
+        eq(videoCandidates.trackId, trackId),
+        eq(videoCandidates.state, "succeeded"),
+      ),
+    )
+    .orderBy(asc(videoCandidates.createdAt))
+    .all();
+  const pendingShots = pendingPromoShots(shotPlan, succeededCandidates.length);
+  const envelope = buildGenerationEnvelope(db, task.projectId, "video");
+  const activeStyleFragment = directorStyleFragment(db, task.projectId);
+  const resolution = track.resolution ?? profile.constraints.resolutions[0] ?? DEFAULT_RESOLUTION;
+  const aspectRatio =
+    track.aspectRatio ??
+    (profile.constraints.aspectRatios.includes(envelope.aspect ?? DEFAULT_VIDEO_RATIO)
+      ? (envelope.aspect ?? DEFAULT_VIDEO_RATIO)
+      : profile.constraints.aspectRatios[0]) ??
+    DEFAULT_VIDEO_RATIO;
+  const negative = [
+    envelope.negativeStyle ?? "",
+    selectedVideoModel.promptFormat === "ltx_paragraph" ? LTX_ARTIFACT_NEGATIVE.join(", ") : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const compiledShots = pendingShots.map((shot) => {
+    const compiled = compileProductionRequest({
+      planRef: { planId: continuity.value.manifest.manifestId, revision: 0 },
+      groupId: `${trackId}:shot:${shot.index}`,
+      manifest: continuity.value.manifest,
+      profile,
+      slice: { ...continuity.value.slice, goal: shot.prompt },
+      carrierPlan: carrierPlan.value,
+      options: {
+        targetDurationMs: Math.round(shot.durationSec * 1000),
+        resolution,
+        aspectRatio,
+        generateAudio: selectedVideoModel.supportsAudio,
+        ...(negative ? { negative } : {}),
+      },
+    });
+    if (!compiled.ok) throw new Error(`${compiled.code}:${compiled.message}`);
+    const snapshotRef = JSON.stringify(compiled.value.snapshot);
+    const inputFingerprint = videoTrackInputFingerprint({
+      prompt: compiled.value.prompt,
+      durationSec: shot.durationSec,
+      model: modelRef,
+      referenceHashes: compiled.value.references.map((reference) => reference.contentHash),
+      generateAudio: compiled.value.snapshot.parameters.generateAudio,
+      mode: compiled.value.mode,
+      profileId: profile.profileId,
+      profileVersion: profile.profileVersion,
+      workflowHash: profile.workflow?.workflowHash,
+    });
+    return {
+      shot,
+      compiled: compiled.value,
+      snapshotRef,
+      inputFingerprint,
+      intent: selectedVideoIntent(compiled.value, continuity.value.locations),
+    };
+  });
+
+  // No track state, candidate, billing or provider side effect occurs until
+  // every shot has passed continuity/profile/carrier/request compilation.
   const transitionContext = {
     projectId: task.projectId,
     actor: "worker" as const,
@@ -3312,112 +4296,56 @@ export async function runVideoGeneration(
   }
   const start = transitionTrackGeneration(db, transitionContext, trackId, "start");
   if (!start.ok) throw new Error(`video_track_start_transition_failed:${start.code}`);
+
   let candidateId: string | null = null;
+  let generatedCandidate: {
+    id: string;
+    filePath: string;
+    durationSec: number;
+    /** Only a single-shot result carries the whole track film. */
+    singleShot: boolean;
+  } | null = null;
   try {
-    const resolved = resolveJobProvider(db, task.projectId, "video", task.model ?? track.model);
-    const modelRef = task.model ?? track.model ?? resolved.modelName;
-    const selectedVideoModel = resolved.def.models.find(
-      (model) => model.kind === "video" && model.modelName === resolved.modelName,
-    );
-    const promptFormat =
-      selectedVideoModel && "promptFormat" in selectedVideoModel
-        ? selectedVideoModel.promptFormat
-        : null;
-    const shotPlan = decodePerShotPromptDocument(track.prompt, track.durationSec);
-    const succeededCandidates = db
-      .select({ id: videoCandidates.id, filePath: videoCandidates.filePath })
-      .from(videoCandidates)
-      .where(
-        and(
-          eq(videoCandidates.taskId, task.id),
-          eq(videoCandidates.trackId, trackId),
-          eq(videoCandidates.state, "succeeded"),
-        ),
-      )
-      .orderBy(asc(videoCandidates.createdAt))
-      .all();
-    const pendingShots = pendingPromoShots(shotPlan, succeededCandidates.length);
-    // Normalized track references first (ordered, deduplicated); legacy
-    // direct keyframe fields only when no references exist yet.
-    let referenceMaterials = resolveTrackReferenceMaterials(db, task.projectId, trackId);
-    if (referenceMaterials.length === 0) {
-      referenceMaterials = [
-        track.storyboardImagePath
-          ? { role: "first_frame" as const, value: track.storyboardImagePath }
-          : null,
-        track.lastFrameImagePath
-          ? { role: "last_frame" as const, value: track.lastFrameImagePath }
-          : null,
-      ].filter((item): item is NonNullable<typeof item> => item !== null);
-    }
-    const shotFrames = resolveTrackShotFrames(db, trackId);
-    const identityMaterials = referenceMaterials.filter((item) => item.role === "identity_ref");
-    const envelope = buildGenerationEnvelope(db, task.projectId, "video");
-    const activeStyleFragment = directorStyleFragment(db, task.projectId);
-    let selectedCandidateId = succeededCandidates.at(-1)?.id ?? track.selectedCandidateId;
-    for (const shot of pendingShots) {
+    for (const prepared of compiledShots) {
       if (signal?.aborted) throw new Error("cancelled");
+      const { shot, compiled, snapshotRef, inputFingerprint, intent } = prepared;
       candidateId = newId("cnd");
-      // Each shot is its own billable request with a stable idempotent
-      // reference — one multi-shot task is never billed as a single charge.
+      const currentCandidateId = candidateId;
       const billingRef = `video:${task.id}:shot:${shot.index}`;
       createVideoGenerationCandidate(db, {
-        id: candidateId,
+        id: currentCandidateId,
         trackId,
         projectId: task.projectId,
         taskId: task.id,
         durationSec: shot.durationSec,
         billingReference: billingRef,
+        generationSnapshotRef: snapshotRef,
+        inputFingerprint,
       });
-      const firstFrame = shotFrames[shot.index];
-      const nextFrame = shotFrames[shot.index + 1];
-      const shotMaterials =
-        shotPlan.length === 1
-          ? referenceMaterials
-          : [
-              ...(firstFrame ? [{ role: "first_frame" as const, value: firstFrame }] : []),
-              ...(nextFrame ? [{ role: "last_frame" as const, value: nextFrame }] : []),
-              ...identityMaterials,
-            ];
-      const intent = GenerationIntentSchema.parse({
-        modality: "video",
-        content: {
-          text: shot.prompt,
-          negative: [
-            envelope.negativeStyle ?? "",
-            promptFormat === "ltx_paragraph" ? LTX_ARTIFACT_NEGATIVE.join(", ") : "",
-          ]
-            .filter(Boolean)
-            .join(", "),
-        },
-        material: shotMaterials,
-        durationSec: shot.durationSec,
-        aspect: envelope.aspect,
-        resolution: envelope.resolution,
-      });
+      const snapshotUpdate = updateTrack(
+        db,
+        { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+        trackId,
+        { generationSnapshotRef: snapshotRef },
+      );
+      if (!snapshotUpdate.ok) throw new Error("video_track_snapshot_update_failed");
       auditOwner.event("provider_reference", {
         phase: "video_generation_input",
         shotIndex: shot.index,
         model: modelRef,
         summary: summarizeVideoGenerationInput({
-          prompt: shot.prompt,
+          prompt: compiled.prompt,
           styleFragment: activeStyleFragment,
           identityLockPresent: Boolean(activeStyleFragment),
-          referenceRoles: shotMaterials.map((item) => item.role),
-          workflowCapacity:
-            selectedVideoModel && "maxReferenceImages" in selectedVideoModel
-              ? selectedVideoModel.maxReferenceImages
-              : null,
+          referenceRoles: compiled.references.map((reference) =>
+            reference.providerRole === "first_frame" || reference.providerRole === "last_frame"
+              ? reference.providerRole
+              : "identity_ref",
+          ),
+          workflowCapacity: profile.constraints.maxImages,
         }),
       });
-      const inputFingerprint = videoTrackInputFingerprint({
-        prompt: shot.prompt,
-        durationSec: shot.durationSec,
-        model: modelRef,
-      });
       let remoteSubmitted = false;
-      // Billing covers submit + download against the duration actually sent
-      // to the provider (defaulting to the model's declared duration).
       const durationSec = effectiveVideoDurationSec(resolved, intent);
       const resultUrl = await billedMediaDispatch(
         db,
@@ -3426,24 +4354,49 @@ export async function runVideoGeneration(
         "video",
         { requestRef: billingRef, maxUnits: durationSec, actualUnits: () => durationSec },
         () =>
-          dispatchJob(db, resolved, "video", intent, signal, (remoteJobId) => {
-            remoteSubmitted = true;
-            if (!candidateId) throw new Error("video_candidate_missing");
-            markVideoRemoteSubmitted(db, {
-              candidateId,
-              taskId: task.id,
-              providerId: resolved.def.id,
-              model: modelRef,
-              remoteJobId,
-              inputFingerprint,
-            });
-            if (shouldReleaseSchedulingSlotAfterProviderSubmission(resolved.def.id)) {
-              onProviderSubmitted?.(remoteJobId);
-            }
-          }),
+          dispatchJob(
+            db,
+            resolved,
+            "video",
+            intent,
+            signal,
+            (remoteJobId) => {
+              remoteSubmitted = true;
+              markVideoRemoteSubmitted(db, {
+                candidateId: currentCandidateId,
+                taskId: task.id,
+                providerId: resolved.def.id,
+                model: modelRef,
+                remoteJobId,
+                inputFingerprint,
+                generationSnapshotRef: snapshotRef,
+              });
+              const remoteJobUpdate = updateTrack(
+                db,
+                {
+                  projectId: task.projectId,
+                  actor: "worker",
+                  source: "task",
+                  operationId: newId("op"),
+                },
+                trackId,
+                { remoteJobId, generationSnapshotRef: snapshotRef },
+              );
+              if (!remoteJobUpdate.ok) throw new Error("video_track_remote_job_update_failed");
+              if (shouldReleaseSchedulingSlotAfterProviderSubmission(resolved.def.id)) {
+                onProviderSubmitted?.(remoteJobId);
+              }
+            },
+            { compiled, profile, materialLocations: continuity.value.locations },
+          ),
       );
-      completeVideoCandidate(db, candidateId, { filePath: resultUrl, remoteSubmitted });
-      selectedCandidateId = candidateId;
+      completeVideoCandidate(db, currentCandidateId, { filePath: resultUrl, remoteSubmitted });
+      generatedCandidate = {
+        id: currentCandidateId,
+        filePath: resultUrl,
+        durationSec: shot.durationSec,
+        singleShot: shotPlan.length === 1,
+      };
       recordUnitUsage(db, {
         projectId: task.projectId,
         source: `task:${task.type}`,
@@ -3499,60 +4452,67 @@ export async function runVideoGeneration(
         filePath: toDataRef(outputPath),
         remoteSubmitted: false,
       });
-      selectedCandidateId = candidateId;
-    }
-    if (!selectedCandidateId) throw new Error("video_candidate_missing");
-    const selectedCandidate = db
-      .select({ filePath: videoCandidates.filePath })
-      .from(videoCandidates)
-      .where(
-        and(
-          eq(videoCandidates.projectId, task.projectId),
-          eq(videoCandidates.trackId, trackId),
-          eq(videoCandidates.id, selectedCandidateId),
-          eq(videoCandidates.state, "succeeded"),
-        ),
-      )
-      .get();
-    if (!selectedCandidate?.filePath) throw new Error("video_candidate_missing");
-    const sourceFingerprint = videoTrackInputFingerprint({
-      prompt: track.prompt,
-      durationSec: track.durationSec,
-      model: modelRef,
-    });
-    const lastFramePath = join(storageRoot(db), "videos", `${newId("last-frame")}.png`);
-    const lastFrame = await extractLastFrame({
-      sourcePath: materializeForProvider(selectedCandidate.filePath),
-      outputPath: lastFramePath,
-      signal,
-    });
-    const lastFrameRef = toDataRef(lastFrame.path);
-    const upsertResult = upsertLastFrameReference(
-      db,
-      {
-        projectId: task.projectId,
-        actor: "worker",
-        source: "task",
-        operationId: newId("op"),
-      },
-      trackId,
-      {
-        artifactPath: lastFrameRef,
-        sourceCandidateId: selectedCandidateId,
-        sourceFingerprint,
-      },
-    );
-    if (!upsertResult.ok) {
-      discardStoredFile(lastFrameRef);
-      throw new Error(upsertResult.message);
     }
     transitionTrackGeneration(
       db,
       { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
       trackId,
       "succeed",
-      { selectedCandidateId },
     );
+    // D-012/D-014: only a single-shot result can be assessed as the track film
+    // here; a multi-shot composite is assembled locally from already dispatched
+    // shots and carries no frozen provider snapshot to bind evidence to, so it
+    // keeps waiting for the admission/selection owner. Track success never
+    // implies a selected candidate.
+    if (generatedCandidate?.singleShot) {
+      const finalCandidate = generatedCandidate;
+      const candidateRow = db
+        .select({
+          generationSnapshotRef: videoCandidates.generationSnapshotRef,
+          inputFingerprint: videoCandidates.inputFingerprint,
+        })
+        .from(videoCandidates)
+        .where(eq(videoCandidates.id, finalCandidate.id))
+        .get();
+      const assessed = await assessGeneratedCandidate(db, {
+        projectId: task.projectId,
+        candidateKind: "video_candidate",
+        candidateId: finalCandidate.id,
+        mediaKind: "video",
+        mediaPath: finalCandidate.filePath,
+        durationSec: finalCandidate.durationSec,
+        generationSnapshotRef: candidateRow?.generationSnapshotRef ?? null,
+        inputFingerprint: candidateRow?.inputFingerprint ?? null,
+        subjects: continuityQualitySubjects(db, task.projectId, continuity.value.manifest),
+        wiring: continuityWiring,
+      });
+      recordContinuitySelectionAudit({
+        candidateId: finalCandidate.id,
+        targetKind: "video_track",
+        gateStatus: assessed.gate?.status ?? null,
+        evaluationStatus: assessed.evaluationStatus,
+        stale: assessed.gate?.stale ?? false,
+        selectable: assessed.selectable,
+      });
+      if (assessed.selectable) {
+        const updated = updateTrack(
+          db,
+          { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+          trackId,
+          { selectedCandidateId: finalCandidate.id },
+        );
+        if (!updated.ok) {
+          recordContinuitySelectionAudit({
+            candidateId: finalCandidate.id,
+            targetKind: "video_track",
+            gateStatus: assessed.gate?.status ?? null,
+            evaluationStatus: assessed.evaluationStatus,
+            stale: assessed.gate?.stale ?? false,
+            selectable: false,
+          });
+        }
+      }
+    }
   } catch (err) {
     const currentCandidate = candidateId
       ? db
@@ -4523,105 +5483,6 @@ async function runVideoLipsync(
     model: resolved.modelName,
     units: durationSec,
   });
-}
-
-function resolveTrackShotFrames(db: MarkArtLandDb, trackId: string): Array<string | null> {
-  const memberIds = db
-    .select({ storyboardId: videoTrackStoryboards.storyboardId })
-    .from(videoTrackStoryboards)
-    .where(eq(videoTrackStoryboards.videoTrackId, trackId))
-    .orderBy(asc(videoTrackStoryboards.order))
-    .all()
-    .map((row) => row.storyboardId);
-  return memberIds.map(
-    (id) =>
-      db
-        .select({ imagePath: storyboards.imagePath })
-        .from(storyboards)
-        .where(eq(storyboards.id, id))
-        .get()?.imagePath ?? null,
-  );
-}
-
-/**
- * Resolve a track's normalized media references to image file paths, in
- * reference order: storyboard images via the storyboard row, asset and
- * derived-asset references via their generated (or uploaded) image. Audio
- * references carry no image and are skipped here.
- */
-function resolveTrackReferenceImages(
-  db: MarkArtLandDb,
-  projectId: string,
-  trackId: string,
-): string[] {
-  return resolveTrackReferenceMaterials(db, projectId, trackId).map((item) => item.value);
-}
-
-function resolveTrackReferenceMaterials(
-  db: MarkArtLandDb,
-  projectId: string,
-  trackId: string,
-): Array<{ role: "first_frame" | "last_frame" | "identity_ref"; value: string }> {
-  const refs = db
-    .select()
-    .from(videoTrackReferences)
-    .where(
-      and(
-        eq(videoTrackReferences.projectId, projectId),
-        eq(videoTrackReferences.videoTrackId, trackId),
-      ),
-    )
-    .orderBy(asc(videoTrackReferences.order))
-    .all();
-  const images: Array<{
-    role: "first_frame" | "last_frame" | "identity_ref";
-    value: string;
-  }> = [];
-  for (const ref of refs) {
-    let path: string | null | undefined;
-    switch (ref.sourceKind) {
-      case "storyboard_image":
-        path = db
-          .select({ imagePath: storyboards.imagePath })
-          .from(storyboards)
-          .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, ref.sourceId)))
-          .get()?.imagePath;
-        break;
-      case "asset": {
-        const row = db
-          .select({ generated: assets.generatedImagePath, reference: assets.referenceImagePath })
-          .from(assets)
-          .where(and(eq(assets.projectId, projectId), eq(assets.id, ref.sourceId)))
-          .get();
-        path = row?.generated ?? row?.reference;
-        break;
-      }
-      case "derived_asset": {
-        const row = db
-          .select({
-            generated: derivedAssets.generatedImagePath,
-            reference: derivedAssets.referenceImagePath,
-          })
-          .from(derivedAssets)
-          .where(and(eq(derivedAssets.projectId, projectId), eq(derivedAssets.id, ref.sourceId)))
-          .get();
-        path = row?.generated ?? row?.reference;
-        break;
-      }
-      default:
-        break;
-    }
-    if (path && !images.some((item) => item.value === path)) {
-      const role =
-        ref.role === "first_frame"
-          ? "first_frame"
-          : ref.role === "last_frame"
-            ? "last_frame"
-            : "identity_ref";
-      images.push({ role, value: path });
-    }
-  }
-  return images;
 }
 
 /* ── video prompt generation (pure reformat, no LLM) ──────────────────── */

@@ -342,15 +342,15 @@ test("regression: Git checkout 中缺少构建新鲜度标记时不复用生产�
 
 test("regression: 构建标记与当前 HEAD 匹配且工作区 clean 才复用（2026-09-13）", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-current-"));
-  const sourceFile = join(rootDir, "apps", "web", "src", "page.tsx");
   const buildDir = join(rootDir, "apps", "web", ".next");
+  const pagePath = join(rootDir, "apps", "web", "src", "page.tsx");
   const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
   await mkdir(join(rootDir, "apps", "web", "src"), { recursive: true });
   await mkdir(buildDir, { recursive: true });
   await mkdir(runtimeBinDir, { recursive: true });
   await writeFile(join(rootDir, "package.json"), '{"name":"runtime-build-test"}\n');
   await writeFile(join(rootDir, ".gitignore"), ".next/\nnode_modules/\n");
-  await writeFile(sourceFile, "export default function Page() { return null; }\n");
+  await writeFile(pagePath, "export default function Page() { return null; }\n");
   await writeFile(join(buildDir, "BUILD_ID"), "current-build\n");
   await writeFile(join(runtimeBinDir, "next"), "#!/usr/bin/env node\n");
 
@@ -373,7 +373,7 @@ test("regression: 构建标记与当前 HEAD 匹配且工作区 clean 才复用�
   );
 
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
-  await writeFile(sourceFile, "export default function Page() { return <main />; }\n");
+  await writeFile(pagePath, "export default function Page() { return <main />; }\n");
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
 });
 

@@ -48,6 +48,7 @@ describe("merged storyboard table", () => {
     expect(table).toContain("onClick={");
     expect(table).toContain("setPreview({");
     expect(table).toContain("<MediaLightbox");
+    expect(table).toContain('viewport="square"');
   });
 
   it("surfaces live storyboard row writes before the table refetches", () => {

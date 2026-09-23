@@ -12,3 +12,7 @@ CREATE TABLE IF NOT EXISTS `personal_provider_definitions` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS `personal_provider_defs_request_unique` ON `personal_provider_definitions` (`user_id`,`request_id`);--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS `personal_provider_defs_user_idx` ON `personal_provider_definitions` (`user_id`,`created_at`);
+--> statement-breakpoint
+ALTER TABLE `media_candidates` ADD `generation_snapshot_ref` text;
+--> statement-breakpoint
+ALTER TABLE `media_candidates` ADD `input_fingerprint` text;

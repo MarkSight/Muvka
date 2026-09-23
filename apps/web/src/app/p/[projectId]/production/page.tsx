@@ -1,5 +1,6 @@
 "use client";
 
+import { AdaptiveMediaRail } from "@/components/AdaptiveMediaRail";
 import { MediaLightbox as SharedMediaLightbox } from "@/components/MediaLightbox";
 
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
@@ -37,6 +38,7 @@ import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
+import { VisualContinuityPanel } from "@/components/production/VisualContinuityPanel";
 import { TrackModeSelector } from "@/components/workflow/TrackModeSelector";
 import { WorkspaceAuxiliary } from "@/components/workflow/WorkspaceSupport";
 import { useBatchedExpand } from "@/components/workflow/useBatchedExpand";
@@ -516,18 +518,9 @@ function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
 }
 
-function parseAspectRatio(ratio: string): string {
-  const [w, h] = ratio.split(":").map(Number);
-  return w && h && w > 0 && h > 0 ? `${w} / ${h}` : "16 / 9";
-}
-
 function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
   if (asset.type === "clip") return projectRatio;
   return assetSheetAspectForType(asset.type);
-}
-
-function assetPreviewFrameStyle(width = "13.333rem") {
-  return { width };
 }
 
 function assetPreviewItem(asset: Asset, projectRatio: string): PreviewItem | null {
@@ -758,6 +751,22 @@ function EpisodeAssetsPanel({
         </div>
       )}
 
+      {/* T-E06-F03-036: which references the last request actually sent, which
+          subjects each carrier covers, the gate state and the stale reasons for
+          the assets currently on screen. */}
+      <VisualContinuityPanel
+        projectId={projectId}
+        kind="asset"
+        targetIds={assets.map((asset) => asset.id)}
+      />
+      {(data.data?.derivedAssets ?? []).length > 0 && (
+        <VisualContinuityPanel
+          projectId={projectId}
+          kind="derived_asset"
+          targetIds={(data.data?.derivedAssets ?? []).map((derived) => derived.id)}
+        />
+      )}
+
       {isStreaming(extractStream) && (
         <div className="panel result-surface p-3">
           <StreamingItemList
@@ -779,7 +788,7 @@ function EpisodeAssetsPanel({
       {assets.length === 0 && !isStreaming(extractStream) ? (
         <p className="text-sm text-zinc-500">{t.empty}</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2 2xl:grid-cols-3">
           {assets.map((asset) => {
             const media = assetMedia(asset);
             const active =
@@ -790,31 +799,25 @@ function EpisodeAssetsPanel({
               <div
                 key={asset.id}
                 data-focus-id={asset.id}
-                className="panel result-surface result-structured flex items-stretch gap-3 p-3"
+                className="panel result-surface result-structured flex min-w-0 items-stretch gap-3 p-3"
               >
                 {media.kind !== "audio" && (
-                  <div
-                    className="asset-preview-rail w-[42%] shrink-0 self-start overflow-hidden"
-                    style={{ aspectRatio: parseAspectRatio(assetRatio) }}
-                  >
-                    <MediaPreview
-                      projectId={projectId}
-                      src={media.src}
-                      kind={media.kind}
-                      ratio={assetRatio}
-                      state={asset.generationState}
-                      alt={asset.name}
-                      className="h-auto w-full"
-                      onClick={
-                        media.src
-                          ? () => {
-                              const item = assetPreviewItem(asset, ratio);
-                              if (item) setPreview(item);
-                            }
-                          : undefined
-                      }
-                    />
-                  </div>
+                  <AdaptiveMediaRail
+                    projectId={projectId}
+                    src={media.src}
+                    kind={media.kind}
+                    ratio={assetRatio}
+                    state={asset.generationState}
+                    alt={asset.name}
+                    onClick={
+                      media.src
+                        ? () => {
+                            const item = assetPreviewItem(asset, ratio);
+                            if (item) setPreview(item);
+                          }
+                        : undefined
+                    }
+                  />
                 )}
                 <div className="min-w-0 flex-1 space-y-2">
                   <AssetCardProcessing
@@ -1290,6 +1293,13 @@ function EpisodeStoryboardTable({
         onGenerateImages={(batchSize) => runImages(selectedImageIds.slice(0, batchSize))}
         onGenerateAudio={(batchSize) => runAudio(selectedAudioIds.slice(0, batchSize))}
       />
+      {/* T-E06-F03-036: per-row reference coverage, gate state and stale reasons
+          for the shots currently on screen. */}
+      <VisualContinuityPanel
+        projectId={projectId}
+        kind="storyboard"
+        targetIds={rows.map((row) => row.id)}
+      />
       <div className="min-h-0 flex-1 overflow-hidden border border-edge bg-panel">
         <div className="h-full overflow-auto">
           <table className="compact-table w-full min-w-[1380px] table-fixed border-collapse text-left text-xs">
@@ -1348,6 +1358,7 @@ function EpisodeStoryboardTable({
                           src={row.imagePath}
                           kind="image"
                           ratio={ratio}
+                          viewport="square"
                           state={row.generationState}
                           className="w-16"
                           onClick={
@@ -1460,7 +1471,7 @@ function EpisodeStoryboardTable({
                     {hasStrip && (
                       <tr className="bg-zinc-950/40 text-zinc-300">
                         <td />
-                        <td colSpan={columnCount - 1} className="px-3 pb-3">
+                        <td colSpan={columnCount - 1} className="min-w-0 px-3 pb-3">
                           <div className="space-y-2">
                             {imageCandidates.length > 0 && (
                               <MediaCandidateStrip
@@ -1888,6 +1899,13 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           {operationMessage}
         </div>
       )}
+      {/* T-E06-F03-036: per-track required subjects, actual carriers (reference
+          or validated keyframe), reductions, gate state and stale reasons. */}
+      <VisualContinuityPanel
+        projectId={projectId}
+        kind="video_track"
+        targetIds={tracks.map((track) => track.id)}
+      />
       {data.isLoading && <LoadingPanel label={t.loading} />}
       {!data.isLoading && tracks.length === 0 && (
         <p className="text-sm text-zinc-500">{t.tracksAppearFromStoryboards}</p>

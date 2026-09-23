@@ -27,6 +27,7 @@ import {
   type CameraMovement,
   type MotionRegion,
   type ShotSize,
+  type StoryboardBlocking,
   StoryboardBlockingSchema,
   type VideoDesc,
   newId,
@@ -179,6 +180,7 @@ function samePreparedStoryboardSet(
     normalized: ReturnType<typeof normalizeStoryboardInput>;
     shouldReplaceRefs: boolean;
     refs: AssetRef[];
+    blocking: StoryboardBlocking;
   }[],
   replacesWholeSet: boolean,
 ): string[] | null {
@@ -207,6 +209,7 @@ function samePreparedStoryboardSet(
       row.trackId !== prepared.normalized.trackId ||
       row.visualPrompt !== prepared.normalized.visualPrompt ||
       !sameJson(row.videoDesc, prepared.normalized.videoDesc) ||
+      !sameJson(row.blocking, prepared.blocking) ||
       row.subtitle !== prepared.normalized.subtitle
     ) {
       return null;
@@ -237,7 +240,14 @@ export function writeEpisodeStoryboardRows(
   projectId: string,
   episode: { id: string; episode: number },
   rows: Record<string, unknown>[],
-  opts: { replace: boolean; expectedVersion?: number },
+  opts: {
+    replace: boolean;
+    expectedVersion?: number;
+    validateRows?: (
+      db: StoryboardRelationDb,
+      rows: readonly Record<string, unknown>[],
+    ) => string | null;
+  },
   taskCenter?: TaskCenter,
 ): WriteEpisodeStoryboardRowsResult | { error: string } {
   const timestamp = now();
@@ -247,6 +257,7 @@ export function writeEpisodeStoryboardRows(
     normalized: ReturnType<typeof normalizeStoryboardInput>;
     shouldReplaceRefs: boolean;
     refs: AssetRef[];
+    blocking: StoryboardBlocking;
   }[] = [];
 
   // Validate and normalize the entire replacement before its existing rows are
@@ -259,11 +270,13 @@ export function writeEpisodeStoryboardRows(
       ? resolveStoryboardAssetRefs(row, catalog)
       : { refs: [], unresolved: [] };
     const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
+    const blocking = StoryboardBlockingSchema.safeParse(row.blocking ?? {});
+    if (!blocking.success) return { error: "Invalid storyboard blocking" };
     const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
     if (invalid.length > 0) {
       return { error: `Invalid storyboard asset reference(s): ${invalid.join(", ")}` };
     }
-    preparedRows.push({ row, normalized, shouldReplaceRefs, refs });
+    preparedRows.push({ row, normalized, shouldReplaceRefs, refs, blocking: blocking.data });
   }
 
   return db.transaction((tx) => {
@@ -271,6 +284,11 @@ export function writeEpisodeStoryboardRows(
     // transaction type deliberately omits the root client's `$client` field.
     // The command owners below only use that shared query surface.
     const transactionalDb = tx as unknown as MarkArtLandDb;
+    const rowValidationError = opts.validateRows?.(
+      tx,
+      preparedRows.map((prepared) => prepared.row),
+    );
+    if (rowValidationError) return { error: rowValidationError };
     if (opts.replace) {
       const unchangedIds = samePreparedStoryboardSet(
         tx,
@@ -309,7 +327,7 @@ export function writeEpisodeStoryboardRows(
     }
 
     const storyboardIds: string[] = [];
-    for (const { row, normalized, shouldReplaceRefs, refs } of preparedRows) {
+    for (const { row, normalized, shouldReplaceRefs, refs, blocking } of preparedRows) {
       const { id } = upsertStoryboardRowBySlot(transactionalDb, {
         id: typeof row.id === "string" ? row.id : undefined,
         projectId,
@@ -321,6 +339,7 @@ export function writeEpisodeStoryboardRows(
         trackId: normalized.trackId,
         visualPrompt: normalized.visualPrompt,
         videoDesc: normalized.videoDesc,
+        blocking,
         relatedAssetIds: shouldReplaceRefs ? refs.map((r) => r.assetId) : undefined,
         subtitle: normalized.subtitle,
         timestamp,
