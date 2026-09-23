@@ -6,33 +6,31 @@ import "./creationHome.css";
  * Creation home shell (首页会话式生成与项目选择 D-001/D-010/D-011/D-012,
  * T-E06-F01-031) + left creation session rail wiring (D-005, T-E06-F05-035)
  * + central workspace wiring (D-001/D-002/D-003, T-E06-F02-032/033/034)
- * + timeline wiring (T-E06-F07-037).
+ * + timeline / asset picker / asset inspector wiring (T-E06-F07-037/038).
  *
  * 20260912 创作首页视觉重设计（修正版）: the session rail keeps its D-011
  * persistent geometry (248px/232px columns, 72px icon rail on tablet, drawer
- * below 768 — only visual polish). The composer renders inside the new glass
- * card frame.
+ * below 768 — only visual polish); the asset inspector is a 360px overlay
+ * slide-over at every tier, default collapsed, toggled from the top bar. The
+ * composer renders inside the new glass card frame with upload/reference
+ * quick actions.
  *
- * 资产库面板移除 (redesign pending): the right-side asset-library drawer
- * (CreationAssetInspector + AssetPicker), its top-bar toggle and the composer
- * quick actions that opened it were removed so the asset library can be
- * redesigned from scratch. The generation-reference capability behind it —
- * `creationHomeClient`, the assets APIs and the recipe input model — is
- * intentionally still wired, so a redesigned surface can reconnect to it.
- *
- * The shell owns exactly two things:
+ * The shell owns exactly three things:
  *   1. the four-tier responsive layout — geometry lives in creationHome.css,
  *      tier decisions in viewportModel.ts (no `window.innerWidth` branching
  *      anywhere else);
- *   2. session list + workspace data — react-query owns `GET
- *      /api/creation/threads`, `GET /api/projects` and the C-003 request
- *      digests; the validate/submit fetch implementations live in
- *      lib/client/creationHomeClient.ts and are orchestrated here, so
- *      CreationWorkspace / GenerationComposer / CreationTimeline stay
+ *   2. drawer mutual exclusion — history and assets never open together;
+ *   3. session list + workspace data — react-query owns `GET
+ *      /api/creation/threads`, `GET /api/projects`, the C-003 request
+ *      digests and the C-007 asset pages; the validate/submit/archive fetch
+ *      implementations live in lib/client/creationHomeClient.ts and are
+ *      orchestrated here, so CreationWorkspace / GenerationComposer /
+ *      CreationTimeline / AssetPicker / CreationAssetInspector stay
  *      props-driven (D-012).
  *
  * The central slot keeps accepting `children` (custom content wins over the
- * default workspace).
+ * default workspace); the asset inspector slot (`inspector`) falls back to
+ * the default CreationAssetInspector + AssetPicker composition when absent.
  */
 
 import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
@@ -48,8 +46,12 @@ import { type StreamState, getGenerationStreamClient } from "@/lib/client/creati
 import {
   type CreationRequestSummaryRow,
   type GenerationValidateResult,
+  type MediaArchivePreview,
+  commitMediaArchive,
   createCreationThread,
   fetchCreationTimelineRequests,
+  listCreationAssets,
+  previewMediaArchive,
   submitGeneration,
   validateGenerationDraft,
 } from "@/lib/client/creationHomeClient";
@@ -61,13 +63,16 @@ import { useI18n } from "@/lib/i18n/provider";
 import type {
   CreationScopeSelection,
   GenerationCapabilityConflict,
+  GenerationInputRole,
   GenerationRecipe,
 } from "@markartland/shared";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PanelLeft } from "lucide-react";
+import { AtSign, PanelLeft, PanelRight, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AssetPicker } from "./AssetPicker";
+import { CreationAssetInspector } from "./CreationAssetInspector";
 import { CreationScopeShelf } from "./CreationScopeShelf";
 import {
   CreationSessionPrimaryAction,
@@ -76,7 +81,17 @@ import {
 } from "./CreationSessionRail";
 import { CreationTimeline } from "./CreationTimeline";
 import { CreationWorkspace } from "./CreationWorkspace";
-import { appendPickerSelection, inferReferenceRole } from "./assetPickerModel";
+import {
+  type AssetPickerItem,
+  type AssetPickerTab,
+  type PickerProject,
+  appendPickerSelection,
+  inferReferenceRole,
+  mergeAssetPage,
+  pickerAssetsUrl,
+  pickerSelectionsFromRecipe,
+} from "./assetPickerModel";
+import { findAssetVersionById } from "./creationAssetInspectorModel";
 import type { ScopeShelfProject } from "./creationScopeShelfModel";
 import type { TimelineOutputView, TimelineRequestView } from "./creationTimelineModel";
 import {
@@ -98,6 +113,7 @@ import {
 import {
   type ViewportTier,
   hasRailToggle,
+  resolveInspectorMode,
   resolveRailMode,
   useViewportTier,
 } from "./viewportModel";
@@ -117,12 +133,15 @@ const THREADS_QUERY_KEY = "creationThreads";
 
 export function CreationHomeShell({
   children,
+  inspector,
   initialTier,
   initialActiveThreadId,
   onThreadSelect,
 }: {
   /** Central workspace slot (CreationWorkspace owner, T-E06-F02-032). */
   children?: ReactNode;
+  /** Right asset inspector slot (CreationAssetInspector owner, T-E06-F07-037). */
+  inspector?: ReactNode;
   /** Tier rendered before the viewport is measured (SSR / static tests). */
   initialTier?: ViewportTier;
   /**
@@ -145,7 +164,7 @@ export function CreationHomeShell({
   const tier = useViewportTier(initialTier);
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [drawers, setDrawers] = useState<DrawerState>({ historyOpen: false });
+  const [drawers, setDrawers] = useState<DrawerState>({ historyOpen: false, assetsOpen: false });
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(
     initialActiveThreadId !== undefined ? initialActiveThreadId : null,
@@ -160,10 +179,14 @@ export function CreationHomeShell({
   const [submitPending, setSubmitPending] = useState(false);
   const [submitError, setSubmitError] = useState<"failed" | "idempotency" | null>(null);
 
-  // --- Asset library panel state removed (redesign pending) -----------------
-  // The picker/inspector/archive state that used to live here fed the removed
-  // right-side asset drawer. Only the upload transport below is kept, because
-  // it is the composer's own contract.
+  // --- Asset picker / inspector state (T-E06-F06-036 / T-E06-F08-038) -------
+  const [pickerTab, setPickerTab] = useState<AssetPickerTab>("private");
+  const [pickerProjectId, setPickerProjectId] = useState<string | null>(null);
+  const [inspectorVersionId, setInspectorVersionId] = useState<string | null>(null);
+  const [archiveProjectId, setArchiveProjectId] = useState<string | null>(null);
+  const [archivePreview, setArchivePreview] = useState<MediaArchivePreview | null>(null);
+  const [archivePending, setArchivePending] = useState(false);
+  const [archiveError, setArchiveError] = useState(false);
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const [generationStreamState, setGenerationStreamState] = useState<StreamState>("disconnected");
 
@@ -253,8 +276,102 @@ export function CreationHomeShell({
     [projectsQuery.data, t],
   );
 
-  // The scope-aware upload transport that fed the removed picker is gone with
-  // it. `/api/creation/assets/upload` still exists server-side.
+  // T-E04-F03-017: upload transport state managed in the shell, injected into
+  // AssetPicker. When no upload is in progress the file input is enabled.
+  const [uploadPending, setUploadPending] = useState(false);
+
+  /**
+   * Sends the selected files to the scope-aware upload API route (D-011).
+   * The route validates count/MIME/size server-side and returns version
+   * metadata. A future integration will persist to Data Root storage.
+   */
+  const handleUpload = useCallback(
+    async (fileList: FileList | null) => {
+      if (!fileList || fileList.length === 0) return;
+      setUploadPending(true);
+      try {
+        const formData = new FormData();
+        for (let i = 0; i < fileList.length; i++) {
+          formData.append("files", fileList[i] as File);
+        }
+        formData.set("scopeKind", draftScope.kind);
+        if (draftScope.kind === "project") formData.set("projectId", draftScope.projectId);
+        const res = await fetch("/api/creation/assets/upload", {
+          method: "POST",
+          body: formData,
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          setOperationMessage(body.error ?? `upload_failed_${res.status}`);
+          return;
+        }
+        const data = (await res.json()) as { versions: unknown[] };
+        const successful = data.versions.filter((v) => !(v as { error?: string }).error).length;
+        // Uploaded media is immediately visible in its authoritative membership
+        // tab; no local shadow list is created.
+        await queryClient.invalidateQueries({ queryKey: ["creationAssets"] });
+        setOperationMessage(`Uploaded ${successful} file(s)`);
+      } catch {
+        setOperationMessage("upload_network_error");
+      } finally {
+        setUploadPending(false);
+      }
+    },
+    [draftScope, queryClient],
+  );
+
+  // T036: the picker/inspector only need id+name; authorization happens
+  // server-side on every assets fetch (D-004 统一 404).
+  const pickerProjects = useMemo<PickerProject[]>(
+    () => scopeProjects.map((project) => ({ id: project.id, name: project.name })),
+    [scopeProjects],
+  );
+
+  // --- C-007 asset pages for the picker (T-E06-F06-036) ---------------------
+  // "upload" never fetches (transport is injected, no upload API here);
+  // "session"/"project" fetch only once their required scope param exists.
+  const assetTab = pickerTab === "upload" ? null : pickerTab;
+  const pickerUrl = pickerAssetsUrl(pickerTab, {
+    threadId: activeThreadId,
+    projectId: pickerProjectId,
+  });
+  const canFetchAssets = !!me.data?.user && assetTab !== null && pickerUrl !== null;
+  const assetsQuery = useInfiniteQuery({
+    queryKey: ["creationAssets", pickerTab, pickerProjectId, activeThreadId],
+    queryFn: ({ pageParam }) => {
+      if (!assetTab) throw new Error("assetTab should not be null when enabled");
+      return listCreationAssets({
+        tab: assetTab,
+        threadId: activeThreadId,
+        projectId: pickerProjectId,
+        cursor: pageParam || null,
+      });
+    },
+    initialPageParam: "",
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: canFetchAssets,
+  });
+
+  const pickerItems = useMemo<AssetPickerItem[]>(
+    () =>
+      (assetsQuery.data?.pages ?? []).reduce<AssetPickerItem[]>(
+        (merged, page) => mergeAssetPage(merged, page.items),
+        [],
+      ),
+    [assetsQuery.data],
+  );
+
+  // The inspector inspects whichever version the picker or the timeline
+  // selected; it resolves through the loaded asset pages.
+  const inspectorVersion = useMemo(
+    () => findAssetVersionById(pickerItems, inspectorVersionId),
+    [pickerItems, inspectorVersionId],
+  );
+
+  const pickerSelectedKeys = useMemo(
+    () => pickerSelectionsFromRecipe(draftRecipe.inputs),
+    [draftRecipe],
+  );
 
   // --- C-003 request digests for the timeline (T-E06-F07-037) ---------------
   // Each row already carries its own `outputs` (joined server-side, 2026-09-13
@@ -341,18 +458,6 @@ export function CreationHomeShell({
     () => queryClient.invalidateQueries({ queryKey: [THREADS_QUERY_KEY] }),
     [queryClient],
   );
-
-  // The async auto-title (creationThreadTitle.ts) lands server-side a moment
-  // AFTER the submit's invalidateThreads — refetch once when the generation it
-  // belongs to finishes, so the rail picks the new title up without a reload.
-  const timelineHasActiveRequest = hasActiveTimelineRequest(timelineRows);
-  const hadActiveRequestRef = useRef(false);
-  useEffect(() => {
-    if (hadActiveRequestRef.current && !timelineHasActiveRequest) {
-      void invalidateThreads().catch(() => {});
-    }
-    hadActiveRequestRef.current = timelineHasActiveRequest;
-  }, [timelineHasActiveRequest, invalidateThreads]);
 
   /**
    * 20260912 浏览器实测修复: THE one switch-to-session path — the rail's
@@ -542,12 +647,16 @@ export function CreationHomeShell({
 
   const validateConflicts = validateResult && !validateResult.valid ? validateResult.conflicts : [];
 
-  // --- Timeline → composer reference wiring (T037) --------------------------
-  // The picker-side `handleAddToReferences` was removed with the asset drawer.
-  // This path stays: a timeline output can still become a draft reference. The
-  // picker model dedupes (same version + same role) and renumbers; the recipe's
-  // frozenHash stays a client placeholder that the submit API overwrites from
-  // the version row (D-024 服务端裁决).
+  // --- Picker/timeline → composer reference wiring (T036/T037) ---------------
+  // The picker model dedupes (same version + same role) and renumbers; the
+  // recipe's frozenHash stays a client placeholder that the submit API
+  // overwrites from the version row (D-024 服务端裁决).
+  const handleAddToReferences = useCallback((asset: AssetPickerItem, role: GenerationInputRole) => {
+    setDraftRecipe((current) =>
+      withRecipeInputs(current, appendPickerSelection(current.inputs, asset, role)),
+    );
+  }, []);
+
   const handleUseOutputAsReference = useCallback(
     (output: TimelineOutputView, request: TimelineRequestView) => {
       const versionId = output.mediaVersionId;
@@ -567,8 +676,20 @@ export function CreationHomeShell({
     [],
   );
 
-  // Archive-to-project from a candidate card removed with the asset drawer —
-  // see the panel-removal note at the top of this file.
+  // T037: "archive to project" from a candidate card lands the version in the
+  // inspector — the session tab lists the thread's outputs as versions.
+  const handleArchiveCandidate = useCallback((output: TimelineOutputView) => {
+    const versionId = output.mediaVersionId;
+    if (!versionId) return;
+    setInspectorVersionId(versionId);
+    setPickerTab("session");
+    // A new inspection target restarts the archive flow from scratch.
+    setArchiveProjectId(null);
+    setArchivePreview(null);
+    setArchiveError(false);
+    // 20260912: the inspector is an overlay drawer at every tier now.
+    openDrawer("assets", true);
+  }, []);
 
   // T-E04-F05-019: variant/extend/regenerate derive actions from a candidate
   // card — each creates a new generation request linked to the source via
@@ -623,20 +744,74 @@ export function CreationHomeShell({
     [handleDeriveAction],
   );
 
-  // C-008 archive preview/commit removed with the asset drawer. The client
-  // helpers (`previewMediaArchive` / `commitMediaArchive`) stay exported for
-  // the redesigned surface.
+  // --- C-008 archive preview/commit (T-E06-F08-038) --------------------------
+  const handleArchivePreview = useCallback(async (versionId: string, projectId: string) => {
+    setArchivePending(true);
+    setArchiveError(false);
+    setArchivePreview(null);
+    try {
+      setArchivePreview(await previewMediaArchive(versionId, projectId));
+    } catch {
+      setArchiveError(true);
+    } finally {
+      setArchivePending(false);
+    }
+  }, []);
+
+  const handleArchiveConfirm = useCallback(
+    async (versionId: string, projectId: string) => {
+      setArchivePending(true);
+      setArchiveError(false);
+      try {
+        await commitMediaArchive(versionId, projectId);
+        setArchivePreview(null);
+        // The version's memberships changed — refresh the loaded asset pages.
+        queryClient.invalidateQueries({ queryKey: ["creationAssets"] });
+      } catch {
+        setArchiveError(true);
+      } finally {
+        setArchivePending(false);
+      }
+    },
+    [queryClient],
+  );
 
   // D-012: the central slot keeps accepting `children` (custom content wins
-  // over the default workspace wiring below). The composer quick actions that
-  // opened the asset drawer were removed with it; the composer keeps its own
-  // props contract.
+  // over the default workspace wiring below). The composer is framed with the
+  // card's square quick actions (upload / reference, 20260912) — they open the
+  // asset drawer on the matching tab; the composer keeps its props contract.
+  const openAssetsDrawer = useCallback((tab: AssetPickerTab) => {
+    setPickerTab(tab);
+    setArchivePreview(null);
+    openDrawer("assets", true);
+  }, []);
+
   const centralContent = children ?? (
     <CreationWorkspace
       restorePhase="ready"
       activeThreadId={activeThreadId}
       composer={
         <div className="creation-composer-frame">
+          <div className="creation-composer-actions">
+            <button
+              type="button"
+              className="creation-composer-action"
+              aria-label={t.creationHomeUploadAsset}
+              title={t.creationHomeUploadAsset}
+              onClick={() => openAssetsDrawer("upload")}
+            >
+              <Upload size={17} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="creation-composer-action"
+              aria-label={t.creationHomeAddReference}
+              title={t.creationHomeAddReference}
+              onClick={() => openAssetsDrawer("private")}
+            >
+              <AtSign size={17} aria-hidden="true" />
+            </button>
+          </div>
           <GenerationComposer
             recipe={draftRecipe}
             onRecipeChange={setDraftRecipe}
@@ -672,6 +847,7 @@ export function CreationHomeShell({
           loadMorePending={timelineQuery.isFetchingNextPage}
           onLoadMore={() => void timelineQuery.fetchNextPage().catch(() => {})}
           onUseAsReference={handleUseOutputAsReference}
+          onArchive={handleArchiveCandidate}
           onVariant={handleVariant}
           onExtend={handleExtend}
           onRegenerate={handleRegenerate}
@@ -680,35 +856,93 @@ export function CreationHomeShell({
     />
   );
 
+  // T-E06-F08-038: when the page does not inject an inspector, the shell
+  // composes the default inspector with the asset picker (D-012 tree).
+  const inspectorContent = inspector ?? (
+    <CreationAssetInspector
+      version={inspectorVersion}
+      availableProjects={pickerProjects}
+      selectedProjectId={archiveProjectId}
+      onProjectChange={setArchiveProjectId}
+      preview={archivePreview}
+      previewPending={archivePending}
+      commitPending={archivePending}
+      archiveError={archiveError}
+      onArchivePreview={handleArchivePreview}
+      onArchiveConfirm={handleArchiveConfirm}
+      picker={
+        <AssetPicker
+          tab={pickerTab}
+          onTabChange={(tab) => {
+            setPickerTab(tab);
+            setArchivePreview(null);
+          }}
+          items={pickerItems}
+          loading={assetsQuery.isPending}
+          hasMore={assetsQuery.hasNextPage ?? false}
+          loadMorePending={assetsQuery.isFetchingNextPage}
+          onLoadMore={() => void assetsQuery.fetchNextPage().catch(() => {})}
+          threadId={activeThreadId}
+          availableProjects={pickerProjects}
+          selectedProjectId={pickerProjectId}
+          onProjectChange={(projectId) => {
+            setPickerProjectId(projectId);
+            setArchivePreview(null);
+          }}
+          selectedKeys={pickerSelectedKeys}
+          onAddToReferences={handleAddToReferences}
+          onUpload={handleUpload}
+          uploadPending={uploadPending}
+        />
+      }
+    />
+  );
+
   // 20260912 修正: the session rail keeps the D-011 persistent geometry
-  // (drawer below 768).
+  // (drawer below 768); the asset inspector is an overlay slide-over at
+  // every tier, so its visibility is purely drawer-driven.
   const railMode = resolveRailMode(tier);
   const railVisible = railMode === "persistent" || drawers.historyOpen;
-  const scrimVisible = (tier === "tablet" || tier === "mobile") && drawers.historyOpen;
+  const inspectorVisible = drawers.assetsOpen;
+  const scrimVisible =
+    (tier === "tablet" || tier === "mobile") && (drawers.historyOpen || drawers.assetsOpen);
 
   // D-014 (UI-06): in scrim (drawer) mode the open panel receives focus, the
   // background becomes inert (Tab is thereby circled by the browser), and
   // closing restores focus to the trigger. Desktop persistent panels never
-  // take focus or block the main area. Only the history drawer remains now.
+  // take focus or block the main area.
   const railDrawerRef = useRef<HTMLElement | null>(null);
+  const inspectorRef = useRef<HTMLElement | null>(null);
   const lastDrawerTriggerRef = useRef<HTMLElement | null>(null);
   const prevScrimVisibleRef = useRef(false);
   useEffect(() => {
     if (scrimVisible && !prevScrimVisibleRef.current) {
       lastDrawerTriggerRef.current = document.activeElement as HTMLElement | null;
-      if (railMode === "drawer") railDrawerRef.current?.focus();
+      const target =
+        drawers.historyOpen && railMode === "drawer" ? railDrawerRef.current : inspectorRef.current;
+      target?.focus();
     }
     if (!scrimVisible && prevScrimVisibleRef.current) {
       lastDrawerTriggerRef.current?.focus();
       lastDrawerTriggerRef.current = null;
     }
     prevScrimVisibleRef.current = scrimVisible;
-  }, [scrimVisible, railMode]);
+  }, [scrimVisible, drawers.historyOpen, railMode]);
 
   /** D-011 drawer mutual exclusion lives in the model; the shell owns state. */
   function openDrawer(drawer: DrawerId, open: boolean) {
     setDrawers((current) => resolveExclusiveDrawer(current, drawer, open));
   }
+
+  function toggleInspector() {
+    // The inspector is overlay-only now — the top-bar toggle just opens or
+    // closes the slide-over drawer.
+    openDrawer("assets", !drawers.assetsOpen);
+  }
+
+  const inspectorToggleLabel = drawers.assetsOpen
+    ? t.creationHomeCloseAssets
+    : t.creationHomeOpenAssets;
 
   if (me.isError) {
     return (
@@ -732,9 +966,10 @@ export function CreationHomeShell({
       className="creation-shell"
       data-tier={tier}
       data-rail-drawer={drawers.historyOpen ? "true" : "false"}
+      data-inspector-open={drawers.assetsOpen ? "true" : "false"}
       onKeyDown={(event) => {
         // D-010: Escape closes whichever drawer is open (keyboard journey).
-        if (event.key === "Escape") setDrawers({ historyOpen: false });
+        if (event.key === "Escape") setDrawers({ historyOpen: false, assetsOpen: false });
       }}
     >
       <header className="creation-topbar" inert={scrimVisible || undefined}>
@@ -752,6 +987,17 @@ export function CreationHomeShell({
           </button>
         )}
         <span className="creation-topbar-title">{t.appName}</span>
+        <div className="ml-auto flex items-center gap-3">
+          <button
+            type="button"
+            className="creation-icon-btn"
+            aria-label={inspectorToggleLabel}
+            aria-expanded={drawers.assetsOpen}
+            onClick={toggleInspector}
+          >
+            <PanelRight size={18} aria-hidden="true" />
+          </button>
+        </div>
       </header>
 
       {/* Grid row 2, column 1: the persistent session rail must precede the
@@ -815,13 +1061,24 @@ export function CreationHomeShell({
         <div className="creation-center-inner">{centralContent}</div>
       </main>
 
+      <aside
+        ref={inspectorRef}
+        tabIndex={-1}
+        className="creation-inspector"
+        aria-label={t.creationHomeAssetInspector}
+        aria-hidden={!inspectorVisible}
+        inert={!inspectorVisible}
+      >
+        {inspectorContent}
+      </aside>
+
       {scrimVisible && (
         <>
           {/* biome-ignore lint/a11y/useKeyWithClickEvents: aria-hidden backdrop; keyboard users close drawers with Escape or the icon rail toggles */}
           <div
             className="creation-scrim"
             aria-hidden="true"
-            onClick={() => setDrawers({ historyOpen: false })}
+            onClick={() => setDrawers({ historyOpen: false, assetsOpen: false })}
           />
         </>
       )}

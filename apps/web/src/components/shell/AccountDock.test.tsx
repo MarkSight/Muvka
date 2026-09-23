@@ -219,7 +219,7 @@ describe("AccountDock", () => {
       fireEvent.click(trigger);
 
       // Menu should now be visible with menu items
-      expect(screen.getByRole("menu")).toBeInTheDocument();
+      expect(screen.getByRole("group", { name: "Account menu" })).toBeInTheDocument();
       expect(screen.getByText("Settings")).toBeInTheDocument();
     });
 
@@ -229,7 +229,7 @@ describe("AccountDock", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /account/i }));
 
-      expect(screen.queryByRole("menuitem", { name: /theme/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /theme/i })).not.toBeInTheDocument();
       expect(screen.queryByRole("combobox", { name: /language/i })).not.toBeInTheDocument();
     });
 
@@ -239,10 +239,10 @@ describe("AccountDock", () => {
 
       const trigger = screen.getByRole("button", { name: /account/i });
       fireEvent.click(trigger);
-      expect(screen.getByRole("menu")).toBeInTheDocument();
+      expect(screen.getByRole("group", { name: "Account menu" })).toBeInTheDocument();
 
       fireEvent.click(trigger);
-      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+      expect(screen.queryByRole("group", { name: "Account menu" })).not.toBeInTheDocument();
     });
   });
 
@@ -253,10 +253,10 @@ describe("AccountDock", () => {
 
       const trigger = screen.getByRole("button", { name: /account/i });
       fireEvent.click(trigger);
-      expect(screen.getByRole("menu")).toBeInTheDocument();
+      expect(screen.getByRole("group", { name: "Account menu" })).toBeInTheDocument();
 
       fireEvent.keyDown(document, { key: "Escape" });
-      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+      expect(screen.queryByRole("group", { name: "Account menu" })).not.toBeInTheDocument();
       expect(document.activeElement).toBe(trigger);
     });
   });
@@ -268,11 +268,11 @@ describe("AccountDock", () => {
 
       const trigger = screen.getByRole("button", { name: /account/i });
       fireEvent.click(trigger);
-      expect(screen.getByRole("menu")).toBeInTheDocument();
+      expect(screen.getByRole("group", { name: "Account menu" })).toBeInTheDocument();
 
       // Fire mousedown on the document body (outside the menu)
       fireEvent.mouseDown(document.body);
-      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+      expect(screen.queryByRole("group", { name: "Account menu" })).not.toBeInTheDocument();
     });
 
     it("does NOT close menu on mousedown inside the menu", () => {
@@ -281,11 +281,11 @@ describe("AccountDock", () => {
 
       const trigger = screen.getByRole("button", { name: /account/i });
       fireEvent.click(trigger);
-      const menu = screen.getByRole("menu");
+      const menu = screen.getByRole("group", { name: "Account menu" });
 
       // Fire mousedown on the menu itself
       fireEvent.mouseDown(menu);
-      expect(screen.getByRole("menu")).toBeInTheDocument();
+      expect(screen.getByRole("group", { name: "Account menu" })).toBeInTheDocument();
     });
   });
 
@@ -299,7 +299,7 @@ describe("AccountDock", () => {
       fireEvent.click(screen.getByRole("button", { name: /account/i }));
 
       // Click logout
-      const logoutButton = screen.getByRole("menuitem", { name: /log out/i });
+      const logoutButton = screen.getByRole("button", { name: /log out/i });
       fireEvent.click(logoutButton);
 
       // Wait for async logout to settle
@@ -320,7 +320,7 @@ describe("AccountDock", () => {
       fireEvent.click(screen.getByRole("button", { name: /account/i }));
       expect(screen.queryByTestId("settings-modal")).not.toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole("menuitem", { name: /settings/i }));
+      fireEvent.click(screen.getByRole("button", { name: /settings/i }));
       expect(screen.getByTestId("settings-modal")).toBeInTheDocument();
     });
   });

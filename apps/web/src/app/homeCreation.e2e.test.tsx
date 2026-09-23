@@ -13,7 +13,7 @@ import { type Page, expect, test } from "@playwright/test";
  * 匿名重定向与已登录用户视图。
  */
 
-const SCREENSHOT_DIR = join(process.cwd(), "src/app/__screenshots__/homeCreation");
+const SCREENSHOT_DIR = join(process.cwd(), "test-results/homeCreation/screenshots");
 const AXE_SOURCE = readFileSync(join(process.cwd(), "node_modules/axe-core/axe.min.js"), "utf8");
 mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
@@ -47,9 +47,16 @@ async function assertNoSeriousAxeViolations(page: Page): Promise<void> {
     });
   });
   expect(
-    results.violations.filter(
-      (violation) => violation.impact === "critical" || violation.impact === "serious",
-    ),
+    results.violations
+      .filter((violation) => violation.impact === "critical" || violation.impact === "serious")
+      .map(({ id, impact, nodes }) => ({
+        id,
+        impact,
+        nodes: nodes.map((node) => {
+          const detail = node as { target?: string[]; html?: string };
+          return { target: detail.target, html: detail.html?.slice(0, 160) };
+        }),
+      })),
   ).toEqual([]);
 }
 
@@ -64,10 +71,15 @@ test("regression: 会话点击、刷新恢复与新建空草稿不产生孤儿 t
   await login(page);
   const threadTitles = ["Mountain lake trailer", "Lantern city concept"] as const;
   for (const title of threadTitles) {
-    const response = await page.request.post("/api/creation/threads", {
-      data: { scope: { kind: "private" }, title },
-    });
-    expect(response.ok()).toBe(true);
+    const response = await page.evaluate(async (threadTitle) => {
+      const result = await fetch("/api/creation/threads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: { kind: "private" }, title: threadTitle }),
+      });
+      return { status: result.status, body: await result.text() };
+    }, title);
+    expect(response.status, response.body).toBe(200);
   }
   await page.reload();
   const sessions = page.locator(".creation-session-item");
@@ -105,10 +117,42 @@ test("D-001/D-002/D-003/D-004/D-014: 四档响应式、composer 位置、桌面�
   // laptop: >=1024, 232px rail + 中栏, 右检查器 overlay
   // desktop: >=1440, 248px rail + 中栏
   const viewports = [
-    { name: "mobile", width: 375, height: 667, tier: "mobile", expectedRailWidth: null },
-    { name: "tablet", width: 768, height: 900, tier: "tablet", expectedRailWidth: 232 },
-    { name: "laptop", width: 1024, height: 900, tier: "laptop", expectedRailWidth: 232 },
-    { name: "desktop", width: 1440, height: 900, tier: "desktop", expectedRailWidth: 248 },
+    {
+      name: "mobile",
+      width: 375,
+      height: 667,
+      tier: "mobile",
+      expectedRailWidth: null,
+      composer: [16, 271, 343, 214],
+      tolerance: 4,
+    },
+    {
+      name: "tablet",
+      width: 768,
+      height: 900,
+      tier: "tablet",
+      expectedRailWidth: 232,
+      composer: [248, 299, 528, 196],
+      tolerance: 2,
+    },
+    {
+      name: "laptop",
+      width: 1024,
+      height: 900,
+      tier: "laptop",
+      expectedRailWidth: 232,
+      composer: [248, 316, 760, 196],
+      tolerance: 2,
+    },
+    {
+      name: "desktop",
+      width: 1440,
+      height: 900,
+      tier: "desktop",
+      expectedRailWidth: 248,
+      composer: [420, 320, 848, 196],
+      tolerance: 2,
+    },
   ] as const;
 
   // D-001 golden 记录：各视口 composer 卡外框
@@ -197,6 +241,15 @@ test("D-001/D-002/D-003/D-004/D-014: 四档响应式、composer 位置、桌面�
       width: box!.width,
       height: box!.height,
     });
+    for (const [index, actual] of [box!.x, box!.y, box!.width, box!.height].entries()) {
+      expect(
+        Math.abs(actual - (vp.composer[index] ?? Number.NaN)),
+        `${vp.name} composer edge ${index}`,
+      ).toBeLessThanOrEqual(vp.tolerance);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      vp.width,
+    );
 
     // D-014: 各视口 axe serious/critical = 0
     await assertNoSeriousAxeViolations(page);
@@ -205,7 +258,7 @@ test("D-001/D-002/D-003/D-004/D-014: 四档响应式、composer 位置、桌面�
     await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}.png` });
   }
 
-  // D-001：保存 golden 坐标到日志（可按需升级为快照断言）
+  // D-001：输出当次坐标，固定 golden 容差已在各视口断言。
   // eslint-disable-next-line no-console
   console.log("D-001 composer bounding boxes:", JSON.stringify(composerBoxGolden, null, 2));
 
@@ -247,7 +300,7 @@ test("D-014: 三语言 document lang、浅深主题、项目作用域与长提�
   await page.locator("select").selectOption("zh");
   await page.evaluate(() => window.localStorage.setItem("mal_theme", "light"));
   await page.goto("/projects");
-  await page.getByRole("button", { name: "新建项目" }).click();
+  await page.getByRole("main").getByRole("button", { name: "新建项目" }).click();
   await page.getByRole("textbox", { name: "项目名称" }).fill("T043 浏览器验收");
   await page.getByRole("textbox", { name: "项目介绍" }).fill("隔离 Data Root 验收项目");
   await page.getByRole("button", { name: "创建", exact: true }).click();
@@ -316,4 +369,73 @@ test("身份状态: 匿名访问重定向至 /login, 已登录用户展示 creat
   await expect(page.locator(".creation-empty-composer-card")).toBeVisible();
   // 生成提示词输入框可见
   await expect(page.getByRole("textbox", { name: "Prompt" })).toBeVisible();
+});
+
+test("素材入口: 打开选择器并上传私有图片", async ({ page }) => {
+  await login(page);
+  await page.getByRole("button", { name: "Add reference" }).click();
+  await expect(page.getByRole("region", { name: "Asset picker" })).toBeVisible();
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  await page.getByRole("textbox", { name: "Prompt" }).waitFor();
+  await page.getByLabel("Choose files to upload").setInputFiles({
+    name: "one-pixel.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await expect(page.getByText("Uploaded 1 file(s)")).toBeVisible();
+});
+
+test("身份矩阵: 管理员预览、失效会话与普通用户", async ({ page }) => {
+  await login(page);
+  await page.locator(".creation-rail").getByRole("button", { name: "Account" }).click();
+  const reloaded = page.waitForEvent("load");
+  await page.getByRole("button", { name: "Preview as user" }).click();
+  await reloaded;
+  await page.waitForLoadState("networkidle");
+  const previewIdentity = await page.evaluate(async () => {
+    const response = await fetch("/api/auth/me");
+    return (await response.json()) as { user: { preview?: boolean } | null };
+  });
+  expect(previewIdentity.user?.preview).toBe(true);
+  await expect(page.locator(".creation-shell")).toBeVisible();
+  await expect(page.locator(".creation-rail").getByText("PREVIEW")).toBeVisible();
+  await assertNoSeriousAxeViolations(page);
+  await page.screenshot({ path: `${SCREENSHOT_DIR}/admin-preview.png` });
+
+  await page.context().addCookies([
+    {
+      name: "mal_uid",
+      value: "invalid-session-token",
+      domain: "127.0.0.1",
+      path: "/",
+      httpOnly: true,
+      secure: true,
+      sameSite: "Lax",
+    },
+  ]);
+  const expiredIdentity = await page.evaluate(async () => {
+    const response = await fetch("/api/auth/me");
+    return (await response.json()) as { user: unknown | null };
+  });
+  expect(expiredIdentity.user).toBeNull();
+  await page.goto("/login");
+  await page.screenshot({ path: `${SCREENSHOT_DIR}/expired-session.png` });
+
+  const registration = await page.evaluate(async () => {
+    const response = await fetch("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Browser User", password: "BrowserUser123" }),
+    });
+    return { status: response.status, body: await response.text() };
+  });
+  expect(registration.status, registration.body).toBe(201);
+  await page.goto("/");
+  await expect(page.locator(".creation-shell")).toBeVisible();
+  await expect(page.locator(".creation-rail").getByText("Browser User")).toBeVisible();
+  await assertNoSeriousAxeViolations(page);
+  await page.screenshot({ path: `${SCREENSHOT_DIR}/regular-user.png` });
 });

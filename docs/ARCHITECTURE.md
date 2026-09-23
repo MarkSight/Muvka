@@ -57,6 +57,20 @@ packages/
 
 缓存正确性必须独立于缓存命中。缓存键必须区分 provider、模型、提示协议、核心提示词、基础工具目录、Skill 版本、风格配方和响应 schema。
 
+### Agent 归档、决策与上下文召回 owner
+
+| 职责 | 唯一 owner | 消费方向 |
+| --- | --- | --- |
+| 会话归档的受控检索与读取 | `apps/web/src/lib/server/agentArchive.ts` | `agent.ts` 的 archive 工具、agent-memory API 和召回上下文读取已授权片段 |
+| 临时决策候选与人工确认 | `apps/web/src/lib/server/dataObjects/decisionCommands.ts`；候选提取由 `agentDecisionExtraction.ts` 负责 | 成功持久化的 turn 产生候选；用户确认后经既有 narrative command 写入 `creativeMemory`，模型不能代替确认 |
+| 消息 Pin | `apps/web/src/lib/server/dataObjects/contextPinCommands.ts` | agent-memory API 与 Agent 界面按 project/session/episode 作用域读写 |
+| 确定性召回 | `apps/web/src/lib/server/agentRecallContext.ts` | `promptInjectionPolicy.ts:buildProjectAgentTurnContext` 组装确认决策、有效 Pin、可用归档片段，按固定顺序和 token 预算注入 turn |
+| 成功边界与会话状态 | `apps/web/src/app/api/projects/[projectId]/agent/stream/route.ts`、`apps/web/src/lib/server/agent.ts` | stream 在成功 turn 持久化后接线候选；失败、取消和未完成 turn 不产生候选 |
+| 用户操作 | `apps/web/src/app/api/projects/[projectId]/agent-memory/route.ts`、`apps/web/src/components/agent/AgentConversation.tsx`、`apps/web/src/app/p/[projectId]/agent/page.tsx` | API 消费上述 command/query；界面提供搜索、决策确认和 Pin 入口，不直接写表 |
+| 项目删除 | `apps/web/src/lib/server/projectDeletion.ts` | 同一项目删除事务清理候选、Pin、已确认记忆与会话，成功后清理关联归档文件 |
+
+`creativeMemory` 中的 LIKE 创作偏好仍由 narrative command 管理；归档原文仍由会话 chunk 与 `agentArchive.ts` 管理。两者具有不同的来源和生命周期，不互相充当写入 owner。数据库表、迁移和写入登记见 `packages/db/src/schema.ts`、`packages/db/src/migrate.ts` 与 `apps/web/src/lib/server/dataObjects/ownership.ts`。
+
 ### 统一 LLM 执行契约
 
 Agent、subagent 和所有文本 worker 必须共享统一执行层。每次调用明确声明：

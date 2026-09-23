@@ -16,7 +16,7 @@ export function AccountDock({ projectId }: { projectId?: string }) {
   const { data: userData, isLoading, isError } = useCurrentUser();
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLFieldSetElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const user = userData?.user ?? null;
@@ -82,7 +82,6 @@ export function AccountDock({ projectId }: { projectId?: string }) {
           type="button"
           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800/60 hover:text-white"
           onClick={() => setMenuOpen(!menuOpen)}
-          aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-label={t.account}
         >
@@ -100,16 +99,12 @@ export function AccountDock({ projectId }: { projectId?: string }) {
 
         {/* Dropdown menu */}
         {menuOpen && (
-          <div
-            ref={menuRef}
-            className="popover absolute bottom-full left-0 mb-1 w-56"
-            role="menu"
-            aria-label={t.accountMenu}
-          >
+          <fieldset ref={menuRef} className="popover absolute bottom-full left-0 mb-1 w-56">
+            <legend className="sr-only">{t.accountMenu}</legend>
             {/* User info header */}
             <div className="border-b border-edge px-3 py-2">
               <p className="text-sm font-medium text-white">{user.name}</p>
-              <p className="text-xs text-zinc-500">
+              <p className="text-xs text-zinc-400">
                 {user.role === "admin" ? t.admin : t.member}
                 {user.preview ? ` (${t.previewMode})` : ""}
               </p>
@@ -120,7 +115,6 @@ export function AccountDock({ projectId }: { projectId?: string }) {
             <button
               type="button"
               className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800/60 hover:text-white"
-              role="menuitem"
               onClick={() => {
                 setSettingsOpen(true);
                 setMenuOpen(false);
@@ -133,13 +127,12 @@ export function AccountDock({ projectId }: { projectId?: string }) {
             <button
               type="button"
               className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-red-400 hover:bg-red-950/40 hover:text-red-300"
-              role="menuitem"
               onClick={handleLogout}
             >
               <LogOut size={15} aria-hidden="true" />
               {t.logout ?? "Log out"}
             </button>
-          </div>
+          </fieldset>
         )}
       </div>
 

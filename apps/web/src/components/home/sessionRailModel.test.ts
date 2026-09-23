@@ -121,18 +121,28 @@ describe("sessionThreadsUrl (C-002 光标拼接)", () => {
 });
 
 describe("resolveExclusiveDrawer (抽屉互斥)", () => {
-  // 资产库面板移除后只剩 history 一个抽屉。
-  const closed = { historyOpen: false };
+  const closed = { historyOpen: false, assetsOpen: false };
 
-  it("opens the history drawer", () => {
-    expect(resolveExclusiveDrawer(closed, "history", true)).toEqual({ historyOpen: true });
+  it("opens one drawer and closes the other", () => {
+    expect(resolveExclusiveDrawer(closed, "history", true)).toEqual({
+      historyOpen: true,
+      assetsOpen: false,
+    });
+    expect(
+      resolveExclusiveDrawer({ historyOpen: true, assetsOpen: false }, "assets", true),
+    ).toEqual({ historyOpen: false, assetsOpen: true });
   });
 
-  it("closing the drawer leaves it closed", () => {
-    expect(resolveExclusiveDrawer({ historyOpen: true }, "history", false)).toEqual({
-      historyOpen: false,
-    });
-    expect(resolveExclusiveDrawer(closed, "history", false)).toEqual({ historyOpen: false });
+  it("closing one drawer leaves the other untouched", () => {
+    expect(
+      resolveExclusiveDrawer({ historyOpen: true, assetsOpen: false }, "history", false),
+    ).toEqual({ historyOpen: false, assetsOpen: false });
+    expect(
+      resolveExclusiveDrawer({ historyOpen: false, assetsOpen: true }, "assets", false),
+    ).toEqual({ historyOpen: false, assetsOpen: false });
+    expect(
+      resolveExclusiveDrawer({ historyOpen: true, assetsOpen: false }, "assets", false),
+    ).toEqual({ historyOpen: true, assetsOpen: false });
   });
 });
 

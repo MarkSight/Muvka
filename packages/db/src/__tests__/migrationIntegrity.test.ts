@@ -83,7 +83,7 @@ describe("migration integrity", () => {
     expect(new Set(prefixes).size).toBe(prefixes.length);
   });
 
-  it("压平后只有一个 baseline，并按序登记 promo、镜头控制、资产柜、continuity、用户绑定连接、召回/交付质量与走位迁移", () => {
+  it("压平后只有一个 baseline，并按序登记至个人供应商定义迁移", () => {
     // 20260814-rescue-c17dd7d: 0002_delivery_quality（原孤儿分支的 idx 2，与 main
     // 当时的 0002_condemned_dakota_north 冲突）已重新以 drizzle-kit 增量生成的迁移
     // 落回主干序列尾部（在 0005_provider_user_scope 之后的 idx 6），不再抢占既有 idx。
@@ -99,10 +99,13 @@ describe("migration integrity", () => {
     // generation_requests/inputs/attempts/outputs/events 血缘五表。
     // tasks/media_candidates.scope_id 投影合并进 idx 10，避免同一未发布能力
     // 产生第二份九千行 schema snapshot（D-022，projectId 兼容列保留）。
+    // 20260922: idx 11 新增 personal_provider_definitions。
     // 文件名由 drizzle-kit 随机生成，断言只锁数字前缀，不锁具体名字。
-    expect(sqlFiles).toHaveLength(11);
-    expect(journal.entries).toHaveLength(11);
-    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(sqlFiles).toHaveLength(12);
+    expect(journal.entries).toHaveLength(12);
+    expect(journal.entries.map((entry) => entry.idx)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    ]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
       "0001_promo_pipeline",
@@ -115,6 +118,7 @@ describe("migration integrity", () => {
       journal.entries[8]!.tag,
       journal.entries[9]!.tag,
       journal.entries[10]!.tag,
+      journal.entries[11]!.tag,
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);
@@ -123,6 +127,7 @@ describe("migration integrity", () => {
     expect(journal.entries[8]?.tag).toMatch(/^0008_/);
     expect(journal.entries[9]?.tag).toMatch(/^0009_/);
     expect(journal.entries[10]?.tag).toMatch(/^0010_/);
+    expect(journal.entries[11]?.tag).toMatch(/^0011_/);
   });
 
   it("promo pipeline schema includes nullable fallback columns and one project-scoped batch table", () => {

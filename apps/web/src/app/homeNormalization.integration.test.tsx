@@ -454,8 +454,9 @@ describe("D-012 — Core home functions preserved (CreationHomeShell)", () => {
   it("renders the composer frame in the central workspace", () => {
     const html = renderShell();
     expect(html).toContain("creation-composer-frame");
-    // 资产库面板移除后玻璃卡上的快捷入口区不再渲染。
-    expect(html).not.toContain("creation-composer-actions");
+    expect(html).toContain("creation-composer-actions");
+    expect(html).toContain('aria-label="Upload asset"');
+    expect(html).toContain('aria-label="Add reference"');
   });
 
   it("renders the hero title", () => {
@@ -645,12 +646,9 @@ describe("D-003 improvement — rail AccountDock and topbar minimality", () => {
     expect(html).toContain("shrink-0 border-t border-edge");
   });
 
-  it("the topbar right section is gone with the removed inspector toggle", () => {
+  it("the topbar keeps only the asset inspector toggle", () => {
     const html = renderShell("desktop");
-    // 资产库面板移除后顶部不再有右侧控制区（唯一成员就是检查器切换按钮）。
-    expect(html).not.toContain('class="ml-auto flex items-center gap-3"');
-    expect(html).not.toContain('aria-label="Open assets"');
-    expect(html).not.toContain('aria-label="Close assets"');
+    expect(html).toContain('aria-label="Open assets"');
     // No Settings, Projects link, or connection status either.
     expect(html).not.toContain("Settings");
     expect(html).not.toContain("Not configured");

@@ -42,30 +42,31 @@ function renderShell(initialTier?: "desktop" | "laptop" | "tablet" | "mobile"): 
 }
 
 describe("CreationHomeShell (desktop default render)", () => {
-  it("renders the persistent rail and account dock", () => {
+  it("renders the persistent rail, overlay inspector, and account dock", () => {
     const html = renderShell();
     expect(html).toContain('class="creation-shell"');
     expect(html).toContain('data-tier="desktop"');
     expect(html).toContain('aria-label="Creation sessions"');
+    expect(html).toContain('aria-label="Asset inspector"');
     expect(html).toContain("workspace-slot");
-    // Desktop keeps the persistent rail visible.
+    // Desktop keeps the persistent rail visible; the inspector starts closed.
     expect(html).toContain('aria-label="Creation sessions" aria-hidden="false"');
+    expect(html).toContain('aria-label="Asset inspector" aria-hidden="true"');
+    expect(html).toContain("inert");
   });
 
-  it("no longer renders the removed asset-library drawer or its toggle", () => {
+  it("exposes the inspector toggle and account dock without a history toggle", () => {
     const html = renderShell();
-    // 资产库面板移除：aside 检查器、顶部切换按钮都不再存在。
-    expect(html).not.toContain('aria-label="Asset inspector"');
-    expect(html).not.toContain('aria-label="Open assets"');
-    expect(html).not.toContain('aria-label="Close assets"');
-    expect(html).not.toContain("creation-inspector");
-    expect(html).not.toContain("asset-picker");
-    expect(html).not.toContain("data-inspector-open");
+    expect(html).toContain('aria-label="Open assets"');
+    expect(html).toContain('aria-label="Asset inspector" aria-hidden="true"');
+    expect(html).not.toContain('aria-label="Open session history"');
+    expect(html).not.toContain('aria-label="Close session history"');
   });
 
-  it("keeps the history drawer state attributes on the shell root", () => {
+  it("keeps the drawer state attributes on the shell root", () => {
     const html = renderShell();
     expect(html).toContain('data-rail-drawer="false"');
+    expect(html).toContain('data-inspector-open="false"');
     // The persistent third column is gone — no collapsed-state attribute.
     expect(html).not.toContain("data-inspector-collapsed");
   });
@@ -80,11 +81,12 @@ describe("CreationHomeShell (desktop default render)", () => {
   });
 });
 
-describe("CreationHomeShell tier-driven aria (D-011 原四档 + 资产库面板已移除)", () => {
-  it("hides the rail drawer on mobile", () => {
+describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查器)", () => {
+  it("hides the rail and inspector drawers on mobile", () => {
     const html = renderShell("mobile");
     expect(html).toContain('data-tier="mobile"');
     expect(html).toContain('aria-label="Creation sessions" aria-hidden="true"');
+    expect(html).toContain('aria-label="Asset inspector" aria-hidden="true"');
     expect(html).toContain("inert");
     expect(html).toContain('aria-label="Open session history"');
   });
@@ -93,18 +95,21 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + 资产库面板�
     const html = renderShell("tablet");
     expect(html).toContain('data-tier="tablet"');
     expect(html).not.toContain('aria-label="Open session history"');
-    // The complete 232px session-list rail is persistent.
+    // The complete 232px session-list rail is persistent; only the inspector starts hidden.
     expect(html).toContain('aria-label="Creation sessions" aria-hidden="false"');
+    expect(html).toContain('aria-label="Asset inspector" aria-hidden="true"');
   });
 
-  it("keeps the laptop rail persistent", () => {
+  it("keeps the laptop rail persistent and the inspector overlay closed", () => {
     const html = renderShell("laptop");
     expect(html).toContain('data-tier="laptop"');
+    expect(html).toContain('aria-label="Open assets"');
     expect(html).not.toContain('aria-label="Open session history"');
     expect(html).toContain('aria-label="Creation sessions" aria-hidden="false"');
+    expect(html).toContain('aria-label="Asset inspector" aria-hidden="true"');
   });
 
-  it("renders the composer inside its glass frame without the removed quick actions", () => {
+  it("wires the composer quick actions (upload / reference) to the card", () => {
     // children override the central slot, so render the default wiring here.
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const html = renderToStaticMarkup(
@@ -112,16 +117,15 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + 资产库面板�
         <CreationHomeShell />
       </QueryClientProvider>,
     );
+    expect(html).toContain('aria-label="Upload asset"');
+    expect(html).toContain('aria-label="Add reference"');
     expect(html).toContain('class="creation-composer-frame"');
-    // 资产库入口按钮（上传 / 引用）随面板一起移除。
-    expect(html).not.toContain('aria-label="Upload asset"');
-    expect(html).not.toContain('aria-label="Add reference"');
   });
 
-  it("D-014 抽屉焦点：rail 面板可编程聚焦（tabindex=-1）", () => {
+  it("D-014 抽屉焦点：rail/inspector 面板可编程聚焦（tabindex=-1）", () => {
     const html = renderShell("mobile");
-    // 资产库 aside 移除后只剩 rail 一个 tabindex=-1 的编程聚焦目标。
-    expect(html.match(/<aside[^>]*tabindex="-1"/g)?.length).toBe(1);
+    // 两个抽屉面板都是 tabindex=-1 的编程聚焦目标，供打开时 focus() 转入。
+    expect(html.match(/<aside[^>]*tabindex="-1"/g)?.length).toBe(2);
   });
 
   it("D-014 抽屉焦点：遮罩模式背景 inert + Escape 关闭 + 焦点恢复接线", () => {
@@ -131,7 +135,7 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + 资产库面板�
       "utf8",
     );
     expect(shellSource).toContain("lastDrawerTriggerRef.current?.focus()");
-    expect(shellSource).toContain("railDrawerRef.current?.focus()");
+    expect(shellSource).toContain("target?.focus()");
     expect(shellSource).toContain("inert={scrimVisible || undefined}");
     // Escape 关闭抽屉（D-010 既有接线保持）。
     expect(shellSource).toContain('event.key === "Escape"');
@@ -153,9 +157,8 @@ describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
     // tablet: the complete 232px session-list rail remains persistent.
     expect(cssSource).toContain("grid-template-columns: 232px minmax(560px, 1fr)");
     expect(cssSource).not.toContain("grid-template-columns: 72px minmax(560px, 1fr)");
-    // 资产库面板移除：360px overlay 检查器的样式已随面板删除。
-    expect(cssSource).not.toContain(".creation-inspector");
-    expect(cssSource).not.toContain(".asset-picker");
+    // inspector: 360px overlay slide-over at every tier
+    expect(cssSource).toContain("width: 360px");
   });
 
   it("keeps the 920px center cap, 56px top bar, 16px mobile gutters and a11y rules", () => {
