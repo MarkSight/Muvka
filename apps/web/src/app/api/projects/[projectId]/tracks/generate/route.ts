@@ -1,5 +1,5 @@
 import { serverContext } from "@/lib/server/context";
-import { admitEpisodeContinuity } from "@/lib/server/continuityAdmission";
+import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
 import { transitionTrackGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
@@ -7,7 +7,7 @@ import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { storyboards, videoTracks } from "@markartland/db";
-import { type ContinuityAdmissionResult, newId } from "@markartland/shared";
+import { newId } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -63,7 +63,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     trackId: string;
     code: string;
     message: string;
-    admission?: ContinuityAdmissionResult;
+    admission?: unknown;
   }> = [];
   assertTaskEntrypoint("video_generation", "page_route");
   // Batch-invariant: every selected track resolves the same node. Resolving it
@@ -73,40 +73,39 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     relatedObjectKind: "video_track",
     providerKind: "video",
   });
-  const admissionByEpisode = new Map<string, ReturnType<typeof admitEpisodeContinuity>>();
+  const admitted = new Set<string>();
   for (const row of rows) {
-    const episodeId = row.scriptEpisodeId ?? row.legacyScriptEpisodeId;
-    if (!episodeId) {
-      failures.push({
-        trackId: row.id,
-        code: "continuity_unavailable",
-        message: "continuity_unavailable",
-      });
-      continue;
-    }
-
-    let admission = admissionByEpisode.get(episodeId);
-    if (!admission) {
-      admission = admitEpisodeContinuity(db, {
-        projectId,
-        episodeId,
-        confirmed: parsed.data.confirmed,
-      });
-      admissionByEpisode.set(episodeId, admission);
-    }
+    const admission = admitGenerationConsumer(db, {
+      projectId,
+      target: { kind: "video_track", videoTrackId: row.id },
+      episodeId: row.scriptEpisodeId ?? row.legacyScriptEpisodeId,
+      confirmed: parsed.data.confirmed,
+      actor: parsed.data.confirmed ? project.userId : undefined,
+      reason: parsed.data.confirmed ? "Confirmed from the video generation form." : undefined,
+    });
     if (!admission.ok) {
       failures.push({ trackId: row.id, code: admission.code, message: admission.message });
       continue;
     }
     if (admission.value.decision !== "ready") {
+      const code = admission.value.errorCode ?? "continuity_unavailable";
       failures.push({
         trackId: row.id,
-        code: admission.value.errorCode,
-        message: admission.value.errorCode,
+        code,
+        message: code,
         admission: admission.value,
       });
       continue;
     }
+    admitted.add(row.id);
+  }
+
+  // A multi-track request is admitted as one unit. Avoid queuing the first
+  // tracks if a later target in the same request is refused.
+  if (failures.length > 0) return NextResponse.json({ ...submission, failures });
+
+  for (const row of rows) {
+    if (!admitted.has(row.id)) continue;
 
     const result = taskCenter.createOrReuseActive({
       projectId,

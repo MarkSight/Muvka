@@ -464,11 +464,35 @@ describe("分镜视频连贯性 domain 集中验证", () => {
       "continuity_missing_image",
       "continuity_dangling_reference",
       "continuity_role_incompatible",
+      // Visual-closure checks (T-E05-F05-032) over the same legacy fixture: the
+      // shot has no structured continuity state, and the joins/track references
+      // resolve to required materials with no readable hash. Nothing here is a
+      // pass, and every finding carries its determinism tag.
+      "unverifiable_legacy",
+      "reference_unavailable",
+      "reference_unavailable",
       "continuity_weather_unverifiable",
       "continuity_time_unverifiable",
       "continuity_clothing_unverifiable",
       "continuity_injury_unverifiable",
     ]);
+    for (const item of first.items) {
+      expect(["deterministic", "unverifiable"]).toContain(item.determinism);
+    }
+    expect(first.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "reference_unavailable",
+          status: "blocked",
+          determinism: "deterministic",
+        }),
+        expect.objectContaining({
+          code: "unverifiable_legacy",
+          status: "unverifiable",
+          determinism: "unverifiable",
+        }),
+      ]),
+    );
     expect(auditEpisodeContinuity(db, { projectId: "", episodeId: "ep_1" })).toMatchObject({
       status: "unavailable",
       items: [{ code: "continuity_audit_unavailable", status: "unavailable" }],

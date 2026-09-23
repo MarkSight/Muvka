@@ -51,6 +51,10 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
   reconcileLegacyMigrations(db, folder);
   ensureLegacyBaselineTables(db, folder);
   migrate(db, { migrationsFolder: folder });
+  // Do not let an older migration fixture/database acquire columns owned by a
+  // newer journal entry: doing so can cause reconciliation to register that
+  // entry before its predecessors and make Drizzle skip them by timestamp.
+  if (journalHasEntry(folder, 11)) ensureMediaCandidateFrozenInputSchema(db);
   ensureContinuitySchemaCompatibility(db, folder);
   ensureChapterEventSourceAnchorSchema(db);
   const promoMigration = join(folder, "0001_promo_pipeline.sql");
@@ -70,6 +74,23 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
   ensureRevisionReviewSchema(db);
   ensurePersonalProviderSchema(db);
   ensureCreationScopeBackfill(db);
+}
+
+/**
+ * Converge historical databases that skipped a journal entry onto the image
+ * candidate frozen-input contract. This is intentionally structure-only:
+ * existing rows remain NULL and no media, hashes, or selections are touched.
+ */
+export function ensureMediaCandidateFrozenInputSchema(db: MarkArtLandDb): void {
+  if (!tableExists(db, "media_candidates")) return;
+  db.$client.transaction(() => {
+    if (!columnExists(db, "media_candidates", "generation_snapshot_ref")) {
+      db.$client.exec("ALTER TABLE media_candidates ADD COLUMN generation_snapshot_ref TEXT");
+    }
+    if (!columnExists(db, "media_candidates", "input_fingerprint")) {
+      db.$client.exec("ALTER TABLE media_candidates ADD COLUMN input_fingerprint TEXT");
+    }
+  })();
 }
 
 /**
@@ -885,6 +906,51 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
         .run(creationHomeHash, creationHomeEntry.when);
     }
   }
+
+  // idx 11 combines the personal-provider table with nullable frozen-input
+  // columns. If compatibility code already supplied the columns, replay the
+  // idempotent table/index statements and register the combined SQL only after
+  // the immediately preceding migration is known to be applied. Registering a
+  // future timestamp early would make Drizzle skip that predecessor.
+  const imageSnapshotEntry = journal.entries.find((entry) => entry.idx === 11);
+  const imageSnapshotPredecessor = journal.entries
+    .filter((entry) => entry.idx < 11)
+    .sort((left, right) => right.idx - left.idx)[0];
+  const imageSnapshotPredecessorApplied = imageSnapshotPredecessor
+    ? Boolean(
+        client
+          .prepare("SELECT 1 FROM __drizzle_migrations WHERE created_at >= ? LIMIT 1")
+          .get(imageSnapshotPredecessor.when),
+      )
+    : true;
+  const frozenColumnStarted =
+    tableExists(db, "media_candidates") &&
+    (columnExists(db, "media_candidates", "generation_snapshot_ref") ||
+      columnExists(db, "media_candidates", "input_fingerprint"));
+  if (imageSnapshotEntry && imageSnapshotPredecessorApplied && frozenColumnStarted) {
+    const imageSnapshotSqlPath = join(folder, `${imageSnapshotEntry.tag}.sql`);
+    const imageSnapshotSql = readFileSync(imageSnapshotSqlPath, "utf8");
+    db.$client.transaction(() => {
+      for (const statement of imageSnapshotSql.split(/--> statement-breakpoint/)) {
+        const sql = statement.trim();
+        if (!sql) continue;
+        const column = sql.match(
+          /^ALTER TABLE [`"]?media_candidates[`"]? ADD [`"]?(generation_snapshot_ref|input_fingerprint)[`"]?\s/i,
+        )?.[1];
+        if (column && columnExists(db, "media_candidates", column)) continue;
+        client.exec(sql);
+      }
+    })();
+    const imageSnapshotHash = createHash("sha256").update(imageSnapshotSql).digest("hex");
+    const imageSnapshotAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(imageSnapshotHash) as { hash: string } | undefined;
+    if (!imageSnapshotAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(imageSnapshotHash, imageSnapshotEntry.when);
+    }
+  }
 }
 
 /**
@@ -930,6 +996,17 @@ function tableExists(db: MarkArtLandDb, table: string): boolean {
 function columnExists(db: MarkArtLandDb, table: string, column: string): boolean {
   const columns = db.$client.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[];
   return columns.some((candidate) => candidate.name === column);
+}
+
+function journalHasEntry(folder: string, idx: number): boolean {
+  try {
+    const journal = JSON.parse(readFileSync(join(folder, "meta", "_journal.json"), "utf8")) as {
+      entries?: { idx: number }[];
+    };
+    return journal.entries?.some((entry) => entry.idx === idx) ?? false;
+  } catch {
+    return false;
+  }
 }
 
 /**

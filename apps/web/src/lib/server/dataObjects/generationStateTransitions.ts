@@ -10,6 +10,7 @@ import {
   type GenerationMode,
   type GenerationSnapshot,
   type MaterialSemanticRole,
+  type SnapshotContinuity,
   computeSnapshotCanonicalHash,
   now,
   projectChange,
@@ -415,9 +416,12 @@ export interface FreezeTrackSnapshotInput {
       contentHash: string;
       semanticRole: MaterialSemanticRole;
       providerRole?: string;
+      subjectIds?: string[];
       order: number;
     }>;
   };
+  /** D-009 coverage proof, when the caller has a planner decision. */
+  continuity?: SnapshotContinuity;
 }
 
 /**
@@ -426,6 +430,16 @@ export interface FreezeTrackSnapshotInput {
  * `generationSnapshotRef` on the candidate (and track), so recovery can
  * re-construct the original submission context without consulting the
  * current (possibly changed) track row.
+ *
+ * Absent optional fields are OMITTED rather than written as `undefined`.
+ * `canonicalSnapshotJson` renders an own key whose value is `undefined` as the
+ * literal `undefined` (so it enters the hash), while `JSON.stringify` drops
+ * that same key from the stored body — a snapshot written that way could never
+ * match the hash of its own serialized body and `verifyFrozenVideoSnapshot`
+ * reported `snapshot_unverifiable` for every request that had no negative
+ * prompt or no compiled provider role (D-013: "retry the same fingerprint
+ * recovers"). The canonical projection and the serialized body must agree; the
+ * hash comparison itself stays exactly as strict as it was.
  */
 export function freezeTrackGenerationSnapshot(input: FreezeTrackSnapshotInput): string {
   const snapshot: GenerationSnapshot = {
@@ -435,12 +449,12 @@ export function freezeTrackGenerationSnapshot(input: FreezeTrackSnapshotInput): 
     groupId: input.groupId,
     profileRef: { profileId: input.profileId, profileVersion: input.profileVersion },
     adapter: input.adapter,
-    skillRef: input.skillRef,
-    workflowHash: input.workflowHash,
+    ...(input.skillRef ? { skillRef: input.skillRef } : {}),
+    ...(input.workflowHash ? { workflowHash: input.workflowHash } : {}),
     prompt: {
       stage: "creative_instruction",
       final: input.track.prompt,
-      negative: input.track.negativePrompt,
+      ...(input.track.negativePrompt ? { negative: input.track.negativePrompt } : {}),
     },
     parameters: {
       targetDurationMs: Math.round(input.track.durationSec * 1000),
@@ -455,9 +469,11 @@ export function freezeTrackGenerationSnapshot(input: FreezeTrackSnapshotInput): 
       materialId: ref.materialId,
       contentHash: ref.contentHash,
       semanticRole: ref.semanticRole,
-      providerRole: ref.providerRole,
+      ...(ref.providerRole ? { providerRole: ref.providerRole } : {}),
+      ...(ref.subjectIds ? { subjectIds: [...ref.subjectIds].sort() } : {}),
       order: ref.order,
     })),
+    ...(input.continuity ? { continuity: input.continuity } : {}),
     canonicalHash: "",
   };
   snapshot.canonicalHash = computeSnapshotCanonicalHash(snapshot);

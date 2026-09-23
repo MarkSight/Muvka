@@ -1,0 +1,966 @@
+import {
+  type MarkArtLandDb,
+  assets,
+  derivedAssets,
+  episodeCharacterBindings,
+  mediaAssetVersions,
+  mediaCandidates,
+  storyboardAssets,
+  storyboards,
+  videoCandidates,
+  videoTracks,
+} from "@markartland/db";
+import { type GenerationSnapshot, computeSnapshotCanonicalHash } from "@markartland/shared";
+import { and, eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import {
+  VISUAL_CONTINUITY_FIXTURE,
+  createVisualContinuityNovelFixture,
+} from "./__fixtures__/visualContinuityNovel";
+import { compileContinuityMaterials } from "./continuityMaterialCompiler";
+import {
+  type ContinuityCurrentMaterial,
+  type ContinuityStalenessNode,
+  compareContinuitySnapshot,
+  continuityMaterialId,
+  resolveContinuityStaleness,
+} from "./continuityStaleness";
+import { freezeTrackGenerationSnapshot } from "./dataObjects/generationStateTransitions";
+import { snapshotInputFingerprint } from "./videoRemoteRecovery";
+
+const PROJECT_ID = VISUAL_CONTINUITY_FIXTURE.projectId;
+const SHOT_ID = "shot_ep1_01";
+const TRACK_ID = VISUAL_CONTINUITY_FIXTURE.trackId;
+const IMAGE_PROFILE = "image:generic-image:test-image-model";
+const IMAGE_WORKFLOW = "workflow:image:v1";
+
+function registerFixtureMedia(db: MarkArtLandDb): void {
+  db.insert(mediaAssetVersions)
+    .values(
+      Object.values(VISUAL_CONTINUITY_FIXTURE.images).map((dataRef, index) => ({
+        id: `media-${index}`,
+        ownerUserId: "usr_visual",
+        dataRef,
+        sha256: `sha256-${index}`,
+        byteLength: 100 + index,
+        mediaKind: "image",
+        mediaType: "image/png",
+        createdAt: 1,
+      })),
+    )
+    .run();
+}
+
+/** Replace an asset body with a new, hashed image without touching `updatedAt`. */
+function replaceAssetImage(
+  db: MarkArtLandDb,
+  target: { kind: "asset" | "derived_asset"; id: string },
+  dataRef: string,
+  sha256: string,
+): void {
+  if (target.kind === "asset") {
+    db.update(assets).set({ generatedImagePath: dataRef }).where(eq(assets.id, target.id)).run();
+  } else {
+    db.update(derivedAssets)
+      .set({ generatedImagePath: dataRef })
+      .where(eq(derivedAssets.id, target.id))
+      .run();
+  }
+  db.insert(mediaAssetVersions)
+    .values({
+      id: `media-${dataRef}`,
+      ownerUserId: "usr_visual",
+      dataRef,
+      sha256,
+      byteLength: 7,
+      mediaKind: "image",
+      mediaType: "image/png",
+      createdAt: 2,
+    })
+    .run();
+}
+
+/** Freeze the exact request identity the image compiler would have sent. */
+function freezeStoryboardSnapshot(db: MarkArtLandDb, storyboardId: string): GenerationSnapshot {
+  const compiled = compileContinuityMaterials(db, {
+    projectId: PROJECT_ID,
+    target: { kind: "storyboard", id: storyboardId },
+  });
+  if (!compiled.ok) throw new Error(`fixture compile failed: ${compiled.message}`);
+  const snapshot: GenerationSnapshot = {
+    snapshotId: `snp_${storyboardId}`,
+    mode: "reference",
+    planRef: { planId: compiled.value.manifest.manifestId, revision: 0 },
+    groupId: `group_${storyboardId}`,
+    profileRef: { profileId: IMAGE_PROFILE, profileVersion: 1 },
+    adapter: "continuityStaleness.test@1",
+    workflowHash: IMAGE_WORKFLOW,
+    prompt: { stage: "creative_instruction", final: "旧提示词：林砚在站台寻找钥匙" },
+    parameters: {
+      targetDurationMs: 1,
+      providerDurationSec: 1,
+      resolution: null,
+      aspectRatio: null,
+      seed: null,
+      generateAudio: false,
+      frameCount: null,
+    },
+    references: compiled.value.manifest.materials
+      .filter((material) => material.modality !== "text")
+      .map((material) => ({
+        materialId: material.materialId,
+        contentHash: material.contentHash!,
+        semanticRole: material.semanticRole,
+        order: material.order,
+      })),
+    canonicalHash: "",
+  };
+  snapshot.canonicalHash = computeSnapshotCanonicalHash(snapshot);
+  return snapshot;
+}
+
+/** Freeze a track snapshot through the production freeze helper. */
+function freezeTrackSnapshot(db: MarkArtLandDb, trackId: string): string {
+  const compiled = compileContinuityMaterials(db, {
+    projectId: PROJECT_ID,
+    target: { kind: "video_track", id: trackId },
+  });
+  if (!compiled.ok) throw new Error(`fixture compile failed: ${compiled.message}`);
+  return freezeTrackGenerationSnapshot({
+    snapshotId: `snp_${trackId}`,
+    mode: "reference",
+    planId: compiled.value.manifest.manifestId,
+    planRevision: 0,
+    groupId: trackId,
+    profileId: "minimax.h3:video",
+    profileVersion: 2,
+    adapter: "vendorVideo@test",
+    workflowHash: "workflow:video:v1",
+    track: {
+      prompt: "林砚与乔在旧站台寻找黄铜钥匙",
+      // Optional fields are passed explicitly: `freezeTrackGenerationSnapshot`
+      // writes undefined-valued keys into the snapshot body, and
+      // `canonicalSnapshotJson` renders those as the literal `undefined` while a
+      // JSON round trip drops them — see the dedicated regression test below.
+      negativePrompt: "文字水印, 变形",
+      durationSec: 6,
+      model: "MiniMax-H3",
+      resolution: null,
+      aspectRatio: null,
+      generateAudio: false,
+      references: compiled.value.manifest.materials
+        .filter((material) => material.modality !== "text")
+        .map((material) => ({
+          materialId: material.materialId,
+          contentHash: material.contentHash!,
+          semanticRole: material.semanticRole,
+          providerRole:
+            material.semanticRole === "first_frame" || material.semanticRole === "last_frame"
+              ? material.semanticRole
+              : "reference_image",
+          order: material.order,
+        })),
+    },
+  });
+}
+
+function storeStoryboardCandidate(
+  db: MarkArtLandDb,
+  input: {
+    id: string;
+    storyboardId: string;
+    snapshot: GenerationSnapshot | null;
+    selected?: boolean;
+    state?: string;
+    inputFingerprint?: string | null;
+  },
+): void {
+  db.insert(mediaCandidates)
+    .values({
+      id: input.id,
+      projectId: PROJECT_ID,
+      targetKind: "storyboard",
+      targetId: input.storyboardId,
+      mediaKind: "image",
+      filePath: VISUAL_CONTINUITY_FIXTURE.images.shotEp1_01,
+      state: input.state ?? "succeeded",
+      selected: input.selected ?? true,
+      prompt: "旧提示词：林砚在站台寻找钥匙",
+      model: "test-image-model",
+      // Mirrors the image worker: the frozen body carries projection diagnostics
+      // that the strict snapshot schema does not know about.
+      generationSnapshotRef:
+        input.snapshot === null
+          ? null
+          : JSON.stringify({ ...input.snapshot, projectionDiagnostics: [] }),
+      inputFingerprint: input.inputFingerprint ?? null,
+      createdAt: 5,
+      selectedAt: input.selected === false ? null : 5,
+    })
+    .run();
+}
+
+function storeVideoCandidate(
+  db: MarkArtLandDb,
+  input: { id: string; snapshotJson: string; state?: string; inputFingerprint?: string | null },
+): void {
+  db.insert(videoCandidates)
+    .values({
+      id: input.id,
+      projectId: PROJECT_ID,
+      trackId: TRACK_ID,
+      state: input.state ?? "succeeded",
+      durationSec: 6,
+      remoteModel: "MiniMax-H3",
+      generationSnapshotRef: input.snapshotJson,
+      inputFingerprint: input.inputFingerprint ?? null,
+      createdAt: 6,
+    })
+    .run();
+}
+
+function setup(options: { candidateId?: string | null } = {}): {
+  db: MarkArtLandDb;
+  snapshot: GenerationSnapshot;
+} {
+  const db = createVisualContinuityNovelFixture();
+  registerFixtureMedia(db);
+  const snapshot = freezeStoryboardSnapshot(db, SHOT_ID);
+  if (options.candidateId !== null) {
+    storeStoryboardCandidate(db, {
+      id: options.candidateId ?? "cand_shot_ep1_01",
+      storyboardId: SHOT_ID,
+      snapshot,
+    });
+  }
+  return { db, snapshot };
+}
+
+function storyboardResult(db: MarkArtLandDb, storyboardId = SHOT_ID) {
+  return resolveContinuityStaleness(db, {
+    projectId: PROJECT_ID,
+    target: { kind: "storyboard", storyboardId },
+  });
+}
+
+/** Current closure materials mapped straight from the compiler's own manifest. */
+function compilerClosure(db: MarkArtLandDb, storyboardId: string): ContinuityCurrentMaterial[] {
+  const compiled = compileContinuityMaterials(db, {
+    projectId: PROJECT_ID,
+    target: { kind: "storyboard", id: storyboardId },
+  });
+  if (!compiled.ok) throw new Error(`fixture compile failed: ${compiled.message}`);
+  return compiled.value.manifest.materials.map((material) => ({
+    materialId: material.materialId,
+    contentHash: material.contentHash ?? null,
+    modality: material.modality,
+    semanticRole: material.semanticRole,
+    order: material.order,
+    required: material.required,
+    source: { kind: "asset", id: material.assetId ?? "unknown" } as ContinuityStalenessNode,
+  }));
+}
+
+/** Storyboard image replacement through the storyboard row (frame source). */
+function replaceAssetImagePath(db: MarkArtLandDb, dataRef: string, sha256: string): void {
+  db.update(storyboards)
+    .set({ imagePath: dataRef })
+    .where(and(eq(storyboards.projectId, PROJECT_ID), eq(storyboards.id, SHOT_ID)))
+    .run();
+  db.insert(mediaAssetVersions)
+    .values({
+      id: `media-${dataRef}`,
+      ownerUserId: "usr_visual",
+      dataRef,
+      sha256,
+      byteLength: 9,
+      mediaKind: "image",
+      mediaType: "image/png",
+      createdAt: 3,
+    })
+    .run();
+}
+
+describe("continuity staleness read model", () => {
+  it("reports an unchanged frozen storyboard request as fresh", () => {
+    const { db } = setup();
+    const result = storyboardResult(db);
+
+    expect(result.status).toBe("fresh");
+    expect(result.reasons).toEqual([]);
+    expect(result.snapshotIntegrity).toBe("verified");
+    expect(result.snapshotId).toBe(`snp_${SHOT_ID}`);
+    expect(result.frozen).toBe(false);
+    expect(result.deltas).toEqual([]);
+    expect(result.changedMaterialIds).toEqual([]);
+    expect(result.removedMaterialIds).toEqual([]);
+    expect(result.addedMaterialIds).toEqual([]);
+    expect(result.regenerationFrontier).toEqual([]);
+    expect(result.unverifiableMaterialIds).toEqual([]);
+    expect(result.requestIdentityCompared).toBe(false);
+    expect(result.comparedReferenceHashes).toHaveLength(4);
+    expect(result.currentComparisonFingerprint).toBe(result.comparisonFingerprint);
+  });
+
+  it("marks the storyboard stale when the bound asset image is replaced", () => {
+    const { db } = setup();
+    replaceAssetImage(
+      db,
+      { kind: "derived_asset", id: VISUAL_CONTINUITY_FIXTURE.derivedCostumeId },
+      "https://assets.test/lin-raincoat-v2.png",
+      "sha256-raincoat-v2",
+    );
+
+    const result = storyboardResult(db);
+
+    expect(result.status).toBe("stale");
+    expect(result.reasons).toContain("material_changed");
+    expect(result.changedMaterialIds).toHaveLength(1);
+    expect(result.removedMaterialIds).toEqual([]);
+    expect(result.addedMaterialIds).toEqual([]);
+    const delta = result.deltas[0]!;
+    expect(delta).toMatchObject({
+      kind: "changed",
+      semanticRole: "identity",
+      source: { kind: "derived_asset", id: VISUAL_CONTINUITY_FIXTURE.derivedCostumeId },
+    });
+    expect(delta.snapshotMaterialId).not.toBe(delta.currentMaterialId);
+    expect(delta.snapshotContentHash).not.toBe(delta.currentContentHash);
+    // Minimal frontier: the changed asset candidate, never the consuming storyboard.
+    expect(result.regenerationFrontier).toEqual([
+      {
+        kind: "derived_asset",
+        id: VISUAL_CONTINUITY_FIXTURE.derivedCostumeId,
+        reason: "material_source",
+        materialIds: [delta.currentMaterialId],
+        reasons: ["material_changed"],
+      },
+    ]);
+    expect(result.regenerationFrontier.some((node) => node.kind === "storyboard")).toBe(false);
+
+    // The current-side id is the compiler's own id, i.e. the derivation matches.
+    const compiled = compileContinuityMaterials(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "storyboard", id: SHOT_ID },
+    });
+    expect(compiled.ok).toBe(true);
+    if (!compiled.ok) return;
+    const identityIds = compiled.value.manifest.materials
+      .filter((material) => material.semanticRole === "identity")
+      .map((material) => material.materialId);
+    expect(identityIds).toContain(delta.currentMaterialId);
+  });
+
+  it("marks the storyboard stale when the effective episode binding changes", () => {
+    const { db } = setup();
+    db.update(episodeCharacterBindings)
+      .set({ boundAssetKind: "asset", boundAssetId: "char_lin" })
+      .where(eq(episodeCharacterBindings.id, "bind_ep1_lin"))
+      .run();
+
+    const result = storyboardResult(db);
+
+    expect(result.status).toBe("stale");
+    expect(result.changedMaterialIds).toHaveLength(1);
+    expect(result.deltas[0]).toMatchObject({
+      kind: "changed",
+      semanticRole: "identity",
+      source: { kind: "asset", id: "char_lin" },
+    });
+    expect(result.regenerationFrontier.map((node) => node.id)).toEqual(["char_lin"]);
+  });
+
+  it("marks the storyboard stale when a scene body changes", () => {
+    const { db } = setup();
+    replaceAssetImage(
+      db,
+      { kind: "asset", id: "scene_station_day" },
+      "https://assets.test/station-day-v2.png",
+      "sha256-station-day-v2",
+    );
+
+    const result = storyboardResult(db);
+
+    expect(result.status).toBe("stale");
+    expect(result.deltas).toEqual([
+      expect.objectContaining({
+        kind: "changed",
+        semanticRole: "scene",
+        source: { kind: "asset", id: "scene_station_day" },
+      }),
+    ]);
+    expect(result.reasons).toEqual(["material_changed"]);
+    expect(result.regenerationFrontier[0]).toMatchObject({
+      kind: "asset",
+      id: "scene_station_day",
+      reason: "material_source",
+    });
+  });
+
+  it("marks the storyboard stale when a prop body changes", () => {
+    const { db } = setup();
+    replaceAssetImage(
+      db,
+      { kind: "asset", id: "prop_brass_key" },
+      "https://assets.test/brass-key-v2.png",
+      "sha256-brass-key-v2",
+    );
+
+    const result = storyboardResult(db);
+
+    expect(result.status).toBe("stale");
+    expect(result.deltas).toEqual([
+      expect.objectContaining({
+        kind: "changed",
+        semanticRole: "prop",
+        source: { kind: "asset", id: "prop_brass_key" },
+      }),
+    ]);
+    expect(result.regenerationFrontier).toEqual([
+      expect.objectContaining({ kind: "asset", id: "prop_brass_key" }),
+    ]);
+  });
+
+  it("stays fresh when only aliases, visualSpec prose and updatedAt change", () => {
+    const { db } = setup();
+    const row = db.select().from(assets).where(eq(assets.id, "char_lin")).get()!;
+    const structured = row.structured as { visualSpec?: Record<string, unknown> } | null;
+    db.update(assets)
+      .set({
+        updatedAt: 9_999,
+        structured: {
+          ...structured,
+          visualSpec: {
+            ...structured?.visualSpec,
+            canonicalName: "林砚（改）",
+            aliases: ["改后的别名", "Lin Yan v2"],
+          },
+        },
+      })
+      .where(eq(assets.id, "char_lin"))
+      .run();
+    db.update(derivedAssets)
+      .set({ name: "林砚·黄色雨衣（改名）" })
+      .where(eq(derivedAssets.id, VISUAL_CONTINUITY_FIXTURE.derivedCostumeId))
+      .run();
+
+    const result = storyboardResult(db);
+
+    expect(result.status).toBe("fresh");
+    expect(result.reasons).toEqual([]);
+    expect(result.deltas).toEqual([]);
+    expect(result.regenerationFrontier).toEqual([]);
+  });
+
+  it("marks a required material added to the closure stale", () => {
+    const { db } = setup();
+    db.insert(storyboardAssets)
+      .values({
+        id: "sba_shot_ep1_01_extra",
+        projectId: PROJECT_ID,
+        storyboardId: SHOT_ID,
+        assetId: "scene_station_night",
+        assetKind: "asset",
+        order: 4,
+      })
+      .run();
+
+    const result = storyboardResult(db);
+
+    expect(result.status).toBe("stale");
+    expect(result.reasons).toEqual(["material_added"]);
+    expect(result.addedMaterialIds).toHaveLength(1);
+    expect(result.changedMaterialIds).toEqual([]);
+    expect(result.deltas).toEqual([
+      expect.objectContaining({
+        kind: "added",
+        semanticRole: "scene",
+        source: { kind: "asset", id: "scene_station_night" },
+      }),
+    ]);
+    expect(result.regenerationFrontier).toEqual([
+      expect.objectContaining({
+        kind: "asset",
+        id: "scene_station_night",
+        reason: "material_source",
+      }),
+    ]);
+  });
+
+  it("marks a material removed from the closure stale and points the frontier at the target", () => {
+    const { db } = setup();
+    db.delete(storyboardAssets)
+      .where(
+        and(
+          eq(storyboardAssets.storyboardId, SHOT_ID),
+          eq(storyboardAssets.assetId, "prop_brass_key"),
+        ),
+      )
+      .run();
+
+    const result = storyboardResult(db);
+
+    expect(result.status).toBe("stale");
+    expect(result.reasons).toEqual(["material_removed"]);
+    expect(result.removedMaterialIds).toHaveLength(1);
+    expect(result.changedMaterialIds).toEqual([]);
+    expect(result.deltas).toEqual([
+      expect.objectContaining({
+        kind: "removed",
+        semanticRole: "prop",
+        currentMaterialId: null,
+        snapshotContentHash: expect.any(String),
+        source: null,
+      }),
+    ]);
+    expect(result.regenerationFrontier).toEqual([
+      expect.objectContaining({ kind: "storyboard", id: SHOT_ID, reason: "target" }),
+    ]);
+  });
+
+  it("marks a candidate stale when the effective profile or workflow identity changed", () => {
+    const { db } = setup();
+    const result = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "storyboard", storyboardId: SHOT_ID },
+      currentRequestIdentity: {
+        mode: "reference",
+        profileId: "image:other-provider:other-model",
+        profileVersion: 2,
+        workflowHash: "workflow:image:v2",
+      },
+    });
+
+    expect(result.status).toBe("stale");
+    expect(result.reasons).toEqual(["profile_changed", "workflow_changed"]);
+    expect(result.deltas).toEqual([]);
+    expect(result.requestIdentityCompared).toBe(true);
+    expect(result.currentComparisonFingerprint).not.toBe(result.comparisonFingerprint);
+    expect(result.regenerationFrontier).toEqual([
+      {
+        kind: "storyboard",
+        id: SHOT_ID,
+        reason: "target",
+        materialIds: [],
+        reasons: ["profile_changed", "workflow_changed"],
+      },
+    ]);
+  });
+
+  it("marks a candidate stale when only the generation mode changed", () => {
+    const { db } = setup();
+    const result = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "storyboard", storyboardId: SHOT_ID },
+      currentRequestIdentity: { mode: "first_last" },
+    });
+
+    expect(result.status).toBe("stale");
+    expect(result.reasons).toEqual(["mode_changed"]);
+    expect(result.deltas).toEqual([]);
+  });
+
+  it("keeps a frozen in-flight video candidate on its snapshot while assets mutate", () => {
+    const { db } = setup();
+    const trackSnapshot = freezeTrackSnapshot(db, TRACK_ID);
+    const fingerprint = snapshotInputFingerprint(trackSnapshot, {
+      prompt: "",
+      durationSec: 6,
+      model: "MiniMax-H3",
+    })!;
+    storeVideoCandidate(db, {
+      id: "vcand_inflight",
+      snapshotJson: trackSnapshot,
+      state: "remote_pending",
+      inputFingerprint: fingerprint,
+    });
+
+    const before = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "video_candidate", candidateId: "vcand_inflight" },
+    });
+    expect(before.status).toBe("fresh");
+    expect(before.frozen).toBe(true);
+    expect(before.snapshotIntegrity).toBe("verified");
+    expect(before.inputFingerprintMatches).toBe(true);
+    expect(before.target).toEqual({ kind: "video_track", id: TRACK_ID });
+
+    replaceAssetImage(
+      db,
+      { kind: "derived_asset", id: VISUAL_CONTINUITY_FIXTURE.derivedCostumeId },
+      "https://assets.test/lin-raincoat-v3.png",
+      "sha256-raincoat-v3",
+    );
+
+    const after = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "video_candidate", candidateId: "vcand_inflight" },
+    });
+
+    expect(after.status).toBe("stale");
+    expect(after.frozen).toBe(true);
+    expect(after.snapshotIntegrity).toBe("verified");
+    // The compared (frozen) side is unchanged by the mutation: only the current
+    // closure moved, and the stored snapshot was never rewritten.
+    expect(after.comparedReferenceHashes).toEqual(before.comparedReferenceHashes);
+    expect(after.currentReferenceHashes).not.toEqual(before.currentReferenceHashes);
+    expect(
+      db
+        .select({ ref: videoCandidates.generationSnapshotRef })
+        .from(videoCandidates)
+        .where(eq(videoCandidates.id, "vcand_inflight"))
+        .get()?.ref,
+    ).toBe(trackSnapshot);
+  });
+
+  it("uses the track's own frozen snapshot when no candidate row exists", () => {
+    const { db } = setup({ candidateId: null });
+    const trackSnapshot = freezeTrackSnapshot(db, TRACK_ID);
+    db.update(videoTracks)
+      .set({ generationSnapshotRef: trackSnapshot, state: "generating" })
+      .where(eq(videoTracks.id, TRACK_ID))
+      .run();
+
+    const result = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "video_track", videoTrackId: TRACK_ID },
+    });
+
+    expect(result).toMatchObject({
+      status: "fresh",
+      frozen: true,
+      snapshotIntegrity: "verified",
+      snapshotId: `snp_${TRACK_ID}`,
+      target: { kind: "video_track", id: TRACK_ID },
+    });
+  });
+
+  it("points the frontier at the frame source storyboard, not the track", () => {
+    const { db } = setup({ candidateId: null });
+    const trackSnapshot = freezeTrackSnapshot(db, TRACK_ID);
+    storeVideoCandidate(db, { id: "vcand_done", snapshotJson: trackSnapshot });
+    db.update(videoTracks)
+      .set({ selectedCandidateId: "vcand_done", generationSnapshotRef: trackSnapshot })
+      .where(eq(videoTracks.id, TRACK_ID))
+      .run();
+    replaceAssetImagePath(db, "https://assets.test/shot-ep1-01-v2.png", "sha256-shot-ep1-01-v2");
+
+    const result = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "video_track", videoTrackId: TRACK_ID },
+    });
+
+    expect(result.status).toBe("stale");
+    expect(result.changedMaterialIds).toHaveLength(1);
+    expect(result.deltas[0]).toMatchObject({
+      kind: "changed",
+      semanticRole: "first_frame",
+      source: { kind: "storyboard", id: SHOT_ID },
+    });
+    expect(result.regenerationFrontier).toEqual([
+      {
+        kind: "storyboard",
+        id: SHOT_ID,
+        reason: "material_source",
+        materialIds: [result.deltas[0]!.currentMaterialId],
+        reasons: ["material_changed"],
+      },
+    ]);
+    expect(result.regenerationFrontier.some((node) => node.kind === "video_track")).toBe(false);
+  });
+
+  it("reports a legacy candidate without a snapshot as unverifiable", () => {
+    const { db } = setup({ candidateId: null });
+    storeStoryboardCandidate(db, { id: "cand_legacy", storyboardId: SHOT_ID, snapshot: null });
+
+    const result = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "media_candidate", candidateId: "cand_legacy" },
+    });
+
+    expect(result).toMatchObject({
+      status: "unverifiable",
+      reasons: ["no_snapshot"],
+      snapshotIntegrity: "legacy_unverifiable",
+      snapshotId: null,
+      comparisonFingerprint: null,
+      currentComparisonFingerprint: null,
+      frozen: false,
+    });
+    expect(result.changedMaterialIds).toEqual([]);
+    expect(result.regenerationFrontier).toEqual([]);
+  });
+
+  it("reports a storyboard with no candidate at all as unverifiable", () => {
+    const { db } = setup({ candidateId: null });
+    const result = storyboardResult(db, "shot_ep1_02");
+    expect(result).toMatchObject({
+      status: "unverifiable",
+      reasons: ["no_snapshot"],
+      target: { kind: "storyboard", id: "shot_ep1_02" },
+    });
+    expect(result.status).not.toBe("fresh");
+  });
+
+  it("reports a tampered or unparseable snapshot as unverifiable, never fresh", () => {
+    const { db, snapshot } = setup({ candidateId: null });
+    const tampered = { ...snapshot, canonicalHash: "deadbeef" };
+    storeStoryboardCandidate(db, {
+      id: "cand_tampered",
+      storyboardId: SHOT_ID,
+      snapshot: tampered,
+    });
+
+    const tamperedResult = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "storyboard", storyboardId: SHOT_ID },
+    });
+    expect(tamperedResult).toMatchObject({
+      status: "unverifiable",
+      reasons: ["snapshot_unverifiable"],
+      snapshotIntegrity: "snapshot_unverifiable",
+    });
+
+    db.update(mediaCandidates)
+      .set({ generationSnapshotRef: "{not json" })
+      .where(eq(mediaCandidates.id, "cand_tampered"))
+      .run();
+    expect(storyboardResult(db).status).toBe("unverifiable");
+    expect(storyboardResult(db).reasons).toEqual(["snapshot_unverifiable"]);
+  });
+
+  it("reports asset and image-flow candidates as unverifiable (no upstream closure)", () => {
+    const { db, snapshot } = setup({ candidateId: null });
+    db.insert(mediaCandidates)
+      .values({
+        id: "cand_asset",
+        projectId: PROJECT_ID,
+        targetKind: "asset",
+        targetId: "char_lin",
+        mediaKind: "image",
+        filePath: VISUAL_CONTINUITY_FIXTURE.images.lin,
+        state: "succeeded",
+        selected: true,
+        generationSnapshotRef: JSON.stringify(snapshot),
+        createdAt: 8,
+      })
+      .run();
+
+    const result = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "media_candidate", candidateId: "cand_asset" },
+    });
+
+    expect(result).toMatchObject({
+      status: "unverifiable",
+      reasons: ["closure_unavailable"],
+      snapshotIntegrity: "verified",
+      snapshotId: `snp_${SHOT_ID}`,
+      target: { kind: "asset", id: "char_lin" },
+    });
+  });
+
+  it("scopes every lookup to the requested project", () => {
+    const { db } = setup();
+    const foreign = resolveContinuityStaleness(db, {
+      projectId: "prj_other",
+      target: { kind: "media_candidate", candidateId: "cand_shot_ep1_01" },
+    });
+    expect(foreign).toMatchObject({
+      status: "unverifiable",
+      reasons: ["target_not_found"],
+      target: { kind: "candidate", id: "cand_shot_ep1_01" },
+    });
+    const missingTrack = resolveContinuityStaleness(db, {
+      projectId: "prj_other",
+      target: { kind: "video_track", videoTrackId: TRACK_ID },
+    });
+    expect(missingTrack).toMatchObject({
+      status: "unverifiable",
+      reasons: ["target_not_found"],
+      target: { kind: "video_track", id: TRACK_ID },
+    });
+  });
+
+  it("is read-only and deterministic: repeated calls match and no row changes", () => {
+    const { db } = setup();
+    replaceAssetImage(
+      db,
+      { kind: "asset", id: "scene_station_day" },
+      "https://assets.test/station-day-v2.png",
+      "sha256-station-day-v2",
+    );
+    const candidatesBefore = db.select().from(mediaCandidates).all();
+    const assetsBefore = db.select().from(assets).all();
+
+    const first = storyboardResult(db);
+    const second = storyboardResult(db);
+    const third = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "media_candidate", candidateId: "cand_shot_ep1_01" },
+    });
+
+    expect(first.status).toBe("stale");
+    expect(second).toEqual(first);
+    expect(third).toEqual(first);
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(db.select().from(mediaCandidates).all()).toEqual(candidatesBefore);
+    expect(db.select().from(assets).all()).toEqual(assetsBefore);
+  });
+
+  it("never treats a text material change as staleness", () => {
+    const { db, snapshot } = setup({ candidateId: null });
+    const closure = compilerClosure(db, SHOT_ID);
+    const target: ContinuityStalenessNode = { kind: "storyboard", id: SHOT_ID };
+
+    const withRewrittenProse: ContinuityCurrentMaterial[] = [
+      ...closure,
+      {
+        materialId: "mat_text_only",
+        contentHash: "sha256-rewritten-visual-spec-prose",
+        modality: "text",
+        semanticRole: "identity",
+        order: 9,
+        required: true,
+        source: { kind: "asset", id: "char_lin" },
+      },
+    ];
+
+    const rewritten = compareContinuitySnapshot({
+      snapshot,
+      currentMaterials: withRewrittenProse,
+      target,
+    });
+    expect(rewritten.status).toBe("fresh");
+    expect(rewritten.deltas).toEqual([]);
+
+    const withChangedBody: ContinuityCurrentMaterial[] = closure.map((material) =>
+      material.materialId === closure.find((item) => item.semanticRole === "identity")!.materialId
+        ? { ...material, materialId: "mat_rebuilt_identity", contentHash: "sha256-new-face" }
+        : material,
+    );
+    const swapped = compareContinuitySnapshot({
+      snapshot,
+      currentMaterials: withChangedBody,
+      target,
+    });
+    expect(swapped.status).toBe("stale");
+    expect(swapped.changedMaterialIds).toHaveLength(1);
+    expect(swapped.deltas[0]!.semanticRole).toBe("identity");
+  });
+
+  it("derives material ids the compiler can reproduce", () => {
+    const { db, snapshot } = setup({ candidateId: null });
+    const closure = compilerClosure(db, SHOT_ID);
+    const compiled = compileContinuityMaterials(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "storyboard", id: SHOT_ID },
+    });
+    expect(compiled.ok).toBe(true);
+    if (!compiled.ok) return;
+    expect(closure.map((material) => material.materialId)).toEqual(
+      compiled.value.manifest.materials.map((material) => material.materialId),
+    );
+    expect(closure.map((material) => material.materialId)).toEqual(
+      snapshot.references.map((reference) => reference.materialId),
+    );
+    expect(
+      continuityMaterialId({
+        sourceKind: "asset",
+        sourceId: "scene_station_day",
+        revision: 1,
+        contentHash: "sha256-3",
+        semanticRole: "scene",
+      }),
+    ).toBe(compiled.value.manifest.materials[0]!.materialId);
+  });
+
+  it("reports a stored snapshot whose hash does not survive its own JSON body as unverifiable", () => {
+    // Regression pin for already-stored legacy rows. The old freeze writer
+    // wrote absent optionals as `undefined`-valued keys, `canonicalSnapshotJson`
+    // rendered them as the literal `undefined`, and a JSON round trip dropped
+    // them — so the stored hash could never match its own serialized content.
+    // The writer now omits absent optionals (see the round-trip test in
+    // `dataObjects/generationStateTransitions.test.ts`), so the legacy body is
+    // built by hand here: rows already written that way must keep reporting
+    // unverifiable, never fresh.
+    const { db } = setup({ candidateId: null });
+    const compiled = compileContinuityMaterials(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "video_track", id: TRACK_ID },
+    });
+    expect(compiled.ok).toBe(true);
+    if (!compiled.ok) return;
+    const legacySnapshot: GenerationSnapshot = {
+      snapshotId: "snp_defective",
+      mode: "reference",
+      planRef: { planId: compiled.value.manifest.manifestId, revision: 0 },
+      groupId: TRACK_ID,
+      profileRef: { profileId: "minimax.h3:video", profileVersion: 2 },
+      adapter: "vendorVideo@test",
+      workflowHash: "workflow:video:v1",
+      prompt: {
+        stage: "creative_instruction",
+        final: "林砚与乔在旧站台寻找黄铜钥匙",
+        negative: undefined,
+      },
+      parameters: {
+        targetDurationMs: 6000,
+        providerDurationSec: 6,
+        resolution: null,
+        aspectRatio: null,
+        seed: null,
+        generateAudio: false,
+        frameCount: null,
+      },
+      references: compiled.value.manifest.materials.map((material) => ({
+        materialId: material.materialId,
+        contentHash: material.contentHash!,
+        semanticRole: material.semanticRole,
+        providerRole: undefined,
+        order: material.order,
+      })),
+      canonicalHash: "",
+    };
+    legacySnapshot.canonicalHash = computeSnapshotCanonicalHash(legacySnapshot);
+    const defectiveSnapshot = JSON.stringify(legacySnapshot);
+    storeVideoCandidate(db, { id: "vcand_defective", snapshotJson: defectiveSnapshot });
+
+    const result = resolveContinuityStaleness(db, {
+      projectId: PROJECT_ID,
+      target: { kind: "video_candidate", candidateId: "vcand_defective" },
+    });
+
+    expect(result).toMatchObject({
+      status: "unverifiable",
+      reasons: ["snapshot_unverifiable"],
+      snapshotIntegrity: "snapshot_unverifiable",
+    });
+    expect(result.changedMaterialIds).toEqual([]);
+  });
+
+  it("reports an unhashable current material as unavailable rather than fresh", () => {
+    const { db, snapshot } = setup({ candidateId: null });
+    const closure = compilerClosure(db, SHOT_ID);
+    const stripped = closure.map((material) =>
+      material.semanticRole === "scene"
+        ? { ...material, contentHash: null, materialId: "mat_unhashable_scene" }
+        : material,
+    );
+
+    const result = compareContinuitySnapshot({
+      snapshot,
+      currentMaterials: stripped,
+      target: { kind: "storyboard", id: SHOT_ID },
+    });
+
+    expect(result.status).toBe("stale");
+    expect(result.reasons).toContain("current_hash_unavailable");
+    expect(result.unverifiableMaterialIds).toEqual(["mat_unhashable_scene"]);
+    expect(result.deltas[0]).toMatchObject({
+      kind: "changed",
+      semanticRole: "scene",
+      currentContentHash: null,
+    });
+  });
+});

@@ -13,6 +13,13 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { saveEpisodeWorkspace, saveScriptEpisode, saveScriptWorkspace } from "./documentCommands";
 
+/** projectId → projects.projectType for the D-016 scenario matrix. */
+const SCENARIO_PROJECT_TYPES: Array<[string, string]> = [
+  ["prj_comic", "comic_drama"],
+  ["prj_ad", "ad_series"],
+  ["prj_unknown", "interactive_novel"],
+];
+
 function makeDb() {
   const db = createDb(":memory:");
   runMigrations(
@@ -28,7 +35,18 @@ function makeDb() {
   db.insert(projects)
     .values({ id: "prj_2", userId: "usr_1", name: "Other", createdAt: 1, updatedAt: 1 })
     .run();
+  for (const [id, projectType] of SCENARIO_PROJECT_TYPES) {
+    db.insert(projects)
+      .values({ id, userId: "usr_1", name: id, projectType, createdAt: 1, updatedAt: 1 })
+      .run();
+  }
   return db;
+}
+
+function episodeRow(db: ReturnType<typeof makeDb>, id: string) {
+  const row = db.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, id)).get();
+  if (!row) throw new Error(`episode ${id} was not created`);
+  return row;
 }
 
 function context(projectId = "prj_1", expectedVersion?: number) {
@@ -158,5 +176,99 @@ describe("versioned document commands", () => {
       db.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, "sep_1")).get()?.content,
     ).toBe("draft");
     expect(db.select().from(versionSnapshots).all()).toHaveLength(0);
+  });
+});
+
+describe("saveScriptEpisode continuity defaults (D-016)", () => {
+  const episodeInput = { episode: 1, name: "EP1", content: "" };
+
+  it("gives a newly created comic_drama episode the comic-drama default", () => {
+    const db = makeDb();
+    // prj_1 omits projectType; the schema default makes it a comic-drama project.
+    for (const projectId of ["prj_comic", "prj_1"]) {
+      const id = `sep_${projectId}`;
+      const created = saveScriptEpisode(db, context(projectId), { id, ...episodeInput });
+      expect(created).toMatchObject({ ok: true, version: 0 });
+      expect(episodeRow(db, id)).toMatchObject({
+        continuityPolicy: "manual",
+        continuityEnforcement: "warn",
+      });
+    }
+  });
+
+  it("keeps the legacy pair for non-comic and unknown scenarios", () => {
+    const db = makeDb();
+    // prj_ad is ad_series; prj_unknown carries a scenario outside the registry.
+    for (const projectId of ["prj_ad", "prj_unknown"]) {
+      const id = `sep_${projectId}`;
+      expect(saveScriptEpisode(db, context(projectId), { id, ...episodeInput })).toMatchObject({
+        ok: true,
+        version: 0,
+      });
+      expect(episodeRow(db, id)).toMatchObject({
+        continuityPolicy: "manual",
+        continuityEnforcement: "off",
+      });
+    }
+  });
+
+  it("never rewrites the continuity settings of an existing legacy off episode", () => {
+    const db = makeDb();
+    db.insert(scriptEpisodes)
+      .values({
+        id: "sep_legacy",
+        projectId: "prj_comic",
+        episode: 1,
+        name: "EP1",
+        content: "draft",
+        continuityPolicy: "manual",
+        continuityEnforcement: "off",
+        version: 4,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+
+    expect(
+      saveScriptEpisode(db, context("prj_comic", 4), {
+        id: "sep_legacy",
+        episode: 1,
+        name: "EP1",
+        content: "final",
+      }),
+    ).toMatchObject({ ok: true, version: 5 });
+    expect(episodeRow(db, "sep_legacy")).toMatchObject({
+      content: "final",
+      continuityPolicy: "manual",
+      continuityEnforcement: "off",
+      version: 5,
+    });
+  });
+
+  it("does not churn continuity fields on a no-op re-save or a content edit", () => {
+    const db = makeDb();
+    expect(
+      saveScriptEpisode(db, context("prj_comic"), { id: "sep_comic", ...episodeInput }),
+    ).toMatchObject({ ok: true, version: 0 });
+    const created = episodeRow(db, "sep_comic");
+
+    expect(
+      saveScriptEpisode(db, context("prj_comic", 0), { id: "sep_comic", ...episodeInput }),
+    ).toMatchObject({ ok: true, version: 0, reused: true });
+    expect(episodeRow(db, "sep_comic")).toEqual(created);
+
+    expect(
+      saveScriptEpisode(db, context("prj_comic", 0), {
+        id: "sep_comic",
+        ...episodeInput,
+        content: "final",
+      }),
+    ).toMatchObject({ ok: true, version: 1 });
+    expect(episodeRow(db, "sep_comic")).toMatchObject({
+      content: "final",
+      version: 1,
+      continuityPolicy: "manual",
+      continuityEnforcement: "warn",
+    });
   });
 });

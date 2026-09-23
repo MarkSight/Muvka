@@ -76,6 +76,8 @@ describe("migration integrity", () => {
       .sort((a, b) => a - b);
     const journalIdx = journal.entries.map((e) => e.idx).sort((a, b) => a - b);
     expect(snapshotIdx).toEqual(journalIdx);
+    expect(journal.entries.filter((entry) => entry.idx === 11)).toHaveLength(1);
+    expect(journal.entries[11]?.tag).toBe("0011_windy_old_lace");
   });
 
   it("idx 前缀唯一：不存在两个迁移共享同一 NNNN 编号（防重复迁移复发）", () => {
@@ -99,10 +101,14 @@ describe("migration integrity", () => {
     // generation_requests/inputs/attempts/outputs/events 血缘五表。
     // tasks/media_candidates.scope_id 投影合并进 idx 10，避免同一未发布能力
     // 产生第二份九千行 schema snapshot（D-022，projectId 兼容列保留）。
+    // 20260921: idx 11 仅为 media_candidates 增加 nullable 冻结输入快照与
+    // fingerprint，不回填内容、不选择候选。
     // 文件名由 drizzle-kit 随机生成，断言只锁数字前缀，不锁具体名字。
-    expect(sqlFiles).toHaveLength(11);
-    expect(journal.entries).toHaveLength(11);
-    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(sqlFiles).toHaveLength(12);
+    expect(journal.entries).toHaveLength(12);
+    expect(journal.entries.map((entry) => entry.idx)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    ]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
       "0001_promo_pipeline",
@@ -115,6 +121,7 @@ describe("migration integrity", () => {
       journal.entries[8]!.tag,
       journal.entries[9]!.tag,
       journal.entries[10]!.tag,
+      journal.entries[11]!.tag,
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);
@@ -123,6 +130,76 @@ describe("migration integrity", () => {
     expect(journal.entries[8]?.tag).toMatch(/^0008_/);
     expect(journal.entries[9]?.tag).toMatch(/^0009_/);
     expect(journal.entries[10]?.tag).toMatch(/^0010_/);
+    expect(journal.entries[11]?.tag).toMatch(/^0011_/);
+  });
+
+  it("adds nullable image candidate snapshot fields without rewriting legacy rows", () => {
+    const db = createDb(":memory:");
+    const previousMigrations = migrationsBefore("_windy_old_lace");
+    migrate(db, { migrationsFolder: previousMigrations });
+    db.$client
+      .prepare(
+        `INSERT INTO media_candidates (
+          id, project_id, target_kind, target_id, media_kind, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run("legacy-image", "legacy-project", "asset", "asset-1", "image", 7);
+
+    expect(
+      (db.$client.prepare("PRAGMA table_info(media_candidates)").all() as { name: string }[]).map(
+        (column) => column.name,
+      ),
+    ).not.toContain("generation_snapshot_ref");
+
+    runMigrations(db, drizzleDir);
+    const columns = (
+      db.$client.prepare("PRAGMA table_info(media_candidates)").all() as { name: string }[]
+    ).map((column) => column.name);
+    expect(columns).toEqual(
+      expect.arrayContaining(["generation_snapshot_ref", "input_fingerprint"]),
+    );
+    expect(
+      db.$client
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get("personal_provider_definitions"),
+    ).toBeDefined();
+    expect(
+      db.$client
+        .prepare(
+          `SELECT generation_snapshot_ref, input_fingerprint, selected, file_path
+           FROM media_candidates WHERE id = ?`,
+        )
+        .get("legacy-image"),
+    ).toEqual({
+      generation_snapshot_ref: null,
+      input_fingerprint: null,
+      selected: 0,
+      file_path: null,
+    });
+    expect(() => runMigrations(db, drizzleDir)).not.toThrow();
+  });
+
+  it("reconciles pre-existing frozen columns without skipping the combined provider migration", () => {
+    const db = createDb(":memory:");
+    runMigrations(db, migrationsBefore("_windy_old_lace"));
+    db.$client.exec(`
+      ALTER TABLE media_candidates ADD COLUMN generation_snapshot_ref TEXT;
+    `);
+
+    expect(() => runMigrations(db, drizzleDir)).not.toThrow();
+    expect(
+      db.$client
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get("personal_provider_definitions"),
+    ).toBeDefined();
+    const migration = journal.entries.find((entry) => entry.idx === 11)!;
+    const migrationHash = createHash("sha256")
+      .update(readFileSync(join(drizzleDir, `${migration.tag}.sql`), "utf8"))
+      .digest("hex");
+    expect(
+      db.$client.prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?").get(migrationHash),
+    ).toBeDefined();
+    db.$client.close();
   });
 
   it("promo pipeline schema includes nullable fallback columns and one project-scoped batch table", () => {

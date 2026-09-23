@@ -287,6 +287,17 @@ export function updateTrack(
     .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, id)))
     .get();
   if (!current) return domainFailure("not_found", "Video track not found");
+  if (
+    patch.selectedCandidateId &&
+    patch.selectedCandidateId !== current.selectedCandidateId &&
+    context.source !== "task" &&
+    context.source !== "recovery"
+  ) {
+    return domainFailure(
+      "invalid_transition",
+      "Video candidate selection must pass the continuity visual gate",
+    );
+  }
   let recovered = false;
   if (patch.selectedCandidateId) {
     const candidate = db

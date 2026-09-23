@@ -32,6 +32,7 @@ export const MaterialSemanticRoleSchema = z.enum([
   "identity",
   "style",
   "scene",
+  "prop",
   "product_reference",
   "gameplay_evidence",
   "first_frame",
@@ -50,9 +51,10 @@ export type MaterialSemanticRole = z.infer<typeof MaterialSemanticRoleSchema>;
 
 /** Which modalities a semantic role can legally ride on. */
 export const MATERIAL_ROLE_MODALITIES: Record<MaterialSemanticRole, MaterialModality[]> = {
-  identity: ["image", "video"],
+  identity: ["image", "video", "text"],
   style: ["image", "video"],
-  scene: ["image", "video"],
+  scene: ["image", "video", "text"],
+  prop: ["image", "video", "text"],
   product_reference: ["image", "video"],
   gameplay_evidence: ["image", "video"],
   first_frame: ["image"],
@@ -101,6 +103,31 @@ export const MaterialManifestSchema = z
   .strict();
 export type MaterialManifest = z.infer<typeof MaterialManifestSchema>;
 
+/**
+ * Preserve every subject responsibility when the same media content appears
+ * in more than one semantic entry. Entries remain separate because one body
+ * may legitimately carry multiple semantic roles; carrier planning may later
+ * transport that body once without erasing those roles.
+ */
+export function mergeMaterialSubjectsByContentHash(
+  materials: readonly MaterialRef[],
+): MaterialRef[] {
+  const subjectsByHash = new Map<string, Set<string>>();
+  for (const material of materials) {
+    if (!material.contentHash) continue;
+    const subjects = subjectsByHash.get(material.contentHash) ?? new Set<string>();
+    for (const subjectId of material.subjectIds) subjects.add(subjectId);
+    subjectsByHash.set(material.contentHash, subjects);
+  }
+  return materials.map((material) => {
+    if (!material.contentHash) return material;
+    return {
+      ...material,
+      subjectIds: [...(subjectsByHash.get(material.contentHash) ?? [])].sort(),
+    };
+  });
+}
+
 /** Validate manifest shape: unique ids, unique order per list, role/modality fit. */
 export function validateMaterialManifest(input: unknown): ProductionResult<MaterialManifest> {
   const parsed = MaterialManifestSchema.safeParse(input);
@@ -133,8 +160,16 @@ export function validateMaterialManifest(input: unknown): ProductionResult<Mater
         { details: { materialId: material.materialId } },
       );
     }
+    if (material.required && !material.contentHash) {
+      return productionError("reference_unavailable", "required material has no content hash", {
+        details: { materialId: material.materialId },
+      });
+    }
   }
-  return productionOk(manifest);
+  return productionOk({
+    ...manifest,
+    materials: mergeMaterialSubjectsByContentHash(manifest.materials),
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -375,12 +410,93 @@ export const SnapshotReferenceSchema = z
     semanticRole: MaterialSemanticRoleSchema,
     /** Vendor-facing role filled by B at compile time. */
     providerRole: z.string().min(1).max(100).optional(),
+    /** Subjects this transported body was responsible for in the manifest. */
+    subjectIds: z.array(PlanIdSchema).max(50).optional(),
     order: z.number().int().nonnegative(),
   })
   .strict();
 export type SnapshotReference = z.infer<typeof SnapshotReferenceSchema>;
 
-export const GenerationSnapshotSchema = z
+/** The carrier that a frozen request proved for one required subject. */
+export const SnapshotSubjectCoverageSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      subjectId: PlanIdSchema,
+      kind: z.literal("material"),
+      materialId: PlanIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      subjectId: PlanIdSchema,
+      kind: z.literal("keyframe"),
+      keyframeId: PlanIdSchema,
+      materialId: PlanIdSchema.optional(),
+    })
+    .strict(),
+]);
+
+/** D-009 carrier evidence frozen alongside the exact transported references. */
+export const SnapshotContinuitySchema = z
+  .object({
+    source: z.enum(["carrier_plan", "compiler_legacy"]),
+    requiredSubjects: z.array(PlanIdSchema).max(200),
+    coverage: z.array(SnapshotSubjectCoverageSchema).max(200),
+    dischargedByKeyframe: z.array(PlanIdSchema).max(200),
+    keyframeCarrier: z
+      .object({
+        storyboardId: PlanIdSchema,
+        role: z.literal("first_frame"),
+        contentHash: z.string().min(1).max(256),
+        subjectIds: z.array(PlanIdSchema).max(50),
+        materialId: PlanIdSchema.optional(),
+      })
+      .strict()
+      .nullable(),
+    optionalReductions: z
+      .array(
+        z
+          .object({
+            materialId: PlanIdSchema.optional(),
+            field: z.string().min(1).max(128).optional(),
+            reason: z.string().min(1).max(1000),
+            source: z.enum(["carrier_plan", "compiler"]).optional(),
+          })
+          .strict(),
+      )
+      .max(200),
+  })
+  .strict()
+  .superRefine((continuity, ctx) => {
+    const required = new Set(continuity.requiredSubjects);
+    if (required.size !== continuity.requiredSubjects.length) {
+      ctx.addIssue({ code: "custom", message: "requiredSubjects must be unique" });
+    }
+    const coverageBySubject = new Map<string, z.infer<typeof SnapshotSubjectCoverageSchema>>();
+    for (const item of continuity.coverage) {
+      if (!required.has(item.subjectId)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `coverage contains non-required subject ${item.subjectId}`,
+        });
+      }
+      if (coverageBySubject.has(item.subjectId)) {
+        ctx.addIssue({ code: "custom", message: `coverage duplicates subject ${item.subjectId}` });
+      }
+      coverageBySubject.set(item.subjectId, item);
+    }
+    for (const subjectId of required) {
+      if (!coverageBySubject.has(subjectId)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `required subject ${subjectId} has no frozen carrier`,
+        });
+      }
+    }
+  });
+export type SnapshotContinuity = z.infer<typeof SnapshotContinuitySchema>;
+
+const GenerationSnapshotObjectSchema = z
   .object({
     snapshotId: PlanIdSchema,
     mode: GenerationModeSchema,
@@ -422,6 +538,8 @@ export const GenerationSnapshotSchema = z
       .strict(),
     /** Ordered list of references actually sent — media identity, never URLs. */
     references: z.array(SnapshotReferenceSchema).max(200),
+    /** Optional only for legacy snapshots written before D-009 evidence was frozen. */
+    continuity: SnapshotContinuitySchema.optional(),
     /** Approval/budget linkage recorded at freeze time. */
     approvalRef: z
       .object({
@@ -434,6 +552,65 @@ export const GenerationSnapshotSchema = z
     canonicalHash: z.string().min(1).max(256),
   })
   .strict();
+export const GenerationSnapshotSchema = GenerationSnapshotObjectSchema.superRefine(
+  (snapshot, ctx) => {
+    const continuity = snapshot.continuity;
+    if (!continuity) return; // Legacy snapshot: readable, but has no D-009 proof.
+
+    for (const [index, reference] of snapshot.references.entries()) {
+      if (reference.subjectIds === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["references", index, "subjectIds"],
+          message: "new continuity snapshots must freeze subjectIds for every reference",
+        });
+      }
+    }
+
+    const referenceById = new Map(
+      snapshot.references.map((reference) => [reference.materialId, reference]),
+    );
+    for (const [index, coverage] of continuity.coverage.entries()) {
+      if (coverage.kind === "material") {
+        const reference = referenceById.get(coverage.materialId);
+        if (!reference?.subjectIds?.includes(coverage.subjectId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["continuity", "coverage", index],
+            message: `material coverage for ${coverage.subjectId} is absent from the frozen reference`,
+          });
+        }
+      } else if (!continuity.keyframeCarrier?.subjectIds.includes(coverage.subjectId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["continuity", "coverage", index],
+          message: `keyframe coverage for ${coverage.subjectId} is absent from the frozen keyframe`,
+        });
+      }
+    }
+
+    const keyframe = continuity.keyframeCarrier;
+    if (keyframe) {
+      const referenceId = keyframe.materialId ?? keyframe.storyboardId;
+      const reference = referenceById.get(referenceId);
+      if (
+        !reference ||
+        reference.contentHash !== keyframe.contentHash ||
+        !keyframe.subjectIds.every((subjectId) => reference.subjectIds?.includes(subjectId))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["continuity", "keyframeCarrier"],
+          message: "keyframe carrier is not verifiable against an actual frozen reference",
+        });
+      }
+    }
+  },
+);
+/** Stable allow-list for readers that strip non-identity transport diagnostics. */
+export const GENERATION_SNAPSHOT_KEYS = Object.freeze(
+  Object.keys(GenerationSnapshotObjectSchema.shape),
+);
 export type GenerationSnapshot = z.infer<typeof GenerationSnapshotSchema>;
 
 const SECRET_KEY_PATTERN = /(token|secret|password|api_?key|authorization|signature)/i;
